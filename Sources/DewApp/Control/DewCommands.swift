@@ -113,6 +113,9 @@ final class DewCommands {
     /// A job's worker's thread: every page it names, lists or gets by default
     /// is one of its own folder's (`ownThreadPages`), never the person's or another thread's.
     var ownThread: UUID? = nil
+    /// A Dew Agent chat's `navigate`, `back` or `forward`: only on a page of this thread's
+    /// folder, after any wait as before it (`refuseOtherThreadsPage`).
+    var navigatesOnlyIn: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void
   }
 
