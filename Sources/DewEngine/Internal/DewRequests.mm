@@ -583,34 +583,38 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
   }
 }
 
-// Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone,
-// never inherited into a private profile) and blocks the site's asks of that kind for 7 days at the third
-// (`PermissionRequestManager::RecordActionAndGetEmbargoStatus` → `PermissionDecisionAutoBlocker::RecordDismissAndEmbargo`,
-// which reads the record, adds one and writes it back when the dismissal is handled). Dew's own no to a page nobody sees
-// is no dismissal of the person's. Every kind's count in the site's record is first lowered by one, so Chrome's +1 never
-// reaches the third and nothing is blocked or announced; the record is then put back as it was. Chrome handles the answer
-// at once (given after OnShowPermissionPrompt returned) or in a task it posts to the UI thread (given inside it): the
-// put-back follows at once in the first case (the record already moved) and in a task posted right after Chrome's in
-// the second, so nothing runs between Chrome's count and the put-back either way.
-static CefRefPtr<CefValue> LoweredDismissCounts(CefRefPtr<CefValue> record) {
+// Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone)
+// and blocks the site's asks of that kind for 7 days once a kind's count reaches 3, counts left over from an ended block
+// included (`PermissionRequestManager::RecordActionAndGetEmbargoStatus` → `PermissionDecisionAutoBlocker::
+// RecordDismissAndEmbargo`, which reads the record, adds one and writes it back when the dismissal is handled; an Ignore
+// counts too, 4 to a block). Dew's own no to a page nobody sees is no dismissal of the person's. Every kind's count in the
+// site's record is first set to 0, so Chrome's +1 never reaches a block and nothing is announced to the page; the record
+// is then put back as it was. Chrome handles the answer at once (given after OnShowPermissionPrompt returned) or in a task
+// it posts to the UI thread (given inside it): the put-back follows at once in the first case (the record already moved)
+// and in a task posted right after Chrome's in the second, so nothing runs between Chrome's count and the put-back. One
+// site's (per request context) uncounted dismissals go one at a time: a second waits for the first's put-back, so each
+// reads the site's true record. A private profile's record is the regular one's until it has its own (inherited in
+// incognito): the asking browser's context is left out there (DewClient), and its no is a plain one, counted only in that
+// private session.
+static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   if (!record || record->GetType() != VTYPE_DICTIONARY) {
     return nullptr;
   }
   CefRefPtr<CefDictionaryValue> copy = record->GetDictionary()->Copy(false);
   CefDictionaryValue::KeyList kinds;
   copy->GetKeys(kinds);
-  bool lowered = false;
+  bool zeroed = false;
   for (const CefString& kind : kinds) {
     if (copy->GetType(kind) != VTYPE_DICTIONARY) {
       continue;
     }
     CefRefPtr<CefDictionaryValue> counts = copy->GetDictionary(kind);
     if (counts->GetType("dismiss_count") == VTYPE_INT && counts->GetInt("dismiss_count") > 0) {
-      counts->SetInt("dismiss_count", counts->GetInt("dismiss_count") - 1);
-      lowered = true;
+      counts->SetInt("dismiss_count", 0);
+      zeroed = true;
     }
   }
-  if (!lowered) {
+  if (!zeroed) {
     return nullptr;
   }
   CefRefPtr<CefValue> value = CefValue::Create();
@@ -622,29 +626,57 @@ static bool SameRecord(CefRefPtr<CefValue> a, CefRefPtr<CefValue> b) {
   return (!a && !b) || (a && b && a->IsEqual(b));
 }
 
-- (void)dismissUnseen {
-  if (_hasResponded || !_prompt || !_context || !_origin.absoluteString) {
-    [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
+// Sites with an uncounted dismissal under way, each with the ones waiting for its put-back.
+static NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* UncountedDismissalsUnderWay() {
+  static NSMutableDictionary* underWay = [NSMutableDictionary dictionary];
+  return underWay;
+}
+
+static void DismissUncounted(CefRefPtr<CefRequestContext> context, NSString* origin,
+                             CefRefPtr<CefPermissionPromptCallback> prompt) {
+  NSString* key = [NSString stringWithFormat:@"%p %@", context.get(), origin];
+  NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* underWay = UncountedDismissalsUnderWay();
+  if (NSMutableArray* waiting = underWay[key]) {
+    [waiting addObject:[^{ DismissUncounted(context, origin, prompt); } copy]];
     return;
   }
-  CefRefPtr<CefRequestContext> context = _context;
-  CefString site(_origin.absoluteString.UTF8String);
+  underWay[key] = [NSMutableArray array];
+  CefString site(origin.UTF8String);
   const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
   CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
-  CefRefPtr<CefValue> lowered = LoweredDismissCounts(before);
-  if (lowered) {
-    context->SetWebsiteSetting(site, CefString(), type, lowered);
+  CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before);
+  if (zeroed) {
+    context->SetWebsiteSetting(site, CefString(), type, zeroed);
   }
-  [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
-  // nullptr: the site had no record; setting none removes the one this dismissal made.
+  prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
   void (^putBack)(void) = ^{
+    // nullptr: the site had no record; setting none removes the one this dismissal made.
     context->SetWebsiteSetting(site, CefString(), type, before);
+    NSMutableArray<void (^)(void)>* next = UncountedDismissalsUnderWay()[key];
+    [UncountedDismissalsUnderWay() removeObjectForKey:key];
+    for (void (^waiting)(void) in next) {
+      waiting();
+    }
   };
-  if (!SameRecord(context->GetWebsiteSetting(site, CefString(), type), lowered ? lowered : before)) {
+  if (!SameRecord(context->GetWebsiteSetting(site, CefString(), type), zeroed ? zeroed : before)) {
     putBack();
   } else {
     CefPostTask(TID_UI, new DewPermissionBlockTask(putBack));
   }
+}
+
+- (void)dismissUnseen {
+  if (_hasResponded) {
+    return;
+  }
+  if (!_prompt || !_context || !_origin.absoluteString) {
+    [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
+    return;
+  }
+  _hasResponded = YES;
+  CefRefPtr<CefPermissionPromptCallback> prompt = _prompt;
+  _prompt = nullptr;
+  DismissUncounted(_context, _origin.absoluteString, prompt);
 }
 
 - (void)dealloc {
