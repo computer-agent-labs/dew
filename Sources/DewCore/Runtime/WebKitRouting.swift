@@ -142,10 +142,13 @@ public final class WebKitRouting {
   /// A WebKit page that failed to load offers "Open in Chromium" on Dew's error card (button and right-click), as its
   /// page menu does when it shows: the card is drawn in place of the page, so that menu can't open over it. Not for no
   /// internet or a host that doesn't resolve (`notOfferedOn`): Chromium fails the same way, and the choice it saves for
-  /// the site would keep the site out of WebKit (its protected video) after the network is back.
+  /// the site would keep the site out of WebKit (its protected video) after the network is back. Not on a certificate
+  /// warning either: Chromium shows the same warning, and refuses outright on an HSTS host.
   public func offersChromium(onErrorOf tab: BrowserTab) -> Bool {
     guard isOn, let browser = runtime.browser(for: tab), browser.pageEngine == .webkit, let error = browser.state.lastError,
-          !Self.notOfferedOn.contains(error.code) else { return false }
+          !Self.notOfferedOn.contains(error.code), !ErrorPageContent.NetError.certErrors.contains(error.code) else {
+      return false
+    }
     return pageAddress(tab, browser: browser) != nil
   }
 
@@ -463,20 +466,23 @@ public final class WebKitRouting {
 
   /// `handle` is about to load `url` in `tab`: a WebKit page of a service the profile hasn't had in WebKit first gets
   /// the service's cookies from Chromium (`WebKitCookiePort`), then loads, unless the page navigated meanwhile or isn't
-  /// the tab's any more. `source`: the Chromium page an engine switch is leaving (no longer the tab's, still live).
-  func willLoad(_ handle: any BrowserHandle, in tab: BrowserTab, url: URL, source: (any BrowserHandle)? = nil) {
+  /// the tab's any more. `source`: the Chromium page an engine switch is leaving (no longer the tab's, still live);
+  /// `sourceDone` runs once the port no longer reads through it.
+  func willLoad(_ handle: any BrowserHandle, in tab: BrowserTab, url: URL, source: (any BrowserHandle)? = nil,
+                sourceDone: (@MainActor () -> Void)? = nil) {
     guard handle.pageEngine == .webkit, let port = portKey(for: url, profile: handle.profile, tab: tab) else {
       handle.load(url)
+      sourceDone?()
       return
     }
-    runPort(port, for: handle, in: tab, then: url, source: source)
+    runPort(port, for: handle, in: tab, then: url, source: source, sourceDone: sourceDone)
   }
 
   /// Runs the cookie port for `port`'s service into `handle`'s store, then loads `url` there (nil: nothing to load),
   /// unless the page navigated meanwhile or isn't the tab's any more.
   private func runPort(_ port: (key: String, match: DRMRouteMatch), for handle: any BrowserHandle, in tab: BrowserTab, then url: URL?,
-                       source: (any BrowserHandle)? = nil) {
-    guard let routing = runtime.engine.routing else { return }
+                       source: (any BrowserHandle)? = nil, sourceDone: (@MainActor () -> Void)? = nil) {
+    guard let routing = runtime.engine.routing else { sourceDone?(); return }
     let key = port.key
     pages[tab.id, default: Page()].portTried.insert(key)
     let hosts = DRMRouteList.cookieHosts[port.match.service] ?? [port.match.ruleHost]
@@ -498,6 +504,7 @@ public final class WebKitRouting {
       portsInFlight[flight] = port
     }
     Task { @MainActor [weak self, weak handle, weak tab, weak source] in
+      defer { sourceDone?() }
       let ran = await port.value
       guard let self else { return }
       // The port this page joined couldn't read Chromium (its page had no DevTools answer): once more, with the

@@ -42,6 +42,23 @@ public enum PageHoverCardMetrics {
     max(cardCornerRadius - pictureInset, 2)
   }
 
+  /// Between a pair's two pictures, side by side (`splitPictureWidth` each).
+  public static let splitGap: CGFloat = 4
+  public static var splitPictureWidth: CGFloat { (pictureWidth - splitGap) / 2 }
+  /// A pair's tiles' height when neither page has a picture: their icons (`splitIconSize`) still show the two.
+  public static let splitIconTileHeight: CGFloat = 84
+  public static let splitIconSize: CGFloat = 32
+
+  /// A pair's two pictures' height, side by side: the taller of the two pages' shapes at half the width, up to the
+  /// single picture's tallest. Nil with no picture.
+  public static func splitPictureHeight(for pointSizes: [CGSize]) -> CGFloat? {
+    let heights = pointSizes.compactMap { size -> CGFloat? in
+      guard size.width > 0, size.height > 0 else { return nil }
+      return (splitPictureWidth * size.height / size.width).rounded()
+    }
+    return heights.max().map { min(maxPictureHeight, $0) }
+  }
+
   /// The picture's height for a page shown at `pointSize`: the page's shape at the picture's width, up to 16:10. Nil
   /// for a size with nothing in it.
   public static func pictureHeight(for pointSize: CGSize) -> CGFloat? {

@@ -46,10 +46,10 @@ struct AppletPickerModalView: View {
       VStack(spacing: 4) {
         HStack(alignment: .center, spacing: 9) {
           Image(systemName: "square.grid.3x2.fill").foregroundColor(theme.accent)
-          Text("Add an applet").foregroundColor(.primary)
+          Text("Add a pinned page").foregroundColor(.primary)
         }
         .font(.title.weight(.bold))
-        Text("\(placesLeft) \(placesLeft == 1 ? "place" : "places") left. Pick an app, or type any address.")
+        Text("\(placesLeft) \(placesLeft == 1 ? "place" : "places") left. Pick a site, or type any address.")
           .foregroundColor(.secondary)
           .padding(.bottom, 10)
         searchField(flat: flat, sections: sections)
@@ -62,7 +62,7 @@ struct AppletPickerModalView: View {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(alignment: .leading, spacing: 0) {
             if flat.isEmpty {
-              Text("No app matches “\(text)”. Type a web address to pin any site.")
+              Text("No site matches “\(text)”. Type a web address to pin any site.")
                 .foregroundColor(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.top, 40)
@@ -128,7 +128,7 @@ struct AppletPickerModalView: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundColor(.secondary)
       NavigableTextField(
-        placeholder: "Search apps, or type an address", text: $text, fontSize: 15, insertionColor: theme.accent,
+        placeholder: "Search sites, or type an address", text: $text, fontSize: 15, insertionColor: theme.accent,
         options: .init(numberOfOptions: flat.count, wrapAround: false, highlightedIndex: $highlight, allowComplete: false,
                        choose: { choose($0, flat: flat) },
                        verticalMove: { index, down in Self.verticalMove(from: index, down: down, sections: sections) }),
@@ -259,7 +259,7 @@ private struct AppletChoiceTile: View {
       if choice.isPinned { AppletPinnedCheck(color: theme.accent).padding(7) }
     }
     .contentShape(shape)
-    .dewToolTip(choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name)
+    .dewToolTip(choice.isPinned ? "\(choice.name) is already pinned" : choice.url.host() ?? choice.name)
   }
 }
 
@@ -290,7 +290,7 @@ private struct AppletAddressRow: View {
         .truncationMode(.middle)
       Spacer(minLength: 8)
       if choice.isPinned {
-        Text("Already an applet").font(.system(size: 12.5)).foregroundColor(.secondary)
+        Text("Already pinned").font(.system(size: 12.5)).foregroundColor(.secondary)
       } else {
         Text("Pin ↩")
           .font(.system(size: 11.5))

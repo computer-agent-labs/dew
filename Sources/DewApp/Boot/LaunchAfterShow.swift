@@ -101,18 +101,27 @@ final class LaunchAfterShow {
     Self.last = report
     guard deferred else { return runNow(.sameTurn) }
     let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
-    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001, { [weak self] _, _ in
+    // Order 2,000,010: strictly after Core Animation's commit (2,000,000), DewBrowser's ghost detach (2,000,001),
+    // Chromium's occlusion update (2,000,002), and DewMessagePump's post-commit continuation (2,000,005), so deferred
+    // launch services never starve the first page's compositor un-occlusion or paint.
+    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_010, { [weak self] _, _ in
       MainActor.assumeIsolated { self?.runNow(.commit) }
     }) else { return runNow(.noObserver) }
     self.observer = observer
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
+  /// Runs once immediately before the deferred steps (not recorded as a named step in `report.steps`).
+  var beforeSteps: (@MainActor () -> Void)?
+
   /// Runs the steps now if they haven't run (an account switch); then nothing.
   func runNow(_ trigger: Trigger) {
     guard !ran else { return }
     ran = true
     if let observer { CFRunLoopObserverInvalidate(observer) }
+    observer = nil
+    beforeSteps?()
+    beforeSteps = nil
     observer = nil
     report.trigger = trigger
     report.ranAt = CACurrentMediaTime()

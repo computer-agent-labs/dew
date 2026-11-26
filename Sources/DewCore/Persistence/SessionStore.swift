@@ -68,10 +68,20 @@ public final class WriteFence: @unchecked Sendable {
   }
 }
 
-/// The library's rows as read (`SessionStore.readLibraryRows`), before any of its objects are made. Values only, read once
-/// and handed to the main thread once (after the reading thread is done with them).
-public struct LibraryRows: @unchecked Sendable {
-  fileprivate let rows: SessionStore.StoredRows
+/// The library's rows as read and pre-parsed off the main actor (`SessionStore.readLibraryRows`), before any main-actor
+/// model objects are made. Values only, read once and handed to the main thread once.
+public struct LibraryRows: Sendable {
+  fileprivate let prepared: SessionStore.PreparedRows
+
+  /// Pre-fetched `appState` value for `key` (`SessionStore.readAppState`), avoiding synchronous launch SQLite reads.
+  public func appStateValue(for key: String) -> String? {
+    prepared.appState[key] ?? nil
+  }
+
+  /// Snapshot of all pre-fetched `appState` entries so callers can discard the full `PreparedRows` graph after load.
+  public var appStateValues: [String: String?] {
+    prepared.appState
+  }
 }
 
 /// Loads the workspace/tab graph at launch and persists model changes write-behind.
@@ -412,7 +422,7 @@ public final class SessionStore {
                  originPreviousTabId: tab.appletOrigin?.previousTabID?.uuidString,
                  originParentTabId: tab.appletOrigin?.parentTabID?.uuidString,
                  originPreviousSiblingId: tab.appletOrigin?.previousSiblingID?.uuidString, locked: tab.locked,
-                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.savedReportJSON,
+                 lockedURL: tab.lockedURL?.absoluteString, dewAgentReport: tab.liveState.pageReport?.persistenceJSON(),
                  overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
   }
 
@@ -433,7 +443,7 @@ public final class SessionStore {
                 createdAt: tweak.createdAt.timeIntervalSince1970, updatedAt: tweak.updatedAt.timeIntervalSince1970)
   }
 
-  static func tweak(from r: TweakRecord) -> Tweak? {
+  nonisolated static func tweak(from r: TweakRecord) -> Tweak? {
     guard let id = UUID(uuidString: r.id), let recipe = value(r.recipe).flatMap(TweakRecipe.init(value:)) else { return nil }
     return Tweak(id: id, recipe: recipe, isOn: r.isOn, version: r.version,
                  versions: (value(r.versions)?.array ?? []).compactMap(TweakVersion.init(value:)), source: TweakSource(value: value(r.source)),
@@ -446,7 +456,7 @@ public final class SessionStore {
                    keepsTitle: item.keepsTitle)
   }
 
-  static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
+  nonisolated static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
     guard let kind = ShelfItem.Kind(rawValue: r.kind) else { return nil }
     let url = r.url.flatMap(URL.init(string:))
     if kind == .page, url == nil { return nil }
@@ -473,7 +483,7 @@ public final class SessionStore {
   }
 
   /// An event from its row (nil when its id, thread, kind or author can't be read: a newer Dew's kind is left out).
-  static func agentThreadEvent(from r: AgentThreadEventRecord) -> AgentThreadEvent? {
+  nonisolated static func agentThreadEvent(from r: AgentThreadEventRecord) -> AgentThreadEvent? {
     guard let id = UUID(uuidString: r.id), let thread = UUID(uuidString: r.threadId), let kind = AgentThreadEvent.Kind(rawValue: r.kind),
           let author = AgentThreadEvent.Author(rawValue: r.author) else { return nil }
     return AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: r.text,
@@ -483,7 +493,7 @@ public final class SessionStore {
   }
 
   /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.
-  static func agentThread(from r: AgentThreadRecord) -> AgentThread? {
+  nonisolated static func agentThread(from r: AgentThreadRecord) -> AgentThread? {
     guard let id = UUID(uuidString: r.id) else { return nil }
     var thread = AgentThread(id: id, kind: AgentThread.Kind(rawValue: r.agentKind) ?? .outside, agentName: r.agentName, title: r.title,
                        sourceWorkspaceID: r.sourceWorkspaceId.flatMap(UUID.init(uuidString:)),
@@ -504,7 +514,7 @@ public final class SessionStore {
     (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
   }
 
-  private static func value(_ json: String) -> LiveValue? {
+  private nonisolated static func value(_ json: String) -> LiveValue? {
     try? JSONDecoder().decode(LiveValue.self, from: Data(json.utf8))
   }
 
@@ -546,7 +556,8 @@ public final class SessionStore {
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
                        createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                       overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
+                       overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
+                       attachedTo: tab.attachedToID?.uuidString)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
@@ -554,7 +565,8 @@ public final class SessionStore {
                      locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
                      folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
-                     overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit)
+                     overriddenTitleAddress: tab.overriddenTitleAddress, overriddenTitleFromVisit: tab.overriddenTitleFromVisit,
+                     attachedTo: tab.attachedToID?.uuidString)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -589,7 +601,7 @@ public final class SessionStore {
     return String(decoding: data, as: UTF8.self)
   }
 
-  static func decode(_ s: String?) -> [String] {
+  nonisolated static func decode(_ s: String?) -> [String] {
     guard let s, let data = s.data(using: .utf8) else { return [] }
     return (try? JSONDecoder().decode([String].self, from: data)) ?? []
   }
@@ -597,7 +609,7 @@ public final class SessionStore {
   // MARK: Load
 
   /// Every row the library is loaded from.
-  struct StoredRows {
+  struct StoredRows: Sendable {
     var workspaces: [WorkspaceRecord]
     var tabs: [TabRecord]
     var folders: [FolderRecord]
@@ -615,6 +627,7 @@ public final class SessionStore {
     var agentThreadEvents: [AgentThreadEventRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
+    var skipped: Int
 
     static func fetch(_ db: Database) throws -> StoredRows {
       var skipped = 0
@@ -633,7 +646,8 @@ public final class SessionStore {
                             agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
                             agentThreadEvents: try readable(AgentThreadEventRecord.order(Column("threadId"), Column("createdAt")), db, skipped: &skipped),
                             settings: try readable(SettingRecord.all(), db, skipped: &skipped),
-                            appState: try readable(AppStateRecord.all(), db, skipped: &skipped))
+                            appState: try readable(AppStateRecord.all(), db, skipped: &skipped),
+                            skipped: skipped)
       if skipped > 0 {
         Logger(subsystem: "com.dewbrowser.macos", category: "persistence").error("load: \(skipped, privacy: .public) unreadable row(s) skipped")
       }
@@ -658,10 +672,260 @@ public final class SessionStore {
     }
   }
 
-  /// The rows `loadLibrary(from:rows:)` makes the library from. A read of the database and nothing else, so any thread:
-  /// at a launch it runs while the engine starts (the app's `LaunchPrefetch`).
+  /// Value-parsed rows ready for `loadLibrary` on the main actor. Built off the main thread in `readLibraryRows` while
+  /// the engine starts (`LaunchPrefetch`), moving thousands of `UUID`/`URL`/JSON parses and dictionary groupings off
+  /// launch's main-thread critical path.
+  struct PreparedRows: Sendable {
+    struct PreparedTab: Sendable {
+      var id: UUID
+      var rawID: String
+      var parentRawID: String?
+      var storedURL: URL?
+      var title: String?
+      var overriddenTitle: String?
+      var overriddenTitleAddress: String?
+      var overriddenTitleFromVisit: Bool
+      var faviconURL: URL?
+      var displayInSideView: Bool
+      var locked: Bool
+      var lockedURL: URL?
+      var collapseChildren: Bool
+      /// `BrowserTab.attachedToID` (`v26-attached-side-page`).
+      var attachedTo: UUID?
+      var lastAccessed: Date?
+      var createdAt: Date
+      var dewAgentReport: String?
+      var membership: FolderMembership?
+      var sortKey: Double
+    }
+
+    struct PreparedDivider: Sendable {
+      var id: UUID
+      var sortKey: Double
+      var name: String
+      var icon: String?
+      var collapsed: Bool
+      var anchor: FolderAnchor
+    }
+
+    struct PreparedFolder: Sendable {
+      var id: UUID
+      var sortKey: Double
+      var name: String
+      var icon: String?
+      var collapsed: Bool
+      var locked: Bool
+      var anchor: FolderAnchor
+      var dividers: [PreparedDivider]
+    }
+
+    struct PreparedWorkspace: Sendable {
+      var id: UUID
+      var title: String?
+      var icon: String?
+      var iconURL: URL?
+      var isPrivate: Bool
+      var profileID: UUID?
+      var autoClosing: Bool
+      var archivedAt: Date?
+      var showBadge: Bool
+      var pinnedExtensionIds: [String]
+      var activeExtensionIds: [String]
+      var sortKey: Double
+      var primaryTabRawID: String?
+      var secondaryTabRawID: String?
+      var createdAt: Date
+      var tabs: [PreparedTab]
+      var hasParentLinks: Bool
+      var folders: [PreparedFolder]
+    }
+
+    struct PreparedApplet: Sendable {
+      var scope: AppletScope
+      var id: UUID
+      var storedURL: URL?
+      var title: String?
+      var overriddenTitle: String?
+      var overriddenTitleAddress: String?
+      var overriddenTitleFromVisit: Bool
+      var faviconURL: URL?
+      var lastAccessed: Date?
+      var createdAt: Date
+      var locked: Bool
+      var lockedURL: URL?
+      var dewAgentReport: String?
+      var sortKey: Double
+      var origin: AppletOrigin?
+    }
+
+    var workspaces: [PreparedWorkspace]
+    var sites: [SiteRecord]
+    var profiles: [BrowserProfile]
+    var deletedProfileIDs: Set<UUID>
+    var defaultProfileID: UUID?
+    var currentWorkspaceID: UUID?
+    var globalPinnedExtensionIds: [String]
+    var linkPreviewMode: LinkPreviewMode?
+    var tweaksOff: Bool
+    var savedFolderKeys: [UUID: Double]
+    var applets: [PreparedApplet]
+    var linkRules: [LinkRule]
+    var tweaks: [Tweak]
+    var agentThreads: [AgentThread]
+    var agentThreadEvents: [AgentThreadEvent]
+    var shelfItems: [ShelfItem]
+    var heldBookmarkIDs: Set<String>
+    var appState: [String: String?]
+    var skipped: Int
+    var linkRuleIDs: [String]
+    var appletIDs: [String]
+    var profileIDs: [String]
+    var tweakIDs: [String]
+
+    init(rows: StoredRows) {
+      let decoder = JSONDecoder()
+      func decodeJSON<T: Decodable>(_ type: T.Type, from string: String?) -> T? {
+        guard let string, let data = string.data(using: .utf8) else { return nil }
+        return try? decoder.decode(type, from: data)
+      }
+
+      var tabsByWorkspace: [String: [TabRecord]] = [:]
+      tabsByWorkspace.reserveCapacity(rows.workspaces.count)
+      for t in rows.tabs { tabsByWorkspace[t.workspaceId, default: []].append(t) }
+      var foldersByWorkspace: [String: [FolderRecord]] = [:]
+      for f in rows.folders { foldersByWorkspace[f.workspaceId, default: []].append(f) }
+      var dividersByFolder: [String: [DividerRecord]] = [:]
+      for d in rows.dividers { dividersByFolder[d.folderId, default: []].append(d) }
+
+      var preparedWorkspaces: [PreparedWorkspace] = []
+      preparedWorkspaces.reserveCapacity(rows.workspaces.count)
+      var pageIDs = Set<UUID>()
+      let needsPageIDs = !rows.applets.isEmpty
+      if needsPageIDs { pageIDs.reserveCapacity(rows.tabs.count) }
+
+      for r in rows.workspaces {
+        guard let id = UUID(uuidString: r.id) else { continue }
+        let rawTabs = tabsByWorkspace[r.id] ?? []
+        var preparedTabs: [PreparedTab] = []
+        preparedTabs.reserveCapacity(rawTabs.count)
+        var hasParentLinks = false
+        for tr in rawTabs {
+          guard let tid = UUID(uuidString: tr.id) else { continue }
+          if needsPageIDs { pageIDs.insert(tid) }
+          if tr.parentId != nil { hasParentLinks = true }
+          let membership = tr.folderId.flatMap(UUID.init(uuidString:)).map {
+            FolderMembership(folderID: $0, dividerID: tr.dividerId.flatMap(UUID.init(uuidString:)))
+          }
+          let report: String? = r.isPrivate ? nil : tr.dewAgentReport
+          preparedTabs.append(PreparedTab(
+            id: tid, rawID: tr.id, parentRawID: tr.parentId,
+            storedURL: BrowserTab.storedURL(tr.url.flatMap(URL.init(string:))),
+            title: tr.title, overriddenTitle: tr.overriddenTitle,
+            overriddenTitleAddress: tr.overriddenTitleAddress, overriddenTitleFromVisit: tr.overriddenTitleFromVisit,
+            faviconURL: tr.faviconURL.flatMap(URL.init(string:)), displayInSideView: tr.displayInSideView,
+            locked: tr.locked, lockedURL: BrowserTab.internalURL(tr.lockedURL.flatMap(URL.init(string:))),
+            collapseChildren: tr.collapseChildren, attachedTo: tr.attachedTo.flatMap(UUID.init(uuidString:)),
+            lastAccessed: tr.lastAccessed,
+            createdAt: tr.createdAt, dewAgentReport: report, membership: membership, sortKey: tr.sortKey))
+        }
+
+        var seenFolderOrDivider = Set<UUID>()
+        let preparedFolders: [PreparedFolder] = (foldersByWorkspace[r.id] ?? []).compactMap { f in
+          guard let fid = UUID(uuidString: f.id), seenFolderOrDivider.insert(fid).inserted else { return nil }
+          let divs: [PreparedDivider] = (dividersByFolder[f.id] ?? []).compactMap { d in
+            guard let did = UUID(uuidString: d.id), seenFolderOrDivider.insert(did).inserted else { return nil }
+            return PreparedDivider(id: did, sortKey: d.sortKey, name: d.name, icon: d.icon, collapsed: d.collapsed,
+                                   anchor: FolderAnchor(before: d.anchorBefore.flatMap(UUID.init(uuidString:)),
+                                                        after: d.anchorAfter.flatMap(UUID.init(uuidString:))))
+          }
+          return PreparedFolder(id: fid, sortKey: f.sortKey, name: f.name, icon: f.icon, collapsed: f.collapsed,
+                                locked: f.locked,
+                                anchor: FolderAnchor(before: f.anchorBefore.flatMap(UUID.init(uuidString:)),
+                                                     after: f.anchorAfter.flatMap(UUID.init(uuidString:))),
+                                dividers: divs)
+        }
+
+        preparedWorkspaces.append(PreparedWorkspace(
+          id: id, title: r.title, icon: r.icon, iconURL: r.iconURL.flatMap(URL.init(string:)),
+          isPrivate: r.isPrivate, profileID: r.profileId.flatMap(UUID.init(uuidString:)),
+          autoClosing: r.autoClosing, archivedAt: r.archivedAt, showBadge: r.showBadge,
+          pinnedExtensionIds: decodeJSON([String].self, from: r.pinnedExtensionIds) ?? [],
+          activeExtensionIds: decodeJSON([String].self, from: r.activeExtensionIds) ?? [],
+          sortKey: r.sortKey, primaryTabRawID: r.primaryTabId, secondaryTabRawID: r.secondaryTabId,
+          createdAt: r.createdAt, tabs: preparedTabs, hasParentLinks: hasParentLinks, folders: preparedFolders))
+      }
+
+      let state = Dictionary(rows.appState.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+      let settings = Dictionary(rows.settings.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+      func setting<T: Decodable>(_ key: String, as type: T.Type) -> T? {
+        settings[key].flatMap { $0 }.flatMap { decodeJSON(type, from: $0) }
+      }
+
+      var savedKeys: [UUID: Double] = [:]
+      savedKeys.reserveCapacity(rows.folders.count + rows.dividers.count)
+      for f in rows.folders {
+        if let id = UUID(uuidString: f.id), savedKeys[id] == nil { savedKeys[id] = f.sortKey }
+      }
+      for d in rows.dividers {
+        if let id = UUID(uuidString: d.id), savedKeys[id] == nil { savedKeys[id] = d.sortKey }
+      }
+
+      var seenApplets = pageIDs
+      var preparedApplets: [PreparedApplet] = []
+      if !rows.applets.isEmpty {
+        preparedApplets.reserveCapacity(rows.applets.count)
+        for r in rows.applets {
+          guard let scope = AppletScope(storageKey: r.scope), let id = UUID(uuidString: r.id),
+                seenApplets.insert(id).inserted else { continue }
+          let origin = r.originWorkspaceId.flatMap(UUID.init(uuidString:)).map {
+            AppletOrigin(workspaceID: $0, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
+                         parentTabID: r.originParentTabId.flatMap(UUID.init(uuidString:)),
+                         previousSiblingID: r.originPreviousSiblingId.flatMap(UUID.init(uuidString:)))
+          }
+          preparedApplets.append(PreparedApplet(
+            scope: scope, id: id, storedURL: BrowserTab.storedURL(r.url.flatMap(URL.init(string:))),
+            title: r.title, overriddenTitle: r.overriddenTitle,
+            overriddenTitleAddress: r.overriddenTitleAddress, overriddenTitleFromVisit: r.overriddenTitleFromVisit,
+            faviconURL: r.faviconURL.flatMap(URL.init(string:)), lastAccessed: r.lastAccessed,
+            createdAt: r.createdAt, locked: r.locked, lockedURL: BrowserTab.internalURL(r.lockedURL.flatMap(URL.init(string:))),
+            dewAgentReport: r.dewAgentReport,
+            sortKey: r.sortKey, origin: origin))
+        }
+      }
+
+      let shelfItems = rows.bookmarks.compactMap(SessionStore.shelfItem(from:))
+      let heldBookmarkIDs = Set(rows.bookmarkIDs).subtracting(shelfItems.map(\.id))
+
+      self.workspaces = preparedWorkspaces
+      self.sites = rows.sites
+      self.profiles = rows.profiles.compactMap(SessionStore.profile(from:))
+      self.deletedProfileIDs = Set(rows.deletedProfiles.compactMap { UUID(uuidString: $0.id) })
+      self.defaultProfileID = setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:))
+      self.currentWorkspaceID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
+      self.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
+      self.linkPreviewMode = setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:))
+      self.tweaksOff = setting(SettingKey.tweaksOff, as: Bool.self) ?? false
+      self.savedFolderKeys = savedKeys
+      self.applets = preparedApplets
+      self.linkRules = rows.linkRules.compactMap(SessionStore.linkRule(from:))
+      self.tweaks = rows.tweaks.compactMap(SessionStore.tweak(from:))
+      self.agentThreads = rows.agentThreads.compactMap(SessionStore.agentThread(from:))
+      self.agentThreadEvents = rows.agentThreadEvents.compactMap(SessionStore.agentThreadEvent(from:))
+      self.shelfItems = shelfItems
+      self.heldBookmarkIDs = heldBookmarkIDs
+      self.appState = state
+      self.skipped = rows.skipped
+      self.linkRuleIDs = rows.linkRules.map(\.id)
+      self.appletIDs = rows.applets.map(\.id)
+      self.profileIDs = rows.profiles.map(\.id)
+      self.tweakIDs = rows.tweaks.map(\.id)
+    }
+  }
+
+  /// The rows `loadLibrary(from:rows:)` makes the library from, pre-parsed into value types. A read of the database
+  /// and pure value parsing, so any thread: at a launch it runs while the engine starts (the app's `LaunchPrefetch`).
   nonisolated public static func readLibraryRows(from database: AppDatabase) throws -> LibraryRows {
-    LibraryRows(rows: try database.writer.read(StoredRows.fetch))
+    LibraryRows(prepared: PreparedRows(rows: try database.writer.read(StoredRows.fetch)))
   }
 
   /// A page's saved report: shown when this build has Dew Agent (`restorePageReport`), else kept as it was saved
@@ -676,112 +940,142 @@ public final class SessionStore {
   /// from the same database with nothing written to it since). Repairs tree invariants (depth ≤ 1, children contiguous
   /// after their parent, same area as the parent).
   public static func loadLibrary(from database: AppDatabase, rows early: LibraryRows? = nil) throws -> BrowserLibrary {
-    let rows = try early?.rows ?? database.writer.read(StoredRows.fetch)
+    let prepared = try early?.prepared ?? PreparedRows(rows: database.writer.read(StoredRows.fetch))
     let library = BrowserLibrary()
-    var tabsByWorkspace: [String: [TabRecord]] = [:]
-    for t in rows.tabs { tabsByWorkspace[t.workspaceId, default: []].append(t) }
-    var foldersByWorkspace: [String: [FolderRecord]] = [:]
-    for f in rows.folders { foldersByWorkspace[f.workspaceId, default: []].append(f) }
-    var dividersByFolder: [String: [DividerRecord]] = [:]
-    for d in rows.dividers { dividersByFolder[d.folderId, default: []].append(d) }
 
     var active: [Workspace] = []
     var archived: [Workspace] = []
     var legacyQuick: [Workspace] = []
+    active.reserveCapacity(prepared.workspaces.count)
     library.changeLog.withoutRecording {
-      for r in rows.workspaces {
-        guard let id = UUID(uuidString: r.id) else { continue }
-        let ws = Workspace(id: id, title: r.title, icon: r.icon, createdAt: r.createdAt)
-        ws.iconURL = r.iconURL.flatMap(URL.init(string:))
-        ws.isPrivate = r.isPrivate
-        ws.profileID = r.profileId.flatMap(UUID.init(uuidString:))
+      for r in prepared.workspaces {
+        let ws = Workspace(id: r.id, title: r.title, icon: r.icon, createdAt: r.createdAt)
+        if let iconURL = r.iconURL { ws.iconURL = iconURL }
+        if r.isPrivate { ws.isPrivate = true }
+        if let profileID = r.profileID { ws.profileID = profileID }
         // Only an incognito workspace closes when emptied; SigmaOS imports' and earlier builds' quick workspaces load as
         // ordinary ones, written back so the next save stores false.
-        ws.closesWhenEmpty = r.autoClosing && r.isPrivate
+        if r.autoClosing && r.isPrivate { ws.closesWhenEmpty = true }
         if r.autoClosing && !r.isPrivate { legacyQuick.append(ws) }
-        ws.archivedTimestamp = r.archivedAt
-        ws.showBadge = r.showBadge
-        ws.pinnedExtensionIds = decode(r.pinnedExtensionIds)
-        ws.activeExtensionIds = decode(r.activeExtensionIds)
+        if let archivedAt = r.archivedAt { ws.archivedTimestamp = archivedAt }
+        if r.showBadge { ws.showBadge = true }
+        if !r.pinnedExtensionIds.isEmpty { ws.pinnedExtensionIds = r.pinnedExtensionIds }
+        if !r.activeExtensionIds.isEmpty { ws.activeExtensionIds = r.activeExtensionIds }
         ws.sortKey = r.sortKey
 
+        let needsByID = r.hasParentLinks || r.primaryTabRawID != nil || r.secondaryTabRawID != nil
         var byID: [String: BrowserTab] = [:]
+        if needsByID { byID.reserveCapacity(r.tabs.count) }
+        var parentByTabID: [UUID: String] = [:]
         var tabs: [BrowserTab] = []
-        for tr in tabsByWorkspace[r.id] ?? [] {
-          guard let tid = UUID(uuidString: tr.id) else { continue }
-          let tab = BrowserTab(id: tid, url: tr.url.flatMap(URL.init(string:)), title: tr.title, createdAt: tr.createdAt)
-          tab.overriddenTitle = tr.overriddenTitle
-          tab.overriddenTitleAddress = tr.overriddenTitleAddress
-          tab.overriddenTitleFromVisit = tr.overriddenTitleFromVisit
-          tab.dropVisitNameIfLeft()  // a visit's name kept for a page the tab is no longer on (`v17-tab-title-from-visit`)
-          tab.faviconURL = tr.faviconURL.flatMap(URL.init(string:))
-          tab.displayInSideView = tr.displayInSideView
-          tab.locked = tr.locked
-          tab.lockedURL = tr.lockedURL.flatMap(URL.init(string:))
-          tab.collapseChildren = tr.collapseChildren
-          tab.lastAccessed = tr.lastAccessed
-          if !ws.isPrivate, let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
-          if let folder = tr.folderId.flatMap(UUID.init(uuidString:)) {
-            tab.setMembership(FolderMembership(folderID: folder, dividerID: tr.dividerId.flatMap(UUID.init(uuidString:))))
+        tabs.reserveCapacity(r.tabs.count)
+        for tr in r.tabs {
+          let tab = BrowserTab(restoring: tr.id, storedURL: tr.storedURL, title: tr.title, createdAt: tr.createdAt)
+          if let overriddenTitle = tr.overriddenTitle { tab.overriddenTitle = overriddenTitle }
+          if let overriddenTitleAddress = tr.overriddenTitleAddress { tab.overriddenTitleAddress = overriddenTitleAddress }
+          if tr.overriddenTitleFromVisit {
+            tab.overriddenTitleFromVisit = true
+            tab.dropVisitNameIfLeft()  // a visit's name kept for a page the tab is no longer on (`v17-tab-title-from-visit`)
           }
+          if let faviconURL = tr.faviconURL { tab.faviconURL = faviconURL }
+          if tr.displayInSideView { tab.displayInSideView = true }
+          if tr.locked { tab.locked = true }
+          if let lockedURL = tr.lockedURL { tab.lockedURL = lockedURL }
+          if tr.collapseChildren { tab.collapseChildren = true }
+          if let attachedTo = tr.attachedTo { tab.attachedToID = attachedTo }
+          if let lastAccessed = tr.lastAccessed { tab.lastAccessed = lastAccessed }
+          if let report = tr.dewAgentReport { Self.restoreReport(report, on: tab) }
+          if let membership = tr.membership { tab.setMembership(membership) }
           tab.sortKey = tr.sortKey
-          byID[tr.id] = tab
+          if needsByID { byID[tr.rawID] = tab }
+          if let parentRawID = tr.parentRawID { parentByTabID[tr.id] = parentRawID }
           tabs.append(tab)
         }
-        let parentIDs = (tabsByWorkspace[r.id] ?? []).reduce(into: [String: String]()) { $0[$1.id] = $1.parentId }
-        TabTreeRepair.link(tabs, parentID: { parentIDs[$0.id.uuidString].flatMap { byID[$0] } })
+        if r.hasParentLinks {
+          TabTreeRepair.link(tabs, parentID: { parentByTabID[$0.id].flatMap { byID[$0] } })
+        }
         ws.restoreTabs(tabs)
-        ws.restoreFolders(folders(foldersByWorkspace[r.id] ?? [], dividers: dividersByFolder))
+        if !r.folders.isEmpty {
+          ws.restoreFolders(r.folders.map { f in
+            let folder = PageFolder(id: f.id, name: f.name, icon: f.icon, isCollapsed: f.collapsed, isLocked: f.locked)
+            folder.sortKey = f.sortKey
+            folder.anchor = f.anchor
+            if !f.dividers.isEmpty {
+              folder.restoreDividers(f.dividers.map { d in
+                let divider = PageDivider(id: d.id, name: d.name, icon: d.icon, isCollapsed: d.collapsed, anchor: d.anchor)
+                divider.sortKey = d.sortKey
+                return divider
+              })
+            }
+            return folder
+          })
+        }
         FolderLayout.repair(ws)
-        ws.primaryTab = r.primaryTabId.flatMap { byID[$0] }
-        ws.secondaryTab = r.secondaryTabId.flatMap { byID[$0] }
+        ws.primaryTab = r.primaryTabRawID.flatMap { byID[$0] }
+        ws.secondaryTab = r.secondaryTabRawID.flatMap { byID[$0] }
+        // A page attached to a main page shows only beside it (`Workspace.secondaryTabs`): not beside another one.
+        if let side = ws.secondaryTab, let main = ws.attachedMain(of: side), main !== ws.primaryTab { ws.secondaryTab = nil }
         if r.archivedAt != nil { archived.append(ws) } else { active.append(ws) }
       }
     }
     // Regular workspaces before Dew's own, which keep their fixed order (Quick, then Shared with me: `specialRank`).
     active = active.filter { !$0.isSpecial } + active.filter(\.isSpecial).sorted { $0.specialRank < $1.specialRank }
-    let state = Dictionary(rows.appState.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
-    let settings = Dictionary(rows.settings.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
-    func setting<T: Decodable>(_ key: String, as type: T.Type) -> T? {
-      settings[key].flatMap { $0 }.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
-    }
-    let currentID = state[AppStateKey.currentWorkspaceId].flatMap { $0 }.flatMap(UUID.init(uuidString:))
-    let current = active.first { $0.id == currentID } ?? active.first { !$0.isSpecial } ?? active.first
+    let current = active.first { $0.id == prepared.currentWorkspaceID } ?? active.first { !$0.isSpecial } ?? active.first
 
     var prefs: [PagePreference] = []
+    prefs.reserveCapacity(prepared.sites.count)
     var defaultPref: PagePreference?
-    for r in rows.sites {
+    for r in prepared.sites {
       let p = pagePreference(from: r)
       if p.isDefault { defaultPref = p } else { prefs.append(p) }
     }
-    library.restoreProfiles(rows.profiles.compactMap(profile(from:)),
-                            defaultID: setting(SettingKey.defaultProfileId, as: String.self).flatMap(UUID.init(uuidString:)),
-                            deleted: Set(rows.deletedProfiles.compactMap { UUID(uuidString: $0.id) }))
+    library.restoreProfiles(prepared.profiles, defaultID: prepared.defaultProfileID, deleted: prepared.deletedProfileIDs)
     // Adopts the profiles of workspaces whose profile isn't in the list (recorded: written with the next flush).
     library.restore(workspaces: active, archived: archived, current: current, pagePreferences: prefs)
     // Folders and dividers given new places on the way in (tied ones): recorded, so the order shown is the one saved.
-    let savedKeys = Dictionary((rows.folders.map { ($0.id, $0.sortKey) } + rows.dividers.map { ($0.id, $0.sortKey) })
-      .compactMap { id, key in UUID(uuidString: id).map { ($0, key) } }, uniquingKeysWith: { a, _ in a })
-    for folder in (active + archived).flatMap(\.folders) {
-      if savedKeys[folder.id] != folder.sortKey { folder.touch() }
-      for divider in folder.dividers where savedKeys[divider.id] != divider.sortKey { divider.touch() }
+    if !prepared.savedFolderKeys.isEmpty {
+      for ws in active + archived where !ws.folders.isEmpty {
+        for folder in ws.folders {
+          if prepared.savedFolderKeys[folder.id] != folder.sortKey { folder.touch() }
+          for divider in folder.dividers where prepared.savedFolderKeys[divider.id] != divider.sortKey { divider.touch() }
+        }
+      }
     }
     library.changeLog.withoutRecording {
       if let defaultPref { library.defaultPagePreference = defaultPref }
-      library.globalPinnedExtensionIds = setting(SettingKey.globalPinnedExtensionIds, as: [String].self) ?? []
-      let pageIDs = Set((active + archived).flatMap(\.tabs).map(\.id))
-      library.restoreApplets(applets(rows.applets, excluding: pageIDs, owners: Set(library.profiles.map(\.id))))
-      library.restoreLinkRules(rows.linkRules.compactMap(linkRule(from:)),
-                               previewMode: setting(SettingKey.linkPreviewMode, as: String.self).flatMap(LinkPreviewMode.init(rawValue:)))
-      library.restoreTweaks(rows.tweaks.compactMap(tweak(from:)), off: setting(SettingKey.tweaksOff, as: Bool.self) ?? false)
-      library.restoreAgentThreads(rows.agentThreads.compactMap(agentThread(from:)))
-      library.restoreAgentThreadEvents(rows.agentThreadEvents.compactMap(agentThreadEvent(from:)))
+      library.globalPinnedExtensionIds = prepared.globalPinnedExtensionIds
+      if !prepared.applets.isEmpty {
+        let owners = Set(library.profiles.map(\.id))
+        var sets: [AppletScope: [BrowserTab]] = [:]
+        for a in prepared.applets {
+          if case .profile(let owner) = a.scope, !owners.contains(owner) { continue }
+          let tab = BrowserTab(restoring: a.id, storedURL: a.storedURL, title: a.title, createdAt: a.createdAt)
+          if let overriddenTitle = a.overriddenTitle { tab.overriddenTitle = overriddenTitle }
+          if let overriddenTitleAddress = a.overriddenTitleAddress { tab.overriddenTitleAddress = overriddenTitleAddress }
+          if a.overriddenTitleFromVisit {
+            tab.overriddenTitleFromVisit = true
+            tab.dropVisitNameIfLeft()
+          }
+          if let faviconURL = a.faviconURL { tab.faviconURL = faviconURL }
+          if let lastAccessed = a.lastAccessed { tab.lastAccessed = lastAccessed }
+          if a.locked { tab.locked = true }
+          if let lockedURL = a.lockedURL { tab.lockedURL = lockedURL }
+          if let report = a.dewAgentReport { Self.restoreReport(report, on: tab) }
+          tab.sortKey = a.sortKey
+          if let origin = a.origin { tab.appletOrigin = origin }
+          sets[a.scope, default: []].append(tab)
+        }
+        library.restoreApplets(sets)
+      }
+      library.restoreLinkRules(prepared.linkRules, previewMode: prepared.linkPreviewMode)
+      library.restoreTweaks(prepared.tweaks, off: prepared.tweaksOff)
+      library.restoreAgentThreads(prepared.agentThreads)
+      library.restoreAgentThreadEvents(prepared.agentThreadEvents)
     }
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).
     library.settleInterruptedAgentThreads()
     // Outside `withoutRecording`: what it moves is logged, so the move is saved.
-    let shelfItems = rows.bookmarks.compactMap(shelfItem(from:))
-    library.restoreShelves(shelfItems, held: Set(rows.bookmarkIDs).subtracting(shelfItems.map(\.id)))
+    library.restoreShelves(prepared.shelfItems, held: prepared.heldBookmarkIDs)
     // Sites' "Add to workspace" and profiles' sites from before rules become rules (recorded: written with the next flush).
     library.adoptLegacyLinkRules()
     settleLegacyQuickWorkspaces(legacyQuick, in: library)
@@ -793,6 +1087,10 @@ public final class SessionStore {
   /// nothing but unused New Pages (no Dew Agent report, no subpage), no folder, and no rule or site naming it. A window that
   /// showed it opens as a new window does (`BrowserWindows`). Recorded, so the rows are saved that way.
   static func settleLegacyQuickWorkspaces(_ legacy: [Workspace], in library: BrowserLibrary) {
+    guard !legacy.isEmpty else {
+      if library.promotedLegacyQuickWorkspaces != 0 { library.promotedLegacyQuickWorkspaces = 0 }
+      return
+    }
     let prefs = library.pagePreferences + [library.defaultPagePreference]
     library.promotedLegacyQuickWorkspaces = legacy.filter { library.contains($0) }.count
     for ws in legacy {
@@ -808,13 +1106,37 @@ public final class SessionStore {
     }
   }
 
+  /// True when every raw row id in `rawIDs` is already canonical, unique, and present in `kept`, so `tidy` would perform
+  /// zero SQLite deletes and zero updates.
+  private static func tableIsAlreadyTidy(_ rawIDs: [String], keeping kept: Set<UUID>) -> Bool {
+    guard rawIDs.count <= kept.count else { return false }
+    var seen = Set<UUID>()
+    seen.reserveCapacity(rawIDs.count)
+    for id in rawIDs {
+      guard let uuid = UUID(uuidString: id), uuid.uuidString == id,
+            kept.contains(uuid), seen.insert(uuid).inserted else {
+        return false
+      }
+    }
+    return true
+  }
+
   /// After loading (`loadLibrary` only reads): the rule, applet and profile rows it left out (a repeated or empty rule,
   /// an applet past six, of a profile that's gone or also a page, a deleted or repeated profile, an unreadable id) are
   /// deleted, since rows are written item by item and nothing else would ever delete them. A kept row whose id isn't
   /// written the way saving writes it (lowercase) gets that id, so saving it updates that row rather than adding one.
-  public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase) throws {
+  /// When `rows` came from `readLibraryRows` right before `loadLibrary` and already prove every row in all four tables
+  /// is canonical, unique, and kept (with zero skipped rows), skips opening a SQLite write transaction at launch.
+  public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase, rows early: LibraryRows? = nil) throws {
     let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)),
                 tweaks: Set(library.tweaks.map(\.id)))
+    if let early, early.prepared.skipped == 0,
+       tableIsAlreadyTidy(early.prepared.linkRuleIDs, keeping: kept.rules),
+       tableIsAlreadyTidy(early.prepared.appletIDs, keeping: kept.applets),
+       tableIsAlreadyTidy(early.prepared.profileIDs, keeping: kept.profiles),
+       tableIsAlreadyTidy(early.prepared.tweakIDs, keeping: kept.tweaks) {
+      return
+    }
     try database.writer.write { db in
       func tidy(_ table: String, keeping ids: Set<UUID>) throws {
         var written = Set<UUID>()
@@ -858,7 +1180,7 @@ public final class SessionStore {
     }
   }
 
-  static func profile(from r: ProfileRecord) -> BrowserProfile? {
+  nonisolated static func profile(from r: ProfileRecord) -> BrowserProfile? {
     guard let id = UUID(uuidString: r.id) else { return nil }
     var profile = BrowserProfile(id: id, name: r.name, color: ProfileColor(rawValue: r.color) ?? .blue, createdAt: r.createdAt,
                                  sites: r.sites.map(decode) ?? [])
@@ -866,42 +1188,9 @@ public final class SessionStore {
     return profile
   }
 
-  static func linkRule(from r: LinkRuleRecord) -> LinkRule? {
+  nonisolated static func linkRule(from r: LinkRuleRecord) -> LinkRule? {
     guard let id = UUID(uuidString: r.id), let workspace = UUID(uuidString: r.workspaceId) else { return nil }
     return LinkRule(id: id, match: LinkRule.Match(rawValue: r.match) ?? .contains, text: r.text, workspaceID: workspace, sortKey: r.sortKey)
-  }
-
-  /// Applets from their rows, by set, in order. A page that is also in a workspace (a crash between the two writes)
-  /// stays a page; the set of a profile that no longer exists is dropped.
-  static func applets(_ records: [AppletRecord], excluding existing: Set<UUID>, owners: Set<UUID>) -> [AppletScope: [BrowserTab]] {
-    var seen = existing
-    var sets: [AppletScope: [BrowserTab]] = [:]
-    for r in records {
-      guard let scope = AppletScope(storageKey: r.scope), let id = UUID(uuidString: r.id), seen.insert(id).inserted else { continue }
-      if case .profile(let owner) = scope, !owners.contains(owner) { continue }
-      sets[scope, default: []].append(applet(from: r))
-    }
-    return sets
-  }
-
-  static func applet(from r: AppletRecord) -> BrowserTab {
-    let tab = BrowserTab(id: UUID(uuidString: r.id) ?? UUID(), url: r.url.flatMap(URL.init(string:)), title: r.title, createdAt: r.createdAt)
-    tab.overriddenTitle = r.overriddenTitle
-    tab.overriddenTitleAddress = r.overriddenTitleAddress
-    tab.overriddenTitleFromVisit = r.overriddenTitleFromVisit
-    tab.dropVisitNameIfLeft()
-    tab.faviconURL = r.faviconURL.flatMap(URL.init(string:))
-    tab.lastAccessed = r.lastAccessed
-    tab.locked = r.locked
-    tab.lockedURL = r.lockedURL.flatMap(URL.init(string:))
-    if let report = r.dewAgentReport { Self.restoreReport(report, on: tab) }
-    tab.sortKey = r.sortKey
-    if let workspace = r.originWorkspaceId.flatMap(UUID.init(uuidString:)) {
-      tab.appletOrigin = AppletOrigin(workspaceID: workspace, previousTabID: r.originPreviousTabId.flatMap(UUID.init(uuidString:)),
-                                      parentTabID: r.originParentTabId.flatMap(UUID.init(uuidString:)),
-                                      previousSiblingID: r.originPreviousSiblingId.flatMap(UUID.init(uuidString:)))
-    }
-    return tab
   }
 
   public func readAppState(_ key: String) -> String? {

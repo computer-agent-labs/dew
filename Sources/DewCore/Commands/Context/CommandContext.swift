@@ -29,6 +29,8 @@ public protocol CommandContext: AnyObject {
   func tab(_ id: UUID) -> TabSummary?
   /// `tabs.filter { $0.workspaceID == workspaceID }` (default); apps with many tabs should avoid summarising them all.
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary]
+  /// Visible pages of `workspaceID` in sidebar order (respecting folder order, closed folders and collapsed subpages).
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID]
   /// The few facts command rows ask of a workspace's tabs (is there one, a clearable one, a fresh New Page), without
   /// summarising them: `tabs(inWorkspace:)` builds a summary of every page for a yes/no, several times as the command
   /// bar or the cheat sheet opens (shell-perf: 9 ms of ⌘T's key handler on a 492-page workspace).
@@ -128,6 +130,8 @@ public protocol CommandContext: AnyObject {
   /// Show the find bar for the tab (prefilled from the find pasteboard).
   func startFind(_ tabID: UUID)
   func zoom(_ tabID: UUID, _ action: ZoomAction)
+  func canFitPageWidth(_ tabID: UUID) -> Bool
+  func fitPageWidth(_ tabID: UUID)
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
   func showDevTools(_ tabID: UUID)
@@ -181,9 +185,11 @@ public protocol CommandContext: AnyObject {
   /// Make the web view of `area` first responder. Returns whether focus is now on `area`.
   @discardableResult func setKeyboardFocus(_ area: FocusArea) -> Bool
   func toggleFullScreen()
-  /// New Window (⌥⌘N, 2026-10-23): another browser window on the same session, showing a workspace no window
-  /// shows (a new quick workspace when every one is shown).
+  /// New Window: another browser window on the same session, showing a workspace no window
+  /// shows (a new workspace when every one is shown).
   func openNewWindow()
+  /// New Private Window (⇧⌘N in Classic): another browser window on a new private workspace.
+  func openNewPrivateWindow()
   /// Close Window (⇧⌘W): the active browser window; the last one quits the app, as its close light does.
   func closeWindow()
   /// Pop a tab out into / back from a mini-window.
@@ -497,6 +503,7 @@ public extension CommandContext {
 public extension CommandContext {
   func dismissToast(id: String) {}
   func showToastSoon(_ toast: ToastRequest) { showToast(toast) }
+  func openNewPrivateWindow() {}
 }
 
 /// The Custom theme (`ColorSchemeSetting.custom`) and its picker. The app keeps the theme in its preferences and shows the
@@ -629,5 +636,8 @@ public extension CommandContext {
   var miniWindowOrPrimaryTabID: UUID? { miniWindowTabID ?? primaryTabID }
   var isSelectMode: Bool { !selectedTabIDs.isEmpty }
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs.filter { $0.workspaceID == workspaceID } }
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
+    tabs(inWorkspace: workspaceID).filter { $0.isInSideView == side }.map(\.id)
+  }
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] { tabs(inWorkspace: workspaceID).map(TabFlags.init) }
 }

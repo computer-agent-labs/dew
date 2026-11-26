@@ -67,27 +67,42 @@ struct FloatingSidebarBackground: View {
 }
 
 /// The floating sidebar panel's shadow on the page, drawn outside the panel only: glass shows what's under it, so a
-/// shadow-casting fill beneath would show through.
+/// shadow-casting fill beneath would show through. Uses a pre-rendered 9-slice `CGImage` (`OuterShadowSlice`) so sliding
+/// or resizing the floating sidebar runs zero live Gaussian blur or `.destinationOut` mask passes per frame.
 struct FloatingSidebarShadow: View {
   let cornerRadius: CGFloat
   /// How far the shadow can reach past the panel: what the mask lets through, past the blur's tail (radius 18, 4 down).
   /// A hidden panel is moved this far past the window's edge.
   static let reach: CGFloat = 48
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+
+  static func spec(dark: Bool) -> OuterShadowSlice.Spec {
+    OuterShadowSlice.Spec(primaryOpacity: dark ? 0.35 : 0.14, primaryRadius: 18, primaryY: 4,
+                          secondaryOpacity: dark ? 0.3 : 0.08, secondaryRadius: 2, secondaryY: 1, reach: reach)
+  }
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
     let dark = colorScheme == .dark
-    shape.fill(Color.black)
-      .shadow(color: .black.opacity(dark ? 0.35 : 0.14), radius: 18, y: 4)
-      .shadow(color: .black.opacity(dark ? 0.3 : 0.08), radius: 2, y: 1)
-      .mask {
-        Rectangle()
-          .padding(-Self.reach)
-          .overlay { shape.blendMode(.destinationOut) }
-          .compositingGroup()
+    let spec = Self.spec(dark: dark)
+    let extent = OuterShadowSlice.cornerExtent(spec: spec, cornerRadius: cornerRadius)
+    GeometryReader { proxy in
+      if proxy.size.width >= 2 * extent, proxy.size.height >= 2 * extent,
+         let image = OuterShadowSlice.slice(spec: spec, cornerRadius: cornerRadius, style: WindowCorners.style, scale: displayScale) {
+        let cap = Self.reach + extent
+        Image(decorative: image, scale: displayScale)
+          .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+          .frame(width: proxy.size.width + 2 * Self.reach, height: proxy.size.height + 2 * Self.reach)
+          .offset(x: -Self.reach, y: -Self.reach)
+      } else {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
+        shape.fill(Color.black)
+          .shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, y: spec.primaryY)
+          .shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+          .maskedOutside(reach: Self.reach) { shape.fill(Color.black) }
       }
-      .allowsHitTesting(false)
+    }
+    .allowsHitTesting(false)
   }
 }
 
@@ -160,20 +175,114 @@ struct PanelGlassFrame {
 
 /// A floating glass panel's shadow: a faint shadow all around `shape`, a little more below, and a thin contact shadow
 /// at its edge, drawn outside the shape only: glass shows what's under it, so a shadow beneath showed through and
-/// greyed the panel.
+/// greyed the panel. Rounded-rectangle panels large enough for two corners use a
+/// cached 9-slice `CGImage` (`OuterShadowSlice`) so opening/resizing modals and typing in Lazy Search run zero live
+/// Gaussian blurs or `.destinationOut` masks.
 struct GlassPanelShadow<S: Shape>: View {
   let shape: S
   /// How far the shadow can reach past the shape (past the blur's tail: radius 16, 3 down).
   static var reach: CGFloat { 40 }
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+
+  static func spec(dark: Bool) -> OuterShadowSlice.Spec {
+    OuterShadowSlice.Spec(primaryOpacity: dark ? 0.32 : 0.11, primaryRadius: 16, primaryY: 3,
+                          secondaryOpacity: dark ? 0.3 : 0.07, secondaryRadius: 1.5, secondaryY: 0.5, reach: reach)
+  }
 
   var body: some View {
     let dark = colorScheme == .dark
-    shape.fill(Color.black)
-      .shadow(color: .black.opacity(dark ? 0.32 : 0.11), radius: 16, y: 3)
-      .shadow(color: .black.opacity(dark ? 0.3 : 0.07), radius: 1.5, y: 0.5)
-      .maskedOutside(reach: Self.reach) { shape.fill(Color.black) }
+    let spec = Self.spec(dark: dark)
+    if let rect = shape as? RoundedRectangle, rect.cornerSize.width == rect.cornerSize.height {
+      let radius = max(0, rect.cornerSize.width)
+      let extent = OuterShadowSlice.cornerExtent(spec: spec, cornerRadius: radius)
+      GeometryReader { proxy in
+        if proxy.size.width >= 2 * extent, proxy.size.height >= 2 * extent,
+           let image = OuterShadowSlice.slice(spec: spec, cornerRadius: radius, style: rect.style, scale: displayScale) {
+          let cap = Self.reach + extent
+          Image(decorative: image, scale: displayScale)
+            .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+            .frame(width: proxy.size.width + 2 * Self.reach, height: proxy.size.height + 2 * Self.reach)
+            .offset(x: -Self.reach, y: -Self.reach)
+        } else {
+          liveShadow(spec: spec)
+        }
+      }
       .allowsHitTesting(false)
+    } else {
+      liveShadow(spec: spec)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private func liveShadow(spec: OuterShadowSlice.Spec) -> some View {
+    shape.fill(Color.black)
+      .shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, y: spec.primaryY)
+      .shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+      .maskedOutside(reach: Self.reach) { shape.fill(Color.black) }
+  }
+}
+
+/// Lazy Search's own `GlassPanelShadow` with an animatable press `scale` (for the Tab mode-bounce): uses the exact same
+/// 9-slice `OuterShadowSlice` fast path as `GlassPanelShadow` (shrinking its rect without scaling corners or blur) for
+/// any card at least `2 * cornerExtent` tall (`106 pt`, covering 1-row through full-height cards), falling back cleanly
+/// to live `.shadow().maskedOutside()` for header-only 0-row bars (`58 pt`).
+struct PressedGlassPanelShadow: View {
+  let scale: CGFloat
+  let cornerRadius: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+
+  var body: some View {
+    let spec = GlassPanelShadow<Rectangle>.spec(dark: colorScheme == .dark)
+    let reach = GlassPanelShadow<Rectangle>.reach
+    let extent = OuterShadowSlice.cornerExtent(spec: spec, cornerRadius: cornerRadius)
+    let sliceImage = OuterShadowSlice.slice(spec: spec, cornerRadius: cornerRadius, style: .continuous, scale: displayScale)
+    Color.clear.modifier(PressedGlassPanelShadowModifier(scale: scale, cornerRadius: cornerRadius, spec: spec, reach: reach,
+                                                         extent: extent, displayScale: displayScale, sliceImage: sliceImage))
+  }
+}
+
+nonisolated private struct PressedGlassPanelShadowModifier: ViewModifier, Animatable {
+  var scale: CGFloat
+  let cornerRadius: CGFloat
+  let spec: OuterShadowSlice.Spec
+  let reach: CGFloat
+  let extent: CGFloat
+  let displayScale: CGFloat
+  let sliceImage: CGImage?
+
+  var animatableData: CGFloat {
+    get { scale }
+    set { scale = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    GeometryReader { proxy in
+      let dx = (proxy.size.width + 2) * (1 - scale) / 2
+      let dy = (proxy.size.height + 2) * (1 - scale) / 2
+      let rect = CGRect(x: dx, y: dy, width: max(0, proxy.size.width - 2 * dx), height: max(0, proxy.size.height - 2 * dy))
+      if rect.width >= 2 * extent, rect.height >= 2 * extent, let sliceImage {
+        let cap = reach + extent
+        Image(decorative: sliceImage, scale: displayScale)
+          .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+          .frame(width: rect.width + 2 * reach, height: rect.height + 2 * reach)
+          .offset(x: rect.minX - reach, y: rect.minY - reach)
+      } else {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(Color.black)
+          .shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, y: spec.primaryY)
+          .shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+          .mask {
+            Rectangle().padding(-reach)
+              .overlay(alignment: .topLeading) { shape.fill(Color.black).blendMode(.destinationOut) }
+              .compositingGroup()
+          }
+          .frame(width: rect.width, height: rect.height)
+          .offset(x: rect.minX, y: rect.minY)
+      }
+    }
+    .allowsHitTesting(false)
   }
 }
 

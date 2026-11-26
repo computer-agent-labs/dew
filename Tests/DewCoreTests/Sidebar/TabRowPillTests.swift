@@ -1,3 +1,5 @@
+import Observation
+import os
 import XCTest
 @testable import DewCore
 
@@ -63,6 +65,37 @@ final class TabRowPillTests: XCTestCase {
     XCTAssertEqual(reads, 1)
   }
 
+  func testInactiveRowDoesNotObserveFocusedOnAppletOrCurrentWorkspace() {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("W", in: library)
+    library.currentWorkspace = ws
+    let main = Fixture.tab("https://main.com", in: ws)
+    let side = Fixture.tab("https://side.com", in: ws)
+    side.displayInSideView = true
+    let inactive = Fixture.tab("https://inactive.com", in: ws)
+    ws.primaryTab = main
+    ws.secondaryTab = side
+
+    var currentReads = 0
+    var appletReads = 0
+    var sideReads = 0
+    let focusedChanged = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking {
+      _ = inactive.isActiveInTabList(appletOpen: { appletReads += 1; return false }())
+      _ = TabRowPill(tab: inactive, inCurrentWorkspace: { currentReads += 1; return true }(),
+                     appletOpen: { appletReads += 1; return false }(),
+                     sideShown: { sideReads += 1; return true }(),
+                     hovered: false, isDragPlaceholder: false)
+    } onChange: {
+      focusedChanged.withLock { $0 = true }
+    }
+    ws.liveState.focusedOn = .secondary
+    XCTAssertEqual(currentReads, 0)
+    XCTAssertEqual(appletReads, 0)
+    XCTAssertEqual(sideReads, 0)
+    XCTAssertFalse(focusedChanged.withLock { $0 }, "inactive row must not observe workspace.liveState.focusedOn")
+  }
+
   /// From the model: the main and side pages, focus, an open applet, another workspace.
   func testFromTheModel() {
     let library = Fixture.library()
@@ -90,6 +123,10 @@ final class TabRowPillTests: XCTestCase {
     ws.liveState.focusedOn = .secondary
     XCTAssertEqual(of(side), TabRowPill(fill: .tint, isEmbossed: true))
     XCTAssertEqual(of(main), TabRowPill(fill: .grey, isEmbossed: true))
+    // Side attached to main: one row for both, which keeps its tint with the side page in front.
+    side.attachedToID = main.id
+    XCTAssertEqual(of(main), TabRowPill(fill: .tint, isEmbossed: true))
+    side.attachedToID = nil
 
     ws.liveState.focusedOn = .primary
     library.activeApplet = Fixture.tab("https://applet.com", in: other)

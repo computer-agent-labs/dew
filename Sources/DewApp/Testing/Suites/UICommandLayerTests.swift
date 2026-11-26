@@ -34,9 +34,11 @@ extension UISuites {
       let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
       try await ctx.loadFixture(b, "/popup/links.html")
       let mode = system.env.shortcuts.mappingMode
+      let savedSingleKeys = system.env.settings.settings.enableSingleKeyShortcuts
       ctx.onCleanup {
         system.env.modals.dismiss()
         system.env.setMappingMode(mode)
+        system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
         tab.locked = false
         if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
         while app.modals.current != nil { app.modals.dismiss() }

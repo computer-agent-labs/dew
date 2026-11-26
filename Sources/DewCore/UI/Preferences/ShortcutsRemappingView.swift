@@ -27,7 +27,7 @@ struct ShortcutsRemappingView: View {
       if let last = terms.last {
         guard terms.dropLast().allSatisfy({ haystack.contains($0) }), haystack.contains(where: { $0.hasPrefix(last) }) else { continue }
       }
-      if filterConflicts, !store.shortcuts(for: command.id).contains(where: conflicting.contains) { continue }
+      if filterConflicts, !store.conflictingCommandIDs.contains(command.id) { continue }
       if let index = result.firstIndex(where: { $0.0 == command.row.category }) {
         result[index].1.append(command)
       } else {
@@ -45,7 +45,7 @@ struct ShortcutsRemappingView: View {
   var body: some View {
     let conflicting = store.conflictingShortcuts
     let conflictingSet = Set(conflicting)
-    let paletteCommands = env.paletteCommands()
+    let paletteCommands = env.shortcutSettingsCommands()
     // Every command's name, to name the other side of a clash: its row may be searched or filtered away, or not exist.
     let titles = conflicting.isEmpty ? [:] : env.shortcutNames(paletteCommands)
     VStack(alignment: .leading, spacing: 15) {
@@ -179,18 +179,6 @@ struct ShortcutsRemappingView: View {
   }
 }
 
-extension CommandEnvironment {
-  /// Every command's name for a clash on Preferences › Shortcuts: its row's title, or for a command with keys and no
-  /// row, `Commands.shortcutOnlyName`.
-  func shortcutNames(_ paletteCommands: [PaletteCommand]) -> [CommandID: String] {
-    var names = Dictionary(paletteCommands.map { ($0.id, $0.row.title) }, uniquingKeysWith: { first, _ in first })
-    for id in registry.ids where names[id] == nil {
-      if let name = Commands.shortcutOnlyName(id, rowTitles: names) { names[id] = name }
-    }
-    return names
-  }
-}
-
 /// One command: 40 pt rows, one keycap box per shortcut (plus an empty one while
 /// recording a duplicate), revert/remove buttons on hover and while it records, the "Recording shortcut…" popover.
 ///
@@ -246,7 +234,7 @@ struct ShortcutRemapRow: View {
 
   var body: some View {
     let isDefault = store.isDefault(command.id)
-    let conflicted = slots.contains { $0.map(conflicting.contains) ?? false }
+    let conflicted = slots.contains { $0.map { !store.commands(sharing: $0, with: command.id).isEmpty } ?? false }
     // One row per command with its keys side by side (settings redesign, 2026-10-30; were one row per key, each with
     // the command's icon). A changed or clashing command's name is medium weight; a clash gets the warning sign.
     HStack(spacing: 8) {
@@ -306,7 +294,7 @@ struct ShortcutRemapRow: View {
   /// more prominent than the working keys beside them, and nothing said they were off).
   private func keys(_ shortcut: Shortcut?) -> some View {
     let tokens = shortcut.map(store.keycaps(for:)) ?? []
-    let isConflicting = shortcut.map(conflicting.contains) ?? false
+    let isConflicting = shortcut.map { !store.commands(sharing: $0, with: command.id).isEmpty } ?? false
     let offReason = shortcut.flatMap(store.offReason)
     let off = offReason != nil
     let chip = HStack(spacing: 2) {

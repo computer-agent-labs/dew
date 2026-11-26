@@ -109,6 +109,9 @@ NS_SWIFT_UI_ACTOR
 /// own delegate (`-dew_addChromiumNotificationDelegate:`), and it passes on the responses for Chromium's
 /// notifications. Without the export nothing is set.
 @property(nonatomic, strong, nullable) id<UNUserNotificationCenterDelegate> notificationCenterDelegate;
+/// Defer starting the external CEF message pump (`dew::PumpSetRunning(true)`) until `-startMessagePump` is called
+/// after the first window is ordered on screen so Chromium UI tasks do not compete with pre-first-frame SwiftUI layout.
+@property(nonatomic) BOOL deferMessagePumpStart;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -118,6 +121,16 @@ NS_SWIFT_UI_ACTOR
 /// Returns nil on failure; `*exitCode` receives CefGetExitCode() (e.g. another instance owns the profile).
 + (nullable DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode;
 + (nullable DewEngineCore*)sharedIfStarted;
+/// Starts the external CEF message pump when deferred via `DewEngineSettings.deferMessagePumpStart` (idempotent).
+- (void)startMessagePump;
+/// Runs a brief bounded slice (<= 10 ms) of the external CEF message pump during cold launch so initial browser
+/// creation flushes renderer spawn and navigation IPCs before SwiftUI window construction runs.
+- (void)pumpLaunchWork;
+/// Same as `-pumpLaunchWork`, with an explicit millisecond budget.
+- (void)pumpLaunchWorkWithBudgetMs:(double)maxMs;
+/// Pumps the engine's UI thread for at most `maxMs` until the open account's async Chromium profile context has
+/// initialized so cold-launch early browser creation executes synchronously instead of queuing behind shell init.
+- (BOOL)pumpUntilAccountProfileReadyWithBudgetMs:(double)maxMs;
 /// "High refresh rate" (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): pages' main frames at the display's
 /// rate (YES) or held to 60 Hz (NO) in every renderer, open pages included, from their next frame; renderers started
 /// later start that way. NO when the switch isn't live (no `liveMainFrameRate`, or an engine without the export): the
@@ -193,9 +206,36 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit;
+
+/// `deferUntilLoad`: when `url` is nil, hold off creating the Chromium browser until the caller invokes `loadURL:`
+/// (after attaching its delegate), so the initial navigation goes straight to the target URL without an intermediate
+/// `about:blank` load or pre-delegate callbacks.
+/// `initialSize`: preferred initial viewport size (points) used before the host view is attached to a pane.
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad;
+
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize;
+
+- (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
+                       profileKind:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit
+                    deferUntilLoad:(BOOL)deferUntilLoad
+                       initialSize:(NSSize)initialSize
+                        emptySpare:(BOOL)emptySpare;
 
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
 

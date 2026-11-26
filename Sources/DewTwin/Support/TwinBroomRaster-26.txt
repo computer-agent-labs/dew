@@ -1,0 +1,5 @@
+# TwinBroomRaster: SwiftUI's on-screen raster of today's template SVG images (their layer's contents), made at build time
+# macOS 26.6.2 (25G83), screen 1.0x
+# asset	points	scale	width	height	coverage (rows from the top, raw deflate, base64)
+tidy.broom	15.0	1.0	15	15	Y2CAAUkRBmRwdjYyT+d/GDK38wMHEo/pCYpa5/92cLaaH+vCB4xwbtf/Nz/nwXn8s2qX//h/KwTCY5v4//+NqfU7UyBcnx//geDvdqjadf/B4ASUq1S//wWQuwVuFq/BouP/VzEgACN7qj6IBgA=
+tidy.broom	15.0	2.0	30	30	Y2AgFTAnB+GRzfz/3wq37Nn//41xSmr9/38LpyRD+///tTglGR/9/6eIU9bx///DOCUZ5v3/n4ZTkvPT/x8COGUj//9fjVOSYdv//344JcX//H/Nik1i9okCcYaC//+nYJNU+P///++t9/7/N8MmK/36Pxh8cGDEIuvjFLvlN1j+YZs6uqTzi7e7C6wKz4Ll/2qjSoodAIk+WBfp1Pbo//9/siiSzB3/ILb+vTzP1X9mKapWt5f/4eD78SpUSYnD/5HBCVTZOhTJ/7tRZbO/A21EyK5ClWVtOXb6BkJ2EgMaYGcNu/McpqAcXRYIpLV1r/z/9xUoG4VFFghE8zIX/vv/KxC7LBBwzdvVw4ZTFgUAAA==

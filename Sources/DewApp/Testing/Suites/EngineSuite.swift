@@ -876,6 +876,75 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__earlyNext === true", timeout: 5)
       }
 
+      s.test("media: autoplay audio in a closed shadow root and detached new Audio arm the observer without calling play()",
+             requires: web) { ctx in
+        // 1. Fresh document (kMediaKeeper not armed yet): closed shadow root <audio autoplay> without .play().
+        let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const sr = host.attachShadow({ mode: 'closed' });
+            const a = document.createElement('audio');
+            a.autoplay = true;
+            a.src = '/media/tone-long.webm';
+            window.__shadowAudio = a;
+            sr.appendChild(a);
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("closed shadow root autoplay audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches closed shadow root autoplay audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__shadowAudio.paused"), .bool(true), "shadow audio paused")
+
+        // 2. Already-armed document: a second closed shadow root created after arming is still observed.
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const host = document.createElement('div');
+            document.body.appendChild(host);
+            const sr = host.attachShadow({ mode: 'closed' });
+            const a = document.createElement('audio');
+            a.autoplay = true;
+            a.src = '/media/tone-long.webm';
+            window.__shadowAudio2 = a;
+            sr.appendChild(a);
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("post-arm closed shadow root autoplay audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches second shadow audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+
+        // 3. Fresh document: detached `new Audio(...)` with autoplay = true (never appended, never calls .play()).
+        br.handle.load(try ctx.fixture("/nav/b.html"))
+        try await ctx.waitUntil("previous session cleared on navigation", timeout: 8) { br.state.mediaSession == nil }
+        _ = try await ctx.js(br.handle, """
+          (() => {
+            const a = new Audio('/media/tone-long.webm');
+            a.autoplay = true;
+            window.__detachedAudio = a;
+            return true;
+          })()
+          """, userGesture: true)
+        try await ctx.waitUntil("detached autoplay Audio is heard", timeout: 8) {
+          br.state.isAudible && br.state.mediaSession?.isPlaying == true
+        }
+        br.handle.mediaControl(.pause)
+        try await ctx.waitUntil("pause reaches detached autoplay Audio", timeout: 5) {
+          br.state.mediaSession?.isPlaying == false
+        }
+        ctx.expectEqual(try await ctx.js(br.handle, "window.__detachedAudio.paused"), .bool(true), "detached audio paused")
+      }
+
       // MARK: Downloads
       s.test("downloads: attachment, PDF, download attribute, blob — no dialog, delegate destination", requires: web) { ctx in
         let ep = try ctx.unwrap(ctx.suiteContext.storage["engineProbe"] as? E2EEngineProbe, "engine probe installed")
@@ -1413,6 +1482,33 @@ final class EngineSuites: E2ESuiteProvider {
             """, userGesture: true, timeout: 15)
           ctx.log("popup: \(popup.brief())")
           ctx.expectEqual(popup.at("runs").string ?? popup.brief(), "1 1 0 0", "start/end runs: the popup's login document, its about:blank one")
+          ctx.expectEqual(popup.at("first").int ?? -1, 1, "document-start scripts ran before the popup's first script")
+          ctx.expectEqual(popup.at("hook").string ?? "?", "object", "the password hook is in the popup")
+        }
+
+        // `window.open` straight to a page of the opener's site (a site's "Sign in" pop-up): Blink keeps the pop-up's
+        // initial empty window, script context included, for that page, so no new context comes for it. The scripts
+        // run at its commit, so the pop-up has more than `window.dew`.
+        try await ctx.step("a same-site popup window.open sends straight to a login page: once there, before its own scripts") {
+          let popup = try await ctx.js(br.handle, """
+            (async () => {
+              const w = window.open(new URL('frame-login.html?popup=direct', location.href).href, '_blank', 'popup,width=480,height=560');
+              if (!w) return { error: 'no window' };
+              for (let i = 0; i < 100; i++) {
+                await new Promise(r => setTimeout(r, 100));
+                const d = w.document;
+                if (d && d.URL.includes('popup=direct') && d.readyState === 'complete') {
+                  await new Promise(r => setTimeout(r, 300));
+                  const r = { runs: [d.__dewStart || 0, d.__dewEnd || 0].join(' '), first: d.__firstScriptSaw, hook: typeof w.__dewPasswords };
+                  w.close();
+                  return r;
+                }
+              }
+              return { error: 'not loaded: ' + (w.document && w.document.URL) };
+            })()
+            """, userGesture: true, timeout: 15)
+          ctx.log("direct popup: \(popup.brief())")
+          ctx.expectEqual(popup.at("runs").string ?? popup.brief(), "1 1", "start/end runs on the popup's login document")
           ctx.expectEqual(popup.at("first").int ?? -1, 1, "document-start scripts ran before the popup's first script")
           ctx.expectEqual(popup.at("hook").string ?? "?", "object", "the password hook is in the popup")
         }

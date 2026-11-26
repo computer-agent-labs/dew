@@ -1,0 +1,64 @@
+--- a/third_party/blink/renderer/core/html/media/autoplay_policy.cc
++++ b/third_party/blink/renderer/core/html/media/autoplay_policy.cc
+@@ -4,7 +4,12 @@
+ 
+ #include "third_party/blink/renderer/core/html/media/autoplay_policy.h"
+ 
++#include <algorithm>
++#include <vector>
++#include "base/command_line.h"
++#include "base/no_destructor.h"
+ #include "build/build_config.h"
++#include "third_party/blink/public/common/tokens/tokens.h"
+ #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
+ #include "third_party/blink/public/mojom/autoplay/autoplay.mojom-blink.h"
+ #include "third_party/blink/public/mojom/frame/lifecycle.mojom-blink.h"
+@@ -65,6 +70,39 @@
+ // static
+ AutoplayPolicy::Type AutoplayPolicy::GetAutoplayPolicyForDocument(
+     const Document& document) {
++  // Dew (patch 0042): keep Dew's no-gesture autoplay on visible foreground tabs
++  // (and tabs the user already viewed, so background music/video continuation
++  // and player-card play keep working) while blocking never-visible background
++  // tabs from autoplaying media/AudioContext and exempting themselves from
++  // background timer throttling and E-core QoS.
++  static const bool block_hidden_autoplay =
++      base::CommandLine::InitializedForCurrentProcess() &&
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dew-block-hidden-autoplay");
++  if (block_hidden_autoplay) {
++    static base::NoDestructor<std::vector<LocalFrameToken>> seen_visible_frames;
++    auto* frame = document.GetFrame();
++    if (document.IsPageVisible()) {
++      if (frame) {
++        const LocalFrameToken token = frame->GetLocalFrameToken();
++        if (std::find(seen_visible_frames->begin(), seen_visible_frames->end(),
++                      token) == seen_visible_frames->end()) {
++          if (seen_visible_frames->size() >= 256) {
++            seen_visible_frames->erase(seen_visible_frames->begin());
++          }
++          seen_visible_frames->push_back(token);
++        }
++      }
++    } else {
++      const bool ever_visible =
++          frame &&
++          std::find(seen_visible_frames->begin(), seen_visible_frames->end(),
++                    frame->GetLocalFrameToken()) != seen_visible_frames->end();
++      if (!ever_visible) {
++        return Type::kDocumentUserActivationRequired;
++      }
++    }
++  }
+   if (!document.GetSettings())
+     return Type::kNoUserGestureRequired;
+ 
+@@ -464,3 +502,8 @@
+     AutoplayPolicy::Type::kDocumentUserActivationRequired);
+ 
+ }  // namespace blink
++
++extern "C" __attribute__((visibility("default"))) int
++dew_block_hidden_autoplay_v1(void) {
++  return 1;
++}

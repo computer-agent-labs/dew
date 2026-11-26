@@ -113,4 +113,20 @@ final class DefaultBrowserWaitTests: XCTestCase {
     XCTAssertTrue(isDefault, "not a no while macOS's second prompt is up")
     XCTAssertEqual(at, 1.5, accuracy: 0.15)
   }
+
+  /// macOS's yes for http sets https and HTML too; a second call for https was refused and logged as a failure.
+  func testMacOSIsAskedOnceForTheSchemeDewLacks() async throws {
+    for (handlesHTTP, expected) in [(false, "http"), (true, "https")] {
+      var asked: [String] = []
+      try await DefaultBrowserAsk.run(handlesHTTP: handlesHTTP) { asked.append($0) }
+      XCTAssertEqual(asked, [expected], "handlesHTTP \(handlesHTTP)")
+    }
+    struct Keep: Error {}
+    var asked = 0
+    do {
+      try await DefaultBrowserAsk.run(handlesHTTP: false) { _ in asked += 1; throw Keep() }
+      XCTFail("Keep is a no")
+    } catch is Keep {}
+    XCTAssertEqual(asked, 1)
+  }
 }

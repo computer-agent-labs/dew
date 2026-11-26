@@ -54,8 +54,20 @@ final class WorkspaceRowView: NSView {
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: NSHostingView<AnyView>?
   private var colors = Colors()
+  private var restEnvironment: ((AnyView) -> AnyView)?
+  private var lastRestBackgroundKey: RestBackgroundKey?
+  private var needsLayoutWhenShown = true
   private var edgeScrollTimer: Timer?
   private var edgeScrollStep: CGFloat = 0
+
+  private struct RestBackgroundKey: Equatable {
+    var colors: Colors
+    var overFramePicture: Bool
+  }
+
+  private var isShownOrMoving: Bool {
+    !shelf.isHidden || !restBackground.isHidden || drip != nil
+  }
 
   struct Colors: Equatable {
     var surface: NSColor = .windowBackgroundColor
@@ -88,6 +100,7 @@ final class WorkspaceRowView: NSView {
     // background's light then comes in over the moving one).
     addSubview(materialHost)
     addSubview(restBackground)
+    material.fillColor = nil
     setMaterialOpacity(0)
     materialHost.layer?.addSublayer(material)
     // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did. No
@@ -130,29 +143,43 @@ final class WorkspaceRowView: NSView {
 
   func install(app: AppState, controller: WorkspaceRowController) {
     self.controller = controller
-    guard regularHost == nil else { return }
+    guard restEnvironment == nil else { return }
     let host = maxGlassHost
-    let env: (AnyView) -> AnyView = { view in
+    restEnvironment = { view in
       AnyView(view.environment(app).environment(app.palette).environment(app.library).sidebarAnimationPolicy(app)
         .maxGlassHostState(host))
     }
+  }
+
+  /// Lazily mounts `WorkspaceRowStrip` only when the row actually opens, avoiding 20+ hidden SwiftUI tile views on launch
+  /// and while the row stays closed.
+  private func ensureContentInstalled() {
+    guard regularHost == nil, let controller, let env = restEnvironment else { return }
     let regular = NSHostingView(rootView: env(AnyView(WorkspaceRowStrip(controller: controller))))
     regular.sizingOptions = []
     scroll.documentView = regular
     regularHost = regular
-    restEnvironment = env
     needsLayout = true
   }
 
-  private var restEnvironment: ((AnyView) -> AnyView)?
-
-  func setColors(_ new: Colors) {
-    guard new != colors else { return }
+  func setColors(_ new: Colors?) {
+    guard let new, new != colors else { return }
     colors = new
-    applyColors()
+    if isShownOrMoving { applyColors() }
+  }
+
+  /// Reads the live frame colours directly from `AppState.palette` on open so frame 0 of the drip has fresh colours even
+  /// before `WorkspaceRowPlacement.body` re-evaluates.
+  private func syncColorsFromPalette() {
+    guard let app = controller?.app else { return }
+    let palette = app.palette
+    let dark = palette.resolvedColorScheme == .dark
+    colors = Colors(surface: NSColor(palette.background), highlight: .white, dark: dark,
+                    glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil)
   }
 
   private func applyColors() {
+    guard isShownOrMoving else { return }
     effectiveAppearance.performAsCurrentDrawingAppearance {
       // The sidebar's own look (the row matches the sidebar, which follows Magic and the theme): its
       // colour, and on a glass frame the frame's glass (`WorkspaceRowRestBackground`). The moving shape can't be glass:
@@ -188,19 +215,23 @@ final class WorkspaceRowView: NSView {
       // went up (a test Mac: mid-pour the band above the shape was darker, the one below not).
       materialShadow.shadowOffset = .zero
     }
-    if let env = restEnvironment {
+    if !restBackground.isHidden, let env = restEnvironment {
       // Its glass clear only where the frame's picture lies under it (the very question the underlay asks); in a see-through
       // window (live glass, the live fallback) or with the picture view hidden, our live glass: never the page rows through
       // clear glass.
       let overFramePicture = MaxGlassFrameUnderlay.canShow(in: window)
-      restBackground.rootView = env(AnyView(WorkspaceRowRestBackground(fill: Color(nsColor: colors.surface), glassOpacity: colors.glassOpacity,
-                                                                       bleed: Self.bleed, overFramePicture: overFramePicture)))
+      let key = RestBackgroundKey(colors: colors, overFramePicture: overFramePicture)
+      if key != lastRestBackgroundKey {
+        lastRestBackgroundKey = key
+        restBackground.rootView = env(AnyView(WorkspaceRowRestBackground(fill: Color(nsColor: colors.surface), glassOpacity: colors.glassOpacity,
+                                                                         bleed: Self.bleed, overFramePicture: overFramePicture)))
+      }
     }
   }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    applyColors()
+    if isShownOrMoving { applyColors() }
   }
 
   /// `top` at `alpha` over `base`, opaque, in sRGB (the resting glass's fill over the flat grey).
@@ -250,6 +281,11 @@ final class WorkspaceRowView: NSView {
   override func layout() {
     super.layout()
     if controller?.pendingOpenWaiting == true { DispatchQueue.main.async { [weak self] in self?.controller?.startPendingOpen() } }
+    guard isShownOrMoving else {
+      needsLayoutWhenShown = true
+      return
+    }
+    needsLayoutWhenShown = false
     let b = bounds
     let plan = plan
     CATransaction.begin()
@@ -362,6 +398,8 @@ final class WorkspaceRowView: NSView {
   /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing
   /// (the row's own edge at the first and last rows), without animating.
   func reveal(_ workspace: Workspace) {
+    guard isShownOrMoving else { return }
+    ensureContentInstalled()
     layoutSubtreeIfNeeded()
     let plan = plan
     guard let cell = plan.cells.first(where: { $0.id == workspace.id }) else { return }
@@ -417,8 +455,9 @@ final class WorkspaceRowView: NSView {
 
   /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
-    guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
-          let regularHost else { return }
+    guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView else { return }
+    ensureContentInstalled()
+    guard let regularHost else { return }
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
@@ -560,11 +599,16 @@ final class WorkspaceRowView: NSView {
   }
 
   func animateOpen(generation: UInt64) {
-    layoutSubtreeIfNeeded()
+    ensureContentInstalled()
+    syncColorsFromPalette()
     shelf.isHidden = false
     restBackground.isHidden = false   // its glass draws only while the row is out (`hideAll`)
     frameUnderlay.active = true
     applyColors()   // the material's fill: over the picture, or opaque without one
+    if needsLayoutWhenShown || needsLayout {
+      needsLayout = true
+      layoutSubtreeIfNeeded()
+    }
     revealCurrent()
     let done: () -> Void = { [weak self] in self?.controller?.animationFinished(generation: generation) }
     let resumeAt = currentT()
@@ -599,6 +643,11 @@ final class WorkspaceRowView: NSView {
       guard let self, let controller = self.controller else { return }
       self.hideAll()
       controller.animationFinished(generation: generation)
+    }
+    guard isShownOrMoving else {
+      hideAll()
+      done()
+      return
     }
     let resumeAt = currentT()
     stopDrip()
@@ -751,8 +800,11 @@ final class WorkspaceRowView: NSView {
     CATransaction.commit()
     shelf.isHidden = true
     // Off the render tree while the row is in: a closed row's glass (live where the window has no picture) samples
-    // nothing, and its underlay follows no picture.
+    // nothing, its SwiftUI background stops observing palette/wallpaper updates, and its underlay follows no picture.
     restBackground.isHidden = true
+    restBackground.rootView = AnyView(EmptyView())
+    lastRestBackgroundKey = nil
+    needsLayoutWhenShown = true
     frameUnderlay.active = false
   }
 
@@ -888,7 +940,7 @@ final class WorkspaceRowScrollView: NSScrollView {
 /// The row in the sidebar's SwiftUI: laid at its frame under the title, hit-tested only while it's on screen.
 struct WorkspaceRowHost: NSViewRepresentable {
   let controller: WorkspaceRowController
-  let colors: WorkspaceRowView.Colors
+  let colors: WorkspaceRowView.Colors?
 
   func makeNSView(context: Context) -> WorkspaceRowView {
     let view = WorkspaceRowView(frame: .zero)

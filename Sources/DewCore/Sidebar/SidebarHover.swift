@@ -8,6 +8,9 @@ public enum SidebarRowHover: Equatable, Sendable {
   case row
   /// Over the pill's left third: the select-box zone (the favicon turns into the grip).
   case grip
+  /// Over the right half of a main page's row with a side page attached (`Workspace.attachedSide`): the side page's half,
+  /// whose buttons show instead of the main page's.
+  case pairSide
 }
 
 /// A page row's pill inside its table row (`TabRowView`): 36 pt tall, centred in the 40 pt row; a sub-page's starts after
@@ -23,12 +26,15 @@ public enum SidebarHoverGeometry {
     return CGRect(x: row.minX + indent, y: row.minY + inset, width: max(0, row.width - indent - trailingInset), height: row.height - 2 * inset)
   }
 
-  /// The zone under `point` (in the row's coordinates): `.none` outside the pill.
+  /// The zone under `point` (in the row's coordinates): `.none` outside the pill. `paired`: the row is a pair's (its two
+  /// halves split the pill in the middle, `TabRowView`), whose grip is the left third of its main page's half: the rest
+  /// of that half reaches its buttons.
   public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0,
-                          trailingInset: CGFloat = 0) -> SidebarRowHover {
+                          trailingInset: CGFloat = 0, paired: Bool = false) -> SidebarRowHover {
     let pill = pillRect(inRow: row, isSubTab: isSubTab, folderIndent: folderIndent, trailingInset: trailingInset)
     guard pill.contains(point) else { return .none }
-    return point.x < pill.minX + pill.width / 3 ? .grip : .row
+    if paired, point.x >= pill.midX { return .pairSide }
+    return point.x < pill.minX + pill.width / (paired ? 6 : 3) ? .grip : .row
   }
 }
 

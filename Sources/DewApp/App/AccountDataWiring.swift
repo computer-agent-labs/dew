@@ -17,29 +17,49 @@ enum AccountDataWiring {
   /// `options.accountDirectory`. Nil when this launch doesn't divide the Mac's data. Throws when the folders can't be
   /// read or written: the app then opens no one's data.
   /// `websiteDataInUse`: an account switch's last account's folder (Chromium may still have its profiles loaded).
+  /// Token already loaded from `AppDelegate.tokenStore` during `open(options:)` so `DewAccount` avoids a duplicate
+  /// round of synchronous Keychain IPCs milliseconds later. Consumed once per open.
+  private static var lastLoadedToken: String??
+
+  /// Whether `open(options:)` preloaded a non-nil stored session token for this launch (used to gate early cold-launch head starts).
+  static var hasPreloadedToken: Bool { (lastLoadedToken ?? nil) != nil }
+
+  static func consumePreloadedToken() -> String?? {
+    defer { lastLoadedToken = nil }
+    return lastLoadedToken
+  }
+
   static func open(options: inout LaunchOptions, websiteDataInUse: Set<String> = []) throws -> AccountData? {
+    lastLoadedToken = nil
     guard isOn(options) else { return nil }
     var folders = AccountDataFolders(root: options.resolvedUserDataDirectory)
     folders.websiteDataInUse = websiteDataInUse
     let machine = AppDelegate.profileDefaults(options)
-    let machineSettings = UserDefaults.standard.persistentDomain(forName: AppDelegate.profileDefaultsDomain(options))
-    var registry = try folders.prepare(machineSettings: machineSettings) { copied, settingsFile in
+    let domain = AppDelegate.profileDefaultsDomain(options)
+    var registry = try folders.prepare(machineSettings: UserDefaults.standard.persistentDomain(forName: domain)) { copied, settingsFile in
       guard let account = UserDefaults(suiteName: settingsFile.standardizedFileURL.path) else { return }
       MachineSettings.removeAccountKeys(copied, from: machine, keptIn: account)
     }
-    let folder = try folders.folderForLaunch(storedSession(options: options, machine: machine), registry: &registry)
+    let loaded = loadStoredSession(options: options, machine: machine)
+    let folder = try folders.folderForLaunch(loaded.session, registry: &registry)
     let data = AccountData(folders: folders, folder: folder)
     options.accountDirectory = data.folder
+    lastLoadedToken = .some(loaded.rawToken)
     return data
   }
 
   /// The Mac's stored Dew session, as the launch sees it: its token's digest, and the account the Mac's cached profile
   /// names. A token that isn't Dew's (not `dew_…`) is no session: that launch opens the data no account has yet.
   static func storedSession(options: LaunchOptions, machine: UserDefaults) -> AccountDataFolders.StoredSession? {
-    guard let token = AppDelegate.tokenStore(options: options).load(), token.hasPrefix(DewAccount.tokenPrefix) else { return nil }
+    loadStoredSession(options: options, machine: machine).session
+  }
+
+  private static func loadStoredSession(options: LaunchOptions, machine: UserDefaults) -> (session: AccountDataFolders.StoredSession?, rawToken: String?) {
+    let loaded = AppDelegate.tokenStore(options: options).load()
+    guard let token = loaded, token.hasPrefix(DewAccount.tokenPrefix) else { return (nil, loaded) }
     let profile = machine.data(forKey: DewAccount.profileDefaultsKey)
       .flatMap { try? JSONDecoder().decode(DewAccount.Profile.self, from: $0) }
-    return .init(tokenDigest: AccountDataFolders.digest(token: token), cachedAccountID: profile?.userID, cachedEmail: profile?.email)
+    return (.init(tokenDigest: AccountDataFolders.digest(token: token), cachedAccountID: profile?.userID, cachedEmail: profile?.email), loaded)
   }
 
   /// The account's own settings: a UserDefaults domain kept in its folder.

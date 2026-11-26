@@ -42,15 +42,23 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .editMainPageLink), ["command", "l"])
     // ⌃Tab is the recent pages switcher's: Chrome's other next-tab key.
     XCTAssertEqual(store.keycaps(for: .nextPage), ["control", "pageDown"], "the fewest modifiers of Chrome's next-tab keys left")
-    // On the command itself.
-    XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "n"])
-    XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "n"])
+    // Classic v1 defaults.
+    XCTAssertEqual(store.keycaps(for: .newWindow), ["command", "n"])
+    XCTAssertEqual(store.keycaps(for: .newPrivateWindow), ["shift", "command", "n"])
+    XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "control", "n"])
+    XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "control", "n"])
     XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z (⇧⌘T is Reopen closed page's)")
     XCTAssertEqual(store.keycaps(for: .lazySearchHistory), ["command", "y"])
     XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
-    // Commands without a browser key keep Dew's.
-    XCTAssertEqual(store.keycaps(for: .focusMode), ["f"])
-    XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["l"])
+    XCTAssertEqual(store.keycaps(for: .newPageInSide), ["command", "option", "t"])
+    XCTAssertEqual(store.keycaps(for: .toggleLeftPanel), ["command", "s"])
+    XCTAssertEqual(store.keycaps(for: .toggleRightPanel), ["command", "\\"])
+    XCTAssertEqual(store.keycaps(for: .savePage), ["command", "d"])
+    XCTAssertEqual(store.keycaps(for: .focusMode), ["shift", "command", "f"])
+    XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["shift", "command", "c"])
+    XCTAssertEqual(store.keycaps(for: .goToQuick), ["control", "q"])
+    // Commands without a modified key keep Dew's single key while single keys are on.
+    XCTAssertEqual(store.keycaps(for: .selectMainPage), ["x"])
     XCTAssertEqual(store.keycaps(for: .goBackInSideView), ["shift", "["])
     XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
     XCTAssertEqual(store.glyphs(for: .goBack), "⌘[")
@@ -58,10 +66,11 @@ final class ShortcutHintTests: XCTestCase {
 
   func testTraditionalWithoutSingleKeysShowsNoneForSingleKeyCommands() {
     let store = makeStore(.traditional, singleKeys: false)
-    XCTAssertEqual(store.keycaps(for: .focusMode), [], "F is off: no hint")
+    XCTAssertEqual(store.keycaps(for: .selectMainPage), [], "X is off: no hint")
     XCTAssertEqual(store.keycaps(for: .lazySearch), [])
     XCTAssertEqual(store.keycaps(for: .goBackInSideView), [], "⇧[ counts as a single key")
-    XCTAssertNil(store.glyphs(for: .copyLinkMainPage))
+    XCTAssertEqual(store.keycaps(for: .focusMode), ["shift", "command", "f"])
+    XCTAssertEqual(store.keycaps(for: .copyLinkMainPage), ["shift", "command", "c"])
     XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
     XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
   }
@@ -80,11 +89,11 @@ final class ShortcutHintTests: XCTestCase {
 
   func testARebindKeepsTheUsersOrderButTraditionalPrefersAModifiedKey() {
     let modern = makeStore(.modern)
-    modern.update(Shortcut("b", .option), replacing: nil, for: .focusMode)
-    XCTAssertEqual(modern.keycaps(for: .focusMode), ["f"], "the user kept F first")
+    modern.update(Shortcut("b", .option), replacing: nil, for: .selectMainPage)
+    XCTAssertEqual(modern.keycaps(for: .selectMainPage), ["x"], "the user kept X first")
     let traditional = makeStore(.traditional)
-    traditional.update(Shortcut("b", .option), replacing: nil, for: .focusMode)
-    XCTAssertEqual(traditional.keycaps(for: .focusMode), ["option", "b"])
+    traditional.update(Shortcut("b", .option), replacing: nil, for: .selectMainPage)
+    XCTAssertEqual(traditional.keycaps(for: .selectMainPage), ["option", "b"])
   }
 
   func testAnUnboundCommandShowsNone() {
@@ -115,10 +124,10 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .goBack), ["command", "b"])
 
     changed.value = false
-    withObservationTracking { _ = store.keycaps(for: .focusMode) } onChange: { changed.value = true }
+    withObservationTracking { _ = store.keycaps(for: .selectMainPage) } onChange: { changed.value = true }
     store.settings.settings.enableSingleKeyShortcuts = false
     XCTAssertTrue(changed.value, "and when single keys are turned off")
-    XCTAssertEqual(store.keycaps(for: .focusMode), [])
+    XCTAssertEqual(store.keycaps(for: .selectMainPage), [])
   }
 
   func testEveryTwinHoldsABrowserShortcutInTraditionalOnly() {
@@ -149,7 +158,7 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(env.rowShortcutStrings(.markMiniWindowAsDone, row: row), ["command", "z"])
     let newDoc = try XCTUnwrap(env.row(.newDocsCreateWorkspace))
     XCTAssertEqual(env.rowShortcutStrings(.newDocsCreateWorkspace, row: newDoc), env.shortcuts.keycaps(for: .createWorkspace))
-    XCTAssertEqual(env.shortcuts.keycaps(for: .createWorkspace), ["command", "n"], "N isn't moved")
+    XCTAssertEqual(env.shortcuts.keycaps(for: .createWorkspace), ["command", "control", "n"], "N isn't moved")
   }
 
   /// Traditional prefers a key with ⌘ / ⌥ / ⌃: Make subpage ⌥→ (Traditional's own), not the ⇧> alias.

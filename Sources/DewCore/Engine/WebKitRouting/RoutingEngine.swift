@@ -161,6 +161,13 @@ public final class RoutingEngine: BrowserEngine {
   public func setProtectedPlaybackWatch(_ on: Bool) { primary.setProtectedPlaybackWatch(on) }
   public func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) { primary.setPictureInPictureCorners(radius: radius, continuous: continuous) }
   public func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) { primary.setPageWindowMovesHeld(held, in: window) }
+  public func startMessagePump() { primary.startMessagePump() }
+  public func pumpLaunchWork() { primary.pumpLaunchWork() }
+  public func pumpLaunchWork(budgetMs: Double) { primary.pumpLaunchWork(budgetMs: budgetMs) }
+  @discardableResult
+  public func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool {
+    primary.pumpUntilAccountProfileReady(budgetMs: budgetMs)
+  }
 
   public func closeAccountProfiles() async {
     accountGeneration &+= 1

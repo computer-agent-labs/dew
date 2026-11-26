@@ -18,9 +18,11 @@ final class WebNotificationFilterTests: XCTestCase {
     let a = UUID(), b = UUID()
     let pages = [WebNotificationMuting.Page(tabID: a, inCurrentWorkspace: true), .init(tabID: b, inCurrentWorkspace: false)]
     XCTAssertTrue(muting.updates(for: pages, setting: .all).isEmpty, "pages start unmuted: nothing to send by default")
+    XCTAssertFalse(muting.hasMutedPages)
     let current = muting.updates(for: pages, setting: .currentWorkspace)
     XCTAssertEqual(current.map(\.tabID), [b])
     XCTAssertEqual(current.map(\.muted), [true])
+    XCTAssertTrue(muting.hasMutedPages)
     XCTAssertTrue(muting.updates(for: pages, setting: .currentWorkspace).isEmpty, "already sent")
     // Switch workspace: a leaves, b becomes current.
     let switched = [WebNotificationMuting.Page(tabID: a, inCurrentWorkspace: false), .init(tabID: b, inCurrentWorkspace: true)]
@@ -73,5 +75,78 @@ final class WebNotificationFilterTests: XCTestCase {
     context.evaluateScript(WebNotificationFilter.muteScript(true))
     context.evaluateScript("new Notification('dropped again');")
     XCTAssertEqual(context.evaluateScript("reported")?.toInt32(), 2)
+  }
+
+  /// Same-origin iframes loaded while unmuted must still be wrapped when the page is later muted, without breaking on
+  /// cross-origin frames that throw when accessed.
+  func testMutingWalksExistingSameOriginIframesAndSkipsCrossOriginFrames() {
+    let context = JSContext()!
+    context.evaluateScript("""
+      var window = this; var topShown = 0, childShown = 0, reported = 0;
+      window.top = window;
+      window.EventTarget = function () {};
+      window.dew = { postMessage: function (name) { if (name === '\(WebNotificationFilter.messageName)') reported++; } };
+      var document = { readyState: 'complete', addEventListener: function () {} };
+      window.Notification = function Notification(title) { topShown++; this.title = title; };
+      var child = {
+        top: window,
+        EventTarget: window.EventTarget,
+        dew: window.dew,
+        document: { readyState: 'complete', addEventListener: function () {} },
+        Notification: function ChildNotification(title) { childShown++; this.title = title; },
+        frames: []
+      };
+      var crossOrigin = {};
+      Object.defineProperty(crossOrigin, '__dewNotificationsMuted', { set: function () { throw new Error('SecurityError'); } });
+      Object.defineProperty(crossOrigin, 'frames', { get: function () { throw new Error('SecurityError'); } });
+      window.frames = [crossOrigin, child];
+      """)
+    context.evaluateScript(WebNotificationFilter.userScript.source)
+    // Unmuted at load: child iframe was never wrapped yet; notifications pass through.
+    context.evaluateScript("new child.Notification('before-mute');")
+    XCTAssertEqual(context.evaluateScript("childShown")?.toInt32(), 1)
+    // Muting top walks accessible child frames and installs the wrapper on child.
+    context.evaluateScript(WebNotificationFilter.muteScript(true))
+    context.evaluateScript("new child.Notification('muted-in-child');")
+    XCTAssertNil(context.exception, context.exception?.toString() ?? "")
+    XCTAssertEqual(context.evaluateScript("childShown")?.toInt32(), 1, "child notification is dropped while muted")
+    XCTAssertEqual(context.evaluateScript("reported")?.toInt32(), 1, "child drop is reported")
+    // Unmuting restores child notifications too.
+    context.evaluateScript(WebNotificationFilter.muteScript(false))
+    context.evaluateScript("var cn = new child.Notification('after-unmute');")
+    XCTAssertEqual(context.evaluateScript("childShown")?.toInt32(), 2)
+    XCTAssertEqual(context.evaluateScript("cn.title")?.toString(), "after-unmute")
+  }
+
+  /// Switching from `.all` (where `userScript` is skipped) to a muted setting bootstraps the filter inline via `muteScript(true)`.
+  func testMuteScriptBootstrapsFilterWithoutPriorDocumentStartScript() {
+    let context = JSContext()!
+    context.evaluateScript("""
+      var window = this; var topShown = 0, childShown = 0, reported = 0;
+      window.top = window;
+      window.EventTarget = function () {};
+      window.dew = { postMessage: function (name) { if (name === '\(WebNotificationFilter.messageName)') reported++; } };
+      var document = { readyState: 'complete', addEventListener: function () {} };
+      window.Notification = function Notification(title) { topShown++; this.title = title; };
+      var child = {
+        top: window,
+        EventTarget: window.EventTarget,
+        dew: window.dew,
+        document: { readyState: 'complete', addEventListener: function () {} },
+        Notification: function ChildNotification(title) { childShown++; this.title = title; },
+        frames: []
+      };
+      window.frames = [child];
+      """)
+    context.evaluateScript(WebNotificationFilter.muteScript(true))
+    context.evaluateScript("new window.Notification('top'); new child.Notification('child');")
+    XCTAssertNil(context.exception, context.exception?.toString() ?? "")
+    XCTAssertEqual(context.evaluateScript("topShown")?.toInt32(), 0)
+    XCTAssertEqual(context.evaluateScript("childShown")?.toInt32(), 0)
+    XCTAssertEqual(context.evaluateScript("reported")?.toInt32(), 2)
+    context.evaluateScript(WebNotificationFilter.muteScript(false))
+    context.evaluateScript("new window.Notification('top-ok'); new child.Notification('child-ok');")
+    XCTAssertEqual(context.evaluateScript("topShown")?.toInt32(), 1)
+    XCTAssertEqual(context.evaluateScript("childShown")?.toInt32(), 1)
   }
 }

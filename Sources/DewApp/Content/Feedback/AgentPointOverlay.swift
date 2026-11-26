@@ -18,15 +18,17 @@ struct AgentPointOverlay: View {
 
   var body: some View {
     let presence = AgentPresence.shared
-    GeometryReader { geometry in
-      let entries = presence.markersHidden == 0 ? presence.pointings(on: tab.id).filter { !$0.item.pending } : []
-      let clear = (presence.keepClear[tab.id] ?? [:]).mapValues { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
-      AgentPointLayer(tabID: tab.id, entries: entries, size: geometry.size, clear: clear)
+    let entries = presence.markersHidden == 0 ? presence.pointings(on: tab.id).filter { !$0.item.pending } : []
+    if !entries.isEmpty {
+      GeometryReader { geometry in
+        let clear = (presence.keepClear[tab.id] ?? [:]).mapValues { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+        AgentPointLayer(tabID: tab.id, entries: entries, size: geometry.size, clear: clear)
+      }
+      .clipped()
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+      .e2eFrame("agent.point.\(tab.id.uuidString)")
     }
-    .clipped()
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-    .e2eFrame("agent.point.\(tab.id.uuidString)")
   }
 }
 

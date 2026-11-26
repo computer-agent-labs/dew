@@ -1,0 +1,178 @@
+import AppKit
+import DewCore
+
+/// A special workspace (Shared with me) in the sidebar's bottom bar with the workspace row on, between All workspaces and
+/// the "+" (Sidebar/SidebarView.swift's `SidebarBottomWorkspaceButton`, in AppKit; 2026-11-16: out of the row): the
+/// row's tile at the row's size (`TwinWorkspaceRowTile` drawn as `WorkspaceRowIcon`, 28 pt), centred in a cell the corner
+/// buttons' size (`SidebarCornerButton.cell`) so the bar keeps one line. A click goes to it, a page dropped on it moves
+/// there (its frame is `SidebarDropFrames.bottomBarWorkspaces`), it has the tiles' menu, its name and ⌘ number in a
+/// tooltip above; it isn't dragged (the special workspaces keep their place). Pressed as a tile in the row is.
+@MainActor
+final class TwinSidebarBottomWorkspaceButton: NSView {
+  let workspace: Workspace
+  private let app: AppState
+  /// The tile's own box (`sidebar.bottomWorkspace.tile.<id>`): the row's 28 pt cell.
+  private let tileBox = NSView()
+  private let tile: TwinWorkspaceRowTile
+  private var tracking: NSTrackingArea?
+  private var tip: TwinToolTip?
+  private var mouseDownInside = false
+  /// The frame last written to the drop frames (window, top-left), so a write happens only when it moved.
+  private var registered: CGRect?
+  private var registerQueued = false
+
+  init(app: AppState, workspace: Workspace) {
+    self.app = app
+    self.workspace = workspace
+    tile = TwinWorkspaceRowTile(app: app, controller: app.workspaceRow, workspace: workspace)
+    super.init(frame: .zero)
+    wantsLayer = true
+    tile.inBottomBar = true
+    tileBox.wantsLayer = true
+    tileBox.addSubview(tile)
+    addSubview(tileBox)
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    TwinPointer.button(self)
+    tip = TwinToolTip(on: self, app: app, side: .above) { [weak self] in
+      guard let self else { return [] }
+      let number = WorkspaceRowSlots.numbers(self.app)[self.workspace.id]
+      return [DewToolTip(self.workspace.displayTitle, shortcut: number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
+    }
+    E2EViewFramesTwin.tag(self, "sidebar.bottomWorkspace.\(workspace.id.uuidString)")
+    E2EViewFramesTwin.tag(tileBox, "sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
+    // Quick's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
+    // `.hintAnchor(.agentsHubButton, when: workspace.isAgents)`); the tile inside keeps its own tag (the tour's).
+    if workspace.isQuick { HintAnchors.tag(self, .quickButton) } else if workspace.isAgents { HintAnchors.tag(self, .agentsHubButton) }
+    refreshAccessibility()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func stop() {
+    tile.stop()
+    tip?.dismiss()
+    unregister()
+  }
+
+  /// No exit comes when the sidebar slides away from under a still pointer.
+  func resetHover() { tile.bottomBarHovered = false }
+
+  /// Its name and what its tile's mark says (`SidebarBottomWorkspaceButton.accessibilityLabel`): Agents' ✋ (an agent
+  /// waits on the person) or its working state, else unread; and whether it's the current workspace.
+  func refreshAccessibility() {
+    var parts = [workspace.displayTitle]
+    if workspace.agentsNeedYou { parts.append("an agent needs you") }
+    if workspace.isAgents, !workspace.isGrayedOut { parts.append("working") }
+    if workspace.showBadge, !workspace.agentsNeedYou { parts.append("unread") }
+    setAccessibilityLabel(parts.joined(separator: ", "))
+    let selected = workspace === app.currentWorkspace
+    if isAccessibilitySelected() != selected { setAccessibilitySelected(selected) }
+  }
+
+  override func layout() {
+    super.layout()
+    let cell = WorkspaceRowSlots.cell
+    // 28 pt centred in the 35 pt cell is 3.5 pt in. Across, SwiftUI puts the tile on the window's pixel grid (a half going
+    // right): unsnapped, Quick's ⚡️ sat 0.35 px left of today's. Down, today's sits
+    // where the unsnapped frame does (measured: snapped, it went 0.6 px low), so only x is snapped.
+    let centred = CGRect(x: (bounds.width - cell) / 2, y: (bounds.height - cell) / 2, width: cell, height: cell)
+    tileBox.frame = CGRect(x: TwinPixelSnap.snap(centred, in: self).minX, y: centred.minY, width: cell, height: cell)
+    tile.frame = tileBox.bounds
+    queueRegister()
+  }
+
+  // MARK: Hover, click, menu
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { tile.bottomBarHovered = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { tile.bottomBarHovered = false }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {
+    mouseDownInside = true
+    tile.press.down()
+  }
+
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    tile.press.up()
+    let inside = mouseDownInside && bounds.contains(convert(event.locationInWindow, from: nil))
+    mouseDownInside = false
+    if inside { activate() }
+  }
+
+  // Quick's is Q (`AppState.pickWorkspace`; 2026-11-17).
+  private func activate() { app.pickWorkspace(workspace) }
+
+  override func accessibilityPerformPress() -> Bool {
+    activate()
+    return true
+  }
+
+  // Pointer action: workspace-menu
+  override func menu(for event: NSEvent) -> NSMenu? {
+    TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app))
+  }
+
+  // MARK: Its drop frame (`SidebarDropFrames.bottomBarWorkspaces`, window top-left)
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { unregister() } else { queueRegister() }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    // Moved without a new size, the tile snaps to the pixels again (`TwinPixelSnap` depends on where it is).
+    if moved { needsLayout = true }
+    queueRegister()
+  }
+
+  /// On the next turn, outside layout: the frame it's at then, written only when it moved (the sidebar's own frame moves
+  /// it too).
+  private func queueRegister() {
+    guard !registerQueued else { return }
+    registerQueued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.registerQueued = false
+      self.register()
+    }
+  }
+
+  private func register() {
+    guard let window, let content = window.contentView, !isHidden, superview != nil else { return unregister() }
+    let w = convert(bounds, to: nil)
+    let frame = CGRect(x: w.minX, y: content.bounds.height - w.maxY, width: w.width, height: w.height)
+    guard frame != registered else { return }
+    registered = frame
+    app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = frame
+  }
+
+  private func unregister() {
+    guard registered != nil else { return }
+    registered = nil
+    app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil
+  }
+
+  override var isHidden: Bool {
+    didSet { if isHidden != oldValue { if isHidden { unregister() } else { queueRegister() } } }
+  }
+}

@@ -11,10 +11,12 @@
 //   sets it afresh from its own end (as the old bound let Chromium's delay replace the watchdog), so Chromium's
 //   frequent delays don't bring an extra empty turn every 33 ms. Every turn is still followed by another within the
 //   bound.
-// The rest bound is 33 ms by default, so the pump still wakes 30 times a second at rest. 250 ms is opt-in
-// (DEW_PUMP_BOUND_REST=1), until the release engine carries CEF patch 0022: stock CEF's MessagePumpExternal drops the
-// next delayed run time DoWork returns, so delayed work Chromium posts during a turn is only picked up by the fallback.
-// At 250 ms such a task can wait up to 250 ms at rest instead of 33 ms.
+// The rest bound is 33 ms by default on stock CEF (250 ms opt-in via DEW_PUMP_BOUND_REST=1), because stock CEF's
+// MessagePumpExternal drops the next delayed run time DoWork returns, so delayed work Chromium posts during a turn is
+// only picked up by the fallback. When the loaded CEF framework carries patch 0022
+// (0022-external-message-pump-returns-when-idle), Chromium reports every delayed deadline through
+// OnScheduleMessagePumpWork, so the idle fallback defaults to 60000 ms (0.017 Hz; DEW_PUMP_BOUND_REST=1 still selects
+// 250 ms and DEW_PUMP_BOUND_REST=0 selects 33 ms).
 // Immediate work (a delay of 0 or less) never goes through the timer: it signals the pump's source at once.
 // DEW_PUMP_BOUND_OLD=1 keeps the old fixed 33 ms bound (DewMessagePump.mm's own path; nothing here is used then).
 #pragma once
@@ -27,6 +29,7 @@ namespace dew {
 
 constexpr int64_t kPumpBusyBoundMs = 1000 / 30;  // 33, cefclient's bound and the only one before this
 constexpr int64_t kPumpIdleBoundMs = 250;  // the rest bound with DEW_PUMP_BOUND_REST=1 (opt-in)
+constexpr int64_t kPumpIdleBound0022Ms = 60000;  // the rest bound by default when CEF patch 0022 is present (0.017 Hz)
 constexpr double kPumpBusyWindowMs = 2000;  // input, motion or a load this recently keeps the busy bound (a hypothesis)
 constexpr double kPumpNoDeadline = std::numeric_limits<double>::infinity();
 // The timer counts as firing for a deadline this close (the run loop's clock and the pump's clock are read apart).
@@ -48,9 +51,21 @@ inline bool PumpIsBusy(double since_activity_ms, bool last_full) {
   return last_full || since_activity_ms < kPumpBusyWindowMs;
 }
 
-// The rest bound for DEW_PUMP_BOUND_REST's value: 250 ms for "1", else 33 ms (the default).
+// The rest bound for DEW_PUMP_BOUND_REST's value without patch 0022: 250 ms for "1", else 33 ms.
 inline int64_t PumpRestBoundMs(const char* rest_env) {
   return rest_env && rest_env[0] == '1' && rest_env[1] == '\0' ? kPumpIdleBoundMs : kPumpBusyBoundMs;
+}
+
+// The rest bound for DEW_PUMP_BOUND_REST's value with patch 0022 awareness:
+// - "1": 250 ms; "0": 33 ms; unset/other: 60000 ms when patch 0022 is present, else 33 ms.
+inline int64_t PumpRestBoundMs(const char* rest_env, bool has_patch_0022) {
+  if (rest_env && rest_env[0] == '1' && rest_env[1] == '\0') {
+    return kPumpIdleBoundMs;
+  }
+  if (rest_env && rest_env[0] == '0' && rest_env[1] == '\0') {
+    return kPumpBusyBoundMs;
+  }
+  return has_patch_0022 ? kPumpIdleBound0022Ms : kPumpBusyBoundMs;
 }
 
 // The environment variable that opts into the 250 ms rest bound (read by PumpTimer::InstallForPump).
@@ -64,6 +79,11 @@ inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full, int
 // Chromium asked for its work in `delay_ms` (> 0): its deadline, replacing its own earlier one; the fallback is untouched.
 inline void PumpArmChromium(PumpDeadlines& d, double now_ms, int64_t delay_ms) {
   d.chromium = now_ms + static_cast<double>(delay_ms);
+}
+
+// Microsecond-precision variant (CEF patch 0044): preserves sub-millisecond Chromium deadlines without rounding up.
+inline void PumpArmChromiumMs(PumpDeadlines& d, double now_ms, double delay_ms) {
+  d.chromium = now_ms + (delay_ms > 0.0 ? delay_ms : 0.0);
 }
 
 // A turn ended at `now_ms`: the fallback is armed (or moved earlier, never later), or, after a turn that serviced

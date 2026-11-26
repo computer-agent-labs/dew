@@ -9,6 +9,8 @@ public final class RecentPagesSwitcher {
   public private(set) var isOpen = false
   public private(set) var isVisible = false
   public private(set) var openedAt: TimeInterval = 0
+  /// Called right before `isVisible` becomes `true` so deferred overlay layers can mount on demand.
+  @ObservationIgnored public var onReveal: (@MainActor () -> Void)?
   public static let revealDelay: TimeInterval = 0.15
 
   public init() {}
@@ -43,7 +45,10 @@ public final class RecentPagesSwitcher {
   }
 
   public func reveal(now: TimeInterval) {
-    if isOpen && now - openedAt >= Self.revealDelay { isVisible = true }
+    if isOpen && now - openedAt >= Self.revealDelay {
+      if !isVisible { onReveal?() }
+      isVisible = true
+    }
   }
 
   public func commit(index: Int? = nil) -> UUID? {

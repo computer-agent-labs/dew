@@ -191,6 +191,8 @@ public enum SidebarRowsBuilder {
     }
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
+    // A side page attached to a main page shows in that page's row, beside it (`TabRowView`, as Arc's split tabs), not
+    // in the Side section.
     let secondary = workspace.secondaryTabs
     base.primary = expanded(primary)
     base.secondary = expanded(secondary)
@@ -202,12 +204,12 @@ public enum SidebarRowsBuilder {
     return base
   }
 
-  public static func rows(for workspace: Workspace, drag: TabDragSession?) -> [SidebarRow] {
-    rows(from: base(for: workspace), drag: drag)
+  public static func rows(for workspace: Workspace, drag: TabDragSession?, revealLockDropArea: Bool = false) -> [SidebarRow] {
+    rows(from: base(for: workspace), drag: drag, revealLockDropArea: revealLockDropArea)
   }
 
   /// The rows of `base` with the drag projection applied (reads only the drag session, and the folders).
-  public static func rows(from base: Base, drag: TabDragSession?) -> [SidebarRow] {
+  public static func rows(from base: Base, drag: TabDragSession?, revealLockDropArea: Bool = false) -> [SidebarRow] {
     if let hub = base.hub, let workspace = base.workspace { return hubRows(hub, in: workspace, drag: drag) }
     let dragging = drag != nil
 
@@ -245,8 +247,8 @@ public enum SidebarRowsBuilder {
       // (Not in Quick: nothing is locked there.)
       if let drag, !startsAboveHairline(drag), base.workspace?.isQuick != true {
         rows.append(.init(kind: .lockDropArea(taken: slotIsInLockedSection(drag))))
-      // Nothing locked yet: the place stays, saying what it's for, until a page is locked (2026-11-18).
-      } else if drag == nil, main.locked.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
+      // Nothing locked yet: revealed on hover between the workspace title and the divider (zero empty gap at rest).
+      } else if drag == nil, revealLockDropArea, main.locked.isEmpty, base.workspace?.isQuick != true, !(base.workspace?.isSpecial ?? false) {
         rows.append(.init(kind: .lockDropArea(taken: false)))
       }
       rows.append(.init(kind: .actions))

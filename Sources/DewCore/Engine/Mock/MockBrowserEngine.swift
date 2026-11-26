@@ -234,7 +234,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     self.engine = engine
     initialURL = config.initialURL
     let page = MockPageView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-    page.backgroundColorValue = config.backgroundColor
     view = page
     page.handle = self
     isVisible = !config.startsHidden
@@ -280,7 +279,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     }
     state.pendingNavigationURL = url
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: request.method.uppercased() == "POST")
       return
     }
     if url.host() == "pending.test" {
@@ -431,7 +430,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.progress = 0.1
     notify([.loading, .content])
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: error.isPost)
     } else {
       startLoad(url)
     }
@@ -449,15 +448,15 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
 
   /// A load to a server that's down: ERR_CONNECTION_REFUSED after the engine's load time, nothing committed (the error
-  /// replaces what the page showed, as Chromium's error page does).
-  private func failUnreachable(_ url: URL) {
+  /// replaces what the page showed, as Chromium's error page does). `isPost`: it was a form's POST (`LoadError.isPost`).
+  private func failUnreachable(_ url: URL, isPost: Bool = false) {
     loadTask?.cancel()
     state.isLoading = true
     state.progress = 0.1
     notify(.loading)
     let fail = { @MainActor [weak self] in
       guard let self else { return }
-      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url)
+      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url, isPost: isPost)
       self.state.loadFailureCount += 1
       self.state.navigationPendingSince = nil
       self.state.pendingNavigationURL = nil
@@ -596,8 +595,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       while Date() < busyUntil {}
     }
     if let scriptResult, let result = scriptResult(script) { return result }
-    // A comeback's wait for two frames (`PageComebacks.twoFrames`): drawn, unless the page has no document.
-    if script == PageComebacks.twoFrames { return state.isDiscarded || isClosed ? nil : "1" }
+    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`):
+    // drawn, unless the page has no document.
+    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent { return state.isDiscarded || isClosed ? nil : "1" }
     if script.contains("document.title") { return "\"\(state.title)\"" }
     if script.contains("location.href") { return "\"\(state.url?.absoluteString ?? "")\"" }
     return nil
@@ -667,6 +667,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
+  public func simulateLoadError(code: Int, url: URL) {
+    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
+    state.loadFailureCount += 1
+    state.isLoading = false
+    notify([.loading, .content])
+  }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.
   /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
   public func simulateAddressChange(to url: URL, deliver: Bool = true) {
@@ -819,6 +826,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.focus)
   }
 
+  /// Simulates Chromium's generic loading-state flip (e.g. a subframe load on the same document).
+  public func simulateLoading(_ loading: Bool, progress: Double? = nil) {
+    state.isLoading = loading
+    if let progress { state.progress = progress }
+    notify(.loading)
+  }
+
   /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 
@@ -904,7 +918,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 @MainActor
 final class MockPageView: NSView {
   weak var handle: MockBrowserHandle?
-  var backgroundColorValue = RGBA(r: 1, g: 1, b: 1)
   private var title = ""
   private var url: URL?
   private var errorCode: Int?

@@ -387,6 +387,9 @@ final class MainWindow: StaysClosedWindow {
   /// (no caller does: the first window shows in `didFinishLaunching`, others from events or tasks), the next pass's commit
   /// would end the count, taking in that frame too.
   private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
+  /// True while this window was pre-ordered before `CefInitialize()` as an early native launch frame (`main.swift`):
+  /// ordering it in then must not arm `firstFrameObserver` before `MainWindowController` attaches `RootHostingView`.
+  var isEarlySplash = false
   /// The turn the window was first ordered in has committed its frame (E2E waits for it).
   private(set) var firstFrameCommitted = false
   private var firstFrameObserver: CFRunLoopObserver?
@@ -394,12 +397,12 @@ final class MainWindow: StaysClosedWindow {
   func noteRootLayoutToFirstFrame(size: CGSize, ms: Double) {
     guard !firstFrameCommitted else { return }
     rootLayoutsToFirstFrame.append((size, ms))
-    if isVisible { armFirstFrameEnd() }
+    if isVisible, !isEarlySplash { armFirstFrameEnd() }
   }
 
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     super.order(place, relativeTo: otherWin)
-    if place != .out, isVisible { armFirstFrameEnd() }
+    if place != .out, isVisible, !isEarlySplash { armFirstFrameEnd() }
   }
 
   private func armFirstFrameEnd() {

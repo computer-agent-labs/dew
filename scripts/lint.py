@@ -28,11 +28,17 @@
    (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
    none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
    `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
-6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out exactly those two levels
-   (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file would ship.
+6. No harness file sits deeper than `Sources/DewApp/Testing/*/*` (or the AppKit twin's `Sources/DewTwin/Testing/*/*`):
+   Release leaves out exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`, Config/Twin.xcconfig's
+   for the twin; Xcode's `*` stops at `/`), so a deeper file would ship.
 7. The DRM routing table (Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift) is what docs/drm/drm-sites.json
    compiles to (`scripts/generate-drm-routes.py --check`: the list's lint and generator, docs/drm/README.md). Checked
    for the checkout's own root only.
+8. Once the AppKit twin lives on main, `scripts/twin-sources.py
+   --lint`: twin.yml is current (a Swift file added, renamed or removed, or its `import SwiftUI` changed, needs it
+   regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
+   has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
+   twin, or on the twin's own branch (its gate is `--check --strict`).
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -48,6 +54,7 @@ import argparse
 import collections
 import os
 import re
+import subprocess
 import sys
 import unicodedata
 
@@ -91,7 +98,9 @@ PANEL_NEEDLES = ("DewPopover", "dewPopover(", "QuickSearchPanel", "QuickSearchNS
 MAKE_KEY = re.compile(r"\bmakeKey(\(\)|AndOrderFront\(|Window\(\))")
 KEY_MARK = "// Key: "
 KEY_DECIDED = "PanelKeyboard decided"
-KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift")
+KEY_DECIDED_FILES = ("DewCore/UI/Popover/DewPopover.swift", "DewApp/Window/QuickSearch.swift", "DewApp/Sidebar/FolderPeek+SwiftUI.swift",
+                     # the AppKit twin's own popover and folder peek (the same panels)
+                     "DewTwin/Support/DewPopover+Twin.swift", "DewTwin/Sidebar/TwinFolderPeek.swift")
 
 
 def code_of(line):
@@ -119,6 +128,8 @@ DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.conta
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
 # 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` (project.yml), nothing deeper.
 HARNESS_ROOT = "DewApp/Testing/"
+# The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
+HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
 HARNESS_DEPTH = 2
 
 def swift_files(sources):
@@ -257,7 +268,8 @@ def test_switches(rel, lines):
 
 def harness_depth(rel):
     """A harness file deeper than Release's excludes reach: it would ship."""
-    if rel.startswith(HARNESS_ROOT) and rel[len(HARNESS_ROOT):].count("/") >= HARNESS_DEPTH:
+    root = next((r for r in HARNESS_ROOTS if rel.startswith(r)), None)
+    if root is not None and rel[len(root):].count("/") >= HARNESS_DEPTH:
         return [(rel, 1, rel, f"deeper than Release's harness excludes reach (`Testing/*` and `Testing/*/*`, project.yml's "
                  "DEW_HARNESS_EXCLUDES_Release), so Release would compile it: move it up a folder or add a pattern")]
     return []
@@ -325,6 +337,19 @@ def drm_routes(root):
     return [] if gen.main(["--check", "--quiet"]) == 0 else ["the DRM routing table is stale (scripts/generate-drm-routes.py)"]
 
 
+def twin_ledger(root):
+    """Rule 8: the AppKit twin's main-resident check, from the checkout's own scripts/twin-sources.py (nothing without
+    the twin, or while it lives on its branch)."""
+    script = os.path.join(root, "scripts", "twin-sources.py")
+    if not os.path.exists(script) or not os.path.exists(os.path.join(root, "twin.yml")):
+        return []
+    proc = subprocess.run([sys.executable, script, "--lint"], capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    lines = [line for line in proc.stderr.splitlines() if line.strip()] or [f"exit {proc.returncode}"]
+    return ["twin: " + (line[len("error: "):] if line.startswith("error: ") else line) for line in lines]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
@@ -344,6 +369,7 @@ def main(argv=None):
         else:
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
+    problems += twin_ledger(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

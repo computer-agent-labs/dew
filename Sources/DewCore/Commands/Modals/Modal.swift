@@ -130,7 +130,11 @@ public enum DeleteWorkspaceSelection: Equatable, Sendable {
   case multiple(workspacesCount: Int)
 }
 
-public enum CredentialsAction: String, Sendable { case copy = "Copy", fillPrimary = "Fill main page", fillSecondary = "Fill secondary page" }
+public enum CredentialsAction: String, Sendable {
+  case copy = "Copy", fillPrimary = "Fill main page", fillSecondary = "Fill secondary page"
+  /// The pop-up whose list it came from (a site's sign-in window, `PasswordsSystem.credentialsFillPage`).
+  case fillPopup = "Fill pop-up"
+}
 public enum ImportKind: Equatable, Sendable { case passwords }
 public enum MigrationImportType: String, Sendable { case bookmarks, cookies, history, extensions, session, passwords }
 
@@ -409,7 +413,7 @@ public enum Modal: Equatable {
     case .shelfPicker: return "Pick a shelf"
     case .deleteWorkspace: return "Delete workspace"
     case .signIn: return "Sign in"
-    case .appletPicker: return "Add an applet"
+    case .appletPicker: return "Add a pinned page"
     case .report(let request): return request.kind == .idea ? "Suggest an idea" : "Report a problem"
     case .reports: return "Your reports"
     }
