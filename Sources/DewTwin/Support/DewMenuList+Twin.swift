@@ -154,7 +154,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     return CGSize(width: width, height: min(height, DewMenuList.maxHeight))
   }
 
-  /// In the popover now: its fill goes to the popover's frame view (`TwinPopoverFill`), over the tip too.
+  /// In the popover now: its fill goes to the bubble's clip, its superview (`TwinPopoverFill`), over the tip too.
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     needsLayout = true

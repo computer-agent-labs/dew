@@ -272,6 +272,8 @@ enum PopoverGlassProbe {
     // settings menu and folder icon picker had none, and showed bare glass (alpha 0 between their rows).
     if let shot = ctx.capture(popover, "popover-\(name)"), let alpha = minimumAlpha(inMiddleOf: shot) {
       ctx.expect(alpha >= 100, "\(name): the content is on a fill (least alpha in its middle \(alpha))")
+    } else {
+      ctx.log("\(name): no capture of the popover, so its fill wasn't checked")
     }
     _ = ctx.capture(w, "popover-\(name)-window")
     // The popover over the window, as WindowServer composes the two (a capture of one window alone doesn't hold what's

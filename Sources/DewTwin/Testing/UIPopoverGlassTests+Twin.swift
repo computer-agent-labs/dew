@@ -37,8 +37,11 @@ extension PopoverGlassProbe {
     view.setContent(NSView())
     view.apply(layout, shape: shape, body: body, dark: false)
     view.layoutSubtreeIfNeeded()
-    guard let cut = view.contentCut else { return nil }
     let size = layout.frame.size, t = DewPopoverLayout.tipStyle.length
+    // No cut laid out at all fails as the wrong way up would (nil is today's app's: SwiftUI cuts it itself).
+    guard let cut = view.contentCut else {
+      return PopoverShortChainCut(tipAtBottom: layout.side == .bottom, bodyTop: false, besideTipAtBottom: true)
+    }
     return PopoverShortChainCut(tipAtBottom: layout.side == .bottom,
                                 bodyTop: cut.contains(CGPoint(x: size.width / 4, y: 3)),
                                 besideTipAtBottom: cut.contains(CGPoint(x: size.width / 4, y: size.height - t / 2)))
