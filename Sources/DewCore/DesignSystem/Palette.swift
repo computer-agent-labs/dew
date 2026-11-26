@@ -162,8 +162,8 @@ public final class Palette {
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
   /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); in Magic with
   /// nothing on screen lending a colour (no page accent, no wallpaper accent; on the Agents hub's frosted pictures, not
-  /// the last page's either), the frame's own background colour a step deeper, see-through (`MagicGlass`), never a
-  /// fallback accent.
+  /// the last page's either), the same glass tinted with what the sidebar shows (`MagicGlass`), never a fallback
+  /// accent.
   public var neutralSelection: (page: Color, tile: Color)? {
     if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
     return plainGlassSelection ? (MagicGlass.selection(on: background), MagicGlass.tileSelection(on: background)) : nil
@@ -521,23 +521,28 @@ public final class Palette {
   }
 }
 
-/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the frame's own background
-/// colour a step deeper (lighter in a dark window), a little richer, laid see-through over the frame's glass, so the
-/// selection is the same glass tinted with the background, never an accent the screen doesn't show (2026-11-26).
-/// A black or white veil read as a grey film over the tint; this carries the tint instead:
-/// periwinkle on the lavender sky, peach on the warm pictures, indigo in the dark.
+/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the same glass, tinted with
+/// what the sidebar shows, never an accent the screen doesn't show. A dark window's glass is 85 % its background
+/// colour, so there the selection is that colour a step lighter and a little richer, see-through (indigo on the
+/// lavender sky's night). A light window's glass is 65 % of it and the desktop shows through the rest, so the colour
+/// taken from the background turns amber on a warm picture over a cool desktop: there it's a light
+/// neutral veil the glass's own tint carries through (a black 16 % read as a grey film).
 public enum MagicGlass {
-  /// HSLuv lightness step (darker in light windows, lighter in dark ones), saturation added, and how much of it covers.
-  static let pillStep = 14.0, tileStep = 16.0, richer = 15.0, pillOpacity = 0.6, tileOpacity = 0.65
+  /// Light windows: how much black deepens the glass under the pill and the tile.
+  static let lightPill = 0.10, lightTile = 0.11
+  /// Dark windows: HSLuv lightness step up, saturation added, and how much of it covers.
+  static let darkPillStep = 14.0, darkTileStep = 16.0, darkRicher = 15.0, darkPillOpacity = 0.6, darkTileOpacity = 0.65
 
   /// The selected page's pill over `background`.
   public static func selection(on background: Color) -> Color {
-    background.darken(by: pillStep).saturate(by: richer).opacity(pillOpacity)
+    .dynamic(light: Color.black.opacity(lightPill),
+             dark: background.darken(by: darkPillStep).saturate(by: darkRicher).opacity(darkPillOpacity))
   }
 
   /// The selected workspace tile (and the open applet) over `background`: a touch deeper than the pill.
   public static func tileSelection(on background: Color) -> Color {
-    background.darken(by: tileStep).saturate(by: richer).opacity(tileOpacity)
+    .dynamic(light: Color.black.opacity(lightTile),
+             dark: background.darken(by: darkTileStep).saturate(by: darkRicher).opacity(darkTileOpacity))
   }
 }
 
