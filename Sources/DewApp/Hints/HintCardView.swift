@@ -4,8 +4,8 @@ import SwiftUI
 
 // The Tips cards: one card in two sizes, built from Dew's own parts. The hint card is
 // the small size, the tour's the large one (`TourCardView`); both are this file's pieces.
-// - The surface is a toast's: the frame's glass with the frame's own fill (`Palette.frameGlassFillOpacity`) and the
-//   rows' emboss. No tint over it, no outline round it, no rail.
+// - The surface is a toast's: Dew's Liquid Glass (`FrameGlass`) tinted with `palette.background` (65 % light / 85 %
+//   dark / Ink glass in incognito) and the rows' emboss. No rim, no gradient, no rail.
 // - The title is the setup's face (the brand font bold, `SetupTitle`), the words the system's, as on the setup's steps.
 // - The last row is the same on both sizes (`HintActions`): the quiet action as words at the left ("Later", "Skip
 //   tour"), the main one a small flat button at the right ("Got it!", "Show me", "Done"): the setup's pair.
@@ -49,13 +49,15 @@ struct HintInk {
                    discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
-  /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓): the
-  /// frame's colour, as on the setup's main action and on Dew's key caps (paper in a light window,
-  /// ink on a dark one's softer colours). With Increase Contrast its lightness moves until it reads at 7:1 on `fill`
-  /// (`Color.readable`); the fill is never reshaded (rule).
+  /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓):
+  /// `Color.staticBackground` in Magic mode (outside incognito, where `palette.background` tints with the wallpaper or
+  /// page colour and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto, Custom
+  /// themes, and incognito). With Increase Contrast its lightness moves until it reads at 7:1 on `fill`
+  /// (`Color.readable`); the fill is never reshaded.
   @MainActor
   static func onAccentFill(_ palette: Palette, on fill: Color? = nil, increasedContrast: Bool = false) -> Color {
-    increasedContrast ? palette.background.readable(on: fill ?? palette.accent, minimum: 7) : palette.background
+    let base = palette.setting == .magic && !palette.incognito ? Color.staticBackground : palette.background
+    return increasedContrast ? base.readable(on: fill ?? palette.accent, minimum: 7) : base
   }
 }
 
@@ -221,13 +223,16 @@ struct HintDisc: View {
   }
 }
 
-/// A card's background: a toast's (`ToastCardBackground`), in the card's shape: the frame's glass with the frame's own
-/// fill and the rows' emboss, and nothing else. No colour is washed or glowed over it (no
-/// gradients; a first version had the member card's glow under the words). With Reduce Transparency, or where the OS
-/// has no Liquid Glass, the fill is solid.
+/// A card's background: a toast's (`ToastCardBackground`), in the card's shape: Dew's Liquid Glass (`FrameGlass`)
+/// tinted with `palette.background` (65 % light / 85 % dark / Ink glass in incognito) and the rows' emboss, and
+/// nothing else. No rim, no gradient or colour wash (no gradients; 2026-11-17: no all-round
+/// contact line on raised cards). In full screen, with Reduce Transparency, or where our glass can't draw, the fill is
+/// solid `palette.background` (with a 0.5 pt inner hairline in light mode; dark already has `HintEmboss`'s white
+/// hairline).
 ///
-/// The glass is there, whole, from the entrance's first frame; the fill and the emboss come in over it (design
-/// A card fading in as one let the page's sharp text show through it, like a cross-fade).
+/// The glass and its tint (`FrameGlass`) are there, whole, from the entrance's first frame (fading
+/// the glass let the page's sharp text show through, and keeping the fill inside `FrameGlass` lets Increase Contrast's
+/// edge draw over the tint); `HintEmboss` and the words fade in over it (`HintAppears`).
 struct HintCardSurface: View {
   let shape: HintCardShape
   var backdrop: NSImage?
@@ -237,30 +242,32 @@ struct HintCardSurface: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    let solid = reduceTransparency || !LiquidGlass.isAvailable
+    let solid = !palette.glassFrame || reduceTransparency || MaxGlass.drawsFlat
     ZStack {
       if !solid {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
-          // Liquid Glass lights its own edge all the way round, which read as an even rim. The
-          // rows' emboss is the only light a card has: the glass is laid a little past the card's outline and cut
-          // back to it, so its lit edge falls outside the cut.
-          if HintLook.glassEdge == .clip {
-            Color.clear.liquidGlass(in: HintCardShape(side: shape.side, tip: shape.tip, outset: 4)).clipShape(shape)
-          } else {
-            Color.clear.liquidGlass(in: shape)
-          }
+          FrameGlass(fill: palette.background, shape: shape,
+                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
         }
-        // No fade: there or not.
+        // No fade: glass and tint appear whole on frame 0.
         .opacity(stage == .hidden ? 0 : 1)
         .animation(nil, value: stage)
+        Color.clear
+          .modifier(HintEmboss(shape: shape))
+          .modifier(HintAppears(stage: stage))
+      } else {
+        shape.fill(palette.background)
+          .overlay {
+            if colorScheme != .dark {
+              // 0.5 pt inner hairline in light solid fallback (dark already has HintEmboss's white hairline).
+              shape.stroke(Color.primary.opacity(0.3), lineWidth: 1)
+                .clipShape(shape)
+            }
+          }
+          .modifier(HintEmboss(shape: shape))
+          .modifier(HintAppears(stage: stage))
       }
-      // The fill, solid over the glass: warm paper in light mode, warm-neutral charcoal in dark mode (matching dark tip
-      // toasts and setup cards rather than the sidebar's cool navy) so words read crisply over busy pages.
-      let cardFill = colorScheme == .dark ? Color(red: 47 / 255, green: 45 / 255, blue: 46 / 255) : palette.background
-      shape.fill(cardFill)
-        .modifier(HintEmboss(shape: shape))
-        .modifier(HintAppears(stage: stage))
     }
     .allowsHitTesting(false)
   }
@@ -360,9 +367,12 @@ struct HintBodyText: View {
   /// The key caps' fill, when not the accent (a tour step's colour).
   var keyFill: Color?
   var size: CGFloat = 13
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   private enum Piece: Hashable {
     case word(String)
+    case emphasis(String)
     case keys([String])
     case icon(String)
   }
@@ -384,33 +394,39 @@ struct HintBodyText: View {
     // word ends a sentence (a line that began with a key cap read as ragged, and left
     // "edit it." alone on the last line).
     func addKeeping(_ piece: Piece) {
-      if !joins, let last = runs.last, !Self.endsSentence(last), case .word = last.last {
+      if !joins, let last = runs.last, !Self.endsSentence(last), Self.endsWithWord(last) {
         runs[runs.count - 1].append(.word(" "))
         runs[runs.count - 1].append(piece)
       } else {
         add(piece)
       }
     }
+    func addWords(_ text: String, emphasized: Bool) {
+      guard !text.isEmpty else { return }
+      if text.hasPrefix(" ") { joins = false }
+      for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+        let mark = !word.contains { $0.isLetter || $0.isNumber }
+        let piece: Piece = emphasized ? .emphasis(word) : .word(word)
+        if !joins, !runs.isEmpty, quoted || mark {
+          runs[runs.count - 1].append(emphasized ? .emphasis(" " + word) : .word(" " + word))
+        } else {
+          add(piece)
+        }
+        joins = false
+        if let open = word.lastIndex(of: "“") {
+          quoted = !word[open...].contains("”")
+        } else if word.contains("”") {
+          quoted = false
+        }
+      }
+      joins = !text.hasSuffix(" ")
+    }
     for part in parts {
       switch part {
       case .text(let text):
-        guard !text.isEmpty else { continue }
-        if text.hasPrefix(" ") { joins = false }
-        for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
-          let mark = !word.contains { $0.isLetter || $0.isNumber }
-          if !joins, !runs.isEmpty, quoted || mark {
-            runs[runs.count - 1].append(.word(" " + word))
-          } else {
-            add(.word(word))
-          }
-          joins = false
-          if let open = word.lastIndex(of: "“") {
-            quoted = !word[open...].contains("”")
-          } else if word.contains("”") {
-            quoted = false
-          }
-        }
-        joins = !text.hasSuffix(" ")
+        addWords(text, emphasized: false)
+      case .emphasis(let text):
+        addWords(text, emphasized: true)
       case .keys(let keys):
         guard !keys.isEmpty else { continue }
         addKeeping(.keys(keys))
@@ -423,10 +439,22 @@ struct HintBodyText: View {
     return runs
   }
 
+  private static func endsWithWord(_ run: [Piece]) -> Bool {
+    switch run.last {
+    case .word, .emphasis: true
+    default: false
+    }
+  }
+
   /// The run's last word with letters in it ends a sentence ("you." in "you. ✨", "two”." in "“page two”.").
   private static func endsSentence(_ run: [Piece]) -> Bool {
     for piece in run.reversed() {
-      guard case .word(let word) = piece, word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+      let word: String
+      switch piece {
+      case .word(let w), .emphasis(let w): word = w
+      default: continue
+      }
+      guard word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
       let bare = word.trimmingCharacters(in: CharacterSet(charactersIn: " ”’\"')"))
       return bare.hasSuffix(".") || bare.hasSuffix("?") || bare.hasSuffix("!")
     }
@@ -435,6 +463,8 @@ struct HintBodyText: View {
 
   var body: some View {
     let font = Font.system(size: size)
+    let emphasisFont = Font.system(size: size, weight: .semibold)
+    let emphasisInk = (keyFill ?? palette.accent).readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text)
     let space = (size * 0.25).rounded()
     // 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
     // Only balance centred copy (e.g. finale); left-aligned cards and toasts fill their full text column naturally.
@@ -445,6 +475,8 @@ struct HintBodyText: View {
             switch piece {
             case .word(let word):
               Text(word).font(font).foregroundStyle(ink).fixedSize()
+            case .emphasis(let word):
+              Text(word).font(emphasisFont).foregroundStyle(emphasisInk).fixedSize()
             case .keys(let keys):
               HStack(spacing: HintLook.keycap == .glass ? 3 : 0) {
                 ForEach(Array(ShortcutModifiers.menuOrdered(keys).enumerated()), id: \.offset) { _, key in
@@ -467,7 +499,7 @@ struct HintBodyText: View {
           }
         }
         .layoutValue(key: HintSentenceEnd.self, value: Self.endsSentence(run))
-        .layoutValue(key: HintIsSingleWord.self, value: run.count == 1 && { if case .word = run[0] { return true }; return false }())
+        .layoutValue(key: HintIsSingleWord.self, value: run.count == 1 && Self.endsWithWord(run))
       }
     }
     .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))

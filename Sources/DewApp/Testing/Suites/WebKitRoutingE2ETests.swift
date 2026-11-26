@@ -1747,6 +1747,64 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(posted.count, before, "nothing posted for a muted page's worker")
       }
 
+      // `--settled` looks at a WebKit page in Dew's content world (`DewWorldScripting`), not over DevTools it hasn't got.
+      s.test("dew --settled on a WebKit page: a quiet page settles at once, one changing for 1.5 s is waited for, reload --settled settles",
+             timeout: 180, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html", query: ["n": "settled"])
+        ctx.expectEqual(b.pageEngine, .webkit, "the listed page is in WebKit")
+        try await ctx.waitUntil("the WebKit page shows", timeout: 15) {
+          !b.state.isLoading && !b.state.awaitsFirstDraw && app.runtime.shownView(for: tab) === b.view
+        }
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let (dew, _) = try await UISuites().dewTool(ctx, delegate)
+        let (said, _) = try await UISuites().dewTool(ctx, delegate, json: false)
+        let id = tab.id.uuidString
+        func report(_ result: UISuites.DewResult, in key: String? = nil) -> [String: Any] {
+          let json = result.json as? [String: Any] ?? [:]
+          return key.map { json[$0] as? [String: Any] ?? [:] } ?? json
+        }
+
+        // Quiet: settles at once (on main it sat out 10 s and said "no frame drawn"), and says what it can't see.
+        let text = await said(["wait", "--settled", "--tab", id])
+        ctx.log("dew wait --settled on a WebKit page: exit \(text.status): \(text.stdout) \(text.stderr)")
+        let began = Date()
+        let quiet = await dew(["wait", "--settled", "--tab", id])
+        let took = Date().timeIntervalSince(began)
+        ctx.expect(quiet.status == 0 && report(quiet)["settled"] as? Bool == true && took < 3,
+                   "a quiet WebKit page settles at once", "exit \(quiet.status) after \(took) s: \(quiet.stdout) \(quiet.stderr)")
+        ctx.expectEqual(report(quiet)["unseen"] as? [String], ["requests still running", "layout shifts"], "it says what it can't watch on WebKit")
+        ctx.expect(text.stdout.contains("on a WebKit page, requests still running and layout shifts aren't seen"), "and says it in the text", text.stdout)
+
+        // Changing for 1.5 s: waited for, not called quiet early.
+        let started = await dew(["js", "(() => { const t = setInterval(() => document.body.insertAdjacentHTML('beforeend', '<i>.</i>'), 50); setTimeout(() => clearInterval(t), 1500); return 1 })()", "--tab", id])
+        ctx.expectEqual(started.status, 0, "dew js starts the changes on the WebKit page")
+        let changing = await dew(["wait", "--settled", "--tab", id])
+        let waited = report(changing)
+        ctx.log("dew wait --settled while the page changes: exit \(changing.status): \(changing.stdout) \(changing.stderr)")
+        ctx.expect(changing.status == 0 && (waited["ms"] as? Int ?? 0) >= 1200 && (waited["mutations"] as? Int ?? 0) >= 10,
+                   "a WebKit page changing for 1.5 s is waited for", "exit \(changing.status): \(changing.stdout) \(changing.stderr)")
+
+        // Navigation: reload --settled waits for the load, then the page settles.
+        let reloaded = await dew(["reload", "--settled", "--tab", id])
+        ctx.log("dew reload --settled on a WebKit page: exit \(reloaded.status): \(reloaded.stdout) \(reloaded.stderr)")
+        ctx.expect(reloaded.status == 0 && report(reloaded, in: "settled")["settled"] as? Bool == true,
+                   "dew reload --settled settles a WebKit page", "exit \(reloaded.status): \(reloaded.stdout) \(reloaded.stderr)")
+
+        // A strict Content Security Policy (no 'unsafe-eval', as the DRM sites send): Dew's world still looks, waits for
+        // what the page's own script changes for 2 s from its load, and counts the request that finished meanwhile.
+        let strict = try ctx.unwrap(ctx.fixtures, "fixtures").url("/drm/csp.html", ["n": "settled"])
+        let navigated = await dew(["navigate", strict.absoluteString, "--settled", "--tab", id])
+        let underCSP = report(navigated, in: "settled")
+        ctx.log("dew navigate --settled to a strict-CSP WebKit page: exit \(navigated.status): \(navigated.stdout) \(navigated.stderr)")
+        ctx.expect(navigated.status == 0 && underCSP["settled"] as? Bool == true && (underCSP["ms"] as? Int ?? 0) >= 1000
+                     && (underCSP["mutations"] as? Int ?? 0) >= 10 && (underCSP["requests"] as? Int ?? 0) >= 1,
+                   "dew navigate --settled waits for a strict-CSP WebKit page's changes and counts its finished request", "exit \(navigated.status): \(navigated.stdout) \(navigated.stderr)")
+        ctx.expectEqual(b.pageEngine, .webkit, "the strict-CSP page is in WebKit")
+        try await ctx.waitUntil("the strict-CSP page's script is done", timeout: 5) { b.state.title.hasSuffix("done") }
+        ctx.expectEqual(b.state.title, "DRM CSP: eval refused, done", "the page's policy refuses eval, so the wait didn't need it")
+      }
+
     }]
   }
 

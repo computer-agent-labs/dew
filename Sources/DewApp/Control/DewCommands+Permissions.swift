@@ -70,7 +70,11 @@ extension DewCommands {
     guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) }) {
+    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) })
+    if AgentPermissions.isDewAgent(caller), let refusal = AppExtras.commandLine?.dewAgentRefusal(outcome, wants: wants, site: site) {
+      throw refusal
+    }
+    switch outcome {
     case .allowed: return
     case .denied:
       throw Failure("""
