@@ -3,28 +3,26 @@ import DewCore
 import SwiftUI
 
 /// The workspace's title with the workspace row on (`WorkspaceRowController`), laid out as a page row
-/// (2026-11-10): the workspace's icon where a page's favicon is, then its name, then the pinned extensions and a ⋯.
+/// (2026-11-10): the workspace's icon where a page's favicon is, then its name and a ⋯ (the pinned extensions are in the
+/// top bar's title pill since 2026-11-26).
 /// - The **icon and name** (and the room after them) are the workspaces button: hovering swaps the workspace icon
 ///   in-place with a downward chevron without auto-opening the row (so nothing shifts horizontally); clicking opens and
 ///   pins the row and switches the chevron back to the workspace icon (a click again closes it). A dot on the icon when
 ///   another workspace has something unread (the column showed it on its tile).
 /// - The **⋯**, shown while the title is hovered, opens the workspace's settings popover (rename, icon, the rest, its
-///   extensions). The pinned extensions keep their place before it and don't open the row.
+///   extensions).
 struct WorkspaceRowTitleView: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @Environment(\.sidebarShown) private var sidebarShown
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var width: CGFloat = 250
   @State private var titleHovered = false
   @State private var settingsHovered = false
   /// A click on the ⋯ while the popover is open closes it (the popover's own outside-click close comes first).
   @State private var closedAt: Date?
   /// Reported to `WorkspaceRowController`; never read by `body`, so kept out of `@State` to avoid extra body passes.
   @State private var frames = ReportedFrames()
-  /// The name's whole width, unshortened: the pinned icons give way to it.
-  @State private var nameWidth: CGFloat = 0
 
   @MainActor
   private final class ReportedFrames {
@@ -39,20 +37,8 @@ struct WorkspaceRowTitleView: View {
   static let bubble: CGFloat = 30
   /// From the icon's column (a page row's favicon column) to the name: the circle's overhang, then 5 pt clear.
   static let nameGap: CGFloat = 8
-  /// A pinned extension's button (`ExtensionIconButton`), and the ⋯ (a page row's action).
-  static let extensionWidth: CGFloat = 29
+  /// The ⋯ (a page row's action).
   static let moreWidth: CGFloat = Metrics.leftIconWidth
-
-  /// The pinned icons that fit beside the whole name, at most three (as the sidebar narrows they go
-  /// one at a time, 3, 2, 1, before the name shortens). The ⋯'s room counts though it only shows on hover, so the
-  /// pointer coming on never takes an icon away.
-  private var inlineExtensions: Int {
-    let hat: CGFloat = workspace.isPrivate && workspace.icon != Workspace.incognitoIcon ? 17 + Self.nameGap - 3 : 0
-    let used = 2 * Metrics.tabPadding + Metrics.leftIconWidth + Self.nameGap + hat + nameWidth + 4 + Self.moreWidth
-      + (app.extensions?.titleExtraIconWidth(in: workspace.id) ?? 0)
-    let fit = Int(((width - used) / Self.extensionWidth).rounded(.down))
-    return app.extensions?.titleInlineLimit(fit: fit, in: workspace.id) ?? 0
-  }
 
   private var titleFill: Color {
     editing != nil || titleHovered && !app.sidebar.isDragging ? palette.frameHighlight : .clear
@@ -67,8 +53,7 @@ struct WorkspaceRowTitleView: View {
   /// (`row.isVisible`), it switches back to the workspace icon.
   private var showsChevron: Bool { titleHovered && !row.isVisible && !app.sidebar.isDragging && editing == nil }
 
-  /// The ⋯ shows while the title is hovered or its settings are open; the extensions move over for it
-  /// (not an empty place kept for it).
+  /// The ⋯ shows while the title is hovered or its settings are open (not an empty place kept for it).
   /// Never on Agents (Dew's own: its name, icon and profile aren't the person's to change, `editWorkspace` refuses them).
   private var settingsShown: Bool { (titleHovered || editing != nil || tourPointsAtSettings) && !workspace.isAgents }
   /// The tour's Workspaces card names the ⋯: it shows without the pointer, lit (`HintSystem.tourShowsWorkspaceMenu`).
@@ -77,8 +62,6 @@ struct WorkspaceRowTitleView: View {
   var body: some View {
     HStack(alignment: .center, spacing: 0) {
       switcherButton
-      ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: titleHovered || editing != nil,
-                                overflowMenu: false, inlineLimit: inlineExtensions)
       if settingsShown {
         settingsButton
           .transition(.opacity.combined(with: .offset(x: 6)))
@@ -92,9 +75,8 @@ struct WorkspaceRowTitleView: View {
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
     // Pointer action: none — the hover look
     .onHover { titleHovered = $0 }
-    // A row, as the column's title is: its pinned extensions' tooltips go out past the whole title.
+    // A row, as the column's title is: its tooltips go out past the whole title.
     .dewToolTipLane()
-    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: WorkspaceRowSpace.space) }) { frames.title = $0; report() }
     .dewPopover(isPresented: Binding(get: { editing != nil && sidebarShown }, set: { shown in
       guard !shown, editing != nil else { return }
@@ -151,10 +133,6 @@ struct WorkspaceRowTitleView: View {
           .truncationMode(.tail)
           .frame(height: Metrics.tabPillHeight, alignment: .center)
           .e2eFrame("workspaceRow.titleText")
-          .background {
-            Text(workspace.displayTitle).font(.system(size: 15, weight: .semibold)).kerning(0.1).fixedSize().hidden()
-              .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { nameWidth = $0 }
-          }
         Spacer(minLength: 0)
       }
       .frame(height: Metrics.tabPillHeight)

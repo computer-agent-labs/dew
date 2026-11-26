@@ -226,6 +226,10 @@ final class TwinWorkspaceActions: NSView {
       broom.frame = CGRect(x: clear.frame.minX - 4 - 26, y: 0, width: 26, height: height)
       buttonsStart = broom.frame.minX
     }
+    // Tidy and Clear's width (`onGeometryChange` on their `HStack`): the list keeps them out of the hover that reveals
+    // "Drop here to lock" (`TabListController.lockDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
+    let buttonsWidth = clear.frame.maxX - buttonsStart
+    if abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
     // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
     let above = shown.pagesAbove
     lockMark.isHidden = !above
