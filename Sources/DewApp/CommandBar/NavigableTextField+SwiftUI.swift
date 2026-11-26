@@ -43,6 +43,9 @@ struct NavigableTextField: NSViewRepresentable {
   /// ⌘Z while nothing is typed and the field has nothing of its own to undo (the Workspaces sheet: the app's undo, of
   /// the page just moved there). Otherwise ⌘Z stays the field's own.
   var onUndoWhenEmpty: (() -> Void)?
+  /// ⌘C while nothing is selected in the field (only the caret): true when it copied something of its own (Lazy Search:
+  /// the answer over the bar). Otherwise ⌘C stays the field's own.
+  var onCopyWhenNothingSelected: (() -> Bool)?
   /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (Lazy
   /// Search: Site Search, commands only, scopes, Search ↔ Ask; `LazySearchModel.handleTab`).
   var onTab: ((_ backward: Bool) -> Bool)?
@@ -81,6 +84,7 @@ struct NavigableTextField: NSViewRepresentable {
     field.isHidden = !isShown
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
+    field.copyWhenNothingSelected = onCopyWhenNothingSelected
     context.coordinator.field = field
     if isCommandBar, isShown { CommandBarFieldRegistry.field = field }
     return field
@@ -119,6 +123,7 @@ struct NavigableTextField: NSViewRepresentable {
     }
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
+    field.copyWhenNothingSelected = onCopyWhenNothingSelected
     field.applyInsertionColor()
     if field.placeholderString != placeholder { field.placeholderString = placeholder }
 

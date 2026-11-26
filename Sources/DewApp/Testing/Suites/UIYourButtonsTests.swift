@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// "Your buttons": the top bar's, the title bar's and the sidebar row's buttons follow
 /// `Preferences.buttonLayout`, edited in place (`ButtonEditing`). Dew's own buttons by default;
@@ -585,6 +584,27 @@ extension UISuites {
       let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), search = try await frame("topbar.lazySearch", "Lazy Search")
       ctx.expect(search.minX > toggle.maxX + 40, "Lazy Search at the row's end", "\(toggle.maxX) → \(search.minX)")
 
+      // Hidden, the page's pill follows Lazy Search on the band, its back button first (the Summarize button off for now),
+      // never alone mid-bar where the hidden sidebar would end.
+      let browser = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["a"], "tab id"))
+      try await ctx.loadFixture(browser, "/nav/b.html")
+      try await ctx.waitUntil("the page has back", timeout: 5) { shown("topbar.back") }
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the row on the band", timeout: 3) { app.layout.leftPanelWidth == 0 && shown("topbar.lazySearch") }
+      await ctx.sleep(0.5)
+      let bandSearch = try await frame("topbar.lazySearch", "Lazy Search on the band")
+      let bandPill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the page's pill")
+      let bandBack = try await frame("topbar.back", "back on the band")
+      ctx.expect((0..<20).contains(bandPill.minX - bandSearch.maxX), "the page's pill follows Lazy Search on the band", "\(bandSearch.maxX) → \(bandPill.minX)")
+      ctx.expect(bandBack.minX - bandPill.minX < 4, "back leads the pill", "pill \(bandPill.minX), back \(bandBack.minX)")
+      ctx.expect(!shown("topbar.summarize"), "no Summarize button (off for now)")
+      ctx.capture(w, "buttons-sidebar-band-default")
+      // Docked again (hidden, it would come back as the floating panel).
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      try await ctx.waitUntil("the sidebar back", timeout: 3) { app.layout.leftPanelWidth > 0 && E2EViewFrames.frame("sidebar", in: w) != nil }
+      await ctx.sleep(0.5)
+
       // Customizing: nothing moves; a − on Lazy Search, none on the sidebar button.
       await ctx.sleep(0.3)
       let rest = YourButtonsLayout.controls(in: w)
@@ -656,7 +676,9 @@ extension UISuites {
       ctx.expect(bandTitle.width >= ButtonFit.titleMinimum - 1, "the page's title keeps its room beside the band's row", "\(bandTitle.width) pt")
       ctx.capture(w, "buttons-sidebar-band")
 
-      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once.
+      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once. Dew's buttons
+      // again, so the band's row is Lazy Search alone and the page's pill starts under the panel's row.
+      app.preferences.buttonLayout = .standard
       app.layout.leftPanelFloatingEnabled = true
       app.layout.leftPanelWidth = 300
       app.layout.showLeftPanel = true
@@ -669,6 +691,15 @@ extension UISuites {
       let copies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
       if copies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(copies.count) times: \(copies)") }
       YourButtonsLayout.expectSame(floatingRest, in: w, ctx, "the floating panel's row and the bars")
+      // The page's pill starts under the panel (after the band's buttons): a drop on the panel's row goes to the row.
+      let panelSearch = try ctx.unwrap(app.buttonEditing.itemFrames(.sidebar)[.builtIn(.lazySearch)], "Lazy Search in the panel's row")
+      let panelPoint = CGPoint(x: panelSearch.minX + 3, y: panelSearch.midY)
+      ctx.expect(app.buttonEditing.barFrames[.titleBar]?.insetBy(dx: -8, dy: -10).contains(panelPoint) == true,
+                 "the title bar's drop area runs under the panel's row there", "\(String(describing: app.buttonEditing.barFrames[.titleBar]))")
+      let panelDrop = app.buttonEditing.target(at: panelPoint,
+                                               for: .init(item: .builtIn(.focusMode), source: .topBar, location: .zero))
+      ctx.expect(panelDrop == .bar(.sidebar, before: .builtIn(.lazySearch)), "a drop on the panel's row lands in it, not in the title bar under it",
+                 "\(panelDrop)")
       await captureBoth("buttons-sidebar-floating-customize")
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
@@ -930,10 +961,10 @@ extension UISuites {
       // for the second window: in background runs a pressed key reaches the key window only.
       let enter = try ctx.unwrap(WindowInput.keyEvent(.keyDown, key: .returnKey, modifiers: [], in: w2), "a ⏎ in the second window")
       ctx.expect(first.buttonEditing.handle(enter) === enter, "the first window's customizing passes the second window's ⏎ on")
-      // What the command bar's ⏎ does: its highlighted row (the top one) runs.
+      // What the command bar's ⏎ does: its highlighted row runs (here Lock page's).
       let model = try ctx.unwrap(first.commandSystem?.currentLazySearchModel, "the command bar's model")
-      try await ctx.waitUntil("Lock page is the top row", timeout: 3) { model.flatOptions.first?.title == "Lock page" }
-      model.choose(at: 0)
+      try await ctx.waitUntil("Lock page is listed", timeout: 3) { model.flatOptions.contains { $0.title == "Lock page" } }
+      model.choose(at: try ctx.unwrap(model.flatOptions.firstIndex { $0.title == "Lock page" }, "Lock page's row"))
       try await ctx.waitUntil("⏎ ran Lock page in the second window", timeout: 4) { env.lastExecutedCommandID == .lockMainPage }
       env.run(.unlockMainPage)
       ctx.expect(first.buttonEditing.isEditing, "the first window still customizes")
@@ -996,9 +1027,8 @@ extension UISuites {
         }
         return darkest
       }
-      let slow = Animation.linear(duration: 2.5)
       // Held as a guide holds it: the edge reveal hides a bar it didn't show once a pointer reading comes from below it.
-      withAnimation(slow) { app.layout.guideHoldsTopBar = true }
+      UISuites.holdTopBarSlowly(true, app: app)
       var frames: [(Double, CGImage?)] = []
       var elapsed = 0.0
       for at in [0.5, 1.25, 2.0] {
@@ -1014,7 +1044,7 @@ extension UISuites {
         ctx.expect(abs(rest - atEighty) <= 16, "80% into the reveal the button is drawn at its full ink (wiped, not faded)",
                    "\(atEighty) against \(rest) at rest")
       }
-      withAnimation(slow) { app.layout.guideHoldsTopBar = false }
+      UISuites.holdTopBarSlowly(false, app: app)
       elapsed = 0
       for at in [0.5, 1.25, 2.0] {
         await ctx.sleep(at - elapsed); elapsed = at

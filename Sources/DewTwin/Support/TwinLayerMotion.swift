@@ -1,0 +1,230 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+/// Moves a layer to its new state on the animation the change was made under (the twin's SwiftUI transaction,
+/// `TwinMotion`), in Core Animation: the model value is set at once (hit testing and layout see the end state, as with
+/// SwiftUI's), and the motion runs on the render server.
+///
+/// A change while a motion of the same property runs is added on top of it (`isAdditive`, from old − new to 0), so
+/// overlapping springs sum, as SwiftUI's interpolating springs do; the curve itself is the animation's
+/// (`Animation.caAnimation`). With no animation a changed value changes at once, and any motion of it stops; an
+/// unchanged one leaves its motion running.
+///
+/// Every motion it adds shows its start until it begins (`startsShown`): the model is already at the end, and a frame the
+/// render server drew before the motion's begin time showed that end for a frame or two, then jumped back to the start.
+///
+/// `gated`: whether "Enable animations" off makes the change instant. Today's `animationWrapper` reads the policy, but a raw
+/// `withAnimation`, `.animation(_:value:)` or a transition's own animation never does, and a root without the policy in its
+/// environment (the permission guide's hosting view) has it on: those sites pass `gated: false` to keep moving with
+/// animations off, as today's do.
+@MainActor
+enum TwinLayerMotion {
+  private static func runs(_ animation: Animation?, gated: Bool) -> Animation? {
+    guard let animation else { return nil }
+    return !gated || AnimationPolicy.app.enabled ? animation : nil
+  }
+
+  /// `animation` with its start held before it begins (`fillMode` backwards). Added in the turn the model took its end
+  /// value, it begins when that transaction commits, and the window server's first frame after the change can be drawn
+  /// for a time before that: with the default fill (removed) that frame showed the model, the end state, for a frame or
+  /// two before every glide and slide ("Your buttons"' glide and the editor panel's slide). Held, it shows its
+  /// from-value (an additive motion's whole delta: the start) until then. A fill the curve already set (a delay's) stays.
+  static func startsShown(_ animation: CAAnimation) {
+    if animation.fillMode == .removed { animation.fillMode = .backwards }
+    if animation.fillMode == .forwards { animation.fillMode = .both }
+  }
+
+  /// The layer's frame (in its superlayer's coordinates): bounds size and position, each animated.
+  static func set(_ layer: CALayer, frame: CGRect, animation: Animation?, gated: Bool = true) {
+    let oldBounds = layer.bounds
+    let oldPosition = layer.position
+    let newBounds = CGRect(origin: oldBounds.origin, size: frame.size)
+    let newPosition = CGPoint(x: frame.minX + layer.anchorPoint.x * frame.width, y: frame.minY + layer.anchorPoint.y * frame.height)
+    // Unchanged: a motion under way goes on (an update that changes nothing here never ends a slide, as in SwiftUI).
+    guard oldBounds.size != newBounds.size || oldPosition != newPosition else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.bounds = newBounds
+    layer.position = newPosition
+    CATransaction.commit()
+    guard let animation = runs(animation, gated: gated) else {
+      stop(layer, "bounds.size")
+      stop(layer, "position")
+      return
+    }
+    if oldBounds.size != newBounds.size {
+      add(animation, to: layer, keyPath: "bounds.size",
+          delta: NSValue(size: CGSize(width: oldBounds.width - newBounds.width, height: oldBounds.height - newBounds.height)),
+          zero: NSValue(size: .zero))
+    }
+    if oldPosition != newPosition {
+      add(animation, to: layer, keyPath: "position",
+          delta: NSValue(point: CGPoint(x: oldPosition.x - newPosition.x, y: oldPosition.y - newPosition.y)),
+          zero: NSValue(point: .zero))
+    }
+  }
+
+  /// A layer-backed view's frame: AppKit's frame is set at once (layout and hit testing see the end), and its layer's
+  /// position and size run to it on `animation`, additively. Views that flip their sublayers (`isFlipped`) keep the
+  /// deltas in the same top-down coordinates.
+  static func set(_ view: NSView, frame: CGRect, animation: Animation?, gated: Bool = true) {
+    let old = view.frame
+    guard old != frame else { return }
+    // Subviews it resizes by their autoresizing masks move on the same curve (SwiftUI animates every frame inside together;
+    // the report's overlay jumped to its end inside a card still growing).
+    let resized = view.autoresizesSubviews ? view.subviews.filter { !$0.autoresizingMask.isEmpty }.map { ($0, $0.frame) } : []
+    view.frame = frame
+    guard let layer = view.layer else { return }
+    guard let animation = runs(animation, gated: gated) else {
+      stop(layer, "bounds.size")
+      stop(layer, "position")
+      return
+    }
+    for (child, before) in resized where child.frame != before {
+      animate(child, from: before, animation: animation)
+    }
+    animate(view, from: old, animation: animation)
+  }
+
+  /// The additive motion of a view's layer from `old` to its current frame.
+  private static func animate(_ view: NSView, from old: CGRect, animation: Animation) {
+    let frame = view.frame
+    guard let layer = view.layer else { return }
+    if old.size != frame.size {
+      add(animation, to: layer, keyPath: "bounds.size",
+          delta: NSValue(size: CGSize(width: old.width - frame.width, height: old.height - frame.height)), zero: NSValue(size: .zero))
+    }
+    let dx = (old.minX + layer.anchorPoint.x * old.width) - (frame.minX + layer.anchorPoint.x * frame.width)
+    var dy = (old.minY + layer.anchorPoint.y * old.height) - (frame.minY + layer.anchorPoint.y * frame.height)
+    if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { dy = -dy }
+    if dx != 0 || dy != 0 {
+      add(animation, to: layer, keyPath: "position", delta: NSValue(point: CGPoint(x: dx, y: dy)), zero: NSValue(point: .zero))
+    }
+  }
+
+  /// A shape layer's path (paths aren't additive: a running motion starts from where it is now).
+  static func set(_ layer: CAShapeLayer, path: CGPath, animation: Animation?, gated: Bool = true) {
+    // Unchanged: a motion under way goes on. A layout pass mid-motion restarted it from where it showed, with no speed;
+    // in the turn it began (no presentation yet) it removed it, and the path snapped to its end.
+    if let current = layer.path, current == path { return }
+    let from = (layer.presentation() ?? layer).path
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.path = path
+    CATransaction.commit()
+    guard let animation = runs(animation, gated: gated), let from, from != path else {
+      layer.removeAnimation(forKey: "twin.path")
+      return
+    }
+    let motion = animation.caAnimation(keyPath: "path")
+    if let basic = motion as? CABasicAnimation {
+      basic.fromValue = from
+      basic.toValue = path
+    }
+    startsShown(motion)
+    layer.add(motion, forKey: "twin.path")
+  }
+
+  /// A scalar property (opacity, corner radius…), additive like frames.
+  static func set(_ layer: CALayer, _ keyPath: String, to value: CGFloat, animation: Animation?, gated: Bool = true) {
+    let old = (layer.value(forKeyPath: keyPath) as? CGFloat) ?? value
+    // Unchanged: a motion under way goes on, as the frame's does (an ordinary layout pass setting the same opacity with
+    // no animation cut a fade short).
+    guard old != value else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.setValue(value, forKeyPath: keyPath)
+    CATransaction.commit()
+    guard let animation = runs(animation, gated: gated) else {
+      stop(layer, keyPath)
+      return
+    }
+    add(animation, to: layer, keyPath: keyPath, delta: old - value, zero: CGFloat(0))
+  }
+
+  /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
+  /// already running (it restarts from the shown value without its speed; SwiftUI's spring keeps the speed).
+  static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?, gated: Bool = true) {
+    // Unchanged: a motion under way goes on (a layout pass with nothing new removed it, or restarted it without its speed).
+    if let current = layer.value(forKeyPath: keyPath) as AnyObject?, current.isEqual(value) { return }
+    let shown = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.setValue(value, forKeyPath: keyPath)
+    CATransaction.commit()
+    guard let animation = runs(animation, gated: gated), let shown else {
+      layer.removeAnimation(forKey: "twin.\(keyPath)")
+      return
+    }
+    let motion = animation.caAnimation(keyPath: keyPath)
+    guard let basic = motion as? CABasicAnimation else { return }
+    basic.fromValue = shown
+    basic.toValue = value
+    startsShown(basic)
+    layer.add(basic, forKey: "twin.\(keyPath)")
+    ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
+  }
+
+  /// A still layer's picture swapped on `animation`'s own curve: a copy of it as it shows now (its picture, frame and
+  /// opacity) fades out over it while it fades in from nothing to its new opacity, both on the curve, so a spring stays a
+  /// spring (a `CATransition` takes only a cubic Bézier). `change` gives the layer its new picture,
+  /// frame, opacity and hiding at once (no animation of its own): hidden after it, only the copy fades (today's removal);
+  /// hidden before it, only the layer fades in (today's insertion). With no animation, or animations off while `gated`,
+  /// only `change` runs and a fade of the layer's opacity stops.
+  static func crossfade(_ layer: CALayer, animation: Animation?, gated: Bool = true, _ change: () -> Void) {
+    guard let animation = runs(animation, gated: gated), let superlayer = layer.superlayer else {
+      change()
+      stop(layer, "opacity")
+      return
+    }
+    let shownOpacity = CGFloat(layer.isHidden || layer.contents == nil ? 0 : (layer.presentation() ?? layer).opacity)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if shownOpacity > 0 {
+      let ghost = TwinStillLayer()
+      ghost.contents = layer.contents
+      ghost.contentsScale = layer.contentsScale
+      ghost.contentsGravity = layer.contentsGravity
+      ghost.frame = layer.frame
+      ghost.opacity = 0
+      superlayer.insertSublayer(ghost, above: layer)
+      // Gone when its own fade ends: the fade's group completes after the outer commit has started it
+      // and it has run its course, or as soon as it's removed (the copy taken out, or a fade that couldn't be made).
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak ghost] in
+        MainActor.assumeIsolated { ghost?.removeFromSuperlayer() }
+      }
+      add(animation, to: ghost, keyPath: "opacity", delta: shownOpacity, zero: CGFloat(0))
+      CATransaction.commit()
+    }
+    change()
+    CATransaction.commit()
+    stop(layer, "opacity")
+    if !layer.isHidden, layer.opacity > 0 {
+      add(animation, to: layer, keyPath: "opacity", delta: -CGFloat(layer.opacity), zero: CGFloat(0))
+    }
+  }
+
+  private static var serial = 0
+
+  /// Stops every motion of `keyPath` on the layer (the value is already at its end).
+  static func stop(_ layer: CALayer, _ keyPath: String) {
+    for key in layer.animationKeys() ?? [] where key.hasPrefix("twin.\(keyPath).") || key == "twin.\(keyPath)" {
+      layer.removeAnimation(forKey: key)
+    }
+  }
+
+  private static func add(_ animation: Animation, to layer: CALayer, keyPath: String, delta: Any, zero: Any) {
+    let motion = animation.caAnimation(keyPath: keyPath)
+    guard let basic = motion as? CABasicAnimation else { return }
+    basic.fromValue = delta
+    basic.toValue = zero
+    basic.isAdditive = true
+    startsShown(basic)
+    // A key of its own each time, so an overlapping change adds instead of replacing (`TwinMotion` sums them).
+    serial &+= 1
+    layer.add(basic, forKey: "twin.\(keyPath).\(serial)")
+    ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
+  }
+}

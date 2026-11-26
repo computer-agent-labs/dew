@@ -306,6 +306,35 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "the page it was shown for closing takes it")
   }
 
+  // A site's sign-in pop-up is a page of its own (`PasswordsSystem+Popups`) that closes once its login is submitted:
+  // its unanswered save goes to the page that opened it, which asks.
+  func testAClosingPageHandsItsUnansweredSaveToTheOneThatAsks() {
+    let controller = makeController([])
+    let opener = UUID()
+    let body = #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#
+    send(controller, body)
+    controller.promptDidShow(for: tab)
+    XCTAssertEqual(controller.tabDidClose(tab, handingSaveTo: opener), .init(host: "github.com", username: "u", password: "p", isUpdate: false))
+    XCTAssertNil(controller.pendingSaves[tab])
+    XCTAssertEqual(controller.pendingSaves[opener]?.username, "u", "the opener has it to ask")
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: opener, host: "github.com", username: "u"), "a prompt shown for it now goes with the opener")
+
+    // Declined in the pop-up stays declined; the opener's own pending save isn't replaced; nothing pending hands nothing.
+    let popup = UUID(), other = UUID()
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    controller.dismissSave(tabID: popup)
+    controller.handle(name: PasswordsPageScript.messageName, body: body, origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    XCTAssertNil(controller.tabDidClose(popup, handingSaveTo: opener), "the opener keeps the save it has")
+    XCTAssertEqual(controller.pendingSaves[opener]?.username, "u")
+    XCTAssertNil(controller.pendingSaves[popup])
+    controller.dismissSave(tabID: opener)
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: opener)
+    XCTAssertNil(controller.pendingSaves[opener], "a login declined in the pop-up isn't asked again over its opener")
+    XCTAssertNil(controller.tabDidClose(other, handingSaveTo: opener))
+  }
+
   func testTwoStepLoginsUseTheRememberedUsername() {
     let controller = makeController([])
     var now = Date(timeIntervalSince1970: 1000)

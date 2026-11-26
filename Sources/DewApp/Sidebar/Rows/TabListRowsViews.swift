@@ -154,13 +154,18 @@ struct EmptyTabsDropAreaView: View {
 }
 
 /// "Drop here to lock": the area right above the workspace's hairline while a page that isn't above it is dragged
-/// (the line can say where to drop, but the drop area stays). The list's own drop
-/// outline (`PageDropOutline`) in Main's colour, one line with a lock, lit while the page is on it or on the hairline
-/// under it: the page lands at the Locked section's end, locked (`SidebarDropTarget.lockedSection`).
+/// (the line can say where to drop, but the drop area stays), during the tour's
+/// sidebar step, or while hovered at rest between the workspace title and the hairline (with a trailing hover tooltip
+/// explaining what locking does). The list's own drop outline (`PageDropOutline`) in Main's colour, one line with a
+/// lock, lit while the page is on it or on the hairline under it: the page lands at the Locked section's end, locked
+/// (`SidebarDropTarget.lockedSection`).
 struct LockDropAreaView: View {
+  static let tip = "Locked pages stay open above this line. Done and Clear leave them."
   let isTargeted: Bool
   /// The tour's sidebar step: it says what the part is for (`EmptyAreaCopy.locked`), on as many lines as that takes.
   var explains = false
+  /// Hovering the space between the workspace title and divider reveals this row and its trailing tooltip.
+  var showsTooltip = false
   @Environment(Palette.self) private var palette
   /// In a swipe's preview (`WorkspaceColumnPreview`): no Tips anchor, and its own test id, apart from the list's.
   @Environment(\.sidebarPreview) private var preview
@@ -193,17 +198,24 @@ struct LockDropAreaView: View {
     .e2eFrame(preview ? "sidebar.lockDropArea.preview" : "sidebar.lockDropArea")
     .hintAnchor(.sidebarLocked, when: !preview)
     .padding(.vertical, EmptyTabsDropAreaView.verticalInset)
+    .dewToolTip(showsTooltip ? [DewToolTip(Self.tip)] : [], side: .trailing, externalHover: preview ? nil : showsTooltip,
+                showOnAppear: !preview)
+    .dewToolTipLane()
     .accessibilityHidden(true)
   }
 }
 
-/// The list's "Drop here to lock" row, lit while it's the drag's target.
+/// The list's "Drop here to lock" row, shown on drag, in the tour, or when revealed on hover above the hairline.
 struct LockDropAreaCell: View {
+  var workspace: Workspace? = nil
   @Environment(AppState.self) private var app
   var body: some View {
+    let dragging = app.sidebar.tabDrag != nil
+    let showsSections = (workspace ?? app.currentWorkspace)?.liveState.showsSections == true
+    let hovered = !dragging && !showsSections && app.sidebar.hoveringLockDropTooltip && !app.workspaceRow.coversActionsRow
     LockDropAreaView(isTargeted: app.sidebar.tabDrag?.hoveredTarget == .lockedSection,
-                     explains: app.sidebar.tabDrag == nil && app.currentWorkspace?.liveState.showsSections == true
-                       && !HintLook.sidebarOneAtATime)
+                     explains: !dragging && showsSections && !HintLook.sidebarOneAtATime,
+                     showsTooltip: hovered)
   }
 }
 

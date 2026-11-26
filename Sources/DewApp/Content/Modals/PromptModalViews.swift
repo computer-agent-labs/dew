@@ -22,8 +22,6 @@ struct PromptModalView: View {
       HTTPAuthModalView(request: request, onDismiss: dismiss)
     case .externalProtocol(let request):
       ExternalProtocolModalView(request: request, onDismiss: dismiss)
-    case .certificate(let request):
-      CertificateModalView(request: request, onDismiss: dismiss)
     case .deviceChooser(let request):
       DeviceChooserModalView(request: request, onDismiss: dismiss)
     case .fileAccess(let question):

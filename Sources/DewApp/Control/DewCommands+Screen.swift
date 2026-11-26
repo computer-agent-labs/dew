@@ -537,9 +537,9 @@ extension DewCommands {
   static let hoverSettle: TimeInterval = 0.1
 
   /// Whether a window point is over one of its pages, where a click can open the page's own list menu.
-  /// A page the window shows (or one of Dew's mini-windows) has a certificate error card: a first load's warning, whose
-  /// Continue anyway lets the site's certificate through. Any click in the window could be that one, and it acts for
-  /// the failing site as `dew dialog accept` on a certificate card does, so the person's grant for each such site is
+  /// A page the window shows (or one of Dew's mini-windows), or a Peek or pop-up over one, has a certificate warning,
+  /// whose Continue anyway lets the site's certificate through. Any click in the window could be that one, and it acts for
+  /// the failing site as `dew dialog accept` on the warning does, so the person's grant for each such site is
   /// asked first (`requireAgentAccess(toSite:)`). Not by where the click lands: the card replaces the page's view.
   /// True when the window shows such a card (and the person was asked, or had already answered).
   @discardableResult
@@ -548,9 +548,15 @@ extension DewCommands {
     let shown = app.allWindows.first { delegate?.services?.windows.controller(of: $0)?.window === window } ?? app.activeApp
     var sites: [String] = []
     for tab in shown.windowVisibleTabs + shown.effects.miniWindowTabs {
-      guard let error = tab.liveState.loadState.error, ErrorPageContent.NetError.certErrors.contains(error.code),
-            let site = AgentSite.site(of: error.failedURL ?? tab.url), !sites.contains(site) else { continue }
-      sites.append(site)
+      // The page's own warning, and a Peek's or pop-up's over it.
+      var failed = app.runtime.popupCertificateWarnings(over: tab).map { $0.error.failedURL }
+      if let error = tab.liveState.loadState.error, ErrorPageContent.NetError.certErrors.contains(error.code) {
+        failed.append(error.failedURL ?? tab.url)
+      }
+      for url in failed {
+        guard let site = AgentSite.site(of: url), !sites.contains(site) else { continue }
+        sites.append(site)
+      }
     }
     for site in sites { try await requireAgentAccess(toSite: site) }
     return !sites.isEmpty

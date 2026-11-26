@@ -206,7 +206,7 @@ public enum HintCatalogue {
       mastery: [.sidebarCreateOpened], byUse: 45 * 60,
       netNeeds: .flag(.regularWorkspace),
       copy: HintCopy(icon: "plus.square.on.square", title: "Create anything from +",
-                     body: "Start a workspace, incognito space, folder, or applet here, or drop a page onto it.")),
+                     body: "Start a workspace, incognito space, folder, or pinned page here, or drop a page onto it.")),
     // Sidebar Now Playing mini media player card.
     HintDefinition(
       id: .mediaPlayer, priority: 4, style: .card, anchor: .nowPlayingCard, on: [.mediaCardShown],
@@ -496,7 +496,7 @@ public enum TourScript {
 
   static func sidebarPartList(locked: Bool) -> [(String, String, HintAnchorID)] {
     let all: [(String, String, HintAnchorID)] = [
-      ("Locked pages", "Keep key pages open, even when you Clear. Drag a page here to lock it.", .sidebarLocked),
+      ("Locked pages", "Keep pages open above this line. Done and Clear won't close them. Drag a page here to lock it.", .sidebarLocked),
       // (Its ✓ is taught on the practice page's row, in Done: the area this card rings is empty.)
       ("Pages", "Your open pages live here like a to-do list. Each page stays here until you're done with it.", .sidebarPages),
       ("Side", "Open a second page next to the one you're on. Drop any page here.", .sidebarSide),
@@ -524,8 +524,8 @@ public enum TourScript {
                       command: .doneMainPage, anchor: .practiceDoneButton)
     case .workspaceRow:
       let body = cohort == .imported
-        ? "Your spaces came over as workspaces, one per project. Hover the name to see them all, and click {more} on one to edit it."
-        : "Give each project its own workspace. Hover the name to see them all, and click {more} on one to edit it."
+        ? "Your spaces came over as workspaces, one per project. Click the name to see them all, and click {more} on one to edit it."
+        : "Give each project its own workspace. Click the name to see them all, and click {more} on one to edit it."
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:

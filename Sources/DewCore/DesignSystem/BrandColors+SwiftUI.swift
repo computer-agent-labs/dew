@@ -6,6 +6,15 @@ import SwiftUI
 
 public extension BrandColor {
   var color: Color { Color(nsColor: nsColor) }
+
+  /// The catalog colour as the light (or dark) appearance draws it, the same in both: for art that doesn't follow the
+  /// appearance (the sign-in spark, the Update ready sketch) and for chrome that is always dark (incognito's ink glass).
+  func color(dark: Bool) -> Color {
+    guard let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) else { return color }
+    var resolved: CGColor?
+    appearance.performAsCurrentDrawingAppearance { resolved = nsColor.cgColor }
+    return resolved.flatMap { NSColor(cgColor: $0) }.map { Color(nsColor: $0) } ?? color
+  }
 }
 
 extension Color {
@@ -37,8 +46,6 @@ public enum Swatch {
   public static let yellow = Color(hexLiteral: "ddab41")
   public static let green = Color(hexLiteral: "8bc341")
   public static let teal = Color(hexLiteral: "42ca7c")
-  public static let yc = Color(hexLiteral: "F26522")
-  public static let slack = Color(hexLiteral: "441949")
 }
 
 /// Semantic brand colours.
@@ -47,8 +54,8 @@ public extension Color {
   static let staticBackground = Swatch.zero
   /// `Brand/base` (unused by the old UI; kept for parity).
   static let base = BrandColor.base.color
-  /// Mandarin (brand orange), the default accent.
-  static let accentMain = Swatch.mandarin
+  /// Mandarin (brand orange), the default accent: readable on light glass (`BrandColor.mandarinAccent`).
+  static let accentMain = BrandColor.mandarinAccent.color
   /// Fig (brand purple), the default `accentAlt`.
   static let accentSide = Swatch.fig
   /// Raspberry, the default `accentComplement`.
@@ -58,11 +65,8 @@ public extension Color {
   static let alert = Swatch.alertRed
   static let failure = Swatch.alertRed
   static let success = Swatch.teal
-  static let collaboration = Swatch.blue
   static let information = Swatch.blue
   static let star = Swatch.yellow
-  static let lookItUp = Swatch.yellow
-  static let duplicate = Swatch.yellow
   static let dewAgent = Swatch.fig
   static let mildDanger = Swatch.raspberry
   /// `lightModeOnlyShadow` @ 18%: black shadow in light mode, invisible in dark mode.

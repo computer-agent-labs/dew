@@ -16,7 +16,6 @@ struct AgentPageOverlay: View {
   var labelOnEdge = false
   /// The page view's frame here, for a question's banner placed by what it points out.
   var contentFrame: CGRect = .zero
-  @Environment(Palette.self) private var palette
   @State private var bannerSize: CGSize = .zero
   /// What the person typed, by question: kept when the banner moves between its two places (by the marked spot, or at
   /// the page's top when that spot is out of view), which makes a new banner.
@@ -34,17 +33,21 @@ struct AgentPageOverlay: View {
     ZStack(alignment: .top) {
       // A question makes the page the person's: the banner alone, no "agent at work" marker beside it. A notice leaves
       // the page to the person as it is: the marker stays, the notice beside it.
-      HStack(spacing: 8) {
-        if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
-          AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
-            .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
-            .keepsAgentDrawingClear(tab.id, "marker")
-            .transition(.opacity.combined(with: .offset(y: -4)))
+      if (mark != nil && (question == nil || notice != nil) && presence.markersHidden == 0 && !labelOnEdge)
+          || (notice != nil && !labelOnEdge) {
+        HStack(spacing: 8) {
+          if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
+            AgentPageMarkerLabel(tab: tab, mark: mark)
+              .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
+              .keepsAgentDrawingClear(tab.id, "marker")
+              .transition(.opacity.combined(with: .offset(y: -4)))
+          }
         }
+        .padding(.top, topInset + 10)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity.combined(with: .offset(y: -4)))
       }
-      .padding(.top, topInset + 10)
-      .padding(.horizontal, 10)
-      .frame(maxWidth: .infinity, alignment: .leading)
       if let question, notice == nil {
         if let place = AgentQuestionPlace.frame(question, tab: tab.id, banner: bannerSize, contentFrame: contentFrame) {
           // By the place it marks, off a corner, with the arrow to it.
@@ -73,6 +76,17 @@ struct AgentPageOverlay: View {
   }
 }
 
+/// Reads `Palette` only while an in-page agent marker label is shown, so Magic palette changes don't re-evaluate `AgentPageOverlay`.
+private struct AgentPageMarkerLabel: View {
+  let tab: BrowserTab
+  let mark: AgentPresence.PageMark
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
+  }
+}
+
 /// The glow round each page card an agent is acting on (main and side), top bar included: drawn in the chrome layer,
 /// over the top bar, which would otherwise hide its top edge; it takes no clicks. Not while a question is open on the
 /// page or the person has it (paused): the page is theirs then. Not behind a Peek (as the labels).
@@ -85,10 +99,14 @@ struct AgentEdgeGlows: View {
   @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
+    let presence = AgentPresence.shared
     ZStack(alignment: .topLeading) {
-      if !ModalLayer.peekShown(app) {
-        glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
+      if (!presence.marks.isEmpty || MaxGlass.glowAlways), !ModalLayer.peekShown(app) {
+        Group {
+          glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
+          if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
+        }
+        .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -171,10 +189,14 @@ struct AgentEdgeLabels: View {
   @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
+    let presence = AgentPresence.shared
     ZStack(alignment: .topLeading) {
-      if !ModalLayer.peekShown(app) {
-        label(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
+      if (!presence.marks.isEmpty || !presence.questions.isEmpty), !ModalLayer.peekShown(app) {
+        Group {
+          label(for: app.displayedPrimaryTab, card: geometry.mainCard)
+          if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
+        }
+        .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

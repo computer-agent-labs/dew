@@ -72,7 +72,7 @@ public enum AppScopes {
     }
   }
 
-  public static func app(id: String) -> AppletCatalog.App? { AppletCatalog.all.first { $0.id == id } }
+  public static func app(id: String) -> AppletCatalog.App? { AppletCatalog.appByID[id] }
 
   /// Whether `url` belongs to a web app with a dedicated registered `AppScope` (Slack, Notion, GitHub, Linear, …).
   public static func hasRegisteredScope(for url: URL?) -> Bool {
@@ -92,6 +92,21 @@ public enum AppScopes {
     }
     // iCloud's apps share one host too: Notes is its own app, the rest stay iCloud Mail's.
     if host == "icloud.com", url?.path.hasPrefix("/notes") == true { return app(id: "apple notes") }
+    return app(forNormalizedHost: host)
+  }
+
+  /// Whether `app(for:)` inspects the URL path for this normalised host (keep in sync with `app(for:)`).
+  static func usesPath(forNormalizedHost host: String) -> Bool {
+    host == "docs.google.com" || host == "icloud.com"
+  }
+
+  /// The catalog app a bare domain/host belongs to (without constructing a `URL` for each domain).
+  public static func app(forHost rawHost: String?) -> AppletCatalog.App? {
+    guard let host = AppletCatalog.normalizedHost(rawHost) else { return nil }
+    return app(forNormalizedHost: host)
+  }
+
+  static func app(forNormalizedHost host: String) -> AppletCatalog.App? {
     if let app = AppletCatalog.appByHost[host] { return app }
     var parts = host.split(separator: ".")
     while parts.count > 2 {

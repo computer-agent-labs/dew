@@ -11,9 +11,10 @@ public enum OnboardingPage: String, CaseIterable, Sendable {
   case importData = "import", apps, look, appIcon, basics, ai, agents, browsing, defaultBrowser, welcome
 }
 
-/// Where the import page is: picking a browser, what comes over, bringing it over, then what landed.
+/// Where the import page is: picking a browser, picking its profiles (when it has two or more), what comes over,
+/// bringing it over, then what landed.
 public enum OnboardingImportStage: String, Sendable {
-  case pick, what, importing, done
+  case pick, profiles, what, importing, done
 }
 
 /// The setup's pages and where it is among them. The path skips Pick your apps when the import brought applets (Arc's
@@ -23,8 +24,8 @@ public enum OnboardingImportStage: String, Sendable {
 @Observable
 public final class OnboardingModel {
   public private(set) var page: OnboardingPage = .importData
-  /// Back only ever returns it to the browsers, so a move to a later stage is forwards: it clears `isBack`, or Continue
-  /// after a back would slide in like another back.
+  /// Moving onto a stage past the browsers clears `isBack` (so Continue after Back slides forwards);
+  /// `back(importHasProfiles:)` sets `isBack = true` after moving to `.profiles` or `.pick`.
   public var importStage: OnboardingImportStage = .pick {
     didSet { if importStage != .pick { isBack = false } }
   }
@@ -70,10 +71,11 @@ public final class OnboardingModel {
   public var step: Int { (path.firstIndex(of: page) ?? 0) + 1 }
   public var isLastPage: Bool { page == path.last }
 
-  /// The chevron goes back: from what comes over to the browsers, from a page to the one before. Not while an import
-  /// runs or once it's done (what came over stays), and not before the first page (sign-in is done).
+  /// The chevron goes back: from what comes over to profiles (when shown) or the browsers, from profiles to the
+  /// browsers, and from a page to the one before. Not while an import runs or once it's done (what came over stays),
+  /// and not before the first page (sign-in is done).
   public var canGoBack: Bool {
-    if page == .importData { return importStage == .what }
+    if page == .importData { return importStage == .profiles || importStage == .what }
     return page != path.first
   }
 
@@ -115,13 +117,14 @@ public final class OnboardingModel {
     isBack = back
   }
 
-  public func back() {
+  public func back(importHasProfiles: Bool = false) {
     guard canGoBack else { return }
-    isBack = true
     if page == .importData {
-      importStage = .pick
+      importStage = (importStage == .what && importHasProfiles) ? .profiles : .pick
+      isBack = true
       return
     }
+    isBack = true
     guard let index = path.firstIndex(of: page), index > 0 else { return }
     page = path[index - 1]
   }

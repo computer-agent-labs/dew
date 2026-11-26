@@ -35,6 +35,7 @@ extension AppDelegate {
   func switchAccountData() {
     guard !isSwitchingAccountData, accountData != nil else { return }
     // The launch's later steps (`LaunchAfterShow`) run for the data they were made for before it closes.
+    cancelDeferredExternalLinkGate()
     afterShow?.runNow(.accountSwitch)
     isSwitchingAccountData = true
     Task { @MainActor in

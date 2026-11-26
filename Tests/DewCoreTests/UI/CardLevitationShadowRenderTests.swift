@@ -125,6 +125,91 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     }
   }
 
+  /// `OuterShadowSlice` (9-slice pre-rendered shadow with cutout baked in) matches live `.shadow().maskedOutside()`
+  /// for both the floating sidebar and glass panel shadow specs to within rounding.
+  func testOuterShadowSliceMatchesLiveShadow() throws {
+    let cases: [(name: String, spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize)] = [
+      ("floating-light", .init(primaryOpacity: 0.14, primaryRadius: 18, primaryY: 4, secondaryOpacity: 0.08, secondaryRadius: 2, secondaryY: 1, reach: 48), 11, CGSize(width: 240, height: 320)),
+      ("floating-dark", .init(primaryOpacity: 0.35, primaryRadius: 18, primaryY: 4, secondaryOpacity: 0.30, secondaryRadius: 2, secondaryY: 1, reach: 48), 11, CGSize(width: 240, height: 320)),
+      ("panel-light", .init(primaryOpacity: 0.11, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.07, secondaryRadius: 1.5, secondaryY: 0.5, reach: 40), 13, CGSize(width: 320, height: 220)),
+      ("panel-dark", .init(primaryOpacity: 0.32, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.30, secondaryRadius: 1.5, secondaryY: 0.5, reach: 40), 13, CGSize(width: 320, height: 220)),
+    ]
+    for item in cases {
+      let reach = item.spec.reach
+      let extent = OuterShadowSlice.cornerExtent(spec: item.spec, cornerRadius: item.radius)
+      let cap = reach + extent
+      let slice = try XCTUnwrap(OuterShadowSlice.slice(spec: item.spec, cornerRadius: item.radius, style: .continuous, scale: 2), item.name)
+      let totalSize = CGSize(width: item.size.width + 2 * reach, height: item.size.height + 2 * reach)
+      let sliced = try render(
+        view: Image(decorative: slice, scale: 2)
+          .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+          .frame(width: totalSize.width, height: totalSize.height),
+        size: totalSize)
+      let shape = RoundedRectangle(cornerRadius: item.radius, style: .continuous)
+      let live = try render(
+        view: shape.fill(Color.black)
+          .shadow(color: .black.opacity(item.spec.primaryOpacity), radius: item.spec.primaryRadius, y: item.spec.primaryY)
+          .shadow(color: .black.opacity(item.spec.secondaryOpacity), radius: item.spec.secondaryRadius, y: item.spec.secondaryY)
+          .maskedOutside(reach: reach) { shape.fill(Color.black) }
+          .frame(width: item.size.width, height: item.size.height)
+          .padding(reach),
+        size: totalSize)
+      var worst = 0.0
+      for y in 0..<sliced.height {
+        for x in 0..<sliced.width { worst = max(worst, abs(sliced.alpha(x: x, y: y) - live.alpha(x: x, y: y))) }
+      }
+      XCTAssertLessThanOrEqual(worst, 2.5 / 255, "\(item.name): largest difference \(worst * 255) / 255")
+    }
+  }
+
+  /// Native Core Animation `CardLevitationShadowCanvasView` draws the exact same shadow orientation and cutout mask
+  /// as SwiftUI's `CardLevitationShadow` (single card and split-screen cards, light and dark).
+  func testNativeCardLevitationShadowMatchesSwiftUI() throws {
+    let left = CGRect(x: margin, y: margin, width: 200, height: cardSize.height)
+    let right = CGRect(x: left.maxX + ShellGeometry.handleColumn, y: margin, width: 160, height: cardSize.height)
+    let splitSize = CGSize(width: right.maxX + margin, height: canvas.height)
+    let splitCards = [left, right].map { CardLevitationShadow.Card(rect: $0, cornerRadius: cornerRadius, coverRadius: cornerRadius - 1) }
+
+    for scheme in [ColorScheme.light, .dark] {
+      let swiftUI = try render(splitCards, size: splitSize, scheme)
+      let view = CardLevitationShadowCanvasView(frame: CGRect(origin: .zero, size: splitSize))
+      view.update(cards: splitCards, style: .continuous, dark: scheme == .dark, scale: 2)
+      view.layoutSubtreeIfNeeded()
+      let scale = 2
+      let w = Int(splitSize.width) * scale, h = Int(splitSize.height) * scale
+      let ctx = try XCTUnwrap(CGContext(
+        data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      // `view.isFlipped == true` puts layer y = 0 at the top; flip the CGContext so row 0 of `makeImage()` is the top.
+      ctx.translateBy(x: 0, y: CGFloat(h))
+      ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+      try XCTUnwrap(view.layer).render(in: ctx)
+      let cg = try XCTUnwrap(ctx.makeImage())
+      let native = try XCTUnwrap(RenderedImage(cg, scale: CGFloat(scale)))
+
+      // Orientation: shadow falls more below than outer side, more outer side than above (catches vertical flip bugs).
+      // Sample `right`'s outer right edge (`+ 0.5`, matching `testTheShadowIsQuietAndFallsBelowTheCard`) rather than the
+      // 8 pt split gutter or a `- 0.5` left edge (whose floored pixel center sits 0.25 pt instead of 0.75 pt out).
+      let below = native.pixel(at: CGPoint(x: right.midX, y: right.maxY + 0.5)).alpha
+      let side = native.pixel(at: CGPoint(x: right.maxX + 0.5, y: right.midY)).alpha
+      let above = native.pixel(at: CGPoint(x: right.midX, y: right.minY - 0.5)).alpha
+      XCTAssertGreaterThan(below, side * 1.3, "\(scheme): native shadow should fall below card")
+      XCTAssertGreaterThan(side, above, "\(scheme): native shadow should be stronger on side than top")
+
+      // Inside every card must remain completely transparent (even-odd mask cutout).
+      for card in splitCards {
+        XCTAssertEqual(native.pixel(at: CGPoint(x: card.rect.midX, y: card.rect.midY)).alpha, 0, "\(scheme): center clear")
+      }
+      var worst = 0.0
+      for y in 0..<swiftUI.height {
+        for x in 0..<swiftUI.width { worst = max(worst, abs(native.alpha(x: x, y: y) - swiftUI.alpha(x: x, y: y))) }
+      }
+      // `CAShapeLayer` CPU raster AA on rounded-corner boundaries vs SwiftUI Metal AA differs by up to ~4/255 in dark.
+      XCTAssertLessThanOrEqual(worst, 4.5 / 255, "\(scheme): native vs SwiftUI diff \(worst * 255) / 255")
+    }
+  }
+
   // MARK: Rendering
 
   private func render(_ cards: [CardLevitationShadow.Card], size: CGSize, _ scheme: ColorScheme, save name: String? = nil) throws -> RenderedImage {

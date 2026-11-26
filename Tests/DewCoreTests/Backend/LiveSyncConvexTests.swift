@@ -12,10 +12,10 @@ final class ConvexDoorbellTests: XCTestCase {
 
   func testARefusedTokenIsTold() {
     // As the query fails for a signed-out token (`requireSession` → `lib/errors.ts`).
-    XCTAssertTrue(ConvexDoorbell.isRefusal(.ServerError(msg: #"Uncaught ConvexError: {"status":401,"code":"unauthorized","message":"Sign in again."}"#)))
-    XCTAssertTrue(ConvexDoorbell.isRefusal(.ConvexError(data: #"{"status":401,"code":"unauthorized"}"#)))
-    XCTAssertFalse(ConvexDoorbell.isRefusal(.ServerError(msg: "Server error")))
-    XCTAssertFalse(ConvexDoorbell.isRefusal(.InternalError(msg: "decoding")))
+    XCTAssertTrue(ConvexDoorbell.isRefusal(.server(#"Uncaught ConvexError: {"status":401,"code":"unauthorized","message":"Sign in again."}"#)))
+    XCTAssertTrue(ConvexDoorbell.isRefusal(.convex(#"{"status":401,"code":"unauthorized"}"#)))
+    XCTAssertFalse(ConvexDoorbell.isRefusal(.server("Server error")))
+    XCTAssertFalse(ConvexDoorbell.isRefusal(.internalError("decoding")))
   }
 
   func testTheBackoffGrowsToAMinute() {
@@ -23,6 +23,12 @@ final class ConvexDoorbellTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(ConvexDoorbell.backoff(attempt: 3), .seconds(4))
     XCTAssertLessThanOrEqual(ConvexDoorbell.backoff(attempt: 30), .seconds(75))
     XCTAssertGreaterThanOrEqual(ConvexDoorbell.backoff(attempt: 30), .seconds(60))
+  }
+
+  func testDewSyncFrameworkLoadsLazily() throws {
+    let factory = try XCTUnwrap(ConvexDoorbell.loadDriverFactory(), "DewSync.framework loads on demand")
+    let driver = factory.makeDriver()
+    driver.stop()
   }
 }
 

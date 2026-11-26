@@ -199,10 +199,15 @@ public final class Suggestions {
   @ObservationIgnored public var agentActing: () -> Bool = { false }
   @ObservationIgnored public var now: () -> Date = { Date() }
 
-  /// `file`: where the memory is kept (nil: memory only, tests).
-  public init(file: URL?) {
+  /// Loads saved suggestion memory from disk (safe to run off-main during launch prefetch).
+  public nonisolated static func loadMemory(from file: URL) -> SuggestionMemory {
+    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(SuggestionMemory.self, from: $0) } ?? SuggestionMemory()
+  }
+
+  /// `file`: where the memory is kept (nil: memory only, tests). `preloadedMemory`: already read off-main at launch.
+  public init(file: URL?, preloadedMemory: SuggestionMemory? = nil) {
     self.file = file
-    memory = file.flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(SuggestionMemory.self, from: $0) } ?? SuggestionMemory()
+    memory = preloadedMemory ?? file.map(Self.loadMemory(from:)) ?? SuggestionMemory()
   }
 
   public func add(_ maker: SuggestionMaker) { makers.append(maker) }

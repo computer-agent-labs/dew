@@ -26,8 +26,12 @@ public enum PasswordsPageScript {
   public static let messageName = "dew.passwords"
   public static let scriptName = "dew-passwords"
 
-  public static var userScript: UserScript {
-    UserScript(name: scriptName, source: loginSource, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
+  public static var userScript: UserScript { userScript(fieldsClick: FieldsClick.current) }
+
+  /// The script as `DEW_FIELDS_CLICK` (`FieldsClick`) builds it; `always` is `loginSource` itself.
+  public static func userScript(fieldsClick: FieldsClick) -> UserScript {
+    UserScript(name: scriptName, source: FieldsClick.loginSource(fieldsClick, loginSource), injectionTime: .documentStart, allFrames: true,
+               prelude: FieldDetector.prelude)
   }
 
   /// The shared field detector, then the login script that uses it, as one script (`userScript` carries the detector
@@ -92,6 +96,10 @@ public enum PasswordsPageScript {
   // Only for the username-only step's fallback (a submitted form with no field the detector calls a username).
   var USER = 'input[autocomplete~="username" i],input[autocomplete~="email" i],input[name="username" i],input[name="email" i],input[name="login" i],input[name="user" i],input[id="username" i],input[id="email" i],input[id="login" i],input[type="email"]';
   var TEXT_TYPES = { '': 1, text: 1, email: 1, tel: 1 };
+  var SKIP_TYPES = { hidden: 1, submit: 1, button: 1, image: 1, reset: 1, checkbox: 1, radio: 1, file: 1, range: 1, color: 1,
+                     date: 1, 'datetime-local': 1, time: 1, week: 1 };
+  // Non-text inputs that never flip into a password box (keep `hidden` watched for K1 hidden -> password transitions).
+  var TYPE_WATCH_SKIP = { checkbox: 1, radio: 1, button: 1, submit: 1, reset: 1, image: 1, file: 1, range: 1, color: 1 };
   var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
   var listShowing = false, highlighted = false, lastPosted = null;
   // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
@@ -100,6 +108,7 @@ public enum PasswordsPageScript {
   var TypeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
   var observeType = TypeObserver && uncall(TypeObserver.prototype.observe);
   var disconnectType = TypeObserver && uncall(TypeObserver.prototype.disconnect);
+  var attrOf = Element.prototype.getAttribute && uncall(Element.prototype.getAttribute);
   // K1's record of which boxes it observes, this script's own (a box moved in from another frame keeps no mark from it).
   var TypeSeen = window.WeakMap, typeSeen = TypeSeen && new TypeSeen();
   var seenRound = TypeSeen && uncall(TypeSeen.prototype.get), markSeen = TypeSeen && uncall(TypeSeen.prototype.set);
@@ -124,7 +133,9 @@ public enum PasswordsPageScript {
   // (a new password and no current one); new / confirm passwords are only watched, so their value is saved when the
   // form is sent.
   function classify(el) {
-    if (!el || el.tagName !== 'INPUT' || !visible(el) || el.disabled || el.readOnly) return null;
+    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return null;
+    if (SKIP_TYPES[String((attrOf ? attrOf(el, 'type') : el.getAttribute('type')) || '').toLowerCase()] === 1) return null;
+    if (!visible(el)) return null;
     var list = fields.formFields(el), type = null;
     for (var i = 0; i < list.length; i++) if (list[i].element === el) type = list[i].type;
     var user = ofType(list, 'username');
@@ -374,18 +385,22 @@ public enum PasswordsPageScript {
   // page-wide childList observer the native path takes away. An input added
   // later comes with the engine's wake (or the eager observer's records), whose tick looks the inputs up again here.
   var typeObserver = null, typeObserving = false, typeRound = 0, TYPE_OPTIONS = { attributes: true, attributeFilter: ['type'] };
-  var inputsOf = document.getElementsByTagName ? document.getElementsByTagName('input') : null;
+  // Use a static snapshot query instead of a live HTMLCollection (`getElementsByTagName('input')`), which forces Blink
+  // to invalidate its LiveNodeList cache on every DOM insertion/removal in the document.
+  var queryInputs = document.querySelectorAll && uncall(document.querySelectorAll);
   function settleTypeWatch(lookAgain) {
     var want = !watchedPass && !watchedNew && document.readyState !== 'loading';
-    if (!TypeObserver || !inputsOf || !typeSeen) return;
+    if (!TypeObserver || !queryInputs || !typeSeen) return;
     if (want === typeObserving && (!want || lookAgain === false)) return;
     try {
       if (!typeObserver) typeObserver = new TypeObserver(function () { changed(); if (watchHandle) watchHandle.wake(); });
       if (!want) { disconnectType(typeObserver); typeObserving = false; typeRound++; return; }
-      for (var i = 0; i < inputsOf.length; i++) {
-        var el = inputsOf[i];
+      var inputs = queryInputs(document, 'input');
+      for (var i = 0; i < inputs.length; i++) {
+        var el = inputs[i];
         if (seenRound(typeSeen, el) === typeRound) continue;
         markSeen(typeSeen, el, typeRound);
+        if (TYPE_WATCH_SKIP[String((attrOf ? attrOf(el, 'type') : el.getAttribute('type')) || '').toLowerCase()] === 1) continue;
         observeType(typeObserver, el, TYPE_OPTIONS);
       }
       typeObserving = true;
@@ -395,7 +410,9 @@ public enum PasswordsPageScript {
     watchHandle = fields.watch({ tick: changed, eager: NATIVE ? nativeEager : function () { return true; } });
   }
   var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true });
+  else if (window.__dewFieldsLateReason === 'focusin' || window.__dewFieldsLateReason === 'pointerdown') setTimeout(scanFirst, 0);
+  else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {
     value: Object.freeze({

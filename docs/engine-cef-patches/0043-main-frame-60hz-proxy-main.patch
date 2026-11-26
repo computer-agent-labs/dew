@@ -1,0 +1,54 @@
+cc: honour Dew's live full-rate switch in ProxyMain::SendCommitRequestToImplThreadIfNeeded
+
+Patch 0027 (dew_main_frame_full_rate_v1) enables ThrottleMainFrameTo60Hz
+at launch so Chromium caches the 60 Hz interval, then lifts throttling in
+SchedulerStateMachine::MainFrameThrottledInterval() while
+g_dew_main_frame_full_rate is true.
+
+ProxyMain::SendCommitRequestToImplThreadIfNeeded() separately checks
+features::IsThrottleMainFrameTo60HzEnabled(...) without consulting
+g_dew_main_frame_full_rate, causing main_frame_may_be_throttled to stay true
+even at 120 Hz full rate and posting extra urgent commit requests onto the
+impl thread on every frame.
+
+Expose an internal cc::DewMainFrameFullRate() reader (no header changes) and
+gate ProxyMain's 60 Hz check on !DewMainFrameFullRate().
+
+--- a/cc/scheduler/scheduler_state_machine.cc
++++ b/cc/scheduler/scheduler_state_machine.cc
+@@ -1863,6 +1863,10 @@ base::TimeDelta SchedulerStateMachine::MainFrameThrottledInterval() const {
+     return main_frame_throttled_interval_;
+   }
+ }
++
++bool DewMainFrameFullRate() {
++  return g_dew_main_frame_full_rate.load(std::memory_order_relaxed);
++}
+ 
+ }  // namespace cc
+ 
+--- a/cc/trees/proxy_main.cc
++++ b/cc/trees/proxy_main.cc
+@@ -48,6 +48,8 @@
+ 
+ namespace cc {
+ 
++bool DewMainFrameFullRate();
++
+ namespace {
+ perfetto::NamedTrack GetTracingTrack(const ProxyMain* proxy_main) {
+   return perfetto::NamedTrack::FromPointer("cc::ProxyMain", proxy_main);
+@@ -1139,9 +1141,10 @@ bool ProxyMain::SendCommitRequestToImplThreadIfNeeded(
+   // case.
+   bool main_frame_may_be_throttled =
+       next_frame_may_be_throttled ||
+-      features::IsThrottleMainFrameTo60HzEnabled(
+-          layer_tree_host_->GetSettings()
+-              .using_synchronous_renderer_compositor);
++      (!DewMainFrameFullRate() &&
++       features::IsThrottleMainFrameTo60HzEnabled(
++           layer_tree_host_->GetSettings()
++               .using_synchronous_renderer_compositor));
+   urgent = urgent && main_frame_may_be_throttled;
+ 
+   if (already_posted && (!urgent || has_sent_urgent_commit_request_) &&

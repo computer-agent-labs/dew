@@ -133,6 +133,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var pushDue: ContinuousClock.Instant?
   @ObservationIgnored private var pollTask: Task<Void, Never>?
   @ObservationIgnored private var cookieTask: Task<Void, Never>?
+  /// Initial `syncNow()` completed for the active session, so server cookies landed before local cookie polling starts.
+  @ObservationIgnored private var initialSyncDone = false
   /// Sites whose cookies the person cleared on purpose in this run (Preferences › Websites › Clear data), by cookie record
   /// key, with the number of that clear (`clears`). The first cookie check that starts reading after it marks the site's
   /// empty set `cleared` (`websiteDataCleared`). Never kept: a relaunch, or another account, starts with none.
@@ -188,7 +190,15 @@ public final class LiveSyncService: LiveSyncTap {
     let id = sync?.currentAccountID
     let wanted = !isStopped && account.ownsOpenData && sync?.autoSync.contains(.session) == true && id != nil
     if wanted, let id {
-      guard !isActive || accountID != id else { return }
+      if isActive, accountID == id {
+        if sync?.autoSync.contains(.cookies) == true {
+          if cookieTask == nil, initialSyncDone { startCookieChecks() }
+        } else {
+          cookieTask?.cancel()
+          cookieTask = nil
+        }
+        return
+      }
       if isActive { deactivate() }
       activate(id)
     } else if isActive {
@@ -234,11 +244,13 @@ public final class LiveSyncService: LiveSyncTap {
       await self.syncNow()
       guard self.isActive, self.accountID == id else { return }
       if self.serverAnswers > answers { self.dropStaleResetNote(from: loaded.state, marks: marks) }
+      self.initialSyncDone = true
       self.startCookieChecks()
     }
   }
 
   private func deactivate() {
+    initialSyncDone = false
     pushTask?.cancel()
     resetShelvesWait()
     pollTask?.cancel()
@@ -1630,7 +1642,8 @@ public final class LiveSyncService: LiveSyncTap {
   /// The cookies are read every `cookieInterval` (and at quit, `checkCookies`): what changed is pending.
   private func startCookieChecks() {
     cookieTask?.cancel()
-    guard cookies != nil else { return }
+    cookieTask = nil
+    guard cookies != nil, sync?.autoSync.contains(.cookies) == true else { return }
     let interval = cookieInterval
     cookieTask = Task { [weak self] in
       while !Task.isCancelled {

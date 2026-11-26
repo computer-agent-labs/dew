@@ -1,0 +1,546 @@
+import AppKit
+import DewCore
+import DewEngine
+
+/// Pixel captures, the top bar's area: every state of the top bar and the title pill, driven
+/// through the app's own commands and posted pointer moves and captured the same way in today's app and the AppKit twin
+/// (this file has no SwiftUI, so the twin runs it too). Each capture is named `pixel/topbar/<surface>/<state>/<appearance>`
+/// and is the top bar's strip (the window's top 55 pt: the bar and 6 pt of the page card) unless it says otherwise, so the
+/// sidebar's rows and the page below don't count here. Window 1200 × 760, fixed workspace and page names, no times shown.
+/// Compares nothing itself: a diff script does, on the two runs' artifacts.
+final class PixelTopBarSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("pixel-topbar", explicitOnly: true) { s in
+      s.summary = "Pixel sweep: the top bar and title pill in every state, light and dark, for pixel_diff.py."
+      PixelTopBar.add(s)
+    }, E2ESuite("pixel-topbar-hover", explicitOnly: true) { s in
+      s.summary = "Pixel sweep guard: a top-bar button's hover follows the posted pointer, not the real one left on it."
+      PixelTopBar.addHoverGuard(s)
+    }]
+  }
+}
+
+@MainActor
+enum PixelTopBar {
+  static let size = NSSize(width: 1200, height: 760)
+  static let appearances: [ColorSchemeSetting] = [.light, .dark]
+  static let requires: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures, .realEngine, .captures]
+
+  enum Region { case strip, window, card }
+
+  struct Scene {
+    let d: any E2EShellDriving
+    let w: NSWindow
+    let app: AppState
+    let tab: BrowserTab
+    let browser: any BrowserHandle
+    let tree: E2ETree
+  }
+
+  /// A fresh workspace "Pixel" with one page at `url`, shown, in a 1200 × 760 window with the standard buttons;
+  /// everything it changes is put back when the test ends.
+  static func scene(_ ctx: E2EContext, _ url: URL, waitLoaded: Bool = true) async throws -> Scene {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    E2ECommandDriver.system?.env.modals.dismiss()
+    let frame = w.frame
+    let scheme = app.preferences.colorScheme
+    let layout = app.preferences.buttonLayout
+    let showsURL = app.preferences.showURLInTitleBar
+    ctx.onCleanup {
+      E2ECommandDriver.system?.env.modals.dismiss()
+      app.buttonEditing.done()
+      app.preferences.buttonLayout = layout
+      app.preferences.showURLInTitleBar = showsURL
+      app.colorScheme = scheme
+      w.setFrame(frame, display: true)
+    }
+    app.preferences.buttonLayout = .standard
+    app.preferences.showURLInTitleBar = false
+    app.colorScheme = .light
+    w.setContentSize(size)
+    let tree = try await ctx.workspace(d, "Pixel", tree: [("page", [])], urls: [url])
+    // The harness's workspace names carry a random number; the sidebar and the breadcrumb would show it.
+    if let ws = UUID(uuidString: tree.ws).flatMap({ app.library.workspace(withID: $0) }) { ws.title = "Pixel" }
+    try await ctx.clickRow(d, w, tree["page"])
+    let browser = try await ctx.readyBrowser(d, w, tree["page"], fixtureReady: waitLoaded)
+    let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "page")
+    if waitLoaded {
+      try await ctx.waitUntil("the page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+    }
+    let sc = Scene(d: d, w: w, app: app, tab: tab, browser: browser, tree: tree)
+    await park(sc)
+    return sc
+  }
+
+  /// The pointer on the page, well below the bar: nothing in the bar is hovered.
+  static func park(_ sc: Scene) async {
+    let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
+    await E2EInput.hover(to: NSPoint(x: page.midX, y: page.minY + 60), in: sc.w)
+  }
+
+  static func center(_ ctx: E2EContext, _ id: String, in w: NSWindow) throws -> NSPoint {
+    let f = try ctx.unwrap(E2EViewFrames.frame(id, in: w), id)
+    return NSPoint(x: f.midX, y: f.midY)
+  }
+
+  /// The pointer onto `id`, until the window shows it hovered: a posted move doesn't always reach the view (seen on one
+  /// test Mac: no hover all run), so it steps off and on again, up to four times.
+  static func hover(_ ctx: E2EContext, _ sc: Scene, _ id: String) async throws {
+    let p = try center(ctx, id, in: sc.w)
+    let before = E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) }
+    for attempt in 0..<4 {
+      await E2EInput.hover(to: NSPoint(x: p.x + (attempt.isMultiple(of: 2) ? 0 : 1), y: p.y), in: sc.w)
+      let changed = await ctx.poll(timeout: 1.5, interval: 0.1) {
+        E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) } != before
+      }
+      if changed { return }
+      await park(sc)
+      await ctx.sleep(0.3)
+    }
+    ctx.log("hover on \(id): the window didn't change")
+  }
+
+  /// The region's rect in window points (bottom-left origin).
+  static func rect(_ region: Region, _ sc: Scene) -> NSRect {
+    let h = sc.w.frame.height, wd = sc.w.frame.width
+    let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
+    switch region {
+    case .window: return NSRect(x: 0, y: 0, width: wd, height: h)
+    // The top 55 pt: the bar and 6 pt of the card under it (fixed, not from the page's view, which an error page moves).
+    case .strip: return NSRect(x: 0, y: h - 55, width: wd, height: 55)
+    case .card: return page.insetBy(dx: -14, dy: -14).intersection(NSRect(x: 0, y: 0, width: wd, height: h))
+    }
+  }
+
+  /// `region` cropped from the window's own pixels, as PNG bytes.
+  static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
+    guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+    let r = rect(region, sc)
+    let scale = CGFloat(image.width) / sc.w.frame.width
+    let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
+    guard let cut = image.cropping(to: crop), let png = E2ECapture.pngData(cut) else { return nil }
+    return (png, cut.width, cut.height)
+  }
+
+  /// One capture of `region` as `name`, once it has settled: two grabs 0.15 s apart the same (a hover's spring, a
+  /// fade), at most ~3 s, so of two runs' captures one never catches it mid-motion and the other at rest.
+  static func shot(_ ctx: E2EContext, _ sc: Scene, _ name: String, _ region: Region = .strip, settles: Bool = true) async {
+    var last = grab(sc, region)
+    var settled = false
+    for _ in 0..<(settles ? 20 : 0) {
+      await ctx.sleep(0.15)
+      let next = grab(sc, region)
+      if let a = last, let b = next, a.0 == b.0 { settled = true; break }
+      last = next
+    }
+    guard let (png, w, h) = last else { ctx.log("capture \(name): no image"); return }
+    _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
+    ctx.log("captured \(name) \(w)x\(h)\(settled ? "" : " (still changing)")")
+  }
+
+  /// Another of our windows (a popover's), whole, once it has settled (as `shot`).
+  static func windowShot(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async {
+    @MainActor func grab() -> Data? { E2ECapture.windowImage(window).flatMap { E2ECapture.pngData($0) } }
+    var last = grab()
+    var settled = false
+    for _ in 0..<20 {
+      await ctx.sleep(0.15)
+      let next = grab()
+      if let a = last, let b = next, a == b { settled = true; break }
+      last = next
+    }
+    guard let png = last else { ctx.log("capture \(name): no image"); return }
+    _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
+    ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
+  }
+
+  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real pointer
+  /// left on the button: the button is back at rest, as a person's move off it leaves it. Today's hover follows the
+  /// events (SwiftUI's, in its hosting view); the twin's went by the hardware pointer and stayed lit (the
+  /// ◎ in "Your buttons"' own-new-page and editor captures was its hovered look, 237 / 241 px). Both apps run it.
+  static func addHoverGuard(_ s: E2ESuite) {
+    s.test("topbar: a hovered button lets go on a move off it, the real pointer still on it", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let id = "topbar.focusMode"
+      let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: sc.w), id)
+      @MainActor func button() -> Data? {
+        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        let scale = CGFloat(image.width) / sc.w.frame.width
+        let r = frame.insetBy(dx: -4, dy: -4)
+        let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
+        return image.cropping(to: crop).flatMap { E2ECapture.pngData($0) }
+      }
+      @MainActor func settled() async -> Data? {
+        var last = button()
+        for _ in 0..<20 {
+          await ctx.sleep(0.15)
+          let next = button()
+          if next == last { return next }
+          last = next
+        }
+        return last
+      }
+      let rest = try ctx.unwrap(await settled(), "the button at rest")
+      try await hover(ctx, sc, id)
+      let hovered = try ctx.unwrap(await settled(), "the button hovered")
+      guard hovered != rest else { try ctx.envBlocked("the hover didn't take (the pointer can't reach the bar here)") }
+      let page = sc.browser.view.convert(sc.browser.view.bounds, to: nil)
+      await E2EInput.move(to: NSPoint(x: page.midX, y: page.minY + 60), in: sc.w)
+      await ctx.sleep(0.6)
+      let after = try ctx.unwrap(await settled(), "the button after the move")
+      _ = ctx.attach(rest, name: "pixel-topbar-hover-guard-rest.png")
+      _ = ctx.attach(hovered, name: "pixel-topbar-hover-guard-hovered.png")
+      _ = ctx.attach(after, name: "pixel-topbar-hover-guard-after.png")
+      ctx.log("hover guard: after the posted move the button is \(after == rest ? "at rest" : after == hovered ? "still hovered" : "neither at rest nor hovered")")
+      await park(sc)
+      ctx.expect(after == rest, "focus mode's button is at rest after a posted move off it (the real pointer still on it)")
+    }
+  }
+
+  /// `surface/state` in light and dark, `settle` seconds after each change of appearance.
+  static func shoot(_ ctx: E2EContext, _ sc: Scene, _ surface: String, _ state: String, _ region: Region = .strip,
+                    settle: Double = 0.8) async {
+    // The pill's and the title's frames, so a difference can be read as a layout one.
+    @MainActor func f(_ id: String) -> String { E2EViewFrames.frame(id, in: sc.w).map { "\($0)" } ?? "none" }
+    ctx.log("frames \(surface)/\(state): titleBar \(f("topbar.titleBar")) title \(f("topbar.title.\(sc.tab.id.uuidString)")) side \(f("topbar.side.titleBar"))")
+    for scheme in appearances {
+      sc.app.colorScheme = scheme
+      await ctx.sleep(settle)
+      await shot(ctx, sc, "pixel/topbar/\(surface)/\(state)/\(scheme.rawValue)", region)
+    }
+    sc.app.colorScheme = .light
+    await ctx.sleep(0.4)
+  }
+
+  static func add(_ s: E2ESuite) {
+    s.test("topbar: the bar at rest, the left segment's buttons hovered, a stoplight hovered, the window not key", timeout: 120, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      await shoot(ctx, sc, "bar", "rest")
+      try await hover(ctx, sc, "topbar.sidebarToggle")
+      await shoot(ctx, sc, "sidebar-toggle", "hover")
+      try await hover(ctx, sc, "topbar.lazySearch")
+      await shoot(ctx, sc, "lazy-search", "hover")
+      // The close light: 21 pt in, 28 pt down (a fixed point: no frame is read for the stoplights).
+      await E2EInput.hover(to: NSPoint(x: 21, y: sc.w.frame.height - 28), in: sc.w)
+      await shoot(ctx, sc, "stoplights", "close-hover")
+      await park(sc)
+      // Another window takes key: the stoplights go grey.
+      let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      other.setFrameOrigin(NSPoint(x: sc.w.frame.maxX + 400, y: sc.w.frame.minY))
+      other.makeKeyAndOrderFront(nil)
+      ctx.onCleanup { other.orderOut(nil) }
+      try? await ctx.waitUntil("the other window is key", timeout: 2) { !sc.w.isKeyWindow }
+      await shoot(ctx, sc, "bar", "window-not-key")
+      other.orderOut(nil)
+      sc.w.makeKeyAndOrderFront(nil)
+      try? await ctx.waitUntil("the main window is key again", timeout: 2) { sc.w.isKeyWindow }
+    }
+
+    s.test("topbar: the band in Magic over a red page", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/theme/red.html"))
+      sc.app.colorScheme = .magic
+      try? await ctx.waitUntil("the band takes the page's red", timeout: 8) {
+        guard case .solid(let c)? = sc.tab.liveState.toolbarAppearance else { return false }
+        return c.r > 0.9 && c.g < 0.1 && c.b < 0.1
+      }
+      await ctx.sleep(1)
+      await shot(ctx, sc, "pixel/topbar/bar/rest/magic-red")
+    }
+
+    s.test("topbar: back, then back and forward, hovered and held", timeout: 120, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let next = try ctx.fixture("/nav/b.html")
+      _ = try await ctx.js(sc.browser, "(location.href = '\(next.absoluteString)', true)")
+      try await ctx.waitUntil("on page b, back shown", timeout: 10) {
+        sc.tab.url?.lastPathComponent == "b.html" && sc.tab.liveState.loadState == .loaded(nil)
+          && E2EViewFrames.frame("topbar.back", in: sc.w) != nil
+      }
+      await park(sc)
+      await shoot(ctx, sc, "back", "shown")
+      try await hover(ctx, sc, "topbar.back")
+      await shoot(ctx, sc, "back", "hover")
+      // Held (light only: held past 0.5 s it opens the history menu), then let go: back to a, forward shows.
+      let gesture = await E2EDragGesture.begin(at: try center(ctx, "topbar.back", in: sc.w), in: sc.w, hold: 0.05)
+      await ctx.sleep(0.25)
+      // At once: held past 0.5 s, back opens its history menu, whose tracking holds the app.
+      await shot(ctx, sc, "pixel/topbar/back/held/light", settles: false)
+      await gesture.release()
+      if !(await ctx.poll(timeout: 3, { sc.tab.url?.lastPathComponent == "a.html" })) {
+        ctx.log("the release didn't go back: history.back()")
+        _ = try? await ctx.js(sc.browser, "(history.back(), true)")
+      }
+      try await ctx.waitUntil("back on page a, forward shown", timeout: 10) {
+        sc.tab.url?.lastPathComponent == "a.html" && E2EViewFrames.frame("topbar.forward", in: sc.w) != nil
+      }
+      await park(sc)
+      await shoot(ctx, sc, "back-forward", "shown")
+      try await hover(ctx, sc, "topbar.forward")
+      await shoot(ctx, sc, "forward", "hover")
+    }
+
+    s.test("topbar: the title pill hovered, its reload and copy link hovered, the title held, editing the address", timeout: 120, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      try await hover(ctx, sc, "topbar.titleBar")
+      try await ctx.waitUntil("reload shows on the hovered pill", timeout: 3) {
+        E2EViewFrames.frame("topbar.button.arrow.clockwise", in: sc.w) != nil
+      }
+      await shoot(ctx, sc, "pill", "hover")
+      try await hover(ctx, sc, "topbar.button.arrow.clockwise")
+      await shoot(ctx, sc, "reload", "hover")
+      if E2EViewFrames.frame("topbar.button.link", in: sc.w) != nil {
+        try await hover(ctx, sc, "topbar.button.link")
+        await shoot(ctx, sc, "copy-link", "hover")
+      } else {
+        ctx.log("no topbar.button.link frame: copy-link/hover not captured")
+      }
+      let titleID = "topbar.title.\(sc.tab.id.uuidString)"
+      let title = E2EViewFrames.frame(titleID, in: sc.w) != nil ? titleID : "topbar.titleBar"
+      await E2EInput.hover(to: try center(ctx, title, in: sc.w), in: sc.w)
+      await ctx.sleep(0.6)
+      let gesture = await E2EDragGesture.begin(at: try center(ctx, title, in: sc.w), in: sc.w, hold: 0.05)
+      await ctx.sleep(0.3)
+      await shot(ctx, sc, "pixel/topbar/title/held/light", settles: false)
+      await gesture.release()
+      let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
+      try? await ctx.waitUntil("the command bar edits the address", timeout: 4) { env.modals.isPresented }
+      await shoot(ctx, sc, "editing", "open", .window, settle: 1.0)
+      env.modals.dismiss()
+    }
+
+    s.test("topbar: the pill while the page loads (Stop)", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      ctx.onCleanup { sc.app.runtime.stop(sc.tab) }
+      let hang = try ctx.fixture("/hang")
+      _ = try? await ctx.js(sc.browser, "(setTimeout(() => { location.href = '\(hang.absoluteString)' }, 10), true)")
+      try await ctx.waitUntil("the page loads (Stop)", timeout: 8) { sc.tab.liveState.displaysLoading }
+      try await hover(ctx, sc, "topbar.titleBar")
+      try await ctx.waitUntil("Stop shows on the hovered pill", timeout: 3) { E2EViewFrames.frame("topbar.button.xmark", in: sc.w) != nil }
+      await shoot(ctx, sc, "pill", "loading-hover")
+      try await hover(ctx, sc, "topbar.button.xmark")
+      await shoot(ctx, sc, "stop", "hover")
+    }
+
+    s.test("topbar: the pill showing the website address, at rest and hovered", timeout: 90, requires: requires) { ctx in
+      // Not a fixture: their port changes each run and would show. The page never loads (its error card is below the strip).
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      _ = try? await ctx.js(sc.browser, "(setTimeout(() => { location.href = 'http://pixel.invalid/docs/page?id=7#top' }, 10), true)")
+      try? await ctx.waitUntil("on the address", timeout: 10) { sc.tab.url?.host == "pixel.invalid" }
+      sc.app.preferences.showURLInTitleBar = true
+      try? await ctx.waitUntil("the load ended", timeout: 15) { !sc.tab.liveState.displaysLoading }
+      await ctx.sleep(1)
+      await park(sc)
+      await shoot(ctx, sc, "address", "rest")
+      try await hover(ctx, sc, "topbar.titleBar")
+      await shoot(ctx, sc, "address", "hover")
+    }
+
+    s.test("topbar: the workspace breadcrumb with the sidebar hidden, at rest and with the title hovered", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      // Not "Pixel": a breadcrumb once cut that one name to "Pi…" with room to spare (its crumb measured 58 pt where
+      // every other name measures its words + 37; reproduced alone on a test Mac). "Work" compares the layout.
+      if let ws = UUID(uuidString: sc.tree.ws).flatMap({ sc.app.library.workspace(withID: $0) }) { ws.title = "Work" }
+      let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
+      env.run(.toggleLeftPanel)
+      ctx.onCleanup { if !sc.app.layout.showLeftPanel { env.run(.toggleLeftPanel) } }
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !sc.app.layout.showLeftPanel }
+      await ctx.sleep(0.8)
+      await park(sc)
+      await shoot(ctx, sc, "breadcrumb", "rest")
+      try await hover(ctx, sc, "topbar.titleBar")
+      await shoot(ctx, sc, "breadcrumb", "title-hover")
+    }
+
+    s.test("topbar: a field focused in the page: the focus indicator and the typing look over the card", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/keyboard/typing.html"), waitLoaded: false)
+      _ = try await ctx.waitForJS(sc.browser, "window.__ready === true", timeout: 15)
+      // No caret: its blink would make every capture differ.
+      _ = try await ctx.js(sc.browser, "(() => { const s = document.createElement('style'); s.textContent = '* { caret-color: transparent !important }'; document.head.appendChild(s); return true })()")
+      try await ctx.focusField("plain", in: sc.browser, window: sc.w)
+      try await ctx.waitUntil("the field focused", timeout: 4) { sc.browser.state.isEditableFocused }
+      await ctx.sleep(0.8)
+      await shoot(ctx, sc, "focus-indicator", "typing")
+      await shoot(ctx, sc, "typing-look", "focused", .card)
+    }
+
+    s.test("topbar: an incognito page's pill", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let app = sc.app
+      let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let ws = app.actions.createPrivateWorkspace()
+      ws.title = "Pixel private"
+      ctx.onCleanup {
+        app.actions.goToWorkspace(from)
+        await sc.d.e2eDeleteWorkspace(id: ws.id.uuidString)
+      }
+      let tab = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), switchToTab: true), "incognito page")
+      app.actions.goToWorkspace(ws)
+      app.runtime.ensureBrowser(for: tab)
+      try await ctx.waitUntil("the incognito page loaded", timeout: 15) { tab.liveState.loadState == .loaded(nil) }
+      try await ctx.waitUntil("the incognito page shown", timeout: 8) { ctx.isDisplayed(sc.d, sc.w, tab.id.uuidString) }
+      await ctx.sleep(0.6)
+      await park(sc)
+      // The page shown is the incognito one: the strip's bottom is measured from its card.
+      let b = try ctx.unwrap(sc.d.e2eBrowser(tabID: tab.id.uuidString), "incognito browser")
+      let shown = Scene(d: sc.d, w: sc.w, app: app, tab: tab, browser: b, tree: sc.tree)
+      await shoot(ctx, shown, "incognito", "rest")
+    }
+
+    // The translator (Dew Agent's translation): its own captures.
+    s.addTests(at: "topbar.translator")
+
+    s.test("topbar: the right-hand buttons hovered, focus mode on, Dew Agent's chat open", timeout: 120, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
+      for (id, name) in [("topbar.focusMode", "focus-mode"), ("topbar.dewAgent", "dewAgent"), ("topbar.splitScreen", "side-page")] {
+        guard E2EViewFrames.frame(id, in: sc.w) != nil else { ctx.log("no \(id) frame: \(name)/hover not captured"); continue }
+        try await hover(ctx, sc, id)
+        await shoot(ctx, sc, name, "hover")
+      }
+      await park(sc)
+      env.run(.focusMode)
+      ctx.onCleanup { if sc.app.focus.focusMode { env.run(.focusMode) } }
+      try await ctx.waitUntil("focus mode on", timeout: 3) { sc.app.focus.focusMode }
+      await ctx.sleep(1.2)
+      await park(sc)
+      await shoot(ctx, sc, "focus-mode", "on")
+      env.run(.focusMode)
+      try await ctx.waitUntil("focus mode off", timeout: 3) { !sc.app.focus.focusMode }
+      await ctx.sleep(1.2)
+      if E2EViewFrames.frame("topbar.dewAgent", in: sc.w) != nil {
+        env.run(.toggleAssistant)
+        ctx.onCleanup { if sc.app.rightPanel.showing { env.run(.toggleRightPanel) } }
+        try await ctx.waitUntil("Dew Agent's chat open", timeout: 4) { sc.app.rightPanel.showing && sc.app.rightPanel.sideViewType == .assistant }
+        await ctx.sleep(1.2)
+        await park(sc)
+        await shoot(ctx, sc, "dewAgent", "open")
+      }
+    }
+
+    s.test("topbar: split screen's side row", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let app = sc.app
+      let side = try ctx.unwrap(app.actions.createTab(in: try ctx.unwrap(app.currentWorkspace, "workspace"), url: try ctx.fixture("/nav/b.html"),
+                                                      switchToTab: true, displayInSideView: true), "side page")
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      try await ctx.waitUntil("the side page's row", timeout: 8) { E2EViewFrames.frame("topbar.side.titleBar", in: sc.w) != nil }
+      try? await ctx.waitUntil("the side page loaded", timeout: 10) { side.liveState.loadState == .loaded(nil) }
+      await ctx.sleep(1.2)
+      await park(sc)
+      await shoot(ctx, sc, "split", "side-row")
+    }
+
+    s.test("topbar: the tooltips of the bar's buttons and the title", timeout: 180, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      @MainActor func tip() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.alphaValue > 0.95 && String(describing: type(of: $0)).contains("ToolTip") }
+      }
+      let titleID = "topbar.title.\(sc.tab.id.uuidString)"
+      let targets: [(String, String)] = [("topbar.sidebarToggle", "sidebar-toggle"), ("topbar.lazySearch", "lazy-search"),
+                                         (E2EViewFrames.frame(titleID, in: sc.w) != nil ? titleID : "topbar.titleBar", "title"),
+                                         ("topbar.button.link", "copy-link"), ("topbar.focusMode", "focus-mode"),
+                                         ("topbar.dewAgent", "dewAgent"), ("topbar.splitScreen", "side-page")]
+      for (id, name) in targets {
+        for scheme in appearances {
+          sc.app.colorScheme = scheme
+          await park(sc)
+          try? await ctx.waitUntil("no tooltip", timeout: 3) { tip() == nil }
+          await ctx.sleep(0.6)
+          guard E2EViewFrames.frame(id, in: sc.w) != nil else { ctx.log("no \(id) frame: tooltip \(name) not captured"); continue }
+          try await hover(ctx, sc, id)
+          guard await ctx.poll(timeout: 4, { tip() != nil }), let window = tip() else {
+            ctx.log("no tooltip for \(id) (\(scheme.rawValue))"); continue
+          }
+          await windowShot(ctx, window, "pixel/topbar/tooltip-\(name)/shown/\(scheme.rawValue)")
+        }
+      }
+      sc.app.colorScheme = .light
+    }
+
+    // Your buttons' area: captured and listed, not fixed here. The first rounded field this process
+    // focuses: macOS draws its focus ring (a wide light halo settling into a ring) through AppKit's renderer for
+    // system-drawn controls, which loads with the first one shown. Run as its own spec, so nothing before it in the
+    // process has focused a rounded field. Logs when the field's surroundings first change after the click, frame by
+    // frame, and keeps a few frames.
+    s.test("topbar: the editor's search on its first focus after launch (the halo's timing)", timeout: 90, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      // Past the launch's idle: the window has drawn and the launch's later steps have run.
+      await ctx.sleep(3)
+      let env = try ctx.unwrap(sc.app.commandSystem?.env, "command environment")
+      env.run(.editButtons)
+      try await ctx.waitUntil("the editor's search", timeout: 3) { E2EViewFrames.frame("buttonEditor.search", in: sc.w) != nil }
+      await ctx.sleep(1.0)
+      let field = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.search", in: sc.w), "the search's frame")
+      let area = field.insetBy(dx: -10, dy: -10)
+      @MainActor func pixels() -> (CGImage, [UInt8])? {
+        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        let scale = CGFloat(image.width) / sc.w.frame.width
+        let crop = CGRect(x: area.minX * scale, y: (sc.w.frame.height - area.maxY) * scale, width: area.width * scale,
+                          height: area.height * scale).integral
+        guard let cut = image.cropping(to: crop), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var bytes = [UInt8](repeating: 0, count: cut.width * cut.height * 4)
+        guard let context = CGContext(data: &bytes, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+        return (cut, bytes)
+      }
+      let base = try ctx.unwrap(pixels(), "the search before the click")
+      await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: sc.w)
+      let t0 = CACurrentMediaTime()
+      var firstChange: Double?
+      var line: [String] = []
+      var kept = 0
+      while CACurrentMediaTime() - t0 < 1.2 {
+        await ctx.sleep(0.008)
+        guard let (image, bytes) = pixels(), bytes.count == base.1.count else { continue }
+        let ms = (CACurrentMediaTime() - t0) * 1000
+        var changed = 0
+        for i in stride(from: 0, to: bytes.count, by: 4) where abs(Int(bytes[i]) - Int(base.1[i])) > 6 || abs(Int(bytes[i + 2]) - Int(base.1[i + 2])) > 6 {
+          changed += 1
+        }
+        line.append(String(format: "%.0f:%d", ms, changed))
+        if changed > 0, firstChange == nil { firstChange = ms }
+        if kept < 16, Int(ms) / 75 >= kept, let png = E2ECapture.pngData(image) {
+          _ = ctx.attach(png, name: E2EContext.slug(String(format: "pixel/topbar/first-focus/f%02d-%04.0fms", kept, ms)) + ".png")
+          kept += 1
+        }
+      }
+      ctx.log("first focus: frames (ms:changed px) " + line.joined(separator: " "))
+      ctx.log("first focus: the field's surroundings first changed \(firstChange.map { String(format: "%.0f", $0) } ?? "never") ms after the click")
+      if let firstChange { ctx.metric("firstFocus.firstChange", firstChange) }
+      sc.app.buttonEditing.done()
+    }
+
+    s.test("topbar: Your buttons: an own button on the pill, the editor, the top bar's … on a narrow window", timeout: 120, requires: requires) { ctx in
+      let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
+      let app = sc.app
+      var layout = ButtonLayout.standard
+      _ = layout.add(.newPage, to: .titleBar)
+      app.preferences.buttonLayout = layout
+      try? await ctx.waitUntil("the pill's own button", timeout: 3) { E2EViewFrames.frame("topbar.button.own.\(CommandID.newPage.rawValue)", in: sc.w) != nil }
+      await ctx.sleep(0.8)
+      await park(sc)
+      await shoot(ctx, sc, "your-buttons", "own-new-page")
+      app.preferences.buttonLayout = .standard
+      await ctx.sleep(0.6)
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && E2EViewFrames.frame("buttonEditor.panel", in: sc.w) != nil }
+      await ctx.sleep(0.8)
+      await park(sc)
+      await shoot(ctx, sc, "your-buttons", "editor", .window)
+      app.buttonEditing.done()
+      await ctx.sleep(0.6)
+      sc.w.setContentSize(NSSize(width: 640, height: size.height))
+      try? await ctx.waitUntil("the top bar's …", timeout: 3) {
+        E2EViewFrames.frame("topbar.overflow.topBar", in: sc.w) != nil || E2EViewFrames.frame("topbar.overflow.titleBar", in: sc.w) != nil
+      }
+      await ctx.sleep(0.8)
+      await park(sc)
+      await shoot(ctx, sc, "your-buttons", "overflow-narrow")
+      sc.w.setContentSize(size)
+    }
+  }
+}

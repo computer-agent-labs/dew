@@ -2,571 +2,875 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// `.syncBrowserView`: the import flow in a 548 pt panel, 20 pt padding.
+/// `.syncBrowserView`: the in-app migration modal, matching Setup's calm single-column glass design, step header,
+/// typography, browser rows, profile picker, grouped item well, callouts, and "All moved in" summary.
 struct SyncBrowserModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let importer: ImportSystem
   let flow: ImportFlow
 
-  /// The 18 pt of the app's other sheets (Settings, the dialogs), not the old 8 pt card radius.
+  /// The 18 pt of the app's other sheets (Settings, the dialogs).
   static let cornerRadius: CGFloat = 18
+  /// Consistent sheet height across every step so the modal never grows or shrinks; tall lists scroll inside.
+  static let preferredHeight: CGFloat = 568
+  /// In a short window the card stops this far above the window's bottom (the scrollable area gives way first).
+  static let bottomClearance: CGFloat = 24
+
+  var height: CGFloat = Self.preferredHeight
 
   var body: some View {
-    VStack {
+    VStack(spacing: 0) {
       MigrateBrowserView(importer: importer, flow: flow)
     }
-    .padding(20)
-    .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1) } else { theme.background }
+    .padding(.horizontal, 28)
+    .padding(.top, 20)
+    .padding(.bottom, 18)
+    .frame(height: height)
+    .background {
+      if LiquidGlass.isAvailable {
+        PanelGlass(cornerRadius: Self.cornerRadius, rimInset: 1)
+          .overlay {
+            if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: Self.cornerRadius) }
+          }
+      } else {
+        theme.background
+      }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: Self.cornerRadius)
     .e2eFrame("import.sheet")
-    // In a short window the card stops this far above the window's bottom (the browser grid gives way, `chooser`).
-    .padding(.bottom, 24)
+    .padding(.bottom, Self.bottomClearance)
     .onDisappear { importer.importViewDidClose(flow) }
   }
 }
 
-/// Old `MigrateBrowserView`: browser grid → "Import from {Browser}" (+ options popover) → extension offer. Also the
-/// onboarding "Magic import" page (`onSkip` shows "Maybe later"). Says what macOS will ask before it asks, shows the
-/// progress, and when something was declined or stopped, says so with a way to retry or go on without it.
+/// Multi-step in-app browser migration flow:
+/// Pick browser → [Pick your profiles (when 2+)] → What comes over → All moved in.
 struct MigrateBrowserView: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
   let importer: ImportSystem
   @Bindable var flow: ImportFlow
-  /// Onboarding: "Maybe later" / "Later" skip the step. Nil in the modal ("Later" closes it).
+  /// Onboarding: "Maybe later" skips the step. Nil in the modal ("Cancel" closes it).
   var onSkip: (() -> Void)?
 
-  @State private var hoveredOptions = false
+  private struct ModalScrollMetrics: Equatable {
+    var offset: CGFloat = 0
+    var contentHeight: CGFloat = 0
+    var visibleHeight: CGFloat = 0
+  }
 
-  private let secondaryButtonColor: Color = .secondary.opacity(0.4)
+  @State private var showsAllBrowsers = false
+  @State private var isBack = false
+  @State private var continueToken: UUID?
+  @State private var profileScroll = ModalScrollMetrics()
+  @State private var itemsScroll = ModalScrollMetrics()
+
+  /// Rows shown before "More browsers" (fills the consistent sheet height cleanly alongside "More browsers").
+  private static let shownBeforeMore = 4
+
+  private var stepCount: Int { flow.showsProfiles ? 4 : 3 }
+
+  private var stepNumber: Int {
+    switch flow.stage {
+    case .chooseBrowser: return 1
+    case .profiles: return 2
+    case .confirm, .importing: return flow.showsProfiles ? 3 : 2
+    case .finished: return stepCount
+    }
+  }
+
+  private var showsBack: Bool {
+    switch flow.stage {
+    case .chooseBrowser, .importing, .finished: return false
+    case .profiles, .confirm: return true
+    }
+  }
+
+  private var stageTitle: String {
+    switch flow.stage {
+    case .chooseBrowser:
+      if let single = flow.presetTypes?.first, flow.presetTypes?.count == 1 {
+        return "Import \(single.title.lowercased())"
+      }
+      return "Bring it all over"
+    case .profiles:
+      return "Pick your profiles"
+    case .confirm, .importing:
+      if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+        return "Allow access"
+      }
+      return "What comes over"
+    case .finished:
+      return "All moved in"
+    }
+  }
+
+  private var stageKey: String {
+    switch flow.stage {
+    case .chooseBrowser: return "pick"
+    case .profiles: return "profiles"
+    case .confirm, .importing: return "what"
+    case .finished: return "done"
+    }
+  }
 
   var body: some View {
-    VStack(spacing: 20) {
-      switch flow.stage {
-      case .chooseBrowser:
-        chooser
-      case .confirm, .importing, .finished:
-        confirm
-      case .extensions:
-        ImportExtensionsListView(importer: importer, flow: flow)
-      }
-    }
-    .frame(maxWidth: flow.stage == .chooseBrowser || flow.stage == .extensions ? nil : 385)
-    .animationWrapper(.easeInOut(duration: 0.2), value: flow.stage)
-  }
+    VStack(alignment: .leading, spacing: 0) {
+      headerRow
 
-  // MARK: Browser grid
+      SetupTitle(title: stageTitle, subtitle: "")
+        .padding(.top, 14)
+        .e2eFrame("import.title")
 
-  private var chooser: some View {
-    VStack(spacing: 20) {
-      HStack {
-        Color.clear.frame(maxWidth: .infinity)
-        Text("Choose a browser to import from:")
-          .fixedSize(horizontal: true, vertical: false)
-          .frame(maxWidth: .infinity, alignment: .center)
-        if let onSkip {
-          Button("Maybe later", action: onSkip)
-            .buttonStyle(.simple(Color.secondary.opacity(0.7)))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        } else {
-          Color.clear.frame(maxWidth: .infinity)
+      Group {
+        switch flow.stage {
+        case .chooseBrowser:
+          chooserContent
+        case .profiles:
+          profilesContent
+        case .confirm, .importing:
+          whatComesOverContent
+        case .finished:
+          allMovedInContent
         }
       }
-      .font(.system(size: 16).weight(.medium))
-      .foregroundColor(.secondary)
-      .frame(maxHeight: 35)
-      .e2eFrame("import.title")
-
-      ScrollView {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 150), alignment: .top), count: 3), alignment: .center, spacing: 10) {
-          ForEach(options) { option in
-            PrefGridTile(icon: importer.icon(for: option.browser), title: option.browser.displayName, text: tileText(option),
-                         textLines: 2, selected: flow.browser == option.browser) {
-              importer.select(option.browser, in: flow)
-            }
-            .e2eFrame("import.tile.\(option.browser.rawValue)")
-          }
-          if showsSigmaOS {
-            PrefGridTile(icon: importer.legacySigmaOSIcon(), title: "SigmaOS", textLines: 2, selected: false) { importer.importLegacy() }
-              .e2eFrame("import.tile.sigmaos")
-          }
-        }
-        .padding(1)
-        .smoothCornerRadius(5)
-        .e2eFrame("import.grid.tiles")
-      }
-      // Tiles of 123 and 10 between, 1 above and below: two rows and most of a third show (330, like the report's lists),
-      // then it scrolls. In a short window the grid gives way first, down to one row; the title stays.
-      .frame(minHeight: min(gridHeight, 125), maxHeight: min(gridHeight, 330))
+      .padding(.top, 14)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .layoutPriority(-1)
-      .e2eFrame("import.grid")
+      .id(stageKey)
+      .transition(.asymmetric(
+        insertion: .opacity.combined(with: .offset(x: isBack ? -10 : 10)),
+        removal: .opacity
+      ))
+
+      footerActions
+        .padding(.top, 14)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .animationWrapper(.easeInOut(duration: 0.22), value: stageKey)
+    .overlay {
+      Color.clear.e2eFrame("import.stage.\(stageKey)").allowsHitTesting(false)
     }
   }
 
-  private var showsSigmaOS: Bool { importer.importLegacySigmaOS != nil && flow.presetTypes == nil }
+  // MARK: Header
 
-  /// The grid's tiles' height, all rows showing.
-  private var gridHeight: CGFloat {
-    let rows = (options.count + (showsSigmaOS ? 1 : 0) + 2) / 3
-    return CGFloat(rows) * 133 - 10 + 2
+  private var headerRow: some View {
+    HStack(spacing: 10) {
+      SetupStepHeader(step: stepNumber, count: stepCount, canGoBack: !busy, showsBack: showsBack, idPrefix: "import") {
+        isBack = true
+        importer.goBack(flow)
+      }
+      Spacer(minLength: 8)
+      if flow.stage != .chooseBrowser, let browser = flow.browser {
+        browserPill(browser)
+      }
+    }
   }
 
-  /// The browsers found on this Mac, else every one (nothing installed: the user may still have data elsewhere).
-  private var options: [ImportBrowserOption] {
-    flow.browsers.isEmpty
-      ? importer.browsers(for: flow).map { ImportBrowserOption(browser: $0, isInstalled: false, hasData: false, isDefault: false) }
-      : flow.browsers
+  /// Subtle right-aligned browser context badge on steps 2–4 (no preview pane in the modal).
+  private func browserPill(_ browser: ImportBrowser) -> some View {
+    var profileNote: String? = nil
+    if flow.stage != .profiles, flow.showsProfiles {
+      let included = flow.includedProfiles.count
+      let total = flow.profiles.count
+      profileNote = included == total ? "\(total) profiles" : "\(included) of \(total) profiles"
+    }
+    return HStack(spacing: 6) {
+      SetupAppIcon(image: importer.iconImage(for: browser), size: 18, fallback: browser.iconFallback)
+      Text(verbatim: browser.displayName)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(.primary)
+        .lineLimit(1)
+      if let profileNote {
+        Text(verbatim: "· \(profileNote)")
+          .font(.system(size: 11.5).monospacedDigit())
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
+    }
+    .padding(.leading, 5)
+    .padding(.trailing, 9)
+    .frame(height: 26)
+    .background {
+      Capsule().fill(Color.primary.opacity(0.055))
+        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
+    }
+    .e2eFrame("import.browserPill")
   }
 
-  private func tileText(_ option: ImportBrowserOption) -> String? {
-    if let summary = option.summary, !summary.isEmpty { return summary }
-    return option.permission == .fullDiskAccess ? "Needs your OK" : nil
+  // MARK: Step 1 — Pick browser
+
+  private var orderedSources: [ImportBrowserOption] { SetupImport.sources(flow) }
+
+  private var showsSigmaOS: Bool { importer.isLegacySigmaOSAvailable && flow.presetTypes == nil }
+
+  private var chooserContent: some View {
+    let sources = orderedSources
+    let showsSigma = showsSigmaOS
+    let totalRows = sources.count + (showsSigma ? 1 : 0)
+    return VStack(alignment: .leading, spacing: 0) {
+      if totalRows == 0 {
+        emptyBrowsersView
+      } else if showsAllBrowsers || totalRows <= Self.shownBeforeMore + 1 {
+        let contentHeight = CGFloat(totalRows) * 56 + CGFloat(max(0, totalRows - 1)) * 10 + 2
+        ScrollView(.vertical) {
+          VStack(spacing: 10) {
+            ForEach(sources) { browserRow($0) }
+            if showsSigma { dewRow }
+          }
+          .padding(1)
+          .e2eFrame("import.list.rows")
+        }
+        .scrollIndicators(totalRows > Self.shownBeforeMore + 1 ? .visible : .automatic)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minHeight: min(contentHeight, 58), maxHeight: contentHeight)
+        .layoutPriority(-1)
+        .e2eFrame("import.list")
+      } else {
+        let collapsedRows = Self.shownBeforeMore + 1
+        let collapsedHeight = CGFloat(collapsedRows) * 56 + CGFloat(collapsedRows - 1) * 10 + 2
+        let visibleSources = Array(sources.prefix(Self.shownBeforeMore))
+        let hiddenSources = Array(sources.dropFirst(Self.shownBeforeMore))
+        ScrollView(.vertical) {
+          VStack(spacing: 10) {
+            ForEach(visibleSources) { browserRow($0) }
+            moreBrowsersRow(rest: hiddenSources, includesSigmaOS: showsSigma)
+          }
+          .padding(1)
+          .e2eFrame("import.list.rows")
+        }
+        .scrollIndicators(.automatic)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(minHeight: min(collapsedHeight, 58), maxHeight: collapsedHeight)
+        .layoutPriority(-1)
+        .e2eFrame("import.list")
+      }
+      Spacer(minLength: 0).layoutPriority(-2)
+    }
   }
 
-  // MARK: Import from {Browser}
+  private var emptyBrowsersView: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("No supported browsers found")
+        .font(.system(size: 13.5, weight: .semibold))
+        .foregroundStyle(.primary)
+      Text("Install a supported browser on this Mac to bring over your tabs, bookmarks, passwords, and history.")
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .lineSpacing(2)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(14)
+    .background { SetupListWell() }
+    .e2eFrame("import.empty")
+  }
+
+  private func browserRow(_ option: ImportBrowserOption) -> some View {
+    let selected = flow.browser == option.browser
+    return Button {
+      continueToken = nil
+      importer.chooseBrowser(option.browser, in: flow)
+    } label: {
+      SetupChoiceRow(selected: selected, title: option.browser.displayName, detail: SetupImport.detail(option)) {
+        SetupAppIcon(image: importer.iconImage(for: option.browser), size: 32, fallback: option.browser.iconFallback)
+      } trailing: {
+        SetupRadio(on: selected)
+      }
+      .opacity(option.hasData ? 1 : 0.6)
+    }
+    .buttonStyle(SignInPressStyle())
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .e2eFrame("import.row.\(option.browser.rawValue)")
+  }
+
+  private var dewRow: some View {
+    Button {
+      importer.importLegacy()
+    } label: {
+      SetupChoiceRow(title: "SigmaOS", detail: "Workspaces, locked pages and bookmarks") {
+        SetupAppIcon(image: importer.legacySigmaOSIconImage(), size: 32, fallback: "sum")
+      } trailing: {
+        Image(systemName: "chevron.right")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+      }
+    }
+    .buttonStyle(SignInPressStyle())
+    .e2eFrame("import.row.sigmaos")
+  }
+
+  private func moreBrowsersRow(rest: [ImportBrowserOption], includesSigmaOS: Bool) -> some View {
+    var names = rest.map(\.browser.displayName)
+    if includesSigmaOS { names.append("SigmaOS") }
+    var clusterImages = rest.prefix(3).map { importer.iconImage(for: $0.browser) }
+    if clusterImages.count < 3, includesSigmaOS { clusterImages.append(importer.legacySigmaOSIconImage()) }
+    return Button {
+      withAppAnimation(.easeInOut(duration: 0.22)) { showsAllBrowsers = true }
+    } label: {
+      SetupChoiceRow(title: "More browsers", detail: Self.moreCaption(names)) {
+        SetupIconCluster(images: clusterImages)
+      } trailing: {
+        Image(systemName: "chevron.right")
+          .font(.system(size: 11, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 18)
+      }
+    }
+    .buttonStyle(SignInPressStyle())
+    .e2eFrame("import.moreBrowsers")
+  }
+
+  /// "Zen, Brave, Firefox and 4 more": as many names as fit the row's line.
+  private static func moreCaption(_ names: [String]) -> String {
+    for shown in stride(from: min(4, names.count), through: 1, by: -1) {
+      let rest = names.count - shown
+      let caption = names.prefix(shown).joined(separator: ", ") + (rest > 0 ? " and \(rest) more" : "")
+      if caption.count <= 38 { return caption }
+    }
+    return "\(names.count) more"
+  }
+
+  // MARK: Step 2 — Pick your profiles
+
+  private static let profileRowHeight: CGFloat = 42
+
+  private var profilesContent: some View {
+    let profiles = flow.profiles
+    let totalHeight = CGFloat(profiles.count) * Self.profileRowHeight
+    let rows = LazyVStack(spacing: 0) {
+      ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
+        profileRow(profile, last: index == profiles.count - 1)
+      }
+    }
+    return VStack(alignment: .leading, spacing: 0) {
+      ScrollView(.vertical) {
+        rows.scrollTargetLayout()
+      }
+      .scrollIndicators(.hidden)
+      .scrollBounceBehavior(.basedOnSize)
+      .scrollTargetBehavior(.viewAligned)
+      .onScrollGeometryChange(for: ModalScrollMetrics.self) { geo in
+        ModalScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
+                           contentHeight: geo.contentSize.height,
+                           visibleHeight: geo.containerSize.height)
+      } action: { _, value in
+        profileScroll = value
+      }
+      .frame(minHeight: min(totalHeight, Self.profileRowHeight), maxHeight: totalHeight)
+      .overlay(alignment: .trailing) {
+        modalScrollIndicator(metrics: profileScroll)
+      }
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .background { SetupListWell() }
+      .layoutPriority(-1)
+      .e2eFrame("import.profiles")
+
+      Spacer(minLength: 0).layoutPriority(-2)
+    }
+  }
+
+  /// Always-visible subtle capsule thumb whenever a list overflows its available height.
+  @ViewBuilder
+  private func modalScrollIndicator(metrics: ModalScrollMetrics) -> some View {
+    if metrics.contentHeight > metrics.visibleHeight + 2, metrics.visibleHeight > 20 {
+      let trackInset: CGFloat = 6
+      let trackHeight = max(20, metrics.visibleHeight - trackInset * 2)
+      let ratio = min(1, max(0.2, metrics.visibleHeight / max(1, metrics.contentHeight)))
+      let thumbH = max(24, trackHeight * ratio)
+      let maxScroll = max(1, metrics.contentHeight - metrics.visibleHeight)
+      let progress = min(1, max(0, metrics.offset / maxScroll))
+      let thumbY = progress * (trackHeight - thumbH)
+      VStack(spacing: 0) {
+        Capsule()
+          .fill(Color.primary.opacity(0.22))
+          .frame(width: 4, height: thumbH)
+          .offset(y: thumbY)
+        Spacer(minLength: 0)
+      }
+      .frame(height: trackHeight)
+      .padding(.trailing, 4)
+      .allowsHitTesting(false)
+    }
+  }
+
+  private func profileRow(_ profile: ImportProfile, last: Bool) -> some View {
+    let on = flow.isIncluded(profile)
+    return Button {
+      importer.toggleProfile(profile, in: flow)
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: "person.crop.circle")
+          .font(.system(size: 16, weight: .regular))
+          .foregroundStyle(.secondary)
+          .frame(width: 20)
+        Text(verbatim: profile.name)
+          .font(.system(size: 13.5, weight: .medium))
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Spacer(minLength: 8)
+        SetupCheckbox(on: on, size: 15)
+      }
+      .opacity(on ? 1 : 0.55)
+      .padding(.leading, 12)
+      .padding(.trailing, 16)
+      .frame(height: Self.profileRowHeight)
+      .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last {
+          Rectangle()
+            .fill(Color.primary.opacity(0.06))
+            .frame(height: 0.5)
+            .padding(.leading, 42)
+        }
+      }
+    }
+    .buttonStyle(.dewPlain)
+    .accessibilityValue(Text(on ? "On" : "Off"))
+    .e2eFrame("import.profile.\(profile.name)")
+  }
+
+  // MARK: Step 3 — What comes over (confirm & importing)
 
   private var importing: Bool { flow.stage == .importing }
   private var busy: Bool { importing || flow.access == .checking || flow.access == .authorizingFolder }
 
-  private var confirm: some View {
-    let browser = flow.browser ?? .chrome
-    let hasData = importer.hasData(browser)
-    // Waiting for the Files & Folders switch: the step hangs off the browser's card, its lower part (`waitingTray`).
-    let waiting = !importing && flow.problem == nil && flow.access == .waitingForBrowserData
-    let bottomRadius: CGFloat = waiting ? 0 : 10
-    return VStack(spacing: 10) {
-      VStack(spacing: 0) {
-        ZStack(alignment: .trailing) {
-          Button {
-            importer.startImport(flow)
-          } label: {
-            HStack(spacing: 15) {
-              ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                  .fill(Color.white.opacity(0.8))
-                IconGlyph(icon: importer.icon(for: browser), font: .system(size: 28), size: 32)
-                  .foregroundColor(.primary)
-              }
-              .frame(width: 45, height: 45)
-
-              VStack(alignment: .leading) {
-                Text(importing ? "Importing from \(browser.displayName)…" : "Import from \(browser.displayName)")
-                  .font(.title2.weight(.semibold))
-                  .foregroundColor(.primary)
-                Text(hasData ? subtitle(browser) : "No \(browser.displayName) data found on this Mac")
-                  .foregroundColor(.secondary)
-                  .lineLimit(1)
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(8)
-            .padding(.trailing, 20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.simple(importer.accent(for: browser) ?? theme.accent))
-          .layoutPriority(2)
-          .disabled(busy || !hasData || flow.nothingSelected)
-          .accessibilityIdentifier("import.start")
-
-          Button {
-            flow.showOptions = true
-          } label: {
-            Image(systemName: "slider.horizontal.3")
-          }
-          .opacity(hoveredOptions || flow.showOptions ? 0.6 : 1)
-          .rotationEffect(.degrees(90))
-          .buttonStyle(.dewPlain)
-          .font(.system(size: 20).weight(.semibold))
-          .frame(maxWidth: .infinity, alignment: .trailing)
-          .cmdHover { hoveredOptions = $0 }
-          .padding(.trailing, 13)
-          .animationWrapper(.easeInOut(duration: 0.1), value: hoveredOptions || flow.showOptions)
-          .dewPopover(isPresented: $flow.showOptions, arrowEdge: .trailing) {
-            ImportOptionsView(importer: importer, flow: flow)
-          }
-          .disabled(busy)
-          .frame(width: 50)
-          .dewToolTip([DewToolTip("Import options")])
-          .accessibilityLabel("Import options")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 10, bottomLeadingRadius: bottomRadius,
-                                          bottomTrailingRadius: bottomRadius, topTrailingRadius: 10, style: .continuous))
-        if waiting { waitingTray(browser) }
+  private var itemRows: [SetupImportRow] {
+    let rows = SetupImport.rows(flow)
+    guard let preset = flow.presetTypes.map(Set.init) else { return rows }
+    return rows.compactMap { row in
+      let narrowed = row.types.intersection(preset)
+      guard !narrowed.isEmpty else { return nil }
+      var copy = row
+      copy.types = narrowed
+      if narrowed == [.cookies], row.types.contains(.passwords) {
+        copy.id = "logins"
+        copy.title = "Logins"
+        copy.count = flow.summary?.succeeded.contains(.cookies) == true
+          ? SetupImport.format(flow.summary?.cookies ?? 0)
+          : flow.kind(of: .cookies)?.count.map(SetupImport.format)
+      } else if narrowed == [.passwords], row.types.contains(.cookies) {
+        copy.title = "Passwords"
+        copy.count = flow.summary?.succeeded.contains(.passwords) == true
+          ? SetupImport.format(flow.summary?.passwords ?? 0)
+          : flow.kind(of: .passwords)?.count.map(SetupImport.format)
       }
-
-      if importing {
-        progress
-      } else if let problem = flow.problem {
-        problemView(problem)
-      } else if flow.access == .waitingForFullDiskAccess {
-        waitingForFullDiskAccess
-      } else if flow.access == .waitingForBrowserData {
-        EmptyView()  // in the card (`waitingTray`)
-      } else if flow.access == .authorizingFolder {
-        note("Choose **Authorize** in the window that opened.")
-      } else if flow.access == .checking {
-        note("Checking that macOS lets Dew see \(browser.appName)'s data…")
-      } else if hasData {
-        headsUp(browser)
-      }
-
-      if !importing {
-        HStack(spacing: 10) {
-          Button {
-            importer.chooseOtherBrowser(flow)
-          } label: {
-            Text("Other browsers")
-              .foregroundColor(.secondary)
-              .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(.simple(secondaryButtonColor))
-
-          Button {
-            if let onSkip { onSkip() } else { importer.dismiss() }
-          } label: {
-            Text("Later")
-              .foregroundColor(.secondary)
-              .frame(maxWidth: .infinity)
-          }
-          .buttonStyle(.simple(secondaryButtonColor))
-        }
-        .padding(.horizontal, 1.5)
-        .font(.system(size: 17))
-      }
+      return copy
     }
   }
 
-  /// What will come in: Arc "2 spaces · 7 pinned · 6 favorites", else the kinds picked ("Logins, passwords and
-  /// history").
-  private func subtitle(_ browser: ImportBrowser) -> String {
-    if flow.problem == nil, let summary = flow.scan?.summary, browser.importsSpaces, !summary.isEmpty { return summary }
-    let names = flow.kinds.filter { flow.selectedTypes.contains($0.type) && $0.count != 0 }.map { $0.title.lowercased() }
-    guard let first = names.first else { return "Nothing selected" }
-    return ListFormatter.localizedString(byJoining: [first.prefix(1).uppercased() + first.dropFirst()] + names.dropFirst())
+  private var whatComesOverContent: some View {
+    let browser = flow.browser ?? .chrome
+    let rows = itemRows
+    return scrollableMiddle {
+      itemsWell(rows, done: false)
+      callout(browser: browser, done: false, topPadding: 12)
+    }
   }
 
-  /// Before the import: what macOS will ask, so its prompts aren't a surprise.
-  @ViewBuilder private func headsUp(_ browser: ImportBrowser) -> some View {
-    let prompts = flow.upcomingPrompts
-    if !prompts.isEmpty {
-      VStack(alignment: .leading, spacing: 5) {
-        ForEach(Array(prompts.enumerated()), id: \.element) { index, prompt in
-          Text(.init(headsUpText(prompt, browser: browser, first: index == 0)))
-        }
-        Text("Everything stays on your Mac.")
+  // MARK: Step 4 — All moved in (finished)
+
+  private var allMovedInContent: some View {
+    let browser = flow.browser ?? .chrome
+    let rows = itemRows
+    return scrollableMiddle {
+      itemsWell(rows, done: true)
+      if flow.folderCount > 0 {
+        foldersRow
+          .padding(.top, 10)
+      }
+      callout(browser: browser, done: true, topPadding: 10)
+    }
+  }
+
+  /// Scrollable middle body for confirm / waiting / finished steps: never scrolls when everything fits the 568 pt
+  /// sheet, and scrolls the whole section cleanly in short windows (e.g. 440 pt) or tall permission guides.
+  private func scrollableMiddle<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+    ScrollView(.vertical) {
+      VStack(alignment: .leading, spacing: 0) {
+        content()
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .foregroundColor(.secondary)
-      .padding(.bottom, 5)
+    }
+    .scrollIndicators(.hidden)
+    .scrollBounceBehavior(.basedOnSize)
+    .onScrollGeometryChange(for: ModalScrollMetrics.self) { geo in
+      ModalScrollMetrics(offset: geo.contentOffset.y + geo.contentInsets.top,
+                         contentHeight: geo.contentSize.height,
+                         visibleHeight: geo.containerSize.height)
+    } action: { _, value in
+      itemsScroll = value
+    }
+    .overlay(alignment: .trailing) {
+      modalScrollIndicator(metrics: itemsScroll)
     }
   }
 
-  private func headsUpText(_ prompt: ImportPermission, browser: ImportBrowser, first: Bool) -> String {
-    switch prompt {
-    case .fullDiskAccess:
-      return "Choose **Authorize** in the window that opens, so Dew can read Safari."
-    case .browserData:
-      return "macOS keeps \(browser.appName)'s data from other apps. Choose **Authorize** in the window that opens, so Dew can read it."
-    case .keychain:
-      return "\(first ? "macOS" : "Then macOS") will ask for your Mac password to unlock \(browser.displayName)'s saved logins: enter it and choose **Allow**."
-    }
-  }
-
-  private var progress: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      ProgressView(value: flow.progress?.fraction ?? 0)
-        .progressViewStyle(.linear)
-        .tint(theme.accent)
-      Text(.init(progressText))
-        .foregroundColor(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      Button(flow.progress?.cancelling == true ? "Stopping…" : "Stop import") { importer.cancelImport(flow) }
-        .buttonStyle(.simple(secondaryButtonColor))
-        .disabled(flow.progress?.cancelling == true)
-        .frame(maxWidth: .infinity)
-    }
-    .padding(.bottom, 5)
-  }
-
-  private var progressText: String {
-    let browser = flow.browser?.displayName ?? "your browser"
-    guard let progress = flow.progress else { return "" }
-    switch progress.phase {
-    case .waitingForKeychain:
-      return "Enter your Mac password in the Keychain prompt to bring \(browser)'s logins, then choose **Allow**."
-    case .saving:
-      return "Saving to Dew…"
-    case .reading:
-      guard let current = progress.current else { return "Starting…" }
-      return "Importing your \(current.title(for: flow.browser ?? .chrome).lowercased())…"
-    }
-  }
-
-  private var waitingForFullDiskAccess: some View {
-    VStack(spacing: 8) {
-      note("Waiting for Full Disk Access: turn on **Dew** in the list System Settings opened. The import goes on by itself.")
-      // macOS doesn't add an app to that list by itself: dragging the app in adds it (then its switch is turned on).
-      HStack(spacing: 10) {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
-          .resizable()
-          .frame(width: 36, height: 36)
-          // Pointer action: permission-drag
-          .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
-          .dewToolTip("Drag into the Full Disk Access list")
-        Text("Not in the list? Drag this icon into it.")
-          .foregroundColor(.secondary)
-      }
-      HStack(spacing: 8) {
-        Button("Open System Settings") { importer.openSettings(for: .fullDiskAccess) }
-          .buttonStyle(.simple(theme.accent, slim: true))
-        if flow.mayNeedRelaunch {
-          Button("Turned it on? Quit & Reopen") { importer.relaunchToContinue(flow) }
-            .buttonStyle(.simple(secondaryButtonColor, slim: true))
+  private func itemsWell(_ rows: [SetupImportRow], done: Bool) -> some View {
+    let isScanningPlaceholder = !done && flow.scanning && rows.allSatisfy { $0.count == nil }
+    return VStack(spacing: 0) {
+      if isScanningPlaceholder {
+        ProgressView()
+          .controlSize(.small)
+          .frame(maxWidth: .infinity, minHeight: 112)
+      } else {
+        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+          itemRow(row, done: done, last: index == rows.count - 1)
         }
       }
     }
-    .frame(maxWidth: .infinity)
-    .padding(.bottom, 5)
+    .padding(.vertical, 3)
+    .background { SetupListWell() }
+    .e2eFrame("import.items")
   }
 
-  /// Waiting for the Files & Folders switch: the browser card's lower part, a lighter tint of its colour, with the
-  /// step's own buttons (the browser's tint, as the card). The guide strip over System Settings says which switch.
-  private func waitingTray(_ browser: ImportBrowser) -> some View {
-    let tint = importer.accent(for: browser) ?? theme.accent
-    return VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .firstTextBaseline, spacing: 7) {
-        Image(systemName: "lock.fill")
-          .font(.system(size: 11, weight: .semibold))
-        Text(.init("Dew needs access to **\(browser.appName)**'s data. Turn it on in System Settings."))
-          .fixedSize(horizontal: false, vertical: true)
-      }
-      .foregroundColor(.secondary)
-      HStack(spacing: 8) {
-        Button("Open System Settings") { importer.openSettings(for: .browserData) }
-          .buttonStyle(.simple(tint, slim: true))
-        Button("Try again") { importer.allowAccess(flow) { importer.startImport(flow) } }
-          .buttonStyle(.simple(secondaryButtonColor, slim: true))
-        if flow.mayNeedRelaunch {
-          Button("Turned it on? Quit & Reopen") { importer.relaunchToContinue(flow) }
-            .buttonStyle(.simple(secondaryButtonColor, slim: true))
-        }
-      }
-      .padding(.leading, 18)
-    }
-    .padding(.horizontal, 14)
-    .padding(.top, 11)
-    .padding(.bottom, 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(tint.opacity(0.13))
-    .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10, style: .continuous))
+  private func isRowOn(_ row: SetupImportRow) -> Bool {
+    row.types.isSubset(of: flow.selectedTypes)
   }
 
-  @ViewBuilder private func retryButton(_ problem: ImportProblem, primary: Bool) -> some View {
-    if problem.canRetry {
-      Button("Try again") { importer.retryDeclined(flow) }
-        .buttonStyle(.simple(primary ? theme.accent : secondaryButtonColor, slim: true))
-        .accessibilityIdentifier("import.retry")
+  private func toggleRow(_ row: SetupImportRow) {
+    guard flow.stage == .confirm else { return }
+    if isRowOn(row) {
+      flow.selectedTypes.subtract(row.types)
+    } else {
+      flow.selectedTypes.formUnion(row.types)
     }
   }
 
-  private func problemView(_ problem: ImportProblem) -> some View {
-    VStack(spacing: 8) {
-      note(problem.message)
-      // Safari's folder panel closed: picking it again comes first, Full Disk Access is the way around it.
-      let retryFirst = problem.kind == .folderNotAuthorized
-      HStack(spacing: 8) {
-        if retryFirst { retryButton(problem, primary: true) }
-        if let permission = problem.settingsPermission {
-          Button("Open System Settings") {
-            if permission == .keychain { importer.openSettings(for: permission) } else { importer.allowInSettings(flow) }
-          }
-          .buttonStyle(.simple(retryFirst ? secondaryButtonColor : theme.accent, slim: true))
-        }
-        if !retryFirst { retryButton(problem, primary: problem.settingsPermission == nil) }
-        if problem.canContinueWithout {
-          Button("Continue without") { importer.finishWithoutDeclined(flow) }
-            .buttonStyle(.simple(secondaryButtonColor, slim: true))
-            .accessibilityIdentifier("import.continueWithout")
-        }
-      }
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.bottom, 5)
-  }
-
-  private func note(_ text: String) -> some View {
-    Text(.init(text))
-      .foregroundColor(.secondary)
-      .multilineTextAlignment(.center)
-      .frame(maxWidth: .infinity)
-      .padding(.bottom, 5)
-  }
-}
-
-/// Options popover (old: profile picker "Import from:"; now a tick per profile, then one toggle per data type), 320 pt wide. Each kind shows how
-/// much there is and what macOS asks for it. Esc closes it.
-struct ImportOptionsView: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
-  let importer: ImportSystem
-  @Bindable var flow: ImportFlow
-
-  var body: some View {
-    ZStack {
-      Color.clear.popoverFill(theme.background)
-      VStack(alignment: .leading, spacing: 14) {
-        if flow.showsProfiles {
-          // Every profile comes over by default; untick one to leave it. The first ticked goes into Personal, the others
-          // into Dew profiles of their names.
-          VStack(alignment: .leading, spacing: 8) {
-            Text("Profiles").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
-            ForEach(Array(flow.profiles.enumerated()), id: \.element.id) { _, profile in
-              PrefToggleRow(title: profile.name, subtitle: nil, disabled: false,
-                            note: flow.isIncluded(profile) ? importer.destination(of: profile, in: flow) ?? "Its own profile" : nil,
-                            isOn: Binding(get: { flow.isIncluded(profile) }, set: { _ in importer.toggleProfile(profile, in: flow) }))
-            }
-          }
-          Divider()
-        }
-        ForEach(flow.kinds) { kind in
-          PrefToggleRow(title: kind.title, subtitle: subtitle(kind), disabled: kind.count == 0, note: countText(kind), isOn: Binding(
-            get: { flow.selectedTypes.contains(kind.type) },
-            set: { on in
-              if on { flow.selectedTypes.insert(kind.type) } else { flow.selectedTypes.remove(kind.type) }
-            }))
-        }
-      }
-      .padding(16)
-      .frame(width: 320)
-    }
-    .onExitCommand { flow.showOptions = false }
-  }
-
-  private func countText(_ kind: ImportKindOption) -> String? {
-    guard let count = kind.count else { return nil }
-    return count == 0 ? "None" : count.formatted()
-  }
-
-  private func subtitle(_ kind: ImportKindOption) -> String? {
-    let asks = kind.permissions.contains(.keychain) && !flow.keychainAllowed ? "Asks for your Mac password once." : nil
-    let text = [kind.subtitle.isEmpty ? nil : kind.subtitle, asks].compactMap { $0 }.joined(separator: " ")
-    return text.isEmpty ? nil : text
-  }
-}
-
-/// After an import with Web Store extensions: they install by themselves (`ImportSystem.installExtensions`), and this
-/// lists them as they come in. "Done" closes it; the ones still adding go on behind. Replaces the offer to open their
-/// store pages ("Add all" / "Maybe later").
-struct ImportExtensionsListView: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
-  let importer: ImportSystem
-  let flow: ImportFlow
-
-  private var browserName: String { flow.browser?.displayName ?? "your browser" }
-
-  var body: some View {
-    let items = flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
-    let anyOff = items.contains { !$0.ext.isEnabled }
-    let adding = flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true
-    VStack(spacing: 18) {
-      ModalDialogPageContent(
-        icon: .symbol("🧩"), title: "Your extensions",
-        text: "\(adding ? "Adding your \(browserName) extensions. They're" : "Your \(browserName) extensions are") on in every workspace"
-          + "\(anyOff ? ", except those you had turned off" : "").")
-
-      if !items.isEmpty {
-        ScrollView {
-          VStack(spacing: 6) {
-            ForEach(items) { item in
-              row(item)
-            }
-          }
-          .padding(.horizontal, 2)
-        }
-        // rows of 38 and 6 between: five whole (four above the folders' row), then it scrolls
-        .frame(maxHeight: max(0, min(CGFloat(items.count) * 44 - 6, flow.folderCount > 0 ? 218 : 262)))
-        .e2eFrame("import.extensions.list")
-      }
-
-      if flow.folderCount > 0 { foldersRow }
-
-      HStack(spacing: 8) {
-        Spacer(minLength: 0)
-        ModalActionButtonView(button: ModalButton(title: "Done", style: .mainAction) {
-          importer.finishExtensions(flow)
-        }, skinny: false)
-      }
-    }
-    .padding(.horizontal, 10)
-    .padding(.bottom, 5)
-  }
-
-  /// "2 extensions from folders · Review": the other browser's extensions from folders wait on their own page
-  /// (`dew://unpacked-extensions`), which Review opens (the import closes; the store's go on adding behind).
-  private var foldersRow: some View {
-    let n = flow.folderCount
+  private func itemRow(_ row: SetupImportRow, done: Bool, last: Bool) -> some View {
+    let on = isRowOn(row)
+    let summary = flow.summary
+    let landed = summary?.succeeded.isDisjoint(with: row.types) == false
+    let failed = done && !landed && !(summary?.failures.filter { row.types.contains($0.key) && $0.value != .unsupported }.isEmpty ?? true)
+    let lit = done ? landed : on
+    let sourceName = flow.browser?.displayName ?? "your browser"
     return Button {
-      importer.finishExtensions(flow)
-      importer.commands.extensions?.openUnpackedExtensionsPage()
+      toggleRow(row)
     } label: {
       HStack(spacing: 10) {
-        Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(.secondary).frame(width: 28, height: 28)
-        Text("\(n) extension\(n == 1 ? "" : "s") from folders").font(.system(size: 14, weight: .medium))
-          .frame(maxWidth: .infinity, alignment: .leading)
-        Text("Review").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.accent)
-        Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.accent)
+        if done, landed {
+          SetupRowBadge(symbol: row.symbol, done: true)
+            .frame(width: 20)
+        } else {
+          Image(systemName: Self.outline(row.symbol))
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: 20)
+        }
+        if done {
+          Text(verbatim: row.landsAs ?? row.title)
+            .font(.system(size: 13, weight: .semibold))
+            .lineLimit(1)
+        } else {
+          HStack(spacing: 5) {
+            Text(verbatim: row.title)
+              .font(.system(size: 13, weight: .semibold))
+            if let landsAs = row.landsAs {
+              Image(systemName: "arrow.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.tertiary)
+              Text(verbatim: landsAs)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+            }
+          }
+          .lineLimit(1)
+        }
+        Spacer(minLength: 6)
+        itemTrailing(row, on: on, done: done, landed: landed, failed: failed, sourceName: sourceName)
       }
-      .padding(.horizontal, 10)
-      .frame(height: 38)
-      .background(theme.background.highlighted(.low))
-      .smoothCornerRadius(8)
+      .foregroundStyle(.primary)
+      .opacity(lit ? 1 : 0.52)
+      .padding(.leading, 12)
+      .padding(.trailing, 16)
+      .frame(height: 34)
       .contentShape(Rectangle())
+      .overlay(alignment: .bottom) {
+        if !last {
+          Rectangle()
+            .fill(Color.primary.opacity(0.06))
+            .frame(height: 0.5)
+            .padding(.leading, 42)
+        }
+      }
     }
     .buttonStyle(.dewPlain)
-    .padding(.horizontal, 2)
-    .e2eFrame("import.extensions.folders")
+    .accessibilityValue(done ? Text(verbatim: "") : Text(on ? "On" : "Off"))
+    .allowsHitTesting(flow.stage == .confirm)
+    .e2eFrame("import.item.\(row.id)")
   }
 
-  private func row(_ item: ImportExtensionInstaller.Item) -> some View {
-    HStack(spacing: 10) {
-      IconGlyph(icon: item.ext.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill"),
-                font: .system(size: 18), size: 24)
-        .frame(width: 28, height: 28)
-      Text(item.ext.name)
-        .font(.system(size: 14, weight: .medium))
-        .lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      status(item)
-    }
-    .padding(.horizontal, 10)
-    .frame(height: 38)
-    .background(theme.background.highlighted(.low))
-    .smoothCornerRadius(8)
-    .e2eFrame("import.extensions.\(item.id)")
+  private static func outline(_ symbol: String) -> String {
+    symbol == "key.fill" ? "key.horizontal" : symbol.replacingOccurrences(of: ".fill", with: "")
   }
 
   @ViewBuilder
-  private func status(_ item: ImportExtensionInstaller.Item) -> some View {
-    switch item.state {
-    case .waiting:
-      Text("Waiting").foregroundColor(.secondary)
-    case .adding, .needsApproval: // one asking for more: pending until Dew's prompt for it is answered
-      ProgressView().controlSize(.small)
-    case .added:
-      Label(item.landsOn ? "Added" : "Added, off", systemImage: "checkmark").foregroundColor(.secondary)
-    case .declined, .notOnStore: // its prompt answered no: nothing to say (one not on the store has no row)
-      EmptyView()
-    case .stopped:
-      Text("Not added").foregroundColor(.secondary)
-    case .storePage:
-      Button("Open in Web Store") { importer.context.openWebStorePage(item.id, switchToTab: true) }
-        .buttonStyle(.simple(theme.accent, slim: true))
+  private func itemTrailing(_ row: SetupImportRow, on: Bool, done: Bool, landed: Bool, failed: Bool, sourceName: String) -> some View {
+    if done {
+      if failed {
+        Text("Didn’t come over")
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+      } else if !landed {
+        Text(verbatim: "Left in \(sourceName)")
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+      } else if let count = row.count {
+        Text(verbatim: count)
+          .font(.system(size: 12).monospacedDigit())
+          .foregroundStyle(.secondary)
+      }
+    } else {
+      if let count = row.count {
+        Text(verbatim: count)
+          .font(.system(size: 12).monospacedDigit())
+          .foregroundStyle(.secondary)
+      }
+      Group {
+        let progress = flow.progress
+        if importing, on, let progress, row.types.isSubset(of: Set(progress.done)) {
+          Image(systemName: "checkmark.circle.fill")
+            .font(.system(size: 15))
+            .foregroundStyle(Color.green)
+        } else if importing, on, let current = progress?.current, row.types.contains(current) {
+          ProgressView().controlSize(.mini)
+        } else {
+          SetupCheckbox(on: on, size: 15)
+        }
+      }
+      .frame(width: 15, height: 15)
+      .padding(.leading, 2)
+    }
+  }
+
+  /// "2 extensions from folders · Review ›": dedicated action row opening `dew://unpacked-extensions`.
+  private var foldersRow: some View {
+    let n = flow.folderCount
+    return Button {
+      importer.finishImport(flow)
+      importer.commands.extensions?.openUnpackedExtensionsPage()
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: "folder")
+          .font(.system(size: 14, weight: .medium))
+          .foregroundStyle(.secondary)
+          .frame(width: 20)
+        Text("\(n) extension\(n == 1 ? "" : "s") from folders")
+          .font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(.primary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .lineLimit(1)
+        HStack(spacing: 3) {
+          Text("Review")
+            .font(.system(size: 12, weight: .semibold))
+          Image(systemName: "chevron.right")
+            .font(.system(size: 10, weight: .bold))
+        }
+        .foregroundStyle(Color.accentMain)
+      }
+      .padding(.leading, 12)
+      .padding(.trailing, 16)
+      .frame(height: 38)
+      .background { SetupListWell() }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(SignInPressStyle())
+    .e2eFrame("import.extensions.folders")
+  }
+
+  // MARK: Callouts
+
+  @ViewBuilder
+  private func callout(browser: ImportBrowser, done: Bool, topPadding: CGFloat) -> some View {
+    let hasData = importer.hasData(browser)
+    if let problem = flow.problem, flow.access != .waitingForBrowserData, flow.access != .waitingForFullDiskAccess {
+      let partial = flow.summary.map { !$0.succeeded.isEmpty } ?? false
+      SetupPromptCallout(icon: "exclamationmark",
+                         title: (done || partial) ? "Not everything came over" : "Nothing came over",
+                         detail: problem.message,
+                         actions: problemActions(problem))
+        .padding(.top, topPadding)
+        .e2eFrame("import.problem")
+    } else if flow.access == .waitingForBrowserData {
+      SetupPromptCallout(icon: "lock.fill",
+                         title: "Dew needs access to \(browser.displayName)’s data",
+                         detail: "Turn it on in System Settings › Files & Folders.",
+                         actions: waitActions(settings: .browserData))
+        .padding(.top, topPadding)
+        .e2eFrame("import.waiting")
+    } else if flow.access == .waitingForFullDiskAccess {
+      VStack(alignment: .leading, spacing: 8) {
+        SetupPromptCallout(icon: "lock.shield.fill",
+                           title: "Waiting for Full Disk Access",
+                           detail: "Turn on **Dew** in System Settings. The import goes on by itself.",
+                           actions: waitActions(settings: .fullDiskAccess))
+        HStack(spacing: 10) {
+          Image(nsImage: NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath))
+            .resizable()
+            .frame(width: 28, height: 28)
+            // Pointer action: permission-drag
+            .onDrag { NSItemProvider(contentsOf: Bundle.main.bundleURL) ?? NSItemProvider() }
+            .dewToolTip("Drag into the Full Disk Access list")
+          Text("Not in the list? Drag this icon into it.")
+            .font(.system(size: 11.5))
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { SetupListWell() }
+      }
+      .padding(.top, topPadding)
+      .e2eFrame("import.waiting")
+    } else if done {
+      SetupPromptCallout(icon: "checkmark", title: "\(browser.displayName) stays as it was", done: true)
+        .padding(.top, topPadding)
+        .e2eFrame("import.doneCallout")
+    } else if flow.access == .authorizingFolder {
+      SetupPromptCallout(icon: "folder.fill", title: "Choose Authorize in the window that opened")
+        .padding(.top, topPadding)
+    } else if flow.access == .checking {
+      SetupPromptCallout(icon: "lock.fill", title: "Checking access to \(browser.appName)…")
+        .padding(.top, topPadding)
+    } else if !hasData {
+      SetupPromptCallout(icon: "exclamationmark", title: "No \(browser.displayName) data found on this Mac")
+        .padding(.top, topPadding)
+    } else if let prompt = flow.activePrompt ?? flow.upcomingPrompts.first {
+      switch prompt {
+      case .keychain:
+        SetupPromptCallout(icon: "key.fill", title: "Your Mac will ask for your password",
+                           detail: "The one you unlock it with. Then click **Allow**.")
+          .padding(.top, topPadding)
+          .e2eFrame("import.headsUp")
+      case .browserData:
+        SetupPromptCallout(icon: "lock.fill", title: "Let Dew read \(browser.displayName)’s data",
+                           detail: "Click **Authorize** in the window that opens.")
+          .padding(.top, topPadding)
+          .e2eFrame("import.headsUp")
+      case .fullDiskAccess:
+        SetupPromptCallout(icon: "lock.shield.fill", title: "Let Dew read \(browser.displayName)",
+                           detail: "Click **Authorize** in the window that opens.")
+          .padding(.top, topPadding)
+          .e2eFrame("import.headsUp")
+      }
+    }
+  }
+
+  private func problemActions(_ problem: ImportProblem) -> [SetupCalloutAction] {
+    var actions: [SetupCalloutAction] = []
+    let retryFirst = problem.kind == .folderNotAuthorized
+    if retryFirst, problem.canRetry {
+      actions.append(SetupCalloutAction(title: "Try again", id: "retry", kind: .filled) { importer.retryDeclined(flow) })
+    }
+    if let permission = problem.settingsPermission {
+      actions.append(SetupCalloutAction(title: "Open Settings", id: "settings", kind: retryFirst ? .tinted : .filled) {
+        if permission == .keychain { importer.openSettings(for: permission) } else { importer.allowInSettings(flow) }
+      })
+    }
+    if !retryFirst, problem.canRetry {
+      actions.append(SetupCalloutAction(title: "Try again", id: "retry", kind: problem.settingsPermission == nil ? .filled : .tinted) {
+        importer.retryDeclined(flow)
+      })
+    }
+    if problem.canContinueWithout {
+      actions.append(SetupCalloutAction(title: "Continue without", id: "continue", kind: .quiet) {
+        importer.finishWithoutDeclined(flow)
+      })
+    }
+    return actions
+  }
+
+  private func waitActions(settings: ImportPermission) -> [SetupCalloutAction] {
+    // Open System Settings is the modal's primary button below and Cancel is its secondary button, so the callout only
+    // carries the recovery check (Try again, or Quit & Reopen once macOS holds a grant back).
+    [
+      flow.mayNeedRelaunch
+        ? SetupCalloutAction(title: "Quit & Reopen", id: "relaunch", kind: .tinted) { importer.relaunchToContinue(flow) }
+        : SetupCalloutAction(title: "Try again", id: "retry", kind: .tinted) {
+            importer.allowAccess(flow) { importer.startImport(flow) }
+          },
+    ]
+  }
+
+  // MARK: Footer actions
+
+  @ViewBuilder
+  private var footerActions: some View {
+    VStack(spacing: 4) {
+      switch flow.stage {
+      case .chooseBrowser:
+        let sources = orderedSources
+        if sources.isEmpty && !showsSigmaOS {
+          SetupPrimaryButton(title: "Done", id: "import.primary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
+        } else {
+          let picked = flow.browser
+          SetupPrimaryButton(title: picked.map { "Continue with \($0.displayName)" } ?? "Continue",
+                             disabled: picked == nil || continueToken != nil, id: "import.primary") {
+            isBack = false
+            let token = UUID()
+            continueToken = token
+            Task {
+              defer { if continueToken == token { continueToken = nil } }
+              await importer.continueFromChooseBrowser(flow)
+            }
+          }
+          SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
+        }
+
+      case .profiles:
+        SetupPrimaryButton(title: "Continue", disabled: flow.includedProfiles.isEmpty, id: "import.primary") {
+          isBack = false
+          importer.continueFromProfiles(flow)
+        }
+        SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+          if let onSkip { onSkip() } else { importer.dismiss() }
+        }
+
+      case .confirm:
+        if flow.access == .waitingForBrowserData || flow.access == .waitingForFullDiskAccess {
+          let permission: ImportPermission = flow.access == .waitingForFullDiskAccess ? .fullDiskAccess : .browserData
+          SetupPrimaryButton(title: "Open System Settings", id: "import.primary") {
+            importer.openSettings(for: permission)
+          }
+          SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
+        } else {
+          let hasData = flow.browser.map(importer.hasData) ?? false
+          SetupPrimaryButton(title: "Bring it over", disabled: busy || !hasData || flow.nothingSelected, id: "import.primary") {
+            importer.startImport(flow)
+          }
+          .accessibilityIdentifier("import.start")
+          SetupSecondaryButton(title: onSkip != nil ? "Maybe later" : "Cancel", id: "import.secondary") {
+            if let onSkip { onSkip() } else { importer.dismiss() }
+          }
+        }
+
+      case .importing:
+        let progress = flow.progress
+        let title = progress?.phase == .saving ? "Putting it in place"
+          : progress?.phase == .waitingForKeychain ? "Waiting for your password"
+          : progress == nil ? "Checking with your Mac"
+          : "Bringing it over"
+        SetupPrimaryButton(title: title, progress: progress?.fraction ?? 0, id: "import.primary") {}
+        SetupSecondaryButton(title: progress?.cancelling == true ? "Stopping…" : "Stop import",
+                             id: "import.secondary",
+                             disabled: progress?.cancelling == true) {
+          importer.cancelImport(flow)
+        }
+
+      case .finished:
+        SetupPrimaryButton(title: "Done", id: "import.primary") {
+          importer.finishImport(flow)
+        }
+      }
     }
   }
 }

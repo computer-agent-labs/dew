@@ -56,8 +56,8 @@ public struct MemberCard: View {
     return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
   }
 
-  /// The ink of the name and the Dew mark in light (the setup's ink).
-  private static let lightInk = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
+  /// The ink of the name and the Dew mark in light (the setup's ink: zero's dark value).
+  private static let lightInk = BrandColor.zero.color(dark: true)
 
   public static let size = CGSize(width: 256, height: 424)
   /// The notches' radius.

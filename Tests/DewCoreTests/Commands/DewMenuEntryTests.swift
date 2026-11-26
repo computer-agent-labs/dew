@@ -232,6 +232,53 @@ final class DewMenuEntryTests: XCTestCase {
     XCTAssertEqual(real[1].submenu?.map(\.title), entries[1].submenu?.map(\.title))
   }
 
+  /// `DewLazyMenuButton` and closure-backed `.opensMenu { ... }` build items only on demand (never during layout),
+  /// reflect updated live state on every subsequent probe or `DewMenuItem.nsMenu` build, and dispatch actions cleanly.
+  func testALazyMarkedMenuEvaluatesItemsOnlyWhenProbed() async throws {
+    var calls = 0
+    var badge = "1"
+    var picked: [String] = []
+    let makeItems: @MainActor () -> [DewMenuItem] = {
+      calls += 1
+      let current = badge
+      return [
+        .button("Extension (\(current))") { picked.append("probe:\(current)") },
+        .menu("More", [.button("Sub", checked: true) { picked.append("sub") }]),
+        .button("Disabled", enabled: false) { picked.append("disabled") },
+        .divider,
+        .section("Settings", [.button("Workspace Settings") { picked.append("settings") }]),
+      ]
+    }
+    let host = NSHostingView(rootView: DewLazyMenuButton(items: makeItems) {
+      Text("⋮").frame(width: 40, height: 30)
+    }.buttonStyle(.plain))
+    let window = window(host)
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(calls, 0, "DewLazyMenuButton must not evaluate items during initial view layout")
+    let probe = try XCTUnwrap(all(MenuControlProbeView.self, in: host).first)
+    let frame = probe.convert(probe.bounds, to: nil)
+    let point = NSPoint(x: frame.midX, y: frame.midY)
+    let first = try XCTUnwrap(DewBackgroundMenus.items(at: point, in: window))
+    XCTAssertEqual(calls, 1)
+    XCTAssertEqual(first.map(\.title), ["Extension (1)", "More", "Disabled", "Workspace Settings"])
+    let firstMenu = DewMenuEntry.entries(DewMenuItem.nsMenu(makeItems()))
+    XCTAssertEqual(calls, 2)
+    XCTAssertEqual(firstMenu.map(\.title), ["Extension (1)", "More", "Disabled", "Workspace Settings"])
+    XCTAssertEqual(firstMenu[1].submenu?.first?.checked, true)
+    XCTAssertEqual(firstMenu[2].enabled, false)
+    badge = "2"
+    let second = try XCTUnwrap(DewBackgroundMenus.items(at: point, in: window))
+    XCTAssertEqual(calls, 3)
+    XCTAssertEqual(second.map(\.title), ["Extension (2)", "More", "Disabled", "Workspace Settings"])
+    let secondMenu = DewMenuEntry.entries(DewMenuItem.nsMenu(makeItems()))
+    XCTAssertEqual(calls, 4)
+    XCTAssertEqual(secondMenu.map(\.title), ["Extension (2)", "More", "Disabled", "Workspace Settings"])
+    second[0].pick()
+    secondMenu[0].pick()
+    secondMenu[1].submenu?.first?.pick()
+    XCTAssertEqual(picked, ["probe:2", "probe:2", "sub"])
+  }
+
   /// A marked control under a layer in a hosting view of its own (Dew's modals) isn't what a click reaches: not listed.
   func testAMarkedMenuUnderAnotherLayerIsntListed() async throws {
     let items: [DewMenuItem] = [.button("Rename") {}]

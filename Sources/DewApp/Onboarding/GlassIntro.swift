@@ -86,9 +86,10 @@ final class GlassIntro: NSObject, MTKViewDelegate {
   /// Called once, as the screen starts to darken.
   var onAside: (() -> Void)?
 
-  /// Lines the glass up with `window` (sized and placed, not yet shown). Nil without Metal: show the window at once
-  /// instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
-  init?(over window: NSWindow, look: Look = .firstLaunch, reveal: @escaping () -> Void, done: @escaping () -> Void) {
+  /// Lines the glass up with `window` (sized and placed, not yet shown), its own window at `level`. Nil without Metal:
+  /// show the window at once instead. `reveal` shows the window (under the glass); `done` runs once the glass is gone.
+  init?(over window: NSWindow, look: Look = .firstLaunch, level: NSWindow.Level = .screenSaver, reveal: @escaping () -> Void,
+        done: @escaping () -> Void) {
     guard let screen = window.screen ?? NSScreen.main, let device = MTLCreateSystemDefaultDevice(),
           let queue = device.makeCommandQueue() else { return nil }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
@@ -113,7 +114,7 @@ final class GlassIntro: NSObject, MTKViewDelegate {
     // With `screen:`, the content rect counts from that screen's corner: place it in global coordinates.
     overlay.setFrame(s, display: false)
     overlay.animationBehavior = .none
-    overlay.level = .screenSaver
+    overlay.level = level
     overlay.isOpaque = false
     overlay.backgroundColor = .clear
     overlay.hasShadow = false

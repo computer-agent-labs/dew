@@ -151,12 +151,16 @@ public enum MaxGlass {
     return " colour=\(MaxGlassColour.constants.rawValue)" + ignored
   }
 
-  /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
-  /// `MaxGlassWallpaperView`).
+  /// The backdrop part of `arm`: the one asked for and (in lab builds) the main screen's desktop (each window then logs
+  /// what it shows, `MaxGlassWallpaperView`). Product builds skip the extra synchronous WindowServer IPC + plist read.
   @MainActor private static var backdropLabel: String {
     guard mode == .own else { return "" }
+    #if DEW_MAX_GLASS_LAB
     let desktop = NSScreen.main.map { " desktop=\"\(MaxGlassDesktop.source(for: $0).logged)\"" } ?? ""
     return " backdrop=\(initialBackdrop.rawValue)" + desktop
+    #else
+    return " backdrop=\(initialBackdrop.rawValue)"
+    #endif
   }
 
   /// Measurement only (`--dew-glass-strict`, `DEW_GLASS_STRICT=1`): a window that can't draw the backdrop asked for (the

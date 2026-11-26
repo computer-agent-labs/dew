@@ -87,26 +87,28 @@ final class ImportSystem {
     self.database = database
     self.engine = engine
     commands.importer = self
-    commands.env.escapeClosesTransientPanel = { [weak self] in self?.closeOptionsIfOpen() ?? false }
     // Coming back from System Settings with a click on the window must not close the import that waits for it.
     commands.env.modals.keepsModalOnBackdropClick = { [weak self] modal in
       guard case .syncBrowserView = modal, let flow = self?.currentFlow else { return false }
       return [.checking, .waitingForBrowserData, .authorizingFolder, .waitingForFullDiskAccess].contains(flow.access)
     }
-    Task { @MainActor [weak self] in self?.loadAppIcons() }
   }
 
-  /// Onboarding's page flow (inline, not a modal): Esc closes its options too.
+  /// Onboarding's page flow (inline, not a modal).
   @ObservationIgnored weak var inlineFlow: ImportFlow?
 
   // MARK: Entry points
 
-  /// Opens the import modal (all data types, or `types` only; a single type starts as soon as a browser is picked).
+  /// Opens the import modal (all data types, or `types` only; a single type starts once a browser is confirmed).
   func presentImport(types: [ImportDataType]? = nil, browser: ImportBrowser? = nil) {
     loadAppIcons()
     let flow = ImportFlow(presetTypes: types)
     refreshBrowsers(flow)
-    if let browser { select(browser, in: flow) }
+    if let browser {
+      select(browser, in: flow)
+    } else if let first = SetupImport.sources(flow).first(where: \.hasData)?.browser ?? SetupImport.sources(flow).first?.browser {
+      chooseBrowser(first, in: flow, checksAccess: false)
+    }
     carriedFlow = flow
     env.modals.present(.syncBrowserView(importTypes: types?.map(\.migrationType)), keyboardShortcut: false)
   }
@@ -115,8 +117,12 @@ final class ImportSystem {
   func flow(modalID: UUID, importTypes: [MigrationImportType]?) -> ImportFlow {
     if let flow, flowModalID == modalID { return flow }
     let next = carriedFlow ?? {
+      loadAppIcons()
       let flow = ImportFlow(presetTypes: importTypes.map { $0.compactMap(ImportDataType.init) })
       refreshBrowsers(flow)
+      if let first = SetupImport.sources(flow).first(where: \.hasData)?.browser ?? SetupImport.sources(flow).first?.browser {
+        chooseBrowser(first, in: flow, checksAccess: false)
+      }
       return flow
     }()
     carriedFlow = nil
@@ -134,16 +140,24 @@ final class ImportSystem {
     return ImportBrowser.allCases.filter { browser in preset.allSatisfy(browser.supportedTypes.contains) }
   }
 
-  /// Fills `flow.browsers`: the browsers on this Mac (installed, or with data left), the system default first, each
-  /// with what macOS will ask before it can be read and, when it can be read without asking, a short summary
-  /// ("3 spaces · 48 pinned · 6 favorites", "2 profiles · passwords · history"). Never brings up a prompt.
+  /// True when reading this Mac's real home folder (not a synthetic fixture home used by tests or snapshots).
+  private var isRealHome: Bool {
+    locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL
+  }
+
+  /// Fills `flow.browsers`: on a real Mac, strictly the overlap of browsers installed on this Mac and supported by Dew
+  /// (never uninstalled ghosts); on synthetic fixture homes (tests and snapshots), also includes browsers with fixture
+  /// data. The system default comes first, each with what macOS will ask before it can be read and, when readable
+  /// without asking, a short summary. Never brings up a prompt.
   func refreshBrowsers(_ flow: ImportFlow) {
+    loadAppIcons()
     let defaultBrowser = DefaultBrowser.systemDefaultBrowser().flatMap { Bundle(url: $0)?.bundleIdentifier }.flatMap(ImportBrowser.forBundleIdentifier)
+    let realHome = isRealHome
     var options: [ImportBrowserOption] = []
     for browser in browsers(for: flow) {
       let installed = appURLs[browser] != nil
       let hasData = browser == .safari ? installed : locator.hasData(for: browser)
-      guard installed || hasData else { continue }
+      guard realHome ? installed : (installed || hasData) else { continue }
       options.append(ImportBrowserOption(browser: browser, isInstalled: installed, hasData: hasData, isDefault: browser == defaultBrowser,
                                          permission: initialPermission(for: browser)))
     }
@@ -171,7 +185,7 @@ final class ImportSystem {
     // Whether macOS lets Dew in is what listing the folder says, once the user picks the browser (`select`) and again
     // when they go on (`allowAccess`): nothing is read before.
     if browser.dataFolderIsProtected, locator.hasData(for: browser),
-       treatsFixtureHomeAsProtected || locator.homeDirectory.standardizedFileURL == BrowserImportLocator().homeDirectory.standardizedFileURL {
+       treatsFixtureHomeAsProtected || isRealHome {
       return .browserData
     }
     return nil
@@ -182,23 +196,37 @@ final class ImportSystem {
   /// Browsers shown with Dew's own copy of their icon (not installed, or snapshots), by the key it's cached under.
   @ObservationIgnored private var bundledIconKeys: [ImportBrowser: URL] = [:]
   @ObservationIgnored private var legacyIcon: IconSpec?
+  @ObservationIgnored private var legacyAppInstalled = false
+  @ObservationIgnored private var appIconsLoaded = false
+
+  /// Whether the SigmaOS migration row should be shown in the browser picker (real Mac: only when installed;
+  /// synthetic fixture home: whenever wired).
+  var isLegacySigmaOSAvailable: Bool {
+    importLegacySigmaOS != nil && (isRealHome ? legacyAppInstalled : true)
+  }
 
   /// The image cache's key for Dew's own copy of `browser`'s icon.
   static func bundledIconKey(_ browser: ImportBrowser) -> URL { URL(string: "dew-browser-icon:\(browser.rawValue)")! }
 
   /// Resolves the installed browsers' app icons (Launch Services) into the command image cache, and Dew's own copies
-  /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others: a browser whose data is here
-  /// without its app (removed since) still shows its icon. Snapshots (`usesAppIcons` off) use the copies only.
+  /// (`Browser icons` in the asset catalogue, from each browser's app icon) for the others. Snapshots (`usesAppIcons`
+  /// off) use the copies only.
   func loadAppIcons() {
-    for browser in ImportBrowser.allCases where appURLs[browser] == nil {
+    appIconsLoaded = true
+    for browser in ImportBrowser.allCases {
       if let appURL = browser.bundleIdentifiers.lazy.compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+        let changed = appURLs[browser] != appURL
         appURLs[browser] = appURL
         if usesAppIcons {
-          let image = NSWorkspace.shared.icon(forFile: appURL.path)
-          image.size = NSSize(width: 64, height: 64)
-          commands.imageCache.store(image, for: appURL)
+          if changed || commands.imageCache.image(for: appURL) == nil {
+            let image = NSWorkspace.shared.icon(forFile: appURL.path)
+            image.size = NSSize(width: 64, height: 64)
+            commands.imageCache.store(image, for: appURL)
+          }
           continue
         }
+      } else {
+        appURLs.removeValue(forKey: browser)
       }
       guard bundledIconKeys[browser] == nil, let image = Self.bundledIcon(browser) else { continue }
       let key = Self.bundledIconKey(browser)
@@ -208,15 +236,23 @@ final class ImportSystem {
     loadLegacySigmaOSIcon()
   }
 
-  /// The SigmaOS tile's icon (`loadAppIcons`): the installed app's, else Dew's copy of its app icon, else Σ.
+  /// The SigmaOS row's icon (`loadAppIcons`): the installed app's, else Dew's copy of its app icon, else Σ.
   func legacySigmaOSIcon() -> IconSpec { legacyIcon ?? .symbol("sum") }
+
+  /// The SigmaOS icon as an image (Setup-style rows).
+  func legacySigmaOSIconImage() -> NSImage? {
+    guard case .image(let url, _) = legacySigmaOSIcon() else { return nil }
+    return commands.imageCache.image(for: url)
+  }
 
   /// SigmaOS's icon into the image cache: the installed app's (release, then debug build, through Launch Services:
   /// nothing in the app or its data is read), else `browser-sigmaos`, Dew's copy of its app icon.
   private func loadLegacySigmaOSIcon() {
+    let appURL = [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID].lazy
+      .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }.first
+    legacyAppInstalled = appURL != nil
     guard legacyIcon == nil else { return }
-    if usesAppIcons, let appURL = [LegacyStoreLocator.releaseBundleID, LegacyStoreLocator.debugBundleID].lazy
-      .compactMap({ NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }).first {
+    if usesAppIcons, let appURL {
       let image = NSWorkspace.shared.icon(forFile: appURL.path)
       image.size = NSSize(width: 64, height: 64)
       commands.imageCache.store(image, for: appURL)
@@ -229,7 +265,7 @@ final class ImportSystem {
     }
   }
 
-  /// Dew's own copy of the browser's icon (nil for one without, Sidekick: its symbol stays).
+  /// Dew's own copy of the browser's icon.
   static func bundledIcon(_ browser: ImportBrowser) -> NSImage? {
     guard let image = NSImage(named: "browser-\(browser.rawValue)") else { return nil }
     image.size = NSSize(width: 64, height: 64)
@@ -238,6 +274,7 @@ final class ImportSystem {
 
   /// The installed app's icon, else Dew's copy of it, else (last) its SF Symbol.
   func icon(for browser: ImportBrowser) -> IconSpec {
+    if !appIconsLoaded { loadAppIcons() }
     if usesAppIcons, let appURL = appURLs[browser] { return .image(appURL, fallback: browser.iconFallback) }
     if let key = bundledIconKeys[browser] { return .image(key, fallback: browser.iconFallback) }
     return .symbol(browser.iconFallback)
@@ -251,11 +288,11 @@ final class ImportSystem {
 
   func hasData(_ browser: ImportBrowser) -> Bool { locator.hasData(for: browser) }
 
-  /// Picks `browser`: its kinds and the permissions they need. Reads nothing that would bring a prompt up: a browser
-  /// macOS protects waits for `allowAccess` / `startImport`, its folder only listed (`checkBrowserDataAllowed`) when
-  /// `checksAccess` (a pick the person made: Setup's own pick of the default browser lists nothing); the others are
-  /// counted in the background.
-  func select(_ browser: ImportBrowser, in flow: ImportFlow, checksAccess: Bool = true) {
+  /// Highlights `browser` on the picker step and starts counting it in the background (when readable without a prompt),
+  /// staying on `.chooseBrowser` until the user clicks Continue.
+  func chooseBrowser(_ browser: ImportBrowser, in flow: ImportFlow, checksAccess: Bool = true) {
+    stopWaitingForAccess(flow)
+    flow.continueRun = nil
     flow.browser = browser
     flow.profiles = []
     flow.profile = nil
@@ -263,13 +300,14 @@ final class ImportSystem {
     flow.profileScans = [:]
     flow.scan = nil
     flow.scanTask = nil
+    flow.accessCheck = nil
+    flow.scanning = false
     flow.problem = nil
     flow.summary = nil
     flow.progress = nil
     flow.selectedTypes = Set(flow.presetTypes ?? flow.initialTypes ?? browser.supportedTypes).intersection(browser.supportedTypes)
     flow.kinds = browser.supportedTypes.map { ImportKindOption(type: $0, browser: browser) }
     flow.keychainAllowed = keys.hasPassword(for: browser)
-    flow.stage = .confirm
     switch initialPermission(for: browser, types: flow.selectedTypes) {
     case .fullDiskAccess?: flow.access = .needsFullDiskAccess
     case .browserData?:
@@ -279,7 +317,63 @@ final class ImportSystem {
       flow.access = .ready
       scan(flow)
     }
+  }
+
+  /// Picks `browser` and advances straight to What comes over (used by Setup, `presentImport(browser:)`, and scripted runs).
+  func select(_ browser: ImportBrowser, in flow: ImportFlow, checksAccess: Bool = true) {
+    chooseBrowser(browser, in: flow, checksAccess: checksAccess)
+    flow.stage = .confirm
     if flow.singleImport { startImport(flow) }
+  }
+
+  /// Continue from the browser picker: waits for an in-flight profile scan so multi-profile browsers never skip
+  /// "Pick your profiles", then routes to `.profiles` (2+ profiles) or `.confirm` (1 profile / protected folder).
+  func continueFromChooseBrowser(_ flow: ImportFlow) async {
+    guard let browser = flow.browser, flow.stage == .chooseBrowser, isLive(flow) else { return }
+    let run = UUID()
+    flow.continueRun = run
+    if flow.access == .needsBrowserData {
+      let folder = locator.dataDirectory(for: browser)
+      let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+      guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
+      if allowed {
+        flow.access = .ready
+        scan(flow)
+      }
+    }
+    if flow.scanning, let task = flow.scanTask {
+      await task.value
+    }
+    guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
+    flow.continueRun = nil
+    if flow.showsProfiles {
+      flow.stage = .profiles
+    } else if flow.singleImport {
+      flow.stage = .confirm
+      startImport(flow)
+    } else {
+      flow.stage = .confirm
+    }
+  }
+
+  /// Continue from Pick your profiles to What comes over.
+  func continueFromProfiles(_ flow: ImportFlow) {
+    guard flow.stage == .profiles, !flow.includedProfiles.isEmpty else { return }
+    flow.stage = .confirm
+    if flow.singleImport { startImport(flow) }
+  }
+
+  /// Back chevron inside the import modal.
+  func goBack(_ flow: ImportFlow) {
+    guard flow.stage != .importing else { return }
+    flow.continueRun = nil
+    stopWaitingForAccess(flow)
+    flow.problem = nil
+    if flow.stage == .confirm && flow.showsProfiles {
+      flow.stage = .profiles
+    } else {
+      flow.stage = .chooseBrowser
+    }
   }
 
   /// The browser's folder authorized before (the grant is Dew's, so a re-import or another account on this Mac has it),
@@ -289,7 +383,7 @@ final class ImportSystem {
   /// meanwhile (`allowAccess`) does its own check.
   private func checkBrowserDataAllowed(_ flow: ImportFlow, browser: ImportBrowser) {
     let folder = locator.dataDirectory(for: browser)
-    Task { @MainActor [weak self, weak flow] in
+    flow.accessCheck = Task { @MainActor [weak self, weak flow] in
       let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
       guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
       flow.access = .ready
@@ -320,17 +414,27 @@ final class ImportSystem {
 
   func chooseOtherBrowser(_ flow: ImportFlow) {
     stopWaitingForAccess(flow)
-    flow.browser = nil
+    let previous = flow.browser
     flow.profiles = []
     flow.profile = nil
     flow.problem = nil
     flow.stage = .chooseBrowser
     loadAppIcons()
     refreshBrowsers(flow)
+    if let previous, flow.browsers.contains(where: { $0.browser == previous }) {
+      chooseBrowser(previous, in: flow, checksAccess: false)
+    } else if let first = SetupImport.sources(flow).first(where: \.hasData)?.browser ?? SetupImport.sources(flow).first?.browser {
+      chooseBrowser(first, in: flow, checksAccess: false)
+    } else {
+      flow.browser = nil
+    }
   }
 
   func dismiss() {
-    if let flow { stopWaitingForAccess(flow) }
+    if let flow {
+      flow.continueRun = nil
+      stopWaitingForAccess(flow)
+    }
     env.modals.dismiss()
     flow = nil
     flowModalID = nil
@@ -349,6 +453,8 @@ final class ImportSystem {
   private func scan(_ flow: ImportFlow) -> Task<Void, Never>? {
     guard let browser = flow.browser else { return nil }
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
+    let run = UUID()
+    flow.scanRun = run
     flow.scanning = true
     let task = Task { @MainActor [weak flow] in
       let scans = await Task.detached(priority: .userInitiated) { () -> [BrowserImportScan] in
@@ -356,11 +462,20 @@ final class ImportSystem {
         guard first.profiles.count > 1 else { return [first] }
         return [first] + first.profiles.filter { $0 != first.profile }.map { importer.scan(browser: browser, profile: $0) }
       }.value
-      guard let flow, flow.browser == browser, let scan = scans.first else { return }
+      guard let flow, flow.browser == browser, flow.scanRun == run, let scan = scans.first else { return }
       flow.scanning = false
-      flow.apply(scans)
       // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
-      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) { self.blocked(flow, browser: browser) }
+      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) {
+        // Leave kind counts unknown (`nil`) rather than recording unreadable data as 0, so Bring it over asks for access.
+        flow.scan = scan
+        if flow.stage == .chooseBrowser {
+          flow.access = browser.family == .safari ? .needsFullDiskAccess : .denied
+        } else {
+          self.blocked(flow, browser: browser)
+        }
+        return
+      }
+      flow.apply(scans)
     }
     flow.scanTask = task
     return task
@@ -896,8 +1011,8 @@ final class ImportSystem {
     complete(flow, summary: flow.summary!, presentOffer: !modalClosed)
   }
 
-  /// The import is over: its extensions start installing (the modal lists them as they come in; the setup's row counts
-  /// them), or it closes and says what came in.
+  /// The import is over: its extensions start installing quietly in the background, and the modal shows "All moved in"
+  /// (Setup's summary view) until the user clicks Done. If the modal was already closed mid-import, it toasts instead.
   private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
@@ -908,17 +1023,17 @@ final class ImportSystem {
     let folders = summary.extensions.filter(\.isFromFolder)
     commands.extensions?.recordUnpacked(folders, browser: summary.browser.displayName)
     flow.folderCount = commands.extensions == nil ? 0 : offered.filter(\.isFromFolder).count
-    if !flow.extensions.isEmpty, presentOffer, !flow.inline {
-      flow.stage = .extensions
+    flow.stage = .finished
+    if flow.inline {
+      close(flow)
+      return
+    }
+    if presentOffer {
       show(flow)
       return
     }
-    flow.stage = .finished
     close(flow)
-    // The setup's page says what came in itself.
-    if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
-    // Only ones from folders: the page that lists them, straight away (the setup opens it once it's done).
-    if flow.folderCount > 0, presentOffer, !flow.inline { commands.extensions?.openUnpackedExtensionsPage() }
+    showToast(for: summary, problem: ImportProblem(summary: summary))
   }
 
   /// Puts the flow's modal up again (its view not built yet: carried into the presentation), unless it's showing.
@@ -939,6 +1054,10 @@ final class ImportSystem {
     Task { @MainActor [weak self, weak flow] in
       await Task.yield() // a modal swapped for the same flow's next one shows again first
       guard let self, let flow, !flow.inline, !self.isShowing(flow), let browser = flow.browser else { return }
+      flow.continueRun = nil
+      if flow.stage == .finished {
+        self.postFinishedExtensionsToastIfNeeded(flow)
+      }
       switch flow.access {
       case .waitingForBrowserData:
         self.stopWaitingForAccess(flow)
@@ -1004,6 +1123,7 @@ final class ImportSystem {
 
   /// Ends a flow: closes the modal, or hands back to the hosting page.
   private func close(_ flow: ImportFlow) {
+    flow.continueRun = nil
     keys.forget()
     if flow.inline {
       flow.stage = .finished
@@ -1017,31 +1137,24 @@ final class ImportSystem {
     }
   }
 
-  // MARK: Extensions
+  // MARK: Finish
 
   static func webStoreURL(_ id: String) -> URL { URL(string: "https://chromewebstore.google.com/detail/\(id)")! }
 
-  /// "Done" on the extensions list: the import closes and says what came in; the extensions still adding go on behind
-  /// (a toast says how it went).
-  func finishExtensions(_ flow: ImportFlow) {
+  /// "Done" on the "All moved in" summary: closes the modal and posts the result toast (plus any completed extension
+  /// install summary / Web Store fallback that finished while the summary sheet was open).
+  func finishImport(_ flow: ImportFlow) {
     let summary = flow.summary
     flow.stage = .finished
     close(flow)
+    guard let summary else { return }
     let adding = flow.installer.map { !$0.isFinished } ?? false
     let note = adding ? "Your extensions are still being added." : nil
-    let subtitle = [summary.flatMap(resultSubtitle), note].compactMap { $0 }.joined(separator: "\n")
-    showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary?.browser.displayName ?? "your browser")",
+    let subtitle = [resultSubtitle(summary), note].compactMap { $0 }.joined(separator: "\n")
+    showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary.browser.displayName)",
                                    subtitle: subtitle.isEmpty ? nil : subtitle,
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
-  }
-
-  // MARK: Options popover
-
-  /// Esc with the options open closes them (not the whole import).
-  func closeOptionsIfOpen() -> Bool {
-    guard let flow = [flow, carriedFlow, inlineFlow].compactMap({ $0 }).first(where: \.showOptions) else { return false }
-    flow.showOptions = false
-    return true
+    postFinishedExtensionsToastIfNeeded(flow)
   }
 }
 
@@ -1104,7 +1217,7 @@ struct PendingImport: Codable, Equatable {
 @MainActor
 @Observable
 final class ImportFlow {
-  enum Stage: Equatable { case chooseBrowser, confirm, importing, extensions, finished }
+  enum Stage: Equatable { case chooseBrowser, profiles, confirm, importing, finished }
 
   let presetTypes: [ImportDataType]?
   /// Hosted in a page (onboarding "Magic import") instead of the modal: no alerts, errors shown inline, `onFinished`
@@ -1147,7 +1260,6 @@ final class ImportFlow {
   var problem: ImportProblem?
   /// Every macOS prompt this flow brought up (or sent the user to System Settings for), in order.
   var promptLog: [ImportPermission] = []
-  var showOptions = false
   var extensions: [ImportedExtension] = []
   /// Their installs, once the import is over (`ImportSystem.installExtensions`).
   var installer: ImportExtensionInstaller?
@@ -1158,7 +1270,15 @@ final class ImportFlow {
   /// The selected browser's count running or done (`ImportSystem.scan`): an import that starts before it lands waits
   /// for it.
   @ObservationIgnored var scanTask: Task<Void, Never>?
+  /// The count going on (`ImportSystem.scan`): one a newer count replaced publishes nothing.
+  @ObservationIgnored var scanRun: UUID?
+  /// A pre-authorized browser's folder check running off the main actor (`ImportSystem.checkBrowserDataAllowed`).
+  @ObservationIgnored var accessCheck: Task<Void, Never>?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
+  /// Pending "Continue" from the picker step (cleared on browser switch, back, or dismiss).
+  @ObservationIgnored var continueRun: UUID?
+  /// Guards against posting the finished extensions toast more than once.
+  @ObservationIgnored var didToastExtensions = false
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
   @ObservationIgnored var folderPanelRun: UUID?
   @ObservationIgnored var activationObserver: (any NSObjectProtocol)?

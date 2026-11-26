@@ -48,17 +48,27 @@ public enum BrokenLinkRepair {
     try { Object.defineProperty(window, '__dewBrokenLinkRepair', { value: true }); } catch (e) { return; }
     const repair = \(repairFunction);
     const fix = (event) => {
-      // A script's click: only the link it was dispatched on, without building the event's path (Speedometer's suites
-      // click thousands of times).
+      // A script's click: only the link it was dispatched on, without building the event's path or allocating an array
+      // (Speedometer's suites click thousands of times).
       if (!event.isTrusted) {
         const t = event.target;
-        if (!t || (t.localName !== 'a' && t.localName !== 'area')) return;
+        if (!t || (t.localName !== 'a' && t.localName !== 'area') || !t.getAttribute) return;
+        const href = t.getAttribute('href');
+        if (!href) return;
+        const c0 = href.charCodeAt(0);
+        if (c0 !== 104 && c0 !== 72 && c0 > 32 && c0 < 128) return;
+        const fixed = repair(href, t.baseURI);
+        if (fixed) { try { t.setAttribute('href', fixed); } catch (e) {} }
+        return;
       }
-      const path = event.isTrusted && event.composedPath ? event.composedPath() : [event.target];
+      const path = event.composedPath ? event.composedPath() : [event.target];
       for (const node of path) {
         if (!node || (node.localName !== 'a' && node.localName !== 'area') || !node.getAttribute) continue;
         const href = node.getAttribute('href');
         if (href === null) continue;
+        if (!href) return;
+        const c0 = href.charCodeAt(0);
+        if (c0 !== 104 && c0 !== 72 && c0 > 32 && c0 < 128) return;
         const fixed = repair(href, node.baseURI);
         if (fixed) { try { node.setAttribute('href', fixed); } catch (e) {} }
         return;

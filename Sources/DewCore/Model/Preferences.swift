@@ -40,6 +40,13 @@ public final class Preferences {
   public var pagePreviews: Bool { didSet { defaults.set(pagePreviews, forKey: Keys.pagePreviews) } }
   /// "Preview URL": hovering a link shows its address (default off).
   public var showLinksOnHover: Bool { didSet { defaults.set(showLinksOnHover, forKey: Keys.showLinksOnHover) } }
+  public var automaticPageWidthFit: Bool {
+    didSet {
+      defaults.set(automaticPageWidthFit, forKey: Keys.automaticPageWidthFit)
+      if oldValue != automaticPageWidthFit { onAutomaticPageWidthFitChange?() }
+    }
+  }
+  @ObservationIgnored public var onAutomaticPageWidthFitChange: (() -> Void)?
   /// "File download location": the folder downloads are saved to, or `nil` for "Ask me first". The default is the
   /// user's Downloads folder; "Ask me first" is stored as an empty path.
   public var downloadsFolder: URL? { didSet { defaults.set(downloadsFolder?.path ?? "", forKey: Keys.downloadsFolder) } }
@@ -125,6 +132,9 @@ public final class Preferences {
   /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
+  /// Settings › Pages and Links "Show the project behind local pages": on a page served from
+  /// this Mac, Dew reads which process and folder serve it. On by default; off, nothing is read and what was kept goes.
+  public var localProjects: Bool { didSet { defaults.set(localProjects, forKey: Keys.localProjects) } }
   /// Settings › AI "Allow agents": the `dew` tool (and agents run with it) can use the pages,
   /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
   public var allowCommandLineControl: Bool {
@@ -178,6 +188,7 @@ public final class Preferences {
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
     pagePreviews = defaults.object(forKey: Keys.pagePreviews) as? Bool ?? true
     showLinksOnHover = defaults.object(forKey: Keys.showLinksOnHover) as? Bool ?? false
+    automaticPageWidthFit = defaults.object(forKey: Keys.automaticPageWidthFit) as? Bool ?? true
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebar = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
@@ -199,6 +210,7 @@ public final class Preferences {
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
+    localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
@@ -227,6 +239,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
     case .showLinksOnHover: return showLinksOnHover
+    case .automaticPageWidthFit: return automaticPageWidthFit
     case .classicSidebar: return classicSidebar
     case .enableAutomaticPageSuspension: return enableAutomaticPageSuspension
     case .enableAutoHideTopbar: return enableAutoHideTopBar
@@ -243,6 +256,7 @@ public final class Preferences {
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
+    case .localProjects: return localProjects
     case .allowCommandLineControl: return allowCommandLineControl
     case .suggestions: return suggestions
     case .shareUsageStats: return shareUsageStats
@@ -253,6 +267,7 @@ public final class Preferences {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
     case .showLinksOnHover: showLinksOnHover = value
+    case .automaticPageWidthFit: automaticPageWidthFit = value
     case .classicSidebar: classicSidebar = value
     case .enableAutomaticPageSuspension: enableAutomaticPageSuspension = value
     case .enableAutoHideTopbar: enableAutoHideTopBar = value
@@ -270,6 +285,7 @@ public final class Preferences {
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
+    case .localProjects: localProjects = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .suggestions: suggestions = value
     case .shareUsageStats: shareUsageStats = value
@@ -328,6 +344,7 @@ public final class Preferences {
     public static let reduceHints = "reduceHints"
     public static let pagePreviews = "pagePreviews"
     public static let showLinksOnHover = "showLinksOnHover"
+    public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
@@ -344,6 +361,7 @@ public final class Preferences {
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let peekAppletLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"
+    public static let localProjects = "localProjects"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let suggestions = "suggestions"
     public static let shareUsageStats = "shareUsageStats"

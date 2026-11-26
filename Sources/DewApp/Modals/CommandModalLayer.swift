@@ -44,13 +44,16 @@ struct CommandModalLayer: View {
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         let barTopOffset = ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height)
           + (ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
+        let tourLine = shown ? (system.env.context as? AppState)?.hints?.lazySearchLine : nil
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          .environment(\.lazySearchAboveBarTaken, tourLine != nil)
+          .environment(\.lazySearchRoomAboveBar, barTopOffset)
           .barLinks(CommandModalContent.barLink(system.env))
           // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill
           // (the tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
           // It comes in with the bar (the ask moving from the card to here should read as one).
           .overlay(alignment: .top) {
-            if shown, let line = (system.env.context as? AppState)?.hints?.lazySearchLine {
+            if let line = tourLine {
               ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
                 .frame(height: ModalHintPill.lineHeight)
                 .e2eFrame("lazySearch.tourLine")
@@ -62,7 +65,6 @@ struct CommandModalLayer: View {
           }
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
-          .compositingGroup()
           .modifier(ModalPanelShadow(drawnByCard: ownShadow))
           .lazySearchSideTip(model: bar.model, hints: shown ? (system.env.context as? AppState)?.hints : nil,
                              barWidth: dimensions.width.map { min($0, windowSize.width) } ?? 660,
@@ -83,10 +85,11 @@ struct CommandModalLayer: View {
         let ownShadow = modal.isLazySearch && !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
+          .environment(\.lazySearchRoomAboveBar, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+            + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0))
           // Each presentation starts afresh: every modal's own state (`@State`, a field's text and focus) goes with it.
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
-          .compositingGroup()
           .modifier(ModalPanelShadow(drawnByCard: ownShadow))
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
@@ -199,7 +202,8 @@ private struct LazySearchSideTipModifier: ViewModifier {
             }
             .e2eFrame("lazySearch.sideTip")
             .offset(x: Self.cardWidth + Self.barGap, y: placement.cardY)
-          } else {
+          } else if model.answerAboveBar == nil {
+            // (Over the bar, unless the answer is there: it waits for the answer to go.)
             LazySearchSideTipCard(model: sideModel, side: nil) {
               hints.retireContextualTip(sideModel.hint, mastered: false)
             }
@@ -280,11 +284,19 @@ struct CommandModalLayerRoot: View {
 }
 
 /// A modal card's `glassPanelShadow`, unless the card draws its own (Lazy Search's, `lazySearchDrawsOwnShadow`).
+/// Only the pre-macOS-26 elevation shadow needs `.compositingGroup()` here; on macOS 26+ the shadow sits behind
+/// the card in a separate background shape (`GlassPanelShadow`), so flattening the entire modal offscreen was wasted work.
 private struct ModalPanelShadow: ViewModifier {
   let drawnByCard: Bool
 
   func body(content: Content) -> some View {
-    if drawnByCard { content } else { content.glassPanelShadow() }
+    if drawnByCard {
+      content
+    } else if LiquidGlass.isAvailable {
+      content.glassPanelShadow()
+    } else {
+      content.compositingGroup().glassPanelShadow()
+    }
   }
 }
 
@@ -372,70 +384,233 @@ struct ModalBackdropLayer: NSViewRepresentable {
 
   func updateNSView(_ view: ModalBackdropNSView, context: Context) {
     if shown { registerWith?.modalBackdrop = view }
-    let (blur, tap, palette, colorScheme, policy) = (blur, tap, palette, colorScheme, animationPolicy)
-    view.update(shown: shown, presentation: presentation) { showing in
-      AnyView(ModalBackdrop(blur: blur, tap: tap)
+    view.update(shown: shown, presentation: presentation, blur: blur, palette: palette, colorScheme: colorScheme,
+                animationPolicy: animationPolicy, tap: tap)
+  }
+}
+
+private struct ModalBackdropRoot: View {
+  let showing: Int
+  let blur: Bool
+  let palette: Palette?
+  let colorScheme: ColorScheme
+  let animationPolicy: AnimationPolicy
+  let tap: () -> Void
+  let ready: Bool
+
+  var body: some View {
+    if ready {
+      ModalBackdrop(blur: blur, tap: tap)
         .id(showing)
         .environment(palette)
         .environment(\.colorScheme, colorScheme)
-        .environment(\.animationPolicy, policy))
+        .environment(\.animationPolicy, animationPolicy)
     }
   }
 }
 
-final class ModalBackdropNSView: NSView {
-  private let host = NSHostingView(rootView: AnyView(EmptyView()))
-  private var shown = false
-  /// Counts showings: the backdrop's identity, so each starts afresh.
-  private var showing = 0
-  /// Counts fades: only the latest one's completion may hide the host (a replaced fade's completion runs too: Esc
-  /// during the fade in).
-  private var fade = 0
+/// Native AppKit/Core Animation non-blurred modal backdrop: replicates `Color.dynamic(0.6/0.4) @ 0.3 luminosity` +
+/// `DarkerSurface` (`black @ 0.08 luminosity`, `#D6D6D6 @ 0.45 colorBurn`) with three direct blend sublayers and
+/// `allowsGroupOpacity = false` (zero full-window SwiftUI `NSHostingView` teardown/rebuild on every modal open/close).
+private final class ModalBackdropToneView: NSView {
+  var onTap: () -> Void = {}
+  private let greyLayer = CALayer()
+  private let blackLayer = CALayer()
+  private let burnLayer = CALayer()
+  private var dark: Bool?
+  private var pressedAt: NSPoint?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    host.sizingOptions = []
-    host.safeAreaRegions = []
-    host.alphaValue = 0
-    host.isHidden = true
-    addSubview(host)
+    let noActions: [String: CAAction] = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull()]
+    layer?.allowsGroupOpacity = false
+    greyLayer.compositingFilter = "luminosityBlendMode"
+    greyLayer.actions = noActions
+    blackLayer.compositingFilter = "luminosityBlendMode"
+    blackLayer.backgroundColor = NSColor.black.withAlphaComponent(0.08).cgColor
+    blackLayer.actions = noActions
+    burnLayer.compositingFilter = "colorBurnBlendMode"
+    burnLayer.backgroundColor = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 0.45).cgColor
+    burnLayer.actions = noActions
+    for sub in [greyLayer, blackLayer, burnLayer] {
+      layer?.addSublayer(sub)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  func update(dark: Bool, tap: @escaping () -> Void) {
+    onTap = tap
+    guard self.dark != dark else { return }
+    self.dark = dark
+    let v: CGFloat = dark ? 0.4 : 0.6
+    greyLayer.backgroundColor = NSColor(srgbRed: v, green: v, blue: v, alpha: 0.3).cgColor
+  }
+
+  func resetPress() {
+    pressedAt = nil
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func layout() {
+    super.layout()
+    for sub in [greyLayer, blackLayer, burnLayer] where sub.frame != bounds {
+      sub.frame = bounds
+    }
+  }
+
+  // Pointer action: backdrop-click
+  override func mouseDown(with event: NSEvent) {
+    pressedAt = event.locationInWindow
+  }
+
+  // Pointer action: backdrop-click
+  override func mouseDragged(with event: NSEvent) {
+    guard let start = pressedAt else { return }
+    if hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 10 {
+      pressedAt = nil
+    }
+  }
+
+  // Pointer action: backdrop-click
+  override func mouseUp(with event: NSEvent) {
+    guard pressedAt != nil else { return }
+    pressedAt = nil
+    // In CommandLayer, modal cards sit in the window's frame view (`contentView.superview`), above `contentView`.
+    let root = window?.contentView?.superview ?? window?.contentView
+    guard let hit = root?.hitTest(event.locationInWindow), hit === self || hit.isDescendant(of: self) else { return }
+    onTap()
+  }
+}
+
+final class ModalBackdropNSView: NSView {
+  private struct Inputs: Equatable {
+    var showing: Int
+    var presentation: UUID?
+    var blur: Bool
+    var palette: ObjectIdentifier?
+    var colorScheme: ColorScheme
+    var animationPolicy: AnimationPolicy
+  }
+
+  private let toneView = ModalBackdropToneView()
+  /// SwiftUI host created lazily only when "Blur Background behind the Lazy Search" is enabled.
+  private var blurHost: NSHostingView<ModalBackdropRoot>?
+  private var usingBlur = false
+  private var shown = false
+  /// Counts showings: the blurred backdrop's identity, so each starts afresh.
+  private var showing = 0
+  /// Counts fades: only the latest one's completion may hide the surface (a replaced fade's completion runs too: Esc
+  /// during the fade in).
+  private var fade = 0
+  private var lastInputs: Inputs?
+  private var onTap: () -> Void = {}
+
+  private var activeSurface: NSView { usingBlur ? (blurHost ?? toneView) : toneView }
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    toneView.alphaValue = 0
+    toneView.isHidden = true
+    addSubview(toneView)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   override func layout() {
     super.layout()
-    host.frame = bounds
+    toneView.frame = bounds
+    blurHost?.frame = bounds
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { shown ? super.hitTest(point) : nil }
 
   /// The backdrop's opacity on screen now (the render server's, mid-fade), for E2E.
-  var e2eHostOpacity: Float? { host.isHidden ? 0 : host.layer.map { $0.presentation()?.opacity ?? $0.opacity } }
+  var e2eHostOpacity: Float? {
+    let view = activeSurface
+    return view.isHidden ? 0 : view.layer.map { $0.presentation()?.opacity ?? $0.opacity }
+  }
 
-  func update(shown: Bool, presentation: UUID?, content: (Int) -> AnyView) {
+  private func ensureBlurHost() -> NSHostingView<ModalBackdropRoot> {
+    if let blurHost { return blurHost }
+    let host = NSHostingView(rootView: ModalBackdropRoot(showing: 0, blur: true, palette: nil, colorScheme: .light,
+                                                         animationPolicy: .app, tap: {}, ready: false))
+    host.sizingOptions = []
+    host.safeAreaRegions = []
+    host.alphaValue = 0
+    host.isHidden = true
+    host.frame = bounds
+    addSubview(host)
+    blurHost = host
+    return host
+  }
+
+  func update(shown: Bool, presentation: UUID?, blur: Bool, palette: Palette?, colorScheme: ColorScheme,
+              animationPolicy: AnimationPolicy, tap: @escaping () -> Void) {
     // Gone ahead of its modal's clearing (`hideNow`): an update before the clear still says shown for that modal, and
     // must not bring it back. Any other update ends the hold: the clear's, or a modal presented since.
     if let faded = fadedPresentation {
       if shown && presentation == faded { return }
       fadedPresentation = nil
     }
+    // Hidden and staying hidden: nothing to draw or rebuild on unrelated command-layer updates.
+    if !shown && !self.shown { return }
     if shown { self.presentation = presentation }
-    if shown, !self.shown { showing += 1 }
-    host.rootView = content(showing)
+    let freshShow = shown && !self.shown
+    if freshShow { showing += 1 }
+    if shown {
+      onTap = tap
+      if blur {
+        let host = ensureBlurHost()
+        if !usingBlur {
+          toneView.layer?.removeAllAnimations()
+          toneView.alphaValue = 0
+          toneView.isHidden = true
+          toneView.resetPress()
+          host.alphaValue = self.shown ? 1 : 0
+          host.isHidden = !self.shown
+          usingBlur = true
+        }
+        let inputs = Inputs(showing: showing, presentation: presentation, blur: true,
+                            palette: palette.map(ObjectIdentifier.init), colorScheme: colorScheme,
+                            animationPolicy: animationPolicy)
+        if inputs != lastInputs {
+          lastInputs = inputs
+          host.rootView = ModalBackdropRoot(showing: showing, blur: true, palette: palette, colorScheme: colorScheme,
+                                            animationPolicy: animationPolicy, tap: { [weak self] in self?.onTap() }, ready: true)
+        }
+      } else {
+        if usingBlur {
+          blurHost?.layer?.removeAllAnimations()
+          blurHost?.alphaValue = 0
+          blurHost?.isHidden = true
+          blurHost?.rootView = ModalBackdropRoot(showing: 0, blur: true, palette: nil, colorScheme: colorScheme,
+                                                 animationPolicy: animationPolicy, tap: {}, ready: false)
+          lastInputs = nil
+          toneView.alphaValue = self.shown ? 1 : 0
+          toneView.isHidden = !self.shown
+          usingBlur = false
+        }
+        if freshShow { toneView.resetPress() }
+        toneView.update(dark: colorScheme == .dark, tap: { [weak self] in self?.onTap() })
+      }
+    }
     guard shown != self.shown else { return }
     self.shown = shown
-    if shown { host.isHidden = false }
+    let surface = activeSurface
+    if shown { surface.isHidden = false }
     fade += 1
     let generation = fade
-    let host = host
     NSAnimationContext.animate(shown ? Motion.slowSmooth : Motion.fastSnap) {
-      host.animator().alphaValue = shown ? 1 : 0
+      surface.animator().alphaValue = shown ? 1 : 0
     } completion: { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.fade == generation, !self.shown else { return }
-        host.isHidden = true
+        surface.isHidden = true
       }
     }
   }
@@ -452,9 +627,13 @@ final class ModalBackdropNSView: NSView {
     fadedPresentation = presentation
     shown = false
     fade += 1
-    host.layer?.removeAllAnimations()
-    host.alphaValue = 0
-    host.isHidden = true
+    toneView.resetPress()
+    toneView.layer?.removeAllAnimations()
+    toneView.alphaValue = 0
+    toneView.isHidden = true
+    blurHost?.layer?.removeAllAnimations()
+    blurHost?.alphaValue = 0
+    blurHost?.isHidden = true
   }
 }
 
@@ -532,12 +711,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       let lazyModel = system.lazySearchModel(modalID: modalID, request: request)
+      let tourLine = (env.context as? AppState)?.hints?.lazySearchLine
       LazySearchView(model: lazyModel, sessionID: modalID)
+        .environment(\.lazySearchAboveBarTaken, tourLine != nil)
         .barLinks(Self.barLink(env))
         // The tour's first step, while it has Lazy Search open: its line sits above the bar, in the bar's own 💡 pill (the
         // tour's card steps aside meanwhile). Over the bar, not in its layout: the bar stays where it always is.
         .overlay(alignment: .top) {
-          if let line = (env.context as? AppState)?.hints?.lazySearchLine {
+          if let line = tourLine {
             ModalHintPill(title: line, showAfter: 0, fadeInDuration: 0.2)
               .frame(height: ModalHintPill.lineHeight)
               .e2eFrame("lazySearch.tourLine")
@@ -707,13 +888,19 @@ struct CommandModalContent: View {
 
     case .syncBrowserView(let importTypes):
       if let importer = system.importer {
-        SyncBrowserModalView(importer: importer, flow: importer.flow(modalID: modalID, importTypes: importTypes))
+        let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+          + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
+        let availableHeight = max(240, windowSize.height - top - SyncBrowserModalView.bottomClearance)
+        SyncBrowserModalView(importer: importer,
+                             flow: importer.flow(modalID: modalID, importTypes: importTypes),
+                             height: min(SyncBrowserModalView.preferredHeight, availableHeight))
       } else {
         BackendStubModalView(title: "Migrate browser", icon: .symbol("arrow.triangle.2.circlepath.circle.fill"))
       }
 
     case .importView(let kind):
-      if case .passwords = kind {
+      switch kind {
+      case .passwords:
         if let passwords = system.passwords {
           ImportPasswordsView(system: passwords)
         } else {

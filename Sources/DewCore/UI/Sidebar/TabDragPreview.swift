@@ -133,7 +133,7 @@ public struct TabDragPreview<Icon: View>: View {
     VStack(spacing: 10) {
       HStack(spacing: 4) {
         Circle().fill(Color.accentComplement).frame(width: 7, height: 7)
-        Circle().fill(Color.accentMain).frame(width: 7, height: 7)
+        Circle().fill(Swatch.mandarin).frame(width: 7, height: 7)
         Circle().fill(Color.accentSide).frame(width: 7, height: 7)
         Spacer()
       }

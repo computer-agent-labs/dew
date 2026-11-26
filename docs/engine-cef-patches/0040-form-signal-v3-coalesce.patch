@@ -1,0 +1,315 @@
+--- a/components/autofill/content/renderer/autofill_agent.cc
++++ b/components/autofill/content/renderer/autofill_agent.cc
+@@ -414,11 +414,13 @@
+ // turns narrow on; v1's switch turns on broad, as it always has.
+ namespace {
+ 
+-// 0 off, 1 broad (v1: any form, <input> or <select>), 2 narrow (v2).
++// 0 off, 1 broad (v1: any form, <input> or <select>), 2 narrow coalesced (v2/v3),
++// 3 narrow coalesced + skip Chrome's own AutofillAgent extraction (v3 when Dew owns autofill).
+ std::atomic<int> g_dew_form_signal_mode{0};
+ 
+ constexpr uint8_t kDewWakePending = 1;
+ constexpr uint8_t kDewFrameLatched = 2;
++constexpr uint8_t kDewCheckPending = 4;
+ 
+ struct DewFormSignalFrame {
+   uint8_t bits = 0;
+@@ -427,14 +429,24 @@
+   const void* agent = nullptr;
+ };
+ 
+-// Per frame: a wake posted and not run yet, and v2's latch. Renderer main
+-// thread only.
++// Per frame: a wake posted and not run yet, v2's latch, and v3's coalesced
++// candidate-check bit. Renderer main thread only.
+ base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>&
+ DewFormSignalFrames() {
+   static base::NoDestructor<
+       base::flat_map<blink::LocalFrameToken, DewFormSignalFrame>>
+       frames;
+   return *frames;
++}
++
++// 1-entry MRU cache (renderer main thread only) avoiding LocalFrameToken +
++// flat_map lookup on repeated dynamic DOM mutations in the same frame.
++const void* g_dew_mru_agent = nullptr;
++uint8_t g_dew_mru_bits = 0;
++
++void DewFormSignalResetMru() {
++  g_dew_mru_agent = nullptr;
++  g_dew_mru_bits = 0;
+ }
+ 
+ // v2's counters (dew_native_form_signal_v2_stats): hook calls while on,
+@@ -451,6 +463,7 @@
+ 
+ void DewFormSignalClearBits(const blink::LocalFrameToken& token,
+                             uint8_t bits) {
++  DewFormSignalResetMru();
+   auto& frames = DewFormSignalFrames();
+   auto it = frames.find(token);
+   if (it == frames.end()) {
+@@ -462,6 +475,22 @@
+   }
+ }
+ 
++uint8_t DewFormSignalBits(content::RenderFrame* render_frame,
++                          const void* agent) {
++  if (!render_frame) {
++    return 0;
++  }
++  if (agent && agent == g_dew_mru_agent) {
++    return g_dew_mru_bits;
++  }
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(render_frame->GetWebFrame()->GetLocalFrameToken());
++  const uint8_t bits = it != frames.end() ? it->second.bits : 0;
++  g_dew_mru_agent = agent;
++  g_dew_mru_bits = bits;
++  return bits;
++}
++
+ void ClearDewFormSignalPending(const blink::LocalFrameToken& token) {
+   DewFormSignalClearBits(token, kDewWakePending);
+ }
+@@ -494,6 +523,8 @@
+     return;  // A wake for this frame is already on its way.
+   }
+   entry.bits |= kDewWakePending;
++  g_dew_mru_agent = agent;
++  g_dew_mru_bits = entry.bits;
+   ++g_dew_form_signal_stats.wakes;
+   render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
+       ->PostTask(FROM_HERE,
+@@ -522,17 +553,21 @@
+     entry.bits |= kDewFrameLatched;
+     ++g_dew_form_signal_stats.latched;
+   }
++  g_dew_mru_agent = agent;
++  g_dew_mru_bits = entry.bits;
+ }
+ 
+-// A new document in the frame (AutofillAgent::Reset): v2 decides again.
++// A new document in the frame (AutofillAgent::Reset): v2/v3 decides again.
+ void DewFormSignalNewDocument(content::RenderFrame* render_frame) {
++  DewFormSignalResetMru();
+   if (render_frame && render_frame->GetWebFrame()) {
+     DewFormSignalClearBits(render_frame->GetWebFrame()->GetLocalFrameToken(),
+-                           kDewFrameLatched);
++                           kDewFrameLatched | kDewCheckPending);
+   }
+ }
+ 
+ void DewFormSignalForgetAgent(const void* agent) {
++  DewFormSignalResetMru();
+   base::EraseIf(DewFormSignalFrames(), [agent](const auto& entry) {
+     return entry.second.agent == agent;
+   });
+@@ -607,7 +642,7 @@
+ // autocomplete token. Removals and hides never. Decided on the type Blink
+ // passes first: a checkbox, a button or a hidden box never makes the
+ // WebElement.
+-bool IsDewFormSignalCandidate(
++[[maybe_unused]] bool IsDewFormSignalCandidate(
+     WebFormRelatedChangeType change,
+     std::optional<blink::mojom::FormControlType> type,
+     base::FunctionRef<WebElement()> get_element) {
+@@ -675,6 +710,84 @@
+   return false;
+ }
+ 
++void ClearDewCandidateCheckPending(const blink::LocalFrameToken& token) {
++  DewFormSignalClearBits(token, kDewCheckPending);
++}
++
++// v3: coalesced candidate check posted once per turn when non-password fields
++// or <form> elements are inserted dynamically into an unlatched frame. Avoids
++// allocating a WebElement / cppgc::Persistent per <input> in tight DOM loops
++// (e.g. TodoMVC-jQuery / Backbone) while scanning the document once at turn end.
++void RunDewCandidateCheck(const blink::LocalFrameToken& token,
++                          const void* agent,
++                          base::ScopedClosureRunner clear_pending) {
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) < 2) {
++    clear_pending.RunAndReset();
++    return;
++  }
++  auto& frames = DewFormSignalFrames();
++  auto it = frames.find(token);
++  // Check ownership before clearing kDewCheckPending: if AutofillAgent::OnDestruct
++  // already called DewFormSignalForgetAgent(agent), bail without re-inserting a
++  // stale entry keyed to the destroyed agent pointer.
++  if (it == frames.end() || it->second.agent != agent) {
++    return;
++  }
++  const bool already_latched = (it->second.bits & kDewFrameLatched) != 0;
++  clear_pending.RunAndReset();
++  if (already_latched) {
++    return;
++  }
++  WebLocalFrame* frame = WebLocalFrame::FromFrameToken(token);
++  if (!frame || frame->IsProvisional()) {
++    return;
++  }
++  if (!DewDocumentHasCandidate(frame->GetDocument())) {
++    return;
++  }
++  ++g_dew_form_signal_stats.candidates;
++  DewFormSignalFrame& entry = frames[token];
++  entry.agent = agent;
++  const bool already_wake = (entry.bits & kDewWakePending) != 0;
++  if (!(entry.bits & kDewFrameLatched)) {
++    entry.bits |= kDewFrameLatched;
++    ++g_dew_form_signal_stats.latched;
++  }
++  DewFormSignalResetMru();
++  if (already_wake) {
++    return;
++  }
++  ++g_dew_form_signal_stats.wakes;
++  frame->ExecuteScript(blink::WebScriptSource(WebString::FromAscii(
++      "(function(){var f=window.__dewFields;"
++      "if(f&&typeof f.engineWake==='function')f.engineWake();})();")));
++}
++
++void PostDewCandidateCheck(content::RenderFrame* render_frame,
++                           const void* agent) {
++  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) < 2 ||
++      !render_frame) {
++    return;
++  }
++  const blink::LocalFrameToken token =
++      render_frame->GetWebFrame()->GetLocalFrameToken();
++  DewFormSignalFrame& entry = DewFormSignalFrames()[token];
++  entry.agent = agent;
++  if (entry.bits & (kDewFrameLatched | kDewCheckPending)) {
++    g_dew_mru_agent = agent;
++    g_dew_mru_bits = entry.bits;
++    return;
++  }
++  entry.bits |= kDewCheckPending;
++  g_dew_mru_agent = agent;
++  g_dew_mru_bits = entry.bits;
++  render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
++      ->PostTask(FROM_HERE,
++                 base::BindOnce(&RunDewCandidateCheck, token, agent,
++                                base::ScopedClosureRunner(base::BindOnce(
++                                    &ClearDewCandidateCheckPending, token))));
++}
++
+ }  // namespace
+ 
+ // Dew (patch 0026): Dew's renderer-side app looks this up in the CEF framework
+@@ -696,9 +809,20 @@
+ // back knows the engine has the narrow mode.
+ extern "C" __attribute__((visibility("default"))) int
+ dew_native_form_signal_v2(int mode) {
+-  g_dew_form_signal_mode.store(mode == 1 || mode == 2 ? mode : 0,
+-                               std::memory_order_relaxed);
++  g_dew_form_signal_mode.store(
++      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
++      std::memory_order_relaxed);
+   return 2;
++}
++
++// Dew (patch 0040, 0026 v3): same switch plus mode 3 (coalesced narrow signal
++// + skip Chrome's own AutofillAgent dynamic extraction when Dew owns autofill).
++extern "C" __attribute__((visibility("default"))) int
++dew_native_form_signal_v3(int mode) {
++  g_dew_form_signal_mode.store(
++      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
++      std::memory_order_relaxed);
++  return 3;
+ }
+ 
+ // Dew (patch 0026 v2): this renderer's counters since it started:
+@@ -965,21 +1089,29 @@
+   // and that is only after the page's own DOMContentLoaded handlers ran. One
+   // wake now covers whatever they drew. v2 (narrow): only in a frame latched
+   // already or whose document now holds a candidate (which latches it).
+-  if (g_dew_form_signal_mode.load(std::memory_order_relaxed) == 2 &&
+-      !DewFormSignalLatched(unsafe_render_frame())) {
++  const int dew_mode = g_dew_form_signal_mode.load(std::memory_order_relaxed);
++  if (dew_mode >= 2 && !DewFormSignalLatched(unsafe_render_frame())) {
++    if (unsafe_render_frame() && unsafe_render_frame()->GetWebFrame()) {
++      DewFormSignalClearBits(
++          unsafe_render_frame()->GetWebFrame()->GetLocalFrameToken(),
++          kDewCheckPending);
++    }
+     if (DewDocumentHasCandidate(GetDocument())) {
+       ++g_dew_form_signal_stats.candidates;
+       DewFormSignalLatch(unsafe_render_frame(), this);
+       PostDewFormSignal(unsafe_render_frame(), this);
+     }
+-  } else {
++  } else if (dew_mode != 0) {
+     PostDewFormSignal(unsafe_render_frame(), this);
+   }
+-  ExtractFormsUnthrottled(/*callback=*/{},
+-                          GetCallTimerState(kDidDispatchDomContentLoadedEvent));
+-  if (password_autofill_agent_) {
+-    password_autofill_agent_->DispatchedDOMContentLoadedEvent(
+-        SynchronousFormCache(form_cache_));
++  if (dew_mode != 3) {
++    ExtractFormsUnthrottled(
++        /*callback=*/{},
++        GetCallTimerState(kDidDispatchDomContentLoadedEvent));
++    if (password_autofill_agent_) {
++      password_autofill_agent_->DispatchedDOMContentLoadedEvent(
++          SynchronousFormCache(form_cache_));
++    }
+   }
+ 
+   if (WebDocument document = GetDocument();
+@@ -2463,20 +2595,43 @@
+   if (const int dew_mode =
+           g_dew_form_signal_mode.load(std::memory_order_relaxed)) {
+     ++g_dew_form_signal_stats.calls;
+-    if (dew_mode == 2 && !DewFormSignalLatched(unsafe_render_frame())) {
+-      if (IsDewFormSignalCandidate(form_related_change, form_control_type,
+-                                   get_element)) {
+-        ++g_dew_form_signal_stats.candidates;
+-        DewFormSignalLatch(unsafe_render_frame(), this);
+-        PostDewFormSignal(unsafe_render_frame(), this);
++    const uint8_t bits = DewFormSignalBits(unsafe_render_frame(), this);
++    if (dew_mode >= 2 && !(bits & kDewFrameLatched)) {
++      if (form_related_change == blink::WebFormRelatedChangeType::kAdd ||
++          form_related_change ==
++              blink::WebFormRelatedChangeType::kReassociate) {
++        if (!form_control_type) {
++          if (!(bits & kDewCheckPending)) {
++            PostDewCandidateCheck(unsafe_render_frame(), this);
++          }
++        } else if (*form_control_type ==
++                   blink::mojom::FormControlType::kInputPassword) {
++          ++g_dew_form_signal_stats.candidates;
++          DewFormSignalLatch(unsafe_render_frame(), this);
++          PostDewFormSignal(unsafe_render_frame(), this);
++        } else {
++          const int field = DewFieldType(*form_control_type);
++          if (field > 0 &&
++              form_related_change ==
++                  blink::WebFormRelatedChangeType::kReassociate) {
++            ++g_dew_form_signal_stats.candidates;
++            DewFormSignalLatch(unsafe_render_frame(), this);
++            PostDewFormSignal(unsafe_render_frame(), this);
++          } else if (field != 0 && !(bits & kDewCheckPending)) {
++            PostDewCandidateCheck(unsafe_render_frame(), this);
++          }
++        }
+       }
+-    } else if (form_related_change !=
+-                   blink::WebFormRelatedChangeType::kHide &&
++    } else if (!(bits & kDewWakePending) &&
++               form_related_change != blink::WebFormRelatedChangeType::kHide &&
+                (form_control_type
+                     ? IsDewFormSignalControlType(*form_control_type)
+                     : !!get_element().DynamicTo<WebFormElement>())) {
+       PostDewFormSignal(unsafe_render_frame(), this);
+     }
++    if (dew_mode == 3) {
++      return;
++    }
+   }
+   // This is called for every form control that is inserted into or removed
+   // from the DOM, and `get_element()` constructs a WebElement (and thus a

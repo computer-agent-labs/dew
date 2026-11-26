@@ -53,6 +53,16 @@ final class SidebarHoverTests: XCTestCase {
     XCTAssertEqual(zone(31, 100, sub: true), .grip)
     XCTAssertEqual(zone(119, 100, sub: true), .grip)
     XCTAssertEqual(zone(120, 100, sub: true), .row)
+    // A pair's row: its right half is the side page's; the grip is the left third of the main page's half.
+    func paired(_ x: CGFloat) -> SidebarRowHover {
+      SidebarHoverGeometry.zone(at: CGPoint(x: x, y: 100), inRow: row, isSubTab: false, paired: true)
+    }
+    XCTAssertEqual(paired(10), .grip)
+    XCTAssertEqual(paired(49), .grip)
+    XCTAssertEqual(paired(50), .row)
+    XCTAssertEqual(paired(149), .row)
+    XCTAssertEqual(paired(150), .pairSide)
+    XCTAssertEqual(paired(299), .pairSide)
   }
 
   // MARK: Tracker

@@ -32,8 +32,10 @@ public enum LazySearchSettings {
     "notifications": "notification notify",
     "preview-links": "preview hover link links url",
     "third-party-cookies": "cookie cookies tracking block",
-    "peek-applet-links": "peek applet",
+    "peek-applet-links": "peek pinned page applet",
     "peek-locked-page-links": "peek locked",
+    "link-preview": "mini-window miniwindow preview links other apps external",
+    "local-projects": "localhost dev server project folder port",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",
     "shortcut-mapping": "shortcut shortcuts keyboard mapping modern traditional",
@@ -53,6 +55,27 @@ public enum LazySearchSettings {
   static let offWords: Set<String> = ["off", "disable", "hide"]
   static let actionWords: Set<String> = onWords.union(offWords).union(["turn", "switch", "set", "change", "toggle", "go", "mode", "to"])
 
+  /// Pre-tokenised setting metadata built once instead of calling `HelpCatalogue.words` on every keystroke.
+  private struct IndexedSetting {
+    let order: Int
+    let setting: DewSetting
+    let titleWords: [String]
+    let otherWords: [String]
+    let reduces: Bool
+  }
+
+  private static let indexedSettings: [IndexedSetting] = DewSettings.all.enumerated().compactMap { order, setting in
+    guard setting.key != "theme-colors" else { return nil }
+    var values: [String] = []
+    if case .choice(let choices) = setting.kind { values = choices }
+    let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
+    let titleWords = HelpCatalogue.words("\(setting.title) \(keyWords)")
+    let alias = aliases[setting.key] ?? ""
+    let otherWords = HelpCatalogue.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
+    return IndexedSetting(order: order, setting: setting, titleWords: titleWords, otherWords: otherWords,
+                          reduces: setting.title.lowercased().hasPrefix("reduce"))
+  }
+
   /// The settings matching `text`, at most `limit`, best first (most of the title's own words).
   public static func rows(for text: String, env: CommandEnvironment, limit: Int = 2) -> [Row] {
     let typed = HelpCatalogue.words(text)
@@ -62,13 +85,10 @@ public enum LazySearchSettings {
     let raw = text.lowercased().split { !$0.isLetter }.map(String.init)
     func says(_ wanted: Set<String>) -> Bool { raw.contains(where: wanted.contains) }
     var found: [(row: Row, score: Int, order: Int)] = []
-    for (order, setting) in DewSettings.all.enumerated() where setting.key != "theme-colors" {
-      var values: [String] = []
-      if case .choice(let choices) = setting.kind { values = choices }
-      let keyWords = setting.key.replacingOccurrences(of: "-", with: " ")
-      let titleWords = HelpCatalogue.words("\(setting.title) \(keyWords)")
-      let alias = aliases[setting.key] ?? ""
-      let otherWords = HelpCatalogue.words("\(setting.section) \(alias) \(values.joined(separator: " "))")
+    for entry in indexedSettings {
+      let setting = entry.setting
+      let titleWords = entry.titleWords
+      let otherWords = entry.otherWords
       func has(_ pool: [String], _ word: String) -> Bool {
         pool.contains { $0 == word || (word.count >= 3 && $0.hasPrefix(word)) }
       }
@@ -80,7 +100,7 @@ public enum LazySearchSettings {
       case .bool:
         // Only when the text says which way ("turn off animations", "toggle tips"): "youtube video" shouldn't offer to
         // turn off Hardware video on YouTube. A switch turned the wrong way is worse than Settings opening.
-        let reduces = setting.title.lowercased().hasPrefix("reduce")
+        let reduces = entry.reduces
         let wantsOn = says(["on", "enable"]) || says([reduces ? "hide" : "show"])
         let wantsOff = says(["off", "disable"]) || says([reduces ? "show" : "hide"])
         let on = now == "true"
@@ -105,7 +125,7 @@ public enum LazySearchSettings {
         : HelpSettingChange.word(now.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
       let shown = isText && !now.isEmpty ? shownValue : shownValue.prefix(1).uppercased() + shownValue.dropFirst()
       let score = words.filter { has(titleWords, $0) }.count
-      found.append((Row(key: setting.key, title: setting.title, section: setting.section, shown: shown, target: target, verb: verb), score, order))
+      found.append((Row(key: setting.key, title: setting.title, section: setting.section, shown: shown, target: target, verb: verb), score, entry.order))
     }
     return found.sorted { $0.score != $1.score ? $0.score > $1.score : $0.order < $1.order }.prefix(limit).map(\.row)
   }
