@@ -25,8 +25,11 @@ public struct DewPopoverLayout: Equatable, Sendable {
   public var side: Edge
   public var tip: PopoverBubbleTip
 
-  /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`.
-  public static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: Edge, cornerRadius: CGFloat) -> Self {
+  /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`. Beside it (leading
+  /// or trailing), `lowest` is the lowest its bottom may sit (a popover from a row at the bottom of another popover, level
+  /// with that one's bottom): it slides up, its tip still at the anchor's middle and on its edge's flat part.
+  public static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: Edge, cornerRadius: CGFloat,
+                           lowest: CGFloat? = nil) -> Self {
     let style = tipStyle
     let t = style.length, margin = PopoverBubbleMetrics.screenMargin
     func opposite(_ e: Edge) -> Edge {
@@ -58,6 +61,9 @@ public struct DewPopoverLayout: Equatable, Sendable {
     // (macOS used to push such a window off the menu bar; ours keep their place exactly).
     let flipped = opposite(preferred)
     let placement = fits(preferred) ? preferred : fits(flipped) ? flipped : room(flipped) > room(preferred) ? flipped : preferred
+    // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
+    // off it, the nearer corner is the tip.
+    let flat = cornerRadius * 0.8 + style.halfWidth
     let frame: CGRect, side: Edge, offset: CGFloat, along: CGFloat
     switch placement {
     case .bottom, .top:
@@ -69,7 +75,9 @@ public struct DewPopoverLayout: Equatable, Sendable {
       offset = a.midX - x
       along = body.width
     case .leading, .trailing:
-      let y = clamp(a.midY - body.height / 2, s.minY + margin, s.maxY - margin - body.height)
+      // Raised to `lowest`, never so far that its tip leaves the flat part.
+      let floor = lowest.map { min($0, a.midY - flat - 0.5) } ?? -.infinity
+      let y = clamp(a.midY - body.height / 2, max(s.minY + margin, floor), s.maxY - margin - body.height)
       let natural = placement == .trailing ? a.maxX : a.minX - t - body.width
       let x = fits(placement) ? natural : clamp(natural, s.minX + margin, s.maxX - margin - body.width - t)
       frame = CGRect(x: x, y: y, width: body.width + t, height: body.height)
@@ -77,9 +85,6 @@ public struct DewPopoverLayout: Equatable, Sendable {
       offset = y + body.height - a.midY
       along = body.height
     }
-    // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
-    // off it, the nearer corner is the tip.
-    let flat = cornerRadius * 0.8 + style.halfWidth
     let tip: PopoverBubbleTip = offset >= flat && offset <= along - flat ? .centered(offset) : .corner(atEnd: offset > along / 2)
     return .init(frame: frame, placement: placement, side: side, tip: tip)
   }
@@ -160,6 +165,8 @@ public final class DewPopover: NSObject {
       if isShown, !closing { install() }
     }
   }
+  /// Beside its anchor, how far below the anchor's bottom its own bottom may sit at most (nil: centred on the anchor).
+  public var lowestBelowAnchor: CGFloat? { didSet { if isShown, oldValue != lowestBelowAnchor { place() } } }
   /// Its content's size; zero takes the content's own (its preferred size, else what fits it).
   public var contentSize: NSSize = .zero { didSet { if isShown { place() } } }
   /// Its window's look; nil takes the look of the view it points at.
@@ -417,7 +424,7 @@ public final class DewPopover: NSObject {
     let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? anchor.insetBy(dx: -2000, dy: -2000)
     let body = bodySize()
     let layout = DewPopoverLayout.place(body: body, anchor: anchor, screen: screen, preferred: preferredSide,
-                                        cornerRadius: Self.cornerRadius)
+                                        cornerRadius: Self.cornerRadius, lowest: lowestBelowAnchor.map { anchor.minY - $0 })
     // The window's view at the window's size, whatever AppKit did: resized from inside its own layout pass (its content
     // laid out at a new size, `DewPopoverSizedContent`), its view took the change twice, 60 → 260 pt for a 60 → 160 pt
     // window, and the bubble's glass and rim, drawn from its top, ended above the content. AppKit logs that resize as
@@ -805,6 +812,7 @@ private struct DewPopoverPresenter<Content: View>: View {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
   let anchorClickPassesThrough: Bool
+  var lowestBelowAnchor: CGFloat?
   let content: () -> Content
   /// The presenting view's, handed on (a SwiftUI popover's content inherits it).
   @Environment(\.self) private var environment
@@ -812,7 +820,7 @@ private struct DewPopoverPresenter<Content: View>: View {
   var body: some View {
     let close: @MainActor () -> Void = { [isPresented] in if isPresented.wrappedValue { isPresented.wrappedValue = false } }
     DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
-                     dark: environment.colorScheme == .dark,
+                     lowestBelowAnchor: lowestBelowAnchor, dark: environment.colorScheme == .dark,
                      content: AnyView(content()
                        .modifier(DewPopoverFallbackFill())
                        .environment(\.maxGlassOverDesktop, false)
@@ -827,6 +835,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
   let anchorClickPassesThrough: Bool
+  let lowestBelowAnchor: CGFloat?
   let dark: Bool
   let content: AnyView
 
@@ -837,6 +846,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     coordinator.isPresented = isPresented
     coordinator.arrowEdge = arrowEdge
     coordinator.anchorClickPassesThrough = anchorClickPassesThrough
+    coordinator.lowestBelowAnchor = lowestBelowAnchor
     coordinator.dark = dark
     coordinator.content = content
     view.changed = { [weak coordinator, weak view] in
@@ -858,6 +868,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     var isPresented: Binding<Bool>?
     var arrowEdge = Edge.bottom
     var anchorClickPassesThrough = false
+    var lowestBelowAnchor: CGFloat?
     var dark = false
     var content = AnyView(EmptyView())
     private var popover: DewPopover?
@@ -869,6 +880,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
         hosting.rootView = content
         if popover.appearance?.name != appearance?.name { popover.appearance = appearance }
         popover.anchorClickOnlyCloses = !anchorClickPassesThrough
+        popover.lowestBelowAnchor = lowestBelowAnchor
         popover.positioningRect = anchor.bounds
         popover.reposition()
         return
@@ -879,6 +891,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       let popover = DewPopover()
       popover.behavior = .transient
       popover.anchorClickOnlyCloses = !anchorClickPassesThrough
+      popover.lowestBelowAnchor = lowestBelowAnchor
       popover.delegate = self
       popover.appearance = appearance
       popover.contentViewController = hosting
@@ -933,14 +946,16 @@ final class DewPopoverAnchorView: NSView {
 
 public extension View {
   /// A popover in Dew's own glass (`DewPopover`): Dew's `popover(isPresented:arrowEdge:)`. `arrowEdge`: the side of this
-  /// view it comes out on.
+  /// view it comes out on. `lowestBelowAnchor`: beside this view, how far below its bottom the popover's bottom may sit at
+  /// most (`DewPopover.lowestBelowAnchor`).
   @ViewBuilder
   func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
+                                 lowestBelowAnchor: CGFloat? = nil,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
     background {
       if isPresented.wrappedValue {
         DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
-                            content: content)
+                            lowestBelowAnchor: lowestBelowAnchor, content: content)
       }
     }
   }
