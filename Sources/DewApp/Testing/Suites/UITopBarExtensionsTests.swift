@@ -143,6 +143,113 @@ extension UISuites {
       let back = try ctx.unwrap(icon(four[2]), "the 3rd's icon")
       ctx.expect(abs(back.minX - slots[2].minX) < 0.5, "the 3rd back in its place", "\(back) vs \(slots[2])")
     }
+
+    // A switch between two workspaces that pin the same extensions: the icons, the puzzle and its dropdown are the front
+    // workspace's (their popups hang from them, their badges unpin there), never the one switched away from.
+    s.test("topbar extensions: two workspaces pinning the same ones; after a switch the icons and the puzzle act on the one in front",
+           requires: [.shellDriver, .fixtures, .foreground, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.extensions, "extensions")
+      let model = system.model
+      let savedLayout = app.preferences.buttonLayout
+      defer { app.preferences.buttonLayout = savedLayout }
+      app.preferences.buttonLayout = .standard
+      let a = try await ctx.workspace(d, "Pins A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let b = try await ctx.workspace(d, "Pins B", tree: [("b", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let wsA = try ctx.unwrap(UUID(uuidString: a.ws), "A's id")
+      let wsB = try ctx.unwrap(UUID(uuidString: b.ws), "B's id")
+      let made = [try await ctx.probeExtension(),
+                  try await Self.madeExtension(ctx, name: "Reading List", symbol: "bookmark.fill", color: .systemOrange),
+                  try await Self.madeExtension(ctx, name: "Password Keeper", symbol: "key.fill", color: .systemBlue),
+                  try await Self.madeExtension(ctx, name: "Night Owl", symbol: "moon.fill", color: .systemPurple)]
+      for info in made {
+        try await ctx.waitUntil("Dew lists \(info.name)", timeout: 10) { model.installed.contains { $0.id == info.id } }
+        for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: false) }
+      }
+      ctx.onCleanup {
+        if system.popup != nil { system.closePopup() }
+        for info in made { for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: false) } }
+      }
+      @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
+      @MainActor func icon(_ ws: String, _ id: String) -> NSRect? { frame("extension.pinned.\(ws).\(id)") }
+      @MainActor func puzzle(_ ws: String) -> NSRect? { frame("extension.overflow.\(ws)") }
+      @MainActor func middle(_ r: NSRect) -> NSPoint { NSPoint(x: r.midX, y: r.midY) }
+      @MainActor func front(_ t: E2ETree, _ name: String) async throws {
+        await d.e2eSelectWorkspace(id: t.ws)
+        try await ctx.waitUntil("\(name)'s workspace in front", timeout: 3) { d.e2eCurrentWorkspaceID() == t.ws }
+        try await ctx.clickSettledRow(d, w, t[name])
+        let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
+        try await ctx.waitUntil("page \(name) loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+        // The pointer off the bars: no hover, no tooltip.
+        await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+      }
+      /// `id`'s popup is open for B and hangs from `anchor`; then it closes.
+      @MainActor func popupHangs(from anchor: NSRect, _ id: String, _ what: String) async throws {
+        try await ctx.waitUntil("\(id)'s popup is B's and hangs from \(what)", timeout: 10) {
+          guard system.popup?.extensionID == id, system.popup?.workspaceID == wsB, let card = frame("extension.popover") else { return false }
+          return card.maxY <= anchor.minY + 1 && anchor.minY - card.maxY < 24 && card.minX <= anchor.midX && anchor.midX <= card.maxX
+        }
+        system.closePopup()
+        try await ctx.waitUntil("the popup closes", timeout: 3) { system.popup == nil }
+      }
+
+      // The same one pinned in both: after the switch the icon is B's, and its popup is B's, hanging from it.
+      let shared = made[0].id
+      for ws in [wsA, wsB] { model.setPinned(shared, in: ws, pinned: true) }
+      try await front(a, "a")
+      try await ctx.waitUntil("A's icon", timeout: 5) { icon(a.ws, shared) != nil }
+      try await front(b, "b")
+      try await ctx.waitUntil("B's icon, none of A's", timeout: 5) { icon(b.ws, shared) != nil && icon(a.ws, shared) == nil }
+      await ctx.sleep(0.4)
+      let sharedIcon = try ctx.unwrap(icon(b.ws, shared), "B's icon")
+      await E2EInput.click(at: middle(sharedIcon), in: w)
+      try await popupHangs(from: sharedIcon, shared, "B's icon")
+
+      // Four pinned in both, in the same order: after the switch the puzzle and the icons are B's.
+      for info in made.dropFirst() { for ws in [wsA, wsB] { model.setPinned(info.id, in: ws, pinned: true) } }
+      let four = model.pinnedExtensions(in: wsB).map(\.id)
+      try ctx.require(four.count == 4 && model.pinnedExtensions(in: wsA).map(\.id) == four, "the same four pinned in both",
+                      "\(four) / \(model.pinnedExtensions(in: wsA).map(\.id))")
+      try await front(a, "a")
+      try await ctx.waitUntil("A's puzzle", timeout: 5) { puzzle(a.ws) != nil }
+      try await front(b, "b")
+      try await ctx.waitUntil("B's puzzle and icons, none of A's", timeout: 5) {
+        puzzle(b.ws) != nil && puzzle(a.ws) == nil && four.prefix(2).allSatisfy { icon(b.ws, $0) != nil && icon(a.ws, $0) == nil }
+      }
+      await ctx.sleep(0.4)
+      let bPuzzle = try ctx.unwrap(puzzle(b.ws), "B's puzzle")
+      let second = try ctx.unwrap(icon(b.ws, four[1]), "B's 2nd icon")
+      await E2EInput.click(at: middle(second), in: w)
+      try await popupHangs(from: second, four[1], "B's 2nd icon")
+
+      @MainActor func openDropdown() async throws {
+        await E2EInput.hover(to: middle(bPuzzle), in: w)
+        await ctx.sleep(0.2)
+        await E2EInput.click(at: middle(bPuzzle), in: w)
+        try await ctx.waitUntil("B's dropdown with the 3rd and 4th", timeout: 3) {
+          four.dropFirst(2).allSatisfy { windowShowing("workspaceSettings.extension.\($0)") != nil }
+        }
+        await ctx.sleep(0.4)
+      }
+      // The 4th from B's dropdown: its popup is B's, hanging from B's puzzle.
+      try await openDropdown()
+      let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(four[3])"), "the 4th's tile")
+      await E2EInput.click(at: middle(tile), in: tw)
+      try await popupHangs(from: bPuzzle, four[3], "B's puzzle")
+
+      // Its badge unpins it in B only: B's puzzle goes and its 3rd icon comes; A keeps its puzzle.
+      try await openDropdown()
+      let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(four[3])"), "the 4th's pin badge")
+      await E2EInput.click(at: middle(badge), in: pw)
+      try await ctx.waitUntil("the badge unpins it in B", timeout: 3) { !model.isPinned(four[3], in: wsB) }
+      ctx.expect(model.isPinned(four[3], in: wsA), "still pinned in A")
+      try await ctx.waitUntil("B's puzzle goes, its 3rd icon comes", timeout: 3) { puzzle(b.ws) == nil && icon(b.ws, four[2]) != nil }
+      try await front(a, "a")
+      try await ctx.waitUntil("A's puzzle back, none of B's", timeout: 5) {
+        puzzle(a.ws) != nil && icon(a.ws, four[2]) == nil && icon(b.ws, four[0]) == nil
+      }
+    }
   }
 
   /// An unpacked extension written to a temporary folder: a manifest with an action, and its icon, `symbol` in white on a

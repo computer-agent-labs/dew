@@ -743,6 +743,11 @@ final class TwinTitlePill: NSView {
         addSubview(cluster, positioned: .below, relativeTo: copyLink)
         extensionCluster = cluster
       }
+    } else if let cluster = extensionCluster {
+      // No page (`TopBarMainSegment(tab:)`'s `if let tab`): today's row is gone, and with it its icons' frames, the
+      // puzzle's and a waiting "New extension!" (which held the top bar). Made again with the next page.
+      extensionCluster = nil
+      cluster.removeFromSuperview()
     }
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
     pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"

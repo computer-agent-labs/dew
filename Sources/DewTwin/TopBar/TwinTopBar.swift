@@ -106,9 +106,8 @@ final class TwinTopBar: NSView {
     // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
     // `.dewAgentButton`, `.focusModeButton`).
     HintAnchors.tag(lazySearch, .lazySearchButton)
-    // Ask Dew's: the one in its place (`dewAgentInSidebar`, `updateRows`).
-    HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
-    HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar)
+    // Ask Dew's: the one in its place, the sidebar's row's only while it's live (`tagDewAgent`).
+    tagDewAgent()
     HintAnchors.tag(focusMode, .focusModeButton)
     sidebarRow.barProbe = sidebarProbe
     for cluster in [rightCluster, sidebarRow] {
@@ -555,15 +554,23 @@ final class TwinTopBar: NSView {
 
   /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
   /// in layout (a pill taking a new page starts observing it).
-  /// Which Ask Dew Tips point at, as last tagged (`updateRows`).
+  /// Which Ask Dew Tips point at, as last tagged (`tagDewAgent`).
   private var shownDewAgentInSidebar = true
+  private var taggedDewAgentLive: Bool?
+
+  /// Tips point at the Ask Dew in its place: the top bar's buttons', or the sidebar's row's while its segment is live
+  /// (under the floating panel, the panel header's copy has the tag; both registered, Tips could point at the covered one).
+  private func tagDewAgent() {
+    let live = leftSegment.isLive
+    guard shown.dewAgentInSidebar != shownDewAgentInSidebar || live != taggedDewAgentLive else { return }
+    shownDewAgentInSidebar = shown.dewAgentInSidebar
+    taggedDewAgentLive = live
+    HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
+    HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar && live)
+  }
 
   private func updateRows() {
-    if shown.dewAgentInSidebar != shownDewAgentInSidebar {
-      shownDewAgentInSidebar = shown.dewAgentInSidebar
-      HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
-      HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar)
-    }
+    tagDewAgent()
     let split = self.split
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons.
@@ -709,6 +716,8 @@ final class TwinTopBar: NSView {
   private func tipsFollowSegments() {
     let left = leftSegment.isLive, main = mainSegment.isLive
     let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
+    // Ask Dew's tag follows the left segment (it registers with Tips, so after the layout too).
+    if left != tipsLeftLive { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.tagDewAgent() } } }
     tipsLeftLive = left
     tipsMainLive = main
     guard leftWent || mainWent else { return }

@@ -16,9 +16,23 @@ final class TwinExtensionPillCluster: NSView {
   var workspaceID: UUID {
     didSet {
       guard workspaceID != oldValue else { return }
+      // Each icon, the puzzle and the ghost act on their own workspace (today's `ExtensionPillCluster` hands every child
+      // the new one each pass): the old workspace's go at once, with no fade, and the new one's are made at their places.
+      removeChildren()
       observation?.resync()
       sync()
     }
+  }
+
+  /// Every icon, the puzzle and the ghost (and any still fading out) gone at once: no frame reported, no popover left.
+  private func removeChildren() {
+    for view in icons.values { view.leave() }
+    puzzle?.leave()
+    icons = [:]
+    puzzle = nil
+    ghost = nil
+    order = []
+    for view in subviews { view.removeFromSuperview() }
   }
   /// The pinned icons and the open, unpinned one, by id (`t:` before the open one's: a pin that comes while it's open
   /// fades the open one out and the pinned one in, as today's two views do).
@@ -640,6 +654,8 @@ final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     button.setAccessibilityLabel("More extensions")
     button.setAccessibilityIdentifier("extension.overflow")
     button.action = { [weak self] in self?.toggle() }
+    // A SwiftUI button: a Full Keyboard Access stop (Tab reaches it, Space opens its dropdown, a focus ring on it).
+    button.keyboardFocusable = true
     addSubview(button)
     tip = TwinToolTip(on: button, app: app) { [DewToolTip("More extensions")] }
     E2EViewFramesTwin.tag(self, "extension.overflow.\(workspaceID.uuidString)")
@@ -678,6 +694,7 @@ final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     ancestorObservers.removeAll()
     E2EViewFramesTwin.untag(self)
     button.setAccessibilityElement(false)
+    button.keyboardFocusable = false
     popover?.close()
     system.reportPuzzleFrame(nil, owner: owner)
     lastReported = nil
@@ -691,7 +708,18 @@ final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     chip.frame = bounds.insetBy(dx: 0, dy: 3)
     chip.backgroundColor = NSColor.labelColor.opacity(0.1).cgColor(in: effectiveAppearance)
     report()
+    // Its dropdown hangs from it: moved in the window (the pill folding again, the window resizing), it follows.
+    if let popover, popover.isShown, window != nil {
+      let inWindow = convert(bounds, to: nil)
+      if inWindow != placedAt {
+        placedAt = inWindow
+        popover.reposition()
+      }
+    }
   }
+
+  /// Where in its window the open dropdown was last placed from.
+  private var placedAt: CGRect?
 
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
@@ -753,12 +781,9 @@ final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     controller.view = content
     let popover = DewPopover()
     popover.behavior = .transient
-    // In the window's light or dark, not the page band's (`inWindowAppearance`).
-    let dark = app.palette.resolvedColorScheme == .dark
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    popover.appearance = NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
-                                      : (dark ? .darkAqua : .aqua))
-    content.appearance = popover.appearance
+    // In the window's light or dark, not the page band's (`inWindowAppearance`), again at a theme switch.
+    content.appearanceChanged = { [weak popover] in popover?.appearance = $0 }
+    content.followAppearance()
     popover.contentViewController = controller
     popover.contentSize = content.fittingSize
     content.sizeChanged = { [weak popover, weak content] in
@@ -770,12 +795,17 @@ final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
     popover.show(relativeTo: bounds, of: self, side: .bottom)
     self.popover = popover
     list = content
+    placedAt = window.map { _ in convert(bounds, to: nil) }
+    // The dropdown's window takes the keyboard as it opens; with Full Keyboard Access its first tile has it, ringed, as
+    // today's SwiftUI dropdown's has.
+    if let first = content.firstKeyView { content.window?.makeFirstResponder(first) }
     needsLayout = true
   }
 
   func popoverDidClose(_ notification: Notification) {
     popover = nil
     list = nil
+    placedAt = nil
     needsLayout = true
   }
 }
@@ -814,8 +844,28 @@ final class TwinExtensionPillOverflowList: NSView {
     E2EViewFramesTwin.tag(self, "extension.overflow.list")
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       self?.colors = colors
+      self?.followAppearance()
       self?.needsLayout = true
     }
+    schemeObservation = TwinObservation(value: { [weak app] in app?.palette.resolvedColorScheme == .dark },
+                                        changed: { [weak self] _ in self?.followAppearance() })
+  }
+
+  /// The popover's appearance, given to it as the theme switches (`followAppearance`).
+  var appearanceChanged: ((NSAppearance?) -> Void)?
+  private var schemeObservation: TwinObservation?
+
+  /// The window's light or dark (`inWindowAppearance`; the high-contrast one with Increase contrast), on the list and its
+  /// popover.
+  func followAppearance() {
+    let dark = app.palette.resolvedColorScheme == .dark
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    let look = NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+                            : (dark ? .darkAqua : .aqua))
+    guard appearance?.name != look?.name else { return }
+    appearance = look
+    appearanceChanged?(look)
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -850,6 +900,9 @@ final class TwinExtensionPillOverflowList: NSView {
     }
     needsLayout = true
   }
+
+  /// The first tile, when it takes the keyboard (Full Keyboard Access on).
+  var firstKeyView: NSView? { ordered.first.flatMap { $0.acceptsFirstResponder ? $0 : nil } }
 
   override var fittingSize: NSSize {
     let n = CGFloat(ordered.count)
@@ -1503,6 +1556,24 @@ final class TwinExtensionSettingsTile: NSView {
   }
   override func accessibilityPerformPress() -> Bool { open(); return true }
 
+  // A SwiftUI button: with Full Keyboard Access a Tab stop (then its pin badge), AppKit's focus ring round the tile's
+  // r8 plate; Space or Return opens it.
+  override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && info != nil }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  override var focusRingMaskBounds: NSRect { CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile) }
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile), xRadius: 8, yRadius: 8).fill()
+  }
+  override func keyDown(with event: NSEvent) {
+    guard TwinExtensionSettingsTile.isPress(event) else { return super.keyDown(with: event) }
+    open()
+  }
+
+  /// Space or Return with no ⌘, ⌥ or ⌃: a focused button's press.
+  static func isPress(_ event: NSEvent) -> Bool {
+    event.modifierFlags.intersection([.command, .option, .control]).isEmpty && [" ", "\r"].contains(event.charactersIgnoringModifiers ?? "")
+  }
+
   /// The settings close first: the extension's popup hangs from the top bar, under them.
   private func open() {
     guard let info else { return }
@@ -1566,6 +1637,17 @@ final class TwinExtensionSettingsTile: NSView {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
     }
     override func accessibilityPerformPress() -> Bool { tap?(); return true }
+
+    // Its own SwiftUI button: a Full Keyboard Access stop after its tile, ringed round its circle; Space or Return pins or
+    // unpins.
+    override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && tap != nil }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
+    override func keyDown(with event: NSEvent) {
+      guard TwinExtensionSettingsTile.isPress(event) else { return super.keyDown(with: event) }
+      tap?()
+    }
   }
 }
 
