@@ -592,8 +592,7 @@ public final class TabRuntime {
       // checks, and `browserDidStartMainDocument` through the delegate. MockBrowserEngine, WebKit, incognito (needs content
       // settings applied before first request), and custom-UA tabs (needs DevTools Emulation override first) stay eager.
       let deferCreationUntilLoad = pageEngine == .chromium && !(engine.underlying is MockBrowserEngine) && !profile.isIncognito && customUA == nil
-      let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                                 startsHidden: startsHidden, engine: pageEngine,
+      let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: startsHidden, engine: pageEngine,
                                  deferCreationUntilLoad: deferCreationUntilLoad,
                                  initialSize: preferredBrowserSize?(tab) ?? .zero)
       handle = engine.createBrowser(config)
@@ -647,9 +646,8 @@ public final class TabRuntime {
 
   private func createArmedSpare(for profile: ProfileKind, preferredSize: CGSize) {
     guard !quitting, spareBrowser == nil else { return }
-    let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                               startsHidden: true, deferCreationUntilLoad: false, initialSize: preferredSize,
-                               emptySpare: true)
+    let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, deferCreationUntilLoad: false,
+                               initialSize: preferredSize, emptySpare: true)
     let handle = engine.createBrowser(config)
     handle.delegate = delegateProxy
     spareBrowser = (profile: profile, handle: handle)
@@ -806,7 +804,9 @@ public final class TabRuntime {
   public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
     comebacks.unloaded(tab)
     retiringFocus.remove(tab.id)
+    retiringFocusWindows[tab.id] = nil
     finishEngineSwitch(of: tab)
+    unshownBrowsers.removeValue(forKey: tab.id)?.close(force: true)
     crossEngineBack[tab.id] = nil
     if let handle = browsers[tab.id] { forgetCertificateWarning(registeredID(of: handle)) }
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
@@ -2118,6 +2118,11 @@ public final class TabRuntime {
   /// page under it. And the tabs whose old page held the keyboard: the new page gets it when it shows.
   private var retiringCovers: [UUID: EngineSwitchCover] = [:]
   private var retiringFocus: Set<UUID> = []
+  /// The window each of those asks is for: a person's ask in a window drops the others there (`defersFocus`).
+  private var retiringFocusWindows: [UUID: ObjectIdentifier] = [:]
+  /// A switch undone before its Chromium page showed, to a WebKit page: that page, off screen and stopped, stays live
+  /// until the WebKit page's cookie port no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
+  private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
   static let engineSwitchCoverLimit: Duration = .seconds(3)
   /// Per tab, the one Back entry an engine switch leaves (one cross-engine Back entry): the page
   /// it left (its address and engine), or, for the same page loaded again in the other engine, the one before it. Back
@@ -2128,47 +2133,59 @@ public final class TabRuntime {
   private(set) var engineSwitchSerials: [UUID: Int] = [:]
 
   /// The view to show for `tab`: the page it's leaving while its replacement in the other engine loads, else its page's
-  /// (a WebKit replacement holds the page it's leaving itself, `switchEngine`).
+  /// (a replacement holds the page it's leaving itself, `switchEngine`).
   public func shownView(for tab: BrowserTab) -> NSView? {
     guard let cover = retiringCovers[tab.id], cover.superview !== browsers[tab.id]?.view else { return browsers[tab.id]?.view }
     return cover
   }
 
-  /// Loads `url` in `tab` again in the other engine: a new page in the tab's profile, made with the old page's colour
-  /// behind it. The old page stays on screen (muted, stopped, no longer the tab's) until the new one's first document
-  /// draws (`finishEngineSwitch`), so the switch shows no blank frame. Back returns to the page it left
-  /// (`crossEngineBack`; `recordsBack` false: this switch is that Back).
+  /// Loads `url` in `tab` again in the other engine: a new page in the tab's profile. The old page stays on screen
+  /// (muted, stopped, no longer the tab's) until the new one's first document draws (`finishEngineSwitch`), so the switch
+  /// shows no blank frame. Back returns to the page it left (`crossEngineBack`; `recordsBack` false: this switch is that
+  /// Back).
   public func switchEngine(_ tab: BrowserTab, to pageEngine: PageEngine, url: URL, recordsBack: Bool = true) {
     guard let old = browsers[tab.id] else { return }
     guard old.pageEngine != pageEngine else { old.load(url); return }
-    // A switch still showing the page before: that page's keyboard goes to this switch's new page.
-    let focusCarried = retiringFocus.remove(tab.id) != nil
-    finishEngineSwitch(of: tab)
+    // A switch still showing the page before: that page's keyboard goes to this switch's new page, and that page stays
+    // on screen, over this one; the earlier switch's page, never shown, goes (and the earlier backstop with it).
+    let focusCarried = retiringFocus.remove(tab.id) != nil, focusWindow = retiringFocusWindows.removeValue(forKey: tab.id)
+    let shown = retiringBrowsers.removeValue(forKey: tab.id).flatMap { page in retiringCovers.removeValue(forKey: tab.id).map { (page, $0) } }
+    if shown != nil { tab.liveState.browserGeneration &+= 1 } else { finishEngineSwitch(of: tab) }
     engineSwitchSerials[tab.id, default: 0] &+= 1
     if recordsBack { recordCrossEngineBack(of: tab, leaving: old, for: url) }
     let wasVisible = visibleTabIDs.contains(tab.id)
-    let background = old.state.pageBackgroundColor ?? old.state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
-    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, backgroundColor: background,
-                                                    startsHidden: !wasVisible, engine: pageEngine))
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, startsHidden: !wasVisible,
+                                                    engine: pageEngine))
     browsers.removeValue(forKey: tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     old.delegate = nil
     old.setAudioMuted(true)
     old.stopLoading()
     if tab.liveState.isInPictureInPicture { old.exitPictureInPicture() }
-    retiringBrowsers[tab.id] = old
     // The old page stays to look at only: under a cover that takes every click, scroll and accessibility query, and
     // without the keyboard (the new page gets it when it shows, if the old one had it).
-    old.setIgnoresMouseMoves(true)
     if focusCarried || Self.holdsFocus(old.view) {
       retiringFocus.insert(tab.id)
+      retiringFocusWindows[tab.id] = old.view.window.map(ObjectIdentifier.init) ?? focusWindow
       old.view.window?.makeFirstResponder(nil)
     }
-    let cover = EngineSwitchCover(frame: old.view.frame)
-    old.view.superview?.addSubview(cover, positioned: .above, relativeTo: old.view)
-    old.view.frame = cover.bounds
-    old.view.autoresizingMask = [.width, .height]
-    cover.addSubview(old.view)
+    let cover: EngineSwitchCover
+    if case let (page, shownCover)? = shown {
+      shownCover.removeFromSuperview()
+      old.view.removeFromSuperview()
+      webKitRouting.browserClosed(old)
+      if pageEngine == .webkit { unshownBrowsers.updateValue(old, forKey: tab.id)?.close(force: true) } else { old.close(force: true) }
+      retiringBrowsers[tab.id] = page
+      cover = shownCover
+    } else {
+      retiringBrowsers[tab.id] = old
+      old.setIgnoresMouseMoves(true)
+      cover = EngineSwitchCover(frame: old.view.frame)
+      old.view.superview?.addSubview(cover, positioned: .above, relativeTo: old.view)
+      old.view.frame = cover.bounds
+      old.view.autoresizingMask = [.width, .height]
+      cover.addSubview(old.view)
+    }
     retiringCovers[tab.id] = cover
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
@@ -2179,14 +2196,13 @@ public final class TabRuntime {
     onBrowserGone?(tab.id)
     tab.liveState.protectedVideoBar = nil
     attach(handle, to: tab)
-    // A WebKit page draws, and runs the animation frames its paint check waits for, only in a window: it goes on screen
-    // at once, with the page it replaces on top of it (inside its view) until it drew. It takes no input until it shows
-    // (`WebKitBrowserHandle`); a Chromium page isn't on screen until then.
-    if pageEngine == .webkit {
-      cover.frame = handle.view.bounds
-      cover.autoresizingMask = [.width, .height]
-      handle.view.addSubview(cover)
-    }
+    // A page draws, and runs the animation frames its draw check waits for, only in a window: it goes on screen at once,
+    // with the page it replaces on top of it (inside its view) until it drew. Underneath, it starts on the engine's white
+    // base (`dew::PageBaseColor`), never the old page's colour: shown before it drew, a dark page to a dark page flashed
+    // white. It takes no input until it shows (the cover takes the pointer; WebKit: `WebKitBrowserHandle`).
+    cover.frame = handle.view.bounds
+    cover.autoresizingMask = [.width, .height]
+    handle.view.addSubview(cover)
     if wasVisible { handle.setVisible(true) }
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
@@ -2198,10 +2214,18 @@ public final class TabRuntime {
       self.finishEngineSwitch(of: tab)
     }
     if pageEngine == .webkit {
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old)
+      let tabID = tab.id
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old) { [weak self, weak old] in
+        guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
+        self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
+      }
     } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
       appliedUserAgents[tab.id] = userAgent
-      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+      // Only while it's still the tab's page (a switch undone meanwhile closed it).
+      handle.setUserAgentOverride(userAgent) { [weak self, weak handle, weak tab] in
+        guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
+        handle.load(url)
+      }
     } else {
       handle.load(url)
     }
@@ -2250,7 +2274,47 @@ public final class TabRuntime {
     webKitRouting.browserClosed(old)  // its delegate went at the switch: no close reaches routing by itself
     old.close(force: true)
     tab.liveState.browserGeneration &+= 1
+    retiringFocusWindows[tab.id] = nil
     if retiringFocus.remove(tab.id) != nil, let handle = browsers[tab.id] { focusWhenShown(handle) }
+  }
+
+  /// A Chromium page an engine switch made committed its document: the page it left goes once this one has drawn its
+  /// content (`drawnAfterContent`), as a WebKit page's paint check lets it go. A failed answer (the document went), a
+  /// later document or another page meanwhile leaves it to the next commit or the backstop (`engineSwitchCoverLimit`).
+  /// The new browser's first blank document isn't the page (`DewBrowser`'s `mainDocumentCommitted:`): its real one follows.
+  func finishEngineSwitchWhenDrawn(of tab: BrowserTab, _ browser: any BrowserHandle) {
+    guard retiringBrowsers[tab.id] != nil, browser.addresses.document?.absoluteString.hasPrefix("about:blank") != true else { return }
+    let document = tab.liveState.documentGeneration
+    Task { @MainActor [weak self, weak tab, weak browser] in
+      let drawn = (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1"
+      guard drawn, let self, let tab, let browser, self.browsers[tab.id] === browser,
+            tab.liveState.documentGeneration == document else { return }
+      self.finishEngineSwitch(of: tab)
+    }
+  }
+
+  /// Resolves once the document's HTML is parsed (its own background known) and two frames drew after it.
+  static let drawnAfterContent = """
+    new Promise(r => { const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => r(1)));
+      document.readyState === 'loading' ? addEventListener('DOMContentLoaded', drawn, { once: true }) : drawn(); })
+    """
+
+  /// A keyboard ask for `tab`'s page while an engine switch's cover still shows the page before: it waits, and the
+  /// page gets the keyboard when it shows (`finishEngineSwitch`). `explicit` (a person's ask): from wherever it is now,
+  /// and the last word in `window`: an ask waiting there behind another cover is dropped.
+  public func defersFocus(of tab: BrowserTab, explicit: Bool, in window: NSWindow?) -> Bool {
+    let id = window.map(ObjectIdentifier.init)
+    if explicit, let id {
+      for other in retiringFocus where retiringFocusWindows[other] == id {
+        retiringFocus.remove(other)
+        retiringFocusWindows[other] = nil
+      }
+    }
+    guard retiringBrowsers[tab.id] != nil else { return false }
+    retiringFocus.insert(tab.id)
+    retiringFocusWindows[tab.id] = id ?? retiringFocusWindows[tab.id]
+    if explicit { window?.makeFirstResponder(nil) }
+    return true
   }
 
   /// `view` or a view in it has the keyboard.
@@ -3975,8 +4039,13 @@ public final class TabRuntime {
       if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: committedURL)
-      // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`).
-      if !browser.state.awaitsFirstDraw { runtime.finishEngineSwitch(of: tab) }
+      // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`; a
+      // Chromium page: `finishEngineSwitchWhenDrawn`).
+      if browser.pageEngine == .chromium {
+        runtime.finishEngineSwitchWhenDrawn(of: tab, browser)
+      } else if !browser.state.awaitsFirstDraw {
+        runtime.finishEngineSwitch(of: tab)
+      }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
       runtime.onDocumentLoadStarted?(tab.id)
     }

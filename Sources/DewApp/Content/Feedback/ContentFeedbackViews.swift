@@ -19,9 +19,24 @@ struct ErrorPageView: View {
   @State private var cardSize = CGSize.zero
 
   private var content: ErrorPageContent? {
+    if let local {
+      return ErrorPageContent(icon: "💤", title: local.title, text: local.text, action: .reload)
+    }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
+  }
+
+  /// A page served from this Mac whose connection was refused: its server isn't running. Names the project that last
+  /// served it when Dew remembers one.
+  /// With "Show the project behind local pages" off, Dew's usual card, with no port check (2026-11-24).
+  private var localAddress: LocalAddress? {
+    guard error.code == ErrorPageContent.NetError.connectionRefused, app.localProjects.isOn else { return nil }
+    return LocalAddress(error.failedURL ?? tab.url)
+  }
+
+  private var local: LocalProjectCopy.Refused? {
+    localAddress.map { LocalProjectCopy.refused($0, remembered: app.localProjects.remembered(for: error.failedURL ?? tab.url)) }
   }
 
   /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`): the page's own menu can't open over the card.
@@ -37,7 +52,23 @@ struct ErrorPageView: View {
   private var compact: Bool { offersGame && (cardSize.height < 420 || cardSize.width < 360) }
 
   var body: some View {
-    ErrorCardView(content: content, compact: compact, mainStyle: tab.displayInSideView ? .mainAlt : .main, perform: perform) {
+    // A refused local page with a project: Open in the person's terminal (and Copy its command) in place of the action.
+    let folder = local?.folder
+    ErrorCardView(content: content, compact: compact, mainStyle: tab.displayInSideView ? .mainAlt : .main,
+                  showsAction: folder == nil, perform: perform) {
+      if let folder {
+        // The project's folder in the person's terminal; its command to paste there.
+        ContentNavigationButton(title: "Open in \(terminalName)", style: tab.displayInSideView ? .mainAlt : .main) {
+          openTerminal(folder)
+        }
+        .accessibilityIdentifier("content.errorPage.openTerminal")
+        .e2eFrame("content.errorPage.openTerminal")
+        if let command = local?.command {
+          ContentNavigationButton(title: "Copy “\(command)”", style: .cancelOn(palette.background)) { copy(command) }
+            .accessibilityIdentifier("content.errorPage.copyCommand")
+            .e2eFrame("content.errorPage.copyCommand")
+        }
+      }
       if offersGame {
         // Chrome has its dinosaur; Dew has raccoons.
         RaccoonPlayButton(fillSpace: true, offeredBy: tab)
@@ -55,6 +86,42 @@ struct ErrorPageView: View {
     .accessibilityIdentifier("content.errorPage")
     .e2eFrame("content.errorPage")
     .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+    // A local page's server isn't running: its project button says so (`LocalProjects.refused`), and the page's retry
+    // goes the moment its port answers (a connect to the loopback port each second while this card shows, half an hour
+    // at most), through the error card's own retries (`ErrorAutoRetry.retryNow`), as when the connection comes back.
+    .task(id: localAddress) {
+      guard let address = localAddress else { return }
+      app.localProjects.refused(error.failedURL ?? tab.url)
+      guard address.isLoopback || address.host.hasSuffix(".localhost") else { return }
+      let port = address.port
+      for _ in 0..<1800 {
+        try? await Task.sleep(for: .seconds(1))
+        if Task.isCancelled { return }
+        app.localProjects.portChecks += 1
+        let up = await Task.detached(priority: .utility) { PortProbe.isListening(port: port) }.value
+        if Task.isCancelled { return }
+        guard up else { continue }
+        // A page the retries don't follow (none started yet): its own reload, once.
+        if !app.runtime.errorRetry.tracks(tab.id) { app.runtime.reload(tab); return }
+        app.runtime.errorRetry.retryNow(tab.id)
+      }
+    }
+  }
+
+  private var terminalName: String {
+    ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: app.services.machineDefaults)?.name ?? "Terminal"
+  }
+
+  private func openTerminal(_ folder: URL) {
+    let defaults = app.services.machineDefaults
+    guard let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) else { return }
+    ProjectApps.open(folder, with: terminal, key: ProjectApps.terminalKey, defaults: defaults)
+  }
+
+  private func copy(_ command: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(command, forType: .string)
+    app.toasts.post(Toast(title: "Copied command", text: command, icon: "doc.on.doc", iconColorRole: .accent))
   }
 
   static let openInChromium = "Open in Chromium"
@@ -113,6 +180,8 @@ struct ErrorCardView<Extra: View>: View {
   let content: ErrorPageContent?
   let compact: Bool
   let mainStyle: ContentNavigationButton.Style
+  /// The main action's button; off when `extra` puts others in its place (a refused local page's Open in Terminal).
+  var showsAction = true
   let perform: (ErrorPageContent.Action) -> Void
   @ViewBuilder let extra: () -> Extra
 
@@ -139,8 +208,10 @@ struct ErrorCardView<Extra: View>: View {
 
         // One set: every button as wide as the widest (each fills the stack, which is only as wide as its widest).
         VStack(spacing: compact ? 6 : 10) {
-          ContentNavigationButton(title: content.action.rawValue, style: mainStyle) { perform(content.action) }
-            .e2eFrame("content.errorPage.action")
+          if showsAction {
+            ContentNavigationButton(title: content.action.rawValue, style: mainStyle) { perform(content.action) }
+              .e2eFrame("content.errorPage.action")
+          }
           if let proceed = content.proceed {
             ContentNavigationButton(title: proceed.rawValue, style: .cancelOn(palette.background)) { perform(proceed) }
               .accessibilityIdentifier("content.errorPage.proceed")

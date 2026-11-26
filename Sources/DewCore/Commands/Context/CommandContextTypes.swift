@@ -341,6 +341,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.
   case peekAppletLinks, peekLockedPageLinks
+  /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
+  case localProjects
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).
   case allowCommandLineControl
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.

@@ -1292,7 +1292,10 @@ final class TwinExtensionPopoverCard: NSView {
   let extensionID: String
   private let app: AppState
   private let system: ExtensionsSystem
-  private let glassHost = NSView()
+  /// Flipped as the card is: its mask and fill take the card's top-down path. A plain (unflipped) host laid them out
+  /// bottom-up, so the glass and fill covered the strip above the card as a second, taller card and the arrow hung
+  /// from the bottom, under the page, leaving only the edge's small arrow above.
+  private let glassHost = TwinExtensionSuggestionsFlipped()
   private let elevation = TwinG3Elevation(high: true)
   private var glass: NSView?
   private let fill = TwinStillShapeLayer()

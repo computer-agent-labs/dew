@@ -8,9 +8,33 @@ import DewCore
 /// (`PassiveHostingView`, today's hosting view's name: the E2E finds it by it) that fades in over 0.2 s when it comes and
 /// out over 0.2 s when hover mode ends, then leaves the window (`FadingDropTargetView.fade`). It takes no clicks (the drag
 /// engine hit-tests its frame, `dropFrames.splitScreen`).
+///
+/// With the split screen open it is also a pane's card as a drop target (`PaneDropTarget`, main 0a224a558): over the main
+/// card while a side page is dragged (by its title in the top bar or its row) it sends it to Main, with the arrow to the
+/// left and the main accent; over the side card a main page goes to the split screen. Those two watch the drag
+/// themselves (`DragController.otherPaneTakes`), at the card the root last gave them (`place`), so a drag's start and
+/// end lay out only them, as today's own view.
 @MainActor
 final class TwinSplitDropTarget: NSView {
+  /// Which drop it is, and the drag engine's frame it registers.
+  enum Slot {
+    /// Hover mode's drop area over a closed split screen (`dropFrames.splitScreen`).
+    case splitScreen
+    /// The main card, a side page dragged (`dropFrames.mainCard`, `.splitScreen(toSide: false)`).
+    case mainCard
+    /// The side card, a main page dragged (`dropFrames.sideCard`, `.splitScreen(toSide: true)`).
+    case sideCard
+
+    var toSide: Bool { self != .mainCard }
+  }
+
   private let app: AppState
+  let slot: Slot
+  /// A pane's target: the other pane's page is dragged and its card takes it (read under `wantObservation`).
+  private var wantObservation: TwinObservation?
+  private var paneWanted = false
+  /// The card the root last placed a pane's target at (nil: no card there).
+  private var paneCard: (rect: CGRect, radius: CGFloat)?
   /// What shows now; nil while hidden (one fading out is no longer it).
   private var content: PassiveHostingView?
   /// Shown since the last `show(nil)`: the content comes just after the root's layout pass that asks for it.
@@ -24,8 +48,9 @@ final class TwinSplitDropTarget: NSView {
     var accentAlt: NSColor
   }
 
-  init(app: AppState) {
+  init(app: AppState, slot: Slot = .splitScreen) {
     self.app = app
+    self.slot = slot
     super.init(frame: .zero)
     wantsLayer = true
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
@@ -34,13 +59,37 @@ final class TwinSplitDropTarget: NSView {
       self.content?.needsLayout = true
     })
     shown = readShown()
+    if slot != .splitScreen {
+      wantObservation = TwinObservation(value: { [weak self] in self?.readWanted() ?? false }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.paneWanted = self.readWanted()
+        self.showPane()
+      })
+      paneWanted = readWanted()
+    }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   private func readShown() -> Shown {
-    Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true), accentAlt: app.palette.accentAlt)
+    Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: slot.toSide), accentAlt: app.palette.accentAlt)
+  }
+
+  /// `PaneDropTarget`'s `if`: a page of the other pane dragged (no applet), and that pane's card takes it.
+  private func readWanted() -> Bool {
+    guard let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil, tab.displayInSideView != slot.toSide else { return false }
+    return DragController.otherPaneTakes(tab, app: app)
+  }
+
+  /// A pane's target over `card` (nil: that card isn't there), from the root's layout pass; shown while it's wanted.
+  func place(_ card: CGRect?, cornerRadius: CGFloat) {
+    paneCard = card.map { ($0, cornerRadius) }
+    showPane()
+  }
+
+  private func showPane() {
+    if paneWanted, let paneCard { show(paneCard.rect, cornerRadius: paneCard.radius) } else { show(nil, cornerRadius: 0) }
   }
 
   override var isFlipped: Bool { true }
@@ -89,6 +138,7 @@ final class TwinSplitDropTarget: NSView {
         view.radius = cornerRadius
         view.frame = self.bounds
         view.autoresizingMask = [.width, .height]
+        view.toSide = self.slot.toSide
         view.shown = { [weak self] in self?.shown ?? Shown(hovered: false, accentAlt: .clear) }
         self.addSubview(view)
         self.content = view
@@ -99,14 +149,18 @@ final class TwinSplitDropTarget: NSView {
   }
 
   private func registerDropFrame(_ frame: CGRect?) {
-    let app = self.app
+    let app = self.app, key: WritableKeyPath<SidebarDropFrames, CGRect?> = switch slot {
+      case .splitScreen: \.splitScreen
+      case .mainCard: \.mainCard
+      case .sideCard: \.sideCard
+    }
     if frame == nil {
       DispatchQueue.main.async { [weak app] in
-        MainActor.assumeIsolated { if let app, app.sidebar.dropFrames.splitScreen != nil { app.sidebar.dropFrames.splitScreen = nil } }
+        MainActor.assumeIsolated { if let app, app.sidebar.dropFrames[keyPath: key] != nil { app.sidebar.dropFrames[keyPath: key] = nil } }
       }
-    } else if app.sidebar.dropFrames.splitScreen != frame {
+    } else if app.sidebar.dropFrames[keyPath: key] != frame {
       // Already just after the layout pass (`appear`).
-      app.sidebar.dropFrames.splitScreen = frame
+      app.sidebar.dropFrames[keyPath: key] = frame
     }
   }
 
@@ -150,6 +204,8 @@ final class PassiveHostingView: NSView {
   private var shownTarget: Bool?
   /// Its drop target's stored state (`TwinSplitDropTarget.Shown`).
   var shown: () -> TwinSplitDropTarget.Shown = { .init(hovered: false, accentAlt: .clear) }
+  /// The arrow toward the split screen (and the side accent), or toward Main (the main accent): `SplitScreenDropTargets.toSide`.
+  var toSide = true
   var radius: CGFloat = 0 {
     didSet {
       guard radius != oldValue else { return }
@@ -190,8 +246,9 @@ final class PassiveHostingView: NSView {
     let ease = shownTarget == nil || shownTarget == hovered ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
     shownTarget = hovered
     TwinLayerMotion.replace(tint, "backgroundColor", to: shown.accentAlt.opacity(hovered ? 0.3 : 0.1).cgColor(in: appearance), animation: ease)
-    let ink: NSColor = hovered ? .accentSide : NSColor.secondaryLabelColor.opacity(0.4)
-    if let image = TwinSymbols.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 30, weight: .medium, color: ink,
+    let ink: NSColor = hovered ? (toSide ? .accentSide : .accentMain) : NSColor.secondaryLabelColor.opacity(0.4)
+    let symbol = toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left"
+    if let image = TwinSymbols.image(symbol, pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       // `foregroundStyle` eases with the tint (`animationWrapper(.easeInOut(duration: 0.1), value: hovered)`): a crossfade.
       TwinLayerMotion.replace(arrow, "contents", to: image.image, animation: ease)

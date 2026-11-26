@@ -894,7 +894,7 @@ struct TabRowTitle: View {
     // once, as before, and the next frame's reading has it too.
     let shown = feedShown?.tabID == tab.id && feedShown?.overriddenTitle == tab.overriddenTitle ? feedShown : nil
     let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
-    let rowTitle = shown?.title ?? tab.titleForTabRow
+    let rowTitle = shown?.title ?? tab.drawnRowTitle
     let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(UnseenRowFade.plays ? .easeInOut(duration: 0.1) : nil)
     // An archived thread's row quieter than a live one's: you can tell where it lives.

@@ -70,6 +70,8 @@ extension UIAnchors {
     Entry("preferences.shortcuts.clash.<command>", "Under a command's title in Settings › Shortcuts: the other command that has the same keys."),
     Entry("preferences.shortcuts.refused", "While recording keys in Settings › Shortcuts: why the keys just pressed can't be a shortcut (⌘Q and ⌥⌘Q quit Dew)."),
     Entry("preferences.waypoints", "Set waypoints…, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
+    Entry("preferences.search", "Settings' search field, in the title row: finds any setting by its name and jumps to it."),
+    Entry("preferences.find.<row>", "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps."),
   ]
 
   /// Where a setting's control is, as the person sees it: `DewSetting`'s section and title are `dew settings`'
@@ -112,6 +114,7 @@ extension UIAnchors {
     "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
     "peek-applet-links": SettingPlace("Peek links from pinned pages", .pagesAndLinks),
     "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
+    "local-projects": SettingPlace("Show the project behind local pages", .pagesAndLinks),
     "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
@@ -247,6 +250,13 @@ extension UIAnchors {
     if id == "sidebar.cleanUp" || id.hasPrefix("tabRow.done.") { return "it closes pages" }
     if id.hasPrefix("preferences.category."), personsSections.contains(String(id.dropFirst("preferences.category.".count))) {
       return "it's the person's account and passwords"
+    }
+    // Settings' search's rows: Account's and Passwords' as their tabs; AI's (Auto mode, the agents' rows, AI features) as
+    // the AI settings they sit with, which Help can't put on a card either.
+    if id.hasPrefix("preferences.find."), let row = SettingsSearch.entries().first(where: { $0.anchor == id }) {
+      if personsSections.contains(row.tab.name) { return "it's the person's account and passwords" }
+      // Agent access too, wherever its host tab is (`agentAccessHost`).
+      if row.tab.isSameTab(as: .dewAgent) || row.opens == .agentAccess { return "only the person changes AI and what agents may do" }
     }
     if personOnlyPrefixes.contains(where: { id.hasPrefix($0) }) { return "only the person answers it" }
     return nil

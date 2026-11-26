@@ -67,12 +67,10 @@ public enum ProfileKind: Hashable, Sendable {
 public struct BrowserConfig: Sendable {
   public var initialURL: URL?
   public var profile: ProfileKind
-  /// Painted behind page content before first paint / for transparent pages.
-  public var backgroundColor: RGBA
   /// Create the underlying browser hidden (background tab restore).
   public var startsHidden: Bool
   /// Make the engine's browser in the turn after the first commit that shows its view (at the latest 0.25 s after the ask), not
-  /// at once: the handle (its view, the background colour, `load`) is there at once, the page from then. For a page whose
+  /// at once: the handle (its view, `load`) is there at once, the page from then. For a page whose
   /// first frame should not wait on making a browser (Peek: its card opens a turn sooner).
   public var createsAfterCommit: Bool
   /// Which engine makes the page (`RoutingEngine`): Chromium, or a WebKit page (WebKit routing). Engines that aren't a
@@ -87,12 +85,11 @@ public struct BrowserConfig: Sendable {
   /// When true and `initialURL == nil`, create the browser with an empty URL (`chrome://ignore/` in CEF) so zero
   /// initial `about:blank` navigation commits and the first `load(_:)` becomes history entry #0 (`canGoBack == false`).
   public var emptySpare: Bool
-  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
+  public init(initialURL: URL?, profile: ProfileKind = .shared, startsHidden: Bool = false,
               createsAfterCommit: Bool = false, engine: PageEngine = .chromium, deferCreationUntilLoad: Bool = false,
               initialSize: CGSize = .zero, emptySpare: Bool = false) {
     self.initialURL = initialURL
     self.profile = profile
-    self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
     self.createsAfterCommit = createsAfterCommit
     self.engine = engine

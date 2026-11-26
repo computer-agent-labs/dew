@@ -926,13 +926,40 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertTrue(window.makeFirstResponder(elsewhere))
     runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://pending.test/b")!)
     let back = page(tab)
-    XCTAssertTrue(runtime.shownView(for: tab) is EngineSwitchCover, "a Chromium page shows once it committed: the cover until then")
+    // A Chromium page too goes on screen at once, under the cover (it draws only in a window), and the cover goes once
+    // its document drew (`finishEngineSwitchWhenDrawn`), not at its commit: shown earlier, its white base flashed.
+    let backCover = try XCTUnwrap(back.view.subviews.first { $0 is EngineSwitchCover }, "over the new Chromium page")
+    XCTAssertTrue(runtime.shownView(for: tab) === back.view)
     content.addSubview(back.view)
+    back.simulateNavigation(to: URL(string: "about:blank")!, userGesture: false, isRedirect: false)
+    await settle()
+    XCTAssertNotNil(backCover.superview, "the new browser's first blank document isn't the page: the cover stays")
     back.simulateNavigation(to: URL(string: "https://example.com/c")!, userGesture: true, isRedirect: false)
     await settle()
-    XCTAssertTrue(runtime.shownView(for: tab) === back.view)
+    XCTAssertNil(backCover.superview, "its document drew: the cover went")
     XCTAssertTrue(window.firstResponder === elsewhere.currentEditor() || window.firstResponder === elsewhere,
                   "the old page didn't have the keyboard: it stays where it was")
+  }
+
+  /// Back (or another switch) before the new page drew: the page on screen stays on screen, over the next page; the one
+  /// that never showed goes (a Chromium one only once the WebKit page's cookie port is done with it).
+  func testAnEngineSwitchUndoneBeforeItDrewKeepsThePageOnScreen() async throws {
+    let tab = await openTab("https://example.com/")
+    let old = page(tab)
+    runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://pending.test/a")!)  // never commits
+    let undrawn = page(tab)
+    runtime.switchEngine(tab, to: .chromium, url: URL(string: "https://example.com/")!, recordsBack: false)
+    let next = page(tab)
+    XCTAssertFalse(next === undrawn)
+    let cover = try XCTUnwrap(next.view.subviews.first { $0 is EngineSwitchCover } as? EngineSwitchCover, "over the next page")
+    XCTAssertTrue(old.view.isDescendant(of: cover), "the page on screen stays on screen")
+    XCTAssertNil(undrawn.view.superview, "the page that never showed left the screen")
+    XCTAssertTrue(undrawn.isClosed, "and closed (a WebKit page: no cookie port reads through it)")
+    XCTAssertFalse(old.isClosed)
+    next.simulateNavigation(to: URL(string: "https://example.com/")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(cover.superview, "the next page drew: the cover went")
+    XCTAssertTrue(old.isClosed)
   }
 
   private final class PopupHost: TabRuntimeHost {

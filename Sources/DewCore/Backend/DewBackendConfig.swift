@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
+#if os(macOS)
 import SystemConfiguration
+#endif
 
 /// Where and as whom the app talks to Dew's server. Which server a build talks to is its configuration's
 /// (`Server.bundled`, from Config/Backend.xcconfig); a build made without one has no account, sync or cloud sessions.
@@ -170,8 +172,14 @@ public struct DewBackendConfig: Sendable, Equatable {
   /// "<Computer Name> · <app name>".
   public static func defaultDeviceName(bundle: Bundle = .main) -> String {
     // SCDynamicStoreCopyComputerName reads the local configd store directly, avoiding Host.current().localizedName's
-    // synchronous Bonjour/mDNS lookup on the launch critical path.
-    let computer = (SCDynamicStoreCopyComputerName(nil, nil) as String?)
+    // synchronous Bonjour/mDNS lookup on the launch critical path. It's macOS-only: the iOS app compiles this file by
+    // path and gets a `Host` shim from the iOS app's project, which answers "iPhone" without a lookup.
+    #if os(macOS)
+    let name = SCDynamicStoreCopyComputerName(nil, nil) as String?
+    #else
+    let name = Host.current().localizedName
+    #endif
+    let computer = name
       .flatMap { let s = $0.trimmingCharacters(in: .whitespacesAndNewlines); return s.isEmpty ? nil : s } ?? "Mac"
     let app = (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Dew"
     return "\(computer) · \(app)"

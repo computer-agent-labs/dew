@@ -50,6 +50,7 @@ struct WebsitePreferencesView: View {
                          ctx.setBoolPreference(.automaticPageWidthFit, value)
                          revision += 1
                        }))
+        .settingsSearchAnchor(title: "Fit pages that are slightly too wide")
         if let provider = defaultsProvider {
           // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again.
           let current = provider.currentAdBlocker

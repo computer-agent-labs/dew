@@ -240,7 +240,7 @@ final class TwinTabRow: NSView {
     }
     // No tooltips on a draw-only row: nothing of it takes the pointer.
     guard !drawOnly else { return }
-    // `TabRowTitle`'s `dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: report title ?? titleForTabRow,
+    // `TabRowTitle`'s `dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: report title ?? drawnRowTitle,
     // side: .trailing)`: the page's title while the row cuts it off or shows another name; not beside the rename nudge,
     // nor for a page off screen while page previews are on (its card shows the whole title).
     titleTip = TwinToolTip.reveal(on: title, app: app, text: { [weak self] in
@@ -249,7 +249,7 @@ final class TwinTabRow: NSView {
       return self.titleFed?.fullTitle ?? self.tab.title ?? self.tab.urlString
     }, shown: { [weak self] in
       self.map { $0.tab.liveState.takenByRaccoon ? TwinTabRow.raccoonTrash($0.tab)
-        : $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.titleForTabRow } ?? ""
+        : $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.drawnRowTitle } ?? ""
     },
        font: { [weak self] in self?.title.font }, side: .trailing)
     titleTip?.rowHovered = { [weak self] in self?.hovered }
@@ -1074,7 +1074,7 @@ final class TwinTabRow: NSView {
     var blankPage = false
     var backToLocked = false
     var emoji: String?
-    /// The report's title, else `titleForTabRow`.
+    /// The report's title, else `drawnRowTitle` (a dev template's title drawn as its project's).
     var title = ""
     /// Loaded once (or a dew:// page): the title at full colour.
     var loaded = false
@@ -1228,7 +1228,7 @@ final class TwinTabRow: NSView {
       // Find the Raccoon: a raccoon has this page's tab: trash where its name was (`TabRowTitle`'s `shownTitle`). The row
       // still opens its page on a click, and its tooltip keeps the page's name.
       title = tab.liveState.takenByRaccoon ? TwinTabRow.raccoonTrash(tab)
-        : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.titleForTabRow
+        : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle
       loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
       locked = tab.locked
       italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)

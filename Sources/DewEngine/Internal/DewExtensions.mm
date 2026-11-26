@@ -162,7 +162,6 @@ static void NoteProfileMayHaveExtensions(DewEngineCore* engine) {
                                     profileKind:DewProfileKindShared
                                       profileID:nil
                                  requestContext:[self requestContextForKind:DewProfileKindShared profileID:nil]
-                                backgroundColor:NSColor.whiteColor
                                          active:NO
                                        internal:YES];
   [self registerBrowser:g_manager];
@@ -940,7 +939,6 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:[s requestContextForKind:kind profileID:profileID]
-                                         backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
     panel.extensionTargetTabId = tab.cefIdentifier;
@@ -1212,7 +1210,6 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:[s requestContextForKind:kind profileID:profileID]
-                                         backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
     popup.extensionTargetTabId = tab.cefIdentifier;

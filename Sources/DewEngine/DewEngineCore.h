@@ -206,7 +206,6 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit;
 
@@ -217,7 +216,6 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad;
@@ -225,7 +223,6 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad
@@ -234,7 +231,6 @@ NS_SWIFT_UI_ACTOR
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad

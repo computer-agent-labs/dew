@@ -44,6 +44,7 @@ final class AppState {
   var notificationMuting: WebNotificationMuting { services.notificationMuting }
   var actions: BrowserActions { services.actions }
   var runtime: TabRuntime { services.runtime }
+  var localProjects: LocalProjects { services.localProjects }
   var undoStack: UndoStack { services.undoStack }
   var downloads: DownloadsModel { services.downloads }
   var keyHandlerBox: KeyHandlerBox { services.keyHandlerBox }
@@ -926,8 +927,9 @@ final class AppState {
     if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
     SwitchCost.measure("focus.content") {
       let browser = runtime.browser(for: tab)
-      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile.
-      browser?.focusContent(unlessMovedFrom: window.firstResponder)
+      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile; a page
+      // under an engine switch's cover, when it shows (`defersFocus`).
+      if !runtime.defersFocus(of: tab, explicit: false, in: window) { browser?.focusContent(unlessMovedFrom: window.firstResponder) }
     }
   }
 
@@ -1001,6 +1003,8 @@ final class AppState {
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions, .automaticPageWidthFit:
       break
+    case .localProjects:
+      services.localProjects.settingChanged()
     case .playProtectedVideoWithWebKit:
       // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
       runtime.webKitRouting.settingChanged()

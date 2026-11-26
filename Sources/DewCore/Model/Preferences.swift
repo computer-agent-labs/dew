@@ -132,6 +132,9 @@ public final class Preferences {
   /// an applet or a locked page opens as a new page shows in Peek over it instead (`TabRuntime.opensInPeek`).
   public var peekAppletLinks: Bool { didSet { defaults.set(peekAppletLinks, forKey: Keys.peekAppletLinks) } }
   public var peekLockedPageLinks: Bool { didSet { defaults.set(peekLockedPageLinks, forKey: Keys.peekLockedPageLinks) } }
+  /// Settings › Pages and Links "Show the project behind local pages": on a page served from
+  /// this Mac, Dew reads which process and folder serve it. On by default; off, nothing is read and what was kept goes.
+  public var localProjects: Bool { didSet { defaults.set(localProjects, forKey: Keys.localProjects) } }
   /// Settings › AI "Allow agents": the `dew` tool (and agents run with it) can use the pages,
   /// settings and shortcuts (`DewControlServer`). Off by default; dev and test launches register it on.
   public var allowCommandLineControl: Bool {
@@ -207,6 +210,7 @@ public final class Preferences {
     playProtectedVideoWithWebKit = defaults.object(forKey: Keys.playProtectedVideoWithWebKit) as? Bool ?? true
     peekAppletLinks = defaults.object(forKey: Keys.peekAppletLinks) as? Bool ?? true
     peekLockedPageLinks = defaults.object(forKey: Keys.peekLockedPageLinks) as? Bool ?? true
+    localProjects = defaults.object(forKey: Keys.localProjects) as? Bool ?? true
     allowCommandLineControl = defaults.object(forKey: Keys.allowCommandLineControl) as? Bool ?? false
     suggestions = defaults.object(forKey: Keys.suggestions) as? Bool ?? true
     shareUsageStats = defaults.object(forKey: Keys.shareUsageStats) as? Bool ?? true
@@ -252,6 +256,7 @@ public final class Preferences {
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
+    case .localProjects: return localProjects
     case .allowCommandLineControl: return allowCommandLineControl
     case .suggestions: return suggestions
     case .shareUsageStats: return shareUsageStats
@@ -280,6 +285,7 @@ public final class Preferences {
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
+    case .localProjects: localProjects = value
     case .allowCommandLineControl: allowCommandLineControl = value
     case .suggestions: suggestions = value
     case .shareUsageStats: shareUsageStats = value
@@ -355,6 +361,7 @@ public final class Preferences {
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let peekAppletLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"
+    public static let localProjects = "localProjects"
     public static let allowCommandLineControl = DewWire.commandLineControlKey
     public static let suggestions = "suggestions"
     public static let shareUsageStats = "shareUsageStats"

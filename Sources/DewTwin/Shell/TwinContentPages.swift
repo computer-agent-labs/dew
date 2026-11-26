@@ -25,6 +25,11 @@ import DewCore
 /// Over a Peek's or pop-up's page (`popup`, today's `PopupCertificateWarningView`) it acts on that page: Go back goes back
 /// in it or, with nowhere to go, closes it (`TabRuntime.leaveCertificateWarning`), so it always says Go back; the card
 /// offers neither the game nor Chromium there.
+///
+/// A refused page served from this Mac names the project that last served it, with Open in
+/// the person's terminal and Copy its command, and loads by itself the moment its port answers (a connect each second
+/// while the card shows, half an hour at most, through the error card's own retries). With "Show the project behind local
+/// pages" off, the usual card and no port check.
 @MainActor
 final class TwinErrorPage: NSView {
   private let app: AppState
@@ -52,6 +57,13 @@ final class TwinErrorPage: NSView {
   /// The card's area under the band (today's `ErrorPageView` frame, `content.errorPage`), for E2E.
   private let cardArea = TwinErrorPageArea()
   private var content: ErrorPageContent?
+  /// A local page's refused load (`ErrorPageView.localAddress`), with the project remembered for it.
+  private let localAddress: LocalAddress?
+  private let local: LocalProjectCopy.Refused?
+  /// Copy "<command>", under Open in Terminal.
+  private var copyCommand: TwinContentNavigationButton?
+  /// The port's watch while the card shows.
+  private var portWatch: Task<Void, Never>?
   /// The palette's background, read in its observation: `layout()` reads only this (port rule 1).
   private var background: NSColor
   private var observation: TwinObservation?
@@ -64,8 +76,16 @@ final class TwinErrorPage: NSView {
     self.tab = tab
     self.error = error
     self.popup = popup
-    content = Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
-    button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: Self.mainStyle(tab: tab, popup: popup))
+    let url = error.failedURL ?? tab.url
+    localAddress = popup == nil && error.code == ErrorPageContent.NetError.connectionRefused && app.localProjects.isOn
+      ? LocalAddress(url) : nil
+    local = localAddress.map { LocalProjectCopy.refused($0, remembered: app.localProjects.remembered(for: url)) }
+    content = local.map { Self.content($0) } ?? Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
+    // The project's folder in the person's terminal (with its command to paste there), in place of the card's action.
+    let terminal = local?.folder == nil ? nil
+      : ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: app.services.machineDefaults)?.name ?? "Terminal"
+    button = TwinContentNavigationButton(app: app, title: terminal.map { "Open in \($0)" } ?? content?.action.rawValue ?? "",
+                                         style: Self.mainStyle(tab: tab, popup: popup))
     background = app.palette.background
     super.init(frame: .zero)
     wantsLayer = true
@@ -75,6 +95,7 @@ final class TwinErrorPage: NSView {
       // The quiet button is on the frame's background (`.cancelOn(palette.background)`).
       self.play?.style = .cancelOn(self.background)
       self.proceed?.style = .cancelOn(self.background)
+      self.copyCommand?.style = .cancelOn(self.background)
       self.chromium?.style = .cancelOn(self.background)
       self.needsLayout = true
     })
@@ -97,6 +118,14 @@ final class TwinErrorPage: NSView {
     text.alignment = .center
     for view in [emoji, title, text, button] as [NSView] { column.addSubview(view) }
     wireButton()
+    if let command = local?.command, local?.folder != nil {
+      let copy = TwinContentNavigationButton(app: app, title: "Copy “\(command)”", style: .cancelOn(background))
+      copy.action = { [weak self] in self?.copy(command) }
+      copy.setAccessibilityIdentifier("content.errorPage.copyCommand")
+      E2EViewFramesTwin.tag(copy, "content.errorPage.copyCommand")
+      column.addSubview(copy)
+      copyCommand = copy
+    }
     showProceed()
     if popup == nil {
       historyObservation = TwinObservation(value: { [weak app, weak tab] () -> Bool in
@@ -119,6 +148,12 @@ final class TwinErrorPage: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if window == nil {
+      portWatch?.cancel()
+      portWatch = nil
+    } else if portWatch == nil, localAddress != nil {
+      watchPort()
+    }
     guard window != nil, !appeared else { return }
     appeared = true
     guard popup == nil else { return }
@@ -151,6 +186,11 @@ final class TwinErrorPage: NSView {
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
   }
 
+  /// A refused local page's card: the project it names (today's `ErrorPageView.content` with `local`).
+  private static func content(_ local: LocalProjectCopy.Refused) -> ErrorPageContent {
+    ErrorPageContent(icon: "💤", title: local.title, text: local.text, action: .reload)
+  }
+
   /// The side view's accent for its page's card; a Peek's or pop-up's warning keeps the main one, as today's.
   private static func mainStyle(tab: BrowserTab, popup: (any BrowserHandle)?) -> TwinContentNavigationButton.Style {
     popup == nil && tab.displayInSideView ? .mainAlt : .main
@@ -158,7 +198,7 @@ final class TwinErrorPage: NSView {
 
   /// The page's history changed under the card (Go back or Edit Link): its content again, and its buttons with it.
   private func contentChanged() {
-    let next = Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
+    let next = local.map { Self.content($0) } ?? Self.content(app: app, tab: tab, error: error, popup: popup, seed: seed)
     guard next != content else { return }
     let mainChanged = next?.action != content?.action
     content = next
@@ -173,9 +213,51 @@ final class TwinErrorPage: NSView {
   }
 
   private func wireButton() {
+    if let folder = local?.folder {
+      button.action = { [weak self] in self?.openTerminal(folder) }
+      button.setAccessibilityIdentifier("content.errorPage.openTerminal")
+      E2EViewFramesTwin.tag(button, "content.errorPage.openTerminal")
+      return
+    }
     let action = content?.action
     button.action = { [weak self] in if let action { self?.perform(action) } }
     E2EViewFramesTwin.tag(button, "content.errorPage.action")
+  }
+
+  /// The local page's server isn't running: its project button says so (`LocalProjects.refused`), and the page's retry
+  /// goes the moment its port answers (a connect to the loopback port each second, half an hour at most), through the
+  /// error card's own retries (`ErrorAutoRetry.retryNow`), as when the connection comes back.
+  private func watchPort() {
+    guard let address = localAddress else { return }
+    let url = error.failedURL ?? tab.url
+    app.localProjects.refused(url)
+    guard address.isLoopback || address.host.hasSuffix(".localhost") else { return }
+    let port = address.port
+    portWatch = Task { [weak self] in
+      for _ in 0..<1800 {
+        try? await Task.sleep(for: .seconds(1))
+        guard let self, !Task.isCancelled else { return }
+        self.app.localProjects.portChecks += 1
+        let up = await Task.detached(priority: .utility) { PortProbe.isListening(port: port) }.value
+        if Task.isCancelled { return }
+        guard up else { continue }
+        // A page the retries don't follow (none started yet): its own reload, once.
+        if !self.app.runtime.errorRetry.tracks(self.tab.id) { self.app.runtime.reload(self.tab); return }
+        self.app.runtime.errorRetry.retryNow(self.tab.id)
+      }
+    }
+  }
+
+  private func openTerminal(_ folder: URL) {
+    let defaults = app.services.machineDefaults
+    guard let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) else { return }
+    ProjectApps.open(folder, with: terminal, key: ProjectApps.terminalKey, defaults: defaults)
+  }
+
+  private func copy(_ command: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(command, forType: .string)
+    app.toasts.post(Toast(title: "Copied command", text: command, icon: "doc.on.doc", iconColorRole: .accent))
   }
 
   /// A certificate warning's quiet "Continue anyway" under the main button while the content has one.
@@ -266,10 +348,11 @@ final class TwinErrorPage: NSView {
     let qs = proceed?.fittingSize ?? .zero
     let ps = play?.fittingSize ?? .zero
     let cs = chromium?.fittingSize ?? .zero
+    let ks = copyCommand?.fittingSize ?? .zero
     // One set: every button as wide as the widest.
-    let buttonWidth = max(bs.width, qs.width, ps.width, cs.width)
-    let buttons = bs.height + (proceed != nil ? buttonGap + qs.height : 0) + (play != nil ? buttonGap + ps.height : 0)
-      + (chromium != nil ? buttonGap + cs.height : 0)
+    let buttonWidth = max(bs.width, qs.width, ps.width, cs.width, ks.width)
+    let buttons = bs.height + (copyCommand != nil ? buttonGap + ks.height : 0) + (proceed != nil ? buttonGap + qs.height : 0)
+      + (play != nil ? buttonGap + ps.height : 0) + (chromium != nil ? buttonGap + cs.height : 0)
     let total = iconBox + outer + th + inner + xh + outer + buttonsTop + buttons
     column.frame = CGRect(x: area.minX, y: area.minY + max(0, (area.height - total) / 2), width: area.width, height: total)
     var y: CGFloat = 0
@@ -283,6 +366,10 @@ final class TwinErrorPage: NSView {
     let buttonX = (area.width - buttonWidth) / 2
     button.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: bs.height)
     y += bs.height + buttonGap
+    if let copyCommand {
+      copyCommand.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: ks.height)
+      y += ks.height + buttonGap
+    }
     if let proceed {
       proceed.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: qs.height)
       y += qs.height + buttonGap

@@ -1470,7 +1470,7 @@ void DewActivateApp(void) {
   cs.log_severity = getenv("DEW_ENGINE_MEDIA_LOG") ? LOGSEVERITY_VERBOSE
                     : getenv("DEW_ENGINE_VERBOSE")  ? LOGSEVERITY_INFO
                                                        : LOGSEVERITY_WARNING;
-  cs.background_color = CefColorSetARGB(255, 255, 255, 255);
+  cs.background_color = dew::PageBaseColor();
   if (settings.remoteDebuggingPort > 0) {
     cs.remote_debugging_port = (int)settings.remoteDebuggingPort;
   }
@@ -2473,13 +2473,11 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit {
   return [self createBrowserWithURL:url
                         profileKind:kind
                           profileID:profileID
-                    backgroundColor:backgroundColor
                              hidden:hidden
                         afterCommit:afterCommit
                      deferUntilLoad:NO];
@@ -2488,14 +2486,12 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad {
   return [self createBrowserWithURL:url
                         profileKind:kind
                           profileID:profileID
-                    backgroundColor:backgroundColor
                              hidden:hidden
                         afterCommit:afterCommit
                      deferUntilLoad:deferUntilLoad
@@ -2505,7 +2501,6 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad
@@ -2513,7 +2508,6 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
   return [self createBrowserWithURL:url
                         profileKind:kind
                           profileID:profileID
-                    backgroundColor:backgroundColor
                              hidden:hidden
                         afterCommit:afterCommit
                      deferUntilLoad:deferUntilLoad
@@ -2524,7 +2518,6 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
-                   backgroundColor:(NSColor*)backgroundColor
                             hidden:(BOOL)hidden
                        afterCommit:(BOOL)afterCommit
                     deferUntilLoad:(BOOL)deferUntilLoad
@@ -2540,7 +2533,6 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:refused ? nullptr : [self requestContextForKind:kind profileID:profileID]
-                                         backgroundColor:backgroundColor
                                                   active:!hidden
                                                 internal:NO];
   if (initialSize.width >= 50 && initialSize.height >= 50) {
@@ -2672,7 +2664,6 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
                                              profileKind:kind
                                                profileID:profileID
                                           requestContext:context
-                                         backgroundColor:NSColor.whiteColor
                                                   active:YES
                                                 internal:NO];
   [self registerBrowser:browser];

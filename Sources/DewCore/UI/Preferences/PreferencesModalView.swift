@@ -31,6 +31,12 @@ public struct PreferencesModalView: View {
   @State private var hovered: PreferencesCategory?
   /// The sheet over Settings (`SettingsSheet`), if one is up.
   @State private var sheet: SettingsSheet?
+  /// Settings' search (2026-11-26): what's typed in the title row's field, and the held result.
+  @State private var query = ""
+  @State private var held = 0
+  @FocusState private var searchFocused: Bool
+  /// Opened plain (the Dew Settings command, ⌘,), with no tab named: the field takes the focus.
+  private let openedPlain: Bool
 
   public init(env: CommandEnvironment, selected: PreferencesCategory?, sites: SitePreferencesHost? = nil, passwords: (() -> AnyView)? = nil,
               profiles: (() -> AnyView)? = nil, surface: AnyView? = nil, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil,
@@ -45,6 +51,7 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
+    openedPlain = selected == nil
     // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
     let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
@@ -103,7 +110,14 @@ public struct PreferencesModalView: View {
       .overlay { sheetLayer }
       .environment(\.settingsSheets, SettingsSheetPresenter(present: present, close: closeSheet))
       .onAppear(perform: armSheet)
+      .onAppear(perform: focusOnOpen)
       .onChange(of: sheet?.id) { _, _ in armSheet() }
+      .onChange(of: query.isEmpty) { _, _ in armSheet() }
+      .onChange(of: query) { _, now in
+        held = 0
+        // New text ends a jump's mark; the text a jump itself clears doesn't (this runs after the jump has drawn it).
+        if !now.isEmpty { SettingsJump.clear() }
+      }
   }
 
   /// Esc and a click on the window's backdrop reach the sheet before Settings (`ModalCenter.clickOut`); every
@@ -111,10 +125,20 @@ public struct PreferencesModalView: View {
   /// old view's onDisappear could clear a new Settings' hook). `dew ui state`
   /// names the sub-page a sheet shows. Also on appear: a sheet Settings opens with (a sub-page) gets them too.
   private func armSheet() {
-    env.modals.childClickOut = sheet == nil ? nil : { [closeSheet, sheet] keyboardShortcut in
-      guard let sheet else { return false }
-      Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: closeSheet)
-      return true
+    if sheet == nil {
+      // Esc with text in the search clears it (and shows the tab again); with none, Settings closes as before.
+      let searching = !query.isEmpty
+      env.modals.childClickOut = !searching ? nil : { [endSearch] keyboardShortcut in
+        guard keyboardShortcut else { return false }
+        endSearch()
+        return true
+      }
+    } else {
+      env.modals.childClickOut = { [closeSheet, sheet] keyboardShortcut in
+        guard let sheet else { return false }
+        Self.sheetClickOut(sheet, keyboardShortcut: keyboardShortcut, close: closeSheet)
+        return true
+      }
     }
     env.modals.shownPreferencesCategory = sheet?.category ?? selected
     env.modals.shownSettingsSheetID = sheet?.id
@@ -192,25 +216,47 @@ public struct PreferencesModalView: View {
 
   private var settings: some View {
     VStack(spacing: 12) {
-      HStack(spacing: 10) {
-        PrefCloseButton { env.modals.dismissCancelled() }
-        Spacer()
-        Text("Dew Settings").font(.system(size: 15, weight: .semibold))
-        Spacer()
-        Circle().frame(width: 12, height: 12).opacity(0)
+      // The title row's centre is the search field (the title field); the tabs say what the window is.
+      ZStack {
+        HStack(spacing: 10) {
+          PrefCloseButton { env.modals.dismissCancelled() }
+          Spacer()
+        }
+        SettingsSearchField(text: $query, focused: $searchFocused, onKey: searchKey)
+        // ⌘F, on any tab (Shortcuts' own search stays a click away): Settings' search.
+        Button("") { if sheet == nil { searchFocused = true } }
+          .keyboardShortcut("f", modifiers: .command)
+          .buttonStyle(.plain)
+          .opacity(0)
+          .frame(width: 0, height: 0)
+          .accessibilityHidden(true)
       }
       .layoutPriority(-1)
 
       // The tabs share the cards' width; tabs without content in this build are left out.
       HStack(alignment: .top, spacing: 4) {
+        let found = searchPageShown ? results : []
         ForEach(PreferencesCategory.allCases.filter(isAvailable), id: \.name) { category in
-          tabButton(category)
+          tabButton(category, results: found)
         }
       }
       .frame(width: 744)
       .layoutPriority(2)
 
-      content
+      // While there's text, the results are a page over the tab's, which stays mounted under them so ending the
+      // search shows it as it was.
+      let searchPage = searchPageShown
+      ZStack(alignment: .top) {
+        content
+          .opacity(searchPage ? 0 : 1)
+          .allowsHitTesting(!searchPage)
+          .accessibilityHidden(searchPage)
+          // Its rows' tags report no frame meanwhile, so nothing points at a row under the results.
+          .environment(\.e2eFramesHidden, searchPage)
+        if searchPage {
+          SettingsSearchPage(env: env, query: query, results: results, held: held) { jump(to: $0) }
+        }
+      }
         .padding(.horizontal, 20)
         .frame(width: 784, height: SettingsMetrics.pageHeight, alignment: .top)
     }
@@ -226,10 +272,83 @@ public struct PreferencesModalView: View {
     .onChange(of: selected) { _, now in env.modals.shownPreferencesCategory = sheet?.category ?? now }
   }
 
-  private func tabButton(_ category: PreferencesCategory) -> some View {
-    let isSelected = selected.isSameTab(as: category)
+  // MARK: - Search
+
+  /// The tabs this build has, for the search's list.
+  private var searchEntries: [SettingsSearchEntry] {
+    SettingsSearch.entries(available: isAvailable).filter { SettingsSearch.shownNow($0, env: env) }
+  }
+  private var results: [SettingsSearchEntry] {
+    let found = SettingsSearch.search(query, in: searchEntries)
+    // Grouped by tab, in the tabs' order: the held row is the top one on screen, and ↓ goes down the page.
+    let order = PreferencesCategory.allCases
+    return found.enumerated().sorted { a, b in
+      let ta = order.firstIndex { a.element.tab.isSameTab(as: $0) } ?? 0, tb = order.firstIndex { b.element.tab.isSameTab(as: $0) } ?? 0
+      return ta != tb ? ta < tb : a.offset < b.offset
+    }.map(\.element)
+  }
+  /// The results are showing over the tab's page.
+  private var searchPageShown: Bool { !query.isEmpty && sheet == nil }
+
+  /// Settings opened plain (the Dew Settings command, ⌘,): the field has the focus, so typing searches at once
+  /// (2026-11-26). Opened at a named tab, a sub-page or a scroll target it doesn't; ⌘F focuses it.
+  private func focusOnOpen() {
+    guard openedPlain, sheet == nil, env.settingsScrollTarget == nil else { return }
+    DispatchQueue.main.async { searchFocused = true }
+  }
+
+  private func searchKey(_ key: SettingsSearchKey) -> KeyPress.Result {
+    let found = results
+    guard searchPageShown, !found.isEmpty else { return .ignored }
+    switch key {
+    case .up: held = max(0, held - 1)
+    case .down: held = min(found.count - 1, held + 1)
+    case .enter: jump(to: found[min(held, found.count - 1)])
+    }
+    return .handled
+  }
+
+  /// Clears the search, so the tab's page shows again (Esc, a tab clicked, a jump).
+  private func endSearch() {
+    query = ""
+    held = 0
+  }
+
+  /// To `entry`'s row: its tab, then (once the page has laid it out) scrolled a third down and marked with the guide's
+  /// brackets. A row only shown while another switch is on lands on that switch.
+  private func jump(to entry: SettingsSearchEntry) {
+    // The row, or the switch that shows it while it's hidden (`SettingsSearch.landing`): its tab is the one to open.
+    let chain = SettingsSearch.landing(entry, in: SettingsSearch.entries(available: isAvailable), env: env)
+    let tab = chain.first?.tab ?? entry.tab
+    // The window the pick was made in (a key press or a click there), so another window's Settings is never marked.
+    let window = NSApp.keyWindow
+    endSearch()
+    searchFocused = false
+    if !selected.isSameTab(as: tab) { selected = tab }
+    let colour = NSColor(theme.accent)
+    let animated = env.context.boolPreference(.enableAnimations)
+    guard !entry.isTab, let window else { return }
+    // The new tab's page is built on the next turns: look for the row for up to half a second, while the person
+    // hasn't moved on (typed again, picked another tab or result).
+    let me = SettingsJump.begin()
+    func attempt(_ left: Int) {
+      guard SettingsJump.isLatest(me), query.isEmpty, selected.isSameTab(as: tab) else { return }
+      if let found = SettingsJump.target(chain, in: window) {
+        SettingsJump.reveal(found.view, colour: colour, animated: animated)
+      } else if left > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { attempt(left - 1) }
+      }
+    }
+    DispatchQueue.main.async { attempt(16) }
+  }
+
+  private func tabButton(_ category: PreferencesCategory, results: [SettingsSearchEntry]) -> some View {
+    // While the results show, no tab is lit and tabs with no match fade.
+    let searching = searchPageShown
+    let isSelected = !searching && selected.isSameTab(as: category)
+    let matches = !searching || results.contains { $0.tab.isSameTab(as: category) }
     let color = isSelected ? theme.accent : Color.primary.opacity(0.75)
-    return Button { selected = category } label: {
+    return Button { endSearch(); searchFocused = false; selected = category } label: {
       VStack(spacing: 3) {
         IconGlyph(icon: category.icon, color: color, font: .system(size: 19, weight: .medium), size: nil)
           .frame(height: 26)
@@ -242,6 +361,7 @@ public struct PreferencesModalView: View {
       .padding(.top, 7)
       .padding(.bottom, 5)
       .contentShape(Rectangle())
+      .opacity(matches ? 1 : 0.45)
     }
     .buttonStyle(.dewPlain)
     .background(theme.accent.opacity(isSelected ? 0.1 : (hovered == category ? 0.05 : 0)))
@@ -524,6 +644,7 @@ struct PagesAndLinksPreferencesView: View {
         }
         AppsOpenedWithoutAskingRows(env: env)
           .settingsRowPadding()
+          .settingsSearchAnchor(title: "Apps that open without asking")
       }
       SettingsGroup("Hover and peek") {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
@@ -535,6 +656,12 @@ struct PagesAndLinksPreferencesView: View {
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                        isOn: pref(.peekLockedPageLinks))
           .uiAnchor("settings.peek-locked-page-links")
+      }
+      SettingsGroup("Pages from this Mac") {
+        SettingsToggle("Show the project behind local pages",
+                       subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
+                       isOn: pref(.localProjects))
+          .uiAnchor("settings.local-projects")
       }
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       if ctx.boolPreference(.classicSidebar) {
