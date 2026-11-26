@@ -134,9 +134,15 @@ struct LazySearchSideTipCard: View {
       .padding(.vertical, 9)
       .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
       .clipShape(shape)
-      .background { HintCardSurface(shape: shape, stage: .shown) }
+      .background {
+        ZStack {
+          shape.fill(Color.black)
+            .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
+            .maskedOutside(reach: HintCardShadow.reach) { shape.fill(Color.black) }
+          HintCardSurface(shape: shape, stage: .shown)
+        }
+      }
       .contentShape(shape)
-      .shadow(color: Color.black.opacity(0.18), radius: 14, y: 6)
       .overlay(alignment: .topLeading) {
         if side == .leading {
           Color.clear

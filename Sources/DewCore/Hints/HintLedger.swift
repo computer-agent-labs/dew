@@ -39,9 +39,29 @@ public struct TourState: Codable, Equatable, Sendable {
   public var cohort: TourCohort?
   /// Launches since the step last moved on: the tour comes back once, then gives up.
   public var launchesWithoutProgress = 0
+  /// Tour steps the person actually performed themselves (not skipped, left out, or watched via Show me).
+  public var practiced: [TourStep] = []
+  /// `activeSeconds` when the current step began or made progress (for the 3-minute no-progress auto-abandon clock).
+  public var progressActive: Double?
 
   public init() {}
   public var isActive: Bool { status == .active }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .notStarted
+    step = try c.decodeIfPresent(TourStep.self, forKey: .step)
+    cohort = try c.decodeIfPresent(TourCohort.self, forKey: .cohort)
+    launchesWithoutProgress = try c.decodeIfPresent(Int.self, forKey: .launchesWithoutProgress) ?? 0
+    // Legacy ledgers written before `practiced` existed: a completed tour counts all steps as practiced so existing
+    // finishers aren't re-taught; any other status starts empty.
+    if let decoded = try c.decodeIfPresent([TourStep].self, forKey: .practiced) {
+      practiced = decoded
+    } else {
+      practiced = status == .completed ? TourStep.allCases : []
+    }
+    progressActive = try c.decodeIfPresent(Double.self, forKey: .progressActive)
+  }
 }
 
 /// Counts for whoever wants to know whether Tips work. They stay on this Mac: nothing sends them.

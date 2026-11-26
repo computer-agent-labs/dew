@@ -12,8 +12,8 @@ public final class HintReporter {
   public var sink: (@MainActor (HintEvent) -> Void)?
   /// A page of the person's own picking in Lazy Search, by id (the tour's first step is about one page).
   public var onLazySearchPick: (@MainActor (UUID) -> Void)?
-  /// A page the person marked done, by id (the tour's Done step is about a practice page).
-  public var onPageDone: (@MainActor (UUID) -> Void)?
+  /// A page the person marked done, by id and its workspace's id (the tour's Done step credits any page in the stage).
+  public var onPageDone: (@MainActor (UUID, UUID) -> Void)?
   /// A page the person sent to the side, by id (the tour's split step is about a practice page, in its own window).
   public var onSideOpened: (@MainActor (UUID) -> Void)?
   /// A page came to the front by the person's own doing (the app counts the pages they keep coming back to).
@@ -63,9 +63,9 @@ public final class HintReporter {
   }
 
   /// A page was marked done and left its workspace (its ✓, its key, a menu, Clear).
-  public func pageDone(_ tabID: UUID) {
+  public func pageDone(_ tabID: UUID, workspaceID: UUID) {
     guard sink != nil, !isAutomated else { return }
-    onPageDone?(tabID)
+    onPageDone?(tabID, workspaceID)
   }
 
   /// A page went to the side and the split is open (its key, a drag onto the page, a menu, a page opened there).

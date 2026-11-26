@@ -2122,13 +2122,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let permissions = AgentPermissions(store: store, asks: !isTestCopy || options.passthroughSwitches["agent-permissions"] == "ask")
     // Only the real app bounces the Dock or posts a notification: a dev copy or test run's would reach someone at work.
     permissions.drawsAttention = !options.isDevOrTestLaunch
-    permissions.present = { [weak self] question in
-      // The window in front: the agent's page may be behind another or in another workspace.
+    // The box, in the window in front: the agent's page may be behind another or in another workspace.
+    let showBox = { [weak self] (question: AgentAsk) in
       if let modal = ModalPresenter.Modal.agent(question) { self?.appState?.activeApp.modals.present(modal) }
     }
-    permissions.withdraw = { [weak self] question in
+    let hideBox = { [weak self] (question: AgentAsk) in
       guard let modal = ModalPresenter.Modal.agent(question) else { return }
       for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
+    }
+    permissions.present = { [weak self, weak permissions] question in
+      // Dew Agent's: in its chat while that's on screen, else the box (`DewAgentChatController.placeAccess`).
+      if let app = self?.appState, let permissions,
+         AppExtras.commandLineStart?.placeAsk(question, permissions: permissions, app: app,
+                                              showBox: { showBox(question) }, hideBox: { hideBox(question) }) == true {
+        return
+      }
+      showBox(question)
+    }
+    permissions.withdraw = { [weak self] question in
+      hideBox(question)
+      if let app = self?.appState { AppExtras.commandLineStart?.askClosed(question, app: app) }
     }
     permissions.turnOn = { [weak self] in self?.appState?.setBoolPreference(.allowCommandLineControl, true) }
     agentPermissions = permissions

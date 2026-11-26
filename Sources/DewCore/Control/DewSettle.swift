@@ -154,13 +154,19 @@ public enum DewSettle {
     public var pending: [Pending]
     public var longRequests: Int
     public var hidden: Bool
+    /// The page's engine. A WebKit page has no DevTools `Network` events and no layout-shift entries: its requests are
+    /// seen only as they finish (resource timing), and its layout shifts not at all (`unseen`).
+    public var engine: PageEngine
     public var rules: Rules
 
     public init(settled: Bool, waited: TimeInterval, requests: Int = 0, mutations: Int = 0, pending: [Pending] = [],
-                longRequests: Int = 0, hidden: Bool = false, rules: Rules = Rules()) {
+                longRequests: Int = 0, hidden: Bool = false, engine: PageEngine = .chromium, rules: Rules = Rules()) {
       self.settled = settled; self.waited = waited; self.requests = requests; self.mutations = mutations
-      self.pending = pending; self.longRequests = longRequests; self.hidden = hidden; self.rules = rules
+      self.pending = pending; self.longRequests = longRequests; self.hidden = hidden; self.engine = engine; self.rules = rules
     }
+
+    /// What the wait couldn't watch on this page.
+    public var unseen: [String] { engine == .webkit ? ["requests still running", "layout shifts"] : [] }
 
     static func seconds(_ time: TimeInterval) -> String { String(format: "%.1f s", time) }
 
@@ -170,18 +176,25 @@ public enum DewSettle {
         var saw: [String] = []
         if requests > 0 { saw.append("\(requests) request\(requests == 1 ? "" : "s")") }
         if mutations > 0 { saw.append("\(mutations) DOM change\(mutations == 1 ? "" : "s")") }
-        var text = "settled after \(Self.seconds(waited)): " + (saw.isEmpty ? "nothing happened" : saw.joined(separator: ", ") + ", then quiet")
+        // Without the requests, "nothing happened" would claim more than was seen.
+        let none = unseen.isEmpty ? "nothing happened" : "no DOM changes"
+        var text = "settled after \(Self.seconds(waited)): " + (saw.isEmpty ? none : saw.joined(separator: ", ") + ", then quiet")
         text += hidden ? " (the page is hidden: no frame to wait for, and its timers are slowed, so this may be early)" : ", and a frame drawn"
         if longRequests > 0 { text += "; \(longRequests) long request\(longRequests == 1 ? "" : "s") (a stream or long poll) not waited for" }
-        return text
+        return text + unseenNote
       }
-      return "the page hadn't settled after \(Self.seconds(waited)): " + pending.map { $0.description(rules) }.joined(separator: ", ")
+      return "the page hadn't settled after \(Self.seconds(waited)): " + pending.map { $0.description(rules) }.joined(separator: ", ") + unseenNote
+    }
+
+    private var unseenNote: String {
+      unseen.isEmpty ? "" : "; on a \(engine.title) page, " + unseen.joined(separator: " and ") + " aren't seen"
     }
 
     public var data: [String: Any] {
       var data: [String: Any] = ["settled": settled, "ms": Int((waited * 1000).rounded()), "requests": requests, "mutations": mutations,
                                  "hidden": hidden, "longRequests": longRequests]
       if !pending.isEmpty { data["pending"] = pending.map { $0.description(rules) } }
+      if !unseen.isEmpty { data["unseen"] = unseen }
       return data
     }
   }
