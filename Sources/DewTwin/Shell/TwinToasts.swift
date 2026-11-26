@@ -639,19 +639,39 @@ final class TwinToasts: NSView {
     return (tops, y)
   }
 
+  /// Hovered only over the cards and Clear all (the bounds of `hitRects`), as today's main-window toast layer has it
+  /// (`ToastHostingView.isPointInHoverArea`): set by the main window's layer. Without it (a mini-window's stack) the
+  /// whole clip, the cards' 20 pt margins and Clear all's row too, as today's in-root stack's padded `.onHover`. In the
+  /// main window the clip's margins kept the toast up while the pointer rested just above or beside its card, and a
+  /// pointer leaving the card there never ended the hover (measured up ~5.4–7.3 s, where ~3 s was expected).
+  var hoversCardsOnly = false
+
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { clip.removeTrackingArea(tracking) }
     // Pointer action: toast-hover
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     clip.addTrackingArea(area)
     tracking = area
   }
 
   // Pointer action: toast-hover
-  override func mouseEntered(with event: NSEvent) { app.toasts.isHovered = true }
+  override func mouseEntered(with event: NSEvent) { hover(at: event.locationInWindow) }
+  // Pointer action: toast-hover
+  override func mouseMoved(with event: NSEvent) { if hoversCardsOnly { hover(at: event.locationInWindow) } }
   // Pointer action: toast-hover
   override func mouseExited(with event: NSEvent) { app.toasts.isHovered = false }
+
+  /// The pointer at `windowPoint` in the clip: the stack is hovered there (only over a card or Clear all with
+  /// `hoversCardsOnly`, and only while a toast is up, as today's `hovered && !toasts.isEmpty`).
+  private func hover(at windowPoint: NSPoint) {
+    var over = !app.toasts.toasts.isEmpty
+    if over, hoversCardsOnly {
+      let rects = hitRects(in: self)
+      over = shown && rects.reduce(CGRect.null) { $0.union($1) }.contains(convert(windowPoint, from: nil))
+    }
+    if app.toasts.isHovered != over { app.toasts.isHovered = over }
+  }
 
   final class FlippedView: NSView {
     override var isFlipped: Bool { true }
@@ -1367,6 +1387,7 @@ final class ToastHostingView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(stack)
+    stack.hoversCardsOnly = true
     hitArea.host = self
     stack.asksForLayout = { [weak self] in self?.needsLayout = true }
   }
