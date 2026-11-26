@@ -1707,6 +1707,124 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: form), "Blur must not lose form protection")
   }
 
+  /// Marking a list's pages as done one after the other never shows the next page blank or half drawn while it loads
+  /// from nothing (not opened since launch, or freed). Once the page on screen has loaded, the page
+  /// marking it as done shows loads hidden, unstamped; suspension keeps it while it's next, and it's shown as it is.
+  /// Nothing loads ahead before the person's first input since launch, nor while memory is short.
+  func testThePageAfterTheOneOnScreenLoadsAheadAndStaysLoadedWhileItsNext() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    final class Gates { var short = false; var input: TimeInterval? }
+    let gates = Gates()
+    runtime.memoryIsShort = { gates.short }
+    runtime.sinceLastInput = { gates.input }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let pages = ["https://a.test/", "https://b.test/", "https://c.test/"].map { Fixture.tab($0, in: ws) }
+    let (a, b, c) = (pages[0], pages[1], pages[2])
+    // Used long ago, as after a restart: none loaded.
+    for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [b.id], "b is next")
+    XCTAssertNil(runtime.browser(for: b), "no input since launch: nothing loads ahead")
+    gates.input = 60
+    gates.short = true
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertNil(runtime.browser(for: b), "memory short: nothing loads ahead")
+
+    gates.short = false
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([a])
+    await settle()
+    let ahead = try XCTUnwrap(runtime.browser(for: b) as? MockBrowserHandle, "b loads ahead")
+    XCTAssertFalse(ahead.isVisible, "hidden")
+    XCTAssertNil(runtime.browser(for: c), "only the next page")
+    XCTAssertEqual(b.lastAccessed, Date(timeIntervalSince1970: 1), "not stamped as used")
+    XCTAssertEqual(runtime.pagesLoadedAhead, 1)
+
+    runtime.ensureBrowser(for: c, startsHidden: true)
+    runtime.runSuspensionPass()
+    XCTAssertNil(runtime.browser(for: c), "idle 12 h: freed")
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "next: kept")
+
+    actions.removeTab(a)
+    XCTAssertTrue(ws.primaryTab === b)
+    runtime.setVisibleTabs([b])
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "shown as it loaded, not loaded again")
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [c.id])
+    XCTAssertNotNil(runtime.browser(for: c), "and now the page after it")
+  }
+
+  /// A page loaded ahead that isn't next any more (another page shown, the page on screen locked) is freed again: at most
+  /// one page per pane is ever loaded ahead.
+  func testAPageLoadedAheadIsFreedWhenItIsntNextAnyMore() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    runtime.memoryIsShort = { false }
+    runtime.sinceLastInput = { 60 }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let pages = ["https://a.test/", "https://b.test/", "https://c.test/", "https://d.test/"].map { Fixture.tab($0, in: ws) }
+    let (a, b, c, d) = (pages[0], pages[1], pages[2], pages[3])
+    for page in pages { page.lastAccessed = Date(timeIntervalSince1970: 1) }
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    XCTAssertNotNil(runtime.browser(for: b))
+
+    actions.goToTab(c)
+    runtime.ensureBrowser(for: c)
+    runtime.setVisibleTabs([c])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [d.id])
+    XCTAssertNil(runtime.browser(for: b), "b isn't next: freed")
+    XCTAssertNotNil(runtime.browser(for: d), "d is")
+    XCTAssertEqual(runtime.pagesLoadedAhead, 2)
+
+    c.locked = true
+    runtime.setVisibleTabs([])
+    runtime.setVisibleTabs([c])
+    await settle()
+    XCTAssertEqual(runtime.nextUpTabIDs, [], "a locked page isn't marked as done without asking: nothing is next")
+    XCTAssertNil(runtime.browser(for: d), "freed")
+    XCTAssertNotNil(runtime.browser(for: a), "a page the person opened stays as the passes say")
+  }
+
+  /// A page loaded ahead never asks over the page the person reads (a sign-in box, a permission, a dialog would show
+  /// over it): it's answered no, and the page loads again as it's shown (its history kept), asking then.
+  func testAPageLoadedAheadThatAsksSomethingIsAnsweredNoAndLoadsAgainWhenShown() async throws {
+    runtime.loadsPageAfterClosing = true
+    runtime.pageAfterClosingDelay = .zero
+    runtime.memoryIsShort = { false }
+    runtime.sinceLastInput = { 60 }
+    func settle() async { for _ in 0..<10 { await nextTurn() } }
+    let a = Fixture.tab("https://a.test/", in: ws), b = Fixture.tab("https://b.test/", in: ws)
+    actions.goToTab(a)
+    runtime.ensureBrowser(for: a)
+    runtime.setVisibleTabs([a])
+    await settle()
+    let ahead = try XCTUnwrap(runtime.browser(for: b) as? MockBrowserHandle)
+    let dialog = ahead.simulateJSDialog(.alert, message: "Welcome!")
+    let permission = ahead.simulatePermissionRequest([.notifications])
+    XCTAssertTrue(host.dialogs.isEmpty, "nothing shown over the page on screen")
+    XCTAssertEqual(dialog.response?.accept, false, "the dialog answered")
+    XCTAssertEqual(permission.decision, .deny)
+    let reloads = ahead.reloadCount
+    await settle()
+
+    actions.goToTab(b)
+    runtime.setVisibleTabs([b])
+    XCTAssertTrue(runtime.browser(for: b) === ahead, "the same page")
+    XCTAssertEqual(ahead.reloadCount, reloads + 1, "loaded again as it's shown")
+    _ = ahead.simulateJSDialog(.alert, message: "Welcome!")
+    XCTAssertEqual(host.dialogs.count, 1, "shown, it asks over its own page")
+  }
+
   func testAPageOpenedInTheBackgroundCountsAsJustUsedAndSurvivesTheNextPass() async throws {
     let source = openTab("https://a.com")
     runtime.setVisibleTabs([source])

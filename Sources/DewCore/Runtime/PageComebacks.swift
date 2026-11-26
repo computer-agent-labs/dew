@@ -143,12 +143,16 @@ public final class PageComebacks {
   public enum Input: Sendable { case scroll, key, pointer }
   /// The person's last scroll, key, click or drag anywhere in the app: captures wait for a second's quiet after it.
   public private(set) static var lastInputAt: TimeInterval = 0
+  /// The person's first scroll, key, click or drag since launch (`TabRuntime`: pages load ahead only from then).
+  public static var onFirstInput: (@MainActor () -> Void)?
   private static weak var current: PageComebacks?
   /// A scroll over a shown page counts as its change (it may have moved); keys and clicks only hold captures back (what
   /// they change shows up as a load, a navigation or a resize).
   public static func noteInput(_ input: Input = .key, at time: TimeInterval = ProcessInfo.processInfo.systemUptime,
                                window: NSWindow? = nil, location: NSPoint = .zero) {
+    let first = lastInputAt == 0
     lastInputAt = time
+    if first { onFirstInput?() }
     if input == .scroll { current?.scrolled(in: window, at: location, time: time) }
   }
 

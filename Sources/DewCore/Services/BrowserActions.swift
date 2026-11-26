@@ -448,6 +448,53 @@ public final class BrowserActions {
 
   public enum RemoveAction { case remove, move }
 
+  /// The page marking the shown `tab` as done would show in its pane, read without changing anything: what
+  /// `goToSubsequentTabAfterRemoving` picks once the subpages going with it have left (the next page of the list, else
+  /// the one before, staying in a subpage's family; or the page used last, after a change the person didn't make).
+  /// `TabRuntime` loads it ahead, so it isn't a blank page while it loads from nothing.
+  /// Nil for a page not shown, an unused New Page (it goes back to the page shown before it, which was just on screen),
+  /// a locked page and the Agents hub's pages (closing one archives its thread).
+  public func pageAfterClosing(_ tab: BrowserTab) -> BrowserTab? {
+    // A locked page isn't marked as done without asking (`removeTab`): nothing follows it.
+    guard let workspace = tab.workspace, !workspace.isAgents, !tab.liveState.pendingDeletion, !tab.isFreshNewPage, !tab.locked else { return nil }
+    let primary = !tab.displayInSideView
+    guard tab === (primary ? workspace.primaryTab : workspace.secondaryTab) else { return nil }
+    // The side page of a pair leaves Side to nothing (`goToSubsequentTabAfterRemoving`'s `leavesShownPair`).
+    if !primary, workspace.attachedMain(of: tab) != nil { return nil }
+    // Its unlocked subpages in its own section go with it (`removingTab`); the others only leave its family.
+    let leaving = Set(tab.childTabs.filter { $0.displayInSideView == tab.displayInSideView && !$0.locked }.map(\.id))
+    guard voluntaryChange || workspace.isQuick else {
+      return library.allTabs.filter { $0 != tab && !leaving.contains($0.id) && $0.lastAccessed != nil && !$0.liveState.pendingDeletion }
+        .max { $0.lastAccessed! < $1.lastAccessed! }
+    }
+    let list = navigationList(workspace, primary: primary).filter { !leaving.contains($0.id) && !$0.liveState.pendingDeletion }
+    guard let at = list.firstIndex(of: tab), list.count > 1 else { return nil }
+    let isLast: Bool
+    if tab.parent != nil {
+      isLast = TabRemovalSelection.removedTabIsLast(tab, in: workspace)
+    } else {
+      isLast = (primary ? workspace.primaryTabs : workspace.secondaryTabs).last { !leaving.contains($0.id) } === tab
+    }
+    var index: Int
+    if isLast {
+      // `goToPreviousTab`
+      index = (at - 1 + list.count) % list.count
+      // (A subpage's own parent opens as it goes: `removingTab`.)
+      if let parent = list[index].parent, parent !== tab.parent, parent.collapseChildren,
+         let parentIndex = list.firstIndex(of: parent) { index = parentIndex }
+    } else {
+      // `goToNextTab`, not the person's: it stays in the subpage's family (it has no subpages of its own left).
+      let maxIndex: Int
+      if let parent = tab.parent, let parentIndex = list.firstIndex(of: parent) {
+        maxIndex = parentIndex + parent.childTabs.filter { list.contains($0) }.count
+      } else {
+        maxIndex = list.count - 1
+      }
+      index = at < maxIndex ? at + 1 : max(at - 1, 0)
+    }
+    return list[index] === tab ? nil : list[index]
+  }
+
   /// Picks the successor before `tab` leaves its pane. Returns a continuation for moves.
   @discardableResult
   public func goToSubsequentTabAfterRemoving(_ tab: BrowserTab, action: RemoveAction) -> (@MainActor () -> Void)? {
