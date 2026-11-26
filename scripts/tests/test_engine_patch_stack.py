@@ -23,6 +23,8 @@ spec.loader.exec_module(ess)
 LOOP = "cef/libcef/browser/browser_message_loop.cc"
 OTHER = "chrome/browser/other.cc"
 CAFE = "chrome/browser/café.cc"
+NAIVE = "chrome/browser/naïve.sh"   # only CEF changes it: its mode
+INACTIVE = "chrome/browser/inactive.cc"   # only an inactive conditional CEF entry would change it
 FAKE_TOOLS = {"tools/update_pgo_profiles.py": "import sys\nsys.exit(42)\n", "cef/tools/gn_args.py": ""}
 
 
@@ -300,9 +302,13 @@ class PatchStackTest(unittest.TestCase):
         self.assertIn(quoted, cef_empty)
         cef_mode = f"diff --git {OTHER} {OTHER}\nold mode 100644\nnew mode 100755\n"   # a mode-only CEF patch
         cafe_mode = f"diff --git {quoted} {quoted}\nold mode 100644\nnew mode 100755\n"   # the same, on a quoted path
+        naive = '"chrome/browser/na\\303\\257ve.sh"'
+        naive_mode = f"diff --git {naive} {naive}\nold mode 100644\nnew mode 100755\n"
+        inactive = f"diff --git {INACTIVE} {INACTIVE}\n--- {INACTIVE}\n+++ {INACTIVE}\n@@ -1 +1 @@\n-inactive\n+stale\n"
         self.environ({"PATCH_TEST_SET_EMPTY": ""})   # CEF's patcher applies an entry whose variable is set, even to ""
-        self.base({OTHER: "".join(other), CAFE: "".join(cafe)},
+        self.base({OTHER: "".join(other), CAFE: "".join(cafe), NAIVE: "echo\n", INACTIVE: "inactive\n"},
                   cef_patches=[("chrome_other", cef), ("chrome_other_mode", cef_mode), ("chrome_cafe_mode", cafe_mode),
+                               ("chrome_naive_mode", naive_mode), ("inactive", inactive, "PATCH_TEST_UNSET"),
                                ("set_but_empty", cef_empty, "PATCH_TEST_SET_EMPTY"),
                                ("not_here", cef.replace("its own", "a conditional"),
                                 "PATCH_TEST_OTHER_UNSET")])   # skipped, as CEF's patcher skips it
@@ -314,6 +320,14 @@ class PatchStackTest(unittest.TestCase):
         self.reset_to_base()
         self.tree(*self.patches)
         self.assertEqual(self.check(), (1, None))
+        self.assertTrue(os.access(self.src / NAIVE, os.X_OK))
+        run = self.source_state("--official")   # the whole gate: a CEF-only mode change is CEF's
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.write({INACTIVE: "stale\n"})   # an inactive entry's change gets no credit
+        run = self.source_state("--official")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"ERROR: {INACTIVE} is changed, but no listed patch or CEF patch touches it", run.stderr)
+        self.tree(*self.patches)
         (self.src / CAFE).chmod(0o644)   # CEF's mode change on the quoted path missing
         self.assertIn(f"{CAFE} matches no point", self.check()[1])
         self.tree(*self.patches)
@@ -326,6 +340,19 @@ class PatchStackTest(unittest.TestCase):
         self.tree(*self.patches)
         (self.src / OTHER).chmod(0o644)   # CEF's mode change missing
         self.assertIn(f"{OTHER} matches no point", self.check()[1])
+
+    def test_a_dew_patch_on_a_cef_renamed_path_is_refused_by_name(self):
+        self.base({"moved.cc": "".join(lines("moved", 10))}, cef_patches=[
+            ("chrome_move", "diff --git moved.cc renamed.cc\nsimilarity index 100%\nrename from moved.cc\n"
+                            "rename to renamed.cc\n")])
+        self.assertTrue((self.src / "renamed.cc").is_file())
+        to = self.make_patch("0001-to", {"renamed.cc": "".join(lines("moved", 10)) + "dew\n"})   # the new side
+        back = self.make_patch("0002-back", {"moved.cc": "dew's own\n"})   # the old side, made again
+        self.reset_to_base()
+        for patch, name in ((to, "renamed.cc"), (back, "moved.cc")):
+            with self.assertRaisesRegex(ValueError, f"{name} is a side of a rename or copy in CEF's chrome_move.patch: "
+                                                    "a Dew patch touching a CEF-renamed path isn't supported"):
+                self.check([patch])
 
     def source_state(self, *args, patches=None):
         return subprocess.run([sys.executable, str(SCRIPTS / "engine-source-state.py"), str(self.src), *args,

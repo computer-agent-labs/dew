@@ -22,9 +22,10 @@ an earlier one: only that many are in the tree, an ERROR. Equal to none: a patch
 listed patches, a WARNING, or an ERROR with --official. A patch that doesn't replay is a broken patch set, an ERROR.
 --patches-only runs just this check and records nothing; --applied-count prints how many of the listed patches the tree
 holds (build-codec-cef.sh applies the rest; exit 1 when they match no point, 2 for a broken or unsupported set). Not
-supported, so refused by name: git copy patches, and a patch that turns a directory into a file or back. A changed or
-untracked file that no listed patch and no CEF patch (cef/patch/patch.cfg) touches is a WARNING, or an ERROR with
---official: a release engine must be fully accounted for. That part is file-level on purpose; the record has every line.
+supported, so refused by name: git copy patches, a patch that turns a directory into a file or back, and a Dew patch
+touching a CEF-renamed path. A changed or untracked file that no listed patch and no CEF patch CEF applies
+(cef/patch/patch.cfg, its paths by git's parser) touches is a WARNING, or an ERROR with --official: a release engine
+must be fully accounted for. That part is file-level on purpose; the record has every line.
 Exit 1 on an error."""
 import ast
 import concurrent.futures
@@ -89,36 +90,28 @@ def read_repo(src, repo, nested):
     return head, text.decode("utf-8", errors="surrogateescape"), {prefix + n for n in tracked + untracked}
 
 
-def files_in_patch(text):
-    names = set()
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
-            new, old = lines[i + 1][4:].split("\t")[0], line[4:].split("\t")[0]
-            names.add(re.sub(r"^[ab]/", "", new if new != "/dev/null" else old))
-    return names
-
-
 def numstat(src, patch, strip):
-    """(every path a patch touches, git's --summary lines), by git's own parser: `git apply --numstat -z` names a
-    rename's new side forward and its old side in reverse, so both sides count, and so do binary, mode-only, empty-file
-    and quoted-path changes. Only the diffs count: a commit message line such as "copy from x" isn't read."""
-    names, summary = set(), ""
+    """(every path a patch touches, git's --summary lines, the paths only one direction names), by git's own parser:
+    `git apply --numstat -z` names a rename's new side forward and its old side in reverse, so both sides count, and so
+    do binary, mode-only, empty-file and quoted-path changes. Only the diffs count: a commit message line such as "copy
+    from x" isn't read. The last set holds both sides of every rename or copy."""
+    names, summary, sides = set(), "", []
     for direction in ([], ["--reverse"]):
         result = git(src, "apply", *direction, "--numstat", "-z", "--summary", strip, str(Path(patch).resolve()),
                      check=False)
         if result.returncode != 0:
             raise ValueError(f"{Path(patch).name}: git can't read it: {result.stderr.decode(errors='replace').strip()}")
         *records, tail = result.stdout.decode(errors="surrogateescape").split("\0")   # the summary follows the records
-        names |= {record.split("\t", 2)[2] for record in records}
+        sides.append({record.split("\t", 2)[2] for record in records})
+        names |= sides[-1]
         summary = summary if direction else tail
-    return names, summary
+    return names, summary, sides[0] ^ sides[1]
 
 
 def patch_paths(src, patch, strip="-p1"):
     """Every path a listed patch touches (`numstat`). Raises ValueError for a copy (git's summary says " copy a => b")
     and for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
-    names, summary = numstat(src, patch, strip)
+    names, summary, _ = numstat(src, patch, strip)
     if any(line.startswith(" copy ") for line in summary.splitlines()):
         raise ValueError(f"{Path(patch).name}: git copy patches aren't supported (write the copy as a new file)")
     outside = sorted(name for name in names if name.startswith("/") or ".." in Path(name).parts)
@@ -145,6 +138,7 @@ def read_file(path):
 
 
 def write_file(path, state):
+    """Writes STATE ((mode, bytes) or None: gone) at path, its permissions as git's checkout gives them (umask)."""
     if os.path.lexists(path):
         path.unlink()
     if state is None:
@@ -155,7 +149,19 @@ def write_file(path, state):
         os.symlink(os.fsdecode(data), path)
     else:
         path.write_bytes(data)
-        path.chmod(0o755 if mode == "100755" else 0o644)
+        umask = os.umask(0o022)
+        os.umask(umask)
+        path.chmod((0o777 if mode == "100755" else 0o666) & ~umask)
+
+
+def cef_entries(src):
+    """CEF's patch.cfg entries that its patcher applies, in order: an entry with a `condition` only when that variable
+    is in the environment (set but empty counts as set), as cef/tools/patcher.py does. [(entry, path prefix, patch)]"""
+    config = (src / "cef/patch/patch.cfg").read_text() if (src / "cef/patch/patch.cfg").is_file() else "[]"
+    return [(entry, entry["path"].rstrip("/") + "/" if entry.get("path") else "",
+             src / "cef/patch/patches" / f"{entry['name']}.patch")
+            for entry in ast.literal_eval(config[config.index("["):config.rindex("]") + 1])
+            if "condition" not in entry or entry["condition"] in os.environ]
 
 
 def pristine(src, names, work):
@@ -164,7 +170,8 @@ def pristine(src, names, work):
     cef/tools/patcher.py does; applied the way CEF's patcher does: `git apply -p0 --ignore-whitespace` in the entry's
     folder), on copies in `work`. Which files a CEF patch touches comes from git's parser (`numstat`), never its text, so
     a quoted path ("caf\\303\\251.cc") and a mode-only change count. {name: (mode, bytes) or None}. Raises ValueError
-    when a CEF patch won't go onto HEAD's copy, or for a directory where a patch has a file."""
+    when a CEF patch won't go onto HEAD's copy, for a directory where a patch has a file, and for a Dew patch touching
+    either side of a CEF rename or copy (not supported: none today)."""
     state = {}
     for name in names:
         repo, relative = repository_of(src, name)
@@ -177,16 +184,14 @@ def pristine(src, names, work):
             state[name] = (mode, git(repo, "cat-file", "blob", sha).stdout)
         else:
             state[name] = None
-    config = (src / "cef/patch/patch.cfg").read_text() if (src / "cef/patch/patch.cfg").is_file() else "[]"
-    entries = ast.literal_eval(config[config.index("["):config.rindex("]") + 1])
-    for i, entry in enumerate(entries):
-        if "condition" in entry and entry["condition"] not in os.environ:
-            continue
-        prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
-        cef_patch = src / "cef/patch/patches" / f"{entry['name']}.patch"
+    for i, (entry, prefix, cef_patch) in enumerate(cef_entries(src)):
         maybe = [n for n in names if n.startswith(prefix)]
-        touched = numstat(src, cef_patch, "-p0")[0] if maybe else set()
+        touched, _, moved = numstat(src, cef_patch, "-p0") if maybe else (set(), "", set())
         mine = sorted(n for n in maybe if n[len(prefix):] in touched)
+        renamed = [n for n in mine if n[len(prefix):] in moved]
+        if renamed:
+            raise ValueError(f"{renamed[0]} is a side of a rename or copy in CEF's {entry['name']}.patch: a Dew patch "
+                             "touching a CEF-renamed path isn't supported")
         if not mine:
             continue
         folder = work / f"cef-{i}"
@@ -339,11 +344,14 @@ def main():
             covered |= patch_paths(src, patch)
         except ValueError:
             pass   # check_patches reported it
-    config = (src / "cef/patch/patch.cfg").read_text()
-    for entry in ast.literal_eval(config[config.index("["):config.rindex("]") + 1]):
-        prefix = entry["path"].rstrip("/") + "/" if entry.get("path") else ""
-        cef_patch = src / "cef/patch/patches" / f"{entry['name']}.patch"
-        covered |= {prefix + n for n in files_in_patch(cef_patch.read_text(errors="surrogateescape"))}
+    for entry, prefix, cef_patch in cef_entries(src):   # only the entries CEF applies; paths by git's parser
+        try:
+            covered |= {prefix + n for n in numstat(src, cef_patch, "-p0")[0]}
+        except ValueError as error:
+            if official:
+                errors.append(str(error))
+            else:
+                print(f"WARNING: {error}", file=sys.stderr)
     for name in sorted(changed - covered):
         message = f"{name} is changed, but no listed patch or CEF patch touches it"
         if official:
