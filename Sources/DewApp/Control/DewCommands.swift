@@ -833,7 +833,6 @@ extension DewCommands {
     case .mediaCapture(let r, _, _): return "\(r.origin?.host ?? "a page") wants \(DewPermissionPrompts.wants(r.kinds))"
     case .httpAuth(let r): return "sign-in for \(r.origin?.host ?? "a site")"
     case .externalProtocol(let r): return "open \(r.url.scheme ?? "an app") link"
-    case .certificate(let r): return "certificate error on \(r.url?.host ?? "a site")\(r.canProceed ? "" : " (it only allows secure connections: no way past)")"
     case .deviceChooser(let r):
       let s = r.state
       return "\(s.title) [\(s.options.isEmpty ? (s.isScanning ? s.scanningLabel : s.noOptionsText) : s.options.map(\.name).joined(separator: " | "))]"
@@ -1196,6 +1195,10 @@ extension DewCommands {
     // Not the person's own commands for an agent: their titles and ids aren't its to see, even in an error.
     let rows = env.paletteCommands().filter { !$0.id.rawValue.hasPrefix("doc.") && !(Self.forAgentTool && $0.id.rawValue.hasPrefix(UserCommands.prefix)) }
     if let exact = rows.first(where: { $0.row.title.lowercased() == lower }) { return exact.id }
+    let rowIDs = Set(env.registry.rowOrder)
+    if let exact = env.shortcutSettingsCommands().first(where: {
+      !rowIDs.contains($0.id) && !$0.id.rawValue.hasPrefix(UserCommands.prefix) && $0.row.title.lowercased() == lower
+    }) { return exact.id }
     // Every word of it in the title (or the command bar's keywords), enabled rows first.
     let words = lower.split(separator: " ").map(String.init)
     let partial = rows.filter { row in words.allSatisfy { row.row.searchText.contains($0) || row.id.rawValue.lowercased().contains($0) } }
@@ -1412,7 +1415,7 @@ extension DewCommands {
       var data: [[String: Any]] = []
       for id in env.registry.remappableOrder + env.registry.ids.filter({ !env.registry.remappableOrder.contains($0) }) {
         let shortcuts = env.shortcuts.shortcuts(for: id)
-        let title = env.row(id)?.title ?? ""
+        let title = env.commandTitle(for: id) ?? ""
         if let query {
           let lower = query.lowercased()
           let byKeys = parsed.map { p in shortcuts.contains { $0.key == p.key && $0.modifiers == p.modifiers } } ?? false
@@ -1461,6 +1464,11 @@ extension DewCommands {
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
     guard let asked = page.map({ page in open.first { $0.tabID == page.id } }) ?? onTop ?? buried else {
+      // No card asking: a certificate warning is the page's question (`answerCertificateWarning`).
+      let warnings = certificateWarnings(app, page: page)
+      if let warning = warnings.first {
+        return try await answerCertificateWarning(warning, verb: verb, others: warnings.count - 1, app)
+      }
       return Output(page == nil ? "nothing is asking" : "nothing is asking on that page", data: ["question": NSNull(), "questions": [Any]()])
     }
     let asker = asked.tabID.map(Self.shortID)
@@ -1510,14 +1518,10 @@ extension DewCommands {
       return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
       try await requireAgentAccess(toQuestion: top, in: modals)
-      if case .certificate(let request) = top, !request.canProceed {
-        throw Failure("this site only allows secure connections, so there's no way past its certificate error (dew dialog dismiss)")
-      }
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
       case .externalProtocol(let request): request.respond(open: true, remember: false)
-      case .certificate(let request): request.respond(proceed: true)
       case .confirmation(let request):
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()

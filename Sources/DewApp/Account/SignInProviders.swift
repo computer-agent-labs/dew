@@ -108,9 +108,8 @@ final class AppleSignInWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSW
 }
 
 /// "Continue with Google" (`GoogleBrowserSignIn`): Dew's server's start page in the default browser, where the person
-/// is most likely signed in to Google already, or in a window of Dew's own when the default browser is a Dew (opening
-/// it there would put a tab in that Dew, or in another copy of it). Either way the answer is Google's code, for the
-/// server to exchange.
+/// is most likely signed in to Google already, or in a window of Dew's own when the default browser is this app (opening
+/// it there would put a tab in this Dew). Either way the answer is Google's code, for the server to exchange.
 @MainActor
 final class GoogleSignInSession {
   private let flow: GoogleBrowserSignIn
@@ -169,15 +168,11 @@ final class GoogleSignInSession {
     }
   }
 
-  /// The default browser is this Dew or another copy of it (the installed Dew when this is a dev copy), under today's
-  /// bundle ids or the ones Dew moves to.
+  /// The default browser is this very app (`GoogleBrowserSignIn.opensInOwnWindow`).
   static func opensInDew(_ url: URL) -> Bool {
-    NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier }.map(isDew) ?? false
-  }
-
-  static func isDew(_ bundleID: String) -> Bool {
-    bundleID == Bundle.main.bundleIdentifier
-      || ["com.dewbrowser.macos", "com.dewbrowser.macos"].contains { bundleID == $0 || bundleID.hasPrefix($0 + ".") }
+    GoogleBrowserSignIn.opensInOwnWindow(
+      defaultBrowser: NSWorkspace.shared.urlForApplication(toOpen: url).flatMap { Bundle(url: $0)?.bundleIdentifier },
+      this: Bundle.main.bundleIdentifier)
   }
 
   func cancel() {

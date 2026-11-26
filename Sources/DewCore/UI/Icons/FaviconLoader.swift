@@ -61,6 +61,7 @@ public final class FaviconLoader {
   @ObservationIgnored private var pathMonitor: NWPathMonitor?
   @ObservationIgnored private var lastNetworkPath: (online: Bool, interfaces: [String])?
   @ObservationIgnored private var networkRetry: Task<Void, Never>?
+  @ObservationIgnored private var pruneTask: Task<Void, Never>?
   /// Bumped by `forgetAll()` (an account switch): what was asked for the last account's data writes nothing.
   @ObservationIgnored private var dataEpoch = 0
   /// Google-fallback URLs `image(for:)` got Google's "unknown site" 404 for: final, not asked again (`forgetAll` clears
@@ -91,15 +92,23 @@ public final class FaviconLoader {
     order = []
     googleMisses = []
     diskCache = nil
+    pruneTask?.cancel()
+    pruneTask = nil
     networkRetry?.cancel()
     networkRetry = nil
   }
 
-  /// Keeps icons in `directory` (the profile's `Favicons` folder) and prunes it in the background.
+  /// Keeps icons in `directory` (the profile's `Favicons` folder) and prunes it in the background after launch settles.
   public func useDiskCache(at directory: URL) {
     let store = FaviconStore(directory: directory)
     diskCache = store
-    Task.detached(priority: .background) { store.prune() }
+    pruneTask?.cancel()
+    pruneTask = Task.detached(priority: .background) {
+      // Wait 4 min so disk enumeration/pruning never lands inside initial browsing or settled-idle windows.
+      try? await Task.sleep(for: .seconds(240))
+      guard !Task.isCancelled else { return }
+      store.prune()
+    }
   }
 
   /// Diagnostics (counts and sizes only): cached entries, entries with an image, and the pixels of those images'
@@ -122,9 +131,14 @@ public final class FaviconLoader {
         if let image = e.image, !e.onDisk { save(image, for: url, entry: e) }
       }
       if e.offline {
-        // Asked for offline first (a private page's icon): this caller may use the network.
+        // Asked for offline first (a private page's icon, or a live loading page): this caller may use the network.
+        // Clear any offline-miss failure state so callers don't fall back to Google S2 while the online fetch runs.
         e.offline = false
-        if e.image == nil && !e.loading { load(url, into: e) }
+        if e.image == nil {
+          e.failed = false
+          e.attempts = 0
+          if !e.loading { load(url, into: e) }
+        }
       }
       return e
     }
@@ -151,8 +165,13 @@ public final class FaviconLoader {
   /// Google's S2 service for the site, for a page without a favicon URL or one whose icon failed. A private page
   /// (`isPrivate`) asks no server: the engine's image or an icon already on this Mac (`offlineEntry`), else none (the
   /// row's fallback); its site isn't sent to Google, and nothing of it is written.
-  public func rowImage(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> NSImage? {
-    rowIcon(engineImage: engineImage, faviconURL: faviconURL, pageURL: pageURL, isPrivate: isPrivate).image
+  /// When `preferOffline` is true (a live browser is actively loading and Chromium is about to deliver the real icon),
+  /// only memory/disk cache entries are consulted so the app never fires speculative `URLSession` requests to Google S2
+  /// or `faviconURL` racing Chromium's own fetch.
+  public func rowImage(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool,
+                       preferOffline: Bool = false) -> NSImage? {
+    rowIcon(engineImage: engineImage, faviconURL: faviconURL, pageURL: pageURL, isPrivate: isPrivate,
+            preferOffline: preferOffline).image
   }
 
   /// A page row's icon as `rowImage` finds it, or why there's none yet.
@@ -170,19 +189,38 @@ public final class FaviconLoader {
   }
 
   /// `rowImage`, telling "still loading" apart from "no icon".
-  public func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool) -> RowIcon {
+  public func rowIcon(engineImage: NSImage?, faviconURL: URL?, pageURL: URL?, isPrivate: Bool,
+                      preferOffline: Bool = false) -> RowIcon {
     func state(_ entry: Entry) -> RowIcon {
       if let image = entry.image { return .image(image) }
       return entry.failed ? .none : .loading
     }
     if let engineImage { return .image(engineImage) }
     if isPrivate { return faviconURL.map { state(offlineEntry(for: $0)) } ?? .none }
+    if preferOffline {
+      if let faviconURL, let image = offlineEntry(for: faviconURL).image { return .image(image) }
+      if let pageURL, Self.supportsPublicSiteFavicon(pageURL), let site = Self.faviconURL(forSite: pageURL),
+         let image = offlineEntry(for: site).image {
+        return .image(image)
+      }
+      return .loading
+    }
     if let faviconURL {
       let own = state(entry(for: faviconURL, persist: true))
       guard own == .none else { return own }
     }
-    guard let pageURL, ["http", "https"].contains(pageURL.scheme ?? ""), let site = Self.faviconURL(forSite: pageURL) else { return .none }
+    guard let pageURL, Self.supportsPublicSiteFavicon(pageURL), let site = Self.faviconURL(forSite: pageURL) else { return .none }
     return state(entry(for: site, persist: true))
+  }
+
+  /// True for public http(s) hosts that Google's S2 favicon service can resolve (skips loopback/local-only hosts).
+  private nonisolated static func supportsPublicSiteFavicon(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+          let host = url.host()?.lowercased(), !host.isEmpty else { return false }
+    if host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "0.0.0.0" || host.hasSuffix(".local") {
+      return false
+    }
+    return true
   }
 
   /// The engine's favicon for a page that isn't private, the image of `url` as Chromium fetched it (with the page's

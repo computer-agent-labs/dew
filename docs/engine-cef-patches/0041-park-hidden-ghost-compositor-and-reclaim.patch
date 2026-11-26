@@ -1,0 +1,478 @@
+--- a/ui/compositor/compositor.cc
++++ b/ui/compositor/compositor.cc
+@@ -55,6 +55,11 @@
+ #include "services/viz/privileged/mojom/compositing/external_begin_frame_controller.mojom.h"
+ #include "services/viz/privileged/mojom/compositing/vsync_parameter_observer.mojom.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkGraphics.h"
++#if BUILDFLAG(IS_APPLE)
++#include <malloc/malloc.h>
++#endif
++#include "partition_alloc/memory_reclaimer.h"
+ #include "ui/base/ozone_buildflags.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/base/ui_base_switches.h"
+@@ -1224,3 +1229,16 @@
+ }
+ 
+ }  // namespace ui
++
++// Dew (patch 0041): synchronously reclaim idle PartitionAlloc superpages,
++// Skia caches, and macOS malloc zones after tab-close / unload bursts.
++extern "C" __attribute__((visibility("default"))) void
++dew_reclaim_browser_memory_v1(void) {
++  if (auto* reclaimer = partition_alloc::MemoryReclaimer::Instance()) {
++    reclaimer->ReclaimAll();
++  }
++  SkGraphics::PurgeAllCaches();
++#if BUILDFLAG(IS_APPLE)
++  malloc_zone_pressure_relief(nullptr, 0);
++#endif
++}
+--- a/ui/views/cocoa/native_widget_mac_ns_window_host.mm
++++ b/ui/views/cocoa/native_widget_mac_ns_window_host.mm
+@@ -11,7 +11,11 @@
+ 
+ #include "base/apple/foundation_util.h"
+ #include "base/base64.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/time/time.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/weak_ptr.h"
+@@ -187,7 +191,244 @@
+   DewHostFlushStates().erase(host);
+ }
+ 
++// Dew (patch 0041): destroy idle Views ui::Compositor / cc::LayerTreeHost /
++// Viz Display instances on hidden alpha-0 ghost windows while keeping `layer()`
++// and its Views subtree intact, recreating the compositor synchronously when
++// the ghost becomes visible again.
++struct DewParkConfig {
++  bool enabled = false;
++  size_t warm_count = 2;
++  base::TimeDelta warm_delay = base::Seconds(12);
++  base::TimeDelta cold_delay = base::Seconds(2);
++};
+ 
++const DewParkConfig& GetDewParkConfig() {
++  static const DewParkConfig config = []() {
++    DewParkConfig c;
++    if (!base::CommandLine::InitializedForCurrentProcess()) {
++      return c;
++    }
++    const base::CommandLine* cmd = base::CommandLine::ForCurrentProcess();
++    if (!cmd->HasSwitch("dew-park-hidden-compositor")) {
++      return c;
++    }
++    c.enabled = true;
++    std::string val =
++        cmd->GetSwitchValueASCII("dew-park-hidden-compositor");
++    if (!val.empty()) {
++      auto parts = base::SplitStringPiece(val, ",", base::TRIM_WHITESPACE,
++                                          base::SPLIT_WANT_NONEMPTY);
++      int n = 0;
++      if (parts.size() >= 1 && base::StringToInt(parts[0], &n)) {
++        c.warm_count = static_cast<size_t>(std::clamp(n, 0, 16));
++      }
++      int d = 0;
++      if (parts.size() >= 2 && base::StringToInt(parts[1], &d)) {
++        c.warm_delay = base::Seconds(std::clamp(d, 2, 300));
++      }
++    }
++    return c;
++  }();
++  return config;
++}
++
++// Tri-state result from park_fn: 0 = ineligible (stop retrying), 1 = parked,
++// 2 = retry later (active 0036 eviction flush in flight).
++enum class DewParkResult : int {
++  kIneligible = 0,
++  kParked = 1,
++  kRetryLater = 2,
++};
++
++struct DewParkEntry {
++  bool parked = false;
++  bool eligible = false;
++  bool has_cg_window_id = false;
++  uint32_t cg_window_id = 0;
++  SkColor bg_color = SK_ColorWHITE;
++  base::TimeTicks hidden_at;
++  base::RepeatingCallback<DewParkResult()> park_fn;
++  base::RepeatingCallback<bool(SkColor, bool, uint32_t)> unpark_fn;
++};
++
++class DewCompositorParkManager {
++ public:
++  static DewCompositorParkManager& Get() {
++    static base::NoDestructor<DewCompositorParkManager> instance;
++    return *instance;
++  }
++
++  void Register(
++      NativeWidgetMacNSWindowHost* host,
++      SkColor bg_color,
++      base::RepeatingCallback<DewParkResult()> park_fn,
++      base::RepeatingCallback<bool(SkColor, bool, uint32_t)> unpark_fn) {
++    if (!GetDewParkConfig().enabled) {
++      return;
++    }
++    auto& e = entries_[host];
++    e.parked = false;
++    e.eligible = false;
++    e.bg_color = bg_color;
++    e.park_fn = std::move(park_fn);
++    e.unpark_fn = std::move(unpark_fn);
++  }
++
++  void SetCGWindowID(NativeWidgetMacNSWindowHost* host, uint32_t id) {
++    auto it = entries_.find(host);
++    if (it != entries_.end()) {
++      it->second.has_cg_window_id = true;
++      it->second.cg_window_id = id;
++    }
++  }
++
++  void SetBackgroundColor(NativeWidgetMacNSWindowHost* host, SkColor color) {
++    auto it = entries_.find(host);
++    if (it != entries_.end()) {
++      it->second.bg_color = color;
++    }
++  }
++
++  void OnHostHidden(NativeWidgetMacNSWindowHost* host) {
++    if (!GetDewParkConfig().enabled) {
++      return;
++    }
++    auto it = entries_.find(host);
++    if (it == entries_.end() || it->second.eligible || it->second.parked) {
++      return;
++    }
++    it->second.eligible = true;
++    it->second.hidden_at = base::TimeTicks::Now();
++    ScheduleNext();
++  }
++
++  void OnHostShown(NativeWidgetMacNSWindowHost* host) {
++    auto it = entries_.find(host);
++    if (it == entries_.end()) {
++      return;
++    }
++    it->second.eligible = false;
++    if (it->second.parked) {
++      const SkColor bg = it->second.bg_color;
++      const bool has_id = it->second.has_cg_window_id;
++      const uint32_t cg_id = it->second.cg_window_id;
++      auto unpark = it->second.unpark_fn;
++      if (unpark && unpark.Run(bg, has_id, cg_id)) {
++        auto after = entries_.find(host);
++        if (after != entries_.end()) {
++          after->second.parked = false;
++        }
++      }
++    }
++  }
++
++  void Unregister(NativeWidgetMacNSWindowHost* host) {
++    entries_.erase(host);
++    if (entries_.empty()) {
++      timer_.Stop();
++    }
++  }
++
++ private:
++  void ScheduleNext() {
++    const auto& cfg = GetDewParkConfig();
++    if (!cfg.enabled) {
++      return;
++    }
++    std::vector<std::pair<base::TimeTicks, NativeWidgetMacNSWindowHost*>> live;
++    for (auto& kv : entries_) {
++      if (kv.second.eligible && !kv.second.parked) {
++        live.emplace_back(kv.second.hidden_at, kv.first);
++      }
++    }
++    if (live.empty()) {
++      timer_.Stop();
++      return;
++    }
++    // Newest hidden first: top `warm_count` get `warm_delay`, rest `cold_delay`.
++    std::sort(live.begin(), live.end(),
++              [](const auto& a, const auto& b) { return a.first > b.first; });
++    const base::TimeTicks now = base::TimeTicks::Now();
++    base::TimeTicks earliest = base::TimeTicks::Max();
++    for (size_t i = 0; i < live.size(); ++i) {
++      const base::TimeDelta delay =
++          (i < cfg.warm_count) ? cfg.warm_delay : cfg.cold_delay;
++      const base::TimeTicks due = live[i].first + delay;
++      if (due < earliest) {
++        earliest = due;
++      }
++    }
++    const base::TimeDelta wait =
++        earliest > now ? (earliest - now) : base::Seconds(1);
++    timer_.Start(FROM_HERE, wait,
++                 base::BindOnce(&DewCompositorParkManager::Tick,
++                                base::Unretained(this)));
++  }
++
++  void Tick() {
++    const auto& cfg = GetDewParkConfig();
++    if (!cfg.enabled) {
++      return;
++    }
++    std::vector<std::pair<base::TimeTicks, NativeWidgetMacNSWindowHost*>> live;
++    for (auto& kv : entries_) {
++      if (kv.second.eligible && !kv.second.parked) {
++        live.emplace_back(kv.second.hidden_at, kv.first);
++      }
++    }
++    std::sort(live.begin(), live.end(),
++              [](const auto& a, const auto& b) { return a.first > b.first; });
++    const base::TimeTicks now = base::TimeTicks::Now();
++    std::vector<
++        std::pair<NativeWidgetMacNSWindowHost*,
++                  base::RepeatingCallback<DewParkResult()>>>
++        to_park;
++    bool retry_later = false;
++    for (size_t i = 0; i < live.size(); ++i) {
++      const base::TimeDelta delay =
++          (i < cfg.warm_count) ? cfg.warm_delay : cfg.cold_delay;
++      if (now - live[i].first >= delay) {
++        auto it = entries_.find(live[i].second);
++        if (it != entries_.end() && it->second.park_fn) {
++          auto flush_it = DewHostFlushStates().find(live[i].second);
++          if (flush_it != DewHostFlushStates().end() &&
++              (flush_it->second.active_flusher ||
++               flush_it->second.needs_flush)) {
++            retry_later = true;
++            continue;
++          }
++          to_park.emplace_back(live[i].second, it->second.park_fn);
++        }
++      }
++    }
++    for (auto& item : to_park) {
++      const DewParkResult res = item.second.Run();
++      auto it = entries_.find(item.first);
++      if (it == entries_.end()) {
++        continue;
++      }
++      if (res == DewParkResult::kParked) {
++        it->second.parked = true;
++      } else if (res == DewParkResult::kRetryLater) {
++        retry_later = true;
++      } else {
++        it->second.eligible = false;
++      }
++    }
++    if (retry_later) {
++      timer_.Start(FROM_HERE, base::Seconds(1),
++                   base::BindOnce(&DewCompositorParkManager::Tick,
++                                  base::Unretained(this)));
++    } else {
++      ScheduleNext();
++    }
++  }
++
++  std::unordered_map<NativeWidgetMacNSWindowHost*, DewParkEntry> entries_;
++  base::OneShotTimer timer_;
++};
++
++
+ BASE_FEATURE(kAlwaysMoveWindowsToOriginalSpaces,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+@@ -445,6 +686,7 @@
+ }
+ 
+ NativeWidgetMacNSWindowHost::~NativeWidgetMacNSWindowHost() {
++  DewCompositorParkManager::Get().Unregister(this);
+   ClearDewHostFlushState(this, compositor_ ? compositor_->compositor()
+                                                : nullptr);
+   DCHECK(children_.empty());
+@@ -790,14 +1032,15 @@
+   DCHECK(context_factory);
+   compositor_ = std::make_unique<ui::RecyclableCompositorMac>(context_factory);
+   compositor_->widget()->SetNSView(this);
+-  ClearDewHostFlushState(this, nullptr);
+   const SkColor base_bg_color =
+       translucent ? SK_ColorTRANSPARENT : SK_ColorWHITE;
+   compositor_->compositor()->SetBackgroundColor(base_bg_color);
+   compositor_->compositor()->SetRootLayer(layer());
+-  {
++  void (*install_flush_hook)(NativeWidgetMacNSWindowHost*, SkColor) =
++      +[](NativeWidgetMacNSWindowHost* self_host, SkColor bg_color) {
++    ClearDewHostFlushState(self_host, nullptr);
+     base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host =
+-        weak_factory_.GetWeakPtr();
++        self_host->weak_factory_.GetWeakPtr();
+     auto start_flush = base::BindRepeating(
+         [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host) -> bool {
+           NativeWidgetMacNSWindowHost* host = weak_host.get();
+@@ -892,13 +1135,13 @@
+         },
+         weak_host);
+ 
+-    auto& state = DewHostFlushStates()[this];
+-    state.was_visible = is_visible_;
+-    state.fallback_bg_color = base_bg_color;
++    auto& state = DewHostFlushStates()[self_host];
++    state.was_visible = self_host->is_visible_;
++    state.fallback_bg_color = bg_color;
+     state.start_flush = start_flush;
+ 
+     ui::SetDewHiddenEvictionFlushCallback(
+-        compositor_->compositor(),
++        self_host->compositor_->compositor(),
+         base::BindRepeating(
+             [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host,
+                bool clear_only) {
+@@ -931,7 +1174,8 @@
+               }
+             },
+             weak_host));
+-  }
++  };
++  install_flush_hook(this, base_bg_color);
+ 
+   // The compositor is locked (prevented from producing frames) until the widget
+   // is made visible unless the window was created in headless mode in which
+@@ -948,7 +1192,79 @@
+   // when it is received. Note that this is done at this moment (as opposed to
+   // as a callback to CreateWindow) so that we can associate the CGWindowID with
+   // the (now existing) compositor.
++  if (GetDewParkConfig().enabled) {
++    base::WeakPtr<NativeWidgetMacNSWindowHost> weak_self =
++        weak_factory_.GetWeakPtr();
++    auto park_fn = base::BindRepeating(
++        [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host)
++            -> DewParkResult {
++          NativeWidgetMacNSWindowHost* host = weak_host.get();
++          if (!host || !host->compositor_ || host->is_visible_ ||
++              host->video_capture_count_ > 0) {
++            return DewParkResult::kIneligible;
++          }
++          if (!host->in_process_ns_window_ ||
++              [host->in_process_ns_window_ alphaValue] != 0.0) {
++            return DewParkResult::kIneligible;
++          }
++          auto flush_it = DewHostFlushStates().find(host);
++          if (flush_it != DewHostFlushStates().end() &&
++              (flush_it->second.active_flusher ||
++               flush_it->second.needs_flush)) {
++            return DewParkResult::kRetryLater;
++          }
++          ClearDewHostFlushState(host, host->compositor_->compositor());
++          host->scoped_cg_window_id_.reset();
++          if (host->layer()) {
++            host->layer()->CompleteAllAnimations();
++          }
++          host->compositor_->widget()->ResetNSView();
++          host->compositor_->compositor()->SetRootLayer(nullptr);
++          host->compositor_.reset();
++          return DewParkResult::kParked;
++        },
++        weak_self);
++    auto unpark_fn = base::BindRepeating(
++        [](base::WeakPtr<NativeWidgetMacNSWindowHost> weak_host,
++           void (*reinstall_flush)(NativeWidgetMacNSWindowHost*, SkColor),
++           SkColor bg,
++           bool has_cg_id,
++           uint32_t cg_id) -> bool {
++          NativeWidgetMacNSWindowHost* host = weak_host.get();
++          if (!host) {
++            return false;
++          }
++          if (host->compositor_) {
++            return true;
++          }
++          if (!host->layer() || !ViewsDelegate::GetInstance()) {
++            return false;
++          }
++          ui::ContextFactory* cf =
++              ViewsDelegate::GetInstance()->GetContextFactory();
++          if (!cf) {
++            return false;
++          }
++          host->compositor_ =
++              std::make_unique<ui::RecyclableCompositorMac>(cf);
++          host->compositor_->widget()->SetNSView(host);
++          host->compositor_->compositor()->SetBackgroundColor(bg);
++          host->compositor_->compositor()->SetRootLayer(host->layer());
++          reinstall_flush(host, bg);
++          host->UpdateCompositorProperties();
++          if (has_cg_id) {
++            host->scoped_cg_window_id_ =
++                std::make_unique<remote_cocoa::ScopedCGWindowID>(
++                    cg_id, host->compositor_->compositor()->frame_sink_id());
++          }
++          return true;
++        },
++        weak_self, install_flush_hook);
++    DewCompositorParkManager::Get().Register(
++        this, base_bg_color, std::move(park_fn), std::move(unpark_fn));
++  }
+   auto lambda = [](NativeWidgetMacNSWindowHost* host, uint32_t cg_window_id) {
++    DewCompositorParkManager::Get().SetCGWindowID(host, cg_window_id);
+     if (!host->compositor_) {
+       return;
+     }
+@@ -977,6 +1293,7 @@
+ 
+ void NativeWidgetMacNSWindowHost::DestroyCompositor() {
+   occlusion_hide_timer_.Stop();
++  DewCompositorParkManager::Get().Unregister(this);
+   ClearDewHostFlushState(this, compositor_ ? compositor_->compositor()
+                                                : nullptr);
+   if (layer()) {
+@@ -1331,12 +1648,13 @@
+ }
+ 
+ void NativeWidgetMacNSWindowHost::SetLayerAndCompositorOpaque(bool opaque) {
++  const SkColor color = opaque ? SK_ColorWHITE : SK_ColorTRANSPARENT;
++  DewCompositorParkManager::Get().SetBackgroundColor(this, color);
+   if (layer()) {
+     layer()->SetFillsBoundsOpaquely(opaque);
+   }
+   if (compositor_) {
+-    compositor_->compositor()->SetBackgroundColor(opaque ? SK_ColorWHITE
+-                                                         : SK_ColorTRANSPARENT);
++    compositor_->compositor()->SetBackgroundColor(color);
+   }
+ }
+ 
+@@ -1389,6 +1707,9 @@
+ }
+ 
+ void NativeWidgetMacNSWindowHost::UpdateCompositorVisibility() {
++  if (is_visible_ || video_capture_count_ > 0) {
++    DewCompositorParkManager::Get().OnHostShown(this);
++  }
+   if (!compositor_) {
+     return;
+   }
+@@ -1490,6 +1811,9 @@
+   } else {
+     if (!is_headless) {
+       compositor_->Suspend();
++      if (in_process_ns_window_ && [in_process_ns_window_ alphaValue] == 0.0) {
++        DewCompositorParkManager::Get().OnHostHidden(this);
++      }
+     }
+   }
+ }
+@@ -2503,3 +2827,8 @@
+ dew_hidden_gpu_evict_v1(void) {
+   return 1;
+ }
++
++extern "C" __attribute__((visibility("default"))) int
++dew_park_hidden_compositor_v1(void) {
++  return 1;
++}

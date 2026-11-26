@@ -41,19 +41,8 @@ struct SlowPageOverlay: View {
         }
       }
       .animationWrapper(.easeOut(duration: 0.18), value: phase)
-      .task(id: live.navigationPendingSince) { await showWhenDue() }
       .onChange(of: phase, initial: true) { _, phase in syncToast(phase) }
       .onDisappear { if toastFor != nil { app.toasts.dismiss(id: toastID) } }
-  }
-
-  /// Records the wait once the pending navigation has committed nothing for the threshold (now if it's overdue).
-  private func showWhenDue() async {
-    guard let due = SlowPage.dueDate(pendingSince: live.navigationPendingSince) else { return }
-    let wait = due.timeIntervalSinceNow + 0.05
-    if wait > 0 {
-      do { try await Task.sleep(for: .seconds(wait)) } catch { return }
-    }
-    live.showSlowPageIfDue(now: Date(), pendingURL: app.runtime.browser(for: tab)?.state.pendingNavigationURL ?? tab.url)
   }
 
   /// Over a page that's still showing, the wait is the glass toast (13): up while waiting, turned into "Stopped loading"

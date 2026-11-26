@@ -114,21 +114,14 @@ final class CEFHTTPAuthRequest: HTTPAuthRequest {
 @MainActor
 final class CEFCertificateErrorRequest: CertificateErrorRequest {
   let core: DewPromptRequest
-  let returnsToPage: Bool
-  /// Go back, on a page that was there: the handle leaves the error page the deny commits (`CEFBrowserHandle`).
-  private let wentBack: @MainActor () -> Void
-  init(core: DewPromptRequest, returnsToPage: Bool, wentBack: @escaping @MainActor () -> Void) {
-    self.core = core; self.returnsToPage = returnsToPage; self.wentBack = wentBack
-  }
+  init(core: DewPromptRequest) { self.core = core }
   var url: URL? { core.url }
   var errorCode: Int { core.errorCode }
   var errorDescription: String { core.errorDescription }
   var canProceed: Bool { !core.strict }
-  func respond(proceed: Bool) {
-    let proceeds = proceed && canProceed
-    if !proceeds, returnsToPage { wentBack() }
-    core.respondProceed(proceeds)
-  }
+  var certificate: Data? { core.serverCertificate }
+  /// No: Chromium commits its error page at the failed address, Dew's warning over it (Chrome's committed interstitial).
+  func respond(proceed: Bool) { core.respondProceed(proceed && canProceed) }
 }
 
 @MainActor

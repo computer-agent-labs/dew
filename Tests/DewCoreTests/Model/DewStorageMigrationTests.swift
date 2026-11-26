@@ -491,6 +491,51 @@ final class ItemRowEdgeTests: XCTestCase {
     XCTAssertEqual(Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }), [lower.uuidString, both.uuidString])
   }
 
+  /// When `deleteRowsLeftOut` receives `LibraryRows` from `readLibraryRows`, it skips work only when every row is
+  /// already canonical, unique, and kept, and still deletes/canonicalizes rows whenever any row is left out or lowercase.
+  func testDeleteRowsLeftOutWithPrefetchedRowsCleansDirtyTablesAndSkipsCleanTables() throws {
+    let db = try AppDatabase.inMemory()
+    let ws = UUID(), lowerRule = UUID(), extraRule = UUID(), lowerApplet = UUID(), goneProfile = UUID(), orphanApplet = UUID()
+    try db.writer.write { db in
+      try WorkspaceRecord(id: ws.uuidString, sortKey: 0, title: "W", isPrivate: false, autoClosing: false, showBadge: false,
+                          createdAt: Date()).insert(db)
+      try LinkRuleRecord(id: lowerRule.uuidString.lowercased(), sortKey: 1, match: "contains", text: "a.example", workspaceId: ws.uuidString).insert(db)
+      try LinkRuleRecord(id: extraRule.uuidString, sortKey: 2, match: "contains", text: "A.example", workspaceId: ws.uuidString).insert(db)
+      try AppletRecord(id: lowerApplet.uuidString.lowercased(), scope: AppletScope.shared.storageKey, sortKey: 1,
+                       url: "https://linear.app", title: "Linear", createdAt: Date(), locked: false).insert(db)
+      try AppletRecord(id: orphanApplet.uuidString, scope: AppletScope.profile(goneProfile).storageKey, sortKey: 1,
+                       url: "https://gone.example", title: "Gone", createdAt: Date(), locked: false).insert(db)
+      try AppStateRecord(key: AppStateKey.didMigrateLockedSection, value: "1").insert(db)
+    }
+
+    let dirtyRows = try SessionStore.readLibraryRows(from: db)
+    XCTAssertEqual(dirtyRows.appStateValue(for: AppStateKey.didMigrateLockedSection), "1")
+    XCTAssertNil(dirtyRows.appStateValue(for: AppStateKey.didShelveTags))
+    let loaded = try SessionStore.loadLibrary(from: db, rows: dirtyRows)
+    try SessionStore.deleteRowsLeftOut(by: loaded, in: db, rows: dirtyRows)
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }, [lowerRule.uuidString],
+                   "prefetched dirty rules still trigger canonicalization and deletion")
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM applet") }, [lowerApplet.uuidString],
+                   "prefetched dirty applets still trigger canonicalization and deletion")
+
+    // On the next launch all rows are clean. Prove the clean fast path skips opening a SQLite write transaction by
+    // inserting an out-of-band row after `cleanRows` was read: passing `cleanRows` leaves SQLite untouched, while
+    // passing `rows: nil` scans SQLite and deletes it.
+    let cleanRows = try SessionStore.readLibraryRows(from: db)
+    let second = try SessionStore.loadLibrary(from: db, rows: cleanRows)
+    let probeRule = UUID()
+    try db.writer.write { db in
+      try LinkRuleRecord(id: probeRule.uuidString, sortKey: 99, match: "contains", text: "probe.example", workspaceId: ws.uuidString).insert(db)
+    }
+    try SessionStore.deleteRowsLeftOut(by: second, in: db, rows: cleanRows)
+    XCTAssertEqual(Set(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }),
+                   [lowerRule.uuidString, probeRule.uuidString],
+                   "clean prefetched rows must skip the SQLite write transaction completely")
+    try SessionStore.deleteRowsLeftOut(by: second, in: db, rows: nil)
+    XCTAssertEqual(try db.writer.read { try String.fetchAll($0, sql: "SELECT id FROM linkRule") }, [lowerRule.uuidString],
+                   "fallback path without prefetched rows still deletes left-out rows from SQLite")
+  }
+
   /// Dividers whose saved places tie: the places loading gives them are saved, so a move keeps the order shown.
   func testTiedDividerPlacesAreSavedSoAMoveKeepsTheOrderShown() throws {
     let db = try AppDatabase.inMemory()

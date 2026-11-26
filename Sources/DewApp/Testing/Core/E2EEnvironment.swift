@@ -136,6 +136,9 @@ final class E2EEnvironment {
         NSApp.unhide(nil)
         NSApp.activate()
         if !NSApp.isActive { NSRunningApplication.current.activate(options: [.activateAllWindows]) }
+        // Both asks above are cooperative (macOS 14+): an app the test itself put in front (Finder, after `activate()` or
+        // `NSApp.hide`) never yields to them, so every later test would read ENV. From the second round on, take it.
+        if !NSApp.isActive, attempt > 0 { NSApp.activate(ignoringOtherApps: true) }
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
       }

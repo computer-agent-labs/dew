@@ -47,6 +47,9 @@ struct WorkspaceActionsRow: View {
           }
           .fixedSize()
           .layoutPriority(1)
+          .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if abs(app.sidebar.actionsButtonsWidth - width) > 0.5 { app.sidebar.actionsButtonsWidth = width }
+          }
         }
         .padding(.leading, Metrics.tabContentInset - 7)
         .padding(.trailing, Metrics.tabContentInset - 10)
@@ -67,7 +70,7 @@ struct WorkspaceActionsRow: View {
 /// The lock a line starts with while pages are above it: they're locked. As big and as dark as the broom and Clear on
 /// the line, in a favicon's box so it lines up with the pages' icons; pointed at, it says what it means.
 struct LockLineMark: View {
-  static let tip = "Pages above this line are locked. Clear leaves them."
+  static let tip = "Pages above this line are locked. Done and Clear leave them."
   var ink = Color.primary.opacity(0.65)
   /// Main's line, which the workspace row's panel can cover (the Side section's never is).
   var coverable = true
@@ -240,7 +243,7 @@ struct TidyWaveLine: View {
 /// Tidy (Arc Max's Tidy Tabs), as Arc's broom: the glyph alone, its name in the tooltip (2026-11-07). Dew Agent's
 /// plan puts the workspace's loose pages in order (`SidebarExtras.tidy`); dimmed while there are too few. Not there with Tidy
 /// pages off in Settings › AI, nor in an incognito or special workspace, which Tidy never sorts. While Dew Agent thinks the broom sweeps: its tip runs up the swoosh's curve and back, leaning
-/// as it climbs, and the swoosh stays put (2026-11-08/09).
+/// as it climbs, and the swoosh stays put (2026-11-08/09). At rest the broom stands alone, no swoosh (2026-11-25).
 struct TidyBroomButton: View {
   let workspace: Workspace
   @Environment(AppState.self) private var app
@@ -303,14 +306,14 @@ struct TidyBroomButton: View {
   private func sweeping(phase: Double) -> some View {
     let ink = Color.primary.opacity(0.9)
     let unit = Self.glyph / 24
-    // At rest the bristles' tip (14.78, 21.89 in the 24 pt drawing) sits just left of the swoosh's lower end. It runs
-    // 85% of the way up the swoosh's curve and back, the broom leaning up to 17° about it.
+    // At rest the right-hand bristles' tip (14.99, 22.68 in the 24 pt drawing) sits just left of the swoosh's lower end.
+    // It runs 85% of the way up the swoosh's curve and back, the broom leaning up to 17° about it.
     let along = 0.85 * (0.5 - 0.5 * phase)
     let at = Self.swoosh(1 - along), rest = Self.swoosh(1)
     return ZStack {
       DewImage.symbol(.tidyBroomSwoosh).resizable().renderingMode(.template).foregroundStyle(ink)
       DewImage.symbol(.tidyBroomBody).resizable().renderingMode(.template).foregroundStyle(ink)
-        .rotationEffect(.degrees(-17 * along / 0.85), anchor: UnitPoint(x: 14.78 / 24, y: 21.89 / 24))
+        .rotationEffect(.degrees(-17 * along / 0.85), anchor: UnitPoint(x: 14.99 / 24, y: 22.68 / 24))
         .offset(x: (at.x - rest.x) * unit, y: (at.y - rest.y) * unit)
     }
     .frame(width: Self.glyph, height: Self.glyph)
@@ -318,7 +321,7 @@ struct TidyBroomButton: View {
 
   /// A point on the swoosh's curve (its cubic in the 24 pt drawing), `u` 0 at its upper end, 1 at its lower end.
   private static func swoosh(_ u: Double) -> CGPoint {
-    let p: [(x: Double, y: Double)] = [(19.5, 18.85), (18.936, 20.368), (17.487, 21.469), (15.87, 21.781)]
+    let p: [(x: Double, y: Double)] = [(21.61, 19.79), (21.05, 21.31), (19.6, 22.41), (17.98, 22.72)]
     let v = 1 - u
     let k = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u]
     return CGPoint(x: zip(k, p).reduce(0) { $0 + $1.0 * $1.1.x }, y: zip(k, p).reduce(0) { $0 + $1.0 * $1.1.y })

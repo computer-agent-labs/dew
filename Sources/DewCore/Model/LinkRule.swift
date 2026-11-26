@@ -116,6 +116,10 @@ public enum LinkPreviewMode: String, Hashable, Sendable, Codable, CaseIterable {
   /// No link previews (the switch off).
   case never
 
+  /// Its row, on Settings › Pages & Links and in Waypoints' footer, where people look for it beside the waypoints.
+  public static let settingTitle = "Preview in the mini-window first"
+  public static let settingSubtitle = "A link that skips it opens in its workspace, with a toast to move it."
+
   public var title: String {
     switch self {
     case .always: "Always"

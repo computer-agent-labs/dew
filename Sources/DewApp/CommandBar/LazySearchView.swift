@@ -35,6 +35,8 @@ struct LazySearchView: View {
   @Environment(\.lazySearchDrawsOwnShadow) private var ownShadowWanted
   /// Set by `LazySearchSideTipModifier` only while a contextual tip (Site Search / Hindsight) is eligible to show.
   @Environment(\.lazySearchTipTargetOptionID) private var tipTargetOptionID
+  /// The place over the bar is the tour's line's (`CommandModalLayer`): no answer shows there meanwhile.
+  @Environment(\.lazySearchAboveBarTaken) private var aboveBarTaken
   private var drawsOwnShadow: Bool { ownShadowWanted && LiquidGlass.isAvailable }
 
   static let maxContentHeight: CGFloat = 450
@@ -106,6 +108,22 @@ struct LazySearchView: View {
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
     .e2eFrame("lazySearch.card")
+    // An answer worked out on the Mac, over the bar (not in its layout: the bar stays where it is), 8 pt above it, as
+    // tall as it is (its credit can open). Not while the tour's line has that place.
+    // (Hung from a line of no height on the card's top edge: an alignment guide on the answer left it on the field,
+    // measured, as it did the tour's line.)
+    .overlay(alignment: .top) {
+      if isShown, !aboveBarTaken, let answer = model.answerAboveBar {
+        Color.clear
+          .frame(height: 0)
+          .overlay(alignment: .bottom) {
+            LazySearchAnswerAboveBar(model: model, option: answer, wantsAccent: theme.isMagic)
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.bottom, 8)
+          }
+          .id(sessionID)
+      }
+    }
     // Behind the bar, outside it only: nothing shimmers in the bar itself.
     .background {
       if let ripple {
@@ -122,7 +140,7 @@ struct LazySearchView: View {
     // Outside the press, as that shadow was: its rect follows the pressed card, its blur, radius and inset don't.
     .background {
       if drawsOwnShadow {
-        GlassPanelShadow(shape: PressedCardShadowShape(scale: modePressed ? 0.985 : 1))
+        PressedGlassPanelShadow(scale: modePressed ? 0.985 : 1, cornerRadius: 13)
           .e2eFrame("lazySearch.shadow")
           .padding(1)
       }
@@ -339,6 +357,8 @@ struct LazySearchView: View {
           onSuggestionChange: { model.setAutocompleteSuggestion($0) },
           cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
           onCommandDelete: { model.removeHighlightedHistory() },
+          // (Only the answer shown: none while the tour's line has its place.)
+          onCopyWhenNothingSelected: aboveBarTaken ? nil : { model.copyAnswerAboveBar() },
           onTab: { model.handleTab(backward: $0) },
           textRevision: model.textRevision,
           disabled: model.disabled,
@@ -554,7 +574,7 @@ struct LazySearchView: View {
     case "Agents": return "Agent"
     case "Tags": return "Tag"
     case "Folders": return "Folder"
-    case "Applets": return "Applet"
+    case "Pinned pages": return "Pinned page"
     case "With this page": return "Dew Agent"
     case "Settings": return "Setting"
     case "Your reports": return "Report"
@@ -564,13 +584,25 @@ struct LazySearchView: View {
     }
   }
 
+  private static func sectionStartOffsets(_ sections: [LazySearchSection]) -> [Int] {
+    var offsets: [Int] = []
+    offsets.reserveCapacity(sections.count)
+    var running = 0
+    for section in sections {
+      offsets.append(running)
+      running += section.options.count
+    }
+    return offsets
+  }
+
   @ViewBuilder private func sectionViews(_ sections: [LazySearchSection]) -> some View {
     let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
     let slides = historySlides()
+    let offsets = Self.sectionStartOffsets(sections)
     // A row going: the next one has the highlight from the start of its slide.
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
-      let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
+      let offset = offsets[sectionIndex]
       if headers, !section.title.isEmpty {
         LazySearchSectionHeader(title: section.title)
           .offset(y: slides.isEmpty ? 0 : -slides[offset])
@@ -771,24 +803,6 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
   }
 }
 
-/// Lazy Search's own glass shadow's shape (`LazySearchView.drawsOwnShadow`): r 13 on the glass less its rim inset, shrunk
-/// round its centre as `scaleEffect(scale)` shrinks the card, so a Tab's press moves the shadow's edge with the card's
-/// without scaling its corner, its 1 pt inset or its blur (as `glassPanelShadow` drew it, from the pressed card's rect).
-/// Its frame is the card's less 1 pt each side.
-private struct PressedCardShadowShape: Shape {
-  var scale: CGFloat
-  var animatableData: CGFloat {
-    get { scale }
-    set { scale = newValue }
-  }
-
-  func path(in rect: CGRect) -> Path {
-    // The card is 1 pt wider each side than `rect`; it shrinks by (1 - scale) of its own size.
-    let dx = (rect.width + 2) * (1 - scale) / 2, dy = (rect.height + 2) * (1 - scale) / 2
-    return RoundedRectangle(cornerRadius: 13, style: .continuous).path(in: rect.insetBy(dx: dx, dy: dy))
-  }
-}
-
 extension EnvironmentValues {
   /// Set by the window's modal layer (`CommandModalLayer`) for Lazy Search's card: the card draws its glass's shadow
   /// itself, round its own frame (`LazySearchView.drawsOwnShadow`). Elsewhere (⌥⌘N's panel, the warm-up) the host's
@@ -797,6 +811,11 @@ extension EnvironmentValues {
   /// Option ID whose rendered row frame `LazySearchView` measures for `LazySearchSideTipModifier`. Nil when no
   /// contextual tip applies, keeping normal typing and scrolling free of extra geometry reads.
   @Entry var lazySearchTipTargetOptionID: String? = nil
+  /// Something else shows over the command bar (the tour's line): its answer doesn't (`LazySearchAnswerAboveBar`).
+  @Entry var lazySearchAboveBarTaken = false
+  /// The room over the command bar in its window, to its top (`CommandModalLayer`): an answer's open credit scrolls
+  /// within it (`LazySearchAnswerAboveBar`).
+  @Entry var lazySearchRoomAboveBar: CGFloat = .infinity
 }
 
 enum LazySearchTipGeometry {

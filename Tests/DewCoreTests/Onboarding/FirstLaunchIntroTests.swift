@@ -331,6 +331,27 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertEqual(timing.mark(at: IntroFrame.hidden.signTime).opacity, 0)
   }
 
+  /// The name brought in by the ring shows only where the ring has passed: hidden, never open, while the ring or the
+  /// name's place isn't known yet (a card laid out while a macOS prompt held the intro back showed the mark at once).
+  func testOnlyTheRingShowsTheName() {
+    let ring = (start: 3.5, speed: 100.0, soft: 20.0)
+    func mask(_ t: Double, ring: (start: Double, speed: Double, soft: Double)?, reach: Double?, complete: Bool = false)
+      -> IntroNameMask {
+      IntroNameMask.at(isComplete: complete, nameByRing: 1, rippleTime: t, ring: ring, scale: 2, reach: reach)
+    }
+    XCTAssertEqual(mask(1, ring: nil, reach: 100), .hidden)
+    XCTAssertEqual(mask(4, ring: ring, reach: nil), .hidden)
+    XCTAssertEqual(mask(IntroFrame.hidden.rippleTime, ring: ring, reach: 100), .hidden)
+    XCTAssertEqual(mask(3.4, ring: ring, reach: 100), .hidden)
+    XCTAssertEqual(mask(4, ring: ring, reach: 100), .ring(radius: 25, soft: 10))
+    XCTAssertEqual(mask(8, ring: ring, reach: 100), .open)
+    XCTAssertEqual(mask(1, ring: nil, reach: nil, complete: true), .open)
+    // A look without a ring: one that has passed everything from the glass's first frame.
+    let passed = (start: 0.0, speed: Double.infinity, soft: 0.0)
+    XCTAssertEqual(mask(IntroFrame.hidden.rippleTime, ring: passed, reach: 100), .hidden)
+    XCTAssertEqual(mask(0.02, ring: passed, reach: 100), .open)
+  }
+
   // MARK: When it plays
 
   func testPlaysOnlyOnAFirstLaunchSignedOutWithoutAutomation() {
@@ -349,6 +370,17 @@ final class FirstLaunchIntroTests: XCTestCase {
     XCTAssertTrue(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: "SecurityAgent", promptOwners: owners))
     XCTAssertFalse(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: "Calculator", promptOwners: owners))
     XCTAssertFalse(FirstLaunchIntro.isPopup(ownerIsRegularApp: true, ownerName: nil, promptOwners: owners))
+  }
+
+  /// A prompt already up as the intro begins is a pop-up at its end, as one that came while it played: the intro doesn't
+  /// wait for it. Every other window there at the start stays where it is.
+  func testAPromptUpAtTheStartIsHeldAsAPopup() {
+    let owners: Set<String> = ["CoreServicesUIAgent", "SecurityAgent", "UserNotificationCenter"]
+    let windows: [(number: Int, owner: String?)] = [(11, "Finder"), (12, "SecurityAgent"), (13, nil), (14, "UserNotificationCenter"),
+                                                    (15, "Calculator")]
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart(windows, promptOwners: owners), [11, 13, 15])
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart(windows, promptOwners: []), [11, 12, 13, 14, 15])
+    XCTAssertEqual(FirstLaunchIntro.windowsAtStart([], promptOwners: owners), [])
   }
 
   func testNotWithTheAppsAnimationsOff() {

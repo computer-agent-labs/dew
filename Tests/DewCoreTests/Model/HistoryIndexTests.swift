@@ -60,6 +60,8 @@ final class HistoryIndexTests: XCTestCase {
     XCTAssertEqual(changes, [true, false, false, false], "visits aren't reloads")
     let fresh = try await store.indexSnapshot()
     XCTAssertEqual(fresh.entries.map(\.url), index.entries.map(\.url), "incremental == reload")
+    XCTAssertEqual(fresh.idByURL?[a], fresh.entries.first(where: { $0.url == a })?.id, "snapshot prebuilds idByURL off-main")
+    XCTAssertEqual(fresh.entryByItemID?.count, fresh.entries.count, "snapshot prebuilds entryByItemID off-main")
   }
 
   func testVisitsBeforeLoadAreQueued() async throws {
@@ -147,5 +149,39 @@ final class HistoryIndexTests: XCTestCase {
     effects.performUndo()
     XCTAssertEqual(actions.recentlyClosed.map(\.title), ["a"], "undo reopens b and its child")
     XCTAssertFalse(b1.liveState.pendingDeletion)
+  }
+
+  func testWorkspaceTopHitsCacheRespectsLimitsAndUpdatesOnVisitAndReload() async throws {
+    let (store, _) = try makeStore()
+    let ws = UUID(), otherWS = UUID()
+    let a = URL(string: "https://a.com")!, b = URL(string: "https://b.com")!, c = URL(string: "https://c.com")!
+    try await store.recordVisit(.init(url: a, title: "A", visitTime: Date(timeIntervalSince1970: 10), workspaceId: ws))
+    try await store.recordVisit(.init(url: b, title: "B", visitTime: Date(timeIntervalSince1970: 20), workspaceId: ws))
+    try await store.recordVisit(.init(url: b, title: "B", visitTime: Date(timeIntervalSince1970: 21), workspaceId: ws))
+
+    let index = HistoryIndex()
+    await index.load(from: store)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 1).map(\.url), [b])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a], "cached repeat lookup matches")
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 0), [])
+
+    // A new visit in the same workspace updates the cached order and scores.
+    for t in [30.0, 31.0, 32.0] {
+      let r = try await store.recordVisit(.init(url: c, title: "C", visitTime: Date(timeIntervalSince1970: t), workspaceId: ws))!
+      index.noteVisit(r, tabID: nil)
+    }
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [c, b, a])
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.visitScore), [300, 200, 100])
+
+    // A title update from another workspace invalidates the cached metadata for `b` in `ws`.
+    let retitled = try await store.recordVisit(.init(url: b, title: "B Renamed", visitTime: Date(timeIntervalSince1970: 40), workspaceId: otherWS))!
+    index.noteVisit(retitled, tabID: nil)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).first(where: { $0.url == b })?.lastVisitTitle, "B Renamed")
+
+    // Reloading after deletion invalidates the workspace cache (`apply(_:)`).
+    _ = try await store.remove(urls: [c])
+    await index.reload(from: store)
+    XCTAssertEqual(index.workspaceTopHits(ws, limit: 50).map(\.url), [b, a])
   }
 }

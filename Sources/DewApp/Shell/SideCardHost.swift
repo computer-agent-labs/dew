@@ -22,7 +22,7 @@ import SwiftUI
 /// (`SideCardMotion.landed`, read only while one shows, so a landing re-renders nothing in the root otherwise) and goes
 /// as it starts leaving. The drag-to-split drop target isn't in here: it stays on the root's path (its own rect and
 /// fade, no slide).
-@MainActor @Observable final class SideCardMotion {
+@MainActor @Observable final class SideCardMotion: MainCardEdgeListener {
   enum Phase: Equatable { case hidden, entering, shown, leaving }
   /// Where the side card is: past the window's edge (hidden, or parked: the kept cheat sheet), sliding in, at rest on
   /// screen, sliding out. Not observed itself: `present` and `landed` are, so each reader re-renders only when its own

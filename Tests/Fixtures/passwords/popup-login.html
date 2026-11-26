@@ -1,0 +1,33 @@
+<!doctype html>
+<html data-fixture="passwords.popup-login">
+<head>
+<meta charset="utf-8">
+<title>Sign in — Fixture Notes</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 300px; margin-top: 16px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  button { font: 15px system-ui; padding: 8px; }
+</style>
+</head>
+<body>
+<!-- The sign-in pop-up of /passwords/popup-site.html: a login form; a sign-in hands the username to the opener and the
+     pop-up closes itself (?stay=1: it stays, "You're signed in", for the person to close). -->
+<h1>Sign in</h1>
+<form id="login" action="#" onsubmit="event.preventDefault(); signedIn(this.username.value);">
+  <input id="u" name="username" autocomplete="username" placeholder="Username">
+  <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">
+  <button id="go" type="submit">Sign in</button>
+</form>
+<script>
+  function signedIn(username) {
+    if (window.opener) window.opener.postMessage({ signedInAs: username }, location.origin);
+    if (new URLSearchParams(location.search).get('stay') === '1') { document.querySelector('h1').textContent = "You're signed in"; return; }
+    setTimeout(function () { window.close(); }, 300);
+  }
+  F.ready();
+</script>
+</body>
+</html>

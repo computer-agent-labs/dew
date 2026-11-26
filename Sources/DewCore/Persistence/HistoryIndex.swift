@@ -22,6 +22,9 @@ public struct HistoryIndexSnapshot: Sendable {
       visitedAt != other.visitedAt ? visitedAt > other.visitedAt : id >= other.id
     }
   }
+  /// Prebuilt lookup tables populated off-main in `HistoryStore.indexSnapshot()` so `HistoryIndex.apply` swaps in O(1).
+  public var idByURL: [URL: UUID]? = nil
+  public var entryByItemID: [Int64: HistoryEntry]? = nil
 
   public struct WorkspaceScore: Sendable, Equatable {
     public var score: Double
@@ -37,10 +40,12 @@ public final class HistoryIndex {
   public private(set) var entries: [HistoryEntry] = []
   public private(set) var isLoaded = false
   private var itemIDs: [Int64] = []
-  private var idByURL: [String: UUID] = [:]
   private var itemIDByURL: [String: Int64] = [:]
   private var latestVisitByItem: [Int64: HistoryIndexSnapshot.VisitOrder] = [:]
+  private var entryByItemID: [Int64: HistoryEntry] = [:]
+  private var idByURL: [URL: UUID] = [:]
   private var workspaceScores: [UUID: [Int64: HistoryIndexSnapshot.WorkspaceScore]] = [:]
+  private var cachedWorkspaceTopHits: [UUID: (limit: Int, entries: [HistoryEntry])] = [:]
   /// Visits recorded before the initial load finished or while a reload snapshot was being read.
   private var pending: [(AddToHistoryUseCase.Result, UUID?)] = []
   /// Delayed title updates that arrived before load finished or while a reload snapshot was being read.
@@ -79,8 +84,24 @@ public final class HistoryIndex {
     itemIDs = snapshot.itemIDs
     workspaceScores = snapshot.workspaceScores
     latestVisitByItem = snapshot.latestVisitByItem
-    idByURL = Dictionary(entries.map { ($0.url.absoluteString, $0.id) }, uniquingKeysWith: { first, _ in first })
+    cachedWorkspaceTopHits.removeAll(keepingCapacity: true)
     itemIDByURL = Dictionary(zip(entries.map { $0.url.absoluteString }, itemIDs), uniquingKeysWith: { first, _ in first })
+    if let prebuiltURL = snapshot.idByURL, let prebuiltItems = snapshot.entryByItemID {
+      idByURL = prebuiltURL
+      entryByItemID = prebuiltItems
+    } else {
+      var byURL: [URL: UUID] = [:]
+      var byItemID: [Int64: HistoryEntry] = [:]
+      byURL.reserveCapacity(entries.count)
+      byItemID.reserveCapacity(entries.count)
+      for (i, entry) in entries.enumerated() {
+        let key = entry.url.baseURL == nil ? entry.url : entry.url.absoluteURL
+        if byURL[key] == nil { byURL[key] = entry.id }
+        if i < itemIDs.count, byItemID[itemIDs[i]] == nil { byItemID[itemIDs[i]] = entry }
+      }
+      idByURL = byURL
+      entryByItemID = byItemID
+    }
     isLoaded = true
     let queued = pending
     let queuedTitles = pendingTitles
@@ -101,7 +122,7 @@ public final class HistoryIndex {
   /// History entry id for a page URL (joins open tabs with their history item).
   public func entryID(for url: URL?) -> UUID? {
     guard let url else { return nil }
-    return idByURL[url.absoluteString]
+    return idByURL[url.baseURL == nil ? url : url.absoluteURL]
   }
 
   /// A visit was recorded: update the item's score/title/favicon/linked tabs and keep `entries` sorted.
@@ -114,12 +135,12 @@ public final class HistoryIndex {
   private func applyNoteVisit(_ result: AddToHistoryUseCase.Result, tabID: UUID?, notify: Bool) {
     guard let itemID = result.item.id, let url = URL(string: result.item.url) else { return }
     var entry: HistoryEntry
-    if let index = itemIDs.firstIndex(of: itemID) {
+    if entryByItemID[itemID] != nil, let index = itemIDs.firstIndex(of: itemID) {
       entry = entries.remove(at: index)
       itemIDs.remove(at: index)
     } else {
       entry = HistoryEntry(id: Self.uuid(forItemID: itemID), url: url)
-      idByURL[url.absoluteString] = entry.id
+      idByURL[url.baseURL == nil ? url : url.absoluteURL] = entry.id
     }
     itemIDByURL[url.absoluteString] = itemID
     if let visitID = result.visit.id {
@@ -141,6 +162,8 @@ public final class HistoryIndex {
     let insertAt = Self.insertionIndex(in: entries, score: entry.visitScore)
     entries.insert(entry, at: insertAt)
     itemIDs.insert(itemID, at: insertAt)
+    entryByItemID[itemID] = entry
+    cachedWorkspaceTopHits.removeAll(keepingCapacity: true)
     if let ws = result.visit.workspaceId.flatMap(UUID.init(uuidString:)) {
       var scores = workspaceScores[ws] ?? [:]
       var current = scores[itemID] ?? .init(score: 0, lastVisit: result.visit.visitedAt)
@@ -169,14 +192,19 @@ public final class HistoryIndex {
   }
 
   private func applyTitleUpdate(_ title: String, forVisitID visitID: Int64, url: URL) -> Bool {
+    let urlKey = url.baseURL == nil ? url : url.absoluteURL
     let key = url.absoluteString
-    guard !title.isEmpty, let id = idByURL[key],
+    guard !title.isEmpty, let id = idByURL[urlKey],
           let index = entries.firstIndex(where: { $0.id == id }) else { return false }
     if let itemID = itemIDByURL[key], let latest = latestVisitByItem[itemID], latest.id != visitID {
       return false
     }
     guard entries[index].lastVisitTitle != title else { return false }
     entries[index].lastVisitTitle = title
+    if let itemID = itemIDByURL[key] {
+      entryByItemID[itemID] = entries[index]
+      cachedWorkspaceTopHits.removeAll(keepingCapacity: true)
+    }
     return true
   }
 
@@ -196,15 +224,16 @@ public final class HistoryIndex {
 
   /// Items visited in a workspace, summed score descending (`visitScore` = the workspace sum).
   public func workspaceTopHits(_ workspaceID: UUID, limit: Int = 50) -> [HistoryEntry] {
-    guard let scores = workspaceScores[workspaceID], !scores.isEmpty else { return [] }
+    if let cached = cachedWorkspaceTopHits[workspaceID], cached.limit == limit { return cached.entries }
+    guard let scores = workspaceScores[workspaceID], !scores.isEmpty, limit > 0 else { return [] }
     let top = scores.sorted { $0.value.score != $1.value.score ? $0.value.score > $1.value.score : $0.key < $1.key }.prefix(limit)
-    let position = Dictionary(itemIDs.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-    return top.compactMap { itemID, score in
-      guard let i = position[itemID] else { return nil }
-      var entry = entries[i]
+    let result: [HistoryEntry] = top.compactMap { itemID, score in
+      guard var entry = entryByItemID[itemID] else { return nil }
       entry.visitScore = score.score
       return entry
     }
+    cachedWorkspaceTopHits[workspaceID] = (limit, result)
+    return result
   }
 
   private var reloadGeneration = 0
@@ -263,7 +292,13 @@ extension HistoryStore {
 
       var entries: [HistoryEntry] = []
       var itemIDs: [Int64] = []
-      entries.reserveCapacity(try HistoryItemRecord.fetchCount(db))
+      let itemCount = try HistoryItemRecord.fetchCount(db)
+      entries.reserveCapacity(itemCount)
+      itemIDs.reserveCapacity(itemCount)
+      var idByURL: [URL: UUID] = [:]
+      var entryByItemID: [Int64: HistoryEntry] = [:]
+      idByURL.reserveCapacity(itemCount)
+      entryByItemID.reserveCapacity(itemCount)
       // One URL per distinct favicon: a site's pages share it (a URL is a reference, so copies share its storage).
       var favicons: [String: URL] = [:]
       func favicon(_ string: String?) -> URL? {
@@ -276,15 +311,20 @@ extension HistoryStore {
       let items = try HistoryItemRecord.order(Column("visitCountScore").desc, Column("id")).fetchCursor(db)
       while let item = try items.next() {
         guard let id = item.id, let url = URL(string: item.url) else { continue }
-        entries.append(HistoryEntry(id: HistoryIndex.uuid(forItemID: id), url: url, overriddenTitle: item.overriddenTitle,
-                                    lastVisitTitle: item.title ?? "", visitScore: item.visitCountScore, lastVisit: item.lastVisitAt,
-                                    faviconURL: favicon(item.faviconURL),
-                                    linkedTabIDs: linked[id] ?? []))
+        let entry = HistoryEntry(id: HistoryIndex.uuid(forItemID: id), url: url, overriddenTitle: item.overriddenTitle,
+                                 lastVisitTitle: item.title ?? "", visitScore: item.visitCountScore, lastVisit: item.lastVisitAt,
+                                 faviconURL: favicon(item.faviconURL),
+                                 linkedTabIDs: linked[id] ?? [])
+        entries.append(entry)
         itemIDs.append(id)
+        let key = url.baseURL == nil ? url : url.absoluteURL
+        if idByURL[key] == nil { idByURL[key] = entry.id }
+        if entryByItemID[id] == nil { entryByItemID[id] = entry }
       }
       let lastVisitID = try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM historyVisit")
       return HistoryIndexSnapshot(entries: entries, itemIDs: itemIDs, workspaceScores: workspaceScores,
-                                  lastVisitID: lastVisitID, latestVisitByItem: latestVisitByItem)
+                                  lastVisitID: lastVisitID, latestVisitByItem: latestVisitByItem,
+                                  idByURL: idByURL, entryByItemID: entryByItemID)
     }
   }
 

@@ -722,4 +722,36 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       XCTAssertEqual(name, "Jane Appleseed", "\(order)")
     }
   }
+
+  /// Focusing or clicking a non-text input (checkbox, button) skips layout queries and whole-document scans; focusing a
+  /// field inside a `<form>` reads `form.elements` directly without a whole-document `querySelectorAll`.
+  func testFocusSkipsNonTextInputsAndReadsFormElementsDirectly() async throws {
+    try await load("""
+      \(Self.declaredForm)
+      <input id="cb" type="checkbox" tabindex="0" style="width:20px;height:20px">
+      """, scripts: .passwordsThenAutofill)
+    try await js("""
+      window.__scans0 = window.__scans;
+      window.__docQSA = 0;
+      var origQSA = Document.prototype.querySelectorAll;
+      Document.prototype.querySelectorAll = function () { window.__docQSA++; return origQSA.apply(this, arguments); };
+      window.__cbLayouts = 0;
+      var cb = document.getElementById('cb');
+      Object.defineProperty(cb, 'offsetWidth', { get: function () { window.__cbLayouts++; return 20; } });
+      Object.defineProperty(cb, 'offsetHeight', { get: function () { window.__cbLayouts++; return 20; } });
+      cb.getClientRects = function () { window.__cbLayouts++; return [{ width: 20, height: 20 }]; };
+      cb.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      cb.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      cb.focus(); 0
+      """)
+    let cbLayouts = try await js("window.__cbLayouts") as? Int
+    let cbScans = try await js("window.__docQSA") as? Int
+    XCTAssertEqual(cbLayouts, 0, "checkbox focus / pointerdown must not force layout")
+    XCTAssertEqual(cbScans, 0, "checkbox focus / pointerdown must not scan the document")
+
+    let focus = try await focusField("name")
+    XCTAssertEqual(focus["kind"] as? String, "address")
+    let formScans = try await js("window.__docQSA") as? Int
+    XCTAssertEqual(formScans, 0, "form-associated field focus reads form.elements without any whole-document querySelectorAll")
+  }
 }

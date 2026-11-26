@@ -3,9 +3,9 @@ import DewCore
 import SwiftUI
 
 /// Fixed native viewport. SwiftUI supplies artwork; AppKit owns the clipping, visibility and motion.
-struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
+struct WorkspaceSwipeCarousel: NSViewRepresentable {
   let swipe: WorkspaceSwipeState
-  @ViewBuilder let content: () -> Content
+  let workspace: Workspace
   @Environment(AppState.self) private var app
 
   func makeNSView(context: Context) -> WorkspaceSwipeView {
@@ -34,11 +34,7 @@ struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
       for k in [-2, -1, 0, 1, 2] where list.indices.contains(index + k) { wanted[k] = list[index + k] }
       return wanted
     }
-    view.update(content: AnyView(content().coordinateSpace(name: WorkspaceRowSpace.name).environment(\.self, environment)),
-                colorScheme: environment.colorScheme, preview: { workspace, size in
-      AnyView(WorkspaceColumnPreview(workspace: workspace, size: size).environment(\.self, environment)
-        .transaction { $0.animation = nil; $0.disablesAnimations = true })
-    })
+    view.update(workspace: workspace, app: app, environment: environment)
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: WorkspaceSwipeView, context: Context) -> CGSize? {
@@ -51,28 +47,94 @@ struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
   }
 }
 
+/// Concrete root view for `LiveColumnHost` (avoids `AnyView` boxing on every sidebar update).
+struct LiveColumnRoot: View {
+  let workspace: Workspace?
+  let environment: EnvironmentValues?
+
+  var body: some View {
+    if let workspace, let environment {
+      TabColumnView(workspace: workspace)
+        .coordinateSpace(name: WorkspaceRowSpace.name)
+        .environment(\.self, environment)
+    }
+  }
+}
+
+/// Concrete root view for `WorkspacePreviewHost` (avoids `AnyView` boxing per preview build/refresh).
+struct WorkspacePreviewRoot: View {
+  let workspace: Workspace
+  let size: CGSize
+  let environment: EnvironmentValues
+
+  var body: some View {
+    WorkspaceColumnPreview(workspace: workspace, size: size)
+      .environment(\.self, environment)
+      .transaction { $0.animation = nil; $0.disablesAnimations = true }
+  }
+}
+
 /// The column between workspaces, as desktop Spaces: the current column is the real one (its table never laid out again
-/// while it moves); the neighbours (two each way) are live, read-only previews that wait just outside the column, laid
-/// out and drawn, clipped away. A swipe only moves two layers (Core Animation transforms): nothing is built, laid out
-/// or drawn per trackpad packet, and nothing is ever rendered into a bitmap on the main thread (the old screenshots of
-/// the neighbours, 0.3-0.5 s each, froze the app for up to 2 s at a time). A missing preview is built at idle, one per
-/// run-loop turn, never during a press, a drag, a swipe or the row's drip.
+/// while it moves); the neighbours (two each way) are live, read-only previews built at idle and kept detached while at
+/// rest so zero off-screen SwiftUI hosting views sit in the view/AX/layout tree during panel moves, resizes, or palette
+/// updates. A swipe attaches the immediate neighbours (`±1`) and moves two layers (Core Animation transforms): nothing
+/// is built, laid out or drawn per trackpad packet, and nothing is ever rendered into a bitmap on the main thread (the
+/// old screenshots of the neighbours, 0.3-0.5 s each, froze the app for up to 2 s at a time). A missing preview is
+/// built at idle, one per run-loop turn, never during a press, a drag, a swipe or the row's drip.
 final class WorkspaceSwipeView: NSView {
   weak var swipe: WorkspaceSwipeState?
   private let live = FlippedView()
-  private let host = LiveColumnHost(rootView: AnyView(EmptyView()))
-  /// Clips the waiting neighbours away (they sit at ± one column and more).
+  private let host = LiveColumnHost(rootView: LiveColumnRoot(workspace: nil, environment: nil))
+  /// Clips the waiting neighbours away (they sit at ± one column and more). Hidden while at rest with no cover.
   private let viewport = WorkspacePreviewViewport()
   /// Carries the neighbours across with the fingers.
   private let strip = FlippedView()
   /// The neighbours' previews, by workspace, at their offset from the current one (−2…2; 0 is the current workspace's,
-  /// hidden behind the real column unless it stands in for it, `cover`).
+  /// cached detached unless it stands in for the live column, `cover`).
   private var previews: [UUID: WorkspacePreviewHost] = [:]
   private var offsets: [UUID: Int] = [:]
-  private var preview: ((Workspace, CGSize) -> AnyView)?
-  private var colorScheme: ColorScheme?
+  /// Keys from `EnvironmentValues` that `TabColumnView` descendants read. `shellMotion` is intentionally omitted
+  /// because nothing in the sidebar column reads it, preventing live-column rewrites on sidebar/split motion ticks.
+  private struct LiveColumnKey: Equatable {
+    var workspaceID: ObjectIdentifier
+    var appID: ObjectIdentifier
+    var paletteID: ObjectIdentifier
+    var libraryID: ObjectIdentifier
+    var faviconLoaderID: ObjectIdentifier
+    var colorScheme: ColorScheme
+    var contrast: ColorSchemeContrast
+    var displayScale: CGFloat
+    var pixelLength: CGFloat
+    var dynamicTypeSize: DynamicTypeSize
+    var legibilityWeight: LegibilityWeight?
+    var layoutDirection: LayoutDirection
+    var locale: Locale
+    var accessibilityEnabled: Bool
+    var reduceMotion: Bool
+    var reduceTransparency: Bool
+    var differentiateWithoutColor: Bool
+    var invertColors: Bool
+    var controlActiveState: ControlActiveState
+    var isEnabled: Bool
+    var wallpaperWindow: Bool
+    var parked: Bool
+    var overDesktop: Bool
+    var edgeInset: CGFloat
+    var contrastEdgeOver: Bool
+    var sidebarShown: Bool
+    var toolTipsHidden: Bool
+    var toolTipLayer: DewToolTipLayer
+    var toolTipUnderPanel: Bool
+    var e2eFramesHidden: Bool
+    var animationPolicy: AnimationPolicy
+  }
+
+  private var lastLiveKey: LiveColumnKey?
+  private var previewEnvironment: EnvironmentValues?
+  private var previewKey: WorkspacePreviewHost.AppliedKey?
   private var previewSize: CGSize = .zero
   private var warmup: DispatchWorkItem?
+  private var swipeActive = false
   private var handingOff = false
   private var lastFrame: CFTimeInterval = 0
   private(set) var maxFrameGap: CFTimeInterval = 0
@@ -108,6 +170,7 @@ final class WorkspaceSwipeView: NSView {
     viewport.wantsLayer = true
     viewport.clipsToBounds = true
     viewport.layer?.masksToBounds = true
+    viewport.isHidden = true
     addSubview(viewport)
     strip.wantsLayer = true
     strip.clipsToBounds = false
@@ -117,43 +180,117 @@ final class WorkspaceSwipeView: NSView {
 
   required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-  func update(content: AnyView, colorScheme: ColorScheme, preview: @escaping (Workspace, CGSize) -> AnyView) {
-    host.rootView = content
-    self.preview = preview
-    // The previews take the new look (light / dark) at once; otherwise they follow their workspaces by themselves.
-    if self.colorScheme != colorScheme {
-      self.colorScheme = colorScheme
-      for (id, previewHost) in previews {
-        if let workspace = previewHost.workspace, workspace.id == id { previewHost.rootView = preview(workspace, bounds.size) }
+  private func currentPreviewKey(size: CGSize? = nil) -> WorkspacePreviewHost.AppliedKey? {
+    let targetSize = size ?? bounds.size
+    guard targetSize.width > 0, targetSize.height > 0, let environment = previewEnvironment else { return nil }
+    return WorkspacePreviewHost.AppliedKey(
+      size: targetSize,
+      colorScheme: environment.colorScheme,
+      contrast: environment.colorSchemeContrast,
+      displayScale: environment.displayScale,
+      wallpaperWindow: environment.maxGlassWallpaperWindow,
+      parked: environment.maxGlassParked)
+  }
+
+  private func refreshIfNeeded(_ previewHost: WorkspacePreviewHost) {
+    guard let key = currentPreviewKey(),
+          previewHost.appliedKey != key,
+          let workspace = previewHost.workspace, let environment = previewEnvironment else { return }
+    previewHost.rootView = WorkspacePreviewRoot(workspace: workspace, size: key.size, environment: environment)
+    previewHost.appliedKey = key
+  }
+
+  func update(workspace: Workspace, app: AppState, environment: EnvironmentValues) {
+    let liveKey = LiveColumnKey(
+      workspaceID: ObjectIdentifier(workspace),
+      appID: ObjectIdentifier(app),
+      paletteID: ObjectIdentifier(app.palette),
+      libraryID: ObjectIdentifier(app.library),
+      faviconLoaderID: ObjectIdentifier(environment.faviconLoader),
+      colorScheme: environment.colorScheme,
+      contrast: environment.colorSchemeContrast,
+      displayScale: environment.displayScale,
+      pixelLength: environment.pixelLength,
+      dynamicTypeSize: environment.dynamicTypeSize,
+      legibilityWeight: environment.legibilityWeight,
+      layoutDirection: environment.layoutDirection,
+      locale: environment.locale,
+      accessibilityEnabled: environment.accessibilityEnabled,
+      reduceMotion: environment.accessibilityReduceMotion,
+      reduceTransparency: environment.accessibilityReduceTransparency,
+      differentiateWithoutColor: environment.accessibilityDifferentiateWithoutColor,
+      invertColors: environment.accessibilityInvertColors,
+      controlActiveState: environment.controlActiveState,
+      isEnabled: environment.isEnabled,
+      wallpaperWindow: environment.maxGlassWallpaperWindow,
+      parked: environment.maxGlassParked,
+      overDesktop: environment.maxGlassOverDesktop,
+      edgeInset: environment.maxGlassEdgeInset,
+      contrastEdgeOver: environment.maxGlassContrastEdgeOver,
+      sidebarShown: environment.sidebarShown,
+      toolTipsHidden: environment.dewToolTipsHidden,
+      toolTipLayer: environment.dewToolTipLayer,
+      toolTipUnderPanel: environment.dewToolTipUnderPanel,
+      e2eFramesHidden: environment.e2eFramesHidden,
+      animationPolicy: environment.animationPolicy)
+    if lastLiveKey != liveKey {
+      lastLiveKey = liveKey
+      host.rootView = LiveColumnRoot(workspace: workspace, environment: environment)
+    }
+    previewEnvironment = environment
+    let key = currentPreviewKey()
+    // Attached previews take appearance / contrast / scale / glass updates at once; detached previews refresh on attach.
+    if previewKey != key {
+      previewKey = key
+      for previewHost in previews.values where previewHost.superview != nil {
+        refreshIfNeeded(previewHost)
       }
     }
-    if swipe?.isActive != true { placePreviews() }
+    if !swipeActive { placePreviews(active: false) }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil, !swipeActive { placePreviews(active: false) }
   }
 
   override func layout() {
     super.layout()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    live.frame = bounds
-    host.frame = live.bounds
-    viewport.frame = bounds
-    strip.frame = viewport.bounds
-    CATransaction.commit()
+    if live.frame != bounds || host.frame != live.bounds || viewport.frame != bounds || strip.frame != viewport.bounds {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if live.frame != bounds { live.frame = bounds }
+      if host.frame != live.bounds { host.frame = live.bounds }
+      if viewport.frame != bounds { viewport.frame = bounds }
+      if strip.frame != viewport.bounds { strip.frame = viewport.bounds }
+      CATransaction.commit()
+    }
     if previewSize != bounds.size {
       previewSize = bounds.size
-      // A new height shows a different number of pages.
-      for previewHost in previews.values {
-        if let workspace = previewHost.workspace, let preview { previewHost.rootView = preview(workspace, bounds.size) }
+      previewKey = currentPreviewKey()
+      // A new height shows a different number of pages; only attached previews update synchronously during resize,
+      // while detached cached previews refresh lazily when next attached.
+      for previewHost in previews.values where previewHost.superview != nil {
+        refreshIfNeeded(previewHost)
       }
     }
-    if swipe?.isActive != true { placePreviews() }
+    if !swipeActive { placePreviews(active: false) }
   }
 
-  /// Each neighbour at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing
-  /// ones are built at idle.
-  private func placePreviews() {
+  /// Keeps cached neighbour previews pruned and up to date. At rest (`!active`), every preview except an active `cover`
+  /// stays detached from `strip` with `viewport` hidden so off-screen previews add zero layout/AX/observation cost.
+  /// During an active swipe (`active`), the immediate neighbours (`±1`) and any `cover` attach into `strip`.
+  private func placePreviews(active: Bool) {
     let wanted = neighbours?() ?? [:]
+    // If a subsequent switch landed on a different workspace while a previous cover was still awaiting uncover, clear it.
+    if !active, let existing = cover, let current = wanted[0], existing.id != current.id {
+      existing.host.removeFromSuperview()
+      existing.host.isHidden = true
+      cover = nil
+      live.isHidden = false
+    }
     var next: [UUID: Int] = [:]
+    next.reserveCapacity(wanted.count + (cover != nil ? 1 : 0))
     for (k, workspace) in wanted { next[workspace.id] = k }
     if let cover { next[cover.id] = 0 }
     for (id, previewHost) in previews where next[id] == nil {
@@ -161,16 +298,48 @@ final class WorkspaceSwipeView: NSView {
       previews[id] = nil
     }
     offsets = next
+    let showViewport = active || cover != nil
     let pitch = bounds.width + 8
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    for (id, previewHost) in previews {
-      let k = offsets[id] ?? 0
-      previewHost.frame = bounds.offsetBy(dx: CGFloat(k) * pitch, dy: 0)
-      previewHost.isHidden = k == 0 && cover?.id != id
+    let targetKey = currentPreviewKey()
+    var needsTransaction = viewport.isHidden == showViewport
+    if !needsTransaction {
+      for (id, previewHost) in previews {
+        let k = offsets[id] ?? 0
+        let shouldAttach = cover?.id == id || (active && abs(k) == 1)
+        if shouldAttach {
+          let targetFrame = bounds.offsetBy(dx: CGFloat(cover?.id == id ? 0 : k) * pitch, dy: 0)
+          if previewHost.superview !== strip || previewHost.frame != targetFrame || previewHost.isHidden
+              || (targetKey != nil && previewHost.appliedKey != targetKey) {
+            needsTransaction = true
+            break
+          }
+        } else if previewHost.superview != nil || !previewHost.isHidden {
+          needsTransaction = true
+          break
+        }
+      }
     }
-    CATransaction.commit()
-    if previews.count < wanted.count { scheduleWarmup() }
+    if needsTransaction {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for (id, previewHost) in previews {
+        let k = offsets[id] ?? 0
+        let shouldAttach = cover?.id == id || (active && abs(k) == 1)
+        if shouldAttach {
+          refreshIfNeeded(previewHost)
+          if previewHost.superview !== strip { strip.addSubview(previewHost) }
+          let targetFrame = bounds.offsetBy(dx: CGFloat(cover?.id == id ? 0 : k) * pitch, dy: 0)
+          if previewHost.frame != targetFrame { previewHost.frame = targetFrame }
+          if previewHost.isHidden { previewHost.isHidden = false }
+        } else {
+          if previewHost.superview != nil { previewHost.removeFromSuperview() }
+          if !previewHost.isHidden { previewHost.isHidden = true }
+        }
+      }
+      if viewport.isHidden == showViewport { viewport.isHidden = !showViewport }
+      CATransaction.commit()
+    }
+    if !active, wanted.values.contains(where: { previews[$0.id] == nil }) { scheduleWarmup() }
   }
 
   private func scheduleWarmup(after delay: TimeInterval = 0.25) {
@@ -183,7 +352,7 @@ final class WorkspaceSwipeView: NSView {
   /// One missing neighbour, nearest first; then the next on a later turn.
   private func warmOne() {
     guard !bounds.isEmpty, window != nil else { return }
-    guard swipe?.isActive != true, canWarm?() != false else { scheduleWarmup(); return }
+    guard !swipeActive, swipe?.isActive != true, canWarm?() != false else { scheduleWarmup(); return }
     let wanted = neighbours?() ?? [:]
     // The next ones first, then the current one's (the next switch's "just left"), then the far ones.
     func rank(_ k: Int) -> Int { k == 0 ? 1 : abs(k) == 1 ? 0 : 2 }
@@ -194,17 +363,39 @@ final class WorkspaceSwipeView: NSView {
 
   @discardableResult
   private func build(_ workspace: Workspace, at k: Int) -> WorkspacePreviewHost? {
-    guard let preview else { return nil }
+    guard let environment = previewEnvironment else { return nil }
     let started = CACurrentMediaTime()
     SwitchCost.count("preview.build")
-    let previewHost = WorkspacePreviewHost(rootView: preview(workspace, bounds.size))
+    let previewHost = WorkspacePreviewHost(rootView: WorkspacePreviewRoot(workspace: workspace, size: bounds.size, environment: environment))
     previewHost.workspace = workspace
+    previewHost.appliedKey = currentPreviewKey()
     previewHost.sizingOptions = []
+    let shouldAttach = cover?.id == workspace.id || (swipeActive && abs(k) == 1)
+    let pitch = bounds.width + 8
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    previewHost.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
-    previewHost.isHidden = k == 0 && cover?.id != workspace.id
-    strip.addSubview(previewHost)
+    if shouldAttach {
+      previewHost.frame = bounds.offsetBy(dx: CGFloat(cover?.id == workspace.id ? 0 : k) * pitch, dy: 0)
+      previewHost.isHidden = false
+      viewport.isHidden = false
+      strip.addSubview(previewHost)
+      previewHost.layoutSubtreeIfNeeded()
+    } else {
+      // Materialize SwiftUI's view graph off-screen (clipped by `viewport`) during idle warmup, then detach immediately
+      // so zero off-screen preview hosting views remain in the view/AX/layout hierarchy while at rest.
+      if !bounds.isEmpty, window != nil {
+        let wasViewportHidden = viewport.isHidden
+        previewHost.frame = bounds.offsetBy(dx: CGFloat(k == 0 ? 1 : k) * pitch, dy: 0)
+        previewHost.isHidden = false
+        viewport.isHidden = false
+        strip.addSubview(previewHost)
+        previewHost.layoutSubtreeIfNeeded()
+        previewHost.removeFromSuperview()
+        viewport.isHidden = wasViewportHidden
+      }
+      previewHost.frame = bounds.offsetBy(dx: CGFloat(k) * pitch, dy: 0)
+      previewHost.isHidden = true
+    }
     CATransaction.commit()
     previews[workspace.id] = previewHost
     offsets[workspace.id] = k
@@ -212,42 +403,68 @@ final class WorkspaceSwipeView: NSView {
     return previewHost
   }
 
+  /// Temporarily attaches and refreshes a cached preview for test rendering (`debugPreviewMismatch`, `nextPreviewHasInk`),
+  /// restoring its exact detached/hidden/viewport state afterwards.
+  private func withRenderedPreview<T>(_ previewHost: WorkspacePreviewHost, at frame: CGRect, _ body: @MainActor () -> T) -> T {
+    let wasViewportHidden = viewport.isHidden
+    let wasHidden = previewHost.isHidden
+    let wasDetached = previewHost.superview == nil
+    let oldFrame = previewHost.frame
+    refreshIfNeeded(previewHost)
+    if wasDetached {
+      previewHost.frame = frame
+      strip.addSubview(previewHost)
+    }
+    viewport.isHidden = false
+    previewHost.isHidden = false
+    previewHost.layoutSubtreeIfNeeded()
+    defer {
+      previewHost.isHidden = wasHidden
+      if wasDetached {
+        previewHost.removeFromSuperview()
+        previewHost.frame = oldFrame
+      }
+      viewport.isHidden = wasViewportHidden
+    }
+    return body()
+  }
+
   /// Test only (renders both): how far the current workspace's parked preview differs from the real column, as the
   /// share of compared pixels that differ visibly (any channel off by more than 40 of 255), over the column's top
   /// `height` points; nil without a parked preview. Both images are written next to the E2E's temp files for a look.
   func debugPreviewMismatch(height: CGFloat) -> Double? {
     guard let id = offsets.first(where: { $0.value == 0 })?.key, let parked = previews[id] else { return nil }
-    let wasHidden = parked.isHidden
-    parked.isHidden = false
-    defer { parked.isHidden = wasHidden }
-    let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
-    func render(_ view: NSView) -> CGImage? {
-      view.layoutSubtreeIfNeeded()
-      guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-      view.cacheDisplay(in: rect, to: rep)
-      return rep.cgImage
-    }
-    guard let a = render(host), let b = render(parked) else { return nil }
-    for (name, image) in [("live", a), ("preview", b)] {
-      let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wsrow-preview-check-\(name).png")
-      try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
-    }
-    let w = Int(rect.width), h = Int(rect.height)
-    func pixels(_ image: CGImage) -> [UInt8] {
-      var data = [UInt8](repeating: 0, count: w * h * 4)
-      data.withUnsafeMutableBytes { bytes in
-        let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-        context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return withRenderedPreview(parked, at: bounds) {
+      let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
+      @MainActor func render(_ view: NSView) -> CGImage? {
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        view.cacheDisplay(in: rect, to: rep)
+        return rep.cgImage
       }
-      return data
+      guard let a = render(host), let b = render(parked) else { return nil }
+      for (name, image) in [("live", a), ("preview", b)] {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wsrow-preview-check-\(name).png")
+        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+      }
+      let w = Int(rect.width), h = Int(rect.height)
+      guard w > 0, h > 0 else { return nil }
+      func pixels(_ image: CGImage) -> [UInt8] {
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        data.withUnsafeMutableBytes { bytes in
+          let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+          context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        return data
+      }
+      let pa = pixels(a), pb = pixels(b)
+      var differing = 0
+      for i in stride(from: 0, to: pa.count, by: 4) {
+        if (0..<4).contains(where: { abs(Int(pa[i + $0]) - Int(pb[i + $0])) > 40 }) { differing += 1 }
+      }
+      return Double(differing) / Double(w * h)
     }
-    let pa = pixels(a), pb = pixels(b)
-    var differing = 0
-    for i in stride(from: 0, to: pa.count, by: 4) {
-      if (0..<4).contains(where: { abs(Int(pa[i + $0]) - Int(pb[i + $0])) > 40 }) { differing += 1 }
-    }
-    return Double(differing) / Double(w * h)
   }
 
   /// The current workspace's own preview is built, parked behind the real column (tests).
@@ -255,24 +472,29 @@ final class WorkspaceSwipeView: NSView {
 
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
-    guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
-          let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
-    previewHost.cacheDisplay(in: previewHost.bounds, to: rep)
-    guard let image = rep.cgImage else { return false }
-    var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
-    return pixels.withUnsafeMutableBytes { bytes in
-      guard let context = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
-        bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
-      let values = bytes.bindMemory(to: UInt8.self)
-      return stride(from: 3, to: values.count, by: 4).filter { values[$0] > 16 }.count > 5
+    guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id] else { return false }
+    let targetFrame = bounds.offsetBy(dx: bounds.width + 8, dy: 0)
+    return withRenderedPreview(previewHost, at: targetFrame) {
+      guard let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
+      previewHost.cacheDisplay(in: previewHost.bounds, to: rep)
+      guard let image = rep.cgImage else { return false }
+      var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+      return pixels.withUnsafeMutableBytes { bytes in
+        guard let context = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+          bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        let values = bytes.bindMemory(to: UInt8.self)
+        return stride(from: 3, to: values.count, by: 4).filter { values[$0] > 16 }.count > 5
+      }
     }
   }
 
   func begin(previous: Workspace?, next: Workspace?) {
+    swipeActive = true
     warmup?.cancel()
     layoutSubtreeIfNeeded()
-    placePreviews()
+    placePreviews(active: true)
+    for subview in strip.subviews { subview.layoutSubtreeIfNeeded() }
     // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never
     // per packet), so a swipe the other way never pays for it.
     pending = [-1: previous, 1: next].compactMapValues { workspace in
@@ -289,6 +511,8 @@ final class WorkspaceSwipeView: NSView {
     maxTrackingFrameGap = 0
     handingOff = false
     lastFrame = 0
+    displayLink?.invalidate()
+    displayLink = nil
     let link = displayLink(target: SwipeDisplayLink(self), selector: #selector(SwipeDisplayLink.tick(_:)))
     link.add(to: .main, forMode: .common)
     displayLink = link
@@ -341,16 +565,26 @@ final class WorkspaceSwipeView: NSView {
   /// The landed workspace's preview (in the column now, as the swipe left it) stays over the real column, in place.
   func coverLive(with workspace: Workspace) {
     guard let previewHost = previews[workspace.id] ?? build(workspace, at: 0) else { return }
+    refreshIfNeeded(previewHost)
+    let previousCover = cover
     cover = (workspace.id, previewHost)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
+    if let old = previousCover, old.id != workspace.id {
+      old.host.removeFromSuperview()
+      old.host.isHidden = true
+    }
+    viewport.isHidden = false
+    if previewHost.superview !== strip { strip.addSubview(previewHost) }
+    previewHost.frame = bounds
     previewHost.isHidden = false
+    previewHost.layoutSubtreeIfNeeded()
     live.isHidden = true
     CATransaction.commit()
   }
 
-  /// The real column shows again (one transaction); the stand-in waits as a neighbour if it's one now (parked out of
-  /// sight if it's the current one's), or goes.
+  /// The real column shows again (one transaction); the stand-in stays cached detached at rest, or attached if an active
+  /// swipe needs it at `±1`, or goes.
   func uncover(_ id: UUID) {
     guard let cover, cover.id == id else { return }
     self.cover = nil
@@ -360,13 +594,21 @@ final class WorkspaceSwipeView: NSView {
     live.isHidden = false
     if let k {
       offsets[id] = k
-      cover.host.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
-      cover.host.isHidden = k == 0
+      if swipeActive && abs(k) == 1 {
+        refreshIfNeeded(cover.host)
+        if cover.host.superview !== strip { strip.addSubview(cover.host) }
+        cover.host.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
+        cover.host.isHidden = false
+      } else {
+        cover.host.removeFromSuperview()
+        cover.host.isHidden = true
+      }
     } else {
       cover.host.removeFromSuperview()
       previews[id] = nil
       offsets[id] = nil
     }
+    if !swipeActive { viewport.isHidden = true }
     CATransaction.commit()
   }
 
@@ -376,6 +618,7 @@ final class WorkspaceSwipeView: NSView {
   }
 
   func end() {
+    swipeActive = false
     displayLink?.invalidate()
     displayLink = nil
     tableLayoutsDuringMotion = SidebarCellCounters.layouts - initialLayouts
@@ -391,7 +634,7 @@ final class WorkspaceSwipeView: NSView {
     CATransaction.commit()
     handingOff = false
     pending = [:]
-    placePreviews()
+    placePreviews(active: false)
     // Nothing moves now: the neighbour a quick next swipe needs (the workspace just left) is built at once.
     // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next
     // swipe finds its neighbours already waiting (the one ahead, and the one just left, parked).
@@ -400,7 +643,7 @@ final class WorkspaceSwipeView: NSView {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    if swipe?.isActive == true { return self }
+    if swipeActive || swipe?.isActive == true { return self }
     let hit = super.hitTest(point)
     // The waiting neighbours never take the pointer.
     if let hit, hit === viewport || hit.isDescendant(of: viewport) { return nil }
@@ -417,11 +660,72 @@ final class WorkspacePreviewViewport: NSView {
 /// A neighbour's preview: drawn, never interactive (no clicks, hovers, cursors or tooltips; it waits beside the
 /// column, over the page, where its hover areas would otherwise answer the pointer).
 /// The real column's host; its layout passes are timed (`SwitchCost`).
-final class LiveColumnHost: NSHostingView<AnyView> {
+final class LiveColumnHost: NSHostingView<LiveColumnRoot> {
+  private var hoverCovered = false
+
   override func layout() {
     let t0 = CACurrentMediaTime()
     super.layout()
     SwitchCost.add("layout.column", ms: (CACurrentMediaTime() - t0) * 1000)
+  }
+
+  private func isHoverSuppressed(at windowPoint: NSPoint) -> Bool {
+    if isUnderDewModal(at: windowPoint) { return true }
+    guard RootHoverBypass.enabled, let window, window.attachedSheet == nil,
+          let controller = window.windowController as? MainWindowController else { return false }
+    let app = controller.app
+    guard !app.showsWelcomeCard, !app.showsThemePicker, !app.buttonEditing.isEditing, !app.isAnyModalShowing,
+          !app.missionControlBlur, app.signInIntro == nil,
+          !app.sidebar.isDragging, !app.workspaceRow.isVisible, !app.workspaceRow.swipe.isActive,
+          app.workspaceRow.swipe.view?.isCovered != true,
+          !app.layout.showingLeftPanelPopover, !app.layout.showingExtensionPopover,
+          app.extensions?.popup?.placement != .anchored,
+          app.layout.sidebarVisible,
+          let list = app.tabListContainer, list.window === window, !list.isHiddenOrHasHiddenAncestor else { return false }
+    let insetX = TabListContainerView.bleed + 4
+    let rect = list.bounds.insetBy(dx: insetX, dy: 4)
+    return rect.width > 0 && rect.height > 0 && rect.contains(list.convert(windowPoint, from: nil))
+  }
+
+  private var hoverTrackingArea: NSTrackingArea? {
+    trackingAreas.first(where: { $0.owner === self && $0.options.contains(.mouseMoved) })
+      ?? trackingAreas.first(where: { $0.owner === self && $0.options.contains(.mouseEnteredAndExited) })
+  }
+
+  // Pointer action: none — plumbing: skip column SwiftUI hover walks while pointer is inside the self-tracked tab list
+  override func mouseEntered(with event: NSEvent) {
+    guard event.trackingArea === hoverTrackingArea else { return super.mouseEntered(with: event) }
+    hoverCovered = isHoverSuppressed(at: event.locationInWindow)
+    if !hoverCovered { super.mouseEntered(with: event) }
+  }
+
+  // Pointer action: none — plumbing: skip column SwiftUI hover walks while pointer is inside the self-tracked tab list
+  override func mouseMoved(with event: NSEvent) {
+    if isHoverSuppressed(at: event.locationInWindow) {
+      if !hoverCovered, let exit = ownAreaEvent(.mouseExited, like: event) { super.mouseExited(with: exit) }
+      hoverCovered = true
+      return
+    }
+    if hoverCovered {
+      hoverCovered = false
+      if let entry = ownAreaEvent(.mouseEntered, like: event) { super.mouseEntered(with: entry) }
+    }
+    super.mouseMoved(with: event)
+  }
+
+  // Pointer action: none — plumbing: skip column SwiftUI hover walks while pointer is inside the self-tracked tab list
+  override func mouseExited(with event: NSEvent) {
+    guard event.trackingArea === hoverTrackingArea else { return super.mouseExited(with: event) }
+    let told = hoverCovered
+    hoverCovered = false
+    if !told { super.mouseExited(with: event) }
+  }
+
+  private func ownAreaEvent(_ type: NSEvent.EventType, like event: NSEvent) -> NSEvent? {
+    guard let area = hoverTrackingArea, let window else { return nil }
+    return NSEvent.enterExitEvent(with: type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                                  timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                  trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)
   }
 
   /// After a run of panel presses, workspace switches and page changes, SwiftUI can come to answer a point over the
@@ -445,10 +749,20 @@ final class LiveColumnHost: NSHostingView<AnyView> {
   }
 }
 
-final class WorkspacePreviewHost: NSHostingView<AnyView> {
-  weak var workspace: Workspace?
+final class WorkspacePreviewHost: NSHostingView<WorkspacePreviewRoot> {
+  struct AppliedKey: Equatable {
+    var size: CGSize
+    var colorScheme: ColorScheme
+    var contrast: ColorSchemeContrast
+    var displayScale: CGFloat
+    var wallpaperWindow: Bool
+    var parked: Bool
+  }
 
-  required init(rootView: AnyView) {
+  weak var workspace: Workspace?
+  var appliedKey: AppliedKey?
+
+  required init(rootView: WorkspacePreviewRoot) {
     super.init(rootView: rootView)
     identifier = NSUserInterfaceItemIdentifier(E2EViewFrames.previewIdentifier)
     setAccessibilityElement(false)
@@ -600,8 +914,6 @@ private struct PreviewRow: View {
         DividerRowView(divider: divider, folder: folder, card: row.card).frame(height: FolderMetrics.dividerRowHeight + card)
       case .sideLockLine:
         SideLockLine().frame(height: SideLockLine.rowHeight)
-      // "Drop here to lock", there at rest until a page is locked (2026-11-18), as the list draws it: a blank row
-      // in its place made the hand-over jump.
       case .lockDropArea(taken: false):
         LockDropAreaView(isTargeted: false).frame(height: LockDropAreaView.height(width: 0))
       case .emptyDropArea, .folderDropArea, .lockDropArea:

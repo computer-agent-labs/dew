@@ -123,6 +123,11 @@ final class DewControlTests: XCTestCase {
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite)
     XCTAssertEqual(try DewSettings.set("downloads-folder", to: "ask", env: env), "ask")
     XCTAssertNil(context.downloadsFolder)
+    // The mini-window preview by the picker's words (Always, Links without a rule, Never).
+    XCTAssertEqual(try DewSettings.set("link-preview", to: "Without-Rule", env: env), "without-rule")
+    XCTAssertEqual(context.linkPreviewMode, .withoutRule)
+    XCTAssertEqual(try DewSettings.set("link-preview", to: "never", env: env), "never")
+    XCTAssertEqual(context.linkPreviewMode, .never)
     XCTAssertEqual(try DewSettings.set("search_engine", to: "duckDuckGo", env: env), "duckDuckGo")
   }
 
@@ -264,7 +269,7 @@ final class DewControlTests: XCTestCase {
                "com.dewbrowser.macos.updatetest"] {
       XCTAssertTrue(DewWire.isDew(bundleIdentifier: id), id)
     }
-    for id in ["com.google.Chrome", "com.dewbrowser.macosx", "com.dewbrowser.macosx", "com.example.browser", ""] {
+    for id in ["com.google.Chrome", "com.dewbrowser.macosx", "com.example.browser", ""] {
       XCTAssertFalse(DewWire.isDew(bundleIdentifier: id), id)
     }
     XCTAssertFalse(DewWire.isDew(bundleIdentifier: nil))

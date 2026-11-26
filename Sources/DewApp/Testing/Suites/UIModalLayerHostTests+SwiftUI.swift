@@ -12,6 +12,11 @@ extension UISuites {
   @MainActor
   static func expectModalLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, inRoot: Bool) throws {
     if !inRoot {
+      // Overlay layers install independently on first demand; trigger modal & command layers here to verify z-order.
+      if let app = (NSApp.delegate as? AppDelegate)?.appState {
+        app.ensureOverlayLayer?(.modal)
+        app.ensureOverlayLayer?(.command)
+      }
       let layer = try ctx.unwrap(ModalLayerHostingView.find(in: frameView), "the modal layer")
       let command = try ctx.unwrap(frameView.subviews.first { $0 is CommandLayerHostingView }, "the command layer")
       let (l, c) = (frameView.subviews.firstIndex(of: layer) ?? .max, frameView.subviews.firstIndex(of: command) ?? -1)

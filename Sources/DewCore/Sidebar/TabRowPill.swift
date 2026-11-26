@@ -19,12 +19,20 @@ public struct TabRowPill: Equatable, Sendable {
 }
 
 extension TabRowPill {
-  /// `sideShown` (the split screen shows the side page) is only read for the side page, so other rows don't depend on
-  /// the split screen's state.
-  public init(isActive: Bool, isPrimary: Bool, isSecondary: Bool, inCurrentWorkspace: Bool, appletOpen: Bool,
-              sideShown: @autoclosure () -> Bool, hovered: Bool, isDragPlaceholder: Bool) {
-    let inPane = (isPrimary && !appletOpen) || isSecondary
-    if inCurrentWorkspace {
+  /// `inCurrentWorkspace`, `appletOpen` and `sideShown` are evaluated lazily so ordinary inactive, unhovered rows don't
+  /// depend on workspace-switch, applet or split-screen state.
+  public init(isActive: Bool, isPrimary: Bool, isSecondary: Bool, inCurrentWorkspace: @autoclosure () -> Bool,
+              appletOpen: @autoclosure () -> Bool, sideShown: @autoclosure () -> Bool, hovered: Bool,
+              isDragPlaceholder: Bool) {
+    if !isActive && !isPrimary && !isSecondary && !hovered && !isDragPlaceholder {
+      fill = .none
+      isEmbossed = false
+      return
+    }
+    let inCurrent = inCurrentWorkspace()
+    let applet = isPrimary && appletOpen()
+    let inPane = (isPrimary && !applet) || isSecondary
+    if inCurrent {
       if isActive || isDragPlaceholder || hovered {
         fill = !isActive && hovered ? .hover : .tint
       } else {
@@ -34,25 +42,43 @@ extension TabRowPill {
       fill = hovered ? .tint : isActive ? .grey : .none
     }
     isEmbossed = !isDragPlaceholder
-      && (isActive || inCurrentWorkspace && (hovered || (isPrimary && !appletOpen) || (isSecondary && sideShown())))
+      && (isActive || inCurrent && (hovered || (isPrimary && !applet) || (isSecondary && sideShown())))
   }
 
   /// `tab`'s pill. An applet open over the current workspace's main page: `appletOpen`, the window's own (more windows),
   /// else read from the tab's library.
   @MainActor
-  public init(tab: BrowserTab, currentWorkspace: Workspace?, appletOpen: Bool? = nil, sideShown: @autoclosure () -> Bool,
-              hovered: Bool, isDragPlaceholder: Bool) {
-    self.init(tab: tab, inCurrentWorkspace: tab.workspace === currentWorkspace, appletOpen: appletOpen,
+  public init(tab: BrowserTab, currentWorkspace: @autoclosure () -> Workspace?, appletOpen: @autoclosure () -> Bool? = nil,
+              sideShown: @autoclosure () -> Bool, hovered: Bool, isDragPlaceholder: Bool) {
+    self.init(tab: tab, inCurrentWorkspace: tab.workspace === currentWorkspace(), appletOpen: appletOpen(),
               sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 
   /// `tab`'s pill, its workspace being the window's current one or not (`inCurrent`).
+  /// Checks `tab.isPrimary`/`tab.isSecondary` first so inactive rows never observe `focusedOn`, `activeApplet` or `sideShown`.
   @MainActor
-  public init(tab: BrowserTab, inCurrentWorkspace inCurrent: Bool, appletOpen: Bool? = nil,
-              sideShown: @autoclosure () -> Bool, hovered: Bool, isDragPlaceholder: Bool) {
-    let applet = inCurrent && (appletOpen ?? (tab.workspace?.library?.activeApplet != nil))
-    self.init(isActive: tab.isActiveInTabList(appletOpen: applet), isPrimary: tab.isPrimary, isSecondary: tab.isSecondary,
-              inCurrentWorkspace: inCurrent, appletOpen: applet,
-              sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
+  public init(tab: BrowserTab, inCurrentWorkspace inCurrent: @autoclosure () -> Bool,
+              appletOpen: @autoclosure () -> Bool? = nil, sideShown: @autoclosure () -> Bool,
+              hovered: Bool, isDragPlaceholder: Bool) {
+    let primary = tab.isPrimary
+    let secondary = tab.isSecondary
+    if !primary && !secondary {
+      self.init(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: inCurrent(),
+                appletOpen: false, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
+      return
+    }
+    let current = inCurrent()
+    let applet = primary && current && (appletOpen() ?? (tab.workspace?.library?.activeApplet != nil))
+    let active: Bool
+    if tab.workspace?.liveState.focusedOn == .secondary {
+      // A main page with a side page attached is one row for both (`Workspace.attachedSide`): active while either is,
+      // so the side page in front keeps the row's pill as it is, never the other pane's grey.
+      active = secondary || primary && !tab.displayInSideView && tab.workspace?.isAgents == false
+        && tab.workspace?.secondaryTab.map { $0.attachedToID == tab.id && !$0.liveState.pendingDeletion } == true
+    } else {
+      active = !applet && primary
+    }
+    self.init(isActive: active, isPrimary: primary, isSecondary: secondary, inCurrentWorkspace: current,
+              appletOpen: applet, sideShown: sideShown(), hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 }

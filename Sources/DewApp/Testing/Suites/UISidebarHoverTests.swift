@@ -572,6 +572,247 @@ extension UISuites {
         try await ctx.waitUntil("after the drag the pill is no longer accent", timeout: 2) { dragging() == nil }
       }
     }
+
+    s.test("sidebar: hovering the space above the hairline reveals Drop here to lock and its trailing tooltip",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      _ = try await ctx.workspace(d, "Lock Hover", tree: [("a", []), ("b", [])])
+      try await ctx.env.ensureForeground(w)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)
+      @MainActor func tipWindow() -> DewToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      }
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("no lockDrop row at rest", timeout: 2) {
+        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+      }
+      ctx.expectEqual(list.rows.first?.debugID, "actions", "the hairline sits right under the title with no empty gap")
+      await ctx.sleep(0.2)
+      ctx.capture(w, "lock-drop-rest")
+
+      // Hovering Clear on the right side of the actions row must NOT reveal the lock drop area.
+      let actions = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceActions", in: w), "workspace actions row")
+      await E2EInput.hover(to: NSPoint(x: actions.maxX - 18, y: actions.midY), in: w)
+      await ctx.sleep(0.35)
+      ctx.expect(!app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" },
+                 "hovering Clear does not trigger the lock drop reveal")
+
+      // Hovering the hairline space between the workspace title and divider reveals "Drop here to lock" + trailing tooltip.
+      // Verify mid-flight Core Animation state: solid box (constant height, opacity 1.0) gliding DOWN from above (< 0).
+      await E2EInput.hover(to: NSPoint(x: actions.minX + 36, y: actions.midY), in: w)
+      try await ctx.waitUntil("hovering the space reveals Drop here to lock", timeout: 2) {
+        app.sidebar.hoveringLockDropArea && list.rows.first?.debugID == "lockDrop"
+          && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
+      }
+      let midUnscrolled = list.debugLockDropAnimationSample()
+      ctx.log("mid unscrolled sample: \(midUnscrolled)")
+      ctx.expect(midUnscrolled.dropHasAnim, "unscrolled drop box runs Core Animation slide (no fallback fade)")
+      if let dy = midUnscrolled.dropOffsetY {
+        ctx.expect(dy < -2, "unscrolled drop box glides DOWN from above (never static or up from bottom)", "dropOffsetY=\(dy)")
+      }
+      if let op = midUnscrolled.dropOpacity, let rop = midUnscrolled.rowOpacity {
+        ctx.expect(op > 0.99 && rop > 0.99, "unscrolled drop box glides as a solid component (opacity 1.0)",
+                   "dropOpacity=\(op) rowOpacity=\(rop)")
+      }
+      ctx.capture(w, "lock-drop-unscrolled-mid")
+      try await ctx.waitUntil("the trailing tooltip shows beside the lock area", timeout: 3) { tipWindow() != nil }
+      if let tip = tipWindow(), let area = E2EViewFrames.frame("sidebar.lockDropArea", in: w) {
+        let areaOnScreen = w.convertToScreen(area)
+        ctx.expect(tip.frame.minX >= areaOnScreen.maxX - 2, "tooltip sits to the trailing side of the lock drop area",
+                   "tip \(tip.frame) vs area \(areaOnScreen)")
+      }
+      ctx.capture(w, "lock-drop-hovered")
+
+      // Moving down onto Clear while revealed keeps the drop area open so Clear doesn't jump away from the pointer.
+      if let shiftedActions = E2EViewFrames.frame("sidebar.workspaceActions", in: w) {
+        await E2EInput.hover(to: NSPoint(x: shiftedActions.maxX - 18, y: shiftedActions.midY), in: w)
+        await ctx.sleep(0.25)
+        ctx.expect(app.sidebar.hoveringLockDropArea && list.rows.first?.debugID == "lockDrop",
+                   "moving onto Clear while revealed keeps the drop area open")
+      }
+
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("leaving collapses Drop here to lock back to zero gap", timeout: 2) {
+        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+      }
+      try await ctx.waitUntil("leaving dismisses the tooltip", timeout: 2) { tipWindow() == nil }
+
+      // Existing scrolled workspace with a Side page (like Playful Picasso): hovering the stuck hairline copy reveals
+      // "Drop here to lock" inside the stuck copy too.
+      let long = try await ctx.workspace(d, "Lock Hover Scrolled", tree: (1...40).map { ("\($0)", []) })
+      if let sideTab = UUID(uuidString: long.order.last ?? "").flatMap(app.findTab) {
+        app.actions.sendPagesAcross([sideTab], toSide: true)
+      }
+      let container = try ctx.unwrap(list.container, "list container")
+      try await ctx.waitUntil("side section present", timeout: 3) {
+        list.rows.first?.debugID == "header.main" && E2EViewFrames.frame("sidebar.workspaceActions", in: w) != nil
+      }
+      // Unscrolled WITH "Main" label: solid drop box glides DOWN out from under "Main" (same path as without "Main").
+      let mainActions = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceActions", in: w), "main actions row")
+      await E2EInput.hover(to: NSPoint(x: mainActions.minX + 36, y: mainActions.midY), in: w)
+      try await ctx.waitUntil("unscrolled with Main reveals Drop here to lock", timeout: 2) {
+        app.sidebar.hoveringLockDropArea && list.rows.contains { $0.debugID == "lockDrop" }
+          && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
+      }
+      let midMainUnscrolled = list.debugLockDropAnimationSample()
+      ctx.log("mid main-unscrolled sample: \(midMainUnscrolled)")
+      ctx.expect(midMainUnscrolled.dropHasAnim, "unscrolled with Main drop box runs Core Animation slide")
+      if let dy = midMainUnscrolled.dropOffsetY {
+        ctx.expect(dy < -2, "unscrolled with Main drop box glides DOWN from under Main", "dropOffsetY=\(dy)")
+      }
+      if let op = midMainUnscrolled.dropOpacity, let rop = midMainUnscrolled.rowOpacity {
+        ctx.expect(op > 0.99 && rop > 0.99, "unscrolled with Main drop box glides as a solid component (opacity 1.0)",
+                   "dropOpacity=\(op) rowOpacity=\(rop)")
+      }
+      ctx.capture(w, "lock-drop-main-unscrolled-mid")
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("leaving collapses unscrolled with Main reveal", timeout: 2) {
+        !app.sidebar.hoveringLockDropArea && !list.rows.contains { $0.debugID == "lockDrop" }
+      }
+
+      let listCenter = container.convert(NSPoint(x: container.bounds.midX, y: container.bounds.midY), to: nil)
+      E2EInput.scroll(dy: -400, at: listCenter, in: w)
+      try await ctx.waitUntil("scrolled down: Main title + hairline stuck on top edge", timeout: 3) {
+        container.main.label?.section == .main && container.main.label?.top == 0
+      }
+      let stuckLabel = try ctx.unwrap(container.main.label, "stuck label")
+      let baseStuckHeight = stuckLabel.height
+      let stuckRect = container.convert(NSRect(x: 0, y: stuckLabel.top, width: container.bounds.width, height: stuckLabel.height), to: nil)
+      // Hairline sits directly above the 40 pt New Page button at the bottom of the stuck unit.
+      let stuckHairlinePoint = NSPoint(x: stuckRect.minX + 44, y: stuckRect.minY + Metrics.tabRowPitch + WorkspaceActionsRow.height / 2)
+      await E2EInput.hover(to: stuckHairlinePoint, in: w)
+      try await ctx.waitUntil("hovering the stuck hairline reveals Drop here to lock", timeout: 2) {
+        app.sidebar.hoveringLockDropArea && (container.main.label?.height ?? 0) > baseStuckHeight + 30
+          && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
+      }
+      let midScrolled = list.debugLockDropAnimationSample()
+      ctx.log("mid scrolled sample: \(midScrolled)")
+      ctx.expect(midScrolled.dropHasAnim, "scrolled drop box runs Core Animation slide")
+      if let dy = midScrolled.dropOffsetY {
+        ctx.expect(dy < -2, "scrolled drop box glides DOWN from under Main (never static or up from bottom)", "dropOffsetY=\(dy)")
+      }
+      if let op = midScrolled.dropOpacity, let rop = midScrolled.rowOpacity {
+        ctx.expect(op > 0.99 && rop > 0.99, "scrolled drop box glides as a solid component (opacity 1.0)",
+                   "dropOpacity=\(op) rowOpacity=\(rop)")
+      }
+      if let ty = midScrolled.titleMinY {
+        ctx.expect(abs(ty) < 0.5, "Main title stays pinned at y = 0 during reveal", "titleMinY=\(ty)")
+      }
+      ctx.capture(w, "lock-drop-scrolled-mid")
+      try await ctx.waitUntil("the trailing tooltip shows on the scrolled stuck reveal", timeout: 3) { tipWindow() != nil }
+      ctx.capture(w, "lock-drop-scrolled-hovered")
+      await E2EInput.hover(to: away, in: w)
+      try await ctx.waitUntil("leaving collapses the scrolled stuck reveal", timeout: 2) {
+        !app.sidebar.hoveringLockDropArea && abs((container.main.label?.height ?? 0) - baseStuckHeight) < 1
+      }
+
+      // Dragging a page while scrolled on the same workspace reveals "Drop here to lock" inside the stuck header,
+      // lights it up as the lockedSection target, and locks the page on release.
+      let dragTabID = try ctx.unwrap(long.order.first { id in
+        guard let f = d.e2eSidebarRowFrame(tabID: id) else { return false }
+        return f.maxY < stuckRect.minY - 8
+      }, "visible page under stuck header to drag")
+      let dragRowFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: dragTabID), "visible page row frame")
+      let dragStart = NSPoint(x: dragRowFrame.midX, y: dragRowFrame.midY)
+      let g = await E2EDragGesture.begin(at: dragStart, in: w)
+      await g.move(to: NSPoint(x: dragStart.x, y: dragStart.y + 14), duration: 0.12)
+      try await ctx.waitUntil("drag shows Drop here to lock inside stuck header", timeout: 3) {
+        app.sidebar.tabDrag != nil && (container.main.label?.height ?? 0) > baseStuckHeight + 30
+          && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
+      }
+      let dragLockArea = try ctx.unwrap(E2EViewFrames.frame("sidebar.lockDropArea", in: w), "stuck drag lock drop area")
+      // Target the upper half of the stuck lock box (above the shifted scroll view's top edge) to verify raw hit-testing.
+      await g.move(to: NSPoint(x: dragLockArea.midX, y: dragLockArea.maxY - 10), duration: 0.25)
+      try await ctx.waitUntil("dragging onto upper stuck Drop here to lock targets lockedSection", timeout: 3) {
+        app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+      }
+      ctx.capture(w, "lock-drop-scrolled-drag")
+      await g.release()
+      try await ctx.waitUntil("releasing locks the dragged page", timeout: 3) {
+        app.sidebar.tabDrag == nil && ctx.tab(d, dragTabID)?.isLocked == true
+      }
+    }
+  }
+}
+
+private struct LockDropAnimationSample {
+  var mode: String
+  var tableLayerFlipped: Bool?
+  var rowLayerFlipped: Bool?
+  var dropHasAnim: Bool
+  var dropOffsetY: CGFloat?
+  var dropHeight: CGFloat?
+  var dropOpacity: Float?
+  var rowOpacity: Float?
+  var actionsOffsetY: CGFloat?
+  var titleMinY: CGFloat?
+}
+
+@MainActor
+private extension TabListController {
+  func debugLockDropAnimationSample() -> LockDropAnimationSample {
+    if isLockDropStuckLabel, let container {
+      let layers = container.main.lockDropLayers
+      let dropOffset = layers.drop.flatMap { l in l.presentation().map { $0.position.y - l.position.y } }
+      let labelOffset = layers.label.flatMap { l in l.presentation().map { $0.position.y - l.position.y } }
+      return LockDropAnimationSample(
+        mode: "stuckLabel",
+        tableLayerFlipped: table?.layer?.isGeometryFlipped,
+        rowLayerFlipped: layers.clip?.isGeometryFlipped,
+        dropHasAnim: layers.drop?.animation(forKey: "dew.lockDrop.slide") != nil,
+        dropOffsetY: dropOffset,
+        dropHeight: layers.drop?.presentation()?.bounds.height ?? layers.drop?.bounds.height,
+        dropOpacity: layers.drop?.presentation()?.opacity ?? layers.drop?.opacity,
+        rowOpacity: layers.clip?.presentation()?.opacity ?? layers.clip?.opacity,
+        actionsOffsetY: labelOffset,
+        titleMinY: layers.titleMinY
+      )
+    }
+    var dropHasAnim = false
+    var dropOffset: CGFloat?
+    var dropH: CGFloat?
+    var dropOpacity: Float?
+    var rowOpacity: Float?
+    var rowFlipped: Bool?
+    var actionsOffset: CGFloat?
+    if let table {
+      for i in 0..<min(table.numberOfRows, rows.count) {
+        switch row(i, in: table)?.kind {
+        case .lockDropArea?:
+          if let rv = table.rowView(atRow: i, makeIfNecessary: false) {
+            rowFlipped = rv.layer?.isGeometryFlipped
+            rowOpacity = rv.layer?.presentation()?.opacity ?? rv.layer?.opacity
+            if let cell = table.view(atColumn: 0, row: i, makeIfNecessary: false), let cl = cell.layer {
+              dropHasAnim = cl.animation(forKey: "dew.lockDrop.slide") != nil
+              dropOffset = cl.presentation().map { $0.position.y - cl.position.y }
+              dropH = cl.presentation()?.bounds.height ?? cl.bounds.height
+              dropOpacity = cl.presentation()?.opacity ?? cl.opacity
+            }
+          }
+        case .actions?:
+          if let rv = table.rowView(atRow: i, makeIfNecessary: false), let rl = rv.layer {
+            actionsOffset = rl.presentation().map { $0.position.y - rl.position.y }
+          }
+        default: break
+        }
+      }
+    }
+    return LockDropAnimationSample(
+      mode: "table",
+      tableLayerFlipped: table?.layer?.isGeometryFlipped,
+      rowLayerFlipped: rowFlipped,
+      dropHasAnim: dropHasAnim,
+      dropOffsetY: dropOffset,
+      dropHeight: dropH,
+      dropOpacity: dropOpacity,
+      rowOpacity: rowOpacity,
+      actionsOffsetY: actionsOffset,
+      titleMinY: nil
+    )
   }
 }
 

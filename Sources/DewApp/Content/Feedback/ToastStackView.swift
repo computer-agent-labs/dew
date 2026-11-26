@@ -8,29 +8,52 @@ import SwiftUI
 /// `.allowsHitTesting(false)` here: on a container it also switches off the cards' ✕, action pills, hover fan-out and
 /// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
+  /// Optional override used by `ToastLayerRoot` so the last toast stays rendered while sliding out on Core Animation.
+  var displayedToasts: [Toast]? = nil
+  /// When true (`ToastLayerRoot`), the empty↔non-empty slide-in/out spring runs on `ToastHostingView`'s Core Animation
+  /// layer rather than SwiftUI's `.move(edge: .bottom)` transition (zero main-thread layout/preference frames per slide).
+  var slidesInCoreAnimation: Bool = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
-  private var toasts: [Toast] { app.toasts.visibleToasts }
+  private var toasts: [Toast] { displayedToasts ?? app.toasts.visibleToasts }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Spacer(minLength: 0)
-
-      if !toasts.isEmpty {
-        ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
-                   glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
-          ToastCardView(toast: toast)
+    if slidesInCoreAnimation {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { _ in },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
         }
-        .transition(.move(edge: .bottom))
       }
-    }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("content.toastStack")
+    } else {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 && !app.toasts.toasts.isEmpty },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
+          .transition(.move(edge: .bottom))
+        }
+      }
 #if DEW_E2E
-    .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
+      .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
 #endif
-    .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .accessibilityIdentifier("content.toastStack")
+      .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("content.toastStack")
+    }
   }
 }
 

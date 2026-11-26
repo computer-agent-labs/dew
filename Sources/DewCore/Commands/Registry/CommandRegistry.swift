@@ -47,9 +47,10 @@ public final class CommandRegistry {
 
   public var ids: [CommandID] { definitions.map(\.id) }
 
-  /// Commands the remap UI lists: persisted id + a row (rows with a fixed shortcut are filtered by the UI).
+  /// Commands the remap UI lists: persisted id + a row (rows with a fixed shortcut are filtered by the UI), plus the
+  /// shortcut-only commands unlocked for editing (`Commands.shortcutSettingsOnly`).
   public var remappableOrder: [CommandID] {
-    rowOrder.filter { byID[$0]?.persistedID == true }
+    rowOrder.filter { byID[$0]?.persistedID == true } + Commands.shortcutSettingsOnly.map(\.id)
   }
 
   public static let standard: CommandRegistry = CommandRegistry(
@@ -81,6 +82,16 @@ public extension CommandEnvironment {
       return PaletteCommand(id: definition.id, row: row, shortcutStrings: rowShortcutStrings(definition.id, row: row))
     }
     return own + yours
+  }
+
+  /// Every command row for Settings › Shortcuts: all palette rows plus the shortcut-only commands unlocked for editing.
+  func shortcutSettingsCommands() -> [PaletteCommand] {
+    let extra = Commands.shortcutSettingsOnly.map { entry in
+      let row = CommandRow(title: entry.title, subtitle: entry.subtitle, icon: .symbol(entry.icon),
+                           category: entry.category, keywords: entry.keywords, priority: .low)
+      return PaletteCommand(id: entry.id, row: row, shortcutStrings: rowShortcutStrings(entry.id, row: row))
+    }
+    return paletteCommands() + extra
   }
 
   /// The command bar's rows: every active one but those of AI features Settings › AI has off. Shortcuts, the cheat sheet
@@ -134,9 +145,21 @@ enum Commands {
     return (secondary ? ctx.secondaryTab : ctx.primaryTab)?.commandSubtitle
   }
 
-  /// Zoom acts on the active page; a popup or Peek's page isn't it, and the popup's own mapping has no zoom.
+  /// Zoom In and Zoom Out act on the active page; a popup or Peek's page isn't it, and the popup's own mapping has no zoom.
   static func noPageToZoom(_ env: CommandEnvironment) -> Bool {
     env.context.activeTabID == nil || env.context.popupModalTabID != nil
+  }
+
+  /// Actual Size and Fit Page Width act on the visible page, including a Peek over it (only its temporary fit
+  /// there). Sign-in popups have their own commands.
+  static func pageToZoom(_ context: any CommandContext) -> UUID? {
+    if let popup = context.popupModalTabID { return context.popupModalIsPeek ? popup : nil }
+    return context.activeTabID
+  }
+
+  static func pageToZoom(_ invocation: CommandInvocation) -> UUID? {
+    if invocation.target != nil { return invocation.tabID(.activeTab) }
+    return pageToZoom(invocation.context)
   }
 
   static func noTarget(_ env: CommandEnvironment, secondary: Bool, selectionAware: Bool = true) -> Bool {

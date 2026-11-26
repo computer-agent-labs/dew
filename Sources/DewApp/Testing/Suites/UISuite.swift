@@ -15,7 +15,7 @@ final class UISuites: E2ESuiteProvider {
     }, E2ESuite("mission-control", explicitOnly: true) { s in
       s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
       addMissionControlTests(s)
-    }, persistWrite(), persistVerify()]
+    }, persistWrite(), persistVerify()] + windowRelaunchSuites()
   }
 
   private func ui() -> E2ESuite {
@@ -1018,6 +1018,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
       addDragRegionTests(s)
 
+      // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
+      addLocalProjectTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
@@ -1049,6 +1052,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The Side section follows Main and grows with its pages up to 70 % of the window (UISidebarSideSectionTests.swift)
       addSideSectionTests(s)
+      // A side page dropped on a main page's row attaches to it (UISidebarAttachSideTests.swift)
+      addAttachSideTests(s)
 
       // MARK: A page dragged above Main's first page lands at its top (UISidebarDragOvershootTests.swift)
       addDragOvershootTests(s)
@@ -1146,6 +1151,8 @@ final class UISuites: E2ESuiteProvider {
       addMagicPaletteTests(s)
       // MARK: The Custom theme's picker (UIThemePickerTests.swift)
       addThemePickerTests(s)
+      // MARK: Settings' search: the title row's field, its results and the jump (UISettingsSearchTests.swift)
+      addSettingsSearchTests(s)
       addDiscardTests(s)
       // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
       addComebackTests(s)
@@ -1359,6 +1366,8 @@ final class UISuites: E2ESuiteProvider {
       addWindowsTests(s)
       // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
       addLaunchFrameTests(s)
+      // MARK: The page is laid out at its card's inner size in every layout (UIPageViewportTests.swift)
+      addPageViewportTests(s)
       // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
       addLaunchAfterShowTests(s)
       // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
@@ -1371,6 +1380,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
+      addPageAfterClosingTests(s)
       // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
       addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)

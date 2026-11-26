@@ -8,20 +8,21 @@ import DewCore
 @MainActor
 enum E2ELeftoverWorkspaces {
   struct Snapshot {
-    let library: ObjectIdentifier
+    /// Weak: after an account switch in the test, the last data's library goes, and a new one may take its address.
+    weak var library: BrowserLibrary?
     let ids: Set<UUID>
   }
 
   /// The workspaces, archived ones too, as a test starts.
   static func snapshot() -> Snapshot? {
     guard let library = E2EDew.app?.library else { return nil }
-    return Snapshot(library: ObjectIdentifier(library), ids: Set(all(library).map(\.id)))
+    return Snapshot(library: library, ids: Set(all(library).map(\.id)))
   }
 
   /// The line for the workspaces made since `before` and still there (none when nothing was left, or when another
   /// account's data opened meanwhile: that library is another one).
   static func report(after test: String, before: Snapshot?) -> [String] {
-    guard let before, let library = E2EDew.app?.library, ObjectIdentifier(library) == before.library else { return [] }
+    guard let before, let library = E2EDew.app?.library, library === before.library else { return [] }
     let left = all(library).filter { !before.ids.contains($0.id) }
     guard !left.isEmpty else { return [] }
     let names = left.map { "“\($0.title ?? "Untitled")”" }.joined(separator: ", ")

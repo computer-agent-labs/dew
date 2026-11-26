@@ -1,0 +1,1043 @@
+import AppKit
+import DewCore
+
+// "Your buttons" in the twin (ButtonEditing+SwiftUI.swift, TopBarButtons+SwiftUI.swift and TopBarView.swift's
+// `TopBarRightButtons` / `TopBarLeftSegment.row`, in AppKit). The state, the edits and what a place shows are shared
+// (ButtonEditing.swift, TopBarButtons.swift); these are the views: a place's buttons with their "…", and while
+// customizing each button's −, its drag, its outline and VoiceOver's actions.
+
+// MARK: - The pieces every editable button wears
+
+/// The −: a minus on a small disc of the window's background, with a hairline shadow (`RemoveBadge`): 14 pt, the disc 13,
+/// `minus.circle.fill` at 11 pt semibold in the secondary ink. A button "Remove" to VoiceOver.
+@MainActor
+final class TwinRemoveBadge: NSView {
+  var action: (() -> Void)?
+  /// On its way out (customizing ended, or its button went): it takes no clicks, isn't a control to VoiceOver and isn't
+  /// where an E2E test finds it (today's removed view leaves the tree at once, its transition only drawn); back, it is.
+  var leaving = false {
+    didSet {
+      guard leaving != oldValue else { return }
+      if leaving { E2EViewFramesTwin.untag(self) } else { E2EViewFramesTwin.tag(self, frameID) }
+    }
+  }
+  /// Its E2E frame's name (`buttonEditor.remove.<id>`).
+  private let frameID: String
+  private let disc = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
+  /// The disc and the glyph, scaled about the badge's centre as it comes and goes (`.transition(.scale…)`).
+  let content = TwinStillLayer()
+
+  init(identifier: String, label: String = "Remove") {
+    frameID = identifier
+    super.init(frame: CGRect(x: 0, y: 0, width: 14, height: 14))
+    wantsLayer = true
+    disc.shadowColor = NSColor.black.cgColor
+    disc.shadowOpacity = 0.25
+    disc.shadowRadius = 1
+    layer?.addSublayer(content)
+    content.addSublayer(disc)
+    content.addSublayer(glyph)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(label)
+    setAccessibilityIdentifier(identifier)
+    E2EViewFramesTwin.tag(self, identifier)
+    TwinPointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func isAccessibilityElement() -> Bool { !leaving }
+
+  /// `.contentShape(Circle())`.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard !leaving else { return nil }
+    let local = convert(point, from: superview)
+    return hypot(local.x - bounds.midX, local.y - bounds.midY) <= bounds.width / 2 ? self : nil
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let discRect = CGRect(x: bounds.midX - 6.5, y: bounds.midY - 6.5, width: 13, height: 13)
+    content.bounds = bounds
+    content.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: discRect, transform: nil)
+    disc.fillColor = NSColor.windowBackgroundColor.cgColor(in: appearance)
+    // `.shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)`, 0.5 pt down on screen.
+    // 0.5 pt down the screen (`TwinShadow.offset`; the old -0.5 drew it up).
+    disc.shadowOffset = TwinShadow.offset(down: 0.5, for: disc)
+    let scale = window?.backingScaleFactor ?? 2
+    if let image = TwinSymbols.image("minus.circle.fill", pointSize: 11, weight: .semibold, color: .secondaryLabelColor,
+                                     appearance: appearance, scale: scale) {
+      image.apply(to: glyph)
+      glyph.bounds = CGRect(origin: .zero, size: image.size)
+      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+  }
+
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    action?()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
+  }
+}
+
+/// Over a bar's button while customizing (and only then): it takes the mouse (the button underneath doesn't run), and a
+/// drag past 3 pt moves the button (`ButtonDragSurface`). It never moves the window. Points go out as the window
+/// content's, from its top left. Its top-left corner stays the − badge's.
+@MainActor
+final class TwinButtonDragSurface: NSView {
+  var onDrag: ((CGPoint) -> Void)?
+  var onEnd: ((CGPoint) -> Void)?
+  /// Its button left the bar mid-drag (a sync folded or took it away): its mouse-up won't come.
+  var onCancel: (() -> Void)?
+  /// The button's right-click menu (`.contextMenu` is on the whole button, the surface included).
+  var contextMenu: (() -> NSMenu?)?
+  private var start: NSPoint?
+  private var dragging = false
+
+  override var mouseDownCanMoveWindow: Bool { false }
+  override var isFlipped: Bool { true }
+
+  /// Out of its window mid-drag, the mouse-up goes nowhere: the drag ends here, changing nothing.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window == nil, dragging else { return }
+    start = nil
+    dragging = false
+    onCancel?()
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let local = convert(point, from: superview)
+    guard bounds.contains(local) else { return nil }
+    // The − badge's disc (13 pt, centred at 8, 8: its 14 pt frame at 1, 1) clicks as the −, not a drag.
+    if hypot(local.x - 8, local.y - 8) < 6.5 { return nil }
+    return self
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
+
+  // Pointer action: buttons-customize-drag
+  override func mouseDown(with event: NSEvent) {
+    start = event.locationInWindow
+    dragging = false
+  }
+
+  // Pointer action: buttons-customize-drag
+  override func mouseDragged(with event: NSEvent) {
+    guard let start else { return }
+    let p = event.locationInWindow
+    if !dragging, hypot(p.x - start.x, p.y - start.y) < 3 { return }
+    dragging = true
+    onDrag?(global(p))
+  }
+
+  // Pointer action: buttons-customize-drag
+  override func mouseUp(with event: NSEvent) {
+    defer { start = nil; dragging = false }
+    guard dragging else { return }
+    onEnd?(global(event.locationInWindow))
+  }
+
+  /// Window points (bottom left) as the content's, from its top left.
+  private func global(_ p: NSPoint) -> CGPoint {
+    CGPoint(x: p.x, y: (window?.contentView?.bounds.height ?? 0) - p.y)
+  }
+}
+
+/// A space between two buttons (`ButtonSpaceSlot`): a gap about a button wide; while customizing, a dashed slot (5 pt
+/// corners, 1 pt dashes of 3 and 2, the primary at 35 %, 4 pt in from the top and bottom). "Space" to VoiceOver, while
+/// customizing only.
+@MainActor
+final class TwinSpaceSlot: NSView {
+  /// In the top bar and the sidebar's row, and in the title pill.
+  static let barWidth: CGFloat = 24
+  static let pillWidth: CGFloat = 16
+  var editing = false { didSet { if editing != oldValue { needsLayout = true } } }
+  var contextMenu: (() -> NSMenu?)?
+  private let dash = TwinStillShapeLayer()
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    dash.fillColor = nil
+    dash.lineWidth = 1
+    dash.lineDashPattern = [3, 2]
+    layer?.addSublayer(dash)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Space")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func isAccessibilityElement() -> Bool { editing && !isHiddenOrHasHiddenAncestor }
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    dash.isHidden = !editing
+    guard editing else { return }
+    dash.frame = bounds
+    // `.strokeBorder` inside the slot's frame less 4 pt top and bottom.
+    dash.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 4.5), radius: 4.5)
+    dash.strokeColor = NSColor.labelColor.opacity(0.35).cgColor(in: effectiveAppearance)
+  }
+}
+
+@MainActor
+enum TwinYourButtons {
+  /// A place's dashed outline while customizing (`ButtonEditing.outline`): 8 pt continuous corners, 1 pt dashes of 3 and
+  /// 3, the primary at 30 %, inside the place's own frame. A place that grows or shrinks while customizing takes its outline
+  /// along on `motion` (the overlay's shape follows the buttons' frame on each frame of today's glide). It comes and goes
+  /// as `if isEditing { ButtonEditing.outline }` does: the default `.opacity` transition on the change's curve (customizing
+  /// starting or ending, `withAppAnimation(.fastSnap)`), fading in where it lands and out where it was; at once with none.
+  static func outline(_ layer: CAShapeLayer, in rect: CGRect, shown: Bool, appearance: NSAppearance, motion: Animation? = nil) {
+    let leaving = (layer.value(forKey: outlineLeavingKey) as? Bool) ?? false
+    let generation = ((layer.value(forKey: outlineGenerationKey) as? Int) ?? 0) + 1
+    guard shown else {
+      // Already gone, or going (a later pass with no curve leaves the fade to finish).
+      guard !layer.isHidden, !leaving else { return }
+      layer.setValue(generation, forKey: outlineGenerationKey)
+      guard let motion else {
+        layer.isHidden = true
+        return
+      }
+      layer.setValue(true, forKey: outlineLeavingKey)
+      // Hidden when the fade is over (a fade whose end never comes leaves it clear, and the next arrival turns it back).
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak layer] in
+        MainActor.assumeIsolated {
+          guard let layer, (layer.value(forKey: TwinYourButtons.outlineGenerationKey) as? Int) == generation else { return }
+          layer.setValue(false, forKey: TwinYourButtons.outlineLeavingKey)
+          layer.isHidden = true
+          TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+        }
+      }
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+      CATransaction.commit()
+      return
+    }
+    let arriving = layer.isHidden
+    if arriving || leaving {
+      layer.setValue(generation, forKey: outlineGenerationKey)
+      layer.setValue(false, forKey: outlineLeavingKey)
+    }
+    layer.isHidden = false
+    layer.fillColor = nil
+    layer.lineWidth = 1
+    layer.lineDashPattern = [3, 3]
+    let move = arriving ? nil : motion
+    TwinLayerMotion.set(layer, frame: rect, animation: move)
+    TwinLayerMotion.set(layer, path: TwinShapes.continuous(CGRect(origin: .zero, size: rect.size).insetBy(dx: 0.5, dy: 0.5), radius: 7.5),
+                        animation: move)
+    layer.strokeColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+    // In from clear where it lands; turned back while leaving, from where it shows (the motions add).
+    if arriving, motion != nil { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
+  private static let outlineLeavingKey = "twinOutlineLeaving"
+  private static let outlineGenerationKey = "twinOutlineGeneration"
+
+  /// A button's right-click (`EditableButton`'s `.contextMenu`): Remove Button (Remove Space), then Customize Buttons….
+  static func menu(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, app: AppState) -> NSMenu {
+    TwinMenus.menu([
+      .button(item.isSpace ? "Remove Space" : "Remove Button") { [weak app] in
+        guard let app else { return }
+        ButtonEditing.remove(item, from: place, app: app)
+      },
+      .divider,
+      .button("Customize Buttons…") { [weak app] in app?.customizeButtons() },
+    ])
+  }
+
+  /// To another place's end, without dragging (VoiceOver), or why not.
+  static func move(_ item: ButtonLayout.Item, from place: ButtonLayout.Place, to other: ButtonLayout.Place, app: AppState) {
+    if let refusal = app.preferences.buttonLayout.place(item, in: other, from: place, counting: BarButtons.counting(app)) {
+      ButtonEditing.say(refusal, app: app)
+    }
+  }
+
+  static func action(_ name: String, _ perform: @escaping @MainActor () -> Void) -> NSAccessibilityCustomAction {
+    NSAccessibilityCustomAction(name: name) {
+      MainActor.assumeIsolated { perform() }
+      return true
+    }
+  }
+
+  /// VoiceOver's actions on a bar's button while customizing (`EditableButton.accessibilityActions`).
+  static func editActions(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, app: AppState) -> [NSAccessibilityCustomAction] {
+    var actions = [
+      action("Move left") { [weak app] in _ = app?.preferences.buttonLayout.step(item, in: place, by: -1) },
+      action("Move right") { [weak app] in _ = app?.preferences.buttonLayout.step(item, in: place, by: 1) },
+    ]
+    // A space goes between two buttons: moved by dragging, or along its place.
+    if item != .builtIn(.backForward), !item.isSpace {
+      for other in ButtonLayout.Place.allCases where other != place {
+        actions.append(action("Move to the \(other.title.lowercased())") { [weak app] in
+          guard let app else { return }
+          move(item, from: place, to: other, app: app)
+        })
+      }
+    }
+    if !item.isSpace {
+      actions.append(action("Add a space after") { [weak app] in
+        guard let app else { return }
+        app.buttonEditing.addSpace(after: item, in: place, app: app)
+      })
+    }
+    actions.append(action("Remove") { [weak app] in
+      guard let app else { return }
+      ButtonEditing.remove(item, from: place, app: app)
+    })
+    return actions
+  }
+}
+
+// MARK: - One editable button
+
+/// What a bar's button wears for "Your buttons" (`EditableButton`): any time, a right-click's Remove Button; while
+/// customizing, its frame registered (where drops land), a − in its top-left corner, a surface over it that drags it (the
+/// button doesn't run), its glyph a little smaller, at 30 % while it's the one dragged, and VoiceOver's Move left / Move
+/// right / Move to / Add a space after / Remove. Laid out by the view that holds the button (`update`).
+@MainActor
+final class TwinEditableDecor {
+  let item: ButtonLayout.Item
+  let place: ButtonLayout.Place
+  private unowned let app: AppState
+  private(set) weak var host: NSView?
+  private let badge: TwinRemoveBadge
+  private let surface = TwinButtonDragSurface()
+  private var editing = false
+  private var registered = false
+  /// Each change of the badge's showing: a fade out removes it only if nothing came after.
+  private var generation = 0
+
+  init(item: ButtonLayout.Item, place: ButtonLayout.Place, app: AppState, host: NSView, id: String) {
+    self.item = item
+    self.place = place
+    self.app = app
+    self.host = host
+    badge = TwinRemoveBadge(identifier: "buttonEditor.remove.\(id)")
+    let menu: () -> NSMenu? = { [weak app] in app.map { TwinYourButtons.menu(item, in: place, app: $0) } }
+    surface.contextMenu = menu
+    if let button = host as? TwinTopBarButton { button.contextMenu = menu }
+    if let button = host as? TwinPillIconButton { button.contextMenu = menu }
+    if let slot = host as? TwinSpaceSlot { slot.contextMenu = menu }
+    badge.action = { [weak app] in
+      guard let app else { return }
+      ButtonEditing.remove(item, from: place, app: app)
+    }
+    surface.onDrag = { [weak app] p in app?.buttonEditing.dragChanged(item, from: place, at: p) }
+    surface.onEnd = { [weak app] p in
+      guard let app else { return }
+      app.buttonEditing.dragEnded(at: p, app: app)
+    }
+    surface.onCancel = { [weak app] in app?.buttonEditing.cancelDrag() }
+  }
+
+  /// Lays the decor out over `frame` (in `container`'s points) for `editing`; `dragged`: the button is the one dragged.
+  /// `visible`: the button is laid out now (not folded into the "…").
+  func update(editing: Bool, dragged: Bool, visible: Bool, frame: CGRect, in container: NSView, motion: Animation?) {
+    guard let host else { return }
+    let on = editing && visible
+    // The glyph a little smaller while customizing, in its own place.
+    if !item.isSpace {
+      let scale = on ? ButtonEditing.glyphScale : 1
+      if let button = host as? TwinTopBarButton { button.setEditScale(scale, animation: motion) }
+      if let button = host as? TwinPillIconButton { button.setEditScale(scale, animation: motion) }
+    }
+    if let slot = host as? TwinSpaceSlot { slot.editing = editing }
+    // At 30 % while it's the one dragged; else as the button is (half when it can't run now).
+    let rest: CGFloat = (host as? TwinPillIconButton).map { $0.isEnabled ? 1 : 0.5 }
+      ?? (host as? TwinTopBarButton).map { $0.isEnabled ? 1 : StandardButtonMetrics.disabledOpacity } ?? 1
+    host.alphaValue = on && dragged ? 0.3 : rest
+    // Where it is, for drops: only while customizing.
+    if on != registered {
+      registered = on
+      app.buttonEditing.setItemProbe(host, present: on, for: item, in: place)
+    } else if on {
+      app.buttonEditing.setItemProbe(host, present: true, for: item, in: place)
+    }
+    host.setAccessibilityCustomActions(on ? TwinYourButtons.editActions(item, in: place, app: app) : [])
+    if on {
+      if surface.superview !== container { container.addSubview(surface, positioned: .above, relativeTo: host) }
+      surface.frame = frame
+      let arriving = badge.superview !== container || !self.editing
+      if badge.superview !== container { container.addSubview(badge, positioned: .above, relativeTo: surface) }
+      badge.leaving = false
+      // Clear of the place's outline, which runs along the first button's edge and the buttons' tops; moving with its
+      // button on the layout's curve (set at once it stood at its end while the button glided there).
+      TwinLayerMotion.set(badge, frame: CGRect(x: frame.minX + 1, y: frame.minY + 1, width: 14, height: 14),
+                          animation: arriving ? nil : motion)
+      generation += 1
+      if arriving, let layer = badge.layer {
+        // `.transition(.scale.combined(with: .opacity))`: from nothing at its centre, and clear.
+        if motion != nil {
+          TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+          TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: nil)
+        }
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+        TwinLayerMotion.set(badge.content, "transform.scale", to: 1, animation: motion)
+      }
+    } else {
+      surface.removeFromSuperview()
+      // Going only when it was showing: a later pass (another observation's layout, with no curve) leaves an exit under
+      // way to finish (it removed the − at once: the title pill's, as customizing ended).
+      if badge.superview != nil, self.editing {
+        if let motion {
+          // Customizing ended with the button still here: `.transition(.scale.combined(with: .opacity))` to its centre.
+          // The button went (folded, or taken out): the − goes with it, on the button's own `.opacity`.
+          fadeOutBadge(motion, scaled: visible)
+        } else {
+          generation += 1
+          badge.removeFromSuperview()
+        }
+      }
+    }
+    self.editing = on
+  }
+
+  /// The button went (taken out of its place): everything it wore goes with it. Under `fading` (a layout change's curve)
+  /// its − fades out with it, where it was (the − is part of today's button, so it goes with the button's `.opacity`
+  /// removal); its drag surface and where drops land go at once.
+  /// Returns the − while it fades (its holder keeps it where it was), nil once it's gone.
+  @discardableResult
+  func remove(fading motion: Animation? = nil) -> NSView? {
+    if registered, let host { app.buttonEditing.setItemProbe(host, present: false, for: item, in: place) }
+    registered = false
+    surface.removeFromSuperview()
+    generation += 1
+    guard let motion, editing, badge.superview != nil else {
+      badge.removeFromSuperview()
+      return nil
+    }
+    editing = false
+    fadeOutBadge(motion, scaled: false)
+    return badge
+  }
+
+  /// The − goes on `motion`: faded (and scaled to its centre, `scaled`), out of the tree once the motion has run, unless
+  /// it came back first. Timed, not on the fade's completion: a decor dropped with its button (or a layer not drawn)
+  /// left the − in the tree for good.
+  private func fadeOutBadge(_ motion: Animation, scaled: Bool) {
+    generation += 1
+    let current = generation
+    badge.leaving = true
+    if let layer = badge.layer { TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion) }
+    if scaled { TwinLayerMotion.set(badge.content, "transform.scale", to: 0, animation: motion) }
+    let badge = self.badge
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
+      MainActor.assumeIsolated {
+        if let self, self.generation != current { return }
+        badge.removeFromSuperview()
+      }
+    }
+  }
+}
+
+// MARK: - A place's buttons: the top bar's and the sidebar's row
+
+/// A place's buttons as wide as the room lets them be (`TopBarRightButtons` for the top bar, `TopBarLeftSegment.row` for
+/// the sidebar's row): the first of `ButtonFold.variants` that fits, its "…" listing the rest (a popover, Dew's own,
+/// `TwinButtonOverflowList`). A built-in in its own place is drawn by the bar's own button for it (`home`); anything
+/// else as `TopBarItemButton` (a built-in moved here runs its command; one of the person's own; a space). The top bar
+/// groups its buttons (a new group at downloads and at the side page's button, 8 pt apart, a hairline after downloads);
+/// the sidebar's row has its buttons 5 pt apart. While customizing it's laid out as at rest, every button editable, a
+/// drop area even when empty (a button wide), with its dashed outline.
+@MainActor
+final class TwinButtonCluster: NSView {
+  let place: ButtonLayout.Place
+  private unowned let app: AppState
+  /// The bar's own buttons for its built-ins at home (the top bar's focus mode, Dew Agent, downloads and split screen; the
+  /// sidebar's row's Lazy Search).
+  private let home: [ButtonLayout.BuiltIn: TwinTopBarButton]
+  /// Customizable here: not the strip's row while the floating panel covers it (the panel's is), nor the panel's while it's
+  /// hidden.
+  /// Set from the owner's layout: it reads again and lays itself out, without asking the owner for another layout.
+  var editable = true { didSet { if editable != oldValue { refresh(animation: nil, notify: false) } } }
+  /// Narrower than the narrowest sidebar, the sidebar's row hides what has no room, with no "…".
+  var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
+  /// The band's ink and look (nil: the window's).
+  var ink: ToolbarInk? { didSet { if ink != oldValue { applyInk() } } }
+  /// The curve the next layout's moves run on (the bar's, or a change of the layout's).
+  var layoutMotion: Animation?
+  /// Where drops land in this place (`setBarProbe`): itself, or the owner's (the sidebar's whole row, the toggle with it).
+  weak var barProbe: NSView?
+  /// The layout changed what the cluster shows: the owner lays the bar out again, under `motion`.
+  var onChange: ((Animation?) -> Void)?
+  /// A tooltip shows only while this says so (the segment it's in is live).
+  var tipsShowWhen: (() -> Bool)?
+
+  private let overflow: TwinTopBarButton
+  private var overflowPopover: DewPopover?
+  private var overflowList: TwinButtonOverflowList?
+  private let outline = TwinStillShapeLayer()
+  private let downloadsDivider = TwinStillLayer()
+  private var views: [ButtonLayout.Item: NSView] = [:]
+  private var decors: [ButtonLayout.Item: TwinEditableDecor] = [:]
+  private var tips: [ButtonLayout.Item: TwinToolTip] = [:]
+  private var overflowTip: TwinToolTip?
+  private var observation: TwinObservation?
+  private(set) var state = State()
+  /// The variant last fitted (`fit`), and its width.
+  private var fitted: (fold: ButtonFold, width: CGFloat)?
+  private var registeredBar = false
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// Everything it lays out from, read in its observation and compared as a whole.
+  struct State: Equatable {
+    var items: [ButtonLayout.Item] = []
+    var editing = false
+    var dragged: ButtonLayout.Item?
+    var looks: [ButtonLayout.Item: Look] = [:]
+    var layout = ButtonLayout.standard
+  }
+
+  /// A `TopBarItemButton`'s glyph and whether it runs now.
+  struct Look: Equatable {
+    var icon: IconSpec
+    var enabled: Bool
+  }
+
+  init(place: ButtonLayout.Place, app: AppState, home: [ButtonLayout.BuiltIn: TwinTopBarButton]) {
+    self.place = place
+    self.app = app
+    self.home = home
+    overflow = TwinTopBarButton(symbol: "ellipsis", identifier: "topbar.overflow.\(place.rawValue)")
+    super.init(frame: .zero)
+    wantsLayer = true
+    overflow.setAccessibilityLabel("More buttons")
+    overflow.action = { [weak self] in self?.toggleOverflow() }
+    addSubview(overflow)
+    for (_, view) in home { addSubview(view) }
+    downloadsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(downloadsDivider)
+    outline.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "strokeColor": NSNull()]
+    layer?.addSublayer(outline)
+    overflowTip = TwinToolTip(on: overflow, app: app) { [DewToolTip("More buttons")] }
+    overflowTip?.showWhen = { [weak self] in self?.tipsShowWhen?() ?? true }
+    state = read()
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? State() }, changed: { [weak self] animation in
+      self?.refresh(animation: animation)
+    })
+    rebuild()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    // A button fading out takes no clicks (today's removed view is out of the hit test at once).
+    if let hit, fading.values.contains(where: { hit === $0.view || hit.isDescendant(of: $0.view) }) { return nil }
+    return hit === self ? nil : hit
+  }
+
+  /// Right-click on the top bar's buttons' empty part: "Customize Buttons…" (`TopBarRightButtons.contextMenu`).
+  // Pointer action: button-right-click
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard place == .topBar else { return nil }
+    return TwinMenus.menu([.button("Customize Buttons…") { [weak app] in app?.customizeButtons() }])
+  }
+
+  private func read() -> State {
+    var s = State()
+    s.layout = app.preferences.buttonLayout
+    s.items = BarButtons.shown(place, app: app)
+    // Read whether editable or not, so the observation hears customizing start once this place becomes editable.
+    let editing = app.buttonEditing.isEditing
+    s.editing = editable && editing
+    if let drag = app.buttonEditing.drag, drag.source == place { s.dragged = drag.item }
+    let env = app.commandSystem?.env
+    for item in s.items where homeView(item) == nil {
+      switch item {
+      case .builtIn(let b):
+        s.looks[item] = Look(icon: BarButtons.liveIcon(b, app: app), enabled: true)
+      case .command(let id):
+        let row = env?.row(id)
+        s.looks[item] = Look(icon: BarButtons.icon(id, row: row), enabled: !(row?.disabled ?? true))
+      default:
+        break
+      }
+    }
+    return s
+  }
+
+  /// What it shows read again (the owner changed `editable`, or the observation fired), and the bar laid out again: under
+  /// the change's own curve, or fastSnap for a new layout ("Your buttons"' `.animationWrapper(.fastSnap, value:
+  /// buttonLayout)`) and the editor coming and going (`customizeButtons`' `withAppAnimation(.fastSnap)`).
+  func refresh(animation: Animation?, notify: Bool = true) {
+    let old = state
+    state = read()
+    observation?.resync()
+    guard state != old else { return }
+    let motion = animation ?? (state.layout != old.layout || state.editing != old.editing ? .fastSnap : nil)
+    rebuild(motion: motion.flatMap { AnimationPolicy.app($0) })
+    needsLayout = true
+    if notify { onChange?(motion) }
+  }
+
+  private func homeView(_ item: ButtonLayout.Item) -> TwinTopBarButton? {
+    guard case .builtIn(let b) = item else { return nil }
+    return home[b]
+  }
+
+  /// The views for what it shows now: made for new items, kept for the same, gone for the ones that went. One that went
+  /// under `motion` fades out where it was, its − with it (the `HStack`'s `.opacity` removal, on the layout's
+  /// `.animationWrapper(.fastSnap, value: buttonLayout)`), as the others glide over its place.
+  private func rebuild(motion: Animation? = nil) {
+    let items = Set(state.items)
+    for (item, view) in views where !items.contains(item) {
+      if let badge = decors[item]?.remove(fading: motion) { holdInPlace(badge) }
+      if motion != nil, !view.isHidden { holdInPlace(view) }
+      decors[item] = nil
+      tips[item] = nil
+      // A home button stays in the tree, hidden (it comes back when its built-in does); a made one goes.
+      if homeView(item) != nil {
+        fadeOut(view, motion: motion) { [weak view] in view?.isHidden = true }
+      } else {
+        fadeOut(view, motion: motion) { [weak view] in view?.removeFromSuperview() }
+      }
+      views[item] = nil
+    }
+    for item in state.items {
+      let view: NSView
+      if let existing = views[item] {
+        view = existing
+      } else if let homeButton = homeView(item) {
+        view = homeButton
+        views[item] = view
+        cancelFade(homeButton, motion: motion)
+        if homeButton.superview !== self { addSubview(homeButton, positioned: .below, relativeTo: overflow) }
+      } else if let made = make(item) {
+        view = made
+        views[item] = view
+        addSubview(view, positioned: .below, relativeTo: overflow)
+        // Made at the row's start (its init frame): it arrives where it's laid out, not gliding in from there.
+        made.isHidden = true
+      } else {
+        continue
+      }
+      if let look = state.looks[item], let button = view as? TwinTopBarButton {
+        button.icon = look.icon
+        button.isEnabled = look.enabled
+      }
+      if decors[item] == nil {
+        decors[item] = TwinEditableDecor(item: item, place: place, app: app, host: view, id: "\(place == .topBar ? "topBar" : "sidebar").\(item.id)")
+      }
+    }
+    // A home button not shown here (hidden, moved, or its rule hides it) isn't drawn.
+    for (b, view) in home where !items.contains(.builtIn(b)) && fading[ObjectIdentifier(view)] == nil {
+      view.isHidden = true
+      decors[.builtIn(b)]?.remove()
+      decors[.builtIn(b)] = nil
+    }
+    // A folded list open shows what folds now.
+    overflowList?.items = fitted?.fold.folded ?? []
+  }
+
+  /// `TopBarItemButton`: a built-in moved here (it runs its command), one of the person's own, or a space.
+  private func make(_ item: ButtonLayout.Item) -> NSView? {
+    switch item {
+    case .builtIn(let b):
+      let button = TwinTopBarButton(symbol: "command", identifier: "topbar.\(b.rawValue)")
+      button.icon = BarButtons.liveIcon(b, app: app)
+      button.setAccessibilityLabel(b.title)
+      button.action = { [weak app] in if let app { BarButtons.run(item, app: app) } }
+      // Moved out of its own place (or, for Lazy Search, into the top bar): its guide anchor comes with it.
+      if let anchor = b.anchorID { E2EViewFramesTwin.anchor(button, anchor) }
+      let tip = TwinToolTip(on: button, app: app) { [weak app] in app.map { [BarButtons.toolTip(b, app: $0)] } ?? [] }
+      tip.showWhen = { [weak self] in self?.tipsShowWhen?() ?? true }
+      tips[item] = tip
+      button.ink = ink
+      return button
+    case .command(let id):
+      let button = TwinTopBarButton(symbol: "command", identifier: "topbar.own.\(id.rawValue)")
+      button.setAccessibilityLabel(BarButtons.title(item, app: app))
+      button.action = { [weak app] in app?.commandSystem?.env.run(id) }
+      let tip = TwinToolTip(on: button, app: app) { [weak app] in
+        guard let app else { return [] }
+        let env = app.commandSystem?.env
+        return [DewToolTip(BarButtons.title(item, app: app), shortcut: env?.row(id).flatMap { env?.rowShortcutStrings(id, row: $0) } ?? [])]
+      }
+      tip.showWhen = { [weak self] in self?.tipsShowWhen?() ?? true }
+      tips[item] = tip
+      button.ink = ink
+      return button
+    case .space:
+      return TwinSpaceSlot(frame: CGRect(x: 0, y: 0, width: TwinSpaceSlot.barWidth, height: Metrics.topBarButtonHeight))
+    case .unknown:
+      return nil
+    }
+  }
+
+  private func applyInk() {
+    overflow.ink = ink
+    for (item, view) in views where homeView(item) == nil { (view as? TwinTopBarButton)?.ink = ink }
+  }
+
+  // MARK: Fitting
+
+  /// A view's width at rest: a button's whole 35 pt, a space's 24.
+  private func fullWidth(_ item: ButtonLayout.Item) -> CGFloat {
+    item.isSpace ? TwinSpaceSlot.barWidth : Metrics.topBarButtonMaxWidth
+  }
+
+  /// Its ideal width, what `ViewThatFits` measures: a button's glyph and 5 pt each side (at most 35), a space's 24.
+  private func idealWidth(_ item: ButtonLayout.Item) -> CGFloat {
+    if item.isSpace { return TwinSpaceSlot.barWidth }
+    guard let button = views[item] as? TwinTopBarButton else { return Metrics.topBarButtonMaxWidth }
+    return min(Metrics.topBarButtonMaxWidth, button.intrinsicContentSize.width)
+  }
+
+  /// The variant's width with each button `width(item)` wide: the top bar's groups (8 pt apart, the hairline after
+  /// downloads within its group) or the row's buttons 5 pt apart, and the "…" after them.
+  private func width(_ fold: ButtonFold, _ width: (ButtonLayout.Item) -> CGFloat, overflowWidth: CGFloat) -> CGFloat {
+    let gap: CGFloat = place == .topBar ? 8 : 5
+    var parts: [CGFloat] = []
+    if place == .topBar {
+      for group in BarButtons.groups(fold.shown) {
+        var w: CGFloat = 0
+        for (i, item) in group.enumerated() {
+          w += width(item)
+          if item == .builtIn(.downloads), i < group.count - 1 { w += 1 }
+        }
+        parts.append(w)
+      }
+    } else {
+      parts = fold.shown.map(width)
+    }
+    if showsOverflow, !fold.folded.isEmpty { parts.append(overflowWidth) }
+    return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * gap
+  }
+
+  /// SwiftUI's `HStack` sharing out `proposal`: the spacing first, then its children from the least flexible (widest less
+  /// least) to the most, each offered an even share of what's left and taking it within its least and widest. The last
+  /// ones keep their least even past `proposal`, so a short row runs over it, as today's does (at 720 pt today's top bar
+  /// gave the "…" its 35 pt and focus mode and Ask Dew theirs, the next group only its least: 210 pt in a 195 pt room,
+  /// and the title pill, left less than its least, folded copy link).
+  static func stack(_ parts: [(least: CGFloat, most: CGFloat)], spacing: CGFloat, proposal: CGFloat) -> [CGFloat] {
+    var sizes = [CGFloat](repeating: 0, count: parts.count)
+    var left = proposal - spacing * CGFloat(max(0, parts.count - 1))
+    let order = parts.indices.sorted { a, b in
+      let fa = parts[a].most - parts[a].least, fb = parts[b].most - parts[b].least
+      return fa != fb ? fa < fb : a < b
+    }
+    for (n, i) in order.enumerated() {
+      let offer = left / CGFloat(parts.count - n)
+      sizes[i] = min(max(offer, parts[i].least), parts[i].most)
+      left -= sizes[i]
+    }
+    return sizes
+  }
+
+  /// `fold`'s widths in `proposal` as today's views share it (`stack`): the top bar's groups 8 pt apart, each its buttons
+  /// with no gap (and downloads' 1 pt hairline), or the row's buttons 5 pt apart; the "…" after them. Each shown item's
+  /// width, the "…"'s, and the whole.
+  private func widths(_ fold: ButtonFold, proposal: CGFloat) -> (items: [ButtonLayout.Item: CGFloat], overflow: CGFloat, total: CGFloat) {
+    let gap: CGFloat = place == .topBar ? 8 : 5
+    let groups: [[ButtonLayout.Item]] = place == .topBar ? BarButtons.groups(fold.shown) : fold.shown.map { [$0] }
+    // A group's parts: its items, and the hairline after downloads (nil).
+    let groupParts: [[(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)]] = groups.map { group in
+      var parts: [(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)] = []
+      for (i, item) in group.enumerated() {
+        parts.append((item, idealWidth(item), fullWidth(item)))
+        if item == .builtIn(.downloads), i < group.count - 1 { parts.append((nil, 1, 1)) }
+      }
+      return parts
+    }
+    var outer = groupParts.map { parts in (least: parts.reduce(0) { $0 + $1.least }, most: parts.reduce(0) { $0 + $1.most }) }
+    let more = showsOverflow && !fold.folded.isEmpty
+    if more { outer.append((least: min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width), most: Metrics.topBarButtonMaxWidth)) }
+    let sizes = Self.stack(outer, spacing: gap, proposal: proposal)
+    var items: [ButtonLayout.Item: CGFloat] = [:]
+    for (g, parts) in groupParts.enumerated() {
+      let inner = Self.stack(parts.map { (least: $0.least, most: $0.most) }, spacing: 0, proposal: sizes[g])
+      for (part, size) in zip(parts, inner) { if let item = part.item { items[item] = size } }
+    }
+    let total = sizes.reduce(0, +) + CGFloat(max(0, sizes.count - 1)) * gap
+    return (items, more ? sizes[sizes.count - 1] : 0, total)
+  }
+
+  /// Picks the first variant that fits `room` (else the last: all of them in the "…"), and returns the width it takes
+  /// there. The sidebar's row (`TopBarLeftSegment.row`, still `ViewThatFits`) measures its variants' ideal widths and
+  /// takes the picked one's shared out as today's `HStack` does (`widths`): its buttons up to their whole 35 pt, less when
+  /// the room is short, and past the room when its last parts can't give more. The top bar (`TopBarRightButtons`, since
+  /// main 428ee4e21) picks from widths worked out, not measured (`TopBarRightButtons.width`, `FirstFittingWidth`): each
+  /// button (the "…" too) its whole 35 pt, a space 24, downloads' hairline and the 8 pt between groups and before the "…";
+  /// a hair over still fits, and the cluster is exactly that wide, the last variant's width even past the room. While
+  /// customizing an empty place is a button wide (44 pt) to drop onto.
+  @discardableResult
+  func fit(room: CGFloat) -> CGFloat {
+    let variants = ButtonFold.variants(state.items)
+    var chosen = variants.last ?? ButtonFold(shown: [], folded: [])
+    var w: CGFloat
+    if place == .topBar {
+      let full = Metrics.topBarButtonMaxWidth
+      for variant in variants where width(variant, fullWidth, overflowWidth: full) <= room + 0.01 {
+        chosen = variant
+        break
+      }
+      w = width(chosen, fullWidth, overflowWidth: full)
+    } else {
+      let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
+      for variant in variants where width(variant, idealWidth, overflowWidth: overflowIdeal) <= room {
+        chosen = variant
+        break
+      }
+      w = widths(chosen, proposal: room).total
+    }
+    if state.editing, state.items.isEmpty { w = max(w, 44) }
+    let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown } ?? true
+    fitted = (chosen, w)
+    // Today's top bar shows its variant as a new view (`.id(fold.id)`, `.transition(.identity)`): another fold's buttons
+    // are at their places at once, the one it replaces gone at once; within one fold (a download starting) they glide.
+    // (Its `ViewThatFits` before kept every variant alive and unplaced, at ±2^44 pt, and one it switched to in an animated
+    // update slid in from there; the twin's one set of views never had that, but glided between folds.)
+    if foldChanged, place == .topBar { foldAtOnce = true }
+    if foldChanged {
+      overflowList?.items = chosen.folded
+      if chosen.folded.isEmpty { overflowPopover?.close() }
+      needsLayout = true
+    }
+    return w
+  }
+
+  /// The width `fit` last chose.
+  var fittedWidth: CGFloat { fitted?.width ?? 0 }
+  /// The top bar's last `fit` changed its fold: the next layout places everything at once (`fit`).
+  private var foldAtOnce = false
+
+  // MARK: Layout
+
+  private func put(_ view: NSView, _ frame: CGRect) {
+    TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
+  }
+
+  override func layout() {
+    super.layout()
+    // Another fold of the top bar's: at its places at once, no glide and no fade-in (`fit`).
+    if foldAtOnce {
+      foldAtOnce = false
+      layoutMotion = nil
+    }
+    let fold = fitted?.fold ?? ButtonFold(shown: state.items, folded: [])
+    let height = bounds.height
+    let shownSet = Set(fold.shown)
+    // Its width shared out as today's `HStack` does (`widths`).
+    let sized = widths(fold, proposal: bounds.width)
+    func w(_ item: ButtonLayout.Item) -> CGFloat { sized.items[item] ?? idealWidth(item) }
+    var x: CGFloat = 0
+    let gap: CGFloat = place == .topBar ? 8 : 5
+    downloadsDivider.isHidden = true
+    let appearance = effectiveAppearance
+    // The buttons' own height (today's outline is an overlay on the HStack of them, not on the row).
+    var contentHeight: CGFloat = 0
+    func lay(_ item: ButtonLayout.Item) {
+      guard let view = views[item] else { return }
+      let width = w(item)
+      // A space is a button tall (`ButtonSpaceSlot`'s 28 pt in the top bar and the sidebar's row), not the row's height.
+      let size = CGSize(width: width, height: item.isSpace ? min(height, Metrics.topBarButtonHeight)
+                                                           : (view as? TwinTopBarButton)?.intrinsicContentSize.height ?? height)
+      let frame = CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height)
+      contentHeight = max(contentHeight, size.height)
+      let arriving = view.isHidden
+      view.isHidden = false
+      if arriving || view.frame.isEmpty { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
+      decors[item]?.update(editing: state.editing, dragged: state.dragged == item, visible: true, frame: frame, in: self,
+                           motion: layoutMotion)
+      // One arriving under a change fades in where it lands (the HStack's insertion, `.opacity`), as the others glide.
+      if arriving, let motion = layoutMotion, let layer = view.layer {
+        let shown = CGFloat(layer.opacity)
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+        TwinLayerMotion.set(layer, "opacity", to: shown, animation: motion)
+      }
+      x += width
+    }
+    if self.place == .topBar {
+      for (g, group) in BarButtons.groups(fold.shown).enumerated() {
+        if g > 0 { x += gap }
+        for (i, item) in group.enumerated() {
+          lay(item)
+          if item == .builtIn(.downloads), i < group.count - 1 {
+            // `Divider().padding(.vertical, 5).opacity(0.5)`.
+            downloadsDivider.isHidden = false
+            downloadsDivider.frame = CGRect(x: x, y: 5, width: 1, height: height - 10)
+            downloadsDivider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
+            x += 1
+          }
+        }
+      }
+    } else {
+      for (i, item) in fold.shown.enumerated() {
+        if i > 0 { x += gap }
+        lay(item)
+      }
+    }
+    for (item, view) in views where !shownSet.contains(item) {
+      view.isHidden = true
+      decors[item]?.update(editing: state.editing, dragged: false, visible: false, frame: .zero, in: self, motion: nil)
+    }
+    let showsMore = showsOverflow && !fold.folded.isEmpty
+    overflow.isHidden = !showsMore
+    if showsMore {
+      if !fold.shown.isEmpty { x += gap }
+      let size = CGSize(width: sized.overflow, height: overflow.intrinsicContentSize.height)
+      put(overflow, CGRect(x: x, y: (height - size.height) / 2, width: size.width, height: size.height))
+      contentHeight = max(contentHeight, size.height)
+    }
+    // Folded into the "…", a built-in's guide anchor is on the "…".
+    let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
+    if anchors != taggedAnchors {
+      for probe in overflowAnchorHosts { probe.removeFromSuperview() }
+      overflowAnchorHosts = anchors.map { id in
+        let host = TwinAnchorHost()
+        host.frame = overflow.bounds
+        host.autoresizingMask = [.width, .height]
+        overflow.addSubview(host)
+        E2EViewFramesTwin.anchor(host, id)
+        return host
+      }
+      taggedAnchors = anchors
+    }
+    placeHeld()
+    // While customizing: the outline inside the buttons' own frame (`.overlay` on today's HStack: 28 pt, centred in the
+    // row; at least a button tall when empty), not the row's (it was 1 px over and under today's in a capture).
+    let outlineHeight = min(height, contentHeight > 0 ? contentHeight : Metrics.topBarButtonHeight)
+    TwinYourButtons.outline(outline, in: CGRect(x: 0, y: (height - outlineHeight) / 2, width: bounds.width, height: outlineHeight),
+                            shown: state.editing, appearance: appearance, motion: layoutMotion)
+    let probe = barProbe ?? self
+    if state.editing != registeredBar || state.editing {
+      registeredBar = state.editing
+      app.buttonEditing.setBarProbe(probe, present: state.editing, for: self.place)
+    }
+  }
+
+  private var taggedAnchors: [String] = []
+  private var overflowAnchorHosts: [NSView] = []
+
+  /// Buttons on their way out (`.opacity` removal under the layout's curve): each fades where it was, then goes (a made
+  /// one) or hides (a home one), unless it came back first. `rest`: its opacity before the fade.
+  private var fading: [ObjectIdentifier: (view: NSView, generation: Int, rest: Float)] = [:]
+  private var fadeGeneration = 0
+
+  /// `view` fades out where it is on `motion`, then `gone` runs; at once without a motion, or off screen.
+  private func fadeOut(_ view: NSView, motion: Animation?, gone: @escaping @Sendable @MainActor () -> Void) {
+    guard let motion, let layer = view.layer, !view.isHidden, view.window != nil else {
+      fading[ObjectIdentifier(view)] = nil
+      gone()
+      return
+    }
+    let id = ObjectIdentifier(view)
+    let rest = fading[id]?.rest ?? layer.opacity
+    fadeGeneration += 1
+    let current = fadeGeneration
+    fading[id] = (view, current, rest)
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    // Once the motion has run (timed: a fade's completion never comes for a layer that isn't drawn).
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self, weak view] in
+      MainActor.assumeIsolated {
+        guard let self, let view, self.fading[id]?.generation == current else { return }
+        self.fading[id] = nil
+        gone()
+        // Whole again for when it comes back (an arrival fades it in from clear itself).
+        if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(rest), animation: nil) }
+      }
+    }
+  }
+
+  /// Views fading out where they were (a button taken out, its −), each at its place in the bar (the superview's points):
+  /// as the cluster's own frame glides to its new width, each is moved against it on the same curve, so on screen it stays
+  /// put while the others slide over its place, as today's removed view does (in the twin it drifted with the cluster).
+  private var heldInPlace: [ObjectIdentifier: (view: NSView, origin: CGPoint)] = [:]
+
+  private func holdInPlace(_ view: NSView) {
+    heldInPlace[ObjectIdentifier(view)] = (view, CGPoint(x: frame.minX + view.frame.minX, y: frame.minY + view.frame.minY))
+  }
+
+  /// Keeps the held views where they were (`heldInPlace`), on the layout's curve; drops the ones that went.
+  private func placeHeld() {
+    for (id, held) in heldInPlace {
+      guard held.view.superview === self, !held.view.isHidden else {
+        heldInPlace[id] = nil
+        continue
+      }
+      let local = CGRect(origin: CGPoint(x: held.origin.x - frame.minX, y: held.origin.y - frame.minY), size: held.view.frame.size)
+      TwinLayerMotion.set(held.view, frame: local, animation: layoutMotion)
+    }
+  }
+
+  /// A home button fading out came back: its fade turns round from where it shows, on `motion`.
+  private func cancelFade(_ view: NSView, motion: Animation?) {
+    heldInPlace[ObjectIdentifier(view)] = nil
+    guard let entry = fading.removeValue(forKey: ObjectIdentifier(view)), let layer = view.layer else { return }
+    TwinLayerMotion.set(layer, "opacity", to: CGFloat(entry.rest), animation: motion)
+  }
+
+  // MARK: The "…"
+
+  private func toggleOverflow() {
+    if let popover = overflowPopover, popover.isShown {
+      popover.close()
+      return
+    }
+    let list = TwinButtonOverflowList(app: app, place: place, items: fitted?.fold.folded ?? [])
+    overflowList = list
+    overflowPopover = list.present(from: overflow) { [weak self] in
+      self?.overflowList = nil
+    }
+  }
+}
+
+/// Holds an anchor's probe on a view that carries several (`.uiAnchors`): draws nothing, takes no clicks.
+@MainActor
+final class TwinAnchorHost: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}

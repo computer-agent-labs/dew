@@ -16,6 +16,7 @@ public enum TabDropResolver {
     case pinnedAsApplet
     case unpinnedApplet
     case splitScreenToggled
+    case attached
     case miniWindows(count: Int)
     case miniWindowConfirmationRequested
     case cancelled
@@ -24,6 +25,10 @@ public enum TabDropResolver {
   /// Drop on a tab row / "New Page" target (uses the session's projected slot and indent state).
   @discardableResult
   public static func dropOnList(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
+    // A page held over the middle of a main page's row: attached to it, as its side page (`TabDragSession.updateAttach`).
+    if let main = session.pairOnDrop {
+      return actions.attach(session.draggingTab, to: main) ? .attached : .cancelled
+    }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
     // other workspace), so it stays where it was. The workspace's tile moves it.
     if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
@@ -48,7 +53,16 @@ public enum TabDropResolver {
   /// (`BrowserActions.moveDivider`, `mergeFolder`), and a folder they make or remove is theirs to undo.
   private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
     guard let workspace = session.draggingTab.workspace else { return drop() }
-    return actions.undoableDrop(in: workspace, drop)
+    return actions.undoableDrop(in: workspace) {
+      leavePair(session)
+      return drop()
+    }
+  }
+
+  /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`) lets go of it wherever it lands, in
+  /// the drop's own Undo.
+  private static func leavePair(_ session: TabDragSession) {
+    if session.draggingTab.attachedToID != nil { session.draggingTab.attachedToID = nil }
   }
 
   private static func dropPages(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
@@ -335,6 +349,7 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let source = session.draggingTab.workspace, source !== target, actions.canMove(session.draggingTab, to: target) else { return .cancelled }
+    leavePair(session)
     for (i, tab) in session.roots.enumerated() {
       tab.collapseChildren = false
       actions.moveTab(tab, to: target, stackUndo: i != 0)

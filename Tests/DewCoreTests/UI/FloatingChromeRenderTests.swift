@@ -166,6 +166,27 @@ final class FloatingChromeRenderTests: XCTestCase {
     }
   }
 
+  func testGlassToastStackRendersSingleAndStackedCards() throws {
+    let palette = Palette(setting: .light)
+    let size = CGSize(width: 500, height: 460)
+    // Single glass card renders whole and casts no stack-level solid shadow past its bounds.
+    let single = try render(toastStack(count: 1, hovered: false, glass: true), size: size, palette: palette)
+    let singleCard = try XCTUnwrap(toastCardFrames(count: 1, hovered: false, size: size).first)
+    XCTAssertGreaterThan(single.pixel(at: CGPoint(x: singleCard.midX, y: singleCard.midY)).alpha, 0.9)
+    XCTAssertEqual(single.pixel(at: CGPoint(x: singleCard.minX - 10, y: singleCard.midY)).alpha, 0)
+
+    // Stacked glass cards keep the older cards' peek strip above the front card at rest and fan out on hover.
+    for hovered in [false, true] {
+      let image = try render(toastStack(count: 3, hovered: hovered, glass: true), size: size, palette: palette)
+      let cards = toastCardFrames(count: 3, hovered: hovered, size: size)
+      let front = try XCTUnwrap(cards.last)
+      let top = try XCTUnwrap(cards.first)
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: front.midX, y: front.midY)).alpha, 0.9)
+      // Oldest card at rest sits at opacity 0.90 (~229/255 ≈ 0.898 after 8-bit quantization).
+      XCTAssertGreaterThan(image.pixel(at: CGPoint(x: top.midX, y: top.minY + 2)).alpha, 0.85)
+    }
+  }
+
   // MARK: Fixtures
 
   private func preview(count: Int, outside: Bool) -> some View {
@@ -205,10 +226,10 @@ final class FloatingChromeRenderTests: XCTestCase {
 
   /// Placement like the app's `ToastStackView` (bottom-centred), with `toastRoomBelow` extra points under the stack so
   /// the render shows the whole shadow (in the app the window's bottom edge is 13 pt below the cards).
-  private func toastStack(count: Int, hovered: Bool) -> some View {
+  private func toastStack(count: Int, hovered: Bool, glass: Bool = false) -> some View {
     VStack(spacing: 0) {
       Spacer(minLength: 0)
-      ToastStack(items: (0..<count).map(SyntheticToast.init), hovered: hovered, showsClearAll: false,
+      ToastStack(items: (0..<count).map(SyntheticToast.init), hovered: hovered, showsClearAll: false, glass: glass,
                  onHover: { _ in }, onClearAll: {}) { toast in
         SyntheticToastCard(index: toast.id)
       }

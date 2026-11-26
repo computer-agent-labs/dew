@@ -36,7 +36,9 @@ enum SetupImport {
 
   /// A browser's line under its name: what was counted, else what it can bring.
   static func detail(_ option: ImportBrowserOption) -> String {
-    if let summary = option.summary, !summary.isEmpty { return summary }
+    if let summary = option.summary, !summary.isEmpty {
+      return summary.prefix(1).uppercased() + summary.dropFirst()
+    }
     guard option.hasData else { return "Nothing to bring yet" }
     return option.browser.broughtLine
   }
@@ -65,7 +67,7 @@ enum SetupImport {
         let favorites = switch browser { case .zen: "Essentials"; case .ardia: "Top Apps"; case .dia: "Pins"; default: "Favorites" }
         let spaces = switch browser { case .ardia: "Profiles"; case .dia: "Windows"; default: "Spaces" }
         rows += [
-          SetupImportRow(id: "favorites", types: [.session], symbol: browser == .dia ? "pin.fill" : "star.fill", title: favorites, landsAs: "Applets",
+          SetupImportRow(id: "favorites", types: [.session], symbol: browser == .dia ? "pin.fill" : "star.fill", title: favorites, landsAs: "Pinned pages",
                          count: landed(summary?.applets ?? 0, .session) ?? sidebar.map { format($0.applets.count) }, target: .applets),
           SetupImportRow(id: "spaces", types: [.session], symbol: "square.stack.3d.up.fill", title: spaces, landsAs: "Workspaces",
                          count: landed(summary?.workspaces ?? 0, .session) ?? sidebar.map { format($0.workspaces.count) }, target: .workspaces),

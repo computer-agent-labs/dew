@@ -9,14 +9,19 @@ struct OverrideDimView: View {
   let area: Area
   /// The side card's (`SideCardHost`): it dims only once the card has landed, read only while it would dim, so a landing
   /// re-renders nothing here otherwise.
-  var sideMotion: SideCardMotion?
+  var sideMotion: SideCardMotion? = nil
+  let cornerRadius: CGFloat
 
   private var dimmed: Bool { OverrideDim.dimmed(area, env: env) && (sideMotion?.landed ?? true) }
 
   var body: some View {
-    if dimmed {
-      Color.black.opacity(0.4)
-        .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.scaled(.fastSnap))))
+    ZStack {
+      if dimmed {
+        Color.black.opacity(0.4)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(Motion.scaled(.fastSnap))))
+      }
     }
+    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style))
+    .allowsHitTesting(env.keyboard.overrideMode)
   }
 }

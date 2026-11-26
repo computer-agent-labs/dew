@@ -1,0 +1,94 @@
+// The AppKit twin's port of the small-glass pieces in DewCore's DesignSystem/Surfaces.swift and
+// MaxGlass/MaxGlassView.swift: `NSWindow.addChildPanel` (word for word), `MaxGlassRimView`, the AppKit side of
+// `MaxGlassRimOverlay` (the contact rim is out of both apps). Both files import SwiftUI, so the twin leaves them out (scripts/twin-sources.py). A change there
+// is ported here by hand.
+import AppKit
+
+public extension NSWindow {
+  /// `addChildWindow`, then tells the child's glass at once that it has an owner (`MaxGlassKeyLook.ownerDidChange`), so
+  /// its first frame already has its owner's key look.
+  func addChildPanel(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+    addChildWindow(child, ordered: place)
+    NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
+  }
+}
+
+/// The thin edge line on a small glass, as Apple's has (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
+/// glass's fill so the fill can't wash it out: the twin's `MaxGlassRimOverlay`. A view the glass's size, laid over it
+/// (above the glass view, so the fill view's alpha never dims it), that strokes `shape` two device pixels wide and keeps
+/// the inner half, one device pixel on the shape's edge at any scale. Static: drawn again only when its size, look,
+/// scale or the backdrop (⌃⌥⌘G) changes. In the lab, none over Apple's glass, which draws its own, nor in the other arms.
+@MainActor
+public final class MaxGlassRimView: NSView {
+  /// The glass's outline in this view's bounds (top-left, as the twin's flipped views draw it). nil: no line.
+  public var shape: ((CGRect) -> CGPath)? { didSet { needsLayout = true } }
+
+  private let line = CAShapeLayer()
+  private let clip = CAShapeLayer()
+  /// Whether the rim shows, read from the observable backdrop only in init and on a backdrop change, never in
+  /// `layout()` (port rule 1).
+  private var drawn = MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop)
+
+  public override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    let still: [String: CAAction] = ["path": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(), "hidden": NSNull(),
+                                     "bounds": NSNull(), "position": NSNull()]
+    line.actions = still
+    clip.actions = still
+    line.fillColor = nil
+    line.mask = clip
+    layer?.addSublayer(line)
+    // A selector observer: the notification centre drops it when the view goes.
+    NotificationCenter.default.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange,
+                                           object: nil)
+  }
+
+  @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
+
+  public override var isFlipped: Bool { true }
+  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  public override func isAccessibilityElement() -> Bool { false }
+
+  @objc private func backdropChanged() {
+    drawn = MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop)
+    needsLayout = true
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  public override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  public override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    guard drawn, let shape, bounds.width > 0, bounds.height > 0 else {
+      line.isHidden = true
+      return
+    }
+    line.isHidden = false
+    let path = shape(bounds)
+    line.frame = bounds
+    clip.frame = bounds
+    line.path = path
+    clip.path = path
+    line.lineWidth = MaxGlassRim.lineWidth(displayScale: window?.backingScaleFactor ?? 2)
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let (white, alpha) = MaxGlassRim.colour(dark: dark)
+    line.strokeColor = CGColor(gray: white, alpha: alpha)
+  }
+}
+
+public extension MaxGlassRimView {
+  /// `MaxGlassRim.drawn` now (internal to DewCore), for the app's module: our glass's rim and Increase Contrast's edge
+  /// draw on our own glass only (always in the product; in the lab not over Apple's).
+  static var drawsNow: Bool { MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) }
+}

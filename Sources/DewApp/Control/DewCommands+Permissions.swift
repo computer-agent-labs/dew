@@ -98,7 +98,6 @@ extension DewCommands {
     case .permission(let r, _): origin = r.origin
     case .mediaCapture(let r, _, _): origin = r.origin
     case .httpAuth(let r): origin = r.origin
-    case .certificate(let r): origin = r.url
     // Opening another app from the page acts for its site as a click there would.
     case .externalProtocol(let r): origin = r.origin
     case .fileAccess(let r): origin = r.origin

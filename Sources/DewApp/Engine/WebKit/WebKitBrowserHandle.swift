@@ -62,7 +62,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// has the page's focus. A new main document starts them over, as a Chromium page's commit does.
   private var editableFrames: Set<String> = []
 
-  init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, backgroundColor: RGBA, engine: WebKitBrowserEngine) {
+  init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, engine: WebKitBrowserEngine) {
     self.id = id
     self.profile = profile
     self.engine = engine
@@ -77,10 +77,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
-    container.layer?.backgroundColor = backgroundColor.nsColor.cgColor
+    container.layer?.backgroundColor = NSColor.white.cgColor  // until the page reports its own (`refresh`)
     let web = DewWebView(frame: container.bounds, configuration: configuration)
     web.autoresizingMask = [.width, .height]
-    web.underPageBackgroundColor = backgroundColor.nsColor
+    // `underPageBackgroundColor` is never set: WebKit derives it from each document (its root's or body's background,
+    // a `color-scheme: dark` page's dark canvas, else white) and reports it here. Setting it pins it for the view's
+    // life: every later page would report (and bounce over) that colour, and pages that paint no background show it.
     web.allowsBackForwardNavigationGestures = true
     web.allowsMagnification = true
     web.alphaValue = 0
@@ -119,15 +121,23 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   private func refresh(_ fields: BrowserState.Fields) {
     guard !closed else { return }
     var s = state
-    s.url = webView.url ?? s.url
-    s.title = webView.title ?? ""
+    // Over a certificate warning, its address, and Back leaves it (`certificateWarningURL`).
+    s.url = certificateWarningURL ?? webView.url ?? s.url
+    // Over a warning, its host (the page under it has its own title).
+    s.title = certificateWarningURL.map { $0.host() ?? "" } ?? webView.title ?? ""
     s.isLoading = webView.isLoading
     s.progress = webView.estimatedProgress
-    s.canGoBack = webView.canGoBack
-    s.canGoForward = webView.canGoForward
-    s.isSecure = webView.url?.scheme == "https" && webView.hasOnlySecureContent
+    if certificateWarningURL == nil {
+      s.canGoBack = webView.canGoBack
+      s.canGoForward = webView.canGoForward
+    } else {
+      s.canGoBack = warningHistoryTarget(-1) != nil
+      s.canGoForward = warningHistoryTarget(1) != nil
+    }
+    s.isSecure = certificateWarningURL == nil && webView.url?.scheme == "https" && webView.hasOnlySecureContent
     s.themeColor = webView.themeColor.flatMap(Self.rgba)
     s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)
+    if fields.contains(.colors) { updateContainerBackground(s.pageBackgroundColor) }
     s.isFullscreen = webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen
     // WebKit presents fullscreen itself: the web view moves to its own window, in a Space of its own, and back.
     s.isInOwnFullscreenWindow = webView.fullscreenState != .notInFullscreen
@@ -140,6 +150,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     guard next != state else { return }
     state = next
     delegate?.browserDidUpdateState(self, changed: fields)
+  }
+
+  /// What shows behind the web view where it hasn't drawn (before its first draw, a resize strip): the page's colour as
+  /// WebKit reports it, else white, as a Chromium page's host follows its canvas (`DewBrowser.updateHostBackground`).
+  /// Not behind `set`'s equal-state check: a refresh with no change still brings the layer up to date. A view's own
+  /// layer: no implicit animation.
+  private func updateContainerBackground(_ color: RGBA?) {
+    let opaque = color.flatMap { $0.a >= 1 ? $0 : nil } ?? RGBA(r: 1, g: 1, b: 1)
+    view.layer?.backgroundColor = opaque.nsColor.cgColor
   }
 
   private static func rgba(_ color: NSColor) -> RGBA? {
@@ -166,23 +185,63 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     }
     // A load of Dew's own: never the redirect of one still under way (WebKit asks for both as `.other`).
     provisional = false
+    pendingHistoryItem = nil
     webView.load(URLRequest(url: url))
   }
-  func goBack() { webView.goBack() }
-  func goForward() { webView.goForward() }
-  func goToHistoryOffset(_ offset: Int) {
-    if let item = webView.backForwardList.item(at: offset) { webView.go(to: item) }
+  // With no certificate warning, Back, Forward, the history menu and reload are WebKit's own: the entry they go to is
+  // only noted, for a warning their load may end on (`pendingHistoryItem`).
+  func goBack() {
+    if certificateWarningURL != nil { goFromWarning(-1); return }
+    pendingHistoryItem = webView.backForwardList.backItem
+    webView.goBack()
   }
+  func goForward() {
+    if certificateWarningURL != nil { goFromWarning(1); return }
+    pendingHistoryItem = webView.backForwardList.forwardItem
+    webView.goForward()
+  }
+  func goToHistoryOffset(_ offset: Int) {
+    if certificateWarningURL != nil { goFromWarning(offset); return }
+    guard let item = webView.backForwardList.item(at: offset) else { return }
+    pendingHistoryItem = item
+    webView.go(to: item)
+  }
+  /// Over a certificate warning, history counts from the warning's own place, as a Chromium page's committed error
+  /// entry does (`warningHistoryTarget`): the page under it shows again, any other entry loads.
+  private func goFromWarning(_ offset: Int) {
+    guard let target = warningHistoryTarget(offset) else { return }
+    if target == 0 { leaveCertificateWarning(); return }
+    guard let item = webView.backForwardList.item(at: target) else { return }
+    pendingHistoryItem = item
+    webView.go(to: item)
+  }
+  /// Over a certificate warning, numbered from the warning's place (`warningPlace`), the warning itself at 0 under its
+  /// address, as on a Chromium page, so the history menu, `goToHistoryOffset` and a switch's Back agree.
   func navigationHistory() async -> [NavigationEntry] {
     let list = webView.backForwardList
-    var entries: [NavigationEntry] = []
-    for (i, item) in list.backList.enumerated() { entries.append(NavigationEntry(offset: i - list.backList.count, url: item.url, title: item.title ?? "")) }
-    if let current = list.currentItem { entries.append(NavigationEntry(offset: 0, url: current.url, title: current.title ?? "")) }
-    for (i, item) in list.forwardList.enumerated() { entries.append(NavigationEntry(offset: i + 1, url: item.url, title: item.title ?? "")) }
-    return entries
+    var items: [(offset: Int, item: WKBackForwardListItem)] = list.backList.enumerated().map { ($0.offset - list.backList.count, $0.element) }
+    if let current = list.currentItem { items.append((0, current)) }
+    items += list.forwardList.enumerated().map { ($0.offset + 1, $0.element) }
+    guard let warning = certificateWarningURL else {
+      return items.map { NavigationEntry(offset: $0.offset, url: $0.item.url, title: $0.item.title ?? "") }
+    }
+    let place = warningPlace
+    var entries = items.compactMap { entry -> NavigationEntry? in
+      let offset = entry.offset - place.offset
+      guard offset != 0, !(place.newEntry && offset > 0) else { return nil }  // its own entry; nothing after a new one
+      return NavigationEntry(offset: offset, url: entry.item.url, title: entry.item.title ?? "")
+    }
+    entries.append(NavigationEntry(offset: 0, url: warning, title: warning.host() ?? ""))
+    return entries.sorted { $0.offset < $1.offset }
   }
-  func reload(ignoringCache: Bool) { if ignoringCache { webView.reloadFromOrigin() } else { webView.reload() } }
+  func reload(ignoringCache: Bool) {
+    // Over a certificate warning: its load again (the page under it isn't the one shown).
+    if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
+    pendingHistoryItem = webView.backForwardList.currentItem  // a failing reload's warning stands for this entry
+    if ignoringCache { webView.reloadFromOrigin() } else { webView.reload() }
+  }
   func retryFailedLoad() {
+    if let url = certificateWarningURL { repeatWarningLoad(url, item: warningHistoryItem); return }
     guard let url = state.lastError?.failedURL ?? state.url else { return }
     load(url)
   }
@@ -194,11 +253,13 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   func activate() {}
   /// Before the page shows (`showWhenPainted`) it takes no keyboard: it gets it when it shows.
   func focusContent() {
+    guard certificateWarningURL == nil else { return }  // the page under a warning takes no keys
     guard webView.revealed else { focusAtReveal = .explicit; return }
     webView.window?.makeFirstResponder(webView)
   }
   /// The automatic ask (`responder`: the window's first responder at the ask). An explicit ask before the reveal wins.
   func focusContent(unlessMovedFrom responder: NSResponder?) {
+    guard certificateWarningURL == nil else { return }
     guard webView.revealed else {
       if case .explicit? = focusAtReveal { return }
       focusAtReveal = .unlessMoved(responder.map(ObjectIdentifier.init))
@@ -562,18 +623,119 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 
   private var pendingIsPost = false
 
-  /// A certificate card's Go back on a page that was there: the failed load is let go, the page stays, no error card.
-  private func leftFailedLoad() {
+  /// The address of the certificate warning shown, while it shows (Chrome's committed interstitial): the load never
+  /// committed, so the page that was there is still under it. The address bar says the warning's address, Back leaves the
+  /// warning for that page (`leaveCertificateWarning`), reload asks for the address again, and nothing is forward.
+  private var certificateWarningURL: URL?
+
+  /// The history entry a load goes to (Back, Forward, the history menu's, a reload's own), or nil for a new navigation.
+  /// Only noted on the way: it's read only when the load fails on a certificate (`didFailProvisionalNavigation` →
+  /// `certificateError`), whose warning keeps it (`warningHistoryItem`): the failed load never committed, but the
+  /// warning stands for that entry, as Chrome commits its interstitial there. The entry, not an offset: where it sits
+  /// is found at each use (`position(of:)`), whatever WebKit makes its current entry after the failure. Everything
+  /// that reads `warningHistoryItem` runs only while a warning shows (`certificateWarningURL`).
+  var pendingHistoryItem: WKBackForwardListItem?
+  private var warningHistoryItem: WKBackForwardListItem?
+
+  /// Where `item` is in the history now, as an offset from its current entry; nil when it's gone from it.
+  private func position(of item: WKBackForwardListItem) -> Int? {
+    let list = webView.backForwardList
+    if item === list.currentItem { return 0 }
+    if let i = list.backList.lastIndex(where: { $0 === item }) { return i - list.backList.count }
+    if let i = list.forwardList.firstIndex(where: { $0 === item }) { return i + 1 }
+    return nil
+  }
+
+  /// The warning's place, as an offset from WebKit's current entry: its entry's, or (a new navigation's, or one whose
+  /// entry is gone) right after the current one, with nothing after it.
+  private var warningPlace: (offset: Int, newEntry: Bool) {
+    if let item = warningHistoryItem, let offset = position(of: item) { return (offset, false) }
+    return (1, true)
+  }
+
+  /// The entry `offset` from the warning's place, as an offset from WebKit's current entry (0: the page under it), if
+  /// there is one.
+  private func warningHistoryTarget(_ offset: Int) -> Int? {
+    let place = warningPlace
+    let target = place.offset + offset
+    if offset == 0 || place.newEntry && target > 0 { return nil }
+    if target == 0 { return hasPageUnderWarning ? 0 : nil }
+    return webView.backForwardList.item(at: target) != nil ? target : nil
+  }
+
+  /// A load of the warning's own entry again (reload, Continue anyway): the warning stays until it commits or fails.
+  private var repeatsWarningLoad = false
+
+  /// The warning's load again: its history entry (reloaded when it's the current one), or its address as a new
+  /// navigation.
+  func repeatWarningLoad(_ url: URL, item: WKBackForwardListItem?) {
+    repeatsWarningLoad = true
+    guard let item, position(of: item) != nil else { load(url); return }
+    pendingHistoryItem = item
+    if item === webView.backForwardList.currentItem { webView.reload() } else { webView.go(to: item) }
+  }
+
+  /// The page under a warning is still running (the load never committed): it's hidden, takes no keys and plays
+  /// nothing while a warning covers it, as Chrome's interstitial replaces the page, so another site's page never shows
+  /// with the warning's address (a mini-window, Peek or pop-up draws the warning over the view; a pane replaces it).
+  /// Left by navigating, it stays hidden until the next page commits.
+  private var pageUnderWarningCovered = false
+
+  private func coverPageUnderWarning() {
+    guard hasPageUnderWarning, !pageUnderWarningCovered else { return }
+    pageUnderWarningCovered = true
+    if let window = webView.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: webView) {
+      window.makeFirstResponder(nil)
+    }
+    webView.isHidden = true
+    webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+  }
+
+  private func uncoverPageUnderWarning() {
+    guard pageUnderWarningCovered else { return }
+    pageUnderWarningCovered = false
+    webView.isHidden = false
+    webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+  }
+
+  /// A page was there under the warning (not a first load).
+  private var hasPageUnderWarning: Bool { state.documentURL.map { $0.absoluteString != "about:blank" } ?? false }
+
+  /// The failed load is the warning, at its address.
+  private func showCertificateWarning(_ error: Error, url: URL?, item: WKBackForwardListItem?) {
+    failed(error, keepsWarning: true)
+    certificateWarningURL = url
+    warningHistoryItem = item
+    coverPageUnderWarning()
+    refresh([.url, .title, .navigation])
+  }
+
+  /// Back over a certificate warning: it goes (with a load of its address still under way), and the page that was
+  /// there shows as it was.
+  private func leaveCertificateWarning() {
+    certificateWarningURL = nil
+    warningHistoryItem = nil
+    uncoverPageUnderWarning()
+    if webView.isLoading { webView.stopLoading() }
     var s = state
+    s.lastError = nil
     s.isLoading = webView.isLoading
     s.navigationPendingSince = nil
     s.pendingNavigationURL = nil
     set(s, [.loading, .content])
+    refresh([.url, .title, .navigation])
     delegate?.browserDidCancelMainFrameNavigation(self)
   }
 
-  private func failed(_ error: Error) {
+  /// `keepsWarning`: a certificate warning shows again (`showCertificateWarning`): the page under it stays covered.
+  private func failed(_ error: Error, keepsWarning: Bool = false) {
     provisional = false
+    pendingHistoryItem = nil
+    if !keepsWarning {
+      certificateWarningURL = nil
+      warningHistoryItem = nil
+      uncoverPageUnderWarning()
+    }
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL ?? state.url
     var s = state
     s.isLoading = webView.isLoading
@@ -595,6 +757,18 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
 extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
     guard let url = navigationAction.request.url, let delegate else { return .allow }
+    if navigationAction.targetFrame?.isMainFrame == true {
+      switch navigationAction.navigationType {
+      case .backForward where pendingHistoryItem?.url != url:
+        // One Dew didn't start (a swipe, the page's own history.back()): the entry it goes to.
+        let list = webView.backForwardList
+        pendingHistoryItem = list.backItem?.url == url ? list.backItem : list.forwardItem?.url == url ? list.forwardItem : nil
+      case .backForward: break
+      case .reload: pendingHistoryItem = webView.backForwardList.currentItem
+      case .other where provisional: break  // a redirect of the load under way: still its step
+      default: pendingHistoryItem = nil  // a new navigation (a link, a form, the page's own)
+      }
+    }
     // `<a download>`, a blob: or data: export, a ⌥-click: saved, the page stays (a download, not a navigation: no
     // link rule or routing asks about it). A page that never downloads refuses it as it starts (`WebKitDownload`).
     let flags = navigationAction.modifierFlags
@@ -688,9 +862,16 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isLoading = true
     s.navigationPendingSince = s.navigationPendingSince ?? Date()
     s.pendingNavigationURL = webView.url
-    // The last load's error card goes as the next load starts, as on a Chromium page (`clearError`): a load that never
-    // commits (a certificate error) would otherwise ask its question over the earlier load's card.
-    s.lastError = nil
+    // The last load's error card goes as the next load starts, as on a Chromium page (`clearError`), a certificate
+    // warning's with it, unless the load is of the warning's own address (reload, Continue anyway): the warning stays
+    // until it commits or fails, since the page under it isn't the one shown.
+    // (The page under a warning left this way stays hidden until the next page commits.)
+    if !repeatsWarningLoad {
+      s.lastError = nil
+      certificateWarningURL = nil
+      warningHistoryItem = nil
+    }
+    repeatsWarningLoad = false
     set(s, [.loading, .content])
   }
 
@@ -706,6 +887,10 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     // The first document stays hidden (the page's colour shows) until it drew; an engine switch keeps the old page
     // on screen until then.
     s.awaitsFirstDraw = !painted
+    certificateWarningURL = nil
+    warningHistoryItem = nil
+    pendingHistoryItem = nil
+    uncoverPageUnderWarning()
     s.url = webView.url
     s.documentURL = webView.url
     s.lastError = nil
@@ -745,10 +930,10 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
   func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
   func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
     let url = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? state.pendingNavigationURL
-    // A certificate error asks first (as a Chromium page's). Go back leaves the page that was there as it is (the failed
-    // load never committed); on a first load the error card shows.
-    if certificateError(error, url: url, show: { [weak self] in self?.failed(error) },
-                        stay: { [weak self] in self?.leftFailedLoad() }) {
+    // A certificate error asks first (as a Chromium page's): no shows the warning at its address.
+    let item = pendingHistoryItem
+    if certificateError(error, url: url, item: item,
+                        show: { [weak self] in self?.showCertificateWarning(error, url: url, item: item) }) {
       provisional = false
       var s = state
       s.isLoading = webView.isLoading
@@ -814,7 +999,7 @@ extension WebKitBrowserHandle: WKUIDelegate {
     case .allow: break
     }
     let child = engine.makePage(configuration: configuration,
-                                config: BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1)), opener: self)
+                                config: BrowserConfig(initialURL: nil, profile: profile), opener: self)
     // Held here until Dew adopts it (the engine keeps its pages weakly); closed when its opener went meanwhile.
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {

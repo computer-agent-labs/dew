@@ -1,0 +1,168 @@
+blink: native play signal for shadow-root and detached HTMLMediaElement
+
+Dew's renderer helper needs to notice HTMLMediaElement playback inside open or
+closed shadow roots and detached `new Audio()` elements so the sidebar player
+card can track and pause them. Previously this required wrapping
+Element.prototype.attachShadow, window.Audio, and HTMLMediaElement.prototype.play
+in every frame, adding JS wrapper and listener overhead on every shadow root
+creation (e.g. WebComponents / Lit apps).
+
+Export a zero-header helper dew_capture_media_hook_v1() that captures a
+temporary `window.__dewMediaHook` function from the current V8 context into a
+hidden `v8::Private` on the per-document inner global object and deletes the
+temporary property immediately. Inside HTMLMediaElement::SetPaused(false), when
+active and the element is in a shadow tree or disconnected, post a
+TaskType::kMediaElementEvent task (ordered before the queued `play` event) that
+invokes the private callback inside a proper `v8::MicrotasksScope` with
+`ScriptForbiddenScope` and `CanExecuteScripts` guards. Zero cost when inactive
+or for light-DOM elements.
+
+--- a/third_party/blink/renderer/core/html/media/html_media_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_media_element.cc
+@@ -27,6 +27,7 @@
+ #include "third_party/blink/renderer/core/html/media/html_media_element.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <limits>
+ #include <utility>
+ #include <variant>
+@@ -54,7 +55,10 @@
+ #include "third_party/blink/public/platform/web_media_player.h"
+ #include "third_party/blink/public/platform/web_media_player_source.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise_resolver.h"
++#include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_can_play_type_result.h"
++#include "third_party/blink/renderer/bindings/core/v8/v8_html_media_element.h"
+ #include "third_party/blink/renderer/core/core_initializer.h"
+ #include "third_party/blink/renderer/core/core_probes_inl.h"
+ #include "third_party/blink/renderer/core/css/style_change_reason.h"
+@@ -111,6 +115,8 @@
+ #include "third_party/blink/renderer/platform/audio/audio_source_provider_client.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_messages.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/heap/disallow_new_wrapper.h"
+ #include "third_party/blink/renderer/platform/heap/garbage_collected.h"
+ #include "third_party/blink/renderer/platform/heap/member.h"
+@@ -131,6 +137,7 @@
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/display/screen_info.h"
++#include "v8/include/v8.h"
+ 
+ #ifndef LOG_MEDIA_EVENTS
+ // Default to not logging events because so many are generated they can
+@@ -152,6 +159,51 @@ using DocumentElementSetMap =
+ 
+ namespace {
+ 
++std::atomic<bool> g_dew_media_hook_active{false};
++
++v8::Local<v8::Object> DewMediaHookTarget(v8::Local<v8::Context> ctx) {
++  // Store the private callback on the per-document inner global (prototype of
++  // JSGlobalProxy) rather than the persistent WindowProxy so navigating to a
++  // new document never inherits a previous document's closure.
++  v8::Local<v8::Object> global = ctx->Global();
++  v8::Local<v8::Value> proto = global->GetPrototype();
++  return proto->IsObject() ? proto.As<v8::Object>() : global;
++}
++
++void NotifyDewMediaHook(HTMLMediaElement* el) {
++  if (!el || ScriptForbiddenScope::IsScriptForbidden()) {
++    return;
++  }
++  LocalDOMWindow* window = el->GetDocument().domWindow();
++  if (!window || !window->CanExecuteScripts(kNotAboutToExecuteScript)) {
++    return;
++  }
++  ScriptState* script_state = ToScriptStateForMainWorld(window->GetFrame());
++  if (!script_state || !script_state->ContextIsValid()) {
++    return;
++  }
++  ScriptState::Scope scope(script_state);
++  v8::Isolate* isolate = script_state->GetIsolate();
++  v8::Local<v8::Context> ctx = script_state->GetContext();
++  v8::Local<v8::Private> priv = v8::Private::ForApi(
++      isolate, v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++  v8::Local<v8::Value> fn_val;
++  if (!DewMediaHookTarget(ctx)->GetPrivate(ctx, priv).ToLocal(&fn_val) ||
++      !fn_val->IsFunction()) {
++    return;
++  }
++  v8::Local<v8::Value> el_val =
++      ToV8Traits<HTMLMediaElement>::ToV8(script_state, el);
++  if (el_val.IsEmpty()) {
++    return;
++  }
++  v8::MicrotasksScope microtasks(isolate, ToMicrotaskQueue(script_state),
++                                 v8::MicrotasksScope::kRunMicrotasks);
++  v8::TryCatch try_catch(isolate);
++  v8::Local<v8::Value> argv[1] = {el_val};
++  (void)fn_val.As<v8::Function>()->Call(ctx, v8::Undefined(isolate), 1, argv);
++}
++
+ // When a media element that is actively playing is moved to a new document,
+ // restore playback after the (frame-resource-releasing) load algorithm runs,
+ // instead of leaving the element paused. A document move is not a pause trigger
+@@ -2915,7 +2967,17 @@ void HTMLMediaElement::SetPaused(bool paused) {
+   PseudoStateChanged(CSSSelector::kPseudoPaused);
+   PseudoStateChanged(CSSSelector::kPseudoPlaying);
+   PseudoStateChanged(CSSSelector::kPseudoBuffering);
+   PseudoStateChanged(CSSSelector::kPseudoStalled);
++  if (!paused &&
++      g_dew_media_hook_active.load(std::memory_order_relaxed) &&
++      (IsInShadowTree() || !isConnected())) {
++    if (auto task_runner =
++            GetDocument().GetTaskRunner(TaskType::kMediaElementEvent)) {
++      task_runner->PostTask(
++          FROM_HERE,
++          BindOnce(&NotifyDewMediaHook, WrapWeakPersistent(this)));
++    }
++  }
+ }
+ 
+ double HTMLMediaElement::defaultPlaybackRate() const {
+@@ -5529,4 +5591,40 @@ STATIC_ASSERT_ENUM(WebMediaPlayer::kReadyStateHaveEnoughData,
+ STATIC_ASSERT_ENUM(WebMediaPlayer::kReadyStateHaveEnoughData,
+                    HTMLMediaElement::kHaveEnoughData);
+ 
++// Dew (patch 0045): capture the renderer helper's media-play callback from the
++// current V8 context's temporary `window.__dewMediaHook` property into a hidden
++// `v8::Private` on the per-document inner global and delete the temporary
++// property, so shadow-root and detached HTMLMediaElement play transitions notify
++// Dew without wrapping `Element.prototype.attachShadow`, `window.Audio`, or `.play()`.
++extern "C" __attribute__((visibility("default"))) int
++dew_capture_media_hook_v1();
++extern "C" __attribute__((visibility("default"))) int
++dew_capture_media_hook_v1() {
++  v8::Isolate* isolate = v8::Isolate::GetCurrent();
++  if (!isolate) {
++    return 0;
++  }
++  v8::HandleScope handle_scope(isolate);
++  v8::Local<v8::Context> ctx = isolate->GetCurrentContext();
++  if (ctx.IsEmpty()) {
++    return 0;
++  }
++  v8::Local<v8::Object> global = ctx->Global();
++  v8::Local<v8::String> prop =
++      v8::String::NewFromUtf8Literal(isolate, "__dewMediaHook");
++  v8::Local<v8::Value> fn_val;
++  const bool got = global->Get(ctx, prop).ToLocal(&fn_val);
++  (void)global->Delete(ctx, prop);
++  if (!got || !fn_val->IsFunction()) {
++    return 0;
++  }
++  v8::Local<v8::Private> priv = v8::Private::ForApi(
++      isolate, v8::String::NewFromUtf8Literal(isolate, "dew.mediaHook"));
++  if (!DewMediaHookTarget(ctx)->SetPrivate(ctx, priv, fn_val).FromMaybe(false)) {
++    return 0;
++  }
++  g_dew_media_hook_active.store(true, std::memory_order_release);
++  return 1;
++}
++
+ }  // namespace blink

@@ -28,6 +28,8 @@ final class NavigableNSTextField: NSTextField {
   var commandBarSession: UUID?
   /// ⌘Z with an empty field (`NavigableTextField.onUndoWhenEmpty`).
   var undoWhenEmpty: (() -> Void)?
+  /// ⌘C with nothing selected in the field (`NavigableTextField.onCopyWhenNothingSelected`): true when it copied.
+  var copyWhenNothingSelected: (() -> Bool)?
   private var didAutoFocus = false
   private(set) var tookKeyboard = false
   private var keyWindowObserver: NSObjectProtocol?
@@ -125,6 +127,13 @@ final class NavigableNSTextField: NSTextField {
        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command,
        event.charactersIgnoringModifiers?.lowercased() == "z" {
       undoWhenEmpty()
+      return true
+    }
+    // ⌘C with only the caret in the field: nothing of the field's to copy, so Lazy Search's answer over the bar is copied.
+    if let copyWhenNothingSelected, event.type == .keyDown, !event.isARepeat, let editor = currentEditor(), editor.selectedRange.length == 0,
+       window?.firstResponder === editor, (editor as? NSTextView)?.hasMarkedText() != true,
+       event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command,
+       event.commandKeyCharacter == "c", copyWhenNothingSelected() {
       return true
     }
     return super.performKeyEquivalent(with: event)

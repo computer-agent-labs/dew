@@ -19,10 +19,22 @@ final class PumpPerfSuites: E2ESuiteProvider {
         let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app state")
         let stats = DewEngineBootstrap.pumpStats(app.engine)
         try ctx.require(stats["turns"] != nil, "pump statistics available")
-        // The arm's rest bound reached the pump (DewPumpBound.h PumpRestBoundMs, read at install): 250 ms only for
-        // DEW_PUMP_BOUND_REST=1 exactly, 33 ms otherwise and with the old bound (DEW_PUMP_BOUND_OLD=1).
+        // The arm's rest bound reached the pump (DewPumpBound.h PumpRestBoundMs, read at install): 33 ms with the old
+        // bound or DEW_PUMP_BOUND_REST=0, 250 ms with DEW_PUMP_BOUND_REST=1, else 60000 ms when the CEF framework
+        // carries patch 0022 (and 33 ms on stock CEF).
         let env = ProcessInfo.processInfo.environment
-        let restBound = env["DEW_PUMP_BOUND_OLD"] != "1" && env["DEW_PUMP_BOUND_REST"] == "1" ? 250 : 33
+        let cefPlist = Bundle.main.privateFrameworksURL?
+          .appendingPathComponent("Chromium Embedded Framework.framework/Resources/Info.plist")
+        let patches = (cefPlist.flatMap { NSDictionary(contentsOf: $0)?["DewChromiumPatches"] as? [String] }) ?? []
+        let hasPatch0022 = patches.contains("0022-external-message-pump-returns-when-idle")
+        let restBound: Int
+        if env["DEW_PUMP_BOUND_OLD"] == "1" || env["DEW_PUMP_BOUND_REST"] == "0" {
+          restBound = 33
+        } else if env["DEW_PUMP_BOUND_REST"] == "1" {
+          restBound = 250
+        } else {
+          restBound = hasPatch0022 ? 60000 : 33
+        }
         let reported = (stats["idleBoundMs"] as? NSNumber)?.intValue
         try ctx.require(reported == restBound, "the pump's rest bound is the arm's",
                         "idleBoundMs \(reported.map(String.init) ?? "missing"), expected \(restBound)")

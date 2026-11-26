@@ -159,6 +159,12 @@ public final class AccountScopedEngine: BrowserEngine {
   public func closeAccountProfiles() async { await wrapped.closeAccountProfiles() }
   public func openProfiles(ofAccount account: String) { wrapped.openProfiles(ofAccount: account) }
   public func shutdown() async { await wrapped.shutdown() }
+  public func startMessagePump() { wrapped.startMessagePump() }
+  public func pumpLaunchWork() { wrapped.pumpLaunchWork() }
+  public func pumpLaunchWork(budgetMs: Double) { wrapped.pumpLaunchWork(budgetMs: budgetMs) }
+  @discardableResult public func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool {
+    wrapped.pumpUntilAccountProfileReady(budgetMs: budgetMs)
+  }
 }
 
 /// What an account's closed data asked of the engine's extensions is refused (`AccountScopedEngine.close`).

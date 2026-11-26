@@ -101,8 +101,16 @@ final class SessionStoreTests: XCTestCase {
     b.displayInSideView = true
     b.locked = true
     b.lockedURL = URL(string: "https://b.com")
+    b.attachedToID = a1.id
     work.primaryTab = a1
     work.secondaryTab = b
+    // A page attached to another main page than the one shown isn't beside it after a launch either.
+    let h = Fixture.tab("https://h.com", in: home), hm = Fixture.tab("https://hm.com", in: home)
+    let hs = Fixture.tab("https://hs.com", in: home)
+    hs.displayInSideView = true
+    hs.attachedToID = hm.id
+    home.primaryTab = h
+    home.secondaryTab = hs
     library.currentWorkspace = home
     await store.waitForWrites()
 
@@ -117,7 +125,11 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(rw.secondaryTab?.id, b.id)
     XCTAssertTrue(rw.tabs[2].displayInSideView)
     XCTAssertTrue(rw.tabs[2].locked)
-    XCTAssertEqual(restored.workspace(withID: home.id)?.persistentProfile, .isolated(id: home.id.uuidString))
+    XCTAssertEqual(rw.attachedSide(of: rw.tabs[1])?.id, b.id, "the side page stays attached to its main page")
+    let rh = try XCTUnwrap(restored.workspace(withID: home.id))
+    XCTAssertEqual(rh.persistentProfile, .isolated(id: home.id.uuidString))
+    XCTAssertEqual(rh.attachedSide(of: rh.tabs[1])?.id, hs.id)
+    XCTAssertNil(rh.secondaryTab, "attached to HM, not beside H")
   }
 
   /// A launch reads the library's rows on another thread while the engine starts (`readLibraryRows`), then makes the
