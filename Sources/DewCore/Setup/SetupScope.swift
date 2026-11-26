@@ -151,9 +151,11 @@ public struct SetupScope {
     !workspace.isBuiltIn && !workspace.isPrivate && workspace.archivedTimestamp == nil
   }
 
-  /// The pages of `workspace` setup can place: its Main pages, top-level, not New Pages.
+  /// The pages of `workspace` setup can place: its Main pages, top-level, not New Pages or tour practice pages.
   public static func movablePages(in workspace: Workspace) -> [BrowserTab] {
-    FolderLayout.shownOrder(of: workspace, hidden: false).filter { $0.parent == nil && !$0.isNewPage && FolderLayout.isMain($0) }
+    FolderLayout.shownOrder(of: workspace, hidden: false).filter {
+      $0.parent == nil && !$0.isNewPage && !$0.isPlaygroundPractice && FolderLayout.isMain($0)
+    }
   }
 
   /// `sources`: where workspaces came from, by id (`ImportSources`); `extraHosts`: sites from the person's history,

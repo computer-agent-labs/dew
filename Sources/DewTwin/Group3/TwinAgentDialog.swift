@@ -23,14 +23,21 @@ enum AgentPermissionModalView {
   /// The main button's: this session where it can last, else once.
   static func mainLength(_ lengths: [Length]) -> Length { lengths.contains(.session) ? .session : .once }
 
-  /// A button's or a row's words: what it grants, every site said out loud.
-  static func allowTitle(_ length: Length, everySite: Bool) -> String {
+  /// A button's or a row's words: what it grants, every site said out loud. Dew Agent's "this session" is Dew's own run
+  /// (2026-11-25): its main button is "Allow", with "Until Dew quits" in its tooltip (`sessionHint`), and its row
+  /// says so (`inList`), as the chat's card does (`DewAgentAccessCard.title`).
+  static func allowTitle(_ length: Length, everySite: Bool, dewAgent: Bool = false, inList: Bool = false) -> String {
     switch length {
     case .once: return "Allow once"
+    case .session where dewAgent:
+      return (everySite ? "Allow every site" : "Allow") + (inList ? " until Dew quits" : "")
     case .session: return everySite ? "Allow every site" : "Allow this session"
     case .always: return everySite ? "Always allow every site" : "Always allow"
     }
   }
+
+  /// Dew Agent's main button's tooltip, where it lasts until Dew quits.
+  static let sessionHint = "Until Dew quits"
 
   /// What another agent's input hears when it tries the main button's list.
   static let onlyYou = "Only you can choose how long an agent may control a site."
@@ -50,6 +57,8 @@ enum AgentPermissionModalView {
   /// Who asks, in every agent ask's title, the menu bar and the notification: a known agent by
   /// its name; anything else as the program it is, never as if the app or the program that ran it were the agent.
   static func asker(_ agent: AgentIdentity, startsSentence: Bool = true) -> String {
+    // Dew's own assistant, by its name: never "a program in Dew Agent".
+    if AgentPermissions.isDewAgent(agent) { return agent.name }
     let phrase: String
     switch agent.kind {
     case .agent: return agent.name
@@ -175,18 +184,22 @@ enum TwinAgentDialogs {
       let wide = everySite && question.allowsEverySite
       let lengths = AgentPermissionModalView.lengths(question, everySite: wide)
       let main = AgentPermissionModalView.mainLength(lengths)
+      let dewAgent = AgentPermissions.isDewAgent(question.agent)
+      let hint = dewAgent && main == .session ? AgentPermissionModalView.sessionHint : nil
       // Don't allow, and the main answer with every length in its list (each row answers at once): the main one ticked
       // first, then once, then always on its own past a line.
       let row = { (length: AgentPermissionModalView.Length) in
-        TwinAgentDialogDropdown.item(AgentPermissionModalView.allowTitle(length, everySite: wide), checked: length == main) {
+        TwinAgentDialogDropdown.item(AgentPermissionModalView.allowTitle(length, everySite: wide, dewAgent: dewAgent, inList: true),
+                                     checked: length == main) {
           answer(AgentPermissionModalView.answer(length), wide)
         }
       }
       let more = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
         + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
       let buttons = [
-        TwinPromptCard.Button(title: AgentPermissionModalView.allowTitle(main, everySite: wide), role: .mainAction, shortcutEnabled: false,
-                              more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : AgentPermissionModalView.onlyYou) {
+        TwinPromptCard.Button(title: AgentPermissionModalView.allowTitle(main, everySite: wide, dewAgent: dewAgent), role: .mainAction,
+                              shortcutEnabled: false, more: more, moreLabel: "More ways to allow",
+                              morePersonOnly: more.isEmpty ? nil : AgentPermissionModalView.onlyYou, toolTip: hint, hint: hint) {
           answer(AgentPermissionModalView.answer(main), wide)
         },
         TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(.deny, false) },
