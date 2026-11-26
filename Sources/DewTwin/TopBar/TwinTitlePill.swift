@@ -222,7 +222,11 @@ final class TwinTitlePill: NSView {
     pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
     widthFit.highlighted = true
-    widthFit.action = { [weak self] in if let self, let tab = self.tab { self.app.zoom(tab.id, .reset) } }
+    // Only while the page is still fitted: a fit that ended under a held press leaves the site's own zoom alone, as
+    // today's button leaves with the fit.
+    widthFit.action = { [weak self] in
+      if let self, let tab = self.tab, tab.liveState.pageWidthFitFactor != nil { self.app.zoom(tab.id, .reset) }
+    }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }

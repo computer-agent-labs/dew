@@ -763,7 +763,17 @@ final class TwinPeekButtons: NSView {
       specObservation = TwinObservation(value: { [weak self] in self?.readSpecs() ?? [] }, changed: { [weak self] _ in self?.takeSpecs() })
     }
     guard next != specs else { return }
+    // The same buttons (only words or keys changed, as the fit's amount): updated in place, so a hover or a tooltip on
+    // the column stays; the tooltips read `specs` when they show.
+    let same = next.map(\.id) == specs.map(\.id)
     specs = next
+    if same {
+      for (button, spec) in zip(buttons, next) {
+        button.setAccessibilityLabel(spec.label)
+        button.setAccessibilityHelp(spec.hint)
+      }
+      return
+    }
     buttons.forEach { $0.removeFromSuperview() }
     buttons = next.map { spec in
       let button = Button(app: app, symbol: spec.symbol, action: { [weak self] in self?.perform(spec.id) })
@@ -775,7 +785,10 @@ final class TwinPeekButtons: NSView {
       return button
     }
     toolTips = zip(buttons, next).map { button, spec in
-      TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [DewToolTip(spec.label, shortcut: spec.keys)] }
+      let id = spec.id
+      return TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [weak self] in
+        (self?.specs.first { $0.id == id }).map { [DewToolTip($0.label, shortcut: $0.keys)] } ?? []
+      }
     }
     needsLayout = true
     place()
@@ -885,6 +898,12 @@ final class TwinPeekButtons: NSView {
 
     /// Out of the accessibility tree while not drawn (hidden, or faded to nothing), as today's buttons leave it.
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
+    /// VoiceOver's press does the click's action, as today's Buttons.
+    override func accessibilityPerformPress() -> Bool {
+      action()
+      return true
+    }
 
     private func takeColors() {
       fillColor = app.palette.background
