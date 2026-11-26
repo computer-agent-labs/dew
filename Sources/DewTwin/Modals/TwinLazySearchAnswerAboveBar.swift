@@ -206,9 +206,10 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     announcement?.cancel()
     announcement = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 700_000_000)
-      // Said only from the key window it's shown in (another window's bar never speaks for it).
+      // Said only while it's still shown in its window (a card gone with its window never speaks); whichever window is
+      // in front, as today's `.task` says it (a key-window check lost an answer whose window lost focus).
       guard !Task.isCancelled, NSWorkspace.shared.isVoiceOverEnabled, let self, !self.isHiddenOrHasHiddenAncestor,
-            let window = self.window, window.isKeyWindow else { return }
+            let window = self.window else { return }
       NSAccessibility.post(element: window, notification: .announcementRequested,
                            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
