@@ -40,11 +40,17 @@ final class SiteSuggestionToaster {
   private func follow() {
     withObservationTracking {
       _ = app?.focusedTab?.id
-      _ = app?.focusedTab?.liveState.loadState
+      _ = app?.focusedTab?.liveState.hasCompletedLoad
+      _ = app?.focusedTab?.liveState.documentGeneration
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.monitor != nil else { return }
-        schedule()
+        if self.app?.focusedTab?.liveState.hasCompletedLoad == true {
+          schedule()
+        } else {
+          pending?.cancel()
+          pending = nil
+        }
         follow()
       }
     }

@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
-import SwiftUI
+
+// SwiftUI's side (the `.hintAnchor(...)` modifiers and their NSViewRepresentable) is in HintAnchors+SwiftUI.swift, so the
+// AppKit twin compiles HintSystem's anchors without SwiftUI.
 
 /// Where the controls Tips point at are on screen: an always-on copy of the `E2EViewFrames` idea (that one only exists
 /// under `--e2e`). A control tags itself with `.hintAnchor(...)`; the tag is a background view that takes no clicks and
@@ -23,12 +25,12 @@ enum HintAnchors {
   static var targets: [Int: [HintAnchorID: UUID]] = [:]
 
   /// A probe that tags nothing now (`hintAnchor(_:when:)` with its tag off): never registered.
-  fileprivate static let untagged = ""
+  static let untagged = ""
 
   /// Called when a control probe mounts in a window so `HintSystem` can recheck waiting anchored hints.
   static var onRegister: (@MainActor () -> Void)?
 
-  fileprivate static func register(_ view: NSView, key: String) {
+  static func register(_ view: NSView, key: String) {
     guard key != untagged else { return }
     var list = views[key, default: []].filter { $0.view != nil && $0.view !== view }
     list.append(Weak(view))
@@ -36,7 +38,7 @@ enum HintAnchors {
     onRegister?()
   }
 
-  fileprivate static func unregister(_ view: NSView, key: String) {
+  static func unregister(_ view: NSView, key: String) {
     guard key != untagged else { return }
     let left = views[key]?.filter { $0.view != nil && $0.view !== view } ?? []
     views[key] = left.isEmpty ? nil : left
@@ -108,42 +110,12 @@ enum HintAnchors {
   }
 }
 
-private final class HintAnchorProbeView: NSView {
+/// A control's tag (`.hintAnchor(...)`'s background view): it takes no clicks and registers itself while in a window.
+final class HintAnchorProbeView: NSView {
   var key = ""
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { HintAnchors.register(self, key: key) } else { HintAnchors.unregister(self, key: key) }
-  }
-}
-
-private struct HintAnchorProbe: NSViewRepresentable {
-  let key: String
-  func makeNSView(context: Context) -> HintAnchorProbeView {
-    let view = HintAnchorProbeView()
-    view.key = key
-    return view
-  }
-  func updateNSView(_ view: HintAnchorProbeView, context: Context) {
-    guard view.key != key else { return }
-    HintAnchors.unregister(view, key: view.key)
-    view.key = key
-    if view.window != nil { HintAnchors.register(view, key: key) }
-  }
-}
-
-extension View {
-  /// Tips can point at this control (`HintAnchors.visibleFrame`). `active` false: not tagged (a copy of the control that
-  /// isn't the one to point at, a warm-up layout). The same view either way, with its tag on or off: as two branches
-  /// the control changed identity when the tag came or went, and SwiftUI made it again. The workspace row is tagged only
-  /// once it's open, so its view was torn down and made again, empty, the moment it opened (found 2026-11-17: the tour's
-  /// "Hop between them" card pointed at an empty row).
-  func hintAnchor(_ id: HintAnchorID, when active: Bool = true) -> some View {
-    background(HintAnchorProbe(key: active ? HintAnchors.key(id) : HintAnchors.untagged).allowsHitTesting(false))
-  }
-
-  /// Tips can point at this one of several like controls: the ✓ of `item`'s row, the tile of the workspace `item`.
-  func hintAnchor(_ id: HintAnchorID, of item: UUID) -> some View {
-    background(HintAnchorProbe(key: HintAnchors.key(id, of: item)).allowsHitTesting(false))
   }
 }

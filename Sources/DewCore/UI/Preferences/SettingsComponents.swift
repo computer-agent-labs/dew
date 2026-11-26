@@ -160,6 +160,7 @@ public struct SettingsRow<Control: View>: View {
       control
     }
     .settingsRowPadding()
+    .settingsSearchAnchor(title: title)
   }
 }
 
@@ -397,6 +398,7 @@ public struct SettingsLinkRow: View {
     .cmdHover { hovered = $0 }
     .accessibilityIdentifier("preferences.link.\(id ?? title)")
     .e2eFrame("preferences.link.\(id ?? title)")
+    .settingsSearchAnchor(title: title)
   }
 }
 

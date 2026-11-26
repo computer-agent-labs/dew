@@ -14,9 +14,10 @@ extension WindowServerCapture {
   /// Why (a test Mac, 2026-11-16): without the grant macOS puts up its Screen Recording request; with it,
   /// macOS 27 asks a person to let the app "bypass the system private window picker" for a whole-screen capture through
   /// this API, and nothing but a click answers that. Either window stays up and takes the keyboard from the tests that
-  /// follow. A capture of our own window (`windowImage`) is unchanged. The same holds for every capture that can take
-  /// in more than our own windows: a screen region without a window id (`E2EFrameBurst`, the folder drop-in's clip: it
-  /// raised the prompt in ui/folders, 2026-11-16) and other apps' windows (`windowsImage`).
+  /// follow. A capture of our own window by its id (`windowImage`) raises neither and is never gated: test 43's emoji
+  /// check measures from it. The same holds for every capture that can take in more than our own windows: a screen
+  /// region without a window id (`E2EFrameBurst`, the folder drop-in's clip: it raised the prompt in ui/folders,
+  /// 2026-11-16) and other apps' windows (`windowsImage`).
   static var screenCaptureAllowed: Bool { screenCaptureSkipReason == nil }
 
   /// The run asked for screen captures: `--e2e-screen-capture`, or `DEW_E2E_SCREEN_CAPTURE=1` in the app's environment.

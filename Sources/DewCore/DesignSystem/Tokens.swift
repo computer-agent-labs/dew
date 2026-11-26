@@ -50,7 +50,7 @@ public enum Metrics {
   public static let leftIconWidth: CGFloat = 25
   public static let tabPadding: CGFloat = 5
   /// A row's favicon from the pill's left edge (padding + the icon slot's margin, 10): the tab column's content edge,
-  /// where the workspace title starts; the applet tiles are as wide as they'd be inset by it (2026-10-01).
+  /// where the workspace title starts.
   public static let tabContentInset: CGFloat = tabPadding + (leftIconWidth - faviconSize) / 2
   public static let subTabIndent: CGFloat = 30
   public static let tabActionCornerRadius: CGFloat = 6

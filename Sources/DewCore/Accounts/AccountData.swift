@@ -162,7 +162,7 @@ public struct AccountDataFolders: Sendable {
   /// aside. Anything the root gets after the move (only a build without accounts of their own writes there) is put aside
   /// in `Left over/`, not given a folder: it's no account's.
   /// `settingsCopied`: called once the Mac's settings are in the moved data's own (`settings.plist`), with what was copied.
-  public func prepare(machineSettings: [String: Any]? = nil,
+  public func prepare(machineSettings: @autoclosure () -> [String: Any]? = nil,
                       settingsCopied: ((_ settings: [String: Any], _ into: URL) -> Void)? = nil) throws -> Registry {
     let fm = FileManager.default
     try fm.createDirectory(at: accountsDirectory, withIntermediateDirectories: true)
@@ -172,6 +172,7 @@ public struct AccountDataFolders: Sendable {
       registry.folders.append(Folder(name: UUID().uuidString, fromBeforeAccounts: true, state: .moving))
       try save(registry)
     }
+    var cachedMachineSettings: [String: Any]??
     for index in registry.folders.indices where registry.folders[index].state == .moving {
       let folder = folderURL(registry.folders[index].name)
       try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -183,10 +184,18 @@ public struct AccountDataFolders: Sendable {
           registry.folders[index].unmovedItems.append(path)
         }
       }
-      if let machineSettings {
+      let resolvedSettings: [String: Any]?
+      if let cached = cachedMachineSettings {
+        resolvedSettings = cached
+      } else {
+        let loaded = machineSettings()
+        cachedMachineSettings = .some(loaded)
+        resolvedSettings = loaded
+      }
+      if let resolvedSettings {
         let file = folder.appendingPathComponent(Self.settingsFileName)
-        Self.copySettings(machineSettings, into: file)
-        settingsCopied?(machineSettings, file)
+        Self.copySettings(resolvedSettings, into: file)
+        settingsCopied?(resolvedSettings, file)
       }
       registry.folders[index].state = .ready
       try save(registry)

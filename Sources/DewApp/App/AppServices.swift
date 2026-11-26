@@ -59,6 +59,8 @@ final class AppServices {
   @ObservationIgnored var hindsight: HindsightService?
   /// Automatic updates (published builds only; installed by `AppDelegate.startUpdates`).
   @ObservationIgnored var updater: AppUpdater?
+  /// "This page's project" for pages served from this Mac (`LocalProjects`).
+  @ObservationIgnored private(set) var localProjects: LocalProjects!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
   /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
@@ -113,8 +115,19 @@ final class AppServices {
     userDataDirectory.appendingPathComponent("Dew.sqlite")
   }
 
+  /// Known early-window size during cold launch before `MainWindowController` attaches `app.window`, avoiding a
+  /// synchronous `NSScreen.screens` IPC inside `preferredBrowserSizeForNewPage`.
+  @ObservationIgnored var earlyWindowSize: CGSize?
+  /// Tiny snapshot of pre-fetched `appState` rows from `LaunchPrefetch` so `PreparedRows` is freed immediately after
+  /// `init` while `start()` avoids synchronous SQLite reads for startup flags. Cleared at the end of `start()`.
+  @ObservationIgnored private var initialAppState: [String: String?]?
+  /// `LockedSection.isEnabled` value under which `SessionStore.loadLibrary` already normalized every workspace.
+  @ObservationIgnored private var normalizedLockedSectionEnabled: Bool?
+
+  /// - Parameter installUserScripts: Pass `false` only when the caller synchronously installs the combined script set
+  ///   (for example via `installPasswords`) in the same main-actor turn before any browser is created.
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard, machineDefaults: UserDefaults? = nil,
-       accountData: AccountData? = nil) throws {
+       accountData: AccountData? = nil, installUserScripts: Bool = true) throws {
     self.engine = engine
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
@@ -143,9 +156,11 @@ final class AppServices {
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
+    initialAppState = early?.rows?.appStateValues
+    normalizedLockedSectionEnabled = LockedSection.isEnabled
     LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
-    try? SessionStore.deleteRowsLeftOut(by: library, in: database)
+    try? SessionStore.deleteRowsLeftOut(by: library, in: database, rows: early?.rows)
     LaunchMarks.mark("services.rowsTidied")
     // A Dew Agent run Dew didn't save on its way out (a crash, a force quit): back from its run journal as a quit would have
     // saved it (`DewAgentRunJournal`). A journal that can't be read never stops a launch.
@@ -162,8 +177,10 @@ final class AppServices {
     preferences = Preferences(defaults: defaults)
     // "Your buttons": a deleted command tweak's buttons go with it (here or by sync); one that's only off stays, hidden.
     library.tweakRemoved.append { [preferences] id in preferences.buttonLayout.removeCommand(UserCommands.id(id)) }
+    let onboardingCompleted = LaunchPrefetch.onboardingState(for: userDataDirectory)?.completed
+      ?? OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed
     tips = Tips(defaults: defaults, isOn: { [preferences] in preferences.enableNudges },
-                newHere: !OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed)
+                newHere: !onboardingCompleted)
     AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     enginePreferences = EnginePreferences(engine: engine, preferences: preferences) { [library] in library.defaultPagePreference }
     actions = BrowserActions(library: library, preferences: preferences)
@@ -172,9 +189,30 @@ final class AppServices {
     downloads = DownloadsModel(scheduler: scheduler)
     LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
+    runtime.preferredBrowserSize = { [weak self] tab in
+      self?.preferredBrowserSize(for: tab) ?? .zero
+    }
+    runtime.onBrowserBeforeLoad = { [weak windows = self.windows] tab, _ in
+      guard let windows else { return }
+      for app in windows.open
+      where !app.isClosed && app.displayedPrimaryTab === tab && !app.requiresSignIn
+         && app.onboarding == nil && app.presentationHold == nil {
+        app.attachPrimaryBrowserImmediately?(tab)
+        break
+      }
+    }
+    runtime.onFirstLoadStarted = { [weak windows = self.windows] tabID in
+      guard let windows else { return }
+      for app in windows.open {
+        (app.mainBrowserContainer as? any PreFirstLoadCoverHiding)?.hidePreFirstLoadCover(for: tabID)
+        (app.sideBrowserContainer as? any PreFirstLoadCoverHiding)?.hidePreFirstLoadCover(for: tabID)
+      }
+    }
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
-    suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"))
+    localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
+    suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"),
+                              preloadedMemory: LaunchPrefetch.takeSuggestionMemory(for: userDataDirectory))
     suggestions.isOn = { [preferences] in preferences.suggestions }
     installSuggestionMakers()
     actions.effects = windows
@@ -184,6 +222,9 @@ final class AppServices {
     // earlier switch of the lane): at once, as before.
     runtime.closesBrowsersAfterCommit = !SidebarDragFixes.closeUnloadsNow
     runtime.holdsClosesAfterCommit = { [weak windows = self.windows] in windows?.open.contains { $0.nextTurnRefreshPending } ?? false }
+    // E2E runs drive pages and count what's loaded and freed: a page loading ahead by itself (`loadPageAfterClosing`)
+    // would be one more. Off there unless the run asks (`DEW_E2E_LOAD_AHEAD=1`); its own spec turns it on.
+    runtime.loadsPageAfterClosing = !TestLaunch.isE2E() || ProcessInfo.processInfo.environment["DEW_E2E_LOAD_AHEAD"] == "1"
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
     // Pointer action: link-command-click, link-shift-click, link-peek
@@ -203,8 +244,30 @@ final class AppServices {
       FaviconLoader.shared.store(image, for: url)
     }
     PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
+    PageScripts.notificationFilterNeeded = preferences.notificationSetting != .all
+    let publishedYouTubeCodec = YouTubeVideoCodec.applies(
+      preferenceOn: PageScripts.youTubeHardwareVideo,
+      hardwareDecodesAV1: PageScripts.effectiveHardwareDecodesAV1)
     LaunchMarks.mark("services.beforeUserScripts")
-    engine.setUserScripts(PageScripts.all)
+    if YouTubeVideoCodec.cachedHardwareDecodesAV1 == nil {
+      YouTubeVideoCodec.warmHardwareAV1Decode { [weak self] supported in
+        Task { @MainActor in
+          guard let self else { return }
+          let resolvedYouTubeCodec = YouTubeVideoCodec.applies(
+            preferenceOn: self.preferences.preferHardwareVideoOnYouTube,
+            hardwareDecodesAV1: supported)
+          guard resolvedYouTubeCodec != publishedYouTubeCodec else { return }
+          if let passwords = self.passwords {
+            passwords.onUserScriptsChanged()
+          } else if installUserScripts {
+            self.engine.setUserScripts(PageScripts.all)
+          }
+        }
+      }
+    }
+    if installUserScripts {
+      engine.setUserScripts(PageScripts.all)
+    }
     LaunchMarks.mark("services.initEnd")
   }
 
@@ -243,22 +306,32 @@ final class AppServices {
     _ = window.toasts.post(Toast(title: "Your changes are saved", icon: "checkmark.circle.fill", iconColorRole: .success))
   }
 
-  func settleLockedSection() {
+  private func readLaunchAppState(_ key: String) -> String? {
+    if let initialAppState { return initialAppState[key] ?? nil }
+    return session.readAppState(key)
+  }
+
+  func settleLockedSection(alreadyNormalized: Bool = false) {
     guard LockedSection.isEnabled else { return }
-    let migrated = session.readAppState(AppStateKey.didMigrateLockedSection) != nil
+    let migrated = readLaunchAppState(AppStateKey.didMigrateLockedSection) != nil
     actions.repairLockedSections(migrating: !migrated)
-    for workspace in library.workspacesArray + library.archivedWorkspacesArray { FolderLayout.normalize(workspace) }
+    if !alreadyNormalized {
+      for workspace in library.workspacesArray + library.archivedWorkspacesArray { FolderLayout.normalize(workspace) }
+    }
     if !migrated {
       // Saved before it's marked done: a quit in between would leave the folders as they were for good. A save that
       // didn't go through (a full disk) leaves it to run again next time.
-      if session.flushSynchronously() { session.writeAppState(AppStateKey.didMigrateLockedSection, "1") }
+      if session.flushSynchronously() {
+        session.writeAppState(AppStateKey.didMigrateLockedSection, "1")
+        initialAppState?[AppStateKey.didMigrateLockedSection] = "1"
+      }
     }
   }
 
   /// Tags become shelves (`TagShelves.settle`), once on this Mac: read off the main actor, added in one change, saved,
   /// then marked done only once saved; a quit or a failed write runs it again next time, adding nothing twice.
   func settleTagShelves() {
-    guard session.readAppState(AppStateKey.didShelveTags) == nil else { return }
+    guard readLaunchAppState(AppStateKey.didShelveTags) == nil else { return }
     Task { @MainActor [weak self] in
       guard let self else { return }
       await TagShelves.settle(history: self.history, library: self.library, session: self.session)
@@ -275,17 +348,28 @@ final class AppServices {
     for app in windows.open { app.dragController.tabList?.rebuildForLockedSectionSwitch() }
   }
 
+  /// Set when cold launch applies `enginePreferences.applyAll()` early before the restored/external browser starts, so
+  /// `start(later:)` skips a duplicate pass over every engine preference.
+  var didApplyInitialEnginePreferences = false
+
+  func applyInitialEnginePreferencesIfNeeded() {
+    guard !didApplyInitialEnginePreferences else { return }
+    didApplyInitialEnginePreferences = true
+    enginePreferences.applyAll()
+  }
+
   /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).
   /// `later`: where the background parts the window doesn't show start (Hindsight's watch, the suspension pass, the
   /// flight recorder's file load, the memory watch, the connection watch): at a launch, after the window's first frame
   /// (`LaunchAfterShow.service`); by default, here.
   func start(later: @MainActor (String, @escaping () -> Void) -> Void = { $1() }) {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
-    enginePreferences.applyAll()
+    applyInitialEnginePreferencesIfNeeded()
     let ws = actions.ensureWorkspaceExists()
     actions.ensureSharedWithMe()
     // Quick: always there, nothing in it locked (a Mac on an earlier build may have sent one).
-    actions.ensureQuick().settleQuick()
+    let quick = actions.ensureQuick()
+    if quick.settleQuick() { FolderLayout.normalize(quick) }
     // Agents (2026-11-17): always there, between Quick and Shared with me.
     // Agents: always there, after Junk drawer, in a build with agents (`AppExtras`).
     if AppExtras.isPresent { actions.ensureAgents() }
@@ -304,11 +388,14 @@ final class AppServices {
     }
     LockedSection.isEnabled = preferences.lockedSectionEnabled
     preferences.onClassicSidebarChange = { [weak self] in self?.lockedSectionSwitched() }
-    settleLockedSection()
+    let alreadyNormalized = normalizedLockedSectionEnabled == LockedSection.isEnabled
+    normalizedLockedSectionEnabled = nil
+    settleLockedSection(alreadyNormalized: alreadyNormalized)
     settleTagShelves()
-    if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
+    if ws.tabs.isEmpty && library.workspaces.count == 1 && readLaunchAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }
+    initialAppState = nil
     // A save that doesn't go through (a full disk) is tried again; the person is told once, and when it's saved.
     session.onSaveFailure = { [weak self] failure in self?.showSaveFailure(failure) }
     session.onSaveRecovered = { [weak self] in self?.showSaveRecovered() }
@@ -358,10 +445,15 @@ final class AppServices {
         MainActor.assumeIsolated { runtime?.errorRetry.refreshAll() }
       })
     }
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      await self.historyIndex.load(from: self.history)
-      self.commandSystem?.prewarmLazySearch()
+    // History index load and Lazy Search prewarm aren't needed for the window's first frame (`LaunchAfterShow.service`).
+    later("services.historyIndex") { [weak self] in
+      guard let self, !self.stopped else { return }
+      self.historyIndexLoadTask = Task { @MainActor [weak self] in
+        guard let self, !self.stopped else { return }
+        await self.historyIndex.load(from: self.history)
+        guard !Task.isCancelled, !self.stopped else { return }
+        self.commandSystem?.prewarmLazySearch()
+      }
     }
   }
 
@@ -391,8 +483,8 @@ final class AppServices {
   @ObservationIgnored private(set) lazy var reportDiagnostics = ReportDiagnosticsProvider(services: self)
   /// Renderers' sites, looked up every fifth sample (asking every page for its renderers costs more than the rest).
   @ObservationIgnored private var rendererSites: [Int32: String] = [:]
-  /// Starts due: the first sample looks the sites up.
-  @ObservationIgnored private var samplesSinceSites = 5
+  /// Look up renderer sites on the fifth sample (avoid a `DEW_MSG_PROCESS` IPC burst across all renderers at t = 30 s).
+  @ObservationIgnored private var samplesSinceSites = 0
   private static var notedLaunch = false
   @ObservationIgnored private var healthObservers: [any NSObjectProtocol] = []
   @ObservationIgnored private var memoryPressureSource: DispatchSourceMemoryPressure?
@@ -404,6 +496,8 @@ final class AppServices {
   /// Agents' next sweep (`sweepAgentThreads`), and Dew coming to the front's.
   @ObservationIgnored private var agentSweepTimer: Task<Void, Never>?
   @ObservationIgnored private var agentSweepObserver: (any NSObjectProtocol)?
+  @ObservationIgnored private var historyIndexLoadTask: Task<Void, Never>?
+  @ObservationIgnored private var stopped = false
   @ObservationIgnored private var connectivityStarted = false
   @ObservationIgnored private var flightRecorderLoadStarted = false
 
@@ -416,6 +510,9 @@ final class AppServices {
   /// runs any more (timers, live sync, autosave after a last flush, the backend), and what the engine does while its
   /// pages close isn't saved (as at quit).
   func stop() {
+    stopped = true
+    historyIndexLoadTask?.cancel()
+    historyIndexLoadTask = nil
     memoryBudgetTimer?.cancel()
     suspensionTimer?.cancel()
     agentSweepTimer?.cancel()
@@ -440,6 +537,9 @@ final class AppServices {
     runtime.onVisitRecorded = nil
     runtime.onHistoryTitleUpdated = nil
     runtime.onFavicon = nil
+    runtime.onFirstLoadStarted = nil
+    runtime.onBrowserBeforeLoad = nil
+    runtime.discardSpareBrowser()
   }
 
   /// After the switch: the systems built on this data let go of it and of each other (they hold each other, and the
@@ -497,8 +597,13 @@ final class AppServices {
     source.resume()
     memoryPressureSource = source
     memoryBudgetTimer = Task { @MainActor [weak self] in
+      var firstTick = true
       while true {
-        do { try await Task.sleep(for: .seconds(FlightRecorder.sampleInterval)) } catch { return }
+        // Delay the first periodic census cleanly past the initial post-launch fresh-idle window (and well before
+        // 2-min settled idle); macOS memory pressure notifications (`memoryPressureSource`) still fire immediately.
+        let delay = firstTick ? max(FlightRecorder.sampleInterval, 75) : FlightRecorder.sampleInterval
+        firstTick = false
+        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
         guard let self else { return }
         // Off (`--no-flight-recorder`): as before the recorder, a census only for the memory budget.
         guard FlightRecorder.isEnabled else {
@@ -589,11 +694,91 @@ final class AppServices {
     flightRecorder.stop()
   }
 
+  func preferredBrowserSizeForNewPage(in app: AppState, inSide: Bool) -> CGSize {
+    let container = inSide ? app.sideBrowserContainer : app.mainBrowserContainer
+    if let container, container.window === app.window, !container.isHiddenOrHasHiddenAncestor {
+      let size = (container as? any BrowserPaneSizing)?.currentPageSize ?? container.bounds.size
+      if size.width >= 50, size.height >= 50 {
+        return size
+      }
+    }
+    let winSize: CGSize
+    if !app.showsWelcomeCard, let frame = app.window?.frame, frame.size.width >= 300, frame.size.height >= 200 {
+      winSize = frame.size
+    } else if let earlySize = earlyWindowSize, earlySize.width >= 300, earlySize.height >= 200 {
+      winSize = earlySize
+    } else if let saved = defaults.string(forKey: MainWindowController.frameKey).map(NSRectFromString) {
+      winSize = WindowPlacement.restoredFrame(
+        saved,
+        displays: NSScreen.screens.map(\.visibleFrame),
+        fallback: NSScreen.main?.visibleFrame,
+        minSize: Metrics.windowMinSize
+      ).size
+    } else {
+      winSize = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1440, height: 900)
+    }
+    var input = ShellGeometry.Input(app: app, size: winSize)
+    if app.window == nil, winSize.width < LayoutState.smallWindowWidthThreshold {
+      input.sidebarDocked = false
+    }
+    if inSide, !app.rightPanel.showing, app.rightPanel.openWidth > 0 {
+      input.rightPanelWidth = app.rightPanel.openWidth
+      input.rightPanelOverlay = false
+    }
+    let geo = ShellGeometry(input)
+    let rect = inSide ? (geo.sideContent ?? geo.mainContent) : geo.mainContent
+    let outline = geo.cornerRadius > 0 ? 2 * ShellGeometry.cardOutlineInset : 0
+    let size = CGSize(width: rect.size.width - outline, height: rect.size.height - outline)
+    return size.width >= 50 && size.height >= 50 ? size : .zero
+  }
+
+  /// Set when cold launch pre-spawns an external-link browser before `MiniWindowController` opens so `preferredBrowserSize`
+  /// seeds the exact mini-window content size on first create (zero post-open resize).
+  var earlyExternalMiniWindowSize: CGSize?
+
+  private func preferredBrowserSize(for tab: BrowserTab) -> CGSize {
+    let outlineInset = 2 * ShellGeometry.cardOutlineInset
+    if let miniWindow = miniWindows.window(for: tab.id),
+       let raw = miniWindow.contentView?.bounds.size,
+       raw.width >= 100, raw.height >= 120 {
+      if tab.liveState.isFullscreen { return raw }
+      return CGSize(
+        width: max(50, raw.width - 16 - outlineInset),
+        height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)
+      )
+    }
+    if tab.liveState.miniWindowID != nil {
+      let saved = defaults.string(forKey: MiniWindowRegistry.sizeKey).map(NSSizeFromString)
+      let raw = (saved?.width ?? 0) >= 400 && (saved?.height ?? 0) >= 400 ? saved! : CGSize(width: 600, height: 600)
+      if tab.liveState.isFullscreen { return raw }
+      return CGSize(
+        width: max(50, raw.width - 16 - outlineInset),
+        height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)
+      )
+    }
+    if tab.liveState.launchLinkOriginalURL != nil, let raw = earlyExternalMiniWindowSize,
+       raw.width >= 100, raw.height >= 120 {
+      return CGSize(
+        width: max(50, raw.width - 16 - outlineInset),
+        height: max(50, raw.height - MiniWindowRegistry.headerHeight - 8 - outlineInset)
+      )
+    }
+    let hosting = windows.open.first { $0.activeApplet === tab }
+      ?? tab.workspace.flatMap(windows.window(showing:))
+      ?? windows.active
+    if let app = hosting {
+      return preferredBrowserSizeForNewPage(in: app, inSide: tab.displayInSideView)
+    }
+    return .zero
+  }
+
   private func startSuspensionTimer() {
     suspensionTimer = Task { @MainActor [weak self] in
       while true {
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
         guard let self else { return }
+        // The pass checks the preference itself: the page after the one on screen is read again either way.
+        guard self.runtime.loadedTabCount > 0 else { continue }
         self.runtime.runSuspensionPass()
       }
     }

@@ -279,6 +279,11 @@ public final class CommandEnvironment {
     definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
   }
 
+  /// Human-readable title for any command, falling back to shortcut-only names for Settings-only commands.
+  public func commandTitle(for id: CommandID) -> String? {
+    row(id)?.title ?? Commands.shortcutOnlyName(id, rowTitles: [:])
+  }
+
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {
     row.fixedShortcut.map(shortcuts.keycaps(for:)) ?? shortcuts.keycaps(for: id)
@@ -299,12 +304,14 @@ public final class CommandEnvironment {
     let override = keyboard.overrideMode
     let appFieldFocused: Bool = {
       switch snapshot.responder {
-      case .webContent, .window: return false
+      case .webContent, .window, .findField: return false
       case .textField, .devTools, .extensionPopup: return true
       }
     }()
-    // Typing in a web view — a page or an extension popup: no Dew shortcuts.
+    // Typing in a web view — a page or an extension popup — or in the find bar's field over a
+    // page: no Dew shortcuts.
     let webViewFocused = ((snapshot.isWebContent && !overPageTyping) || snapshot.responder == .extensionPopup) && snapshot.editableFocused
+      || (snapshot.responder == .findField && !overPageTyping)
     if case .miniWindow(let tabID) = snapshot.window {
       // A sign-in popup over the mini-window's page: its own commands, like the main window's.
       if context.popupModalTabID != nil { return (!webViewFocused || override) && !appFieldFocused ? .popup : nil }
@@ -472,13 +479,18 @@ public final class CommandEnvironment {
       ]), large: false))
   }
 
-  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching style also moves
-  /// "When shortcuts clash" to the new style's default, unless it was picked by hand (2026-11-09).
+  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Traditional turns
+  /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
+  /// clash" to the new style's default, unless it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {
     var updated = settings.settings
     let switched = updated.shortcutMappingMode != mode
     updated.shortcutMappingMode = mode
-    if mode == .modern { updated.enableSingleKeyShortcuts = true }
+    if mode == .modern {
+      updated.enableSingleKeyShortcuts = true
+    } else if switched {
+      updated.enableSingleKeyShortcuts = false
+    }
     if switched, !updated.shortcutPreferenceSetByHand {
       updated.shortcutPreference = CommandSettings.defaultShortcutPreference(for: mode)
     }

@@ -4,26 +4,26 @@ import CoreGraphics
 /// free place: `places`) in rows of three, row by row. Four places share one row of four instead of three and one on a
 /// row of its own, while each tile stays at least as wide as it is tall; a narrower sidebar keeps
 /// three and one. Five or six go back to rows of three. The outer tiles sit on a selected page's edges: `width` is the
-/// grid's, and the columns share what's left after the tiles (`columnSpacing`). One applet spans two columns, the "+"
+/// grid's, and the tiles share what's left after the 8 pt gaps (`columnSpacing`). One applet spans two columns, the "+"
 /// the third (`columnRange`).
 /// A resize drag past the narrowest sidebar (letting go there hides it) hides the columns that no longer fit and the rest
 /// grow to fill the row (`shownColumns`).
 public enum AppletGrid {
   public static let tileHeight: CGFloat = 42
-  /// Between the rows.
-  public static let rowSpacing: CGFloat = 6
+  /// Between the rows: the same 8 pt as between the columns.
+  public static let rowSpacing: CGFloat = 8
   /// The narrowest a tile gets in a row of four (as wide as it is tall).
   public static let minFourTileWidth: CGFloat = tileHeight
   /// The grid at the narrowest sidebar: the sidebar less its workspace column (44 pt) and three 8 pt margins
   /// (`SidebarView`).
   public static let narrowestWidth: CGFloat = Metrics.sidebarMinWidth - Metrics.workspaceTilePitch - 3 * 8
-  /// The narrowest a tile gets: in a row of three at the narrowest sidebar (36.7 pt).
+  /// The narrowest a tile gets: in a row of three at the narrowest sidebar (42 pt).
   public static let minTileWidth: CGFloat = tileWidth(columns: 3, width: narrowestWidth)
 
-  /// Between the columns: `rowSpacing` plus the favicons' inset at both ends of the row, shared by its gaps (16 pt for
-  /// three columns, 12.7 for four).
+  /// Between the columns: `rowSpacing`, in rows of three or four, so every gap in the grid is the same; the tiles share
+  /// the rest of the row.
   public static func columnSpacing(columns: Int) -> CGFloat {
-    rowSpacing + 2 * Metrics.tabContentInset / CGFloat(max(1, columns - 1))
+    rowSpacing
   }
 
   public static func tileWidth(columns: Int, width: CGFloat) -> CGFloat {

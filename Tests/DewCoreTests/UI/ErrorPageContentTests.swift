@@ -59,9 +59,10 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(p.action, .editURL)
   }
 
-  func testOnlyABlockedPageShowsDewsCardInAMiniWindow() {
+  func testOnlyABlockedPageAndACertificateWarningShowDewsCardInAMiniWindow() {
     XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -22))
-    for code in [-105, -106, -302, -301, -200, -3] {
+    XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -200), "a certificate warning: Chromium's page has no way past")
+    for code in [-105, -106, -302, -301, -3] {
       XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: code), "\(code): Chromium's own page, which retries")
     }
   }
@@ -108,22 +109,28 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(ssl.title, "This connection is not secure.")
     XCTAssertEqual(ssl.text, "We can't connect safely to example.com due to something called an \"SSL error\".")
     for code in [-200, -202, -219, -299] {
-      let cert = try XCTUnwrap(page(code))
-      XCTAssertEqual(cert.icon, "✋")
-      XCTAssertEqual(cert.title, "This connection is not private")
-      XCTAssertEqual(cert.action, .forceReload)
-      XCTAssertTrue(cert.text.contains("“www.example.com”"))
-      XCTAssertFalse(cert.text.contains("only allows secure connections"))
-      // A host that only allows secure connections (HSTS): no Ignore and Continue, and why.
+      // The warning (Chrome's committed interstitial): Go back to the page they were on (Edit Link with none), and
+      // Continue anyway.
       for canGoBack in [true, false] {
+        let cert = try XCTUnwrap(page(code, canGoBack: canGoBack))
+        XCTAssertEqual(cert.icon, "✋")
+        XCTAssertEqual(cert.title, "This connection isn't private")
+        XCTAssertEqual(cert.action, canGoBack ? .backToSafety : .editURL, "\(code), canGoBack \(canGoBack)")
+        XCTAssertEqual(cert.proceed, .continueAnyway)
+        XCTAssertEqual(cert.text, "www.example.com's certificate isn't valid, so someone could be pretending to be it.")
+        // A host that only allows secure connections (HSTS): no Continue anyway, and why.
         let strict = try XCTUnwrap(ErrorPageContent.make(code: code, url: URL(string: "https://www.example.com/a")!, canGoBack: canGoBack,
                                                          seed: 1, noWayPast: true))
-        XCTAssertEqual(strict.action, canGoBack ? .goBack : .editURL, "\(code), canGoBack \(canGoBack)")
+        XCTAssertEqual(strict.action, canGoBack ? .backToSafety : .editURL, "\(code), canGoBack \(canGoBack)")
+        XCTAssertNil(strict.proceed)
         XCTAssertEqual(strict.text, "www.example.com only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
       }
+      XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: code), "a mini-window shows the warning, not Chromium's page")
     }
-    XCTAssertEqual(try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true)).action, .reload,
-                   "only a certificate error's card changes")
+    let other = try XCTUnwrap(ErrorPageContent.make(code: -107, url: nil, canGoBack: false, seed: 1, noWayPast: true))
+    XCTAssertEqual(other.action, .reload, "only a certificate error's card changes")
+    XCTAssertNil(other.proceed)
+    XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: -107))
     XCTAssertEqual(ErrorPageContent.certificateDescription(host: nil, noWayPast: true),
                    "This site only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
     let client = try XCTUnwrap(page(-110))

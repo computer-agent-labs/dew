@@ -153,6 +153,7 @@ final class SlowPageTests: XCTestCase {
     runtime.ensureBrowser(for: tab)
     let live = tab.liveState
     let since = try XCTUnwrap(live.navigationPendingSince, "pending")
+    XCTAssertFalse(live.startedFirstLoad, "pending navigation without document commit keeps pre-paint cover for SlowPage")
     XCTAssertEqual(runtime.browser(for: tab)?.state.pendingNavigationURL, url)
     XCTAssertTrue(live.loadState.isLoading)
     XCTAssertTrue(live.showSlowPageIfDue(now: since.addingTimeInterval(20), pendingURL: runtime.browser(for: tab)?.state.pendingNavigationURL))
@@ -160,10 +161,46 @@ final class SlowPageTests: XCTestCase {
     XCTAssertNil(live.navigationPendingSince)
     XCTAssertNil(runtime.browser(for: tab)?.state.pendingNavigationURL)
     if case .stopped(let r) = live.slowPagePhase { XCTAssertEqual(r.url, url) } else { XCTFail("stopped: \(live.slowPagePhase)") }
-    // Another page that commits: gone.
+    // Another page that commits: gone, and startedFirstLoad lifts immediately on commit.
     runtime.navigate(tab, to: URL(string: "https://github.com/dewbrowser")!)
+    XCTAssertTrue(live.startedFirstLoad, "real main document commit clears pre-paint cover immediately")
     XCTAssertEqual(live.slowPagePhase, .none)
     XCTAssertFalse(live.slowPageKeepsAreaEmpty)
+  }
+
+  /// Main document commit clears `startedFirstLoad` immediately even while the page stays at `.loading(0.1)`
+  /// (`nocontent.test`), whereas `about:blank` and `chrome-error://` commits leave `startedFirstLoad` false.
+  func testStartedFirstLoadLiftsOnRealCommitWhileStillLoading() throws {
+    let engine = MockBrowserEngine(loadDuration: .zero)
+    let library = BrowserLibrary()
+    let ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "slow-commit-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: actions.preferences, history: nil)
+
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://nocontent.test/stream")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    XCTAssertTrue(tab.liveState.loadState.isLoading, "nocontent.test stays loading at 0.1")
+    XCTAssertTrue(tab.liveState.startedFirstLoad, "real document commit lifts startedFirstLoad before progress > 0.1")
+
+    let slowEngine = MockBrowserEngine(loadDuration: .seconds(10))
+    let slowLibrary = BrowserLibrary()
+    let slowWS = Workspace(title: "W2")
+    slowLibrary.addToWorkspaces(slowWS)
+    slowLibrary.currentWorkspace = slowWS
+    let slowActions = BrowserActions(library: slowLibrary, preferences: Preferences(defaults: UserDefaults(suiteName: "slow-neg-\(UUID())")!),
+                                     effects: RecordingEffects())
+    let slowRuntime = TabRuntime(engine: slowEngine, library: slowLibrary, actions: slowActions, preferences: slowActions.preferences, history: nil)
+
+    let blankTab = try XCTUnwrap(slowActions.createTab(in: slowWS, url: URL(string: "ABOUT:BLANK")!, switchToTab: false))
+    slowRuntime.ensureBrowser(for: blankTab)
+    XCTAssertFalse(blankTab.liveState.startedFirstLoad, "about:blank commit keeps startedFirstLoad false while loading")
+
+    let errorTab = try XCTUnwrap(slowActions.createTab(in: slowWS, url: URL(string: "chrome-error://chromewebdata/")!, switchToTab: false))
+    slowRuntime.ensureBrowser(for: errorTab)
+    XCTAssertFalse(errorTab.liveState.startedFirstLoad, "chrome-error commit keeps startedFirstLoad false while loading")
   }
 }
 

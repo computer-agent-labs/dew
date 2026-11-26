@@ -41,6 +41,8 @@ fi
 # catalog made (AppIcon, or AppIconDev in local builds), not five more copies of the catalog. The bundle's date is touched:
 # macOS keeps an app's icon until that changes, and rsync keeps the built one's.
 ICON="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$APP/Contents/Info.plist" 2>/dev/null || true)"
+CEF_ORIG="@executable_path/../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+CEF_HELPER="@executable_path/../../../Chromium Embedded Framework.framework/Chromium Embedded Framework"
 for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Plugin)" "Dew Helper (Alerts)"; do
   rsync -a --delete "$PRODUCTS/$H.app" "$FW_DIR/"
   if [[ -n "$ICON" && -f "$APP/Contents/Resources/$ICON.icns" ]]; then
@@ -49,6 +51,11 @@ for H in "Dew Helper" "Dew Helper (GPU)" "Dew Helper (Renderer)" "Dew Helper (Pl
     /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$FW_DIR/$H.app/Contents/Info.plist" 2>/dev/null || true
     /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string $ICON" "$FW_DIR/$H.app/Contents/Info.plist"
     touch -c "$FW_DIR/$H.app"
+  fi
+  install_name_tool -change "$CEF_ORIG" "$CEF_HELPER" "$FW_DIR/$H.app/Contents/MacOS/$H"
+  if [[ -f "$FW_DIR/$H.app/Contents/MacOS/$H.debug.dylib" ]]; then
+    install_name_tool -change "$CEF_ORIG" "$CEF_HELPER" "$FW_DIR/$H.app/Contents/MacOS/$H.debug.dylib"
+    codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app/Contents/MacOS/$H.debug.dylib" >/dev/null
   fi
   codesign --force --sign "$IDENTITY" --timestamp=none "$FW_DIR/$H.app" >/dev/null
 done
@@ -64,6 +71,69 @@ if [[ -f "$PRODUCTS/dew" ]]; then
   mkdir -p "$APP/Contents/Helpers"
   ditto "$PRODUCTS/dew" "$APP/Contents/Helpers/dew"
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/Helpers/dew" >/dev/null
+fi
+# Dew ships arm64 only (`project.yml: ARCHS = arm64`); strip unused x86_64 slices from FAT embedded frameworks.
+thin_arm64_binary() {
+  local bin="$1"
+  [[ -e "$bin" ]] || return 1
+  local resolved="${bin:A}"
+  local archs
+  archs="$(lipo -archs "$resolved" 2>/dev/null || true)"
+  [[ " $archs " == *" x86_64 "* && " $archs " == *" arm64 "* ]] || return 1
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/dew-arm64.XXXXXX")"
+  lipo -thin arm64 "$resolved" -output "$tmp" || { rm -f "$tmp"; return 1; }
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$resolved"
+}
+SQLCIPHER_FW="$FW_DIR/SQLCipher.framework"
+if [[ -e "$SQLCIPHER_FW/SQLCipher" ]]; then
+  chmod -R u+w "$SQLCIPHER_FW"
+  if thin_arm64_binary "$SQLCIPHER_FW/SQLCipher"; then
+    if [[ "$IDENTITY" == "-" ]]; then
+      codesign --force --sign "$IDENTITY" --timestamp=none "$SQLCIPHER_FW" >/dev/null
+    fi
+  fi
+fi
+SPARKLE_FW="$FW_DIR/Sparkle.framework"
+if [[ -d "$SPARKLE_FW/Versions/B" ]]; then
+  chmod -R u+w "$SPARKLE_FW"
+  # Dew is not sandboxed (release packaging's `sign_sparkle`); drop unused XPCServices and x86_64 slices.
+  sparkle_changed=0
+  if [[ -d "$SPARKLE_FW/Versions/B/XPCServices" ]]; then
+    rm -rf "$SPARKLE_FW/Versions/B/XPCServices"
+    sparkle_changed=1
+  fi
+  AUTOU_ENT=""
+  {
+    if [[ -f "$SPARKLE_FW/Versions/B/Autoupdate" ]]; then
+      AUTOU_ENT="$(mktemp "${TMPDIR:-/tmp}/sparkle-autoupdate-ent.XXXXXX")"
+      if ! codesign -d --entitlements :- "$SPARKLE_FW/Versions/B/Autoupdate" > "$AUTOU_ENT" 2>/dev/null || [[ ! -s "$AUTOU_ENT" ]]; then
+        rm -f "$AUTOU_ENT"
+        AUTOU_ENT=""
+      fi
+    fi
+    for sp_bin in "$SPARKLE_FW/Versions/B/Sparkle" "$SPARKLE_FW/Versions/B/Autoupdate" "$SPARKLE_FW/Versions/B/Updater.app/Contents/MacOS/Updater"; do
+      if thin_arm64_binary "$sp_bin"; then
+        sparkle_changed=1
+      fi
+    done
+    if (( sparkle_changed )) || [[ "$IDENTITY" != "-" ]]; then
+      if [[ -f "$SPARKLE_FW/Versions/B/Autoupdate" ]]; then
+        if [[ -n "$AUTOU_ENT" ]]; then
+          codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$AUTOU_ENT" "$SPARKLE_FW/Versions/B/Autoupdate" >/dev/null
+        else
+          codesign --force --sign "$IDENTITY" --timestamp=none "$SPARKLE_FW/Versions/B/Autoupdate" >/dev/null
+        fi
+      fi
+      if [[ -d "$SPARKLE_FW/Versions/B/Updater.app" ]]; then
+        codesign --force --sign "$IDENTITY" --timestamp=none "$SPARKLE_FW/Versions/B/Updater.app" >/dev/null
+      fi
+      codesign --force --sign "$IDENTITY" --timestamp=none "$SPARKLE_FW" >/dev/null
+    fi
+  } always {
+    [[ -n "$AUTOU_ENT" ]] && rm -f "$AUTOU_ENT"
+  }
 fi
 if [[ "$IDENTITY" != "-" ]]; then
   for fw in "$FW_DIR"/Dew*.framework(N) "$FW_DIR"/SQLCipher.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
@@ -99,4 +169,7 @@ printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$shown" "$show
 /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$ALERTS/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$ALERTS/Contents/Info.plist"
 codesign --force --sign "$IDENTITY" --timestamp=none "$ALERTS" >/dev/null
+if [[ -f "$APP/Contents/MacOS/Dew.debug.dylib" ]]; then
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/Dew.debug.dylib" >/dev/null
+fi
 codesign --force --sign "$IDENTITY" --timestamp=none --entitlements "$ROOT/Config/Dew.entitlements" "$APP" >/dev/null

@@ -150,8 +150,8 @@ final class TabDragRulesTests: XCTestCase {
     XCTAssertEqual(Array(rows.prefix(5)), ["header.main", "lockDrop", "actions", "create.main", "empty.main"],
                    "the same rows, and Main's drop area stands for the empty Main")
     a.displayInSideView = true
-    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(3).map(\.debugID),
-                   ["lockDrop", "actions", "create.main"],
+    XCTAssertEqual(SidebarRowsBuilder.rows(for: ws, drag: nil).prefix(2).map(\.debugID),
+                   ["actions", "create.main"],
                    "an empty Main without a drag: the button alone under the hairline (no label without Main pages)")
   }
 
@@ -181,9 +181,10 @@ final class TabDragRulesTests: XCTestCase {
   func testRowsWithoutDrag() {
     let a = tab("a"); tab("a1", parent: a); let b = tab("b"); b.displayInSideView = true
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil).map(\.debugID)
-    // ("Drop here to lock" stays above the hairline until a page is locked: 2026-11-18.)
-    XCTAssertEqual(Array(rows.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
+    XCTAssertEqual(Array(rows.prefix(3)), ["header.main", "actions", "create.main"])
     XCTAssertEqual(Array(rows.suffix(3)), ["header.side", "create.side", "tab.\(b.id).side"])
+    let revealed = SidebarRowsBuilder.rows(for: ws, drag: nil, revealLockDropArea: true).map(\.debugID)
+    XCTAssertEqual(Array(revealed.prefix(4)), ["header.main", "lockDrop", "actions", "create.main"])
     a.collapseChildren = true
     let collapsed = SidebarRowsBuilder.rows(for: ws, drag: nil).compactMap(\.tab).map(\.title)
     XCTAssertEqual(collapsed, ["a", "b"])
@@ -861,6 +862,65 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b", "c"])
     XCTAssertTrue(ws.primaryTab === b)
     XCTAssertTrue(effects.unloaded.contains(b))
+  }
+
+  /// The page the runtime loads ahead (`pageAfterClosing`) is the one marking the shown page as done really shows: the
+  /// next page, else the one before; a subpage's family first; past the subpages going with it; past none that stay
+  /// (locked); the page used last after a change the person didn't make.
+  func testPageAfterClosingIsThePageMarkingItAsDoneShows() {
+    struct Row { let name: String; let tabs: [(String, String?)]; let shown: String; let byPerson: Bool; let locked: String?; let expected: String }
+    let rows = [
+      Row(name: "middle: the next", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "b", byPerson: true, locked: nil, expected: "c"),
+      Row(name: "last: the one before", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: true, locked: nil, expected: "b"),
+      Row(name: "its subpages go with it", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, locked: nil, expected: "b"),
+      Row(name: "a locked subpage stays", tabs: [("a", nil), ("a1", "a"), ("b", nil)], shown: "a", byPerson: true, locked: "a1", expected: "a1"),
+      Row(name: "a subpage: its sibling", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a1", byPerson: true, locked: nil, expected: "a2"),
+      Row(name: "a last subpage: the one before", tabs: [("a", nil), ("a1", "a"), ("a2", "a"), ("b", nil)], shown: "a2", byPerson: true, locked: nil, expected: "a1"),
+      Row(name: "not the person's: the page used last", tabs: [("a", nil), ("b", nil), ("c", nil)], shown: "c", byPerson: false, locked: nil, expected: "a"),
+    ]
+    for (r, row) in rows.enumerated() {
+      ws = Fixture.workspace(row.name, in: library)
+      library.currentWorkspace = ws
+      var made: [String: BrowserTab] = [:]
+      for (name, parent) in row.tabs { made[name] = tab(name, parent: parent.flatMap { made[$0] }) }
+      if let locked = row.locked { made[locked]!.locked = true }
+      // Each row's pages used after the earlier rows' (the page used last is looked for in every workspace, and an earlier
+      // row's page shown after its close was stamped now).
+      for (i, (name, _)) in row.tabs.enumerated() { made[name]!.lastAccessed = Date().addingTimeInterval(Double(1_000 * (r + 1) - i)) }
+      let shown = made[row.shown]!
+      actions.goToTab(shown)
+      // A change the person didn't make (a workspace switch that followed a page, a page closing itself).
+      if !row.byPerson { actions.voluntaryChange = false }
+      shown.lastAccessed = Date()
+      let predicted = actions.pageAfterClosing(shown)
+      XCTAssertEqual(predicted?.title, row.expected, row.name)
+      actions.removeTab(shown)
+      XCTAssertTrue(ws.primaryTab === predicted, "\(row.name): closing shows \(ws.primaryTab?.title ?? "nothing")")
+    }
+
+    // The reviews' cases: a last subpage under a collapsed page (the page opens as it goes: its sibling before, not the
+    // page), and the page used last when that's a subpage going with the page closed.
+    ws = Fixture.workspace("collapsed", in: library)
+    library.currentWorkspace = ws
+    let p = tab("p"), p1 = tab("p1", parent: p), p2 = tab("p2", parent: p)
+    tab("q")
+    actions.goToTab(p2)
+    p.collapseChildren = true
+    XCTAssertTrue(actions.pageAfterClosing(p2) === p1)
+    actions.removeTab(p2)
+    XCTAssertTrue(ws.primaryTab === p1)
+
+    ws = Fixture.workspace("used last", in: library)
+    library.currentWorkspace = ws
+    let r = tab("r"), r1 = tab("r1", parent: r), s1 = tab("s")
+    actions.goToTab(r)
+    actions.voluntaryChange = false
+    s1.lastAccessed = Date().addingTimeInterval(100_000)
+    r1.lastAccessed = Date().addingTimeInterval(200_000)
+    r.lastAccessed = Date().addingTimeInterval(300_000)
+    XCTAssertTrue(actions.pageAfterClosing(r) === s1, "not r1: it goes with r")
+    actions.removeTab(r)
+    XCTAssertTrue(ws.primaryTab === s1)
   }
 
   func testRemoveParentTakesSameAreaChildrenAndUndoRestoresFamily() {

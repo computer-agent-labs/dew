@@ -127,7 +127,7 @@ struct OpenInWorkspaceList: View {
           LazyVStack(spacing: 0) {
             Color.clear.frame(height: 0).id(Self.topID)
             ForEach(workspaces) { workspace in
-              OpenInWorkspaceRow(workspace: workspace, isDefault: !session.remember && workspace === current, remember: session.remember,
+              OpenInWorkspaceRow(workspace: workspace, isDefault: !session.remember && workspace === current, remember: session.remember && !workspace.isAgents,
                                  highlighted: !trimmed.isEmpty && workspace === workspaces.first, hiddenCount: session.scrollResetRequest) {
                 go(workspace, session.remember)
               }

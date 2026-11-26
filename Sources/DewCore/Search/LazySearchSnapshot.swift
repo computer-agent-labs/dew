@@ -56,7 +56,16 @@ public struct LazySearchSnapshot: Sendable {
   /// `history` is the one last indexed, older than the app's (`capture(indexedHistoryOnly:)`).
   public var historyBehind = false
   /// Sites' names and searches from `history`, when the cache had them built (else the model reads history for them).
-  public var siteIndex: SiteSearch.SiteIndex?
+  public var siteIndex: SiteSearch.SiteIndex? {
+    didSet { siteIndexFromCache = false }
+  }
+  /// True only when `siteIndex` was populated from `env.lazySearchCache` (cleared on any external override).
+  private(set) var siteIndexFromCache = false
+
+  private mutating func setCachedSiteIndex(_ index: SiteSearch.SiteIndex?) {
+    siteIndex = index
+    siteIndexFromCache = index != nil
+  }
   public var currentWorkspaceTopHits: [HistoryEntry]
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
@@ -210,6 +219,7 @@ public struct LazySearchSnapshot: Sendable {
     var tabByID: [UUID: TabSummary] = [:]
     var entryIndex: [Int?] = []
     var candidates: [LazySearchRanking.SearchCandidate] = []
+    var candidateAddressKeys: [String] = []
     var tokens: [UUID: TabTokens] = [:]
   }
 
@@ -232,6 +242,8 @@ public struct LazySearchSnapshot: Sendable {
   /// Ranked domains for inline autocompletion.
   public private(set) var domains: [String] = []
   public private(set) var domainSet: Set<String> = []
+  /// Catalog app IDs matched by `domains` (precomputed off-main with `domains` so typing skips rescanning every domain).
+  public private(set) var domainAppIDs: Set<String>?
 
   public init(workspaces: [WorkspaceSummary] = [], currentWorkspaceID: UUID? = nil, tabs: [TabSummary] = [], recentlyClosedTabs: [TabSummary] = [],
               primaryTabID: UUID? = nil, secondaryTabID: UUID? = nil, history: [HistoryEntry] = [],
@@ -252,13 +264,16 @@ public struct LazySearchSnapshot: Sendable {
     var candidates: HistoryCandidates
     /// Tokens of tab candidates from the previous presentation (retitled / new tabs are tokenised).
     var tabTokens: [UUID: TabTokens] = [:]
+    var pendingTabIDs: Set<UUID>? = nil
+    var domainSet: Set<String>? = nil
   }
 
-  /// A tab candidate's tokenised title / URL.
+  /// A tab candidate's tokenised title / URL and normalised shelf address key (reused across presentations).
   struct TabTokens: Sendable {
     var title: String
     var url: URL
     var tokens: LazySearchRanking.CandidateTokens
+    var addressKey: String
   }
 
   /// The tab candidates' tokens by tab id (the cache keeps them for the next presentation).
@@ -279,12 +294,14 @@ public struct LazySearchSnapshot: Sendable {
        primaryTabID: UUID?, secondaryTabID: UUID?, history: [HistoryEntry], currentWorkspaceTopHits: [HistoryEntry],
        commands: [CommandRowSnapshot], extensions: [ExtensionSummary], searchEngine: SearchEngine,
        walkthroughOnPagesStep: Bool, now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains: [String]?,
-       precomputed: Precomputed?, tabIndexesLater: Bool = false) {
-    let shown = Self.excludingPrivate(workspaces: workspaces, currentWorkspaceID: currentWorkspaceID, tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
+       precomputed: Precomputed?, tabIndexesLater: Bool = false, alreadyExcludedPrivate: Bool = false, historyAlreadySorted: Bool = false) {
+    let shown = alreadyExcludedPrivate
+      ? (workspaces: workspaces, tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
+      : Self.excludingPrivate(workspaces: workspaces, currentWorkspaceID: currentWorkspaceID, tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
     self.workspaces = shown.workspaces; self.currentWorkspaceID = currentWorkspaceID; self.tabs = shown.tabs
     self.recentlyClosedTabs = shown.recentlyClosedTabs
     self.primaryTabID = primaryTabID; self.secondaryTabID = secondaryTabID
-    self.history = Self.sortedByScore(history)
+    self.history = historyAlreadySorted ? history : Self.sortedByScore(history)
     self.currentWorkspaceTopHits = currentWorkspaceTopHits; self.commands = commands; self.extensions = extensions
     self.searchEngine = searchEngine; self.walkthroughOnPagesStep = walkthroughOnPagesStep
     buildIndexes(now: now, historyTokens: historyTokens, domains: domains, precomputed: precomputed, tabIndexesLater: tabIndexesLater)
@@ -296,13 +313,14 @@ public struct LazySearchSnapshot: Sendable {
   /// summaries keep `isPrivate` for whatever that view decides to show).
   static func excludingPrivate(workspaces: [WorkspaceSummary], currentWorkspaceID: UUID?, tabs: [TabSummary], recentlyClosedTabs: [TabSummary])
     -> (workspaces: [WorkspaceSummary], tabs: [TabSummary], recentlyClosedTabs: [TabSummary]) {
-    let privateIDs = Set(workspaces.filter(\.isPrivate).map(\.id))
-    guard !privateIDs.isEmpty || tabs.contains(where: \.isPrivate) || recentlyClosedTabs.contains(where: \.isPrivate) else {
+    let hasPrivateWorkspace = workspaces.contains(where: \.isPrivate)
+    guard hasPrivateWorkspace || tabs.contains(where: \.isPrivate) || recentlyClosedTabs.contains(where: \.isPrivate) else {
       return (workspaces, tabs, recentlyClosedTabs)
     }
+    let privateIDs = hasPrivateWorkspace ? Set(workspaces.filter(\.isPrivate).map(\.id)) : []
     if let currentWorkspaceID, privateIDs.contains(currentWorkspaceID) { return (workspaces, tabs, recentlyClosedTabs) }
     let isNormal: (TabSummary) -> Bool = { !$0.isPrivate && !($0.workspaceID.map(privateIDs.contains) ?? false) }
-    return (workspaces.filter { !$0.isPrivate }, tabs.filter(isNormal), recentlyClosedTabs.filter(isNormal))
+    return (hasPrivateWorkspace ? workspaces.filter { !$0.isPrivate } : workspaces, tabs.filter(isNormal), recentlyClosedTabs.filter(isNormal))
   }
 
   /// Tabs that are recently closed or pending deletion.
@@ -323,10 +341,7 @@ public struct LazySearchSnapshot: Sendable {
     // A reload while the history read here is merged and tokenised makes it stale: the re-index then publishes nothing.
     let reloads = env.lazySearchCache.reloads
     let history = sortedByScore(await env.lazySearchCache.prewarmHistory(ctx.historyEntries(), merging: env.syntheticHistory))
-    let shown = excludingPrivate(workspaces: ctx.workspaces, currentWorkspaceID: ctx.currentWorkspaceID, tabs: ctx.tabs,
-                                 recentlyClosedTabs: ctx.recentlyClosedTabs)
-    let pending = pendingTabIDs(tabs: shown.tabs, recentlyClosedTabs: shown.recentlyClosedTabs)
-    await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now(), reloadsAtStart: reloads)
+    await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: [], now: env.now(), reloadsAtStart: reloads)
   }
 
   /// Builds ★'s index (`ShelfIndex`) for Shelves as they are now, off the main actor, so the next presentation finds it
@@ -360,15 +375,25 @@ public struct LazySearchSnapshot: Sendable {
     let ctx = env.context
     let cache = env.lazySearchCache
     let previousCommands = cache.commandRows
-    let commands = env.commandBarCommands().map {
-      CommandRowSnapshot(id: $0.id, row: $0.row, keycaps: $0.shortcutStrings, previous: previousCommands[$0.id])
+    var nextCommandRows: [CommandID: CommandRowSnapshot] = [:]
+    let paletteCommands = env.commandBarCommands()
+    nextCommandRows.reserveCapacity(paletteCommands.count)
+    var commands: [CommandRowSnapshot] = []
+    commands.reserveCapacity(paletteCommands.count)
+    for cmd in paletteCommands {
+      let snap = CommandRowSnapshot(id: cmd.id, row: cmd.row, keycaps: cmd.shortcutStrings, previous: previousCommands[cmd.id])
+      commands.append(snap)
+      if nextCommandRows[cmd.id] == nil { nextCommandRows[cmd.id] = snap }
     }
-    cache.commandRows = Dictionary(commands.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    var history = sortedByScore(cache.history(ctx.historyEntries(), merging: env.syntheticHistory))
+    cache.commandRows = nextCommandRows
+    let rawHistory = cache.history(ctx.historyEntries(), merging: env.syntheticHistory)
+    var history: [HistoryEntry]
     var historyBehind = false
-    if indexedHistoryOnly, !cache.isIndexed(history), let indexed = cache.indexedHistory, cache.isIndexed(indexed) {
+    if indexedHistoryOnly, !cache.isIndexed(rawHistory), let indexed = cache.indexedHistory, cache.isIndexed(indexed) {
       history = indexed
       historyBehind = true
+    } else {
+      history = cache.sortedByScore(rawHistory)
     }
     cache.update(history)
     // (Filtered here too, so the cached history candidates are built for the tabs the snapshot keeps.)
@@ -376,10 +401,14 @@ public struct LazySearchSnapshot: Sendable {
                                  recentlyClosedTabs: ctx.recentlyClosedTabs)
     let tabs = shown.tabs
     let closed = shown.recentlyClosedTabs
+    let pending = pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)
     let now = env.now()
+    let rankedDomains = cache.rankedDomainsWithSet(history, now: now)
     let precomputed = Precomputed(positions: cache.historyPositions(history),
-                                  candidates: cache.historyCandidates(history, pendingTabIDs: pendingTabIDs(tabs: tabs, recentlyClosedTabs: closed)),
-                                  tabTokens: cache.tabTokens)
+                                  candidates: cache.historyCandidates(history, pendingTabIDs: pending),
+                                  tabTokens: cache.tabTokens,
+                                  pendingTabIDs: pending,
+                                  domainSet: rankedDomains.domainSet)
     // Indexed here, in full: the next opening can read it while a newer one waits.
     if !historyBehind { cache.noteIndexed(history) }
     var snapshot = LazySearchSnapshot(
@@ -388,16 +417,17 @@ public struct LazySearchSnapshot: Sendable {
       currentWorkspaceTopHits: ctx.currentWorkspaceID.map { ctx.workspaceTopHits($0) } ?? [], commands: commands,
       extensions: env.activeExtensions, searchEngine: env.settings.settings.preferredSearchEngine,
       walkthroughOnPagesStep: ctx.chrome.walkthroughOnPagesStep,
-      now: now, historyTokens: cache.table, domains: cache.rankedDomains(history, now: now), precomputed: precomputed,
-      tabIndexesLater: tabIndexesLater)
+      now: now, historyTokens: cache.table, domains: rankedDomains.domains, precomputed: precomputed,
+      tabIndexesLater: tabIndexesLater, alreadyExcludedPrivate: true,
+      historyAlreadySorted: !historyBehind || cache.isSorted(history))
     cache.tabTokenSource = snapshot.tabTokenSource
     snapshot.historyBehind = historyBehind
-    snapshot.siteIndex = cache.siteIndex(for: history)
-    let shownIDs = Set(snapshot.workspaces.map(\.id))
-    snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
+    snapshot.domainAppIDs = rankedDomains.domainAppIDs
+    snapshot.setCachedSiteIndex(cache.siteIndex(for: history))
+    snapshot.folders = ctx.folders.filter { snapshot.workspaceByID[$0.workspaceID] != nil }
     snapshot.currencyRates = env.backend?.currencyRates.rates
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
-    snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
+    snapshot.reports = cache.reportSummaries(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     // An agent on a page this bar doesn't list (a private page, from a normal workspace) says neither the page nor its
     // question: either could tell what's on it.
@@ -438,23 +468,31 @@ public struct LazySearchSnapshot: Sendable {
   /// tagged one had (`SearchCandidate.isSaved`).
   mutating func setShelves(_ index: ShelfIndex, later: Bool = false) {
     shelf = index
-    let (tabs, pending) = (tabs, pendingTabIDs)
+    let (tabs, pending, indexes, known) = (tabs, pendingTabIDs, tabIndexes, knownTabTokens)
     openTabKeys = Later(now: !later) {
+      let cachedTokens = indexes.ifMade?.tokens ?? known
       var openTabs: [String: UUID] = [:]
+      openTabs.reserveCapacity(tabs.count)
       for tab in tabs where !tab.isPendingDeletion && !pending.contains(tab.id) {
         guard let url = tab.url else { continue }
-        let key = ShelfItem.addressKey(url)
+        let key: String
+        if let cached = cachedTokens[tab.id], cached.url == url {
+          key = cached.addressKey
+        } else {
+          key = ShelfItem.addressKey(url)
+        }
         if openTabs[key] == nil { openTabs[key] = tab.id }
       }
       return openTabs
     }
     guard !index.pathByKey.isEmpty else { return }
     // On the tab candidates as they're worked out (`tabIndexes`: maybe later, `tabIndexesLater`).
-    let (indexes, paths) = (tabIndexes, index.pathByKey)
+    let paths = index.pathByKey
     tabIndexes = Later(now: !later) {
       var out = indexes.value
       for i in out.candidates.indices {
-        if let url = out.candidates[i].url { out.candidates[i].isSaved = paths[ShelfItem.addressKey(url)] != nil }
+        let key = out.candidateAddressKeys[i]
+        out.candidates[i].isSaved = !key.isEmpty && paths[key] != nil
       }
       return out
     }
@@ -535,6 +573,9 @@ public struct LazySearchSnapshot: Sendable {
     public var pages: [LazySearchRanking.SearchCandidate] = []
     /// The entries here that are linked to tabs: their places in `pages` and the tabs.
     private var linked: [(index: Int, tabs: [UUID])] = []
+    /// All tab ids linked to at least one entry in `linked`: pending deletions outside this set cannot affect
+    /// `excludingOpenTabs(pendingTabIDs:)` (for example Esc closing a fresh New Page after ⌘T).
+    public private(set) var linkedTabIDs: Set<UUID> = []
 
     /// History entries that aren't an open tab's (one linked to a tab that isn't pending deletion is left out).
     public init(history: [HistoryEntry], pendingTabIDs: Set<UUID>, historyTokens: [UUID: LazySearchIndexCache.Cached]) {
@@ -551,9 +592,20 @@ public struct LazySearchSnapshot: Sendable {
         let candidate = LazySearchRanking.SearchCandidate(
           url: entry.url, title: title, visitCountScore: entry.visitScore,
           hasOverriddenTitle: entry.overriddenTitle != nil, isInCurrentWorkspace: false, isOpenTab: false, key: "h\(index)", tokens: cached)
-        if !entry.linkedTabIDs.isEmpty { linked.append((pages.count, entry.linkedTabIDs)) }
+        if !entry.linkedTabIDs.isEmpty {
+          linked.append((pages.count, entry.linkedTabIDs))
+          linkedTabIDs.formUnion(entry.linkedTabIDs)
+        }
         pages.append(candidate)
       }
+    }
+
+    /// Subset of `pendingTabIDs` that are actually linked to history entries.
+    public func effectivePendingTabIDs(from pendingTabIDs: Set<UUID>) -> Set<UUID> {
+      guard !pendingTabIDs.isEmpty, !linkedTabIDs.isEmpty else { return [] }
+      var out: Set<UUID> = []
+      for id in pendingTabIDs where linkedTabIDs.contains(id) { out.insert(id) }
+      return out
     }
 
     /// Without the entries linked to a tab that isn't pending deletion (an open tab is offered as itself).
@@ -567,6 +619,9 @@ public struct LazySearchSnapshot: Sendable {
     private init() {}
   }
 
+  /// Normalises relative `URL(string:relativeTo:)` values so `URL` dictionary/set lookups match `absoluteString` equivalence.
+  static func urlKey(_ url: URL) -> URL { url.baseURL == nil ? url : url.absoluteURL }
+
   /// Positions in the history list: of each id (last occurrence) and of each URL (first occurrence).
   public struct HistoryPositions: Sendable {
     public var byID: [UUID: Int] = [:]
@@ -577,7 +632,8 @@ public struct LazySearchSnapshot: Sendable {
       byURL.reserveCapacity(history.count)
       for (index, entry) in history.enumerated() {
         byID[entry.id] = index
-        if byURL[entry.url] == nil { byURL[entry.url] = index }
+        let key = LazySearchSnapshot.urlKey(entry.url)
+        if byURL[key] == nil { byURL[key] = index }
       }
     }
   }
@@ -585,7 +641,7 @@ public struct LazySearchSnapshot: Sendable {
   private mutating func buildIndexes(now: Date, historyTokens: [UUID: LazySearchIndexCache.Cached], domains precomputedDomains: [String]?,
                                      precomputed: Precomputed?, tabIndexesLater: Bool = false) {
     workspaceByID = Dictionary(workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    pendingTabIDs = Self.pendingTabIDs(tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
+    pendingTabIDs = precomputed?.pendingTabIDs ?? Self.pendingTabIDs(tabs: tabs, recentlyClosedTabs: recentlyClosedTabs)
     // The pages in front, as `tabByID` has them (its first of `tabs + recentlyClosedTabs` with the id).
     for id in [primaryTabID, secondaryTabID].compactMap({ $0 }) where frontTabs[id] == nil {
       frontTabs[id] = .some(tabs.first(where: { $0.id == id }) ?? recentlyClosedTabs.first(where: { $0.id == id }))
@@ -609,48 +665,63 @@ public struct LazySearchSnapshot: Sendable {
 
     domains = precomputedDomains
       ?? LazySearchRanking.rankDomains(history: LazySearchRanking.domainInputs(from: history), defaults: LazySearchRanking.defaultDomains, now: now)
-    domainSet = Set(domains)
+    domainSet = precomputed?.domainSet ?? Set(domains)
   }
 
   /// `tabByID`, `tabEntryIndex`, `tabCandidates` and their tokens, from the snapshot's values (`buildIndexes`).
   private static func tabIndexes(tabs: [TabSummary], recentlyClosedTabs: [TabSummary], history: [HistoryEntry], positions: HistoryPositions,
                                  knownTokens: [UUID: TabTokens], currentWorkspaceID: UUID?) -> TabIndexes {
     var out = TabIndexes()
-    out.tabByID = Dictionary((tabs + recentlyClosedTabs).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var tabByID: [UUID: TabSummary] = [:]
+    tabByID.reserveCapacity(tabs.count + recentlyClosedTabs.count)
+    for tab in tabs where tabByID[tab.id] == nil { tabByID[tab.id] = tab }
+    for tab in recentlyClosedTabs where tabByID[tab.id] == nil { tabByID[tab.id] = tab }
+    out.tabByID = tabByID
 
     // History item of each tab: its linked entry, else (tabs the app didn't link) the first entry with its URL. A linked
     // tab whose entry is missing falls back to the URL only when an unlinked tab has that URL (rare: built on demand).
     var unlinkedURLs: Set<URL>?
     let entryIndex: [Int?] = tabs.map { tab in
       guard let url = tab.url else { return tab.historyEntryID.flatMap { positions.byID[$0] } }
-      guard let entryID = tab.historyEntryID else { return positions.byURL[url] }
+      let key = Self.urlKey(url)
+      guard let entryID = tab.historyEntryID else { return positions.byURL[key] }
       if let index = positions.byID[entryID] { return index }
-      if unlinkedURLs == nil { unlinkedURLs = Set(tabs.filter { $0.historyEntryID == nil }.compactMap(\.url)) }
-      return unlinkedURLs!.contains(url) ? positions.byURL[url] : nil
+      if unlinkedURLs == nil { unlinkedURLs = Set(tabs.filter { $0.historyEntryID == nil }.compactMap { $0.url.map(Self.urlKey) }) }
+      return unlinkedURLs!.contains(key) ? positions.byURL[key] : nil
     }
     out.entryIndex = entryIndex
 
     // New pages never match.
     var usedTokens: [UUID: TabTokens] = [:]
     usedTokens.reserveCapacity(tabs.count)
-    out.candidates = tabs.indices.compactMap { index in
+    var candidates: [LazySearchRanking.SearchCandidate] = []
+    candidates.reserveCapacity(tabs.count)
+    var addressKeys: [String] = []
+    addressKeys.reserveCapacity(tabs.count)
+    for index in tabs.indices {
       let tab = tabs[index]
-      guard !tab.isNewPage else { return nil }
+      guard !tab.isNewPage else { continue }
       let entry = entryIndex[index].map { history[$0] }
-      guard let url = entry?.url ?? tab.url else { return nil }
+      guard let url = entry?.url ?? tab.url else { continue }
       let title = Self.title(tab: tab, entry: entry)
       let tokens: LazySearchRanking.CandidateTokens
-      if let known = knownTokens[tab.id], known.title == title, known.url == url {
-        tokens = known.tokens
+      let addressKey: String
+      if let known = knownTokens[tab.id], known.url == url {
+        addressKey = known.addressKey
+        tokens = known.title == title ? known.tokens : LazySearchRanking.CandidateTokens(title: title, url: url)
       } else {
+        addressKey = ShelfItem.addressKey(url)
         tokens = LazySearchRanking.CandidateTokens(title: title, url: url)
       }
-      usedTokens[tab.id] = TabTokens(title: title, url: url, tokens: tokens)
-      return LazySearchRanking.SearchCandidate(
+      usedTokens[tab.id] = TabTokens(title: title, url: url, tokens: tokens, addressKey: addressKey)
+      addressKeys.append(addressKey)
+      candidates.append(LazySearchRanking.SearchCandidate(
         url: url, title: title, visitCountScore: entry?.visitScore ?? 0,
         hasOverriddenTitle: tab.overriddenTitle != nil, isInCurrentWorkspace: tab.workspaceID == currentWorkspaceID, isOpenTab: true,
-        key: "t\(index)", tokens: tokens)
+        key: "t\(index)", tokens: tokens))
     }
+    out.candidates = candidates
+    out.candidateAddressKeys = addressKeys
     out.tokens = usedTokens
     return out
   }

@@ -583,7 +583,24 @@ struct PopupModalContainer: View {
       }
       PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
+        .overlay {
+          // A certificate error: the warning over the pop-up's page, as over a page in a pane.
+          if let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+            PopupCertificateWarningView(handle: handle, error: error).id(error)
+          }
+        }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: WindowCorners.style))
+        // Saved logins and addresses under the pop-up's focused field (its page's coordinates, top-left), as over a
+        // pane's page (`PaneCard.pageOverlays`): the pop-up is a page of its own there (`PasswordsSystem+Popups`).
+        .overlay(alignment: .topLeading) {
+          if !isBehind, let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+            ZStack(alignment: .topLeading) {
+              passwords.suggestionsOverlay(tabID: page)
+              if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+            }
+            .frame(width: size.width, height: size.height)
+          }
+        }
         .overlay {
           if isBehind {
             RoundedRectangle(cornerRadius: radius, style: WindowCorners.style)
@@ -637,8 +654,8 @@ struct PeekModalContainer: View {
 
   /// The eye's spring, in SwiftUI's terms (the card's shadow and outline, the page cards behind) and Core Animation's
   /// (the Peek's page and the blur): the same spring, so they all move together.
-  static let openResponse: Double = 0.42
-  static let openDamping: Double = 0.8
+  static let openResponse: Double = PeekSpring.response
+  static let openDamping: Double = PeekSpring.dampingFraction
   static let openSpring = Animation.spring(response: openResponse, dampingFraction: openDamping)
   /// The slit it opens from: this share of the card's width, this tall.
   static let slitWidthShare: CGFloat = 0.94
@@ -649,6 +666,8 @@ struct PeekModalContainer: View {
     // Rounded like the page cards it's a sibling of (it was the old 8 pt card radius).
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let eye = opened ? card.size : CGSize(width: card.width * Self.slitWidthShare, height: Self.slitHeight)
+    let fit = app.runtime.peekFind(for: handle)?.pageWidthFitFactor
+    let extraHeight = fit == nil ? 0 : ShellGeometry.peekButtonSize.height + ShellGeometry.peekButtonSpacing
     ZStack(alignment: .topLeading) {
       ZStack {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -658,6 +677,22 @@ struct PeekModalContainer: View {
         PeekBrowserView(handle: handle, presenter: presenter, size: card.size, cornerRadius: radius,
                         opens: AnimationPolicy.app.enabled)
           .frame(width: card.width, height: card.height)
+        // A certificate error: the warning over the Peek's page, as over a page in a pane.
+        if opened, let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+          PopupCertificateWarningView(handle: handle, error: error)
+            .id(error)
+            .frame(width: card.width, height: card.height)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+        // Saved logins and addresses under the Peek's focused field, as over a pop-up's page (`PopupModalContainer`):
+        // its page is a page of its own there (`PasswordsSystem+Popups`).
+        if let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+          ZStack(alignment: .topLeading) {
+            passwords.suggestionsOverlay(tabID: page)
+            if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+          }
+          .frame(width: card.width, height: card.height)
+        }
         Color.clear
           .frame(width: eye.width, height: eye.height)
           .panelOverlay(showOverlay: true, cornerRadius: radius)
@@ -671,7 +706,7 @@ struct PeekModalContainer: View {
           }
           .frame(width: card.width, height: card.height, alignment: .top)
           .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-          .animationWrapper(.easeInOut(duration: 0.2), value: find.isFinding)
+          .animationWrapper(FindBarView.slide, value: find.isFinding)
         }
       }
       .frame(width: card.width, height: card.height)
@@ -679,10 +714,10 @@ struct PeekModalContainer: View {
       // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
       // re-rendered them every frame on the main thread while the Peek's page loads.
       // The handle, not its id (it changes once a Peek made after its card shows gets its browser): one entrance a Peek.
-      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount) {
-        buttons
+      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount + (fit == nil ? 0 : 1)) {
+        buttons(fit: fit)
       }
-      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
+      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + extraHeight + 2 * PeekButtonColumnView.overflow)
       .offset(x: frames.buttons.minX - PeekButtonColumnView.overflow, y: frames.buttons.minY - PeekButtonColumnView.overflow)
     }
     .animationWrapper(Self.openSpring, value: opened)
@@ -697,7 +732,7 @@ struct PeekModalContainer: View {
                                   sidebarShown: sidebarShown)
   }
 
-  private var buttons: some View {
+  private func buttons(fit: Double?) -> some View {
     VStack(spacing: ShellGeometry.peekButtonSpacing) {
       button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
       if !inMiniWindow {
@@ -707,6 +742,12 @@ struct PeekModalContainer: View {
       }
       button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
              keys: keys(.sendPopupToMiniWindow), action: popOut)
+      if let fit {
+        let title = DewToolTip.pageWidthFitTitle(fit)
+        button(icon: "arrow.left.and.right", title: title, id: "peek.widthFit",
+               keys: app.keycaps(.zoomReset), action: { _ = handle.cancelPageWidthFit() })
+          .accessibilityHint(title)
+      }
     }
   }
 
@@ -954,34 +995,6 @@ struct PeekBrowserView: NSViewRepresentable {
       try? await Task.sleep(for: .seconds(open.duration))
       if let layer, layer.mask === mask { layer.mask = nil }
     }
-  }
-}
-
-/// Peek's spring in Core Animation (`PeekModalContainer.openSpring`), for what's animated on layers: the Peek's page
-/// opening, the blur shrinking with the page.
-enum PeekSpring {
-  /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
-  static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = Motion.response(PeekModalContainer.openResponse)
-    let animation = CASpringAnimation(keyPath: keyPath)
-    animation.mass = 1
-    animation.stiffness = pow(2 * .pi / response, 2)
-    animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
-    animation.fromValue = from
-    animation.toValue = to
-    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
-    return animation
-  }
-
-  /// `layer` (a view's, `size` big) scaled to `scale` about its centre: a view's layer turns about its anchor point (its
-  /// corner for AppKit's), so move the centre there, scale, move back.
-  static func transform(scale: CGSize, of layer: CALayer, size: CGSize) -> CATransform3D {
-    guard scale != CGSize(width: 1, height: 1) else { return CATransform3DIdentity }
-    let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
-    var target = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
-    target = CATransform3DScale(target, scale.width, scale.height, 1)
-    return CATransform3DTranslate(target, -pivot.x, -pivot.y, 0)
   }
 }
 

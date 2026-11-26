@@ -114,5 +114,52 @@ extension UISuites {
       ctx.log("after nonuniform re-sample sampledTop=\(browser.state.pageTopColor?.hex ?? "nil")")
       ctx.expect(browser.state.pageTopColor == nil, "nonuniform top clears old sample")
     }
+
+    s.test("magic: late fixed overlay appended to body updates and reverts under ongoing DOM churn",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previous = app.preferences.colorScheme
+      defer { app.colorScheme = previous }
+      app.colorScheme = .magic
+      let ids = try await ctx.workspace(d, "Late overlay", tree: [("t", [])], urls: [try ctx.fixture("/theme/none.html")])
+      let id = try ctx.unwrap(ids["t"], "tab id")
+      await d.e2eSelectTab(id: id)
+      let browser = try await ctx.readyBrowser(d, w, id)
+      try await ctx.waitUntil("initial yellow sampled top", timeout: 8) {
+        guard let c = browser.state.pageTopColor else { return false }
+        return c.r > 0.9 && c.g > 0.7 && c.b < 0.3
+      }
+      // Keep mutating an unrelated bottom node so a trailing debounce would be starved, then append a non-animated
+      // fixed overlay to the end of <body>.
+      _ = try await browser.evaluateJavaScript("""
+        (() => {
+          const churn = document.createElement('div');
+          churn.id = 'churn';
+          churn.style.marginTop = '600px';
+          document.body.appendChild(churn);
+          let n = 0;
+          window.__churnTimer = setInterval(() => {
+            const p = document.createElement('span');
+            p.textContent = String(++n);
+            churn.replaceChildren(p);
+          }, 50);
+          const o = document.createElement('div');
+          o.id = 'late-overlay';
+          o.style.cssText = 'position:fixed;inset:0;background:#1133cc;z-index:9999';
+          document.body.appendChild(o);
+          return 'added';
+        })()
+        """)
+      try await ctx.waitUntil("late fixed overlay updates sampled top to blue despite DOM churn", timeout: 5) {
+        guard let c = browser.state.pageTopColor else { return false }
+        return c.r < 0.25 && c.g < 0.35 && c.b > 0.65
+      }
+      _ = try await browser.evaluateJavaScript("document.getElementById('late-overlay')?.remove(); clearInterval(window.__churnTimer); 'removed'")
+      try await ctx.waitUntil("removing late fixed overlay reverts sampled top to yellow", timeout: 5) {
+        guard let c = browser.state.pageTopColor else { return false }
+        return c.r > 0.9 && c.g > 0.7 && c.b < 0.3
+      }
+    }
   }
 }

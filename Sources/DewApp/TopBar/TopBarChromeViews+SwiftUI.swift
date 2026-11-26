@@ -67,6 +67,8 @@ struct PageAddressHandle: NSViewRepresentable {
   var onDrag: @MainActor () -> Bool
   /// Held down (true) or let go (the title's press look).
   var onPress: @MainActor (Bool) -> Void
+  /// A first click into an inactive window is its (`PageAddressHandleNSView.acceptsFirstClick`).
+  var acceptsFirstClick = false
 
   func makeNSView(context: Context) -> PageAddressHandleNSView { PageAddressHandleNSView() }
 
@@ -76,6 +78,7 @@ struct PageAddressHandle: NSViewRepresentable {
     view.onClick = onClick
     view.onDrag = onDrag
     view.onPress = onPress
+    view.acceptsFirstClick = acceptsFirstClick
     view.pointer = true
     if view.accessibilityIdentifier() != "topbar.pageHandle" { view.setAccessibilityIdentifier("topbar.pageHandle") }
   }

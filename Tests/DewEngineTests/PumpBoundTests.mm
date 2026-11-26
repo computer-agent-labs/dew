@@ -417,6 +417,23 @@ constexpr double kLateMs = 25;
   XCTAssertEqual(rest_bound("0"), 33);
   XCTAssertEqual(rest_bound("10"), 33);
   XCTAssertEqual(rest_bound("1"), 250);
+  // With CEF patch 0022 present, the default rest bound relaxes to 15000 ms (explicit "1" -> 250 ms, "0" -> 33 ms).
+  auto rest_bound_0022 = [&](const char* value) {
+    if (value) {
+      setenv(kPumpRestBoundEnv, value, 1);
+    } else {
+      unsetenv(kPumpRestBoundEnv);
+    }
+    PumpTimer t;
+    t.InstallForPump(CFRunLoopGetMain(), cf, /*has_patch_0022=*/true);
+    return t.rest_bound_ms();
+  };
+  XCTAssertEqual(rest_bound_0022(nullptr), kPumpIdleBound0022Ms);
+  XCTAssertEqual(rest_bound_0022(""), kPumpIdleBound0022Ms);
+  XCTAssertEqual(rest_bound_0022("0"), 33);
+  XCTAssertEqual(rest_bound_0022("1"), 250);
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpIdleBound0022Ms), kPumpIdleBound0022Ms);
+  XCTAssertEqual(PumpFallbackBoundMs(0, false, kPumpIdleBound0022Ms), 33);
   if (before) {
     setenv(kPumpRestBoundEnv, saved.c_str(), 1);
   } else {
@@ -603,6 +620,18 @@ constexpr double kLateMs = 25;
   XCTAssertLessThan(off, 6 * (33 + kLateMs), @"off %.0f", off);
   XCTAssertLessThan(on, 6 * (33 + kLateMs), @"on %.0f", on);
   XCTAssertGreaterThan(on_unmarked, 5 * 200.0, @"on without the activity mark %.0f", on_unmarked);
+}
+
+// Microsecond external-pump scheduling (patch 0044) preserves sub-ms fractional deadlines instead of rounding up to
+// integer milliseconds, and clamps non-positive delays to 0.
+- (void)testChromiumMicrosecondFractionalDeadline {
+  PumpDeadlines d;
+  PumpArmChromiumMs(d, 100.0, 0.35);
+  XCTAssertEqualWithAccuracy(d.chromium, 100.35, 1e-6);
+  XCTAssertEqualWithAccuracy(PumpTimerDelayMs(d, 100.0), 0.35, 1e-6);
+  PumpArmChromiumMs(d, 100.0, -2.5);
+  XCTAssertEqualWithAccuracy(d.chromium, 100.0, 1e-6);
+  XCTAssertEqualWithAccuracy(PumpTimerDelayMs(d, 100.0), 0.0, 1e-6);
 }
 
 @end

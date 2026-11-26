@@ -25,9 +25,31 @@ public enum WebNotificationFilter {
     }
   }
 
-  /// Sets the page's flag and makes sure the wrapper is in place (run in the page's main world).
+  /// Sets the page's flag and makes sure the wrapper is in place on this window and any accessible same-origin
+  /// descendant frames (run in the main frame's main world).
   public static func muteScript(_ muted: Bool) -> String {
-    "window.__dewNotificationsMuted = \(muted); try { window.__dewNotificationFilter && window.__dewNotificationFilter(); } catch (e) {}"
+    let bootstrap = muted ? "if (typeof window.__dewNotificationFilter !== 'function') { \(source) }\n  " : ""
+    return """
+    window.__dewNotificationsMuted = \(muted); (function (m) {
+      \(bootstrap)const seen = new Set();
+      const walk = w => {
+        if (!w || seen.has(w)) return;
+        seen.add(w);
+        try {
+          w.__dewNotificationsMuted = m;
+          if (m) {
+            if (typeof w.__dewNotificationFilter === 'function') w.__dewNotificationFilter(w);
+            else if (typeof window.__dewNotificationFilter === 'function') window.__dewNotificationFilter(w);
+          }
+        } catch (e) {}
+        try {
+          const fs = w.frames;
+          for (let i = 0; i < (fs ? fs.length : 0); i++) { try { walk(fs[i]); } catch (e) {} }
+        } catch (e) {}
+      };
+      walk(window);
+    })(\(muted));
+    """
   }
 
   public static let userScript = UserScript(name: "dew-notification-filter", source: source, injectionTime: .documentStart,
@@ -36,41 +58,56 @@ public enum WebNotificationFilter {
   static let source = """
   (() => {
     if (typeof window.__dewNotificationFilter === 'function') return;
-    const muted = () => { try { return window.top.__dewNotificationsMuted === true; } catch (e) { return window.__dewNotificationsMuted === true; } };
-    const report = () => { try { window.dew && window.dew.postMessage('\(messageName)', ''); } catch (e) {} };
+    const isMuted = w => {
+      try { if (w.top && w.top.__dewNotificationsMuted === true) return true; } catch (e) {}
+      try { return w.__dewNotificationsMuted === true; } catch (e) { return false; }
+    };
     const wrapped = new WeakSet();
-    const install = () => {
-      const Native = window.Notification;
+    const listened = new WeakSet();
+    const install = targetWindow => {
+      const w = targetWindow || window;
+      const report = () => {
+        try {
+          const dew = w.dew || window.dew;
+          if (dew && typeof dew.postMessage === 'function') dew.postMessage('\(messageName)', '');
+        } catch (e) {}
+      };
+      const Native = w.Notification;
       if (typeof Native === 'function' && !wrapped.has(Native)) {
+        const ET = w.EventTarget || EventTarget;
         const Filtered = new Proxy(Native, {
           construct(target, args, newTarget) {
-            if (!muted()) return Reflect.construct(target, args, newTarget === Filtered ? target : newTarget);
+            if (!isMuted(w)) return Reflect.construct(target, args, newTarget === Filtered ? target : newTarget);
             report();
             const options = args[1] || {};
-            const inert = new EventTarget();
+            const inert = new ET();
             Object.assign(inert, { title: String(args[0] ?? ''), body: options.body || '', tag: options.tag || '', data: options.data ?? null,
                                    icon: options.icon || '', onclick: null, onclose: null, onerror: null, onshow: null, close() {} });
             return inert;
           }
         });
         wrapped.add(Filtered);
-        try { Object.defineProperty(window, 'Notification', { value: Filtered, writable: true, configurable: true }); } catch (e) {}
+        try { Object.defineProperty(w, 'Notification', { value: Filtered, writable: true, configurable: true }); } catch (e) {}
       }
-      const Registration = window.ServiceWorkerRegistration;
+      const Registration = w.ServiceWorkerRegistration;
       const show = Registration && Registration.prototype.showNotification;
       if (show && !wrapped.has(show)) {
         const filtered = function (...args) {
-          if (!muted()) return show.apply(this, args);
+          if (!isMuted(w)) return show.apply(this, args);
           report();
           return Promise.resolve();
         };
         wrapped.add(filtered);
         Registration.prototype.showNotification = filtered;
       }
+      const doc = w.document;
+      if (doc && doc.readyState === 'loading' && !listened.has(doc)) {
+        listened.add(doc);
+        try { doc.addEventListener('DOMContentLoaded', () => install(w), { once: true }); } catch (e) {}
+      }
     };
     Object.defineProperty(window, '__dewNotificationFilter', { value: install });
-    install();
-    try { document.addEventListener('DOMContentLoaded', install, { once: true }); } catch (e) {}
+    if (isMuted(window)) install(window);
   })();
   """
 }
@@ -90,6 +127,9 @@ public final class WebNotificationMuting {
   private var sent: [UUID: Bool] = [:]
 
   public init() {}
+
+  /// True while at least one tracked page was last told to mute notifications.
+  public var hasMutedPages: Bool { sent.values.contains(true) }
 
   /// The pages whose flag must change, with the new value (and records it as sent).
   public func updates(for pages: [Page], setting: WebNotificationSetting) -> [(tabID: UUID, muted: Bool)] {

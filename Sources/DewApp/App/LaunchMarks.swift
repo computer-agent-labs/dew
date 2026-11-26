@@ -115,14 +115,19 @@ enum LaunchMarks {
       LaunchMarks.mark("window.firstCommitDone")
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), committed, .commonModes)
-    occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
-                                                               object: window, queue: .main) { [weak window] _ in
-      MainActor.assumeIsolated {
-        guard let window, window.occlusionState.contains(.visible) else { return }
-        LaunchMarks.mark("window.occlusionVisible")
-        LaunchMarks.stepTotals("atVisible")
-        if let o = LaunchMarks.occlusionObserver { NotificationCenter.default.removeObserver(o) }
-        LaunchMarks.occlusionObserver = nil
+    if window.occlusionState.contains(.visible) {
+      LaunchMarks.mark("window.earlyOcclusionVisible")
+      LaunchMarks.stepTotals("atVisible")
+    } else {
+      occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                                                 object: window, queue: .main) { [weak window] _ in
+        MainActor.assumeIsolated {
+          guard let window, window.occlusionState.contains(.visible) else { return }
+          LaunchMarks.mark("window.occlusionVisible")
+          LaunchMarks.stepTotals("atVisible")
+          if let o = LaunchMarks.occlusionObserver { NotificationCenter.default.removeObserver(o) }
+          LaunchMarks.occlusionObserver = nil
+        }
       }
     }
     let tick = FirstVsync()

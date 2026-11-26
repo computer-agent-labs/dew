@@ -261,8 +261,19 @@ public enum FolderLayout {
   /// `workspace`'s Main pages as they show.
   public static func entries(of workspace: Workspace, excluding excluded: (BrowserTab) -> Bool = { _ in false },
                              away: Away = .empty) -> [Entry] {
-    entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: workspace.folders, away: away,
-            membership: { resolve($0.membership, in: workspace) })
+    let folders = workspace.folders
+    if folders.isEmpty {
+      return entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: folders, away: away,
+                     membership: { _ in nil })
+    }
+    var folderByID: [UUID: PageFolder] = [:]
+    folderByID.reserveCapacity(folders.count)
+    for folder in folders where folderByID[folder.id] == nil { folderByID[folder.id] = folder }
+    return entries(workspace.tabs.filter { isMain($0) && !excluded($0) }, folders: folders, away: away,
+                   membership: { tab in
+                     guard let m = tab.membership, let folder = folderByID[m.folderID] else { return nil }
+                     return FolderMembership(folderID: folder.id, dividerID: m.dividerID.flatMap { folder.divider(withID: $0)?.id })
+                   })
   }
 
   /// The Main pages as they show, top to bottom (subpages after their page). Without `hidden`, the pages of a collapsed
@@ -428,6 +439,24 @@ public enum FolderLayout {
   /// lose the page they were placed by while empty), with the folder's dividers in the order they show.
   public static func normalize(_ workspace: Workspace) { normalize(workspace, away: .empty) }
 
+  /// True when the Main tabs in `array` already appear in the exact order of `desired` (zero allocations on steady state).
+  private static func mainTabsMatch(_ array: [BrowserTab], desired: [Family]) -> Bool {
+    var idx = 0
+    let count = array.count
+    for family in desired {
+      for tab in family.tabs {
+        while idx < count && !isMain(array[idx]) { idx += 1 }
+        guard idx < count, array[idx] === tab else { return false }
+        idx += 1
+      }
+    }
+    while idx < count {
+      if isMain(array[idx]) { return false }
+      idx += 1
+    }
+    return true
+  }
+
   /// `normalize`, with `away` the pages a drag just dropped: the folders without pages they were next to stay where the
   /// drag showed them (`placedEntries`).
   public static func normalize(_ workspace: Workspace, away: Away) {
@@ -437,7 +466,7 @@ public enum FolderLayout {
     let desired = entries.flatMap(\.families)
     var array = workspace.tabs
     var changed = false
-    if array.filter(isMain) != desired.flatMap(\.tabs) {
+    if !mainTabsMatch(array, desired: desired) {
       var previousLast: BrowserTab?
       for family in desired {
         let start = previousLast.flatMap { last in array.firstIndex { $0 === last }.map { $0 + 1 } } ?? 0
@@ -455,16 +484,24 @@ public enum FolderLayout {
     }
     // The split screen's list: its locked pages first, above its line (`LockedSection.contains`), each list in its order
     // and in the places side pages have in the array.
-    let sidePlaces = array.indices.filter { array[$0].displayInSideView }
-    if !sidePlaces.isEmpty {
-      let side = sidePlaces.map { array[$0] }
-      let ordered = side.filter(LockedSection.contains) + side.filter { !LockedSection.contains($0) }
-      if !ordered.elementsEqual(side, by: ===) {
-        for (place, tab) in zip(sidePlaces, ordered) { array[place] = tab }
-        changed = true
+    var hasUnlockedSide = false
+    var sideOutOfOrder = false
+    for tab in array where tab.displayInSideView {
+      if LockedSection.contains(tab) {
+        if hasUnlockedSide { sideOutOfOrder = true; break }
+      } else {
+        hasUnlockedSide = true
       }
     }
+    if sideOutOfOrder {
+      let sidePlaces = array.indices.filter { array[$0].displayInSideView }
+      let side = sidePlaces.map { array[$0] }
+      let ordered = side.filter(LockedSection.contains) + side.filter { !LockedSection.contains($0) }
+      for (place, tab) in zip(sidePlaces, ordered) { array[place] = tab }
+      changed = true
+    }
     if changed { workspace.reorderTabs(array) }
+    guard !workspace.folders.isEmpty else { return }
     // Anchors: the pages around each folder, where it shows, on its own side of the hairline (a locked folder without
     // pages at the Locked section's end isn't placed by the first page under the hairline: the next page locked would
     // show above it).
@@ -486,13 +523,28 @@ public enum FolderLayout {
   /// Load / cloud repair: memberships of folders the workspace doesn't have, or dividers their folder doesn't have, are
   /// dropped, subpages take their parent's, and the order is normalized.
   public static func repair(_ workspace: Workspace) {
-    for tab in workspace.tabs {
-      if let parent = tab.parent {
-        if tab.membership != parent.membership { tab.setMembership(parent.membership) }
-        continue
+    if workspace.folders.isEmpty {
+      for tab in workspace.tabs where tab.folderID != nil || tab.dividerID != nil {
+        tab.setMembership(nil)
       }
-      let resolved = resolve(tab.membership, in: workspace)
-      if resolved != tab.membership { tab.setMembership(resolved) }
+    } else {
+      var folderByID: [UUID: PageFolder] = [:]
+      folderByID.reserveCapacity(workspace.folders.count)
+      for folder in workspace.folders where folderByID[folder.id] == nil { folderByID[folder.id] = folder }
+      for tab in workspace.tabs {
+        if let parent = tab.parent {
+          if tab.membership != parent.membership { tab.setMembership(parent.membership) }
+          continue
+        }
+        guard let membership = tab.membership else { continue }
+        let resolved: FolderMembership?
+        if let folder = folderByID[membership.folderID] {
+          resolved = FolderMembership(folderID: folder.id, dividerID: membership.dividerID.flatMap { folder.divider(withID: $0)?.id })
+        } else {
+          resolved = nil
+        }
+        if resolved != membership { tab.setMembership(resolved) }
+      }
     }
     normalize(workspace)
   }

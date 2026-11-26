@@ -8,7 +8,12 @@
 // One CefDoMessageLoopWork (a turn) runs Chromium's tasks for at most a 10 ms slice (CEF's MessagePumpExternal,
 // browser_message_loop.cc). When the slice ends with tasks still queued, Chromium counts on another turn and asks for
 // none (its work deduplicator holds ScheduleWork until the next DoWork), so a backlog waits for the 33 ms watchdog.
-// Taking the next turn sooner was measured and left out.
+// Unconditional continuation is left out; bounded post-CA-commit continuation
+// (`g_continue_observer` at kCFRunLoopBeforeWaiting order 2000005, default mode only) runs during launch
+// (`g_launch_fast_until_ms`, 6 s) and visible-tab load bursts (`g_fast_burst_until_ms` / `g_loading_browsers` capped
+// at 8 s, up to 32 slices), and for patch 0047's exact `g_slice_more_immediate` signal (capped at 4 slices outside
+// fast windows so sustained background backlogs still yield cleanly for 120 Hz UI motion), whenever no shell motion
+// holds ghost moves.
 //
 // Statistics (PumpStats, for the perf suites): every turn records its duration and what woke it; after a turn that used
 // its whole slice, the wait until the next one. They never change what is scheduled: two clock reads and a few counters
@@ -30,6 +35,7 @@
 #include "DewPumpTimer.h"
 
 #include <mach/mach_time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -73,6 +79,20 @@ PumpTimer g_pump_timer;
 std::atomic<double> g_activity_ms{-kPumpBusyWindowMs};
 
 bool g_pending_before_running = false;
+// After a turn that used its full 10 ms slice with immediate Chromium work left (and no shell motion active), continue
+// right after Core Animation commits in kCFRunLoopDefaultMode (order 2000005, 0 ms delay, zero timer allocation)
+// instead of sleeping 2-3 ms on dispatch_after or 33 ms on the watchdog after 8 s (e.g. long benchmarks/apps).
+double g_launch_fast_until_ms = 0;
+std::atomic<double> g_fast_burst_until_ms{0};
+std::atomic<double> g_pending_nav_until_ms{0};
+std::atomic<int> g_loading_browsers{0};
+std::atomic<double> g_loading_cap_until_ms{0};
+bool g_fast_launch_enabled = true;
+std::atomic<bool> g_slice_more_immediate{false};
+CFRunLoopObserverRef g_continue_observer = nullptr;
+bool g_continue_after_commit = false;
+uint64_t g_continue_turn = 0;
+uint64_t g_continue_imm = 0;
 
 void SetTimerOnMain(int64_t delay_ms);
 void ArmFallbackOnMain(double now_ms, bool serviced_chromium);
@@ -276,6 +296,7 @@ void DoWork(Wake wake) {
   const bool serviced_deadline = g_pump_timer.TakeDueChromium(MsFromTicks(start));
   RecordStart(wake, start);
   PumpWatchTurnBegin(start, kWakeNamesC[wake]);
+  g_slice_more_immediate.store(false, std::memory_order_relaxed);
   @autoreleasepool {
     CefDoMessageLoopWork();
   }
@@ -302,7 +323,25 @@ void DoWork(Wake wake) {
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
   } else if (!g_bound_old) {
-    ArmFallbackOnMain(MsFromTicks(end), serviced_deadline);
+    const double end_ms = MsFromTicks(end);
+    ArmFallbackOnMain(end_ms, serviced_deadline);
+    static int g_continue_streak = 0;
+    const bool in_fast_window =
+        end_ms < g_launch_fast_until_ms || end_ms < g_fast_burst_until_ms ||
+        (g_loading_browsers.load(std::memory_order_relaxed) > 0 && end_ms < g_loading_cap_until_ms);
+    const bool slice_more_immediate = g_slice_more_immediate.load(std::memory_order_relaxed);
+    const int max_streak = in_fast_window ? 32 : 4;
+    if ((slice_more_immediate || (g_last_full && in_fast_window)) &&
+        g_fast_launch_enabled && g_continue_streak < max_streak &&
+        !DewAnyHostWindowHoldingGhostMoves()) {
+      ++g_continue_streak;
+      g_continue_after_commit = true;
+      g_continue_turn = g_work_count;
+      g_continue_imm = g_immediate_schedule_count.load(std::memory_order_relaxed);
+    } else {
+      g_continue_streak = 0;
+      g_continue_after_commit = false;
+    }
   } else if (!g_timer_pending) {
     g_timer_wake = kWakeWatchdog;
     SetTimerOnMain(kWatchdogMs);
@@ -321,24 +360,40 @@ void SetTimerOnMain(int64_t delay_ms) {
 // After a turn: the fallback, next to Chromium's deadline (never over it); from this turn's end if it serviced
 // Chromium's deadline.
 void ArmFallbackOnMain(double now_ms, bool serviced_chromium) {
-  const double since_activity = now_ms - g_activity_ms.load(std::memory_order_relaxed);
+  const bool active_load =
+      g_loading_browsers.load(std::memory_order_relaxed) > 0 &&
+      now_ms < g_loading_cap_until_ms.load(std::memory_order_relaxed);
+  const bool in_nav_burst = now_ms < g_fast_burst_until_ms.load(std::memory_order_relaxed);
+  const bool pending_nav = now_ms < g_pending_nav_until_ms.load(std::memory_order_relaxed);
+  const double since_activity = (active_load || pending_nav) ? 0.0 : (now_ms - g_activity_ms.load(std::memory_order_relaxed));
   if (PumpIsBusy(since_activity, g_last_full)) {
     ++g_stats.fallback_busy;
   } else {
     ++g_stats.fallback_idle;
   }
-  g_pump_timer.ArmFallback(now_ms, since_activity, g_last_full, serviced_chromium);
+  // Strictly while a browser is actively loading inside a fresh navigation burst or during the brief pre-load
+  // handoff before OnLoadingStateChange(true) arrives (never during live resize or once loads finish), tighten the
+  // busy fallback from 33 ms to 6 ms so a near-full slice cannot stall FCP by 2 frames.
+  const int64_t busy_bound_ms =
+      (((active_load && in_nav_burst) || pending_nav) && g_fast_launch_enabled && !DewAnyHostWindowHoldingGhostMoves())
+          ? 6
+          : kPumpBusyBoundMs;
+  g_pump_timer.ArmFallback(now_ms, since_activity, g_last_full, serviced_chromium, busy_bound_ms);
 }
 
 }  // namespace
 
-void PumpInstall() {
+void PumpScheduleWorkUs(int64_t delay_us);
+
+void PumpInstall(bool has_patch_0022) {
   if (g_source) {
     return;
   }
   g_main_loop = CFRunLoopGetMain();
   const char* old_bound = getenv("DEW_PUMP_BOUND_OLD");
   g_bound_old = old_bound && strcmp(old_bound, "1") == 0;
+  const char* no_fast_launch = getenv("DEW_PUMP_NO_FAST_LAUNCH");
+  g_fast_launch_enabled = !(no_fast_launch && strcmp(no_fast_launch, "1") == 0);
   PumpWatchInstall(g_main_loop);
   CFRunLoopSourceContext ctx = {};
   ctx.perform = [](void*) {
@@ -362,17 +417,49 @@ void PumpInstall() {
                                               DoWork(chromium ? kWakeChromiumTimer : kWakeWatchdog);
                                             });
   CFRunLoopAddTimer(g_main_loop, g_timer, kCFRunLoopCommonModes);
-  g_pump_timer.InstallForPump(g_main_loop, g_timer);
+  g_pump_timer.InstallForPump(g_main_loop, g_timer, has_patch_0022);
+  // Post-CA-commit full-slice continuation in default mode only (never interferes with event-tracking / menus / live resize).
+  g_continue_observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 2000005, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        if (!g_continue_after_commit || g_in_work.load(std::memory_order_relaxed)) {
+          return;
+        }
+        g_continue_after_commit = false;
+        if (g_running.load(std::memory_order_relaxed) &&
+            g_work_count == g_continue_turn && g_source &&
+            g_immediate_schedule_count.load(std::memory_order_relaxed) == g_continue_imm &&
+            !DewAnyHostWindowHoldingGhostMoves()) {
+          g_source_self = true;
+          CFRunLoopSourceSignal(g_source);
+          CFRunLoopWakeUp(g_main_loop);
+        }
+      });
+  CFRunLoopAddObserver(g_main_loop, g_continue_observer, kCFRunLoopDefaultMode);
+  const char* no_us = getenv("DEW_PUMP_NO_US");
+  if (!(no_us && strcmp(no_us, "1") == 0)) {
+    InstallPumpScheduleUs(&PumpScheduleWorkUs);
+  }
 }
 
 void PumpSetRunning(bool running) {
   g_running.store(running);
   if (!running) {
+    g_continue_after_commit = false;
+    InstallPumpScheduleUs(nullptr);
+    if (g_continue_observer && g_main_loop) {
+      CFRunLoopRemoveObserver(g_main_loop, g_continue_observer, kCFRunLoopDefaultMode);
+      CFRunLoopObserverInvalidate(g_continue_observer);
+      CFRelease(g_continue_observer);
+      g_continue_observer = nullptr;
+    }
     PumpWatchStop();
   }
   if (running) {
     PumpWatchStart();
     g_pending_before_running = false;
+    if (g_launch_fast_until_ms == 0) {
+      g_launch_fast_until_ms = PumpNowMs() + 6000.0;
+    }
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
     // Arm the watchdog from the start: never rely solely on Chromium's scheduling callbacks.
@@ -383,6 +470,46 @@ void PumpSetRunning(bool running) {
       g_pump_timer.ArmStart(PumpNowMs());
     }
   }
+}
+
+void PumpScheduleWorkUs(int64_t delay_us) {
+  if (!g_source) {
+    return;
+  }
+  if (delay_us == INT64_MIN && g_in_work.load(std::memory_order_relaxed) && pthread_main_np()) {
+    // Patch 0047: MessagePumpExternal::Run() broke at max_time_slice_ with immediate work still latched in
+    // Chromium's work_deduplicator_. Record it for post-CA-commit continuation without signaling mid-slice.
+    g_slice_more_immediate.store(true, std::memory_order_relaxed);
+    return;
+  }
+  g_schedule_count++;
+  if (delay_us <= 0) {
+    g_immediate_schedule_count.fetch_add(1, std::memory_order_relaxed);
+    CFRunLoopSourceSignal(g_source);
+    CFRunLoopWakeUp(g_main_loop);
+    return;
+  }
+  const double delay_ms = static_cast<double>(delay_us) / 1000.0;
+  const double now = PumpNowMs();
+  if (!g_bound_old) {
+    g_pump_timer.ScheduleChromiumMs(now, delay_ms);
+    return;
+  }
+  const int64_t rounded_ms =
+      (delay_us >= kWatchdogMs * 1000) ? kWatchdogMs : std::max<int64_t>(1, (delay_us + 999) / 1000);
+  const Wake wake = rounded_ms > kWatchdogMs ? kWakeWatchdog : kWakeChromiumTimer;
+  if (pthread_main_np()) {
+    g_timer_wake = wake;
+    g_pump_timer.NoteChromium(now, rounded_ms);
+    SetTimerOnMain(rounded_ms);
+    return;
+  }
+  CFRunLoopPerformBlock(g_main_loop, kCFRunLoopCommonModes, ^{
+    g_timer_wake = wake;
+    g_pump_timer.NoteChromium(now, rounded_ms);
+    SetTimerOnMain(rounded_ms);
+  });
+  CFRunLoopWakeUp(g_main_loop);
 }
 
 void PumpScheduleWork(int64_t delay_ms) {
@@ -420,6 +547,48 @@ void PumpScheduleWork(int64_t delay_ms) {
 
 void PumpDrain(double seconds) {
   PumpDrainUntil(seconds, nil);
+}
+
+void PumpLaunchKick(double max_ms) {
+  if (!g_running.load(std::memory_order_relaxed) || g_in_work.load(std::memory_order_relaxed) || max_ms <= 0) {
+    return;
+  }
+  const double deadline = PumpNowMs() + max_ms;
+  for (int i = 0; i < 2; ++i) {
+    DoWork(kWakeSelf);
+    // Only start a second full slice when at least 5 ms remains in the launch kick budget.
+    if ((!g_last_full && !g_slice_more_immediate.load(std::memory_order_relaxed)) || PumpNowMs() + 5.0 >= deadline) {
+      break;
+    }
+  }
+}
+
+bool PumpUntil(double max_ms, bool (^done)(void)) {
+  if (done && done()) {
+    return true;
+  }
+  if (!g_running.load(std::memory_order_relaxed) || g_in_work.load(std::memory_order_relaxed) || max_ms <= 0) {
+    return done && done();
+  }
+  const double deadline = PumpNowMs() + max_ms;
+  while (PumpNowMs() < deadline) {
+    if (!g_running.load(std::memory_order_relaxed)) {
+      break;
+    }
+    DoWork(kWakeSelf);
+    if (done && done()) {
+      return true;
+    }
+    if (!g_running.load(std::memory_order_relaxed) || PumpNowMs() >= deadline) {
+      break;
+    }
+    // Brief sleep (250 us) when Chromium's UI queue is waiting on IO/ThreadPool (e.g. async profile init) so we
+    // don't spin at 100% CPU while letting background threads post OnRequestContextInitialized quickly.
+    if (!g_last_full && !g_slice_more_immediate.load(std::memory_order_relaxed)) {
+      usleep(250);
+    }
+  }
+  return done && done();
 }
 
 bool PumpDrainUntil(double seconds, bool (^done)(void)) {
@@ -522,4 +691,33 @@ NSDictionary* PumpStats() {
 
 void DewPumpNoteActivity(void) {
   dew::g_activity_ms.store(dew::PumpNowMs(), std::memory_order_relaxed);
+}
+
+void DewPumpNoteFastLoadBurst(void) {
+  const double now = dew::PumpNowMs();
+  dew::g_activity_ms.store(now, std::memory_order_relaxed);
+  dew::g_fast_burst_until_ms.store(now + 2000.0, std::memory_order_relaxed);
+}
+
+void DewPumpNotePendingNavigation(void) {
+  const double now = dew::PumpNowMs();
+  dew::g_activity_ms.store(now, std::memory_order_relaxed);
+  dew::g_pending_nav_until_ms.store(now + 400.0, std::memory_order_relaxed);
+}
+
+void DewPumpNoteBrowserLoadingDelta(int delta, int fresh_load) {
+  if (delta > 0) {
+    dew::g_loading_browsers.fetch_add(delta, std::memory_order_relaxed);
+    const double now = dew::PumpNowMs();
+    dew::g_activity_ms.store(now, std::memory_order_relaxed);
+    dew::g_pending_nav_until_ms.store(0.0, std::memory_order_relaxed);
+    if (fresh_load) {
+      dew::g_loading_cap_until_ms.store(now + 8000.0, std::memory_order_relaxed);
+    }
+  } else if (delta < 0) {
+    int prev = dew::g_loading_browsers.load(std::memory_order_relaxed);
+    while (prev > 0 &&
+           !dew::g_loading_browsers.compare_exchange_weak(prev, std::max(0, prev + delta), std::memory_order_relaxed)) {
+    }
+  }
 }

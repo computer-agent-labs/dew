@@ -805,6 +805,7 @@ private struct DewPopoverPresenter<Content: View>: View {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
   let anchorClickPassesThrough: Bool
+  let staysWhileDewIsBehind: Bool
   let content: () -> Content
   /// The presenting view's, handed on (a SwiftUI popover's content inherits it).
   @Environment(\.self) private var environment
@@ -812,7 +813,7 @@ private struct DewPopoverPresenter<Content: View>: View {
   var body: some View {
     let close: @MainActor () -> Void = { [isPresented] in if isPresented.wrappedValue { isPresented.wrappedValue = false } }
     DewPopoverAnchor(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
-                     dark: environment.colorScheme == .dark,
+                     staysWhileDewIsBehind: staysWhileDewIsBehind, dark: environment.colorScheme == .dark,
                      content: AnyView(content()
                        .modifier(DewPopoverFallbackFill())
                        .environment(\.maxGlassOverDesktop, false)
@@ -827,6 +828,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
   let isPresented: Binding<Bool>
   let arrowEdge: Edge
   let anchorClickPassesThrough: Bool
+  let staysWhileDewIsBehind: Bool
   let dark: Bool
   let content: AnyView
 
@@ -837,6 +839,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     coordinator.isPresented = isPresented
     coordinator.arrowEdge = arrowEdge
     coordinator.anchorClickPassesThrough = anchorClickPassesThrough
+    coordinator.staysWhileDewIsBehind = staysWhileDewIsBehind
     coordinator.dark = dark
     coordinator.content = content
     view.changed = { [weak coordinator, weak view] in
@@ -858,6 +861,8 @@ private struct DewPopoverAnchor: NSViewRepresentable {
     var isPresented: Binding<Bool>?
     var arrowEdge = Edge.bottom
     var anchorClickPassesThrough = false
+    /// Stays open while another app is in front (`.semitransient`): a click elsewhere in Dew still closes it.
+    var staysWhileDewIsBehind = false
     var dark = false
     var content = AnyView(EmptyView())
     private var popover: DewPopover?
@@ -869,6 +874,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
         hosting.rootView = content
         if popover.appearance?.name != appearance?.name { popover.appearance = appearance }
         popover.anchorClickOnlyCloses = !anchorClickPassesThrough
+        if popover.behavior != behavior { popover.behavior = behavior }
         popover.positioningRect = anchor.bounds
         popover.reposition()
         return
@@ -877,7 +883,7 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       guard anchor.window != nil else { return }
       let hosting = DewPopoverHostingController(rootView: content)
       let popover = DewPopover()
-      popover.behavior = .transient
+      popover.behavior = behavior
       popover.anchorClickOnlyCloses = !anchorClickPassesThrough
       popover.delegate = self
       popover.appearance = appearance
@@ -886,6 +892,8 @@ private struct DewPopoverAnchor: NSViewRepresentable {
       self.hosting = hosting
       popover.show(relativeTo: anchor.bounds, of: anchor, side: arrowEdge)
     }
+
+    private var behavior: NSPopover.Behavior { staysWhileDewIsBehind ? .semitransient : .transient }
 
     /// The anchor got its window, or moved or changed size in it.
     func anchorChanged(_ anchor: DewPopoverAnchorView) {
@@ -933,14 +941,16 @@ final class DewPopoverAnchorView: NSView {
 
 public extension View {
   /// A popover in Dew's own glass (`DewPopover`): Dew's `popover(isPresented:arrowEdge:)`. `arrowEdge`: the side of this
-  /// view it comes out on.
+  /// view it comes out on. `staysWhileDewIsBehind`: it doesn't close when another app comes in front (a system prompt
+  /// it's waiting on).
   @ViewBuilder
   func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge, anchorClickPassesThrough: Bool = false,
+                                 staysWhileDewIsBehind: Bool = false,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
     background {
       if isPresented.wrappedValue {
         DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, anchorClickPassesThrough: anchorClickPassesThrough,
-                            content: content)
+                            staysWhileDewIsBehind: staysWhileDewIsBehind, content: content)
       }
     }
   }

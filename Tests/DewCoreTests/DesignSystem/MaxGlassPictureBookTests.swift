@@ -346,6 +346,73 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(made.counts, [0, 0])
   }
 
+  /// On-disk wallpaper glaze cache: preserves pixels and colour space across round-trip, invalidates on any base/look
+  /// change (while sharing `c3` non-key with `c2` non-key), ignores corrupt files safely, and prunes past `maxFiles`.
+  func testDiskCacheRoundTripInvalidationCorruptionAndPruning() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("MaxGlassDiskCacheTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let cache = MaxGlassWallpaper.DiskCache(directory: dir, maxFiles: 2)
+
+    let ctx = try XCTUnwrap(CGContext(data: nil, width: 32, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: p3,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for x in 0..<8 {
+      ctx.setFillColor(CGColor(colorSpace: p3, components: [CGFloat(x) / 7, 0.25, 1 - CGFloat(x) / 7, 1])!)
+      ctx.fill(CGRect(x: x * 4, y: 0, width: 4, height: 20))
+    }
+    let image = try XCTUnwrap(ctx.makeImage())
+    let stamp1 = MaxGlassDesktop.FileStamp(size: 1234, inode: 42, modified: 100, changed: 100)
+    let stamp2 = MaxGlassDesktop.FileStamp(size: 1234, inode: 42, modified: 100, changed: 200)
+    let base1 = MaxGlassWallpaper.Base(screen: 1, source: "picture /a.heic", file: stamp1,
+                                       size: CGSize(width: 1512, height: 982), scale: 2,
+                                       space: MaxGlassWallpaper.spaceID(p3))
+    let key1 = MaxGlassWallpaper.Key(base: base1, dark: true, key: false, colour: .run4Spatial)
+
+    XCTAssertNil(cache.load(for: key1, colorSpace: p3))
+    cache.save(image, for: key1)
+    let loaded = try XCTUnwrap(cache.load(for: key1, colorSpace: p3))
+    XCTAssertEqual(loaded.width, 32)
+    XCTAssertEqual(loaded.height, 20)
+    XCTAssertEqual(try bytes(loaded), try bytes(image))
+
+    // Screen displayID changes don't invalidate; c3 non-key shares c2 non-key.
+    let diffScreen = MaxGlassWallpaper.Key(
+      base: MaxGlassWallpaper.Base(screen: 99, source: base1.source, file: stamp1, size: base1.size, scale: base1.scale, space: base1.space),
+      dark: true, key: false, colour: .run4)
+    XCTAssertNotNil(cache.load(for: diffScreen, colorSpace: p3), "same desktop on another displayID and c3/c2 non-key share the cache entry")
+
+    // Any change to file stamp, dark, key, size, scale, or colour space misses.
+    let diffStamp = MaxGlassWallpaper.Key(
+      base: MaxGlassWallpaper.Base(screen: 1, source: base1.source, file: stamp2, size: base1.size, scale: base1.scale, space: base1.space),
+      dark: true, key: false, colour: .run4Spatial)
+    XCTAssertNil(cache.load(for: diffStamp, colorSpace: p3))
+    XCTAssertNil(cache.load(for: key1.otherLook, colorSpace: p3))
+    XCTAssertNil(cache.load(for: MaxGlassWallpaper.Key(base: base1, dark: false, key: false, colour: .run4Spatial), colorSpace: p3))
+
+    // Corrupt / truncated files fail gracefully.
+    let corruptKey = MaxGlassWallpaper.Key(base: base1, dark: false, key: true, colour: .run4Spatial)
+    try Data("MGWPCCH1\0\0\0\0bad".utf8).write(to: cache.fileURL(for: corruptKey))
+    XCTAssertNil(cache.load(for: corruptKey, colorSpace: p3))
+    try? FileManager.default.removeItem(at: cache.fileURL(for: corruptKey))
+
+    // Pruning caps file count to maxFiles (2), keeping the newest writes. Use a fresh subdirectory so the
+    // background access-time touch queued by `cache.load(for: diffScreen, ...)` above cannot race with `setAttributes`.
+    let pruneDir = dir.appendingPathComponent("prune", isDirectory: true)
+    try FileManager.default.createDirectory(at: pruneDir, withIntermediateDirectories: true)
+    let pruneCache = MaxGlassWallpaper.DiskCache(directory: pruneDir, maxFiles: 2)
+    let key2 = key1.otherLook
+    let key3 = MaxGlassWallpaper.Key(base: base1, dark: false, key: false, colour: .run4Spatial)
+    pruneCache.save(image, for: key1)
+    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -30)], ofItemAtPath: pruneCache.fileURL(for: key1).path)
+    pruneCache.save(image, for: key2)
+    try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -10)], ofItemAtPath: pruneCache.fileURL(for: key2).path)
+    pruneCache.save(image, for: key3)
+    let remaining = (try? FileManager.default.contentsOfDirectory(atPath: pruneDir.path))?.filter { $0.hasSuffix(".mgwp") } ?? []
+    XCTAssertEqual(remaining.count, 2)
+    XCTAssertNil(pruneCache.load(for: key1, colorSpace: p3), "oldest entry pruned")
+    XCTAssertNotNil(pruneCache.load(for: key2, colorSpace: p3))
+    XCTAssertNotNil(pruneCache.load(for: key3, colorSpace: p3))
+  }
+
   private struct UncheckedImage: @unchecked Sendable { let image: CGImage; let space: CGColorSpace; let renderer: CIContext }
 
   private final class Sizes: @unchecked Sendable {

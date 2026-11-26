@@ -15,20 +15,21 @@ struct CommandCheatSheetView: View {
 
   private var keycapWidth: CGFloat { model.includeSplitScreen ? 110 : 92 }
 
-  private struct Entry: Identifiable {
+  struct Entry: Identifiable, Equatable {
     var id: String
     var title: String
     var keycaps: [String]
   }
 
-  private var sections: [(title: String, entries: [Entry])] {
-    _ = env.shortcuts.revision
-    // A kept sheet works its rows out again at each showing, as a new one did: some of what they read isn't observed (the
-    // active window's context, the account, time).
-    _ = kept?.showings
+  struct SectionData: Identifiable, Equatable {
+    var id: String { title }
+    var title: String
+    var entries: [Entry]
+  }
+
+  static func computeSections(env: CommandEnvironment, includeSplitScreen: Bool, searchText: String) -> [SectionData] {
     let expert = env.settings.settings.expertMode
-    let includeSplitScreen = model.includeSplitScreen
-    let terms = model.searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    let terms = searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     let commands = env.paletteCommands().filter { command in
       let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "")).split(separator: " ", omittingEmptySubsequences: true)
       guard let last = terms.last else { return true }
@@ -50,11 +51,19 @@ struct CommandCheatSheetView: View {
       byCategory[.navigation]?.first { $0.title.contains("Undo") },
       byCategory[.help]?.first { $0.title.contains("cheat") },
     ].compactMap { $0 }
-    let shown: [(title: String, entries: [Entry])] = [("Key Actions", keyActions)]
-      + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
-    // What a kept sheet last drew, for its test (`right-panel-open`): its rows follow a shortcut change.
+    return [SectionData(title: "Key Actions", entries: keyActions)]
+      + sections.filter { $0.0 != .help }.map { SectionData(title: $0.0.sectionTitle, entries: $0.1) }
+  }
+
+  private var sections: [SectionData] {
+    _ = env.shortcuts.revision
+    // A kept sheet checks its rows at each showing (`CheatSheetModel.shown(env:)`) and bumps `refreshEpoch` only when
+    // the rows actually changed, avoiding a full SwiftUI rebuild on every repeat open.
+    _ = kept?.refreshEpoch
+    let shown = Self.computeSections(env: env, includeSplitScreen: model.includeSplitScreen, searchText: model.searchText)
+    // What a kept sheet last drew, for its test (`right-panel-open`) and next showing's diff check.
     if let kept {
-      kept.drawnKeycaps = Dictionary(shown.flatMap(\.entries).map { ($0.id, $0.keycaps) }, uniquingKeysWith: { first, _ in first })
+      kept.recordDrawn(shown)
     }
     return shown
   }
@@ -162,8 +171,12 @@ final class CheatSheetModel {
   var searchText = ""
   /// Counts resets: a kept sheet's list goes back to its top on each (`ScrollsToTopOnReset`).
   private(set) var resets = 0
-  /// Counts showings: a kept sheet's rows are worked out again at each (`KeptCheatSheetSlotView.hold`).
-  private(set) var showings = 0
+  /// Counts showings (not observed: `shown(env:)` bumps `refreshEpoch` only when the rows actually changed).
+  @ObservationIgnored private(set) var showings = 0
+  /// Observed trigger bumped by `shown(env:)` only when the computed rows differ from what was last drawn.
+  private(set) var refreshEpoch = 0
+  /// The sections the sheet last drew, compared on reopen to avoid rebuilding unchanged rows.
+  @ObservationIgnored private var lastDrawnSections: [CommandCheatSheetView.SectionData]?
   /// The keycaps of each command the sheet last drew (by command id), for tests.
   @ObservationIgnored var drawnKeycaps: [String: [String]] = [:]
 
@@ -175,9 +188,24 @@ final class CheatSheetModel {
     resets += 1
   }
 
-  /// The sheet shows again (put into a side card).
-  func shown() {
+  func recordDrawn(_ sections: [CommandCheatSheetView.SectionData]) {
+    lastDrawnSections = sections
+    drawnKeycaps = Self.keycaps(from: sections)
+  }
+
+  /// The sheet shows again (put into a side card): recompute rows cheaply and invalidate SwiftUI only if anything changed.
+  /// `lastDrawnSections` and `drawnKeycaps` are written solely by `recordDrawn(_:)` when SwiftUI's `body` actually renders.
+  func shown(env: CommandEnvironment) {
     showings += 1
+    guard let lastDrawn = lastDrawnSections else { return }
+    let fresh = CommandCheatSheetView.computeSections(env: env, includeSplitScreen: includeSplitScreen, searchText: searchText)
+    if fresh != lastDrawn {
+      refreshEpoch += 1
+    }
+  }
+
+  private static func keycaps(from sections: [CommandCheatSheetView.SectionData]) -> [String: [String]] {
+    Dictionary(sections.flatMap(\.entries).map { ($0.id, $0.keycaps) }, uniquingKeysWith: { first, _ in first })
   }
 }
 

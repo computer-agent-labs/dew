@@ -26,7 +26,10 @@ final class CommandSystem {
   /// (`CommandLayer`, in its frame view), or with `DEW_COMMAND_LAYER_IN_ROOT=1` the one in its root
   /// (`CommandModalLayerHost`).
   var modalHostingView: NSView? {
-    AppState.commandLayerInRoot ? modalHostingViewInRoot : (env.context as? AppState)?.commandLayerView
+    if AppState.commandLayerInRoot { return modalHostingViewInRoot }
+    guard let app = env.context as? AppState else { return nil }
+    if app.commandLayerView == nil { app.ensureOverlayLayer?(.command) }
+    return app.commandLayerView
   }
   /// `CommandModalLayerHost`'s hosting view (`DEW_COMMAND_LAYER_IN_ROOT=1`).
   weak var modalHostingViewInRoot: NSView?
@@ -51,6 +54,7 @@ final class CommandSystem {
       guard let app = env?.context as? AppState else { return true }
       return !app.requiresSignIn && app.onboarding == nil
     }
+    env.recentPages.onReveal = { [weak env] in (env?.context as? AppState)?.ensureOverlayLayer?(.command) }
     // Labels read the layout through it, and every rebuild asks it for macOS's keys for the shortcuts in use.
     env.shortcuts.translator = translator
     self.pipeline = KeyEventPipeline(env: env, translator: translator)
@@ -78,15 +82,31 @@ final class CommandSystem {
       if let view = self?.modalHostingView, view.alphaValue < 1 { view.alphaValue = 1 }
       guard let self, case .lazySearch(let request) = modal else { return }
       self.lazySearchViewsWarm = true
+      if let backend = self.env.backend, backend.currencyRates.rates == nil {
+        Task { _ = await backend.currencyRates.refreshIfDue() }
+      }
       let model = self.lazySearchModel(modalID: modalID, request: request)
       self.monitor.commandBarPresented()
       if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
+      if (request.createLastTab || request.filter == nil), !request.isPrivate, !request.opensInMiniWindow, request.tabID == nil,
+         request.modifiers?.contains(.here) != true,
+         let app = self.env.context as? AppState, let ws = app.currentWorkspace, !ws.isPrivate {
+        let inSide = request.modifiers?.contains(.side) == true
+        let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: inSide)
+        // Cmd+T arms right after the bar's first commit; Cmd+K/Space waits 150 ms so quick open/Esc or tab-switch
+        // interactions pay 0 ms and 0 MB RAM while typing a URL/search gets a warm spare browser.
+        let delay: Duration? = request.createLastTab ? nil : .milliseconds(150)
+        app.runtime.armSpareBrowser(for: ws.profileKind(forPage: UUID()), preferredSize: size, after: delay)
+      }
     }
     // Tips: the bar that just closed held a few words and nothing was picked (its model outlives it until the next one).
     env.closedLazySearchWasLeftEmpty = { [weak self] in self?.lazySearchSession?.model.wasLeftEmpty ?? false }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
     env.modalDismissing = { [weak self] modal, next in
+      if case .lazySearch = modal {
+        (self?.env.context as? AppState)?.runtime.disarmSpareBrowserAfterDelay()
+      }
       if modal == .workspaceOverview, next == nil { self?.hideModalLayerUntilCommitted() }
       self?.passwords?.autofill?.modalDismissing(modal)
     }
@@ -136,9 +156,8 @@ final class CommandSystem {
     resolver.isBrowserWindow = { $0 is MainWindow }
     monitor.install()
     // History is re-indexed off the main actor after each change (`historyDidChange`): an opening reads the last one
-    // indexed meanwhile.
+    // indexed meanwhile. `AppServices.start` invokes `prewarmLazySearch()` once `historyIndex.load` completes.
     LazySearchSnapshot.opensOnIndexedHistory = ProcessInfo.processInfo.environment["DEW_COMMAND_OPEN_OLD"] != "1"
-    prewarmLazySearch(after: 1)
     // ★'s index follows Shelves: rebuilt off the main actor after each change, not by the next ⌘K.
     env.context.shelfLibrary?.onShelvesChange = { [weak self] in
       self?.shelvesRewarm.schedule(after: 0.3) { [weak self] in self?.prewarmShelves() }
@@ -164,12 +183,10 @@ final class CommandSystem {
   /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history
   /// imports).
   func prewarmLazySearch(after delay: TimeInterval = 0) {
-    Task { @MainActor [weak self, env] in
-      try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+    Task { @MainActor [env] in
+      if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
       await LazySearchSnapshot.prewarm(env)
       await LazySearchSnapshot.prewarmShelves(env)
-      // Views once, a little later (launch / restore work first).
-      self?.viewWarmUp.schedule(after: 3) { [weak self] in self?.warmUpLazySearchViews() }
     }
   }
 
@@ -223,7 +240,10 @@ final class CommandSystem {
   func historyDidChange(reloaded: Bool = false) {
     if reloaded { env.lazySearchCache.forgetIndexedHistory() }
     currentLazySearchModel?.refreshAppScopesFromLiveHistory()
-    historyRewarm.schedule(after: 2) { [weak self] in self?.prewarmLazySearch() }
+    historyRewarm.schedule(after: 35) { [weak self] in
+      guard let env = self?.env else { return }
+      Task { @MainActor in await LazySearchSnapshot.prewarm(env) }
+    }
   }
 
   /// Forward `BrowserHandleDelegate.browser(_:handleKeyEvent:isPreDispatch:)` here.

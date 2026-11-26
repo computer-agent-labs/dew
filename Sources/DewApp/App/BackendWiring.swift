@@ -7,17 +7,17 @@ extension AppDelegate {
   /// `--dew-api` (a dev deployment, or the E2E mock under `/mock-api`); nil when there is neither: a build without a
   /// server has no account (docs/public-repo.md). `defaults`: the Mac's (the sign-in); `accountDefaults`: the open
   /// account's.
-  static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults, accountDefaults: UserDefaults) -> DewBackend? {
+  static func makeDewBackend(options: LaunchOptions, defaults: UserDefaults, accountDefaults: UserDefaults,
+                             preloadedToken: String?? = nil) -> DewBackend? {
     let config: DewBackendConfig
     let deviceID = deviceID(defaults: defaults)
     if let api = options.dewAPIBase {
       config = api.path.hasSuffix("/mock-api") ? .mock(api: api) : .custom(api: api, deviceID: deviceID)
-    } else if let own = DewBackendConfig.bundled(deviceID: deviceID) {
-      config = own
     } else {
       return nil
     }
-    return DewBackend(config: config, tokenStore: tokenStore(options: options), defaults: defaults, accountDefaults: accountDefaults)
+    return DewBackend(config: config, tokenStore: tokenStore(options: options), defaults: defaults,
+                      accountDefaults: accountDefaults, preloadedToken: preloadedToken)
   }
 
   /// The Mac's session store, whoever it is for (the launch reads it to choose the account folder,
@@ -83,7 +83,8 @@ extension AppDelegate {
   /// the window's first frame (`LaunchAfterShow.service`); everything the window reads (the backend itself, the sign-in
   /// state, setup's routing) is set here.
   func installBackend(app: AppState, commands: CommandSystem, later: LaunchAfterShow) {
-    guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults) else {
+    guard let backend = Self.makeDewBackend(options: options, defaults: app.machineDefaults, accountDefaults: app.defaults,
+                                            preloadedToken: AccountDataWiring.consumePreloadedToken()) else {
       // No server: no account to ask for, and no sign-in card, sync or cloud sessions.
       app.backend = nil
       app.enforcesAccountGate = false

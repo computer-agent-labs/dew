@@ -1,0 +1,178 @@
+--- a/cef/libcef/browser/browser_event_util.cc
++++ b/cef/libcef/browser/browser_event_util.cc
+@@ -4,7 +4,23 @@
+ 
+ #include "cef/libcef/browser/browser_event_util.h"
+ 
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <memory>
++#include <vector>
++
++#include "base/functional/bind.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
++#include "cef/libcef/browser/browser_host_base.h"
++#include "cef/libcef/browser/thread_util.h"
+ #include "components/input/native_web_keyboard_event.h"
++#include "components/viz/common/frame_sinks/copy_output_result.h"
++#include "content/public/browser/render_widget_host_view.h"
++#include "content/public/browser/web_contents.h"
++#include "third_party/skia/include/core/SkBitmap.h"
++#include "third_party/skia/include/core/SkImageInfo.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
+ 
+ #if !BUILDFLAG(IS_MAC)
+@@ -21,3 +36,151 @@
+   return input::NativeWebKeyboardEvent(event, native_view);
+ }
+ #endif
++
++namespace {
++
++using DewSurfaceCopyCallback = void (*)(void* ctx,
++                                            const uint8_t* rgba,
++                                            int width,
++                                            int height,
++                                            int surface_pixel_width);
++
++struct DewSurfaceCopyDeliverer {
++  void* ctx = nullptr;
++  DewSurfaceCopyCallback callback = nullptr;
++  int surface_pixel_width = 0;
++  bool width_is_surface_width = false;
++
++  DewSurfaceCopyDeliverer(void* ctx,
++                              DewSurfaceCopyCallback callback,
++                              int surface_pixel_width,
++                              bool width_is_surface_width)
++      : ctx(ctx),
++        callback(callback),
++        surface_pixel_width(surface_pixel_width),
++        width_is_surface_width(width_is_surface_width) {}
++  DewSurfaceCopyDeliverer(const DewSurfaceCopyDeliverer&) = delete;
++  DewSurfaceCopyDeliverer& operator=(const DewSurfaceCopyDeliverer&) =
++      delete;
++  ~DewSurfaceCopyDeliverer() {
++    if (callback) {
++      callback(ctx, nullptr, 0, 0, surface_pixel_width);
++    }
++  }
++
++  void Deliver(const uint8_t* rgba, int w, int h) {
++    if (auto cb = callback) {
++      void* c = ctx;
++      const int reported_surface_w =
++          (rgba && w > 0 && width_is_surface_width) ? w : surface_pixel_width;
++      callback = nullptr;
++      ctx = nullptr;
++      cb(c, rgba, w, h, reported_surface_w);
++    }
++  }
++};
++
++}  // namespace
++
++// Copies a DIP sub-rectangle from the browser's RenderWidgetHostView directly
++// via Viz CopyFromSurface without resizing the view or PNG/base64 encoding.
++// - src_w > 0 && src_h > 0: explicit DIP sub-rect clamped to view bounds.
++// - src_w <= 0 && src_h > 0 && unscaled: full actual Viz surface width
++//   starting at (src_x, src_y) of height src_h; when src_x == 0,
++//   surface_pixel_width reports the actual copied bitmap width so callers
++//   detect in-flight resizes exactly like full-surface captures.
++// - src_w <= 0 && src_h <= 0: whole surface (optionally GPU-scaled to out_w x out_h).
++// Always invokes |callback| once when returning true (rgba == nullptr on error).
++extern "C" __attribute__((visibility("default"))) bool
++dew_copy_surface_region_v1(int browser_id,
++                               int src_x,
++                               int src_y,
++                               int src_w,
++                               int src_h,
++                               int out_w,
++                               int out_h,
++                               int timeout_ms,
++                               void* ctx,
++                               DewSurfaceCopyCallback callback) {
++  if (!callback || !CEF_CURRENTLY_ON_UIT() ||
++      !base::SingleThreadTaskRunner::HasCurrentDefault()) {
++    return false;
++  }
++  auto browser = CefBrowserHostBase::GetBrowserForBrowserId(browser_id);
++  content::WebContents* contents =
++      browser ? browser->GetWebContents() : nullptr;
++  if (!contents || contents->IsBeingDestroyed()) {
++    return false;
++  }
++  content::RenderWidgetHostView* rwhv = contents->GetRenderWidgetHostView();
++  if (!rwhv || !rwhv->IsSurfaceAvailableForCopy()) {
++    return false;
++  }
++  const gfx::Rect bounds = rwhv->GetViewBounds();
++  if (bounds.width() <= 0 || bounds.height() <= 0) {
++    return false;
++  }
++  const gfx::Size out_size =
++      (out_w > 0 && out_h > 0) ? gfx::Size(out_w, out_h) : gfx::Size();
++  const float dsf = std::max(1.0f, rwhv->GetDeviceScaleFactor());
++  gfx::Rect src_rect;
++  bool full_surface_width = false;
++  if (src_h > 0) {
++    const int x = std::clamp(src_x, 0, bounds.width() - 1);
++    const int y = std::clamp(src_y, 0, bounds.height() - 1);
++    const int h = std::clamp(src_h, 1, bounds.height() - y);
++    if (src_w > 0 || !out_size.IsEmpty()) {
++      const int w =
++          (src_w > 0) ? std::clamp(src_w, 1, bounds.width() - x) : (bounds.width() - x);
++      src_rect = gfx::Rect(x, y, w, h);
++    } else {
++      // Viz intersects request->area() with render_pass->output_rect, so a
++      // wide unscaled area captures the exact current surface width while
++      // staying within CopyOutputRequest's 32767 px dimension limit.
++      const int max_px_dip =
++          std::max(1, static_cast<int>(32000.0f / dsf) - x);
++      const int wide_w = std::max(bounds.width() - x, std::min(8192, max_px_dip));
++      src_rect = gfx::Rect(x, y, wide_w, h);
++      full_surface_width = (x == 0);
++    }
++  } else {
++    full_surface_width = true;
++  }
++  const int expected_surface_w =
++      static_cast<int>(std::llround(bounds.width() * dsf));
++  const bool width_is_surface_width = full_surface_width && out_size.IsEmpty();
++  const base::TimeDelta timeout =
++      base::Milliseconds(std::clamp(timeout_ms, 100, 10000));
++  auto deliverer = std::make_unique<DewSurfaceCopyDeliverer>(
++      ctx, callback, expected_surface_w, width_is_surface_width);
++  rwhv->CopyFromSurface(
++      src_rect, out_size, timeout,
++      base::BindOnce(
++          [](std::unique_ptr<DewSurfaceCopyDeliverer> deliverer,
++             const content::CopyFromSurfaceResult& result) {
++            if (!result.has_value() || result->bitmap.drawsNothing()) {
++              deliverer->Deliver(nullptr, 0, 0);
++              return;
++            }
++            const SkBitmap& bmp = result->bitmap;
++            const int w = bmp.width();
++            const int h = bmp.height();
++            if (w <= 0 || h <= 0) {
++              deliverer->Deliver(nullptr, 0, 0);
++              return;
++            }
++            const size_t row_bytes = static_cast<size_t>(w) * 4u;
++            std::vector<uint8_t> rgba(row_bytes * static_cast<size_t>(h));
++            // Untagged premultiplied RGBA8888 (preserving raw surface channel
++            // values, matching CDP Page.captureScreenshot).
++            SkImageInfo dst_info = SkImageInfo::Make(
++                w, h, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
++            if (!bmp.readPixels(dst_info, rgba.data(), row_bytes, 0, 0)) {
++              deliverer->Deliver(nullptr, 0, 0);
++              return;
++            }
++            deliverer->Deliver(rgba.data(), w, h);
++          },
++          std::move(deliverer)));
++  return true;
++}

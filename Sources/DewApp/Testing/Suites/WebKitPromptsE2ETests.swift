@@ -201,8 +201,8 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         ctx.expect(br.state.lastError == nil, "no error card")
       }
 
-      s.test("certificate errors: requestsCertificateDecision first; Go back keeps the page that was there (no error card); a first load has no card, its error card's Continue anyway opens the site; Continue anyway loads the page",
-             timeout: 150, requires: web.union([.shellDriver])) { ctx in
+      s.test("certificate errors: requestsCertificateDecision first; no is the warning at the failed address (reload asks again, Back leaves it for the page that was there); Continue anyway loads the page; in the app, on both engines, the warning with no card, Go back, its history menu, a mini-window's (the page under it hidden), a Peek's, dew dialog, a first load's Continue anyway",
+             timeout: 300, requires: web.union([.shellDriver])) { ctx in
         let url = URL(string: "https://self-signed.badssl.com/")!
         let back = try await Self.webKitPage(ctx, "/nav/a.html")
         back.probe.certificateProceed = false
@@ -213,11 +213,21 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         }
         ctx.expectEqual(back.probe.certificateRequests.first?.code, -202, "ERR_CERT_AUTHORITY_INVALID")
         ctx.expectEqual(back.probe.certificateRequests.first?.url?.host, url.host, "for the page's address")
-        try await ctx.waitUntil("Go back: the page stays, no error card", timeout: 10) {
-          !back.state.isLoading && back.state.pendingNavigationURL == nil && back.state.documentURL?.path() == "/nav/a.html"
+        // No: the warning, at its address (the load never committed: the page is under it), nothing forward.
+        try await ctx.waitUntil("no: the warning at its address", timeout: 10) {
+          back.state.lastError.map { ErrorPageContent.NetError.certErrors.contains($0.code) } == true && back.state.url?.host() == url.host()
         }
-        await ctx.sleep(1)
-        ctx.expect(back.state.lastError == nil, "Go back: no error card", back.state.lastError.map { "\($0.code)" } ?? "")
+        ctx.expect(back.state.canGoBack, "Back leaves the warning")
+        ctx.expect(!back.state.canGoForward, "nothing forward over it")
+        back.handle.reload(ignoringCache: false)
+        try await ctx.waitUntil("reload over the warning asks for its address again", timeout: 30) {
+          back.probe.certificateRequests.count == 2 && back.state.lastError != nil && !back.state.isLoading
+        }
+        ctx.expectEqual(back.state.url?.host(), url.host(), "the warning again, at its address")
+        back.handle.goBack()
+        try await ctx.waitUntil("Back: the page that was there, as it was", timeout: 10) {
+          back.state.lastError == nil && back.state.url?.path() == "/nav/a.html" && back.state.documentURL?.path() == "/nav/a.html"
+        }
 
         let on = try await Self.webKitPage(ctx, "/nav/a.html", profile: .incognito(id: "webkit-prompts-cert"))
         on.probe.certificateProceed = true
@@ -236,19 +246,30 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         try await ctx.waitUntil("reloaded", timeout: 30) { !on.state.isLoading && on.state.documentURL?.host == url.host }
         ctx.expectEqual(on.probe.certificateRequests.count, 1, "not asked again in this run")
         ctx.expect(on.state.lastError == nil, "no error")
-        // In the app: Go back returns to the page, with no error card, on both engines (Chrome's "Back to safety").
+        // In the app, from a page, on both engines: no card; the warning at the address wanted, with Go back and Continue
+        // anyway; reload keeps it; Go back is the page they were on (Chrome's "Back to safety"); Chromium's Forward is the
+        // warning again.
         for engine in [PageEngine.chromium, .webkit] {
-          guard let card = try await Self.afterGoBack(ctx, engine: engine, url, capture: "ordinary-\(engine.rawValue)") else { continue }
-          ctx.expectEqual(card.canProceed, true, "\(engine.rawValue) page of the app's: Continue anyway on the card")
-          ctx.expectEqual(card.returnsToPage, true, "\(engine.rawValue): Go back, a page to return to")
-          ctx.expect(!card.leftErrorCard, "\(engine.rawValue): no error card after Go back")
+          guard let w = try await Self.warningFromPage(ctx, engine: engine, url, capture: "ordinary-\(engine.rawValue)") else { continue }
+          ctx.expect(!w.card, "\(engine.rawValue): no certificate card")
+          ctx.expect(w.atAddress, "\(engine.rawValue): the bar says the address wanted")
+          ctx.expectEqual(w.action, .backToSafety, "\(engine.rawValue): Go back")
+          ctx.expectEqual(w.proceed, .continueAnyway, "\(engine.rawValue): Continue anyway")
+          ctx.expect(w.keptOnReload, "\(engine.rawValue): reload: the warning again")
+          ctx.expect(w.wentBack, "\(engine.rawValue): Go back: the page they were on, no warning")
+          if engine == .chromium { ctx.expectEqual(w.forwardWarns, true, "chromium: Forward: the warning again") }
         }
-        // A first load (nothing to go back to): no card, the error card is the warning, and its Continue anyway opens the
-        // site (its certificate let through, no question), on both engines.
+        try await Self.historyMenuOverWarning(ctx, url)
+        try await Self.miniWindowWarning(ctx, url)
+        try await Self.peekWarning(ctx, url)
+        try await Self.dialogWarning(ctx, url)
+        // A first load (nothing to go back to): Edit Link, and Continue anyway opens the site (its certificate let
+        // through, no question), on both engines.
         for engine in [PageEngine.chromium, .webkit] {
           guard let first = try await Self.firstLoad(ctx, engine: engine, url, continues: true, capture: "ordinary-\(engine.rawValue)") else { continue }
           ctx.expect(!first.asked, "\(engine.rawValue), a first load: no certificate card")
-          ctx.expectEqual(first.action, .forceReload, "\(engine.rawValue), a first load: the error card has Continue anyway")
+          ctx.expectEqual(first.action, .editURL, "\(engine.rawValue), a first load: Edit Link")
+          ctx.expectEqual(first.proceed, .continueAnyway, "\(engine.rawValue), a first load: Continue anyway")
           ctx.expect(first.loaded, "\(engine.rawValue), a first load: Continue anyway opens the site")
         }
       }
@@ -276,7 +297,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
       // Pending patch 0024: Chrome offers no way past a certificate error on a host that only allows secure connections
       // (HSTS). preloaded-hsts.badssl.com is on Chromium's preload list with its subdomains, and its certificate doesn't
       // cover them; a WebKit page asks Chromium for its profile (`requiresSecureConnections`).
-      s.test("certificate errors on a host that only allows secure connections (HSTS): no way past on a Chromium or a WebKit page, Go back returns to the page, a first load has no card and its error card no way past; another host's still has one",
+      s.test("certificate errors on a host that only allows secure connections (HSTS): no way past on a Chromium or a WebKit page; in the app the warning has Go back only, a first load's Edit Link only; another host's still has Continue anyway",
              timeout: 210, requires: web.union([.shellDriver])) { ctx in
         guard DewEngineBootstrap.strictCertificateErrors else {
           try ctx.envBlocked("engine without Chromium patch 0024 (no dew_certificate_error_is_strict_v1 / dew_hsts_active_v1)")
@@ -296,14 +317,13 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
           }
           ctx.expectEqual(card.url?.host(), strict.host(), "\(engine.rawValue): for the page's address")
           ctx.expectEqual(card.canProceed, false, "\(engine.rawValue): an HSTS host's error has no way past")
-          // Continue anyway (as an agent or a stale card would): refused, a Go back: back on the page, no error card.
+          // Continue anyway (as an agent or a stale answer would): refused, a no: the warning, never the site.
           card.respond(proceed: true)
-          try await ctx.waitUntil("\(engine.rawValue): refused: back on the page", timeout: 15) {
-            !br.state.isLoading && br.state.url?.path() == "/nav/a.html" && br.state.lastError == nil
+          try await ctx.waitUntil("\(engine.rawValue): refused: the warning", timeout: 15) {
+            !br.state.isLoading && br.state.lastError.map { ErrorPageContent.NetError.certErrors.contains($0.code) } == true
           }
           await ctx.sleep(1)
-          ctx.expect(br.state.lastError == nil, "\(engine.rawValue): no error card", br.state.lastError.map { "\($0.code)" } ?? "")
-          ctx.expect(br.state.documentURL?.host() != strict.host(), "\(engine.rawValue): never loaded",
+          ctx.expect(br.state.documentURL?.host() != strict.host() || br.state.lastError != nil, "\(engine.rawValue): never loaded",
                      br.state.documentURL?.absoluteString ?? "nil")
 
           br.probe.holdsCertificateDecisions = false
@@ -324,17 +344,19 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(priv.probe.heldCertificateDecisions.first?.canProceed, false, "a private page: the preload list's host has no way past")
         priv.probe.heldCertificateDecisions.first?.respond(proceed: false)
 
-        // In the app, on both engines: Go back returns to the page (no error card); a first load has no card, and its
-        // error card has no Continue anyway (Edit Link: there's no page to go back to).
+        try await Self.dialogWarning(ctx, strict, strict: true)
+        // In the app, on both engines: the warning with Go back and no Continue anyway; a first load's has Edit Link only.
         for engine in [PageEngine.chromium, .webkit] {
-          if let card = try await Self.afterGoBack(ctx, engine: engine, strict, capture: "hsts-\(engine.rawValue)") {
-            ctx.expectEqual(card.canProceed, false, "\(engine.rawValue) page of the app's: no Continue anyway on the card")
-            ctx.expectEqual(card.returnsToPage, true, "\(engine.rawValue): Go back, a page to return to")
-            ctx.expect(!card.leftErrorCard, "\(engine.rawValue): no error card after Go back")
+          if let w = try await Self.warningFromPage(ctx, engine: engine, strict, capture: "hsts-\(engine.rawValue)") {
+            ctx.expect(!w.card, "\(engine.rawValue): no certificate card")
+            ctx.expectEqual(w.action, .backToSafety, "\(engine.rawValue): Go back")
+            ctx.expect(w.proceed == nil, "\(engine.rawValue): no Continue anyway")
+            ctx.expect(w.wentBack, "\(engine.rawValue): Go back: the page they were on")
           }
           if let first = try await Self.firstLoad(ctx, engine: engine, strict, continues: true, capture: "hsts-\(engine.rawValue)") {
             ctx.expect(!first.asked, "\(engine.rawValue), a first load: no certificate card")
-            ctx.expectEqual(first.action, .editURL, "\(engine.rawValue), a first load: the error card has Edit Link, no Continue anyway")
+            ctx.expectEqual(first.action, .editURL, "\(engine.rawValue), a first load: Edit Link")
+            ctx.expect(first.proceed == nil, "\(engine.rawValue), a first load: no Continue anyway")
             ctx.expect(!first.loaded, "\(engine.rawValue), a first load: nothing opened")
           }
         }
@@ -342,7 +364,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
 
       // MARK: The cards, in the app
 
-      s.test("the cards over a WebKit page: location, camera, screen sharing, sign-in, another app, certificate, file panel (captures)",
+      s.test("the cards over a WebKit page: location, camera, screen sharing, sign-in, another app, file panel (captures)",
              timeout: 180, requires: [.shellDriver, .fixtures, .realEngine, .captures]) { ctx in
         let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
         WebKitBrowserEngine.usesMockCaptureDevices = true
@@ -382,23 +404,6 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         try await card("sign-in", { if case .httpAuth = $0 { true } else { false } }) {
           b.load(try ctx.fixture("/auth/basic", ["user": "dew", "pass": "os"]))
         }
-        do {
-          try await card("certificate", { if case .certificate = $0 { true } else { false } }) {
-            b.load(URL(string: "https://self-signed.badssl.com/")!)
-          }
-        } catch {
-          ctx.log("no certificate card (no internet?): \(error)")
-        }
-        // A host that only allows secure connections (pending patch 0024): Go back only.
-        if DewEngineBootstrap.strictCertificateErrors {
-          do {
-            try await card("certificate-hsts", { if case .certificate(let r) = $0 { !r.canProceed } else { false } }) {
-              b.load(URL(string: "https://subdomain.preloaded-hsts.badssl.com/")!)
-            }
-          } catch {
-            ctx.log("no HSTS certificate card (no internet?): \(error)")
-          }
-        }
         b.load(page)
         try await ctx.waitUntil("back on the page", timeout: 20) { !b.state.isLoading && b.state.url?.path == page.path }
 
@@ -421,53 +426,194 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
     try await ctx.waitForLoad(br, url: url)
   }
 
-  /// Go back on `url`'s certificate card in a page of the app's (Chromium on the fixture's alt origin, WebKit on its
-  /// listed one, the fixture's page first): Go back keeps or returns to the page, with no error card. Pictures of the
-  /// card and of what's left after. Nil: no certificate card (no internet).
-  @MainActor static func afterGoBack(_ ctx: E2EContext, engine: PageEngine, _ url: URL, capture name: String) async throws
-    -> (canProceed: Bool, returnsToPage: Bool, leftErrorCard: Bool)? {
+  /// `url`'s certificate warning from a page of the app's (Chromium on the fixture's alt origin, WebKit on its listed
+  /// one, the fixture's page first), its buttons as `ErrorPageView` picks them, pressed as its buttons do: whether a card
+  /// asked, the bar said the address, reload kept the warning, Go back left it for the page, Forward (when there is
+  /// one) showed it again. Pictures of the warning and of what Go back left. Nil: no certificate error (no internet).
+  @MainActor static func warningFromPage(_ ctx: E2EContext, engine: PageEngine, _ url: URL, capture name: String) async throws
+    -> (card: Bool, atAddress: Bool, action: ErrorPageContent.Action?, proceed: ErrorPageContent.Action?, keptOnReload: Bool,
+        wentBack: Bool, forwardWarns: Bool?)? {
     let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
     let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": name], alt: engine == .chromium)
     try ctx.require(b.pageEngine == engine, "a \(engine.rawValue) page of the app's")
-    b.load(url)
-    guard await ctx.poll(timeout: 30, { if case .certificate? = app.modals.current { true } else { false } }),
-          case .certificate(let card)? = app.modals.current else {
-      ctx.log("\(name): no certificate card (no internet?), error \(tab.liveState.loadState.error.map { "\($0.code)" } ?? "none")")
+    var card = false
+    @MainActor func warning() -> LoadError? {
+      if app.modals.current != nil { card = true }
+      return tab.liveState.loadState.error.flatMap { ErrorPageContent.NetError.certErrors.contains($0.code) ? $0 : nil }
+    }
+    b.load(url)  // as a link click would
+    guard await ctx.poll(timeout: 30, { warning() != nil || tab.liveState.loadState.error != nil }), let error = warning() else {
+      ctx.log("\(name): no certificate warning (no internet?), error \(tab.liveState.loadState.error.map { "\($0.code)" } ?? "none")")
       return nil
     }
-    await ctx.sleep(0.6)  // its appearance
-    ctx.capture(w, "certificate-card-\(name)")
-    let (canProceed, returnsToPage) = (card.canProceed, card.returnsToPage)
-    app.modals.dismiss()  // Go back
-    try await ctx.waitUntil("\(name): back on the page, no error card", timeout: 15) {
-      let page = app.runtime.browser(for: tab)
-      return tab.liveState.loadState.error == nil && page?.state.isLoading == false && page?.state.url?.path() == "/nav/a.html"
+    let atAddress = await ctx.poll(timeout: 5) { tab.url?.host() == url.host() }
+    // Its host as the page's name, not the page's under it or Chromium's "Privacy error".
+    let named = await ctx.poll(timeout: 5) { tab.title == url.host() }
+    ctx.expect(named, "\(name): named for its host", tab.title ?? "nil")
+    await ctx.sleep(0.8)  // its appearance
+    ctx.capture(w, "certificate-warning-\(name)")
+    let failed = error.failedURL ?? tab.url
+    let content = ErrorPageContent.make(code: error.code, url: failed, canGoBack: app.runtime.canGoBack(tab), seed: 1,
+                                        noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: failed))
+    app.runtime.reload(tab)
+    let reloaded = await ctx.poll(timeout: 30) {
+      app.runtime.browser(for: tab)?.state.isLoading == false && warning() != nil && tab.url?.host() == url.host()
     }
-    await ctx.sleep(1)
+    app.runtime.goBack(tab)  // the warning's Go back
+    let wentBack = await ctx.poll(timeout: 15) {
+      let page = app.runtime.browser(for: tab)
+      return warning() == nil && tab.liveState.loadState.error == nil && page?.state.isLoading == false
+        && page?.state.url?.path() == "/nav/a.html"
+    }
+    await ctx.sleep(0.8)
     ctx.capture(w, "after-go-back-\(name)")
-    return (canProceed, returnsToPage, tab.liveState.loadState.error != nil)
+    var forwardWarns: Bool?
+    if app.runtime.browser(for: tab)?.state.canGoForward == true {
+      app.runtime.goForward(tab)
+      forwardWarns = await ctx.poll(timeout: 30) { warning() != nil && tab.url?.host() == url.host() }
+      app.runtime.goBack(tab)
+      _ = await ctx.poll(timeout: 15) { warning() == nil && app.runtime.browser(for: tab)?.state.url?.path() == "/nav/a.html" }
+    }
+    return (card, atAddress, content?.action, content?.proceed, reloaded, wentBack, forwardWarns)
+  }
+
+  /// A WebKit page of the app's at /nav/a.html, then /nav/b.html, then `url`: over the warning, its history (the history
+  /// menu's, a switch's Back) counts from the warning's place, as a Chromium page's does: the warning at 0, the page
+  /// under it at -1, the one before at -2; picking that one goes there.
+  @MainActor static func historyMenuOverWarning(_ ctx: E2EContext, _ url: URL) async throws {
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": "history"])
+    try ctx.require(b.pageEngine == .webkit, "a WebKit page of the app's")
+    b.load(f.url("/nav/b.html"))
+    try await ctx.waitUntil("history: /nav/b.html", timeout: 15) { !b.state.isLoading && b.state.url?.path() == "/nav/b.html" }
+    b.load(url)
+    guard await ctx.poll(timeout: 30, { tab.liveState.loadState.error != nil }),
+          let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+      ctx.log("history: no certificate warning (no internet?)")
+      return
+    }
+    let entries = await b.navigationHistory()
+    ctx.log("history over the warning: " + entries.map { "\($0.offset):\($0.url?.host() ?? "")\($0.url?.path() ?? "")" }.joined(separator: " "))
+    ctx.expectEqual(entries.first { $0.offset == 0 }?.url?.host(), url.host(), "history: the warning at 0")
+    ctx.expectEqual(entries.first { $0.offset == -1 }?.url?.path(), "/nav/b.html", "history: the page under it at -1")
+    let first = entries.first { $0.url?.path() == "/nav/a.html" }
+    ctx.expectEqual(first?.offset, -2, "history: the page before it at -2")
+    ctx.expect(!entries.contains { $0.offset > 0 }, "history: nothing after a new navigation's warning")
+    b.goToHistoryOffset(first?.offset ?? -2)  // the history menu's pick
+    try await ctx.waitUntil("history: picking /nav/a.html goes there", timeout: 15) {
+      tab.liveState.loadState.error == nil && b.state.url?.path() == "/nav/a.html" && !b.state.isLoading
+    }
+  }
+
+  /// A WebKit page of the app's in a mini-window that goes to `url`: the warning in the mini-window, and the page that
+  /// was there hidden under it (never another site's page with the warning's address); Go back shows it again. A
+  /// picture of the mini-window.
+  @MainActor static func miniWindowWarning(_ ctx: E2EContext, _ url: URL) async throws {
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": "mini"])
+    try ctx.require(b.pageEngine == .webkit, "a WebKit page of the app's")
+    app.effects.openMiniWindows(for: [tab])
+    try await ctx.waitUntil("the mini-window", timeout: 10) { app.effects.miniWindows.window(for: tab.id) != nil }
+    let mini = try ctx.unwrap(app.effects.miniWindows.window(for: tab.id), "the mini-window")
+    @MainActor func webView(_ view: NSView) -> WKWebView? {
+      if let web = view as? WKWebView { return web }
+      for sub in view.subviews { if let web = webView(sub) { return web } }
+      return nil
+    }
+    let web = try ctx.unwrap(webView(b.view), "the page's web view")
+    b.load(url)
+    guard await ctx.poll(timeout: 30, { tab.liveState.loadState.error != nil }),
+          let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+      ctx.log("mini-window: no certificate warning (no internet?)")
+      return
+    }
+    try await ctx.waitUntil("mini-window: the warning", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: mini) != nil }
+    ctx.expect(web.isHidden, "mini-window: the page under the warning is hidden")
+    ctx.expect(!(mini.firstResponder.map { ($0 as? NSView)?.isDescendant(of: web) == true } ?? false), "and has no keyboard")
+    await ctx.sleep(0.8)
+    ctx.capture(mini, "certificate-warning-mini-window")
+    app.runtime.goBack(tab)  // the warning's Go back
+    try await ctx.waitUntil("mini-window: Go back shows the page again", timeout: 10) {
+      tab.liveState.loadState.error == nil && !web.isHidden && app.runtime.browser(for: tab)?.state.url?.path() == "/nav/a.html"
+    }
+  }
+
+  /// A Peek (⌘⌥-click) of `url` from a Chromium page of the app's: the warning over the Peek's card, no card; its Go back
+  /// with nowhere to go closes the Peek, back to the page. A picture of it.
+  @MainActor static func peekWarning(_ ctx: E2EContext, _ url: URL) async throws {
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": "peek"], alt: true)
+    _ = try await b.evaluateJavaScript("(() => { const a = document.createElement('a'); a.id = 'bad'; a.href = '\(url.absoluteString)'; a.textContent = 'Bad'; a.style.cssText = 'display:block;font-size:60px'; document.body.prepend(a); return true })()")
+    await E2EInput.click(at: try await ctx.windowPoint(for: "#bad", handle: b), in: w, modifiers: [.command, .option])
+    @MainActor func peek() -> (any BrowserHandle)? {
+      guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+      return handle
+    }
+    try await ctx.waitUntil("Peek shows", timeout: 10) { peek() != nil }
+    let handle = try ctx.unwrap(peek(), "the Peek")
+    guard await ctx.poll(timeout: 30, { app.runtime.popupCertificateWarning(for: handle)?.error != nil || handle.state.lastError != nil }),
+          app.runtime.popupCertificateWarning(for: handle)?.error != nil else {
+      ctx.log("Peek: no certificate warning (no internet?), error \(handle.state.lastError.map { "\($0.code)" } ?? "none")")
+      return
+    }
+    ctx.expectEqual(app.runtime.popupCertificateWarnings(over: tab).count, 1, "Peek: its warning, over its page")
+    await ctx.sleep(0.8)
+    ctx.capture(w, "certificate-warning-peek")
+    app.runtime.leaveCertificateWarning(handle)  // its Go back
+    try await ctx.waitUntil("Peek: Go back closes it, back to the page", timeout: 10) { peek() == nil && app.modals.current == nil }
+  }
+
+  /// `dew dialog` over a Chromium page's warning: listed as its question; on a host that only allows secure
+  /// connections (`strict`), accept is refused and the warning stays; dismiss goes back.
+  @MainActor static func dialogWarning(_ ctx: E2EContext, _ url: URL, strict: Bool = false) async throws {
+    let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": strict ? "dialog-hsts" : "dialog"], alt: true)
+    b.load(url)
+    guard await ctx.poll(timeout: 30, { tab.liveState.loadState.error != nil }),
+          let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+      ctx.log("dew dialog: no certificate warning (no internet?), error \(tab.liveState.loadState.error.map { "\($0.code) \($0.description)" } ?? "none")")
+      return
+    }
+    let (dew, _) = try await UISuites().dewTool(ctx, delegate, json: false)
+    let listed = await dew(["dialog", "--tab", tab.id.uuidString])
+    ctx.expect(listed.status == 0, "dew dialog", listed.stderr)
+    ctx.expect((listed.json as? String)?.contains("certificate warning on \(url.host() ?? "")") == true, "dew dialog: the warning is the page's question",
+               "\(listed.json ?? "nil")")
+    if strict {
+      let accepting = await dew(["dialog", "accept", "--tab", tab.id.uuidString])
+      ctx.expect(accepting.status != 0 && accepting.stderr.contains("only allows secure connections"),
+                 "dew dialog accept on an HSTS host's warning is refused", "\(accepting.status) \(accepting.stderr)")
+      ctx.expect(tab.liveState.loadState.error != nil, "and the warning stays")
+    }
+    let dismissed = await dew(["dialog", "dismiss", "--tab", tab.id.uuidString])
+    ctx.expect(dismissed.status == 0, "dew dialog dismiss", dismissed.stderr)
+    try await ctx.waitUntil("dew dialog dismiss: Go back, the page", timeout: 15) {
+      tab.liveState.loadState.error == nil && app.runtime.browser(for: tab)?.state.url?.path() == "/nav/a.html"
+    }
   }
 
   /// A page of the app's whose first load is `url` (routed by its address: WebKit when `engine` is, its host listed for
-  /// the test): no certificate card, the error card at once is the warning; its button as `ErrorPageView` picks it.
-  /// `continues`: its Continue anyway is pressed (the button's action, `TabRuntime.continuePastCertificate`), and
-  /// whether the site then loaded, with no card. Pictures of the error card and of what Continue anyway opened. Nil: the
-  /// load failed some other way (no internet).
+  /// the test): no certificate card, the warning at once; its buttons as `ErrorPageView` picks them. `continues`: its
+  /// Continue anyway is pressed (the button's action, `TabRuntime.continuePastCertificate`), and whether the site then
+  /// loaded, with no card. Pictures of the warning and of what Continue anyway opened. Nil: the load failed some other
+  /// way (no internet).
   @MainActor static func firstLoad(_ ctx: E2EContext, engine: PageEngine, _ url: URL, continues: Bool, capture name: String) async throws
-    -> (asked: Bool, action: ErrorPageContent.Action?, loaded: Bool)? {
+    -> (asked: Bool, action: ErrorPageContent.Action?, proceed: ErrorPageContent.Action?, loaded: Bool)? {
     let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
     if engine == .webkit, let host = url.host() { DRMRouteMatcher.e2eHosts.insert(host) }
     let tree = try await ctx.workspace(d, "Certificate \(name)", tree: [("page", [])], urls: [url])
     try await ctx.clickRow(d, w, tree["page"])
     let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "the page")
     var asked = false
-    try await ctx.waitUntil("\(name): the error card", timeout: 30) {
-      if case .certificate? = app.modals.current { asked = true }
+    try await ctx.waitUntil("\(name): the warning", timeout: 30) {
+      if app.modals.current != nil { asked = true }
       return tab.liveState.loadState.error != nil
     }
     ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, engine, "\(name): a \(engine.rawValue) page")
     let error = try ctx.unwrap(tab.liveState.loadState.error, "the error")
-    ctx.log("\(name): the error card for \(error.code) \(error.description)")
+    ctx.log("\(name): the warning for \(error.code) \(error.description)")
     guard ErrorPageContent.NetError.certErrors.contains(error.code) else {
       ctx.log("\(name): not a certificate error (no internet?)")
       return nil
@@ -477,16 +623,16 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
     let failed = error.failedURL ?? tab.url
     let content = ErrorPageContent.make(code: error.code, url: failed, canGoBack: app.runtime.canGoBack(tab), seed: 1,
                                         noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: failed))
-    guard continues, content?.action == .forceReload else { return (asked, content?.action, false) }
-    app.runtime.continuePastCertificate(tab, url: failed)  // the error card's Continue anyway
+    guard continues, content?.proceed == .continueAnyway else { return (asked, content?.action, content?.proceed, false) }
+    app.runtime.continuePastCertificate(tab, url: failed)  // the warning's Continue anyway
     let loaded = await ctx.poll(timeout: 30) {
-      if case .certificate? = app.modals.current { asked = true }
+      if app.modals.current != nil { asked = true }
       let page = app.runtime.browser(for: tab)
       return tab.liveState.loadState.error == nil && page?.state.isLoading == false && page?.state.documentURL?.host() == url.host()
     }
     await ctx.sleep(0.8)
     ctx.capture(w, "first-load-continued-\(name)")
-    return (asked, content?.action, loaded)
+    return (asked, content?.action, content?.proceed, loaded)
   }
 
   /// A WebKit page made by the app's engine, as WebKit routing makes one, loaded with a fixture.

@@ -1,4 +1,5 @@
 import JavaScriptCore
+import VideoToolbox
 import XCTest
 @testable import DewCore
 
@@ -63,5 +64,44 @@ final class YouTubeVideoCodecTests: XCTestCase {
     XCTAssertTrue(script.allFrames, "embedded players too")
     XCTAssertTrue(script.matches.allSatisfy { $0.contains("youtube") }, "YouTube only")
     XCTAssertTrue(Preferences(defaults: UserDefaults(suiteName: "yt-\(UUID())")!).preferHardwareVideoOnYouTube, "on by default")
+  }
+
+  func testProbeCacheHandlesUncachedSeededStaleAndHardwareKeyChanges() {
+    let suite = "yt-probe-\(UUID().uuidString)"
+    defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+
+    // 1. Uncached launch: cachedValue is nil (caller stays conservative); warm resolves asynchronously and writes disk cache.
+    let exp1 = expectation(description: "probe1")
+    let p1 = YouTubeVideoCodec.AV1Probe(suiteName: suite, hardwareKeyProvider: { "Mac15,6|26.0" }, probe: { true })
+    XCTAssertNil(p1.cachedValue, "no cached value on first launch")
+    let immediate1 = p1.warm { supported in
+      XCTAssertTrue(supported)
+      exp1.fulfill()
+    }
+    XCTAssertNil(immediate1)
+    wait(for: [exp1], timeout: 5)
+    XCTAssertEqual(p1.cachedValue, true)
+
+    // 2. Subsequent launch on same hardware/OS: seeded value is available immediately, AND warm still probes live to catch stale values.
+    let exp2 = expectation(description: "probe2")
+    let p2 = YouTubeVideoCodec.AV1Probe(suiteName: suite, hardwareKeyProvider: { "Mac15,6|26.0" }, probe: { false })
+    XCTAssertEqual(p2.cachedValue, true, "seeded from previous launch without blocking")
+    let immediate2 = p2.warm { supported in
+      XCTAssertFalse(supported, "live probe overrides stale cached seed")
+      exp2.fulfill()
+    }
+    XCTAssertEqual(immediate2, true)
+    wait(for: [exp2], timeout: 5)
+    XCTAssertEqual(p2.cachedValue, false, "live probe result replaces stale seed")
+
+    // 3. Hardware or OS change invalidates the disk cache key.
+    let p3 = YouTubeVideoCodec.AV1Probe(suiteName: suite, hardwareKeyProvider: { "Mac16,1|27.0" }, probe: { true })
+    XCTAssertNil(p3.cachedValue, "different hardware/OS ignores previous cache entry")
+    XCTAssertTrue(p3.resolvedValue)
+    XCTAssertEqual(p3.cachedValue, true)
+  }
+
+  func testDynamicVideoToolboxProbeMatchesDirectAPI() {
+    XCTAssertEqual(YouTubeVideoCodec.probeHardwareAV1Decode(), VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1))
   }
 }

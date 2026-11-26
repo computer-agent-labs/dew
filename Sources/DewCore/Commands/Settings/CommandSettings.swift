@@ -150,20 +150,25 @@ public final class CommandSettingsStore {
     get { stored }
     set {
       guard newValue != stored else { return }
+      let searchChanged = newValue.searchFromAnyApp != stored.searchFromAnyApp
       var next = newValue
       if next.untouched, !next.sameForAccount(as: stored) { next.untouched = false }
       stored = next
       persistence.save(next)
+      if searchChanged { onSearchFromAnyAppChange?() }
     }
   }
   private var stored: CommandSettings
+  @ObservationIgnored public var onSearchFromAnyAppChange: (() -> Void)?
 
   /// Puts settings back exactly as they were, `untouched` included (a test's cleanup): the setter would take it for a
   /// change.
   public func restore(_ settings: CommandSettings) {
     guard settings != stored else { return }
+    let searchChanged = settings.searchFromAnyApp != stored.searchFromAnyApp
     stored = settings
     persistence.save(settings)
+    if searchChanged { onSearchFromAnyAppChange?() }
   }
   @ObservationIgnored public let persistence: any CommandSettingsPersistence
 

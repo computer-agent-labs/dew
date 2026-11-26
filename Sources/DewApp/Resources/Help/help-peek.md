@@ -1,6 +1,6 @@
 # Peek
-keywords: peek glance popup links locked applet
+keywords: peek glance popup links locked pinned page applet
 
-Peek shows a link's page in a big card over the page it came from, with its buttons down its right side. Links to other sites from a locked page or an applet open in Peek ([[setting:peek-locked-page-links]] and [[setting:peek-applet-links]] turn that off), and ⌘⌥-click peeks a link on any page; ⌘-click opens it as a page instead.
+Peek shows a link's page in a big card over the page it came from, with its buttons down its right side. Links to other sites from a locked page or a pinned page open in Peek ([[setting:peek-locked-page-links]] and [[setting:peek-applet-links]] turn that off), and ⌘⌥-click peeks a link on any page; ⌘-click opens it as a page instead.
 
 In a Peek the page's own keys work on it: [[command:doneMainPage]]'s close it (so do Esc, ⌘W and a click beside it, and Undo brings it back), [[command:makeSubpage]]'s keep it as a subpage, [[command:sendToSideView]]'s send it to the side, [[command:toggleMainPagePopOut]]'s to a mini-window, and [[command:findText]]'s find in its page. In a mini-window, a Peek can't be kept as a page or sent to the side.

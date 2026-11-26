@@ -18,8 +18,10 @@
 
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <strings.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -28,11 +30,13 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "include/cef_command_line.h"
 #include "include/cef_load_handler.h"
+#include "include/cef_parser.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_v8.h"
 
@@ -53,6 +57,39 @@ constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
+constexpr char kMsgLangSample[] = "dew.langSample";
+
+// Visible text sample (capped at 4000 chars) matching DewAgentRewriteScripts.pageText for Translator language detection
+// without attaching a DevTools session / V8 Inspector to the renderer process.
+const char kLangSampleScript[] = R"JS((function(){
+  try {
+    const b = document.body;
+    if (!b) return '';
+    let out = '';
+    const w = document.createTreeWalker(b, 5, {
+      acceptNode(n) {
+        if (n.nodeType === 1) {
+          if (n.hidden) return 2;
+          const t = n.nodeName.toUpperCase();
+          if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT' || t === 'TEMPLATE' || t === 'SVG') return 2;
+          return 3;
+        }
+        return 1;
+      }
+    });
+    let n;
+    while ((n = w.nextNode())) {
+      const s = n.nodeValue.trim();
+      if (s) {
+        out += s + ' ';
+        if (out.length >= 4000) break;
+      }
+    }
+    return out.slice(0, 4000);
+  } catch (e) {
+    return null;
+  }
+})())JS";
 
 // Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
 // of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
@@ -155,21 +192,41 @@ const bool kNoNativeFormSignal = getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != n
 // from then on in that document, so a frame with no field (a to-do list) gets no wake at all. Always called by name:
 // the app never relies on what an engine's v1 export means. DEW_ENGINE_FORM_SIGNAL=v1 (measurement) asks for v1's
 // broad filter (1) on the same engine. An engine without the v2 export gets v1's switch, exactly as before.
-const int kFormSignalV2Mode = [] {
+const int kFormSignalRequestedMode = [] {
   const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
-  return v && strcmp(v, "v1") == 0 ? 1 : 2;
+  if (v && strcmp(v, "v1") == 0) {
+    return 1;
+  }
+  if (v && strcmp(v, "v2") == 0) {
+    return 2;
+  }
+  return 3;
 }();
 // The prelude Dew's login and address / card scripts share (`FieldDetector.prelude`): a page running a script that
 // names it runs the watch the signal wakes.
 constexpr char kFieldsPrelude[] = "dew-fields";
+// Late injection of the field detector + login/autofill scripts when patch 0026's native form signal is active:
+// frames with no forms or candidate fields avoid parsing and evaluating ~102 KB of JS at document start, and instead
+// run a ~1.5 KB keeper that loads the full scripts synchronously on the first Blink form wake, trusted field
+// focus/pointerdown, form submit, subframe offset/dispatch message, or direct API/dispatch call.
+// DEW_FIELDS_INJECT=start restores eager document-start evaluation for A/B comparison.
+const bool kFieldsInjectStart = [] {
+  const char* v = getenv("DEW_FIELDS_INJECT");
+  return v && strcmp(v, "start") == 0;
+}();
 
 using NativeFormSignalFn = int (*)(int enable);
-// 0026 v2's switch (0 off, 1 broad, 2 narrow; answers 2) and counters (hook calls, candidates, wakes posted, latched
-// frames), found beside v1's in the same image. Null on an engine without v2.
+// 0026 v2's switch (0 off, 1 broad, 2 narrow; answers 2), 0040 v3's switch (mode 3: coalesced narrow + skip Chrome's
+// own AutofillAgent dynamic extraction when Dew owns autofill; answers 3), and counters, found beside v1's.
 using NativeFormSignalV2Fn = int (*)(int mode);
+using NativeFormSignalV3Fn = int (*)(int mode);
 using NativeFormSignalV2StatsFn = void (*)(uint64_t* out);
 NativeFormSignalV2Fn& NativeFormSignalV2Export() {
   static NativeFormSignalV2Fn fn = nullptr;
+  return fn;
+}
+NativeFormSignalV3Fn& NativeFormSignalV3Export() {
+  static NativeFormSignalV3Fn fn = nullptr;
   return fn;
 }
 NativeFormSignalV2StatsFn& NativeFormSignalV2StatsExport() {
@@ -229,6 +286,7 @@ NativeFormSignalFn NativeFormSignalExport() {
       auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
       if (found) {
         NativeFormSignalV2Export() = reinterpret_cast<NativeFormSignalV2Fn>(dlsym(handle, "dew_native_form_signal_v2"));
+        NativeFormSignalV3Export() = reinterpret_cast<NativeFormSignalV3Fn>(dlsym(handle, "dew_native_form_signal_v3"));
         NativeFormSignalV2StatsExport() =
             reinterpret_cast<NativeFormSignalV2StatsFn>(dlsym(handle, "dew_native_form_signal_v2_stats"));
         lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
@@ -244,21 +302,138 @@ NativeFormSignalFn NativeFormSignalExport() {
   return fn;
 }
 
+using CaptureMediaHookFn = int (*)();
+CaptureMediaHookFn CaptureMediaHookExport() {
+  static const CaptureMediaHookFn fn = []() -> CaptureMediaHookFn {
+    if (getenv("DEW_ENGINE_NO_NATIVE_MEDIA_HOOK") != nullptr) {
+      return nullptr;
+    }
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+      const char* name = _dyld_get_image_name(i);
+      if (!name) {
+        continue;
+      }
+      const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
+      const size_t len = strlen(name);
+      constexpr char kBinary[] = "/Chromium Embedded Framework";
+      if (!tail || len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+        continue;
+      }
+      void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+      if (!handle) {
+        handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+      }
+      if (!handle) {
+        continue;
+      }
+      if (auto found = reinterpret_cast<CaptureMediaHookFn>(dlsym(handle, "dew_capture_media_hook_v1"))) {
+        return found;
+      }
+    }
+    return nullptr;
+  }();
+  return fn;
+}
+
+struct ParsedMatchPattern {
+  bool all_urls = false;
+  bool valid = false;
+  std::string scheme;  // "*" or literal scheme
+  std::string host;    // "*", exact host, or base domain when subdomain_wildcard is true
+  bool subdomain_wildcard = false;
+  std::string path;    // glob pattern
+};
+
+ParsedMatchPattern ParseMatchPattern(const std::string& pattern) {
+  ParsedMatchPattern out;
+  if (pattern == "<all_urls>") {
+    out.all_urls = true;
+    out.valid = true;
+    return out;
+  }
+  size_t pse = pattern.find("://");
+  if (pse == std::string::npos) {
+    return out;
+  }
+  out.scheme = pattern.substr(0, pse);
+  std::string prest = pattern.substr(pse + 3);
+  size_t pslash = prest.find('/');
+  std::string phost = prest.substr(0, pslash);
+  out.path = pslash == std::string::npos ? "/*" : prest.substr(pslash);
+  if (phost.rfind("*.", 0) == 0) {
+    out.subdomain_wildcard = true;
+    out.host = phost.substr(2);
+  } else {
+    out.host = std::move(phost);
+  }
+  out.valid = true;
+  return out;
+}
+
+struct ParsedURLParts {
+  bool valid = false;
+  std::string_view scheme;
+  std::string_view host;
+  std::string_view path;
+};
+
+ParsedURLParts ParseURLView(const std::string& url) {
+  ParsedURLParts out;
+  std::string_view sv(url);
+  size_t se = sv.find("://");
+  if (se == std::string_view::npos) {
+    return out;
+  }
+  out.scheme = sv.substr(0, se);
+  std::string_view rest = sv.substr(se + 3);
+  size_t slash = rest.find('/');
+  std::string_view host = slash == std::string_view::npos ? rest : rest.substr(0, slash);
+  out.path = slash == std::string_view::npos ? std::string_view("/") : rest.substr(slash);
+  size_t at = host.find('@');
+  if (at != std::string_view::npos) {
+    host = host.substr(at + 1);
+  }
+  size_t colon = host.find(':');
+  if (colon != std::string_view::npos) {
+    host = host.substr(0, colon);
+  }
+  out.host = host;
+  out.valid = true;
+  return out;
+}
+
 struct UserScript {
   std::string name;
   std::string source;
   bool start = false;
   bool all_frames = false;
-  std::vector<std::string> matches;
+  std::vector<ParsedMatchPattern> matches;
   // A prelude shared by name with other scripts (`UserScript.Prelude` in DewCore): evaluated once per context, on its
   // own, before the first document-start script naming it (see OnContextCreated). `source` is the script without it.
   std::string prelude;
   std::shared_ptr<const std::string> prelude_source;
 };
 
+static const std::shared_ptr<const std::vector<UserScript>>& EmptyScripts() {
+  static const auto kEmpty = std::make_shared<const std::vector<UserScript>>();
+  return kEmpty;
+}
+
+// A document that committed into the window of its frame's initial empty document (`SetUpKeptWindowDocument`): its
+// setup runs once `document` is it, in a microtask after the commit (timers after, a few, should it not be yet).
+constexpr char kKeptWindowSetUp[] = R"JS((function (setUp) {
+  var tries = 0;
+  function go() {
+    var url = document.URL;
+    if (url !== 'about:blank' && url !== '') { setUp(); return; }
+    if (++tries < 20) setTimeout(go, 0);
+  }
+  Promise.resolve().then(go);
+}))JS";
+
 struct BrowserData {
   int version = -1;
-  std::vector<UserScript> scripts;
+  std::shared_ptr<const std::vector<UserScript>> scripts = EmptyScripts();
   int popup_target_tab = 0;  // hosted extension popup: chrome.tabs shims resolve to this tab
   int popup_target_window = 0;
   // A hosted extension side panel: "current window" follows the page in front (Chrome's last focused) at each call.
@@ -276,6 +451,8 @@ struct BrowserData {
   // Patch 0026: this page ran the field scripts at some point. Its documents loaded then keep their native-path watch
   // after the scripts are taken away (Dew Keychain switched off), so the renderer's signal stays on for them.
   bool field_watch = false;
+  // Last `kMsgNativeFormSignal` diagnostic string reported for this browser (dedupes per-navigation IPC).
+  std::string last_nfs_report;
 };
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
@@ -296,8 +473,9 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
     s.start = d->GetBool("start");
     s.all_frames = d->GetBool("allFrames");
     if (CefRefPtr<CefListValue> m = d->GetList("matches")) {
+      s.matches.reserve(m->GetSize());
       for (size_t j = 0; j < m->GetSize(); ++j) {
-        s.matches.push_back(m->GetString(j));
+        s.matches.push_back(ParseMatchPattern(m->GetString(j).ToString()));
       }
     }
     if (d->HasKey("prelude")) {
@@ -319,8 +497,8 @@ std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
   return out;
 }
 
-bool GlobMatch(const std::string& pattern, const std::string& text) {
-  size_t p = 0, t = 0, star = std::string::npos, mark = 0;
+bool GlobMatch(std::string_view pattern, std::string_view text) {
+  size_t p = 0, t = 0, star = std::string_view::npos, mark = 0;
   while (t < text.size()) {
     if (p < pattern.size() && pattern[p] == text[t]) {
       ++p;
@@ -328,7 +506,7 @@ bool GlobMatch(const std::string& pattern, const std::string& text) {
     } else if (p < pattern.size() && pattern[p] == '*') {
       star = p++;
       mark = t;
-    } else if (star != std::string::npos) {
+    } else if (star != std::string_view::npos) {
       p = star + 1;
       t = ++mark;
     } else {
@@ -341,67 +519,47 @@ bool GlobMatch(const std::string& pattern, const std::string& text) {
   return p == pattern.size();
 }
 
-// Chrome extension match patterns: "<all_urls>", "scheme://host/path" with '*' wildcards.
-bool MatchesPattern(const std::string& pattern, const std::string& url) {
-  size_t se = url.find("://");
-  if (se == std::string::npos) {
+// Chrome extension match patterns: "<all_urls>", "scheme://host/path" with '*' wildcards (zero allocations per check).
+bool MatchesParsedPattern(const ParsedMatchPattern& m, const ParsedURLParts& u) {
+  if (!m.valid || !u.valid) {
     return false;
   }
-  std::string scheme = url.substr(0, se);
-  std::string rest = url.substr(se + 3);
-  size_t slash = rest.find('/');
-  std::string host = rest.substr(0, slash);
-  std::string path = slash == std::string::npos ? "/" : rest.substr(slash);
-  size_t at = host.find('@');
-  if (at != std::string::npos) {
-    host = host.substr(at + 1);
+  if (m.all_urls) {
+    return u.scheme == "http" || u.scheme == "https" || u.scheme == "file";
   }
-  size_t colon = host.find(':');
-  if (colon != std::string::npos) {
-    host = host.substr(0, colon);
-  }
-  if (pattern == "<all_urls>") {
-    return scheme == "http" || scheme == "https" || scheme == "file";
-  }
-  size_t pse = pattern.find("://");
-  if (pse == std::string::npos) {
-    return false;
-  }
-  std::string ps = pattern.substr(0, pse);
-  std::string prest = pattern.substr(pse + 3);
-  size_t pslash = prest.find('/');
-  std::string phost = prest.substr(0, pslash);
-  std::string ppath = pslash == std::string::npos ? "/*" : prest.substr(pslash);
-  if (ps == "*") {
-    if (scheme != "http" && scheme != "https") {
+  if (m.scheme == "*") {
+    if (u.scheme != "http" && u.scheme != "https") {
       return false;
     }
-  } else if (ps != scheme) {
+  } else if (m.scheme != u.scheme) {
     return false;
   }
-  if (phost != "*") {
-    if (phost.rfind("*.", 0) == 0) {
-      std::string base = phost.substr(2);
-      bool sub = host.size() > base.size() + 1 && host.compare(host.size() - base.size() - 1, base.size() + 1, "." + base) == 0;
-      if (host != base && !sub) {
+  if (m.host != "*") {
+    if (m.subdomain_wildcard) {
+      const bool exact = (u.host == m.host);
+      const bool sub =
+          !exact && u.host.size() > m.host.size() + 1 &&
+          u.host[u.host.size() - m.host.size() - 1] == '.' &&
+          u.host.compare(u.host.size() - m.host.size(), m.host.size(), m.host) == 0;
+      if (!exact && !sub) {
         return false;
       }
-    } else if (phost != host) {
+    } else if (m.host != u.host) {
       return false;
     }
   }
-  return GlobMatch(ppath, path);
+  return GlobMatch(m.path, u.path);
 }
 
-bool ScriptApplies(const UserScript& s, const std::string& url, bool is_main) {
+bool ScriptApplies(const UserScript& s, const ParsedURLParts& parsed, bool is_http_or_https, bool is_main) {
   if (!is_main && !s.all_frames) {
     return false;
   }
   if (s.matches.empty()) {
-    return url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0;
+    return is_http_or_https;
   }
   for (const auto& m : s.matches) {
-    if (MatchesPattern(m, url)) {
+    if (MatchesParsedPattern(m, parsed)) {
       return true;
     }
   }
@@ -470,8 +628,6 @@ class Bridge : public CefV8Handler {
         msg->GetArgumentList()->SetString(6, drm);
       }
       frame->SendProcessMessage(PID_BROWSER, msg);
-    } else if (n == "edited") {
-      frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
     } else if (n == "colors") {
       CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgColors);
       msg->GetArgumentList()->SetString(0, str(0));
@@ -490,112 +646,715 @@ class Bridge : public CefV8Handler {
   IMPLEMENT_REFCOUNTING(Bridge);
 };
 
-// Runs `report` with the calling context's frame (`kContentObserver`).
-class FrameReport : public CefV8Handler {
- public:
-  explicit FrameReport(std::function<void(CefRefPtr<CefFrame>)> report) : report_(std::move(report)) {}
-  bool Execute(const CefString& name,
-               CefRefPtr<CefV8Value> object,
-               const CefV8ValueList& arguments,
-               CefRefPtr<CefV8Value>& retval,
-               CefString& exception) override {
-    CefRefPtr<CefV8Context> ctx = CefV8Context::GetCurrentContext();
-    if (CefRefPtr<CefFrame> frame = ctx ? ctx->GetFrame() : nullptr) {
-      report_(frame);
-    }
-    retval = CefV8Value::CreateUndefined();
-    return true;
+// Unified per-frame document-start bootstrap: installs whichever lightweight observers and lazy keepers apply to this
+// frame in a single V8 compilation and a single native callback (replacing 5 separate context->Eval calls + multiple
+// C++ V8 handler allocations). Compiled without a script name ("") so a beforeprint handler's stack through
+// window.print shows "<anonymous>" frames, never a Dew address (SelfTestSuites print-stand-in-shape).
+//
+// Flags bitmask:
+//   1   : edit observer (normal web frame — capture input listener, no MutationObserver)
+//   2   : edit observer (about:blank / srcdoc frame of web page — re-attaches after document.open()/write())
+//   4   : print hold (window.print Proxy holding hidden pages until shown)
+//   8   : media keeper (arms full kMediaObserver synchronously on first media activity)
+//   16  : main-frame DOMContentLoaded content observer
+//   32  : fields keeper (arms held field detector + login/autofill scripts on first field activity)
+//   64  : fields keeper exposes __dewPasswords stub
+//   128 : fields keeper exposes __dewAutofill stub
+//   256 : color observer deferred until post-DCL first paint (arms full kColorObserver)
+//
+// Native ops via `call(op, arg0)`:
+//   0: edited()
+//   1: dewShown() -> null | bool
+//   2: onShown(fn | null)
+//   3: armMedia(triggerEl | null) -> onLateEl | null
+//   4: contentLoaded()
+//   5: armFields() -> bool
+//   6: armColor()
+constexpr int kBootEditNormal = 1 << 0;
+constexpr int kBootEditBlank = 1 << 1;
+constexpr int kBootPrintHold = 1 << 2;
+constexpr int kBootMediaKeeper = 1 << 3;
+constexpr int kBootContentObserver = 1 << 4;
+constexpr int kBootFieldsKeeper = 1 << 5;
+constexpr int kBootFieldsHasPw = 1 << 6;
+constexpr int kBootFieldsHasAf = 1 << 7;
+constexpr int kBootColorDefer = 1 << 8;
+
+const char kFrameBootstrap[] = R"JS((function (flags, call) {
+  const win = window, doc = document, apply = Reflect.apply;
+  const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
+  const def = Object.defineProperty, desc = Object.getOwnPropertyDescriptor;
+
+  if (flags & 3) {
+    try {
+      if (flags & 1) {
+        let done = false;
+        const onInput = e => {
+          if (done || !e.isTrusted) return;
+          done = true;
+          apply(remove, doc, ['input', onInput, true]);
+          call(0);
+        };
+        apply(add, doc, ['input', onInput, true]);
+      } else if (flags & 2) {
+        let done = false;
+        const onInput = e => {
+          if (done || !e.isTrusted) return;
+          done = true;
+          apply(remove, doc, ['input', onInput, true]);
+          watch.disconnect();
+          call(0);
+        };
+        const listen = () => { if (!done) apply(add, doc, ['input', onInput, true]); };
+        const watch = new MutationObserver(listen);
+        watch.observe(doc, { childList: true });
+        listen();
+      }
+    } catch (e) {}
   }
 
- private:
-  std::function<void(CefRefPtr<CefFrame>)> report_;
-  IMPLEMENT_REFCOUNTING(FrameReport);
-};
-
-// The document reached DOMContentLoaded (or had, for a context created after it). Only the browser's own event counts
-// (a page can dispatch one), heard first: on the window, capturing, from before the page's scripts run.
-const char kContentObserver[] = R"JS((function (report) {
-  if (document.readyState !== 'loading') { report(); return; }
-  let done = false;
-  addEventListener('DOMContentLoaded', e => {
-    if (done || !e.isTrusted) return;
-    done = true;
-    report();
-  }, true);
-}))JS";
-
-// The user changed a field: a trusted `input` event (typing, paste from any menu, drop, dictation, emoji, autofill) in
-// an input, textarea, select or editable element of this frame (shadow roots included). Reported once per document;
-// the page can't call it (the function is only passed to this factory). Editors in about:blank iframes (CKEditor 4,
-// older TinyMCE) fill them with document.open()/write(), which erases a document's listeners: the listener is put back
-// whenever the document's children are replaced.
-const char kEditObserver[] = R"JS((function (report) {
-  let done = false;
-  const onInput = e => {
-    if (done || !e.isTrusted) return;
-    done = true;
-    document.removeEventListener('input', onInput, true);
-    watch.disconnect();
-    report();
-  };
-  const listen = () => { if (!done) document.addEventListener('input', onInput, true); };
-  const watch = new MutationObserver(listen);
-  watch.observe(document, { childList: true });
-  listen();
-}))JS";
-
-// A page that isn't shown (a background tab, also one opened in the background and never shown) asking to print
-// waits until it is shown, and Chrome's print preview opens over it then, never over another page or out of sight. Each
-// web frame's main world gets, before the page's scripts run, a stand-in for window.print: a Proxy of the page's own
-// print, so it has print's shape (no prototype, `new print()` is a TypeError, name "print", length 0) and reads as
-// native code ("function () { [native code] }": V8 names no Proxy; Function.prototype.toString is left alone, as a
-// changed one is a signal on every page of its own). Shown is Dew's own word for the page (`dewShown()`, from DewBrowser
-// setVisible, "dew.shown"), else Chromium's visibilityState. A shown page prints at once, as before. A hidden one's
-// request is held, one per document, until the page is shown (`onShown`, or visibilitychange); a held request goes with
-// its document: navigated away, closed, or put in the back-forward cache (pagehide). While one is held, window.print()
-// returns at once rather than when the preview closes; beforeprint / afterprint fire when it prints. A call with
-// another `this` goes to print as is (its "Illegal invocation"). The originals are taken here, so a page changing them
-// later changes nothing. Compiled without a script name: a beforeprint handler's stack shows "<anonymous>" frames for
-// it, not a Dew address.
-const char kPrintHold[] = R"JS((function (dewShown, onShown) {
-  const win = window, doc = document, original = win.print, later = win.setTimeout;
-  if (typeof original !== 'function') return null;
-  const apply = Reflect.apply;
-  const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
-  const state = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState').get;
-  const visible = () => {
-    const shown = dewShown();
-    return shown === null ? apply(state, doc, []) === 'visible' : shown;
-  };
-  let held = false;
-  // The held print goes ahead in a task of its own, as the page's own call would: never inside the helper's message
-  // handler ("dew.shown"), where print's wait on the preview aborted the renderer (no V8 handle scope).
-  const onVisible = () => {
-    if (held && visible()) {
-      stop();
-      apply(later, win, [() => apply(original, win, []), 0]);
-    }
-  };
-  const stop = () => {
-    held = false;
-    onShown(null);
-    apply(remove, win, ['visibilitychange', onVisible, true]);
-    apply(remove, win, ['pagehide', stop, true]);
-  };
-  const print = new Proxy(original, {
-    apply(target, self, args) {
-      if (self !== undefined && self !== null && self !== win) return apply(target, self, args);
-      if (visible()) return apply(target, win, []);
-      if (!held) {
-        held = true;
-        onShown(onVisible);
-        apply(add, win, ['visibilitychange', onVisible, true]);
-        apply(add, win, ['pagehide', stop, true]);
+  if (flags & 4) {
+    try {
+      const original = win.print, later = win.setTimeout;
+      const stateDesc = desc(Document.prototype, 'visibilityState');
+      const state = stateDesc && stateDesc.get;
+      if (typeof original === 'function' && typeof state === 'function') {
+        const visible = () => {
+          const shown = call(1);
+          return shown === null ? apply(state, doc, []) === 'visible' : shown;
+        };
+        let held = false;
+        const stop = () => {
+          held = false;
+          call(2, null);
+          apply(remove, win, ['visibilitychange', onVisible, true]);
+          apply(remove, win, ['pagehide', stop, true]);
+        };
+        // The held print goes ahead in a task of its own, as the page's own call would: never inside the helper's
+        // message handler ("dew.shown"), where print's wait on the preview aborted the renderer (no V8 handle scope).
+        const onVisible = () => {
+          if (held && visible()) {
+            stop();
+            apply(later, win, [() => apply(original, win, []), 0]);
+          }
+        };
+        const print = new Proxy(original, {
+          apply(target, self, args) {
+            if (self !== undefined && self !== null && self !== win) return apply(target, self, args);
+            if (visible()) return apply(target, win, []);
+            if (!held) {
+              held = true;
+              call(2, onVisible);
+              apply(add, win, ['visibilitychange', onVisible, true]);
+              apply(add, win, ['pagehide', stop, true]);
+            }
+            return undefined;
+          },
+        });
+        def(win, 'print', { value: print, writable: true, enumerable: true, configurable: true });
       }
-      return undefined;
-    },
-  });
-  return print;
+    } catch (e) {}
+  }
+
+  if (flags & 8) {
+    try {
+      const immediateEvents = ['play', 'playing', 'encrypted', 'enterpictureinpicture', 'error'];
+      const deferredEvents = ['loadedmetadata'];
+      const later = win.setTimeout, clearLater = win.clearTimeout;
+      let armed = false, onArmedMedia = null;
+      let pendingEl = null, deferredTimer = 0, deferredLoadWired = false, deferredVisWired = false;
+      let origConnect = null, keeperConnect = null;
+      let origCreateSession = null, keeperCreateSession = null;
+      let origMediaSessionDesc = null, keeperMediaSessionGet = null;
+      const cleanupDeferred = () => {
+        if (deferredTimer) { try { apply(clearLater, win, [deferredTimer]); } catch (e) {} deferredTimer = 0; }
+        if (deferredLoadWired) {
+          deferredLoadWired = false;
+          try { apply(remove, win, ['load', onDeferredLoad, false]); } catch (e) {}
+        }
+        if (deferredVisWired) {
+          deferredVisWired = false;
+          try { apply(remove, doc, ['visibilitychange', onDeferredVisible, true]); } catch (e) {}
+        }
+        pendingEl = null;
+      };
+      let nativeMediaHook = false, restoreFallbackPlay = null;
+      const restore = () => {
+        cleanupDeferred();
+        for (const t of immediateEvents) { try { apply(remove, doc, [t, onImmediateMedia, true]); } catch (e) {} }
+        for (const t of deferredEvents) { try { apply(remove, doc, [t, onDeferredMedia, true]); } catch (e) {} }
+        if (restoreFallbackPlay) { try { restoreFallbackPlay(); } catch (e) {} restoreFallbackPlay = null; }
+        try {
+          const an = win.AudioNode && win.AudioNode.prototype;
+          if (an && origConnect && an.connect === keeperConnect) {
+            def(an, 'connect', { configurable: true, writable: true, value: origConnect });
+          }
+        } catch (e) {}
+        try {
+          const mk = win.MediaKeys && win.MediaKeys.prototype;
+          if (mk && origCreateSession && mk.createSession === keeperCreateSession) {
+            def(mk, 'createSession', { configurable: true, writable: true, value: origCreateSession });
+          }
+        } catch (e) {}
+        try {
+          const np = win.Navigator && win.Navigator.prototype;
+          const cur = np ? desc(np, 'mediaSession') : null;
+          if (np && origMediaSessionDesc && cur && cur.get === keeperMediaSessionGet) {
+            def(np, 'mediaSession', origMediaSessionDesc);
+          }
+        } catch (e) {}
+      };
+      const arm = triggerEl => {
+        if (armed) return;
+        armed = true;
+        restore();
+        try {
+          const cb = call(3, triggerEl || null, nativeMediaHook);
+          if (typeof cb === 'function') onArmedMedia = cb;
+        } catch (e) {}
+      };
+      const wireDeferredVisibility = () => {
+        if (deferredVisWired) return;
+        deferredVisWired = true;
+        try { apply(add, doc, ['visibilitychange', onDeferredVisible, true]); } catch (err) {}
+      };
+      const flushDeferred = () => {
+        if (armed) return;
+        const el = pendingEl;
+        if (doc.hidden) {
+          if (deferredTimer) { try { apply(clearLater, win, [deferredTimer]); } catch (e) {} deferredTimer = 0; }
+          if (deferredLoadWired) {
+            deferredLoadWired = false;
+            try { apply(remove, win, ['load', onDeferredLoad, false]); } catch (e) {}
+          }
+          if (el) wireDeferredVisibility();
+          return;
+        }
+        cleanupDeferred();
+        if (el) arm(el);
+      };
+      const onDeferredLoad = () => {
+        deferredLoadWired = false;
+        if (!armed && pendingEl) { try { apply(later, win, [flushDeferred, 0]); } catch (e) {} }
+      };
+      const onDeferredVisible = () => {
+        if (armed || doc.hidden) return;
+        deferredVisWired = false;
+        try { apply(remove, doc, ['visibilitychange', onDeferredVisible, true]); } catch (e) {}
+        if (!pendingEl) return;
+        if (doc.readyState === 'complete') { flushDeferred(); return; }
+        if (!deferredLoadWired) {
+          deferredLoadWired = true;
+          try { apply(add, win, ['load', onDeferredLoad, { once: true }]); } catch (err) {}
+        }
+        if (!deferredTimer) {
+          try { deferredTimer = apply(later, win, [flushDeferred, 3500]); } catch (err) {}
+        }
+      };
+      const notifyExtra = el => {
+        if (!el || typeof el.pause !== 'function' || (el.nodeName !== 'AUDIO' && el.nodeName !== 'VIDEO')) return;
+        if (!armed) arm(el);
+        else if (onArmedMedia) { try { onArmedMedia(el); } catch (e) {} }
+      };
+      const onImmediateMedia = e => {
+        if (armed) return;
+        const t = e && e.target;
+        const tn = t && t.nodeName;
+        if ((tn === 'VIDEO' || tn === 'AUDIO') && t instanceof HTMLMediaElement) arm(t);
+      };
+      const onDeferredMedia = e => {
+        if (armed) return;
+        const t = e && e.target;
+        const tn = t && t.nodeName;
+        if ((tn !== 'VIDEO' && tn !== 'AUDIO') || !(t instanceof HTMLMediaElement)) return;
+        if (doc.hidden) {
+          pendingEl = t;
+          wireDeferredVisibility();
+          return;
+        }
+        if (doc.readyState === 'complete') { arm(t); return; }
+        pendingEl = t;
+        if (!deferredLoadWired) {
+          deferredLoadWired = true;
+          try { apply(add, win, ['load', onDeferredLoad, { once: true }]); } catch (err) {}
+        }
+        if (!deferredTimer) {
+          try { deferredTimer = apply(later, win, [flushDeferred, 3500]); } catch (err) {}
+        }
+      };
+      for (const t of immediateEvents) apply(add, doc, [t, onImmediateMedia, true]);
+      for (const t of deferredEvents) apply(add, doc, [t, onDeferredMedia, true]);
+      // Patch 0045: register `notifyExtra` directly into a hidden `v8::Private` on this context's global so Blink's
+      // HTMLMediaElement::SetPaused(false) notifies Dew of shadow-root and detached media plays without wrapping
+      // `Element.prototype.attachShadow`, `window.Audio`, or `HTMLMediaElement.prototype.play`.
+      try {
+        def(win, '__dewMediaHook', { configurable: true, writable: true, enumerable: false, value: notifyExtra });
+        nativeMediaHook = !!call(7);
+        delete win.__dewMediaHook;
+      } catch (e) { try { delete win.__dewMediaHook; } catch (e2) {} }
+      if (!nativeMediaHook) {
+        try {
+          const rf = call(8, notifyExtra, arm);
+          if (typeof rf === 'function') restoreFallbackPlay = rf;
+        } catch (e) {}
+      }
+      try {
+        const an = win.AudioNode && win.AudioNode.prototype;
+        if (an && typeof an.connect === 'function') {
+          origConnect = an.connect;
+          keeperConnect = new Proxy(origConnect, {
+            apply(target, self, args) {
+              arm(null);
+              const fn = win.AudioNode && win.AudioNode.prototype.connect;
+              return apply(typeof fn === 'function' && fn !== origConnect && fn !== keeperConnect ? fn : target, self, args);
+            }
+          });
+          def(an, 'connect', { configurable: true, writable: true, value: keeperConnect });
+        }
+      } catch (e) {}
+      try {
+        const mk = win.MediaKeys && win.MediaKeys.prototype;
+        if (mk && typeof mk.createSession === 'function') {
+          origCreateSession = mk.createSession;
+          keeperCreateSession = new Proxy(origCreateSession, {
+            apply(target, self, args) {
+              arm(null);
+              const fn = win.MediaKeys && win.MediaKeys.prototype.createSession;
+              return apply(typeof fn === 'function' && fn !== origCreateSession && fn !== keeperCreateSession ? fn : target, self, args);
+            }
+          });
+          def(mk, 'createSession', { configurable: true, writable: true, value: keeperCreateSession });
+        }
+      } catch (e) {}
+      try {
+        const np = win.Navigator && win.Navigator.prototype;
+        const d = np ? desc(np, 'mediaSession') : null;
+        if (d && d.get && d.configurable) {
+          origMediaSessionDesc = d;
+          keeperMediaSessionGet = new Proxy(d.get, {
+            apply(target, self, args) {
+              arm(null);
+              return apply(target, self, args);
+            }
+          });
+          def(np, 'mediaSession', {
+            configurable: true,
+            enumerable: d.enumerable,
+            get: keeperMediaSessionGet
+          });
+        }
+      } catch (e) {}
+    } catch (e) {}
+  }
+
+  if (flags & 32) {
+    try {
+      const hasPw = !!(flags & 64), hasAf = !!(flags & 128);
+      const getAttr = Element.prototype.getAttribute;
+      const callFn = Function.prototype.call.bind(Function.prototype.call);
+      let inputTypeLookedUp = false, getInputType = null;
+      let formElLookedUp = false, getFormElements = null;
+      const formElements = form => {
+        if (!form) return null;
+        if (!formElLookedUp) {
+          formElLookedUp = true;
+          const d = win.HTMLFormElement && desc(win.HTMLFormElement.prototype, 'elements');
+          getFormElements = d && d.get;
+        }
+        try { return getFormElements ? callFn(getFormElements, form) : form.elements; } catch (e) { return null; }
+      };
+      const NOT_FIELDS = { hidden: 1, submit: 1, button: 1, image: 1, reset: 1, checkbox: 1, radio: 1, file: 1, range: 1,
+                           color: 1, date: 1, 'datetime-local': 1, time: 1, week: 1 };
+      const HINT_LONG_RE = /user|login|sign.?in|account|handle|member|otp|auth|email|e-mail|pass|card|cc-|cvv|cvc|cvn|security|company|addr|street|suite|locality|region|postal|postcode|zipcode|phone|telephone|telefon|country|billing|shipping|billto|shipto|firstname|lastname|fullname|givenname|familyname|surname|vorname|nachname|fname|lname|uname|expiry|expir|expdate|expmonth|expyear|organization|organisation|identif|mailbox/i;
+      // Short ambiguous tokens require a word/separator, ALL-CAPS, or camelCase boundary so words like "opacity",
+      // "caption", "thumbnail", "example", "expand", "statement", "organize", or "filename" do not trigger a 102 KB compile.
+      const HINT_SHORT_RE = /(?:^|[^a-z])(?:Exp|Org|City|Apt|Mail|State|Ident|Tel|Zip|Post|Name|Bill|Ship|EXP|ORG|CITY|APT|MAIL|STATE|IDENT|TEL|ZIP|POST|NAME|BILL|SHIP)(?:$|[^a-z])|(?:^|[^a-zA-Z])(?:exp|org|city|apt|mail|state|ident|tel|zip|post|name|bill|ship)(?:$|[^a-zA-Z])/;
+      const matchesHint = s => HINT_LONG_RE.test(s) || HINT_SHORT_RE.test(s);
+      const later = win.setTimeout, clearLater = win.clearTimeout;
+      let armed = false, pendingEngineWakes = 0, engineLoadWired = false, engineVisWired = false, engineTimer = 0;
+      let lastFrameInputAt = 0, lastMissEl = null, lastMissType = '', lastMissAt = 0;
+      const cleanupEngineDefer = () => {
+        if (engineTimer) { try { apply(clearLater, win, [engineTimer]); } catch (e) {} engineTimer = 0; }
+        if (engineLoadWired) {
+          engineLoadWired = false;
+          try { apply(remove, win, ['load', onEngineLoad, false]); } catch (e) {}
+        }
+        if (engineVisWired) {
+          engineVisWired = false;
+          try { apply(remove, doc, ['visibilitychange', onEngineVisible, true]); } catch (e) {}
+        }
+      };
+      const arm = reason => {
+        if (armed) return;
+        armed = true;
+        lastMissEl = null;
+        cleanupEngineDefer();
+        try { apply(remove, win, ['focusin', onFocusIn, true]); } catch (e) {}
+        try { apply(remove, win, ['pointerdown', onPointerDown, true]); } catch (e) {}
+        try { apply(remove, win, ['pointerup', onFrameUserInput, true]); } catch (e) {}
+        try { apply(remove, win, ['keydown', onFrameUserInput, true]); } catch (e) {}
+        try { apply(remove, win, ['submit', onSubmit, true]); } catch (e) {}
+        try { apply(remove, win, ['message', onMessage, true]); } catch (e) {}
+        try { delete win.__dewFields; } catch (e) {}
+        if (hasPw) { try { delete win.__dewPasswords; } catch (e) {} }
+        if (hasAf) { try { delete win.__dewAutofill; } catch (e) {} }
+        const wakes = pendingEngineWakes;
+        pendingEngineWakes = 0;
+        try { def(win, '__dewFieldsLateReason', { value: reason || '', configurable: true, enumerable: false, writable: true }); } catch (e) {}
+        try { def(win, '__dewFieldsPendingWakes', { value: wakes, configurable: true, enumerable: false, writable: true }); } catch (e) {}
+        try { call(5, reason || ''); } catch (e) {}
+        try { delete win.__dewFieldsLateReason; } catch (e) {}
+        try { delete win.__dewFieldsPendingWakes; } catch (e) {}
+      };
+      const flushEngineWake = () => {
+        if (armed) return;
+        if (doc.hidden) {
+          cleanupEngineDefer();
+          if (!engineVisWired) {
+            engineVisWired = true;
+            try { apply(add, doc, ['visibilitychange', onEngineVisible, true]); } catch (e) {}
+          }
+          return;
+        }
+        arm('engine');
+      };
+      const onEngineLoad = () => {
+        engineLoadWired = false;
+        if (!armed && pendingEngineWakes > 0) {
+          try { apply(later, win, [flushEngineWake, 0]); } catch (e) {}
+        }
+      };
+      const onEngineVisible = () => {
+        if (armed || doc.hidden) return;
+        if (engineVisWired) {
+          engineVisWired = false;
+          try { apply(remove, doc, ['visibilitychange', onEngineVisible, true]); } catch (e) {}
+        }
+        scheduleEngineWake();
+      };
+      const scheduleEngineWake = () => {
+        if (armed) return;
+        if (doc.hidden) {
+          if (!engineVisWired) {
+            engineVisWired = true;
+            try { apply(add, doc, ['visibilitychange', onEngineVisible, true]); } catch (e) {}
+          }
+          return;
+        }
+        if (doc.readyState === 'complete') {
+          arm('engine');
+          return;
+        }
+        if (!engineLoadWired) {
+          engineLoadWired = true;
+          try { apply(add, win, ['load', onEngineLoad, { once: true }]); } catch (e) {}
+        }
+        if (!engineTimer) {
+          try { engineTimer = apply(later, win, [flushEngineWake, 3500]); } catch (e) {}
+        }
+      };
+      const eventTarget = e => {
+        const t = e.target;
+        return (t && t.shadowRoot && e.composedPath) ? (e.composedPath()[0] || t) : t;
+      };
+      const inputTypeOf = el => {
+        if (!inputTypeLookedUp) {
+          inputTypeLookedUp = true;
+          const d = win.HTMLInputElement && desc(win.HTMLInputElement.prototype, 'type');
+          getInputType = d && d.get;
+        }
+        if (!getInputType) return String(callFn(getAttr, el, 'type') || '').toLowerCase();
+        try { return callFn(getInputType, el); } catch (e) { return null; }
+      };
+      const formHasPassword = form => {
+        const els = formElements(form);
+        if (!els || els.length <= 1) return false;
+        for (let i = 0; i < els.length; i++) {
+          const c = els[i];
+          if (c && c.tagName === 'INPUT' && inputTypeOf(c) === 'password') return true;
+        }
+        return false;
+      };
+      const shouldArmTarget = (el, trusted) => {
+        if (!el || el.nodeType !== 1) return false;
+        const tag = el.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return false;
+        let type = '';
+        if (tag === 'INPUT') {
+          type = inputTypeOf(el);
+          if (type === null || NOT_FIELDS[type] === 1) return false;
+          if (type === 'password') return true;
+          if (type === 'search') {
+            const ac = String(callFn(getAttr, el, 'autocomplete') || '').trim().toLowerCase();
+            return ac !== '' && ac !== 'on' && ac !== 'off';
+          }
+        }
+        if (trusted) return true;
+        if (type === 'email' || type === 'tel') return true;
+        const form = el.form;
+        if (!form && el === lastMissEl && type === lastMissType && el.isConnected &&
+            (Date.now() - lastMissAt) < 500 && !callFn(getAttr, el, 'autocomplete')) return false;
+        if (form && formHasPassword(form)) return true;
+        const ac = String(callFn(getAttr, el, 'autocomplete') || '').trim().toLowerCase();
+        if (ac !== '' && ac !== 'on' && ac !== 'off') return true;
+        let v;
+        if ((v = callFn(getAttr, el, 'name')) && matchesHint(v)) return true;
+        if ((v = el.id) && matchesHint(v)) return true;
+        if ((v = callFn(getAttr, el, 'aria-label')) && matchesHint(v)) return true;
+        if ((v = callFn(getAttr, el, 'placeholder')) && matchesHint(v)) return true;
+        // Avoid touching `el.labels`: Blink allocates a live kTreeScope LabelsNodeList on Document that triggers
+        // Document::InvalidateNodeListCaches on every subsequent DOM insert/remove in the frame. Check enclosing
+        // <label> and (only when `el.id` is non-empty) static `label[for=...]` instead.
+        try {
+          const enc = typeof el.closest === 'function' ? el.closest('label') : null;
+          if (enc && matchesHint(enc.textContent || '')) return true;
+          const eid = el.id;
+          if (eid) {
+            const root = typeof el.getRootNode === 'function' ? el.getRootNode() : doc;
+            const qs = root && typeof root.querySelector === 'function' ? root : doc;
+            const esc = win.CSS && typeof win.CSS.escape === 'function'
+              ? win.CSS.escape(eid)
+              : eid.replace(/["\\\n\r\f]/g, m => '\\' + m.charCodeAt(0).toString(16) + ' ');
+            const lbl = qs.querySelector('label[for="' + esc + '"]');
+            if (lbl && matchesHint(lbl.textContent || '')) return true;
+          }
+        } catch (e) {}
+        if (!form && el.isConnected) { lastMissEl = el; lastMissType = type; lastMissAt = Date.now(); }
+        return false;
+      };
+      const formMayHaveFields = form => {
+        const els = formElements(form);
+        if (!els) return true;
+        for (let i = 0; i < els.length; i++) {
+          if (shouldArmTarget(els[i], false)) return true;
+        }
+        return false;
+      };
+      // Programmatic `el.focus()` dispatches a UA-trusted `focusin` event (`e.isTrusted === true`). Using
+      // `navigator.userActivation.isActive` leaks a parent-frame click ("Start Test" in Speedometer) into child
+      // iframes for 5 s, compiling 102 KB on `.new-todo.focus()`. Gate trusted focus bypass on a trusted keydown,
+      // pointerdown, or pointerup inside THIS frame within 1 s (covers Tab navigation, slow clicks, and
+      // `<label>` clicks while ignoring script-driven focus loops inside benchmark sub-iframes).
+      const onFrameUserInput = e => { if (!armed && e && e.isTrusted) lastFrameInputAt = Date.now(); };
+      const onFocusIn = e => {
+        if (!armed && shouldArmTarget(eventTarget(e), !!(e && e.isTrusted && (Date.now() - lastFrameInputAt) < 1000))) arm('focusin');
+      };
+      const onPointerDown = e => {
+        if (armed || !e || !e.isTrusted) return;
+        lastFrameInputAt = Date.now();
+        if (shouldArmTarget(eventTarget(e), true)) arm('pointerdown');
+      };
+      const onSubmit = e => { if (!armed && (!e || e.isTrusted || formMayHaveFields(e.target))) arm('submit'); };
+      const onMessage = e => {
+        if (armed) return;
+        const d = e.data;
+        if (d && typeof d === 'object' && (d.__dewPwOffset || d.__dewAfOffset || d.__dewPwDispatch)) {
+          arm('message');
+          // Listeners added to `window` during arm('message') are skipped for this in-flight AT_TARGET event;
+          // re-dispatch with the original data/origin/source so the newly armed handlers receive it.
+          try { win.dispatchEvent(new MessageEvent('message', { data: d, origin: e.origin, source: e.source })); } catch (err) {}
+        }
+      };
+      const fs = Object.freeze({
+        version: 1,
+        native: true,
+        ENGINE: 'engine',
+        stats: () => ({ native: true, engineWakes: pendingEngineWakes, built: false, observing: false }),
+        engineWake: () => {
+          pendingEngineWakes++;
+          scheduleEngineWake();
+        },
+        field: el => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.field(el) : null; },
+        formFields: el => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.formFields(el) : []; },
+        classify: root => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.classify(root) : []; },
+        watch: sub => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.watch(sub) : { wake: () => {} }; }
+      });
+      try { def(win, '__dewFields', { value: fs, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      if (hasPw) {
+        const ps = Object.freeze({
+          dispatch: p => { arm('dispatch'); if (win.__dewPasswords && win.__dewPasswords !== ps) win.__dewPasswords.dispatch(p); }
+        });
+        try { def(win, '__dewPasswords', { value: ps, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      }
+      if (hasAf) {
+        const af = Object.freeze({
+          dispatch: p => { arm('dispatch'); if (win.__dewAutofill && win.__dewAutofill !== af) win.__dewAutofill.dispatch(p); }
+        });
+        try { def(win, '__dewAutofill', { value: af, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      }
+      apply(add, win, ['focusin', onFocusIn, true]);
+      apply(add, win, ['pointerdown', onPointerDown, true]);
+      apply(add, win, ['pointerup', onFrameUserInput, true]);
+      apply(add, win, ['keydown', onFrameUserInput, true]);
+      apply(add, win, ['submit', onSubmit, true]);
+      apply(add, win, ['message', onMessage, true]);
+    } catch (e) {}
+  }
+}))JS";
+
+// Fallback on engines without patch 0045: evaluated only when `call(7)` returns false so modern frames never parse or
+// compile these ~2 KB of attachShadow/Audio/play Proxy wrappers.
+const char kMediaHookFallback[] = R"JS((function (notifyExtra, arm) {
+  const win = window, apply = Reflect.apply, def = Object.defineProperty;
+  const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
+  const onShadowPlay = e => { if (e && e.target instanceof HTMLMediaElement) notifyExtra(e.target); };
+  let origPlay = null, keeperPlay = null;
+  try {
+    const ep = win.Element && win.Element.prototype;
+    if (ep && typeof ep.attachShadow === 'function') {
+      const origAttachShadow = ep.attachShadow;
+      const callFn = Function.prototype.call.bind(Function.prototype.call);
+      const wrappedAttachShadow = ({
+        attachShadow(init) {
+          const sr = arguments.length ? callFn(origAttachShadow, this, init) : callFn(origAttachShadow, this);
+          try { if (sr) callFn(add, sr, 'play', onShadowPlay, true); } catch (e) {}
+          return sr;
+        }
+      }).attachShadow;
+      def(ep, 'attachShadow', { configurable: true, writable: true, value: wrappedAttachShadow });
+    }
+  } catch (e) {}
+  try {
+    const OrigAudio = win.Audio;
+    if (typeof OrigAudio === 'function') {
+      def(win, 'Audio', { configurable: true, writable: true, value: new Proxy(OrigAudio, {
+        construct(target, args, newTarget) {
+          const el = Reflect.construct(target, args, newTarget);
+          try {
+            const onDetachedPlay = () => {
+              try { apply(remove, el, ['play', onDetachedPlay, true]); } catch (e) {}
+              notifyExtra(el);
+            };
+            apply(add, el, ['play', onDetachedPlay, true]);
+          } catch (e) {}
+          return el;
+        }
+      }) });
+    }
+  } catch (e) {}
+  try {
+    const proto = win.HTMLMediaElement && win.HTMLMediaElement.prototype;
+    if (proto && typeof proto.play === 'function') {
+      origPlay = proto.play;
+      keeperPlay = new Proxy(origPlay, {
+        apply(target, self, args) {
+          arm(null);
+          const fn = win.HTMLMediaElement && win.HTMLMediaElement.prototype.play;
+          return apply(typeof fn === 'function' && fn !== origPlay && fn !== keeperPlay ? fn : target, self, args);
+        }
+      });
+      def(proto, 'play', { configurable: true, writable: true, value: keeperPlay });
+    }
+  } catch (e) {}
+  return () => {
+    try {
+      const proto = win.HTMLMediaElement && win.HTMLMediaElement.prototype;
+      if (proto && origPlay && proto.play === keeperPlay) {
+        def(proto, 'play', { configurable: true, writable: true, value: origPlay });
+      }
+    } catch (e) {}
+  };
+}))JS";
+
+// Main-frame-only bootstrap (`kBootContentObserver` + `kBootColorDefer`), evaluated only on main frames so
+// ad/embed/widget subframes never parse or compile ~3.4 KB of main-frame-only JS on `OnContextCreated`.
+const char kMainFrameBootstrap[] = R"JS((function (flags, call) {
+  const win = window, doc = document, apply = Reflect.apply;
+  const add = EventTarget.prototype.addEventListener, remove = EventTarget.prototype.removeEventListener;
+
+  if (flags & 16) {
+    try {
+      if (doc.readyState !== 'loading') {
+        call(4);
+      } else {
+        let done = false;
+        apply(add, win, ['DOMContentLoaded', e => {
+          if (done || !e.isTrusted) return;
+          done = true;
+          call(4);
+        }, true]);
+      }
+    } catch (e) {}
+  }
+
+  if (flags & 256) {
+    try {
+      // Defer compiling the ~58 KB kColorObserver (and installing its document-wide MutationObserver + <dew-probe> DOM
+      // layout probe) until the document finishes loading (with a 4500 ms post-DCL cap for stalled loads so heavy pages
+      // like CNN/Twitch/BBC/Maps never pay compile/forced-layout cost before loadEventEnd/LCP) and only while visible.
+      const later = win.setTimeout, clearLater = win.clearTimeout;
+      let armed = false, loadWired = false, dclWired = false, visWired = false, fallbackTimer = 0, fallbackExpired = false;
+      const cleanup = () => {
+        if (fallbackTimer) { try { apply(clearLater, win, [fallbackTimer]); } catch (e) {} fallbackTimer = 0; }
+        if (loadWired) { loadWired = false; try { apply(remove, win, ['load', onLoad, false]); } catch (e) {} }
+        if (dclWired) { dclWired = false; try { apply(remove, doc, ['DOMContentLoaded', onDCL, true]); } catch (e) {} }
+        if (visWired) { visWired = false; try { apply(remove, doc, ['visibilitychange', onVisible, true]); } catch (e) {} }
+        try { apply(remove, win, ['pageshow', onPageShow, true]); } catch (e) {}
+      };
+      const arm = () => {
+        if (armed) return;
+        if (doc.hidden) { waitVisible(); return; }
+        armed = true;
+        cleanup();
+        call(6);
+      };
+      const waitVisible = () => {
+        if (armed || visWired) return;
+        visWired = true;
+        try { apply(add, doc, ['visibilitychange', onVisible, true]); } catch (e) {}
+      };
+      const onVisible = () => {
+        if (armed || doc.hidden) return;
+        if (visWired) { visWired = false; try { apply(remove, doc, ['visibilitychange', onVisible, true]); } catch (e) {} }
+        if (fallbackExpired) { arm(); return; }
+        schedule();
+      };
+      const onLoad = () => {
+        loadWired = false;
+        if (armed) return;
+        if (doc.hidden) { waitVisible(); return; }
+        try { apply(later, win, [arm, 0]); } catch (e) {}
+      };
+      const armFallback = () => {
+        if (armed || fallbackTimer || fallbackExpired || doc.hidden) return;
+        try {
+          fallbackTimer = apply(later, win, [() => {
+            fallbackTimer = 0;
+            fallbackExpired = true;
+            arm();
+          }, 4500]);
+        } catch (e) {}
+      };
+      const onDCL = e => {
+        if (!e || !e.isTrusted) return;
+        if (dclWired) { dclWired = false; try { apply(remove, doc, ['DOMContentLoaded', onDCL, true]); } catch (err) {} }
+        armFallback();
+      };
+      const onPageShow = e => { if (!armed && e && e.persisted) arm(); };
+      const schedule = () => {
+        if (armed) return;
+        if (doc.hidden) { waitVisible(); return; }
+        if (doc.readyState === 'complete') {
+          try { apply(later, win, [arm, 0]); } catch (e) {}
+          return;
+        }
+        if (!loadWired) {
+          loadWired = true;
+          try { apply(add, win, ['load', onLoad, { once: true }]); } catch (e) {}
+        }
+        if (doc.readyState === 'loading') {
+          if (!dclWired) {
+            dclWired = true;
+            try { apply(add, doc, ['DOMContentLoaded', onDCL, true]); } catch (e) {}
+          }
+        } else {
+          armFallback();
+        }
+      };
+      apply(add, win, ['pageshow', onPageShow, true]);
+      schedule();
+    } catch (e) {}
+  }
 }))JS";
 
 // Dew shows none of Chromium's own passkey UI: not its autofill dropdown's
@@ -757,6 +1516,69 @@ const char kPasskeyGate[] = R"JS((function (flows, state) {
   return install();
 }))JS";
 
+// Lightweight passkey gate bootstrap: installs lazy property traps on PublicKeyCredential, CredentialsContainer, and
+// Navigator.prototype.credentials instead of compiling full kPasskeyGate and 5 Proxy stand-ins on every subframe.
+// On first access to any of those 3 APIs, restores native descriptors and synchronously runs full kPasskeyGate.
+const char kPasskeyKeeper[] = R"JS((function (armNative, allowDeferred) {
+  const win = window, later = win.queueMicrotask, timer = win.setTimeout;
+  const def = Object.defineProperty, desc = Object.getOwnPropertyDescriptor, apply = Reflect.apply;
+  let tries = 0, armed = false, installed = false;
+  let origPKC = null, origCreds = null, origNavCreds = null;
+  const restore = () => {
+    try { if (origPKC) def(win, 'PublicKeyCredential', origPKC); } catch (e) {}
+    try { if (origCreds) def(win, 'CredentialsContainer', origCreds); } catch (e) {}
+    try {
+      const np = win.Navigator && win.Navigator.prototype;
+      if (np && origNavCreds) def(np, 'credentials', origNavCreds);
+    } catch (e) {}
+  };
+  const arm = () => {
+    if (armed) return;
+    armed = true;
+    restore();
+    try { armNative(); } catch (e) {}
+  };
+  const setup = () => {
+    if (armed || installed) return true;
+    const Creds = win.CredentialsContainer, PKC = win.PublicKeyCredential;
+    if (typeof Creds !== 'function' || typeof PKC !== 'function') {
+      if (allowDeferred) {
+        if (tries === 0 && typeof later === 'function') { tries = 1; apply(later, win, [setup]); }
+        else if (tries === 1 && typeof timer === 'function') { tries = 2; apply(timer, win, [setup, 0]); }
+      }
+      return false;
+    }
+    const dPKC = desc(win, 'PublicKeyCredential');
+    const dCreds = desc(win, 'CredentialsContainer');
+    const np = win.Navigator && win.Navigator.prototype;
+    const dNav = np ? desc(np, 'credentials') : null;
+    if (!dPKC || !dPKC.configurable || !('value' in dPKC) ||
+        !dCreds || !dCreds.configurable || !('value' in dCreds) ||
+        !dNav || !dNav.configurable || !dNav.get) {
+      arm();
+      return true;
+    }
+    installed = true;
+    origPKC = dPKC; origCreds = dCreds; origNavCreds = dNav;
+    def(win, 'PublicKeyCredential', {
+      configurable: true, enumerable: dPKC.enumerable,
+      get() { arm(); return win.PublicKeyCredential; },
+      set(v) { arm(); win.PublicKeyCredential = v; }
+    });
+    def(win, 'CredentialsContainer', {
+      configurable: true, enumerable: dCreds.enumerable,
+      get() { arm(); return win.CredentialsContainer; },
+      set(v) { arm(); win.CredentialsContainer = v; }
+    });
+    def(np, 'credentials', {
+      configurable: true, enumerable: dNav.enumerable,
+      get() { arm(); return apply(dNav.get, this, []); }
+    });
+    return true;
+  };
+  return setup();
+}))JS";
+
 // Which WebAuthn flows go to Chromium (kPasskeyGate). DEW_ENGINE_PASSKEY_DIALOG (the app sets it before Chromium
 // starts when the engine has Chromium patch 0029, whose passkey dialog the app shows as its own card) lets modal
 // sign-ins (`get`) and creates through: their security key, phone and account steps are Dew's then. Passkey autofill,
@@ -768,6 +1590,7 @@ const char kPasskeyGate[] = R"JS((function (flows, state) {
 // dialog), `immediate` (an immediate sign-in, `uiMode: 'immediate'` with a passkey or passwords only: its immediate
 // sheet; also says immediateGet), or `all`.
 struct PasskeyFlows {
+  bool dialog = false;
   bool conditional = false;
   bool get = false;
   bool create = false;
@@ -783,6 +1606,7 @@ const PasskeyFlows kChromiumPasskeyFlows = [] {
     return list.find(",all,") != std::string::npos || list.find("," + std::string(name) + ",") != std::string::npos;
   };
   const bool dialog = getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr;
+  flows.dialog = dialog;
   flows.conditional = listed("conditional");
   flows.get = dialog || listed("get");
   flows.create = dialog || listed("create");
@@ -790,6 +1614,58 @@ const PasskeyFlows kChromiumPasskeyFlows = [] {
   flows.immediate = listed("immediate");
   return flows;
 }();
+
+// Patch 0049: when the framework enforces passkey gating natively in Blink (and DEW_ENGINE_PASSKEY_DIALOG is
+// active, not overridden by DEW_PASSKEY_JS_GATE), skip JS passkey keeper/gate injection and OnLoadStart V8 context
+// creation entirely across all frames.
+bool NativePasskeyGateActive() {
+  static const bool active = []() -> bool {
+    if (!kChromiumPasskeyFlows.dialog || getenv("DEW_PASSKEY_JS_GATE") != nullptr) {
+      return false;
+    }
+    std::string lookup;
+    return FrameworkExport("dew_native_passkey_gate_v1", lookup) != nullptr;
+  }();
+  return active;
+}
+
+// Built-in Chrome Web Store scripts kept directly in the renderer helper (instead of serializing ~7.5 KB over IPC on
+// every browser creation from DewEngineCore).
+const std::vector<UserScript>& BuiltInWebStoreScripts() {
+  static const std::vector<UserScript> scripts = [] {
+    std::vector<UserScript> out;
+    {
+      UserScript s;
+      s.name = "dew-webstore";
+      s.source = R"JS((() => { let tries = 0; const install = () => { const wp = window.chrome && chrome.webstorePrivate;if (!wp || typeof wp.beginInstallWithManifest3 !== 'function') { if (++tries < 400) setTimeout(install, 25); return; }if (wp.beginInstallWithManifest3.__dew) return;const orig = wp.beginInstallWithManifest3; let seq = 0; const pending = new Map(); const handled = new Set();const put = (name, fn) => { try { wp[name] = fn; } catch (e) {} if (wp[name] !== fn) { try { Object.defineProperty(wp, name, { value: fn }); } catch (e) {} } };Object.defineProperty(window, '__dewInstallResume', { value: (n, ok) => { const p = pending.get(n); if (!p) return false;  pending.delete(n); const cb = p.args.find(a => typeof a === 'function');  if (ok === 'handled') { handled.add(p.args[0] && p.args[0].id); if (cb) cb('success'); p.resolve('success'); }  else if (ok) { try { const r = orig.apply(wp, p.args);      if (r && typeof r.then === 'function') r.then(p.resolve, p.reject); else p.resolve(r); }    catch (e) { p.reject(e); } }  else if (cb) { cb('user_cancelled'); p.resolve(); } else { p.reject(new Error('User cancelled install')); }  return true; } });if (typeof wp.completeInstall === 'function') { const complete = wp.completeInstall;  put('completeInstall', function (id, ...rest) { if (!handled.has(id)) return complete.apply(wp, [id, ...rest]);    handled.delete(id); const cb = rest.find(a => typeof a === 'function'); if (cb) { cb(); return; } return Promise.resolve(); }); }if (typeof wp.isInIncognitoMode === 'function') {  put('isInIncognitoMode', function (...a) { const cb = a.find(x => typeof x === 'function'); if (cb) { cb(false); return; } return Promise.resolve(false); }); }const wrapped = function (details, ...rest) { details = { ...details, enableLauncher: true }; const n = ++seq; let perms = [];  try { const m = JSON.parse(details.manifest || '{}'); const hp = m.host_permissions || [];    const cs = (m.content_scripts || []).flatMap(c => c.matches || []);    perms = [...(m.permissions || []), ...hp, ...cs].filter(x => typeof x === 'string'); perms = [...new Set(perms)]; } catch (e) {}  return new Promise((resolve, reject) => { pending.set(n, { args: [details, ...rest], resolve, reject });    window.dew.postMessage('__dew.install', JSON.stringify({ seq: n, id: details.id, name: details.localizedName || details.id,      icon: details.iconUrl || '', permissions: perms, manifest: details.manifest || '' })); }); };wrapped.__dew = true; try { wp.beginInstallWithManifest3 = wrapped; } catch (e) {}if (wp.beginInstallWithManifest3 !== wrapped) { try { Object.defineProperty(wp, 'beginInstallWithManifest3', { value: wrapped }); } catch (e) {} }}; install(); })();)JS";
+      s.start = true;
+      s.all_frames = false;
+      s.matches.push_back(ParseMatchPattern("https://chromewebstore.google.com/*"));
+      out.push_back(std::move(s));
+    }
+    {
+      UserScript s;
+      s.name = "dew-webstore-labels";
+      s.source = R"JS((() => { const brand = /\b(?:Google\s)?Chrome\b/; const english = /^(?:Add to|Remove from) Chrome$/;const text = el => (el.textContent || '').trim(); const nag = b => /^276336;/.test(b.getAttribute('jslog') || '');const shown = el => !el.closest('[aria-hidden="true"]');const title = () => { for (const h of document.querySelectorAll('main h1')) if (shown(h)) return h; return null; };const named = scope => [...scope.querySelectorAll('button')].filter(b => !nag(b) && brand.test(text(b)));let item = null; let itemTitle = null;const find = () => { const h1 = title();  if (!item || !item.isConnected || h1 !== itemTitle) { item = null; itemTitle = h1;    const header = h1 && (h1.closest('main section') || (h1.parentElement && h1.parentElement.parentElement));    const near = header ? named(header) : []; if (near.length === 1) item = near[0]; }  return [...(item ? [item] : []), ...[...document.querySelectorAll('button')].filter(b => b !== item && english.test(text(b)) && shown(b))]; };const rename = b => { const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);  for (let n; (n = w.nextNode());) { const t = n.nodeValue.replace(brand, 'Dew'); if (t !== n.nodeValue) n.nodeValue = t; } };const hide = el => { if (!el || el.style.display === 'none' || el.querySelector('h1') || !brand.test(el.textContent || '')) return;  if (el.querySelectorAll('button').length !== 1 || text(el).length > 300) return;  el.style.setProperty('display', 'none', 'important'); };const card = 'header > [role=dialog][aria-labelledby=promo-header]'; const callout = 'div:has(> iframe[name=callout])';const sheet = document.createElement('style');sheet.textContent = card + ':not([data-dew-keep]), ' + callout + ':not([data-dew-keep]) { display: none !important; }';const words = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script, style, noscript, template')) t += n.nodeValue + ' ';  return t.replace(/Chrome Web Store/g, '').trim(); };const mark = (el, keep) => { if (keep !== el.hasAttribute('data-dew-keep')) el.toggleAttribute('data-dew-keep', keep); };const other = scope => { const t = words(scope); return !!t && !brand.test(t); };const frames = new WeakSet(); const docs = new WeakSet(); const said = new WeakMap();const inside = f => { try { const d = f.contentDocument; if (d && !docs.has(d)) { docs.add(d);    new MutationObserver(run).observe(d, { childList: true, subtree: true, characterData: true }); } return d && d.body; } catch (e) { return null; } };addEventListener('message', e => { if (e.origin !== 'https://ogs.google.com' || !e.data || typeof e.data.dewCallout !== 'boolean') return;  for (const f of document.querySelectorAll('div > iframe[name=callout]')) if (f.contentWindow === e.source) {    said.set(f, e.data.dewCallout); f.parentElement.setAttribute('data-dew-callout', e.data.dewCallout ? 'other' : 'chrome'); run(); } });const hideNags = () => { if (!sheet.isConnected && document.documentElement) document.documentElement.appendChild(sheet);  for (const c of document.querySelectorAll(card)) mark(c, !!c.querySelector('h1') || other(c));  for (const f of document.querySelectorAll('div > iframe[name=callout]')) {    if (!frames.has(f)) { frames.add(f); f.addEventListener('load', run); } const body = inside(f);    mark(f.parentElement, body ? other(body) : said.get(f) === true); }  for (const b of document.querySelectorAll('main button[jslog^="276336;"]')) {    let box = b.closest('div:has(> div > div > button[jslog^="276336;"])');    while (box && box.parentElement && box.parentElement.tagName === 'DIV' && box.parentElement.childElementCount === 1) box = box.parentElement;    hide(box); } };function run() { for (const b of find()) rename(b); hideNags(); }run(); new MutationObserver(run).observe(document, { childList: true, subtree: true, characterData: true,  attributes: true, attributeFilter: ['aria-hidden'] }); })();)JS";
+      s.start = true;
+      s.all_frames = false;
+      s.matches.push_back(ParseMatchPattern("https://chromewebstore.google.com/*"));
+      out.push_back(std::move(s));
+    }
+    {
+      UserScript s;
+      s.name = "dew-webstore-callout";
+      s.source = R"JS((() => { const store = 'https://chromewebstore.google.com';if (window.top === window || !location.ancestorOrigins || location.ancestorOrigins[0] !== store) return;const brand = /\b(?:Google\s)?Chrome\b/;const words = el => { let t = ''; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);  for (let n; (n = w.nextNode());) if (!n.parentElement.closest('script, style, noscript, template')) t += n.nodeValue + ' ';  return t.replace(/Chrome Web Store/g, '').trim(); };let told = null; const tell = () => { const root = document.body || document.documentElement; if (!root) return; const t = words(root);  const keep = !!t && !brand.test(t); if (keep !== told) { told = keep; parent.postMessage({ dewCallout: keep }, store); } };tell(); new MutationObserver(tell).observe(document, { childList: true, subtree: true, characterData: true }); })();)JS";
+      s.start = false;
+      s.all_frames = true;
+      s.matches.push_back(ParseMatchPattern("https://ogs.google.com/widget/callout*"));
+      s.matches.push_back(ParseMatchPattern("https://ogs.google.com/u/*/widget/callout*"));
+      out.push_back(std::move(s));
+    }
+    return out;
+  }();
+  return scripts;
+}
 
 // A native function the print hold calls (`dewShown`, `onShown`).
 class PrintHoldNative : public CefV8Handler {
@@ -831,7 +1707,7 @@ class PrintHoldNative : public CefV8Handler {
 //
 // Returns the control the engine calls ("dew.mediactl"): "play", "pause", "next", "previous", with the id of the
 // document the button was pressed for: one meant for a document that just left does nothing in the next one.
-const char kMediaObserver[] = R"JS((function (report, drmWatch) {
+const char kMediaObserver[] = R"JS((function (report, triggerEl, fromKeeper, nativeMediaHook, drmWatch) {
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
   let last = '', lastSession = '', sessionPlays = false, pollEvery = 0, pending = false, soonQueued = false, protPoll = 0, metaPoll = 0;
   const known = new Set();
@@ -924,8 +1800,9 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
     const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0');
     const now = session();
     if (bits !== last || now !== lastSession) { last = bits; lastSession = now; report(bits, now); }
-    if (prot && !protPoll) protPoll = setInterval(schedule, 1000);
-    else if (!prot && protPoll) { clearInterval(protPoll); protPoll = 0; }
+    const wantProtPoll = prot && !document.hidden;
+    if (wantProtPoll && !protPoll) protPoll = setInterval(schedule, 1000);
+    else if (!wantProtPoll && protPoll) { clearInterval(protPoll); protPoll = 0; }
     // Looked at again while there is a session: a field of its metadata changed, or its element taken out of the
     // page, says nothing. Every 2 s while it plays, every 15 s paused. And every 2 s while something is heard with no
     // session: what keeps it from being one (its length under 5 s, its readiness) can change without an event that
@@ -948,24 +1825,52 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
   // Web Audio: tap every node connected to a context's destination with an analyser (not connected onward, so it
   // changes nothing audible) and poll the output level while a context runs — like Chrome's audible indicator,
   // which follows actual output power, not merely a running context.
-  let webAudioAudible = false, poll = 0;
+  // Back off from 400 ms to 2000 ms after 3 consecutive silent ticks (2500 ms while hidden and silent) so silent
+  // analytics/player AudioContexts don't wake the renderer 2.5 times a second at idle.
+  let webAudioAudible = false, poll = 0, silentTicks = 0;
   const taps = [];  // {ctx, analyser}: WeakRefs
   const buf = new Float32Array(256);
+  const scheduleWebAudioPoll = delay => {
+    if (poll) return;
+    poll = setTimeout(() => { poll = 0; measure(); }, delay);
+  };
+  const ensureWebAudioPoll = () => {
+    silentTicks = 0;
+    if (!poll) scheduleWebAudioPoll(400);
+  };
   const measure = () => {
-    let any = false, live = 0;
+    let any = false, running = 0;
     for (let i = taps.length - 1; i >= 0; i--) {
       const t = taps[i], ctx = t.ctx.deref(), analyser = t.analyser.deref();
       if (!ctx || !analyser || ctx.state === 'closed') { taps.splice(i, 1); continue; }
-      live++;
       if (ctx.state !== 'running') continue;
+      running++;
       analyser.getFloatTimeDomainData(buf);
       let peak = 0;
       for (let j = 0; j < buf.length; j++) { const v = Math.abs(buf[j]); if (v > peak) peak = v; }
       if (peak > 0.001) any = true;
     }
     if (any !== webAudioAudible) { webAudioAudible = any; schedule(); }
-    if (!live) { clearInterval(poll); poll = 0; }
+    if (!running) { silentTicks = 0; return; }
+    if (any) {
+      silentTicks = 0;
+      scheduleWebAudioPoll(400);
+    } else if (document.hidden) {
+      // Keep a low-frequency background check while an AudioContext stays running so background Web Audio
+      // starting later still updates the speaker badge and protects the tab from auto-suspension.
+      silentTicks = 3;
+      scheduleWebAudioPoll(10000);
+    } else {
+      silentTicks++;
+      scheduleWebAudioPoll(silentTicks >= 3 ? 2000 : 400);
+    }
   };
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && taps.length) {
+      silentTicks = 0;
+      if (!poll) measure();
+    }
+  });
   try {
     const AN = window.AudioNode, AD = window.AudioDestinationNode;
     if (AN && AD && !AN.prototype.connect.__dewTap) {
@@ -981,9 +1886,15 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
               a = ctx.createAnalyser(); a.fftSize = 256;
               tapped.set(ctx, a);
               taps.push({ ctx: new WeakRef(ctx), analyser: new WeakRef(a) });  // never keeps a context alive
-              if (!poll) poll = setInterval(measure, 400);
+              if (ctx.addEventListener) {
+                ctx.addEventListener('statechange', () => {
+                  if (ctx.state === 'running') ensureWebAudioPoll();
+                  else if (poll) measure();
+                });
+              }
             }
             connect.call(this, a);
+            if (ctx.state === 'running') ensureWebAudioPoll();
           }
         } catch (e) {}
         return r;
@@ -1241,33 +2152,82 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
   document.addEventListener('visibilitychange', () => { if (document.hidden) soon(); else schedule(); }, true);
   // An element in a shadow root or never put in the document: heard on itself from its first `play()`.
   const hear = el => {
-    if (heard.has(el)) return;
+    if (!el || heard.has(el)) return;
     heard.add(el);
     known.add(el);
     for (const t of events) el.addEventListener(t, onEvent, true);
     el.addEventListener('error', onError, true);
   };
-  try {
-    const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
-    if (proto && typeof proto.play === 'function') {
-      const play = proto.play;
-      Object.defineProperty(proto, 'play', { configurable: true, writable: true, value: new Proxy(play, {
-        apply(target, self, args) {
-          try {
-            if (self instanceof HTMLMediaElement && !(self.isConnected && self.getRootNode() === document)) {
-              // Played out of the page, after it was in it (a player taken out, then played on its own): one made in
-              // script now, not one taken away.
-              if (!self.isConnected) wasConnected.delete(self);
-              hear(self);
-            }
-          } catch (e) {}
-          const r = Reflect.apply(target, self, args);
-          schedule();
-          return r;
-        }
-      }) });
+  const onLateEl = el => {
+    if (!el || typeof el.pause !== 'function' || (el.nodeName !== 'AUDIO' && el.nodeName !== 'VIDEO')) return;
+    if (!(el.isConnected && el.getRootNode() === document)) {
+      if (!el.isConnected) wasConnected.delete(el);
+      hear(el);
+    } else {
+      known.add(el);
     }
-  } catch (e) {}
+    if (document.hidden) soon(); else schedule();
+  };
+  if (!fromKeeper) {
+    try {
+      const ep = window.Element && Element.prototype;
+      if (ep && typeof ep.attachShadow === 'function') {
+        const origAttachShadow = ep.attachShadow;
+        const callFn = Function.prototype.call.bind(Function.prototype.call);
+        const onShadowPlay = e => { if (e && e.target instanceof HTMLMediaElement) onLateEl(e.target); };
+        const addEl = EventTarget.prototype.addEventListener;
+        const wrappedAttachShadow = ({
+          attachShadow(init) {
+            const sr = arguments.length ? callFn(origAttachShadow, this, init) : callFn(origAttachShadow, this);
+            try { if (sr) callFn(addEl, sr, 'play', onShadowPlay, true); } catch (e) {}
+            return sr;
+          }
+        }).attachShadow;
+        Object.defineProperty(ep, 'attachShadow', { configurable: true, writable: true, value: wrappedAttachShadow });
+      }
+    } catch (e) {}
+    try {
+      const OrigAudio = window.Audio;
+      if (typeof OrigAudio === 'function') {
+        Object.defineProperty(window, 'Audio', { configurable: true, writable: true, value: new Proxy(OrigAudio, {
+          construct(target, args, newTarget) {
+            const el = Reflect.construct(target, args, newTarget);
+            try {
+              const onDetachedPlay = () => {
+                try { el.removeEventListener('play', onDetachedPlay, true); } catch (e) {}
+                onLateEl(el);
+              };
+              el.addEventListener('play', onDetachedPlay, true);
+            } catch (e) {}
+            return el;
+          }
+        }) });
+      }
+    } catch (e) {}
+  }
+  if (!(fromKeeper && nativeMediaHook)) {
+    try {
+      const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+      if (proto && typeof proto.play === 'function') {
+        const play = proto.play;
+        Object.defineProperty(proto, 'play', { configurable: true, writable: true, value: new Proxy(play, {
+          apply(target, self, args) {
+            try {
+              if (self instanceof HTMLMediaElement && !(self.isConnected && self.getRootNode() === document)) {
+                // Played out of the page, after it was in it (a player taken out, then played on its own): one made in
+                // script now, not one taken away.
+                if (!self.isConnected) wasConnected.delete(self);
+                hear(self);
+              }
+            } catch (e) {}
+            const r = Reflect.apply(target, self, args);
+            schedule();
+            return r;
+          }
+        }) });
+      }
+    } catch (e) {}
+  }
   // The page's action handlers, as it sets and removes them; and its metadata, when it's set. Wrapped on
   // `navigator.mediaSession` itself (what the page asks of that object didn't go through a wrap of the interface's
   // prototype alone: E2E), and on the prototype for a session object reached another way. Looked at again
@@ -1329,7 +2289,11 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
     if (h) { try { h({ action: name }); } catch (e) {} return; }
     if (fallback) { try { const r = fallback(); if (r && r.catch) r.catch(() => {}); } catch (e) {} }
   };
-  return (action, id) => {
+  if (triggerEl) {
+    if (triggerEl.error) onError({ target: triggerEl });
+    onLateEl(triggerEl);
+  }
+  const actFn = (action, id) => {
     // WebKit routing's flag of now ("dew.drmwatch", for every document of the frame): hooks in on, silent off.
     if (action === 'drmwatch') { drmWatch = id === '1'; if (drmWatch) installDrm(); return; }
     if (id !== docId) return;
@@ -1340,6 +2304,7 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
     soon();
     schedule();
   };
+  return [actFn, onLateEl];
 }))JS";
 
 // theme-color (media-aware), computed page background and MIME type for the "Magic" theme, the width of a scrollbar in
@@ -1352,18 +2317,21 @@ const char kMediaObserver[] = R"JS((function (report, drmWatch) {
 // canvas colour as numeric sRGB (what the page's edge shows where nothing else paints)]. kind
 // "report": the state above, sent when it changes. kind "dirty": something at the page's top just changed (a capture
 // under way must not be used); a "report" follows within 250 ms.
-const char kColorObserver[] = R"JS((function (report) {
+const char kColorObserver[] = R"JS((function (report, immediate) {
   // This document's id, in every report: the engine binds the first one it takes after a load start and drops reports
   // of any other document (a page just left can report after the next one's load start).
   const docId = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  let ctx = null, last = null, timer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
+  let ctx = null, last = null, timer = 0, slowTimer = 0, atTop = true, scrolling = false, lastScroll = 0, settleTimer = 0, dirtySent = false;
   let forced = false;  // a "dirty" went out: the next report is sent even if nothing it carries changed
+  let unchangedChecks = 0;  // dry checks since the last sent report (skips no-op extension data-* writes on html/body)
   // Scrolled from the top, what's under the bar: the key of what's at its edge (its colour, or what styles can't tell)
   // and its colour once that's 24 px below too ('' when not); the elements painting it. At the top, the key of what's
   // there (the engine keeps the one its accepted capture was taken with, and matches it).
-  let underKey = '', underColor = '', underEls = [], topKey = '', lastProbe = -1e9, probeQueued = false;
+  let underKey = '', underColor = '', underEls = [], underAnc = new Set(), topKey = '', lastProbe = -1e9, probeQueued = false;
   // Elements under the page's top edge (not html / body / page-sized wrappers): changes inside them change the top.
   let contributors = [];
+  // All elements walked at the top edge (including page-sized wrappers): their own attribute changes can restyle the top.
+  let topAncestors = new Set();
   // Scrollers whose position moves the page's top: the document (viewport or a viewport-sized body) and inner
   // scrollers covering the top of the viewport (app shells scrolling in a full-window element).
   let scrollers = new WeakMap();
@@ -1428,11 +2396,35 @@ const char kColorObserver[] = R"JS((function (report) {
   };
   // An HTML element, in an SVG or XML document too (`createElement` there makes one with no style, no canvas).
   const html = name => document.createElementNS('http://www.w3.org/1999/xhtml', name);
+  const toHex = (r, g, b) => '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1);
+  // Normalize CSS colours without creating a default 300x150 GPU-accelerated Canvas2D surface per tab.
+  // Computed backgroundColor is almost always rgb()/rgba() and theme-color is usually #hex/rgb(); rare forms
+  // (named colours, hsl(), oklch()) fall back to a 1x1 software-backed canvas.
   const norm = c => {
     if (!c) return '';
-    ctx = ctx || html('canvas').getContext('2d');
+    const s = String(c).trim();
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)$/.exec(s);
+    if (m) {
+      const r = +m[1], g = +m[2], b = +m[3];
+      if (r <= 255 && g <= 255 && b <= 255) {
+        if (m[4] === undefined) return toHex(r, g, b);
+        const a = +m[4];
+        if (a >= 1) return toHex(r, g, b);
+        if (a >= 0) return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')';
+      }
+    }
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(s)) {
+      const l = s.toLowerCase();
+      return '#' + l[1] + l[1] + l[2] + l[2] + l[3] + l[3];
+    }
+    if (!ctx) {
+      const surface = html('canvas');
+      surface.width = surface.height = 1;
+      ctx = surface.getContext('2d', { willReadFrequently: true });
+    }
     if (!ctx) return '';
-    ctx.fillStyle = '#000000'; ctx.fillStyle = c; return String(ctx.fillStyle);
+    ctx.fillStyle = '#000000'; ctx.fillStyle = s; return String(ctx.fillStyle);
   };
   const theme = () => {
     for (const m of document.querySelectorAll('meta[name="theme-color" i]')) {
@@ -1469,6 +2461,7 @@ const char kColorObserver[] = R"JS((function (report) {
     const rs = getComputedStyle(root);
     let c = rgba(rs.backgroundColor);
     if (c[3] === 0 && rs.backgroundImage === 'none' && body) c = rgba(getComputedStyle(body).backgroundColor);
+    if (c[3] >= 1) return 'rgb(' + Math.round(c[0]) + ', ' + Math.round(c[1]) + ', ' + Math.round(c[2]) + ')';
     const base = canvasBase(rs.colorScheme);
     const mix = i => Math.round(c[i] * c[3] + base[i] * (1 - c[3]));
     return 'rgb(' + mix(0) + ', ' + mix(1) + ', ' + mix(2) + ')';
@@ -1551,14 +2544,19 @@ const char kColorObserver[] = R"JS((function (report) {
     return v;
   };
   // Open shadow roots met under the bar: their changes reach no document observer, so they are observed too (`watch` is
-  // set once the observer exists).
+  // set once the observer exists). `watchedShadows` lets `mo` skip `getRootNode()` when no shadow root is watched.
+  const Ref = typeof WeakRef === 'function' ? WeakRef : null;
   const watched = new WeakSet();
+  const watchedRefs = [];
+  let watchedShadows = 0;
+  let lastTheme = '', pendingVisibleSend = false, pendingForcedSend = false;
   let watch = () => {};
+  let attachMO = () => {}, disconnectMO = () => {}, pauseMO = () => {};
   // Elements under a point, topmost first, open shadow trees' own elements before their hosts.
-  const layersAt = (root, x, y, out) => {
+  const layersAt = (root, x, y, out, dry) => {
     for (const el of root.elementsFromPoint(x, y)) {
       if (el.getRootNode() !== root) continue;
-      if (el.shadowRoot) { watch(el.shadowRoot); layersAt(el.shadowRoot, x, y, out); }
+      if (el.shadowRoot) { if (!dry) watch(el.shadowRoot); layersAt(el.shadowRoot, x, y, out, dry); }
       out.push(el);
     }
     return out;
@@ -1611,10 +2609,10 @@ const char kColorObserver[] = R"JS((function (report) {
   // The parent it's painted inside: through slots and shadow roots.
   const composedParent = n => n.assignedSlot || (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentElement);
   // The element under a point, inside open shadow trees too (the document's hit is a web component's host).
-  const deepHit = (x, y) => {
+  const deepHit = (x, y, dry) => {
     let hit = document.elementFromPoint(x, y);
     while (hit && hit.shadowRoot) {
-      watch(hit.shadowRoot);
+      if (!dry) watch(hit.shadowRoot);
       const inner = hit.shadowRoot.elementFromPoint(x, y);
       if (!inner || inner === hit || inner.getRootNode() !== hit.shadowRoot) break;
       hit = inner;
@@ -1630,11 +2628,12 @@ const char kColorObserver[] = R"JS((function (report) {
   // ...believed for 2 s from the first such hit at that point (an overscroll's bounce, a scrollbar's fade): past that the
   // root really is what's there (a body clipped or not hit-testable there) and is read as such.
   const staleSince = new Map();
-  const rootOnly = (hitRootOnly, x, y) => {
+  const rootOnly = (hitRootOnly, x, y, dry) => {
     const point = Math.round(x) + ',' + y;
-    if (!hitRootOnly || !inBody(x, y)) { staleSince.delete(point); return false; }
+    if (!hitRootOnly || !inBody(x, y)) { if (!dry) staleSince.delete(point); return false; }
     const now = performance.now();
     if (!staleSince.has(point)) {
+      if (dry) return true;
       if (staleSince.size > 32) staleSince.clear();
       staleSince.set(point, now);
     }
@@ -1680,12 +2679,13 @@ const char kColorObserver[] = R"JS((function (report) {
   // naming what's there. Small elements (a button, an avatar, a divider) are looked through. Approximations (a subtle
   // gradient's average, a backdrop blur read as what's behind it, what's under a mostly opaque cover) are keyed by the
   // elements read that way, so they never match an exact colour.
-  const paintAt = (x, y, els) => {
+  const paintAt = (x, y, els, dry, anc) => {
     const root = document.documentElement, body = document.body;
-    const layers = layersAt(document, x, y, []);
+    const layers = layersAt(document, x, y, [], dry);
     // Nothing but the root where body's box is: the point is off the page's content (a rubber-band's overscroll, a
     // scrollbar shown over it): no reading.
-    if (rootOnly(!layers.some(el => el !== root), x, y)) return { color: '', key: '', stale: true };
+    if (rootOnly(!layers.some(el => el !== root), x, y, dry)) return { color: '', key: '', stale: true };
+    if (anc) { anc.add(root); if (body) anc.add(body); }
     // The canvas takes the root's background, else body's (body then paints none of its own).
     const rootStyle = getComputedStyle(root);
     const rootPaints = rgba(rootStyle.backgroundColor)[3] > 0 || rootStyle.backgroundImage !== 'none';
@@ -1739,6 +2739,7 @@ const char kColorObserver[] = R"JS((function (report) {
       if (el === root) continue;  // the canvas's, below
       const box = el.getBoundingClientRect();
       if (box.width < innerWidth / 4 || box.height < 24) continue;
+      if (anc) anc.add(el);
       const s = getComputedStyle(el), g0 = group(el), own = +s.opacity;
       if (g0 === 0 || own === 0) continue;  // invisible
       if (g0 < 0) return unknown(el, s);
@@ -1812,19 +2813,20 @@ const char kColorObserver[] = R"JS((function (report) {
   const alike = (p, q) => !!p && !!q && [1, 3, 5].every(i => Math.abs(parseInt(p.slice(i, i + 2), 16) - parseInt(q.slice(i, i + 2), 16)) <= 12);
   const underBar = () => {
     lastProbe = performance.now();
-    if (!document.documentElement || !document.body || !innerWidth) { underEls = []; return ['', '']; }
-    const x = probeX(), els = [];
-    const edge = paintAt(x, 2, els);
+    if (!document.documentElement || !document.body || !innerWidth) { underEls = []; underAnc = new Set(); return ['', '']; }
+    const x = probeX(), els = [], anc = new Set();
+    const edge = paintAt(x, 2, els, false, anc);
     if (edge.stale) return [underKey, underColor];  // no reading: what's reported stands
     let color = '';
     if (edge.color) {
-      const below = paintAt(x, 26, els);
+      const below = paintAt(x, 26, els, false, anc);
       if (below.stale) return [underKey, underColor];
       // Exactly the same, or within a few shades for an approximate reading (a blurred header over changing content);
       // a gap between cards, a shade off its page, doesn't count.
       if (below.color === edge.color || (edge.key[0] === '~' && alike(below.color, edge.color))) color = edge.color;
     }
     underEls = els;
+    underAnc = anc;
     return [edge.key, color];
   };
   // Scrolling from the top: looked at again at most every 100 ms, just after a frame is drawn (its layout is fresh, so
@@ -1838,89 +2840,138 @@ const char kColorObserver[] = R"JS((function (report) {
       if (performance.now() - lastProbe < 100) { probeSoon(); return; }  // read meanwhile: this one waits its turn
       const u = underBar();
       if (u[0] !== underKey || u[1] !== underColor) send(u);
-      else contributors = underEls;
+      else { contributors = underEls; topAncestors = underAnc; }
     })), Math.max(0, 100 - (performance.now() - lastProbe)));
   };
-  // `pre`: what's under the bar, just read (by `probeSoon`).
-  const send = pre => {
-    if (timer) { clearTimeout(timer); timer = 0; }
-    dirtySent = false;
-    revalidate();  // before deciding where the top is: a scroller that no longer moves it doesn't count
-    atTop = isAtTop();
+  // `pre`: what's under the bar, just read (by `probeSoon`). `dry`: read-only check whether the top still matches `last`.
+  const send = (pre, dry) => {
+    if (!dry) {
+      if (timer) { clearTimeout(timer); timer = 0; }
+      if (slowTimer) { clearTimeout(slowTimer); slowTimer = 0; }
+      pendingVisibleSend = false;
+      dirtySent = false;
+      revalidate();  // before deciding where the top is: a scroller that no longer moves it doesn't count
+      atTop = isAtTop();
+      if (!scrolling) attachMO();
+    } else if (!isAtTop()) {
+      return false;
+    }
     // What's under the page's top edge, compared instead of sending every DOM mutation (feeds and clocks can change all
     // the time): only once settled at the top; scrolling or away, it isn't the page's top. Reusable: nothing there that
     // can change its pixels without changing these styles (images, video, canvas, frames, SVG, animations, blending).
     const top = [], found = [];
+    const ancestors = new Set();
     let reusable = true;
     let stale = false;
+    let topAnimated = false;
+    let topTransition = false;
+    let topHasSVG = false;
+    // Cache per-element style/pseudo/box readings across the five hit-test chains (ancestors like html/body/header
+    // are shared across all five points and cannot change while send() runs).
+    const parts = new Map();
+    const partOf = el => {
+      let part = parts.get(el);
+      if (part) return part;
+      const s = getComputedStyle(el);
+      const values = [el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
+        s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform];
+      const isSVG = el.tagName === 'svg' || el instanceof SVGElement;
+      const hasTransition = !!(s.transitionDuration && !/^0m?s(?:,\s*0m?s)*$/.test(s.transitionDuration));
+      let plain = !(/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || /url\(/.test(s.backgroundImage) ||
+          (s.backdropFilter && s.backdropFilter !== 'none') || s.mixBlendMode !== 'normal');
+      for (const pseudo of ['::before', '::after']) {
+        const p = getComputedStyle(el, pseudo);
+        if (p.content === 'none' || p.content === 'normal') continue;
+        values.push(pseudo, p.content, p.display, p.visibility, p.position, p.top, p.left, p.right, p.bottom, p.width, p.height,
+          p.marginTop, p.marginLeft, p.marginRight, p.marginBottom, p.translate, p.scale, p.rotate, p.transformOrigin,
+          p.perspective, p.zIndex, p.clipPath,
+          p.backgroundColor, p.backgroundImage, p.color, p.opacity, p.transform, p.filter, p.borderTopColor, p.borderTopWidth);
+        if (/url\(/.test(p.backgroundImage) || p.animationName !== 'none' || /url\(/.test(p.content)) plain = false;
+      }
+      const small = el !== document.documentElement && el !== document.body && el.getBoundingClientRect().height < innerHeight / 2;
+      part = { values, plain, small, isSVG, hasTransition, animated: undefined };
+      parts.set(el, part);
+      return part;
+    };
     if (atTop && !scrolling) for (const fraction of [0.05, 0.25, 0.5, 0.75, 0.95]) {
       // What paints there, inside a web component too, and everything it's painted inside.
-      const hit = deepHit(innerWidth * fraction, 1);
+      const hit = deepHit(innerWidth * fraction, 1, dry);
       // Only the root under the top edge with body's box there: a rubber-band's overscroll or a scrollbar over it.
-      if (rootOnly(hit === document.documentElement, innerWidth * fraction, 1)) stale = true;
-      if (hit && hit.getAnimations && hit.getAnimations({ subtree: true }).length) reusable = false;
+      if (rootOnly(hit === document.documentElement, innerWidth * fraction, 1, dry)) stale = true;
+      if (hit && hit.getAnimations && hit.getAnimations({ subtree: true }).length) { reusable = false; topAnimated = true; }
       for (let el = hit; el; el = composedParent(el)) {
-        const s = getComputedStyle(el);
-        top.push(el.tagName, el.getAttribute('src') || '', el.complete, el.naturalWidth, s.backgroundColor, s.backgroundImage,
-          s.color, s.opacity, s.visibility, s.borderTopColor, s.borderTopWidth, s.filter, s.transform);
-        if (/^(IMG|PICTURE|VIDEO|CANVAS|IFRAME|EMBED|OBJECT|svg)$/.test(el.tagName) || /url\(/.test(s.backgroundImage) ||
-            (s.backdropFilter && s.backdropFilter !== 'none') || s.mixBlendMode !== 'normal') reusable = false;
+        ancestors.add(el);
+        const part = partOf(el);
+        for (const v of part.values) top.push(v);
+        if (!part.plain) reusable = false;
+        if (part.isSVG) topHasSVG = true;
+        if (part.hasTransition) topTransition = true;
         // Any running animation on the way up (a page-sized wrapper's, body's) can repaint the top.
-        if (el !== hit && el.getAnimations && el.getAnimations().length) reusable = false;
-        // Generated content anywhere up the chain (a hero's, body's) can paint the top too: its paint is part of the
-        // signature, and anything there that isn't plain colour is unknown.
-        for (const pseudo of ['::before', '::after']) {
-          const p = getComputedStyle(el, pseudo);
-          if (p.content === 'none' || p.content === 'normal') continue;
-          top.push(pseudo, p.content, p.display, p.visibility, p.position, p.top, p.left, p.right, p.bottom, p.width, p.height,
-            p.marginTop, p.marginLeft, p.marginRight, p.marginBottom, p.translate, p.scale, p.rotate, p.transformOrigin,
-            p.perspective, p.zIndex, p.clipPath,
-            p.backgroundColor, p.backgroundImage, p.color, p.opacity, p.transform, p.filter, p.borderTopColor, p.borderTopWidth);
-          if (/url\(/.test(p.backgroundImage) || p.animationName !== 'none' || /url\(/.test(p.content)) reusable = false;
+        if (el !== hit) {
+          if (part.animated === undefined) part.animated = !!(el.getAnimations && el.getAnimations().length);
+          if (part.animated) { reusable = false; topAnimated = true; }
         }
-        if (el !== document.documentElement && el !== document.body && el.getBoundingClientRect().height < innerHeight / 2) {
-          found.push(el);
-        }
+        if (part.small) found.push(el);
       }
     }
     // Settled at the top: the key of what's under the bar there (part of the signature: a header replaced by a lookalike
     // is measured again); '~' for the window's default background. Scrolled: what's under it now (its elements then
     // count as the top's for changes and hover).
+    let curTopKey = topKey;
     if (atTop) {
-      underKey = underColor = '';
+      if (!dry) underKey = underColor = '';
       if (top.length && document.body && innerWidth) {
-        const t = paintAt(probeX(), 2);
+        const t = paintAt(probeX(), 2, undefined, dry);
         if (t.stale) stale = true;
-        else topKey = t.canvas ? '~' : t.key;
-        top.push('key', topKey);
+        else curTopKey = t.canvas ? '~' : t.key;
+        if (!dry) topKey = curTopKey;
+        top.push('key', curTopKey);
       }
-    } else {
+    } else if (!dry) {
       // At most one read every 100 ms (a later one is queued): a burst of changes doesn't repeat it.
       const u = Array.isArray(pre) ? pre : performance.now() - lastProbe >= 100 ? underBar() : (probeSoon(), [underKey, underColor]);
       underKey = u[0];
       underColor = u[1];
     }
     if (stale) reusable = false;
-    contributors = atTop ? found : underEls;
+    if (!dry) {
+      contributors = atTop ? found : underEls;
+      topAncestors = atTop ? ancestors : underAnc;
+    }
     const sig = top.length ? hash(top.join('|')) : '';
     // A stale reading (the page not under the point yet) isn't settled: nothing is captured until a fresh one.
-    const v = [theme(), bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling || stale ? '0' : '1', sig,
+    const prevBgOwn = bgOwn;
+    const curTheme = theme();
+    if (!dry) lastTheme = curTheme;
+    const v = [curTheme, bg(), document.contentType || '', String(gutter()), atTop ? '1' : '0', scrolling || stale ? '0' : '1', sig,
       reusable ? '1' : '0'];
-    const key = atTop ? topKey : underKey;
+    const curBgOwn = bgOwn;
+    if (dry) bgOwn = prevBgOwn;
+    const key = atTop ? curTopKey : underKey;
+    const curUnderColor = atTop ? '' : underColor;
     // The canvas colour can't keep the report from going out ('': the engine keeps what it has).
     let edge = '';
     try { edge = canvas(); } catch (e) {}
-    const k = v.join('|') + '|' + key + '|' + bgOwn + '|' + underColor + '|' + edge;
-    if (k !== last || forced) { last = k; forced = false; report(...v, 'report', key, bgOwn ? '1' : '0', underColor, edge, docId); }
-    if (stale) later();  // read again once the page is back under the point
+    const k = v.join('|') + '|' + key + '|' + curBgOwn + '|' + curUnderColor + '|' + edge;
+    if (dry) return k === last && reusable && !stale && !topAnimated && !topTransition && !topHasSVG;
+    if (k !== last || forced) {
+      last = k; forced = false; unchangedChecks = 0;
+      report(...v, 'report', key, curBgOwn ? '1' : '0', curUnderColor, edge, docId);
+    }
+    if (stale) later(250);  // read again once the page is back under the point
   };
-  const later = () => { if (!timer) timer = setTimeout(send, 250); };
+  const later = delay => {
+    if (!timer) timer = setTimeout(send, typeof delay === 'number' ? delay : (document.readyState === 'complete' ? 100 : 250));
+  };
+  let belowTopParents = new WeakMap();
   // Something at the page's top changed: tell the engine at once (coalesced until the next report), report within 250 ms.
   const dirty = () => {
+    belowTopParents = new WeakMap();
     later();
     if (dirtySent || !atTop || scrolling) return;
     dirtySent = true;
     forced = true;
+    disconnectMO();
     report('', '', '', '', '', '', '', '', 'dirty', '', '', '', '', docId);
   };
   // The innermost element under the page's top edge containing `t` (null: none).
@@ -1933,26 +2984,55 @@ const char kColorObserver[] = R"JS((function (report) {
   // A mutation that can restyle the page's top: inside the top's own elements, an attribute of html / body (theme
   // classes, data-theme), or a stylesheet coming, going or changing. A title, scripts or nodes added further down the
   // page (as pages do all the time while loading) are not.
-  const sheet = n => n.nodeName === 'STYLE' || (n.nodeName === 'LINK' && /stylesheet/i.test(n.rel || ''));
+  const isStyle = n => !!n && (n.localName === 'style' || n.nodeName === 'STYLE');
+  const sheet = n => isStyle(n) || (n.nodeName === 'LINK' && /stylesheet/i.test(n.rel || ''));
+  const themeMeta = n => n.nodeName === 'META' && /theme-color/i.test(n.name || '');
   const isProbe = n => n.localName === 'dew-probe';
+  const onlyProbes = list => {
+    for (let i = 0; i < list.length; i++) if (!isProbe(list[i])) return false;
+    return true;
+  };
+  let holdsTopAsked = null, inTopAsked = null, topGoneAsked = null;
+  const readBatch = () => { holdsTopAsked = inTopAsked = null; topGoneAsked = null; };
+  const holdsTop = t => {
+    holdsTopAsked = holdsTopAsked || new Map();
+    let v = holdsTopAsked.get(t);
+    if (v === undefined) holdsTopAsked.set(t, v = contributors.some(c => t.contains(c)));
+    return v;
+  };
+  const inTopOnce = t => {
+    inTopAsked = inTopAsked || new Map();
+    let v = inTopAsked.get(t);
+    if (v === undefined) inTopAsked.set(t, v = contributors.some(el => el === t || el.contains(t)));
+    return v;
+  };
+  const topGone = () => {
+    if (topGoneAsked === null) {
+      topGoneAsked = false;
+      for (const el of topAncestors) {
+        if (!el.isConnected) { topGoneAsked = true; break; }
+      }
+      if (!topGoneAsked) topGoneAsked = contributors.some(c => !c.isConnected);
+    }
+    return topGoneAsked;
+  };
   const relevantMutation = r => {
     const t = r.target;
-    // The canvas probe (`canvasBase`), added and removed in one go.
-    if (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(isProbe)) return false;
-    if (sheet(t) || (t.parentNode && sheet(t.parentNode))) return true;
+    if (r.type === 'childList' && onlyProbes(r.addedNodes) && onlyProbes(r.removedNodes)) return false;
+    if (sheet(t) || themeMeta(t) || (t.parentNode && sheet(t.parentNode))) return true;
     if (r.type === 'childList') {
       for (const n of r.addedNodes) {
-        if (sheet(n)) return true;
+        if (sheet(n) || themeMeta(n)) return true;
         // A new first element of body or of an element holding the top (a header put in place).
-        if (n.nodeType === 1 && !n.previousElementSibling &&
-            (t === document.body || contributors.some(c => t.contains(c)))) return true;
+        if (n.nodeType === 1 && !n.previousElementSibling && (t === document.body || holdsTop(t))) return true;
       }
-      for (const n of r.removedNodes) if (sheet(n)) return true;
+      for (const n of r.removedNodes) if (sheet(n) || themeMeta(n)) return true;
       // An element of the top taken out (replaced).
-      if (r.removedNodes.length && contributors.some(c => !c.isConnected)) return true;
+      if (r.removedNodes.length && topGone()) return true;
     }
+    if (r.type === 'attributes' && topAncestors.has(t)) return true;
     if (t === document.documentElement || t === document.body) return r.type === 'attributes';
-    return inTop(t);
+    return inTopOnce(t);
   };
   // Settled: no scroll of a top-moving scroller for 200 ms (or a scrollend), then two frames with the same offsets.
   const settle = () => {
@@ -1972,8 +3052,9 @@ const char kColorObserver[] = R"JS((function (report) {
   };
   const onScroll = e => {
     if (!relevantScroll(e.target)) return;
+    belowTopParents = new WeakMap();
     lastScroll = performance.now();
-    if (!scrolling) { scrolling = true; send(); }  // moving: reported at once (a capture under way is dropped)
+    if (!scrolling) { scrolling = true; disconnectMO(); send(); }  // moving: reported at once (a capture under way is dropped)
     else if (isAtTop() !== atTop) send();
     if (!atTop) probeSoon();  // what's under the bar, as the page moves under it
     if (!settleTimer) settleTimer = setTimeout(check, 200);
@@ -1982,7 +3063,10 @@ const char kColorObserver[] = R"JS((function (report) {
     // Hover and focus restyle the top without a mutation or a transition: only for the top's own elements (scrolled,
     // those under the bar: looked at again within 250 ms).
     // Only crossing into, out of or between the top's elements: moving within one restyles nothing new there.
-    const pointer = e => { if (!scrolling && topOf(e.target) !== topOf(e.relatedTarget)) dirty(); };
+    const pointer = e => {
+      if (scrolling || dirtySent || !contributors.length || e.target === e.relatedTarget) return;
+      if (topOf(e.target) !== topOf(e.relatedTarget)) dirty();
+    };
     const scrollEnded = e => { if (scrolling && relevantScroll(e.target)) settle(); };
     // On the document (captured: also a scrolling body's and inner scrollers' events, which don't reach the window) and
     // on each open shadow root met: inside one, events keep their own targets (a crossing between a web component's
@@ -1992,45 +3076,383 @@ const char kColorObserver[] = R"JS((function (report) {
       target.addEventListener('scroll', onScroll, { passive: true, capture: true });
       target.addEventListener('scrollend', scrollEnded, { capture: true });
     };
+    let endedProbe = null;
+    const checkEnded = t => {
+      if (timer || scrolling || dirtySent || document.hidden || !t || t.nodeType !== 1 || !t.isConnected) return;
+      if (!endedProbe) {
+        const batch = new Set();
+        endedProbe = batch;
+        requestAnimationFrame(() => setTimeout(() => {
+          if (endedProbe !== batch) return;
+          endedProbe = null;
+          if (timer || scrolling || dirtySent || document.hidden) return;
+          for (const el of batch) {
+            if (!el.isConnected) continue;
+            const r = el.getBoundingClientRect();
+            if (r.top < 30 && r.bottom > 0 && r.width > 0) { later(); return; }
+            if (el.nodeName === 'IFRAME' && r.top >= 30) {
+              const p = el.parentElement;
+              if (p && p !== document.body && p !== document.documentElement && p.getBoundingClientRect().top >= 30) {
+                belowTopParents.set(p, performance.now());
+              }
+            }
+          }
+        }, 0));
+      }
+      if (endedProbe.size < 16) endedProbe.add(t);
+    };
+    const ended = e => {
+      if (document.hidden) { pendingVisibleSend = true; return; }
+      const t = e && e.target;
+      if (!t) return;
+      if (inTop(t)) dirty();
+      else if (topAncestors.has(t) || t === document.documentElement || t === document.body) later();
+      else checkEnded(t);
+    };
+    let quietPauseMs = 200;
     try {
+      const options = { subtree: true, childList: true, attributes: true };
+      const styleOpts = { subtree: true, characterData: true };
+      let observedStyles = new WeakSet();
+      const knownStyles = new WeakSet();
+      const sheetCounts = new WeakMap();
+      let moAttached = false, moResumeTimer = 0, quietBurst = 0, quietBurstAt = 0;
+      const observeStyle = s => {
+        if (!s) return;
+        knownStyles.add(s);
+        if (!moAttached || observedStyles.has(s)) return;
+        observedStyles.add(s);
+        try { mo.observe(s, styleOpts); } catch (e) {}
+      };
+      const observeRootStyles = root => {
+        const sheets = root && root.styleSheets;
+        if (!sheets) return;
+        const len = sheets.length;
+        sheetCounts.set(root, len);
+        for (let i = 0; i < len; i++) {
+          const owner = sheets[i].ownerNode;
+          if (isStyle(owner)) {
+            knownStyles.add(owner);
+            if (root !== document || !document.head || !document.head.contains(owner)) observeStyle(owner);
+            else observedStyles.add(owner);
+          }
+        }
+      };
+      const syncSheets = root => {
+        const sheets = root && root.styleSheets;
+        if (!sheets) return false;
+        const len = sheets.length;
+        const prev = sheetCounts.get(root);
+        let changed = prev !== len;
+        sheetCounts.set(root, len);
+        for (let i = 0; i < len; i++) {
+          const owner = sheets[i].ownerNode;
+          if (!isStyle(owner)) continue;
+          if (!knownStyles.has(owner)) {
+            knownStyles.add(owner);
+            changed = true;
+          }
+          if (moAttached && !observedStyles.has(owner)) {
+            if (root !== document || !document.head || !document.head.contains(owner)) observeStyle(owner);
+            else observedStyles.add(owner);
+          }
+        }
+        return changed;
+      };
+      const syncSheetsAll = () => {
+        let changed = syncSheets(document);
+        for (let i = 0; i < watchedRefs.length; i++) {
+          const sr = watchedRefs[i].deref();
+          if (sr && sr.host && sr.host.isConnected && syncSheets(sr)) changed = true;
+        }
+        return changed;
+      };
+      let slowUnchanged = 0;
+      let lastSlowAt = 0;
+      const armSlowCheck = delay => {
+        if (timer || slowTimer) return;
+        const now = performance.now();
+        if (lastSlowAt && now - lastSlowAt > 15000) slowUnchanged = 0;
+        const backoffDelay = slowUnchanged === 0 ? delay : (slowUnchanged === 1 ? Math.max(delay, 2500) : Math.max(delay, 8000));
+        slowTimer = setTimeout(() => {
+          slowTimer = 0;
+          if (!atTop || scrolling) return;
+          if (document.visibilityState === 'visible') {
+            lastSlowAt = performance.now();
+            const before = last;
+            send();
+            if (last === before) slowUnchanged = Math.min(2, slowUnchanged + 1);
+            else slowUnchanged = 0;
+          } else {
+            pendingVisibleSend = true;
+          }
+        }, backoffDelay);
+      };
       const mo = new MutationObserver(records => {
-        later();
-        if (!dirtySent && atTop && !scrolling && records.some(relevantMutation)) dirty();
+        let hasNonProbe = false;
+        let sawChildList = false;
+        let nestedSheetChanged = false;
+        for (let i = 0; i < records.length; i++) {
+          const r = records[i];
+          if (r.type !== 'childList') {
+            hasNonProbe = true;
+            continue;
+          }
+          const added = r.addedNodes, removed = r.removedNodes;
+          const aLen = added.length, rLen = removed.length;
+          if (!hasNonProbe && ((aLen > 0 && !onlyProbes(added)) || (rLen > 0 && !onlyProbes(removed)))) {
+            hasNonProbe = true;
+          }
+          if (aLen > 0 || rLen > 0) {
+            sawChildList = true;
+            for (let j = 0; j < aLen; j++) {
+              const n = added[j];
+              if (n.nodeType === 1 && (isStyle(n) || n.nodeName === 'HEAD')) observeStyle(n);
+            }
+          }
+          if (watchedShadows > 0) {
+            const root = r.target && r.target.getRootNode ? r.target.getRootNode() : null;
+            if (root && root !== document && syncSheets(root)) nestedSheetChanged = true;
+          }
+        }
+        if (!hasNonProbe) return;
+        if (sawChildList && syncSheets(document)) nestedSheetChanged = true;
+        if (scrolling) return;
+        if (!atTop || last === null) { later(); return; }
+        if (dirtySent) return;
+        readBatch();
+        const relevant = nestedSheetChanged || records.some(relevantMutation);
+        readBatch();  // keeps no node the page took out
+        if (relevant) {
+          quietBurst = 0;
+          quietPauseMs = 200;
+          slowUnchanged = 0;
+          // Up to 3 times between reports, check if root attribute mutations (or non-visual data-*/aria-* metadata
+          // attributes on a reusable top ancestor) actually changed what's under the top bar before firing a `dirty()`
+          // IPC and holding top sampling.
+          const allSafeAttrOnly = !nestedSheetChanged && records.every(r =>
+            r.type === 'attributes' && r.attributeName !== 'style' &&
+            (r.target === document.documentElement || r.target === document.body ||
+             (topAncestors.has(r.target) && /^(?:data-|aria-)/i.test(r.attributeName || ''))));
+          if (allSafeAttrOnly && unchangedChecks < 3 && send(undefined, true)) {
+            unchangedChecks++;
+            return;
+          }
+          dirty();
+          return;
+        }
+        // Sustained burst of mutations unrelated to the top strip (e.g. heavy SPA / benchmark DOM loops): pause
+        // MutationObserver with exponential backoff (200 -> 400 -> 800 -> 1600 ms) so Blink avoids allocating
+        // MutationRecords on every microtask, while resume checks guarantee top-bar accuracy once the burst settles.
+        const now = performance.now();
+        if (now - quietBurstAt > 120) { quietBurst = 0; quietBurstAt = now; }
+        quietBurst += records.length >= 8 ? 2 : 1;
+        if (quietBurst >= 6) {
+          quietBurst = 0;
+          pauseMO(quietPauseMs);
+          quietPauseMs = Math.min(1600, quietPauseMs * 2);
+          return;
+        }
+        // Fixed-deadline safety net for late fixed/sticky overlays or portals appended near the end of <body>:
+        // does not fire speculative `dirty()` IPC and cannot be starved by continuous unrelated DOM churn.
+        if (!timer && !slowTimer) {
+          for (const r of records) {
+            if (r.type !== 'childList') continue;
+            for (const n of r.addedNodes) {
+              if (n.nodeType === 1 && !isProbe(n)) {
+                armSlowCheck(850);
+                return;
+              }
+            }
+          }
+        }
       });
+      disconnectMO = () => {
+        if (moResumeTimer) { clearTimeout(moResumeTimer); moResumeTimer = 0; }
+        if (!moAttached || (!Ref && watchedShadows > 0)) return;
+        mo.disconnect();
+        moAttached = false;
+        observedStyles = new WeakSet();
+      };
+      attachMO = () => {
+        if (moResumeTimer) { clearTimeout(moResumeTimer); moResumeTimer = 0; }
+        if (moAttached || scrolling || dirtySent || document.hidden) return;
+        try {
+          mo.observe(document.documentElement, options);
+          moAttached = true;
+          if (document.head) observeStyle(document.head);
+          observeRootStyles(document);
+          for (let i = watchedRefs.length - 1; i >= 0; i--) {
+            const sr = watchedRefs[i].deref();
+            if (!sr) {
+              watchedRefs.splice(i, 1);
+              continue;
+            }
+            if (!sr.host || !sr.host.isConnected) continue;
+            try {
+              mo.observe(sr, options);
+              observeRootStyles(sr);
+            } catch (e) {}
+          }
+          if (Ref) watchedShadows = watchedRefs.length;
+        } catch (e) {
+          moAttached = false;
+        }
+      };
+      pauseMO = ms => {
+        if (!Ref && watchedShadows > 0) return;
+        disconnectMO();
+        moResumeTimer = setTimeout(() => {
+          moResumeTimer = 0;
+          if (scrolling || dirtySent || document.hidden) return;
+          const changed = syncSheetsAll() || theme() !== lastTheme;
+          if (changed) {
+            slowUnchanged = 0;
+            dirty();
+          } else if (!timer && !slowTimer) {
+            armSlowCheck(450);
+          }
+          attachMO();
+        }, ms);
+      };
       // Sites also switch themes through custom attributes, e.g. data-theme / data-color-mode.
-      const options = { subtree: true, childList: true, characterData: true, attributes: true };
-      mo.observe(document.documentElement, options);
+      // Scope characterData observation to <head> and <style> elements rather than the whole <body> subtree so text
+      // updates inside web apps do not activate Blink's CharacterDataMutationScope across the page.
+      attachMO();
       watch = sr => {
         if (watched.has(sr)) return;
         watched.add(sr);
-        try { mo.observe(sr, options); } catch (e) {}
-        sr.addEventListener('transitionend', later, true);
-        sr.addEventListener('animationend', later, true);
+        if (Ref) watchedRefs.push(new Ref(sr));
+        watchedShadows++;
+        try {
+          if (moAttached) {
+            mo.observe(sr, options);
+            observeRootStyles(sr);
+          } else {
+            sheetCounts.set(sr, sr.styleSheets ? sr.styleSheets.length : 0);
+          }
+        } catch (e) {}
+        sr.addEventListener('transitionend', ended, true);
+        sr.addEventListener('animationend', ended, true);
         listen(sr);
       };
     } catch (e) {}
-    send();  // after `watch` is set: shadow roots met in the first report are observed
-    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dirty);
-    document.addEventListener('load', later, true);
-    const ended = e => { if (inTop(e.target)) dirty(); else later(); };
+    // When invoked from kMainFrameBootstrap's post-DCL first-paint task (`immediate`), run the initial measurement
+    // directly here (no second rAF delay); on the fallback path, wait for first paint before flushing layout.
+    // Skip initial/event-driven layout reads on hidden background tabs — `visibilitychange` flushes immediately on show.
+    if (document.hidden) {
+      pendingVisibleSend = true;
+    } else if (immediate) {
+      if (document.readyState === 'complete') {
+        revalidate();
+        reportTwice();
+      } else {
+        send();
+      }
+    } else {
+      let ran = false;
+      const firstSend = () => { if (!ran) { ran = true; if (document.hidden) { pendingVisibleSend = true; return; } send(); } };
+      requestAnimationFrame(() => setTimeout(firstSend, 0));
+      setTimeout(firstSend, 50);
+    }
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (document.hidden) { pendingVisibleSend = true; return; }
+      dirty();
+    });
+    document.addEventListener('load', e => {
+      if (document.hidden) { pendingVisibleSend = true; return; }
+      const t = e && e.target;
+      if (!t || t.nodeType !== 1) return;
+      const tag = t.nodeName;
+      if (tag === 'LINK' || tag === 'STYLE') { later(); return; }
+      if (document.readyState !== 'complete') return;
+      if (tag === 'IMG') { later(); return; }
+      if (tag === 'IFRAME') {
+        if (topAncestors.has(t) || inTop(t)) later();
+        else {
+          const p = t.parentElement;
+          const cachedAt = p ? belowTopParents.get(p) : undefined;
+          const pos = t.style ? t.style.position : '';
+          const skip = cachedAt !== undefined && (performance.now() - cachedAt) < 1500 &&
+            pos !== 'fixed' && pos !== 'sticky';
+          if (!skip) checkEnded(t);
+        }
+      }
+    }, true);
     document.addEventListener('transitionend', ended, true);
     document.addEventListener('animationend', ended, true);
     listen(document);
     // Back / forward from the back-forward cache shows this page again without a load: report it afresh, and again a
     // moment later (`reportTwice`).
-    window.addEventListener('pageshow', e => { if (e.persisted) reportTwice(); });
-    window.addEventListener('resize', () => { revalidate(); later(); });
+    window.addEventListener('pageshow', e => {
+      if (!e.persisted) return;
+      if (document.hidden) { pendingVisibleSend = true; pendingForcedSend = true; return; }
+      reportTwice();
+    });
+    window.addEventListener('resize', () => {
+      belowTopParents = new WeakMap();
+      if (document.hidden) { pendingVisibleSend = true; return; }
+      revalidate();
+      later();
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        disconnectMO();
+        endedProbe = null;
+        if (timer) { clearTimeout(timer); timer = 0; pendingVisibleSend = true; }
+        if (slowTimer) { clearTimeout(slowTimer); slowTimer = 0; pendingVisibleSend = true; }
+        parsed.clear(); shades.clear(); staleSince.clear();
+        ctx = null; pixel = null;
+        return;
+      }
+      quietPauseMs = 200;
+      if (pendingForcedSend) {
+        if (!scrolling) {
+          pendingForcedSend = false;
+          pendingVisibleSend = false;
+          revalidate();
+          reportTwice();
+        }
+      } else if (pendingVisibleSend || dirtySent) {
+        if (!scrolling) {
+          pendingVisibleSend = false;
+          send();
+        }
+      } else {
+        attachMO();
+        if (atTop && !scrolling) later();
+      }
+    });
   };
   // A full report now and another ~300 ms later, changed or not: one that reached the engine ahead of the load start it
   // belongs with (which clears the document it takes reports from) is followed by one that lands after it.
   const reportTwice = () => {
+    if (document.hidden) { pendingVisibleSend = true; pendingForcedSend = true; return; }
     last = null;
     send();
-    setTimeout(() => { last = null; send(); }, 300);
+    setTimeout(() => {
+      if (document.hidden) { pendingVisibleSend = true; pendingForcedSend = true; return; }
+      last = null;
+      send();
+    }, 300);
   };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
-  else start();
-  window.addEventListener('load', () => { revalidate(); reportTwice(); }, { once: true });
+  const onWindowLoad = () => setTimeout(() => {
+    if (document.hidden) { pendingVisibleSend = true; pendingForcedSend = true; return; }
+    revalidate();
+    reportTwice();
+  }, 0);
+  if (immediate) {
+    start();
+    if (document.readyState !== 'complete') {
+      // Defer past the synchronous `load` event so revalidate()/send() hit-tests and layout reads never extend loadEventEnd.
+      window.addEventListener('load', onWindowLoad, { once: true });
+    }
+  } else {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true });
+    else start();
+    // Defer past the synchronous `load` event so revalidate()/send() hit-tests and layout reads never extend loadEventEnd.
+    window.addEventListener('load', onWindowLoad, { once: true });
+  }
 }))JS";
 
 // Hosted extension action popup: the popup lives in its own (hidden) Chrome window, so "current window" would
@@ -2131,12 +3553,92 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     // a new main world (OnContextCreated) before it installs the secure-context interfaces (PublicKeyCredential,
     // navigator.credentials: LocalWindowProxy::Initialize, DidCreateScriptContext then InstallConditionalFeatures),
     // so they're added here, at commit, where the document's context is whole (made now if it wasn't yet).
-    if (frame && !kChromiumPasskeyFlows.all()) {
-      CefRefPtr<CefV8Context> context = frame->GetV8Context();
-      if (context && context->IsValid() && context->Enter()) {
-        InstallPasskeyGate(frame, context);
-        context->Exit();
+    // Arm the passkey gate at commit (after Blink installs secure-context interfaces) for all secure frames so
+    // synchronous scripts cannot bypass the gate, while skipping empty/about:/data:/non-loopback-http subframes so
+    // blank and insecure iframes never force V8 context creation.
+    if (frame) {
+      context_created_.erase(frame->GetIdentifier().ToString());
+    }
+    if (frame && NativePasskeyGateActive()) {
+      // With patch 0049 enforcing the passkey gate natively inside Blink, skip creating eager V8 contexts for
+      // script-free subframes (e.g. ads/trackers/blank iframes). Still realize the main-world context for main frames
+      // (1 per tab, for color/media/edit/content observers and Tweaks) and for subframes matched by a non-deferred user
+      // script; script-free form subframes (e.g. card-frame.html) wake lazily in OnFocusedNodeChanged on first focus.
+      const std::string url = frame->GetURL().ToString();
+      const bool skip_empty_or_data = url.empty() || (url.size() >= 5 && strncasecmp(url.c_str(), "data:", 5) == 0);
+      if (!skip_empty_or_data) {
+        if (frame->IsMain()) {
+          (void)frame->GetV8Context();
+        } else if (browser) {
+          auto it = browsers_.find(browser->GetIdentifier());
+          if (it != browsers_.end()) {
+            const bool late_fields = !kFieldsInjectStart && NativeFormSignalActive(it->second);
+            const ParsedURLParts parsed_url = ParseURLView(url);
+            const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+            bool needs_context = false;
+            for (const auto& s : BuiltInWebStoreScripts()) {
+              if (!SkipScript(s.name) && ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+                needs_context = true;
+                break;
+              }
+            }
+            if (!needs_context && it->second.scripts) {
+              for (const auto& s : *it->second.scripts) {
+                if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, /*is_main=*/false)) {
+                  continue;
+                }
+                if (late_fields && s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
+                  continue;
+                }
+                needs_context = true;
+                break;
+              }
+            }
+            if (needs_context) {
+              (void)frame->GetV8Context();
+            }
+          }
+        }
       }
+    } else if (frame && !kChromiumPasskeyFlows.all()) {
+      const std::string url = frame->GetURL().ToString();
+      // Plain remote http:// origins, data: URLs, and uncommitted/blank subframes without secure context do not need
+      // eager V8 context creation here (about: subframes still get lazy OnContextCreated trapping if scripted).
+      CefRefPtr<CefCommandLine> cmd = CefCommandLine::GetGlobalCommandLine();
+      const bool has_unsafely_secure = cmd && cmd->HasSwitch("unsafely-treat-insecure-origin-as-secure");
+      bool skip_insecure_http =
+          url.empty() ||
+          (url.size() >= 5 && strncasecmp(url.c_str(), "data:", 5) == 0) ||
+          (!frame->IsMain() && url.size() >= 11 && strncasecmp(url.c_str(), "about:blank", 11) == 0);
+      if (!skip_insecure_http && !has_unsafely_secure && url.size() > 7 && strncasecmp(url.c_str(), "http://", 7) == 0) {
+        CefURLParts parts;
+        if (CefParseURL(url, parts)) {
+          std::string host = CefString(&parts.host).ToString();
+          for (char& ch : host) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+          }
+          while (!host.empty() && host.back() == '.') {
+            host.pop_back();
+          }
+          const bool is_loopback =
+              host == "localhost" ||
+              (host.size() > 10 && host.compare(host.size() - 10, 10, ".localhost") == 0) ||
+              host.rfind("127.", 0) == 0 ||
+              host == "[::1]" ||
+              host == "::1";
+          skip_insecure_http = !host.empty() && !is_loopback;
+        }
+      }
+      if (!skip_insecure_http) {
+        CefRefPtr<CefV8Context> context = frame->GetV8Context();
+        if (context && context->IsValid() && context->Enter()) {
+          InstallPasskeyGate(frame, context, /*allow_deferred=*/false);
+          context->Exit();
+        }
+      }
+    }
+    if (browser && frame) {
+      SetUpKeptWindowDocument(browser, frame);
     }
     if (!browser || !frame || !frame->IsMain()) {
       return;
@@ -2166,7 +3668,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const int version = extra_info->HasKey("scriptsVersion") ? extra_info->GetInt("scriptsVersion") : -1;
       if (version >= d.version) {
         d.version = version;
-        d.scripts = ParseScripts(extra_info->GetList("scripts"));
+        d.scripts = SharedScripts(version, extra_info->GetList("scripts"));
       }
       if (extra_info->HasKey("popupTargetTab")) {
         d.popup_target_tab = extra_info->GetInt("popupTargetTab");
@@ -2198,10 +3700,34 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (gate != passkey_gates_.end() && gate->second->IsSame(context)) {
       passkey_gates_.erase(gate);
     }
+    auto keeper = frame ? passkey_keepers_.find(frame->GetIdentifier().ToString()) : passkey_keepers_.end();
+    if (keeper != passkey_keepers_.end() && keeper->second->IsSame(context)) {
+      passkey_keepers_.erase(keeper);
+    }
     // The document's media control goes with it too: a button pressed for a page that just left does nothing.
     auto control = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
     if (control != media_controls_.end() && control->second.context->IsSame(context)) {
       media_controls_.erase(control);
+    }
+    auto pending = frame ? pending_fields_.find(frame->GetIdentifier().ToString()) : pending_fields_.end();
+    if (pending != pending_fields_.end() && pending->second.context->IsSame(context)) {
+      pending_fields_.erase(pending);
+    }
+    auto pending_media = frame ? pending_media_.find(frame->GetIdentifier().ToString()) : pending_media_.end();
+    if (pending_media != pending_media_.end() && pending_media->second->IsSame(context)) {
+      pending_media_.erase(pending_media);
+    }
+    auto pending_color = frame ? pending_colors_.find(frame->GetIdentifier().ToString()) : pending_colors_.end();
+    if (pending_color != pending_colors_.end() && pending_color->second->IsSame(context)) {
+      pending_colors_.erase(pending_color);
+    }
+    auto created = frame ? context_created_.find(frame->GetIdentifier().ToString()) : context_created_.end();
+    if (created != context_created_.end() && created->second->IsSame(context)) {
+      context_created_.erase(created);
+    }
+    auto blank = frame ? initial_empty_.find(frame->GetIdentifier().ToString()) : initial_empty_.end();
+    if (blank != initial_empty_.end() && blank->second.context->IsSame(context)) {
+      initial_empty_.erase(blank);
     }
   }
 
@@ -2229,11 +3755,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (!IsMainWorld(frame, context)) {
       return;
     }
-    InstallPasskeyGate(frame, context);  // when the interfaces are already there; else at commit (OnLoadStart)
+    const std::string frame_key = frame->GetIdentifier().ToString();
+    context_created_[frame_key] = context;
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
-    const bool is_main = frame->IsMain();
-    const bool is_web = IsWeb(url);
+    // For http(s):// documents OnLoadStart runs right before page scripts, after Blink installs secure-context
+    // interfaces, so avoid compiling kPasskeyGate twice (and queuing retry timers) in OnContextCreated unless the
+    // interfaces are already present or the document is an initial uncommitted empty/about: window.
+    const bool may_defer_passkey = url.empty() || url.rfind("about:", 0) == 0;
+    if (!NativePasskeyGateActive()) {
+      InstallPasskeyGate(frame, context, may_defer_passkey);
+    }
 
     CefRefPtr<Bridge> bridge = new Bridge();
     // window.dew.postMessage(name, body)
@@ -2249,49 +3781,155 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                       static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
       }
       // Which link of the native path holds in this renderer, for the app's diagnostics (DewBrowser debugInfo
-      // "nativeFormSignalRenderer"): only for a page running the field scripts, once per main-frame document.
+      // "nativeFormSignalRenderer"): sent once per browser (or if the state changes) instead of every navigation.
       if (data != browsers_.end() && frame->IsMain() && UsesFieldWatch(data->second)) {
-        CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgNativeFormSignal);
-        msg->GetArgumentList()->SetString(0, NativeFormSignalReport(data->second));
-        frame->SendProcessMessage(PID_BROWSER, msg);
+        std::string report = NativeFormSignalReport(data->second);
+        if (report != data->second.last_nfs_report) {
+          data->second.last_nfs_report = report;
+          CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgNativeFormSignal);
+          msg->GetArgumentList()->SetString(0, report);
+          frame->SendProcessMessage(PID_BROWSER, msg);
+        }
       }
     }
     global->SetValue("dew", dew,
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    // Made for a main frame's initial empty document (no URL yet, or about:blank): Blink keeps this window, context and
+    // all, when the frame's first navigation goes to a page of the same origin (a pop-up `window.open` sends straight to
+    // a page of the opener's site), and then makes no new context for that page. Its setup below then waits for its
+    // commit (`SetUpKeptWindowDocument`). Main frames only: an iframe's about:blank document was set up as a web page's
+    // blank frame (its observers, print hold), which a second setup would add again (an about:srcdoc kept in it).
+    if (frame->IsMain() && IsInitialEmptyURL(url)) {
+      initial_empty_[frame_key] = {context, bridge};
+    } else {
+      initial_empty_.erase(frame_key);
+    }
+    SetUpDocument(browser, frame, context, bridge);
+  }
 
-    if (!kNoEditObserver && (is_web || IsBlankFrameOfWebPage(frame))) {
-      RunWithFunction(context, kEditObserver, CefV8Value::CreateFunction("edited", bridge));
+  // A document committed into a window Blink kept from its frame's initial empty document (see OnContextCreated): set up
+  // as a new context's would be, right after its commit and before its parser runs a page script (at the commit itself
+  // `document` is still the empty one: `kKeptWindowSetUp`). `window.dew` is the window's already. Once: the window's
+  // record goes at the commit, and the setup runs at most once.
+  void SetUpKeptWindowDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+    auto it = initial_empty_.find(frame->GetIdentifier().ToString());
+    if (it == initial_empty_.end() || IsInitialEmptyURL(frame->GetURL().ToString())) {
+      return;
     }
-    if (is_web || IsBlankFrameOfWebPage(frame)) {
-      InstallPrintHold(browser, frame, context);
+    const InitialEmptyWindow kept = it->second;
+    initial_empty_.erase(it);
+    // The frame's context of now. A new window's context, if any, was made (and set up) for this document already.
+    CefRefPtr<CefV8Context> context = frame->GetV8Context();
+    if (!context || !context->IsValid() || !context->IsSame(kept.context) || !context->Enter()) {
+      return;
     }
-    // A web page's about:blank / srcdoc frame plays too (a player written into one): its media is the page's.
-    if (is_web || IsBlankFrameOfWebPage(frame)) {
-      // Its control, for this document: "dew.mediactl" reaches it until the context goes (`OnContextReleased`).
-      auto data = browsers_.find(browser->GetIdentifier());
-      const bool drm_watch = data != browsers_.end() && data->second.drm_watch > 0;
-      CefRefPtr<CefV8Value> control =
-          kNoMediaObserver ? nullptr
-                           : RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge),
-                                             CefV8Value::CreateBool(drm_watch));
-      const std::string key = frame->GetIdentifier().ToString();
-      if (control && control->IsFunction()) {
-        media_controls_[key] = {context, control};
-      } else {
-        media_controls_.erase(key);
+    CefRefPtr<Bridge> bridge = kept.bridge;
+    auto done = std::make_shared<bool>(false);  // once, whatever calls it
+    // `PrintHoldNative`: the helper's handler that runs a function (not only the print hold's).
+    CefRefPtr<PrintHoldNative> setUp = new PrintHoldNative([this, browser, bridge, done](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+      CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+      CefRefPtr<CefFrame> f = current ? current->GetFrame() : nullptr;
+      if (*done || !f) {
+        return nullptr;
+      }
+      *done = true;
+      context_created_[f->GetIdentifier().ToString()] = current;  // this document's context, as OnContextCreated notes it
+      SetUpDocument(browser, f, current, bridge);
+      return nullptr;
+    });
+    RunWithFunction(context, kKeptWindowSetUp, CefV8Value::CreateFunction("setUp", setUp));
+    context->Exit();
+  }
+
+  static bool IsInitialEmptyURL(const std::string& url) { return url.empty() || url == "about:blank"; }
+
+  // A main world's per-document part: observers, print hold, the content-loaded report, the frame's bootstrap and the
+  // user scripts, for the frame's document of now.
+  void SetUpDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context,
+                     CefRefPtr<Bridge> bridge) {
+    const std::string frame_key = frame->GetIdentifier().ToString();
+    const std::string url = frame->GetURL().ToString();
+    const bool is_main = frame->IsMain();
+    const bool is_web = IsWeb(url);
+    const bool is_blank_of_web = !is_web && IsBlankFrameOfWebPage(frame);
+
+    auto it = browsers_.find(browser->GetIdentifier());
+    const bool late_fields = it != browsers_.end() && !kFieldsInjectStart && NativeFormSignalActive(it->second) &&
+                             eager_fields_on_context_created_.find(frame_key) == eager_fields_on_context_created_.end();
+    const ParsedURLParts parsed_url = ParseURLView(url);
+    const bool is_http_or_https = parsed_url.valid && (parsed_url.scheme == "http" || parsed_url.scheme == "https");
+    PendingFields held_fields;
+    std::shared_ptr<const std::vector<UserScript>> scripts_ref;
+    std::vector<const UserScript*> run_scripts;
+    if (it != browsers_.end()) {
+      scripts_ref = it->second.scripts;
+      const auto& scripts = *scripts_ref;
+      const auto& builtin = BuiltInWebStoreScripts();
+      run_scripts.reserve(builtin.size() + scripts.size());
+      for (const auto& s : builtin) {
+        if (!SkipScript(s.name) && ScriptApplies(s, parsed_url, is_http_or_https, is_main)) {
+          run_scripts.push_back(&s);
+        }
+      }
+      for (const auto& s : scripts) {
+        if (SkipScript(s.name) || !ScriptApplies(s, parsed_url, is_http_or_https, is_main)) {
+          continue;
+        }
+        if (late_fields && s.start && s.prelude == kFieldsPrelude && s.prelude_source) {
+          if (!held_fields.prelude_source) {
+            held_fields.prelude_source = s.prelude_source;
+          }
+          held_fields.scripts.push_back(s);
+        } else {
+          run_scripts.push_back(&s);
+        }
+      }
+    }
+
+    static const bool kMediaEager = getenv("DEW_MEDIA_EAGER") != nullptr;
+    int boot_flags = 0;
+    if (!kNoEditObserver) {
+      if (is_web) {
+        boot_flags |= kBootEditNormal;
+      } else if (is_blank_of_web) {
+        boot_flags |= kBootEditBlank;
+      }
+    }
+    if (is_web || is_blank_of_web) {
+      boot_flags |= kBootPrintHold;
+      media_controls_.erase(frame_key);
+      if (!kNoMediaObserver) {
+        const bool drm_watch = it != browsers_.end() && it->second.drm_watch > 0;
+        if (kMediaEager || drm_watch) {
+          InstallFullMediaObserver(context, frame_key, nullptr, bridge, /*from_keeper=*/false,
+                                   /*native_media_hook=*/false, drm_watch);
+        } else {
+          boot_flags |= kBootMediaKeeper;
+        }
       }
       if (is_main && !kNoColorObserver) {
-        RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
+        boot_flags |= kBootColorDefer;
       }
     }
     if (is_main) {
-      const std::string key = frame->GetIdentifier().ToString();
-      CefRefPtr<FrameReport> report = new FrameReport([this, key](CefRefPtr<CefFrame> f) { MainContentLoaded(key, f); });
-      RunWithFunction(context, kContentObserver, CefV8Value::CreateFunction("contentLoaded", report));
+      boot_flags |= kBootContentObserver;
+    }
+    if (!held_fields.scripts.empty()) {
+      held_fields.context = context;
+      boot_flags |= kBootFieldsKeeper;
+      for (const auto& s : held_fields.scripts) {
+        if (s.name == "dew-passwords") {
+          boot_flags |= kBootFieldsHasPw;
+        } else if (s.name == "dew-autofill") {
+          boot_flags |= kBootFieldsHasAf;
+        }
+      }
+    }
+    if (boot_flags != 0) {
+      InstallFrameBootstrap(browser->GetIdentifier(), frame_key, context, bridge, boot_flags, std::move(held_fields));
     }
 
-    auto it = browsers_.find(browser->GetIdentifier());
     if (it == browsers_.end()) {
       return;
     }
@@ -2316,10 +3954,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     const auto prelude_ran = [&preludes_run](const std::string& name) {
       return std::find(preludes_run.begin(), preludes_run.end(), name) != preludes_run.end();
     };
-    for (const auto& s : it->second.scripts) {
-      if (SkipScript(s.name) || !ScriptApplies(s, url, is_main)) {
-        continue;
-      }
+    for (const UserScript* sp : run_scripts) {
+      const UserScript& s = *sp;
       const bool needs_prelude = s.prelude_source && !prelude_ran(s.prelude);
       std::string code;
       if (s.start) {
@@ -2348,24 +3984,39 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     bool editable = false;
     if (node && node->IsElement()) {
-      const std::string id = node->GetElementAttribute("id").ToString();
-      if (id != "dew-focus-handler") {
-        if (node->IsEditable()) {
-          editable = true;
-        } else if (node->IsFormControlElement()) {
-          switch (node->GetFormControlElementType()) {
-            case DOM_FORM_CONTROL_TYPE_SELECT_ONE:
-            case DOM_FORM_CONTROL_TYPE_SELECT_MULTIPLE:
-            case DOM_FORM_CONTROL_TYPE_TEXT_AREA:
-              editable = true;
-              break;
-            default:
-              break;
-          }
+      if (node->IsEditable()) {
+        editable = true;
+      } else if (node->IsFormControlElement()) {
+        switch (node->GetFormControlElementType()) {
+          case DOM_FORM_CONTROL_TYPE_SELECT_ONE:
+          case DOM_FORM_CONTROL_TYPE_SELECT_MULTIPLE:
+          case DOM_FORM_CONTROL_TYPE_TEXT_AREA:
+            editable = true;
+            break;
+          default:
+            break;
         }
+      }
+      if (editable && node->GetElementAttribute("id").ToString() == "dew-focus-handler") {
+        editable = false;
       }
     }
     const std::string key = frame->GetIdentifier().ToString();
+    if (NativePasskeyGateActive() && !frame->IsMain() && editable && node && node->IsFormControlElement() &&
+        context_created_.find(key) == context_created_.end()) {
+      // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
+      // control, evaluate field scripts directly, and replay focusin so autofill/password popups open on the first click.
+      eager_fields_on_context_created_.insert(key);
+      CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+      eager_fields_on_context_created_.erase(key);
+      if (ctx && ctx->IsValid() && ctx->Enter()) {
+        CefRefPtr<CefV8Value> ret;
+        CefRefPtr<CefV8Exception> exc;
+        ctx->Eval("if(document.activeElement){document.activeElement.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));}",
+                  "", 1, ret, exc);
+        ctx->Exit();
+      }
+    }
     auto it = focus_.find(key);
     if (it != focus_.end() && it->second == editable) {
       return;
@@ -2387,7 +4038,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const int version = args->GetInt(0);
       if (version > d.version) {
         d.version = version;
-        d.scripts = ParseScripts(args->GetList(1));
+        d.scripts = SharedScripts(version, args->GetList(1));
         UpdateNativeFormSignal();
       }
       return true;
@@ -2400,12 +4051,26 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const bool on = message->GetArgumentList()->GetBool(0);
       browsers_[browser->GetIdentifier()].drm_watch = on ? 1 : 0;
       // A document that started before the flag came (it's sent at frame attach and on a toggle): told now.
-      auto it = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
-      if (it != media_controls_.end()) {
-        MediaControl control = it->second;
-        if (control.context->IsValid() && control.context->Enter()) {
-          control.act->ExecuteFunction(nullptr, {CefV8Value::CreateString("drmwatch"), CefV8Value::CreateString(on ? "1" : "0")});
-          control.context->Exit();
+      if (frame) {
+        const std::string fkey = frame->GetIdentifier().ToString();
+        auto it = media_controls_.find(fkey);
+        if (it != media_controls_.end()) {
+          MediaControl control = it->second;
+          if (control.context->IsValid() && control.context->Enter()) {
+            control.act->ExecuteFunction(nullptr, {CefV8Value::CreateString("drmwatch"), CefV8Value::CreateString(on ? "1" : "0")});
+            control.context->Exit();
+          }
+        } else if (on) {
+          auto pit = pending_media_.find(fkey);
+          if (pit != pending_media_.end()) {
+            CefRefPtr<CefV8Context> ctx = pit->second;
+            pending_media_.erase(pit);
+            if (ctx && ctx->IsValid() && ctx->Enter()) {
+              InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
+                                       /*native_media_hook=*/false, /*drm_watch=*/true);
+              ctx->Exit();
+            }
+          }
         }
       }
       return true;
@@ -2466,13 +4131,49 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       frame->SendProcessMessage(PID_BROWSER, reply);
       return true;
     }
+    if (name == kMsgLangSample && frame) {
+      const int query = message->GetArgumentList()->GetInt(0);
+      bool ok = false;
+      std::string text;
+      if (frame->IsValid() && frame->IsMain()) {
+        CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
+        if (ctx && ctx->IsValid() && ctx->Enter()) {
+          CefRefPtr<CefV8Value> retval;
+          CefRefPtr<CefV8Exception> exc;
+          if (ctx->Eval(kLangSampleScript, "dew-internal://lang-sample", 1, retval, exc) && retval &&
+              retval->IsString()) {
+            ok = true;
+            text = retval->GetStringValue().ToString();
+          }
+          ctx->Exit();
+        }
+      }
+      CefRefPtr<CefProcessMessage> reply = CefProcessMessage::Create(kMsgLangSample);
+      reply->GetArgumentList()->SetInt(0, query);
+      reply->GetArgumentList()->SetBool(1, ok);
+      reply->GetArgumentList()->SetString(2, text);
+      frame->SendProcessMessage(PID_BROWSER, reply);
+      return true;
+    }
     return false;
   }
 
  private:
+  std::shared_ptr<const std::vector<UserScript>> SharedScripts(int version, CefRefPtr<CefListValue> list) {
+    if (version >= 0 && version == cached_scripts_version_ && cached_scripts_) {
+      return cached_scripts_;
+    }
+    auto parsed = std::make_shared<const std::vector<UserScript>>(ParseScripts(list));
+    if (version >= 0 && version >= cached_scripts_version_) {
+      cached_scripts_version_ = version;
+      cached_scripts_ = parsed;
+    }
+    return parsed;
+  }
+
   // Patch 0026: a page whose scripts use the field detector's watch (a script naming its prelude, not skipped).
   static bool UsesFieldWatch(const BrowserData& d) {
-    for (const auto& s : d.scripts) {
+    for (const auto& s : *d.scripts) {
       if (s.prelude == kFieldsPrelude && !SkipScript(s.name)) {
         return true;
       }
@@ -2496,16 +4197,31 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (state == native_form_signal_) {
       return;
     }
+    // 0040 (0026 v3): coalesced narrow signal + skip Chrome's own AutofillAgent extraction when Dew owns autofill.
+    // Keep mode 2 when Chromium conditional passkeys are enabled so PasswordAutofillAgent stays active for them.
+    if (NativeFormSignalV3Export() && kFormSignalRequestedMode == 3 && !kChromiumPasskeyFlows.conditional) {
+      if (NativeFormSignalV3Export()(wanted ? 3 : 0) == 3) {
+        native_form_signal_ = state;
+        form_signal_v2_ = true;
+        form_signal_v3_ = true;
+        return;
+      }
+      NativeFormSignalV3Export()(0);
+      form_signal_v3_ = false;
+    }
     // 0026 v2: its own switch, with the mode this run asks for, where the engine has it. It answers 2; any other answer
     // is a v2 this app doesn't know: that one off, and v1's switch as on an engine without v2.
     if (NativeFormSignalV2Export()) {
-      if (NativeFormSignalV2Export()(wanted ? kFormSignalV2Mode : 0) == 2) {
+      const int v2_mode = kFormSignalRequestedMode == 1 ? 1 : 2;
+      if (NativeFormSignalV2Export()(wanted ? v2_mode : 0) == 2) {
         native_form_signal_ = state;
         form_signal_v2_ = true;
+        form_signal_v3_ = false;
         return;
       }
       NativeFormSignalV2Export()(0);
       form_signal_v2_ = false;
+      form_signal_v3_ = false;
     }
     // Version 1 answers 1. Any other answer is an engine this app doesn't know: off, and the scripts keep observing.
     if (fn(state) != 1) {
@@ -2537,9 +4253,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (NativeFormSignalV2StatsExport()) {
         NativeFormSignalV2StatsExport()(n);
       }
-      state += std::string("; signal v2 ") + (kFormSignalV2Mode == 2 ? "narrow" : "broad (v1's filter)") + ": calls " +
-               std::to_string(n[0]) + ", candidates " + std::to_string(n[1]) + ", wakes " + std::to_string(n[2]) +
-               ", latched " + std::to_string(n[3]);
+      const char* label = form_signal_v3_ ? "narrow (v3)"
+                                          : (kFormSignalRequestedMode == 1 ? "broad (v1's filter)" : "narrow");
+      state += std::string("; signal v2 ") + label + ": calls " + std::to_string(n[0]) + ", candidates " +
+               std::to_string(n[1]) + ", wakes " + std::to_string(n[2]) + ", latched " + std::to_string(n[3]);
     }
     return state;
   }
@@ -2593,43 +4310,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return false;
   }
 
-  void InstallPrintHold(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
-    CefRefPtr<CefV8Value> factory;
-    CefRefPtr<CefV8Exception> exc;
-    if (!context->Eval(kPrintHold, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
-      return;
-    }
-    const int id = browser->GetIdentifier();
-    const std::string key = frame->GetIdentifier().ToString();
-    CefRefPtr<CefV8Value> dew_shown = CefV8Value::CreateFunction("shown", new PrintHoldNative([this, id](const CefV8ValueList&) {
-      auto it = browsers_.find(id);
-      const int shown = it != browsers_.end() ? it->second.shown : -1;
-      return shown < 0 ? CefV8Value::CreateNull() : CefV8Value::CreateBool(shown == 1);
-    }));
-    // No context kept by the function itself (it lives in that context): the one current when it's called.
-    CefRefPtr<CefV8Value> on_shown = CefV8Value::CreateFunction("onShown", new PrintHoldNative([this, key](const CefV8ValueList& args) {
-      CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
-      if (current && !args.empty() && args[0] && args[0]->IsFunction()) {
-        print_holds_[key] = PrintHoldWait{current, args[0]};
-      } else if (current) {
-        auto it = print_holds_.find(key);
-        if (it != print_holds_.end() && it->second.context->IsSame(current)) {
-          print_holds_.erase(it);
-        }
-      }
-      return CefV8Value::CreateUndefined();
-    }));
-    CefRefPtr<CefV8Value> print = factory->ExecuteFunction(nullptr, {dew_shown, on_shown});
-    if (print && print->IsFunction()) {
-      context->GetGlobal()->SetValue("print", print, V8_PROPERTY_ATTRIBUTE_NONE);
-    }
-  }
-
-  // kPasskeyGate in this main world, once per document. Compiled without a script name, as the print hold: a
-  // page's stack through a stand-in shows "<anonymous>" frames, not a Dew address.
-  void InstallPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+  // Full kPasskeyGate in this main world, once per document. Compiled without a script name, as the print hold:
+  // a page's stack through a stand-in shows "<anonymous>" frames, not a Dew address.
+  void InstallFullPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
     if (kChromiumPasskeyFlows.all()) {
-      return;  // everything goes to Chromium
+      return;
     }
     const std::string key = frame->GetIdentifier().ToString();
     if (HasPasskeyGate(key, context)) {
@@ -2647,8 +4332,6 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     config->SetValue("create", CefV8Value::CreateBool(flows.create), V8_PROPERTY_ATTRIBUTE_NONE);
     config->SetValue("digital", CefV8Value::CreateBool(flows.digital), V8_PROPERTY_ATTRIBUTE_NONE);
     config->SetValue("immediate", CefV8Value::CreateBool(flows.immediate), V8_PROPERTY_ATTRIBUTE_NONE);
-    // state(false): does the document the stand-in runs in have them already? state(true): it has them now. The
-    // context is the one current when it's called (a retry runs later, in its own task or microtask).
     CefRefPtr<CefV8Value> state = CefV8Value::CreateFunction("state", new PrintHoldNative([this, key](const CefV8ValueList& args) {
       CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
       if (!current) {
@@ -2663,9 +4346,67 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     factory->ExecuteFunction(nullptr, {config, state});
   }
 
+  // Installs the lightweight lazy passkey trap (`kPasskeyKeeper`) at commit / context creation, deferring full
+  // `kPasskeyGate` compilation and 5 Proxy stand-ins until the page touches WebAuthn APIs.
+  void InstallPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context, bool allow_deferred) {
+    if (kChromiumPasskeyFlows.all()) {
+      return;  // everything goes to Chromium
+    }
+    const std::string key = frame->GetIdentifier().ToString();
+    if (HasPasskeyGate(key, context) || HasPasskeyKeeper(key, context)) {
+      return;
+    }
+    CefRefPtr<CefV8Value> global = context->GetGlobal();
+    CefRefPtr<CefV8Value> creds = global ? global->GetValue("CredentialsContainer") : nullptr;
+    CefRefPtr<CefV8Value> pkc = global ? global->GetValue("PublicKeyCredential") : nullptr;
+    const bool ready = creds && creds->IsFunction() && pkc && pkc->IsFunction();
+    if (!ready) {
+      if (!allow_deferred) {
+        return;
+      }
+      CefRefPtr<CefV8Value> secure = global ? global->GetValue("isSecureContext") : nullptr;
+      if (secure && secure->IsBool() && !secure->GetBoolValue()) {
+        return;
+      }
+    }
+    static const bool kPasskeyEager = getenv("DEW_PASSKEY_EAGER") != nullptr;
+    if (kPasskeyEager) {
+      InstallFullPasskeyGate(frame, context);
+      return;
+    }
+    passkey_keepers_[key] = context;
+    CefRefPtr<CefV8Value> factory;
+    CefRefPtr<CefV8Exception> exc;
+    if (!context->Eval(kPasskeyKeeper, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
+      passkey_keepers_.erase(key);
+      InstallFullPasskeyGate(frame, context);
+      return;
+    }
+    CefRefPtr<CefV8Value> arm_native =
+        CefV8Value::CreateFunction("armPasskey", new PrintHoldNative([this, key](const CefV8ValueList&) {
+          CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+          CefRefPtr<CefFrame> current_frame = current ? current->GetFrame() : nullptr;
+          if (!current || !current_frame || HasPasskeyGate(key, current)) {
+            return CefV8Value::CreateBool(false);
+          }
+          auto it = passkey_keepers_.find(key);
+          if (it != passkey_keepers_.end() && it->second->IsSame(current)) {
+            passkey_keepers_.erase(it);
+          }
+          InstallFullPasskeyGate(current_frame, current);
+          return CefV8Value::CreateBool(true);
+        }));
+    factory->ExecuteFunction(nullptr, {arm_native, CefV8Value::CreateBool(allow_deferred)});
+  }
+
   bool HasPasskeyGate(const std::string& key, CefRefPtr<CefV8Context> context) const {
     auto it = passkey_gates_.find(key);
     return it != passkey_gates_.end() && it->second->IsSame(context);
+  }
+
+  bool HasPasskeyKeeper(const std::string& key, CefRefPtr<CefV8Context> context) const {
+    auto it = passkey_keepers_.find(key);
+    return it != passkey_keepers_.end() && it->second->IsSame(context);
   }
 
   // "dew.shown" for `frame`: a print held there (its current document's) goes ahead once the page is shown.
@@ -2694,6 +4435,208 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return nullptr;
   }
 
+  CefRefPtr<CefV8Value> InstallFullMediaObserver(CefRefPtr<CefV8Context> ctx,
+                                                 const std::string& key,
+                                                 CefRefPtr<CefV8Value> trigger_el,
+                                                 CefRefPtr<Bridge> bridge,
+                                                 bool from_keeper,
+                                                 bool native_media_hook = false,
+                                                 bool drm_watch = false) {
+    CefRefPtr<CefV8Value> f;
+    CefRefPtr<CefV8Exception> exc;
+    if (ctx->Eval(kMediaObserver, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
+      CefRefPtr<CefV8Value> res =
+          f->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("media", bridge),
+                                       trigger_el ? trigger_el : CefV8Value::CreateNull(),
+                                       CefV8Value::CreateBool(from_keeper),
+                                       CefV8Value::CreateBool(native_media_hook),
+                                       CefV8Value::CreateBool(drm_watch)});
+      if (res && res->IsArray()) {
+        CefRefPtr<CefV8Value> control = res->GetValue(0);
+        if (control && control->IsFunction()) {
+          media_controls_[key] = {ctx, control};
+        }
+        CefRefPtr<CefV8Value> late = res->GetValue(1);
+        if (late && late->IsFunction()) {
+          return late;
+        }
+      } else if (res && res->IsFunction()) {
+        media_controls_[key] = {ctx, res};
+      }
+    }
+    return CefV8Value::CreateNull();
+  }
+
+  static void InstallColorObserver(CefRefPtr<CefV8Context> ctx, CefRefPtr<Bridge> bridge, bool immediate) {
+    CefRefPtr<CefV8Value> f;
+    CefRefPtr<CefV8Exception> exc;
+    if (ctx->Eval(kColorObserver, "dew-internal://observer", 1, f, exc) && f && f->IsFunction()) {
+      f->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("colors", bridge), CefV8Value::CreateBool(immediate)});
+    }
+  }
+
+  struct PendingFields {
+    CefRefPtr<CefV8Context> context;
+    std::shared_ptr<const std::string> prelude_source;
+    std::vector<UserScript> scripts;
+  };
+
+  void InstallFrameBootstrap(int browser_id,
+                             const std::string& key,
+                             CefRefPtr<CefV8Context> context,
+                             CefRefPtr<Bridge> bridge,
+                             int flags,
+                             PendingFields held_fields) {
+    if (flags & kBootMediaKeeper) {
+      pending_media_[key] = context;
+    }
+    if (flags & kBootColorDefer) {
+      pending_colors_[key] = context;
+    }
+    if (flags & kBootFieldsKeeper) {
+      pending_fields_[key] = std::move(held_fields);
+    }
+    constexpr int kMainOnlyFlags = kBootContentObserver | kBootColorDefer;
+    const int shared_flags = flags & ~kMainOnlyFlags;
+    const int main_flags = flags & kMainOnlyFlags;
+    auto fallbackShared = [&]() {
+      if (shared_flags & kBootMediaKeeper) {
+        pending_media_.erase(key);
+        InstallFullMediaObserver(context, key, nullptr, bridge, /*from_keeper=*/false);
+      }
+      if (shared_flags & kBootFieldsKeeper) {
+        auto it = pending_fields_.find(key);
+        if (it != pending_fields_.end()) {
+          PendingFields pf = std::move(it->second);
+          pending_fields_.erase(it);
+          EvaluatePendingFields(context, pf);
+        }
+      }
+    };
+    auto fallbackMain = [&]() {
+      if (main_flags & kBootColorDefer) {
+        pending_colors_.erase(key);
+        InstallColorObserver(context, bridge, /*immediate=*/false);
+      }
+    };
+    CefRefPtr<CefV8Value> call_native = CefV8Value::CreateFunction(
+        "dewNative", new PrintHoldNative([this, browser_id, key, bridge](const CefV8ValueList& args) -> CefRefPtr<CefV8Value> {
+          const int op = (!args.empty() && args[0] && args[0]->IsInt()) ? args[0]->GetIntValue() : -1;
+          CefRefPtr<CefV8Context> current = CefV8Context::GetCurrentContext();
+          CefRefPtr<CefFrame> current_frame = current ? current->GetFrame() : nullptr;
+          switch (op) {
+            case 0:  // edited
+              if (current_frame) {
+                current_frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
+              }
+              return CefV8Value::CreateUndefined();
+            case 1: {  // dewShown
+              auto it = browsers_.find(browser_id);
+              const int shown = it != browsers_.end() ? it->second.shown : -1;
+              return shown < 0 ? CefV8Value::CreateNull() : CefV8Value::CreateBool(shown == 1);
+            }
+            case 2: {  // onShown
+              if (current && args.size() > 1 && args[1] && args[1]->IsFunction()) {
+                print_holds_[key] = PrintHoldWait{current, args[1]};
+              } else if (current) {
+                auto it = print_holds_.find(key);
+                if (it != print_holds_.end() && it->second.context->IsSame(current)) {
+                  print_holds_.erase(it);
+                }
+              }
+              return CefV8Value::CreateUndefined();
+            }
+            case 3: {  // armMedia
+              auto it = pending_media_.find(key);
+              if (it == pending_media_.end() || !current || !it->second->IsSame(current)) {
+                return CefV8Value::CreateNull();
+              }
+              pending_media_.erase(it);
+              CefRefPtr<CefV8Value> trigger_el =
+                  (args.size() > 1 && args[1] && !args[1]->IsNull() && !args[1]->IsUndefined()) ? args[1] : nullptr;
+              const bool native_hook = args.size() > 2 && args[2] && args[2]->IsBool() && args[2]->GetBoolValue();
+              auto bit = browsers_.find(browser_id);
+              const bool drm_watch = bit != browsers_.end() && bit->second.drm_watch > 0;
+              return InstallFullMediaObserver(current, key, trigger_el, bridge, /*from_keeper=*/true, native_hook, drm_watch);
+            }
+            case 4:  // contentLoaded
+              if (current_frame) {
+                MainContentLoaded(key, current_frame);
+              }
+              return CefV8Value::CreateUndefined();
+            case 5: {  // armFields
+              auto it = pending_fields_.find(key);
+              if (it == pending_fields_.end() || !current || !it->second.context->IsSame(current)) {
+                return CefV8Value::CreateBool(false);
+              }
+              PendingFields pf = std::move(it->second);
+              pending_fields_.erase(it);
+              EvaluatePendingFields(current, pf);
+              return CefV8Value::CreateBool(true);
+            }
+            case 6: {  // armColor
+              auto it = pending_colors_.find(key);
+              if (it == pending_colors_.end() || !current || !it->second->IsSame(current)) {
+                return CefV8Value::CreateUndefined();
+              }
+              pending_colors_.erase(it);
+              InstallColorObserver(current, bridge, /*immediate=*/true);
+              return CefV8Value::CreateUndefined();
+            }
+            case 7: {  // captureNativeMediaHook (patch 0045)
+              CaptureMediaHookFn fn = CaptureMediaHookExport();
+              return CefV8Value::CreateBool(fn && fn() == 1);
+            }
+            case 8: {  // installMediaHookFallback (engines without patch 0045)
+              if (!current || args.size() < 3 || !args[1] || !args[2]) {
+                return CefV8Value::CreateNull();
+              }
+              CefRefPtr<CefV8Value> fb;
+              CefRefPtr<CefV8Exception> fb_exc;
+              if (current->Eval(kMediaHookFallback, "", 1, fb, fb_exc) && fb && fb->IsFunction()) {
+                CefRefPtr<CefV8Value> res = fb->ExecuteFunction(nullptr, {args[1], args[2]});
+                if (res && res->IsFunction()) {
+                  return res;
+                }
+              }
+              return CefV8Value::CreateNull();
+            }
+            default:
+              return CefV8Value::CreateUndefined();
+          }
+        }));
+    if (shared_flags != 0) {
+      CefRefPtr<CefV8Value> factory;
+      CefRefPtr<CefV8Exception> exc;
+      if (!context->Eval(kFrameBootstrap, "", 1, factory, exc) || !factory || !factory->IsFunction() ||
+          !factory->ExecuteFunction(nullptr, {CefV8Value::CreateInt(shared_flags), call_native})) {
+        fallbackShared();
+      }
+    }
+    if (main_flags != 0) {
+      CefRefPtr<CefV8Value> main_factory;
+      CefRefPtr<CefV8Exception> main_exc;
+      if (!context->Eval(kMainFrameBootstrap, "", 1, main_factory, main_exc) || !main_factory ||
+          !main_factory->IsFunction() ||
+          !main_factory->ExecuteFunction(nullptr, {CefV8Value::CreateInt(main_flags), call_native})) {
+        fallbackMain();
+      }
+    }
+  }
+
+  static void EvaluatePendingFields(CefRefPtr<CefV8Context> context, const PendingFields& pf) {
+    if (pf.prelude_source) {
+      CefRefPtr<CefV8Value> ret;
+      CefRefPtr<CefV8Exception> exc;
+      context->Eval(*pf.prelude_source, "dew-user-script://" + std::string(kFieldsPrelude), 1, ret, exc);
+    }
+    for (const auto& s : pf.scripts) {
+      CefRefPtr<CefV8Value> ret;
+      CefRefPtr<CefV8Exception> exc;
+      context->Eval(s.source, "dew-user-script://" + s.name, 1, ret, exc);
+    }
+  }
+
   // By main frame id, the document of the moment there (`OnLoadStart`; one per page, `main_frames_`): reached
   // DOMContentLoaded, and the engine's generation waiting to hear it (-1: none). Kept by frame: the engine asks a frame.
   struct MainContent {
@@ -2701,6 +4644,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     int waiting = -1;
   };
   std::map<int, BrowserData> browsers_;
+  int cached_scripts_version_ = -1;
+  std::shared_ptr<const std::vector<UserScript>> cached_scripts_;
   // Per frame, a print held in its document (kPrintHold): that document's context and the function to call once shown.
   struct PrintHoldWait {
     CefRefPtr<CefV8Context> context;
@@ -2709,12 +4654,25 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, PrintHoldWait> print_holds_;
   // Per frame, the document (context) that has the passkey stand-ins (kPasskeyGate).
   std::map<std::string, CefRefPtr<CefV8Context>> passkey_gates_;
+  std::map<std::string, CefRefPtr<CefV8Context>> passkey_keepers_;
   // Per frame, its document's media control (kMediaObserver): that document's context and the function to call.
   struct MediaControl {
     CefRefPtr<CefV8Context> context;
     CefRefPtr<CefV8Value> act;
   };
   std::map<std::string, MediaControl> media_controls_;
+  std::map<std::string, CefRefPtr<CefV8Context>> pending_media_;
+  std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
+  std::map<std::string, PendingFields> pending_fields_;
+  std::map<std::string, CefRefPtr<CefV8Context>> context_created_;
+  // Per main frame, the main world made for its initial empty document, until the frame's next commit
+  // (OnContextCreated, SetUpKeptWindowDocument): its context and the bridge its `window.dew` calls.
+  struct InitialEmptyWindow {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<Bridge> bridge;
+  };
+  std::map<std::string, InitialEmptyWindow> initial_empty_;
+  std::set<std::string> eager_fields_on_context_created_;
   std::map<std::string, MainContent> content_;
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)
@@ -2722,8 +4680,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // Patch 0026's signal in this renderer: -1 never set (off in the engine), 0 off, 1 on, or kSignalUnknownVersion.
   static constexpr int kSignalUnknownVersion = -2;
   int native_form_signal_ = -1;
-  // The engine took 0026 v2's switch (dew_native_form_signal_v2) with kFormSignalV2Mode: the report adds its counters.
+  // The engine took 0026 v2 / 0040 v3's switch: the report adds its counters.
   bool form_signal_v2_ = false;
+  bool form_signal_v3_ = false;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 

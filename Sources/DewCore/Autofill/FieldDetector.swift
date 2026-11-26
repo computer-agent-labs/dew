@@ -240,7 +240,7 @@ extension FieldDetector {
     if (tag === 'TEXTAREA') return CTRL.textarea;
     if (tag !== 'INPUT') return 0;
     var t = (el.getAttribute('type') || '').toLowerCase();
-    if (SKIP_TYPES[t]) return 0;
+    if (SKIP_TYPES[t] === 1) return 0;
     if (t === 'password') return CTRL.password;
     if (t === 'email') return CTRL.email;
     if (t === 'tel') return CTRL.tel;
@@ -716,7 +716,6 @@ extension FieldDetector {
     // 4. No password: the first step of a two-step login — one visible text field that looks like a username, in a
     // form that isn't a newsletter, a search or a message form, with a Next / Sign in button or a login-named field,
     // on a page with no other login form.
-    if (pageHasLogin) return false;
     if (fields.some(function (f) { return f.visible && f.ctrl === CTRL.textarea; })) return false;
     var visibleText = fields.filter(function (f) { return f.visible && f.ctrl !== CTRL.select && f.type !== 'search'; });
     if (visibleText.length !== 1) return false;
@@ -724,12 +723,20 @@ extension FieldDetector {
     if (!usernameCandidate(u) || LOGIN.newsletter.test(text)) return false;
     if (!(LOGIN.user.test(ut) || u.ctrl === CTRL.email || u.type === 'email')) return false;
     if (!(LOGIN.step.test(text) || LOGIN.strongUser.test(ut))) return false;
+    if (typeof pageHasLogin === 'function' ? pageHasLogin() : pageHasLogin) return false;
     u.type = 'username';
     return true;
   }
 
   // --- Forms ---------------------------------------------------------------------------------------------------------
   var inSubframe = (function () { try { return window.top !== window; } catch (e) { return true; } })();
+  var uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var formElementsGetter = (function () {
+    try {
+      var d = Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements');
+      return d && d.get ? uncall(d.get) : null;
+    } catch (e) { return null; }
+  })();
   function formsOf(doc) {
     var groups = [], byForm = new Map(), formless = [];
     var controls = doc.querySelectorAll('input,select,textarea');
@@ -770,6 +777,11 @@ extension FieldDetector {
       return g.els.some(function (el) { return controlOf(el) === CTRL.password && visible(el); });
     });
   }
+  function hasVisiblePassword(doc) {
+    var passes = doc.querySelectorAll('input[type="password" i]');
+    for (var i = 0; i < passes.length; i++) if (visible(passes[i])) return true;
+    return false;
+  }
   function result(f) { return { element: f.el, type: f.type, group: GROUP_OF[f.type], section: f.section, format: f.format }; }
   function groupFor(el) {
     var doc = el.ownerDocument || document, groups = formsOf(doc);
@@ -777,7 +789,42 @@ extension FieldDetector {
     return null;
   }
   function formFields(el) {
-    if (!el || el.nodeType !== 1) return [];
+    if (!el || el.nodeType !== 1 || !controlOf(el)) return [];
+    var doc = el.ownerDocument || document;
+    var inDoc = el.getRootNode ? el.getRootNode() === doc : el.isConnected !== false;
+    var form = el.form || null;
+    if (inDoc && form && formElementsGetter) {
+      var raw = null;
+      try { raw = formElementsGetter(form); } catch (e) {}
+      if (raw) {
+        var els = [], ownPass = false, inEls = false;
+        for (var i = 0; i < raw.length; i++) {
+          var r = raw[i], rc = controlOf(r);
+          if (!rc) continue;
+          els.push(r);
+          if (r === el) inEls = true;
+          if (rc === CTRL.password) ownPass = true;
+        }
+        if (inEls) {
+          return classifyGroup({ form: form, els: els }, function () { return !ownPass && hasVisiblePassword(doc); }).map(result);
+        }
+      }
+    } else if (inDoc && !form) {
+      var controls = doc.querySelectorAll('input,select,textarea'), formless = [], otherPasses = [], ownPass2 = false, inFormless = false;
+      for (var j = 0; j < controls.length; j++) {
+        var c = controls[j], cc = controlOf(c);
+        if (!cc) continue;
+        if (!c.form) {
+          formless.push(c);
+          if (c === el) inFormless = true;
+          if (cc === CTRL.password) ownPass2 = true;
+        } else if (cc === CTRL.password) {
+          otherPasses.push(c);
+        }
+      }
+      if (!inFormless) return [];
+      return classifyGroup({ form: null, els: formless }, function () { return !ownPass2 && otherPasses.some(visible); }).map(result);
+    }
     var found = groupFor(el);
     if (!found) return [];
     var pageHasLogin = !found.group.els.some(function (e) { return controlOf(e) === CTRL.password; }) && hasPasswordLogin(found.all);
@@ -805,7 +852,7 @@ extension FieldDetector {
   // --- The shared field watch (see FieldDetector.swift's comment) ---------------------------------------------------
   // The natives are taken now, before any page script runs, and bound so a page replacing `Function.prototype.call`
   // later changes nothing: observeNative(observer, target, options), setTimer(window, fn, ms)…
-  var NativeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var NativeObserver = window.MutationObserver;
   var setTimer = uncall(window.setTimeout), clearTimer = uncall(window.clearTimeout);
   var observeNative = NativeObserver && uncall(NativeObserver.prototype.observe);
   var disconnectNative = NativeObserver && uncall(NativeObserver.prototype.disconnect);
@@ -816,7 +863,7 @@ extension FieldDetector {
   // is attached only while a subscriber is eager. Without it, everything below runs as design B.
   var NATIVE = false;
   try { NATIVE = !!(window.dew && window.dew.nativeFormSignal === 1); } catch (e) {}
-  var ENGINE = 'engine', engineWakes = 0, nativeStarted = false;
+  var ENGINE = 'engine', engineWakes = typeof window.__dewFieldsPendingWakes === 'number' ? window.__dewFieldsPendingWakes : 0, nativeStarted = false;
   function anyEager() {
     for (var i = 0; i < subscribers.length; i++) {
       try { if (subscribers[i].eager && subscribers[i].eager()) return true; } catch (e) {}
@@ -872,10 +919,13 @@ extension FieldDetector {
     if (NATIVE) {
       if (nativeStarted) return;
       nativeStarted = true;
+      var lateReason = typeof window.__dewFieldsLateReason === 'string' ? window.__dewFieldsLateReason : '';
       settle();
       // What the page's own DOMContentLoaded handlers draw: they run after this one, and Blink says nothing until
-      // they're done (the coverage map's gap 3). The engine posts a wake for it too; this one doesn't depend on it.
-      setTimer(window, wakeAll, 0);
+      // they're done (the coverage map's gap 3). When armed late by an engine wake or a focus/click on an unlatched
+      // document after load, skip the extra wakeAll tick (subscribers already handle the in-flight event or sync scan,
+      // and a click must not trigger a spurious document-wide card-frame scan under 0026 v2/v3 narrow mode).
+      if (lateReason !== 'engine' && lateReason !== 'focusin' && lateReason !== 'pointerdown') setTimer(window, wakeAll, 0);
       return;
     }
     if (observer || !NativeObserver) return;

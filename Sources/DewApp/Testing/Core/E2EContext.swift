@@ -108,7 +108,18 @@ final class E2EContext {
       return nil
     }
     E2EScreenshotsAppearActive.refresh()   // a screenshot run drawing as in front: what came since redraws so first
-    guard let image = drawn ? E2ECapture.drawnWindowImage(window) : E2ECapture.windowImage(window) else { log("capture \(name): no image"); return nil }
+    // The pixel stills (`pixel/…`) settle first: two equal grabs, caret hidden (`E2ESettledCapture`).
+    var grabbed: CGImage?
+    if drawn {
+      grabbed = E2ECapture.drawnWindowImage(window)
+    } else if name.hasPrefix("pixel/") {
+      let shot = E2ESettledCapture.image(window, name: name)
+      if !shot.settled { log("capture \(name): still changing after \(E2ESettledCapture.limit) s, the last grab kept") }
+      grabbed = shot.image
+    } else {
+      grabbed = E2ECapture.windowImage(window)
+    }
+    guard let image = grabbed else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
   }

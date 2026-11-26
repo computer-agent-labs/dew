@@ -1,0 +1,19 @@
+diff --git a/cef/libcef/browser/chrome/chrome_content_browser_client_cef.cc b/cef/libcef/browser/chrome/chrome_content_browser_client_cef.cc
+--- a/cef/libcef/browser/chrome/chrome_content_browser_client_cef.cc
++++ b/cef/libcef/browser/chrome/chrome_content_browser_client_cef.cc
+@@ -502,8 +502,14 @@ void ChromeContentBrowserClientCef::WillCreateURLLoaderFactory(
+   // Don't intercept requests for Profiles that were not created by CEF.
+   // For example, the User Manager profile created via
+   // profiles::CreateSystemProfileForUserManager.
++  // Embedders that do not register CefResourceRequestHandler / custom scheme
++  // factories can pass --dew-direct-url-loader-factory to match Chrome's direct
++  // Renderer <-> NetworkService URLLoaderFactory (eliminating ProxyURLLoaderFactory).
++  static const bool kDirectURLLoaderFactory =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dew-direct-url-loader-factory");
+   auto profile = Profile::FromBrowserContext(browser_context);
+-  if (!CefBrowserContext::FromProfile(profile)) {
++  if (!CefBrowserContext::FromProfile(profile) || kDirectURLLoaderFactory) {
+     ChromeContentBrowserClient::WillCreateURLLoaderFactory(
+         browser_context, frame, render_process_id, type, request_initiator,
+         isolation_info, navigation_id, ukm_source_id, factory_builder,

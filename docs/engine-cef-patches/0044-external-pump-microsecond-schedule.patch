@@ -1,0 +1,96 @@
+cef: deliver external message pump delays in microseconds
+
+Patch 0022 schedules delayed work from MessagePumpExternal::Run() via
+OnScheduleMessagePumpWork(remaining_delay().InMillisecondsRoundedUp()), while
+ScheduleDelayedWork() truncates to InMilliseconds(). Rounding up sub-ms
+delays adds up to 1 ms of unnecessary stall per 120 Hz frame, while truncating
+sub-ms delays to 0 ms can spin immediately.
+
+Export a zero-header callback registration symbol
+dew_set_pump_schedule_us_v1(void (*fn)(int64_t delay_us)) so the embedder
+can receive exact microsecond delays directly from Run(), ScheduleWork(), and
+ScheduleDelayedWork() without crossing CEF's C API or losing sub-ms precision.
+When unregistered (nullptr), behaviour is unchanged.
+
+--- a/cef/libcef/browser/browser_message_loop.cc
++++ b/cef/libcef/browser/browser_message_loop.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "cef/libcef/browser/browser_message_loop.h"
+ 
++#include <atomic>
++#include <cstdint>
++
+ #include "base/auto_reset.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/message_loop/message_pump.h"
+@@ -19,6 +22,9 @@
+ 
+ namespace {
+ 
++using DewPumpScheduleUsFn = void (*)(int64_t delay_us);
++std::atomic<DewPumpScheduleUsFn> g_dew_pump_schedule_us{nullptr};
++
+ // MessagePump implementation that delegates to OnScheduleMessagePumpWork() for
+ // scheduling.
+ class MessagePumpExternal : public base::MessagePumpForUI {
+@@ -66,8 +72,13 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+ 
+       // is_max() means there is no delayed work either.
+       if (!next_work_info.delayed_run_time.is_max()) {
+-        handler_->OnScheduleMessagePumpWork(
+-            next_work_info.remaining_delay().InMillisecondsRoundedUp());
++        const base::TimeDelta rem = next_work_info.remaining_delay();
++        if (auto* fn =
++                g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
++          fn(rem.InMicroseconds());
++        } else {
++          handler_->OnScheduleMessagePumpWork(rem.InMillisecondsRoundedUp());
++        }
+       }
+       break;
+     }
+@@ -75,13 +86,28 @@ class MessagePumpExternal : public base::MessagePumpForUI {
+ 
+   void Quit() override { keep_running_ = false; }
+ 
+-  void ScheduleWork() override { handler_->OnScheduleMessagePumpWork(0); }
++  void ScheduleWork() override {
++    if (auto* fn =
++            g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
++      fn(0);
++    } else {
++      handler_->OnScheduleMessagePumpWork(0);
++    }
++  }
+ 
+   void ScheduleDelayedWork(
+       const Delegate::NextWorkInfo& next_work_info) override {
++    if (next_work_info.delayed_run_time.is_max()) {
++      return;
++    }
+     const base::TimeDelta& delta =
+         next_work_info.delayed_run_time - next_work_info.recent_now;
+-    handler_->OnScheduleMessagePumpWork(delta.InMilliseconds());
++    if (auto* fn =
++            g_dew_pump_schedule_us.load(std::memory_order_acquire)) {
++      fn(delta.InMicroseconds());
++    } else {
++      handler_->OnScheduleMessagePumpWork(delta.InMilliseconds());
++    }
+   }
+ 
+  private:
+@@ -121,3 +147,12 @@ std::unique_ptr<base::MessagePump> MessagePumpFactoryForUI() {
+ void InitExternalMessagePumpFactoryForUI() {
+   base::MessagePump::OverrideMessagePumpForUIFactory(MessagePumpFactoryForUI);
+ }
++
++// Dew (patch 0044): deliver external message pump scheduling delays with
++// microsecond precision directly to the embedder's callback instead of
++// rounding up or truncating to integer milliseconds via CEF's C API.
++extern "C" __attribute__((visibility("default"))) int
++dew_set_pump_schedule_us_v1(void (*fn)(int64_t delay_us)) {
++  g_dew_pump_schedule_us.store(fn, std::memory_order_release);
++  return 1;
++}
