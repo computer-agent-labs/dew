@@ -394,7 +394,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   /// `.accessibilityIdentifier(id)` and `.e2eFrame(id)` on today's field: the id on the text field, the frame the field's.
   func identify(_ id: String) {
-    field.setAccessibilityIdentifier(id)
+    TwinAccessibility.setIdentifier(id, on: field)
     E2EViewFramesTwin.tag(self, id)
   }
 
@@ -694,6 +694,15 @@ final class TwinBasicButton: NSView {
     pressed = false
     refresh()
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+  }
+
+  /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (Dew Agent's Send / Stop).
+  override func accessibilityPerformPress() -> Bool {
+    // Only while it shows: a cached element of a hover-only button that hid, or of a card fading out, presses nothing
+    //.
+    guard isEnabled, let action, window != nil, TwinAccessibility.isDrawn(self) else { return false }
+    action()
+    return true
   }
 }
 
@@ -1158,7 +1167,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       label.font = .systemFont(ofSize: NSFont.systemFontSize)
       addSubview(label)
       refusal.font = .systemFont(ofSize: 11)
-      refusal.setAccessibilityIdentifier("preferences.shortcuts.refused")
+      TwinAccessibility.setIdentifier("preferences.shortcuts.refused", on: refusal)
       addSubview(refusal)
       layer?.addSublayer(refusalIcon)
       flags = Self.held(env)

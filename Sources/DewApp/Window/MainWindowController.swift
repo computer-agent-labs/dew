@@ -363,9 +363,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   private func restoreFrame(_ saved: NSRect?, alreadySized: Bool = false, expectedFrame: NSRect? = nil) {
     guard let window else { return }
+    let earlyState = (window as? MainWindow)?.takeEarlyFrameState()
+    var earlyMoved = false
     if alreadySized {
-      if let expectedFrame, window.frame != expectedFrame {
+      if let expectedFrame,
+         WindowPlacement.shouldApplyExpectedFrame(current: window.frame, expected: expectedFrame,
+                                                  earlyShown: earlyState?.shown,
+                                                  earlyAdjusted: earlyState?.adjusted ?? false) {
         window.setFrame(expectedFrame, display: false)
+      } else if earlyState?.adjusted == true {
+        earlyMoved = true
       }
     } else if let saved {
       let frame = WindowPlacement.restoredFrame(saved, displays: NSScreen.screens.map(\.visibleFrame), fallback: NSScreen.main?.visibleFrame,
@@ -378,6 +385,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.windowWidth = window.frame.width
     app.layout.updateWindowWidth(window.frame.width)
     fitRightPanelToWindow()
+    if earlyMoved, !app.showsWelcomeCard {
+      saveFrame(deferDuringLiveResize: true)
+    }
   }
 
   /// Shows the window key and in front, in full screen when `fullScreen` (nil: as the active window was, `fullScreenKey`).
