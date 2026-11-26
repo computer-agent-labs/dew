@@ -417,7 +417,7 @@ struct LazySearchAnswerAboveBar: View {
       .background {
         if LiquidGlass.isAvailable { GlassPanelShadow(shape: RoundedRectangle(cornerRadius: 13, style: .continuous)).padding(1) }
       }
-      // Pointer action: highlights the answer as a row is (a click copies it: `LazySearchAnswerRow.choose`)
+      // Pointer action: none — highlights the answer as a row is (its click is `LazySearchAnswerRow.choose`'s)
       .onHover { hovering = $0 }
       .e2eFrame("lazySearch.answerAboveBar")
       // Out of the list, the arrows never reach it: VoiceOver says it once it settles, and how to copy it.
