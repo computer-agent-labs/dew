@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-/// Settings › Websites (`WebsitePreferencesView`, in AppKit): what applies everywhere (the ad blocker, notifications,
-/// third-party cookies), then each website's own settings beside the list of sites, and "Website data ›".
+/// Settings › Websites (`WebsitePreferencesView`, in AppKit): what applies everywhere (fitting pages a little too wide,
+/// the ad blocker, notifications, third-party cookies), then each website's own settings beside the list of sites, and "Website data ›".
 @MainActor
 enum TwinWebsitePreferences {
   /// The workspace-notification choices as Settings words (`WebsitePreferencesView.workspacesTitle`).
@@ -21,7 +21,13 @@ enum TwinWebsitePreferences {
     // The list keeps its selection while the page is built again.
     let list = sites.map { TwinSitePreferencesList(sites: $0, env: env, app: app, initialSelection: .defaultRow, showsTitle: false) }
     return TwinSettingsPage(app: app, id: "websites") {
-      var across: [TwinSettings.Row] = []
+      // First: the temporary width fit of pages a little too wide for their pane (`automaticPageWidthFit`).
+      var across: [TwinSettings.Row] = [
+        TwinSettings.Row(title: "Fit pages that are slightly too wide", subtitle: nil,
+                         control: .toggle(id: "Fit pages that are slightly too wide", disabled: false, disabledValue: false,
+                                          get: { ctx.boolPreference(.automaticPageWidthFit) },
+                                          set: { ctx.setBoolPreference(.automaticPageWidthFit, $0) })),
+      ]
       if let provider {
         let choices = provider.adBlockerChoices
         // Didn't install (offline, the store or Chrome said no): the pick stays, and the row says so, with Try again
