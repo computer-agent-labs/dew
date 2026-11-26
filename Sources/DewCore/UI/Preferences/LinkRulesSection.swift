@@ -166,6 +166,20 @@ enum LinkRuleMetrics {
   static let addRowGap: CGFloat = 12
 }
 
+/// Whether a link from another app previews in the mini-window first (always / links without a rule / never): on
+/// Pages & Links and in Waypoints' footer, one setting (`linkPreviewMode`). `id` names each for E2E.
+struct LinkPreviewModePicker: View {
+  let env: CommandEnvironment
+  let id: String
+
+  var body: some View {
+    let ctx = env.context
+    SettingsPicker(LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle, id: id,
+                   selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 }),
+                   choices: LinkPreviewMode.allCases.map { DewChoice($0.title, $0) })
+  }
+}
+
 /// Where links that match no rule go (was Pages & Links' own "Preferred workspace" row): with the rules, never split
 /// from them. Same choices as before: no incognito workspace, then "Shared with me".
 struct LinkRulesFallback: View {
@@ -173,13 +187,15 @@ struct LinkRulesFallback: View {
   let editor: SitePreferenceEditor?
 
   var body: some View {
-    let ctx = env.context
+    // Quick too (pages without a home yet), as a workspace like the person's.
+    let choices = WorkspaceSummary.linkFallbackChoices(env.context.workspaces)
     SettingsPicker("Other links open in", subtitle: "Links that match no waypoint.", id: "Preferred workspace",
-                   selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) }),
-                   // Quick too (pages without a home yet), as a workspace like the person's.
-                   choices: ctx.workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }.map {
-                     DewChoice(IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString))
-                   } + ctx.workspaces.filter { $0.isSpecial && !$0.isQuick }.prefix(1).map { DewChoice(IconText.titleWithIcon($0), .sharedWithMe) })
+                   // A workspace that's gone shows Shared with me, where its links go (`externalLinkPlan`).
+                   selection: Binding(get: {
+                                        let open = editor?.openIn ?? .sharedWithMe
+                                        return choices.contains { $0.place == open } ? open : .sharedWithMe
+                                      }, set: { editor?.setOpenIn($0) }),
+                   choices: choices.map { DewChoice($0.title, $0.place) })
   }
 }
 

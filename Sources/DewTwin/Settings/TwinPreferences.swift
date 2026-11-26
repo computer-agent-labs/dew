@@ -800,7 +800,9 @@ enum TwinGeneralPreferences {
                                         : "Links from other apps skip these settings. Set it in General.",
                                       control: .link(value: nil, id: "externalLinks.setDefault") { navigate(.general) }))
       }
-      links.append(TwinSettings.Row(title: "Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
+      // Read here so a pick in Waypoints' footer (the same setting) shows on this row when the sheet closes.
+      _ = ctx.linkPreviewMode
+      links.append(TwinSettings.Row(title: LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle,
                                     control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
                                                      selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
                                     unavailable: !routes))

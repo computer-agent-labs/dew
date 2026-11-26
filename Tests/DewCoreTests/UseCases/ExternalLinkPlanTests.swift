@@ -44,6 +44,20 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertTrue(plan("https://example.com").targetWorkspace === shared, "a workspace that's gone: Shared with me")
   }
 
+  /// Waypoints' "Other links open in": its `.sharedWithMe` choice is Shared with me, though Agents (Dew's own too, not
+  /// Quick) comes first in the list: the picker named Agents for it, with the links going to Shared with me.
+  func testOtherLinksOpenInNamesSharedWithMeNotAgents() {
+    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: "⚡️", isSpecial: true, isQuick: true)
+    let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon, isSpecial: true, isAgents: true)
+    let sharedSummary = WorkspaceSummary(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me", icon: "tray.fill", isSpecial: true)
+    let mine = WorkspaceSummary(id: work.id, title: "Work", icon: "💼")
+    let incognito = WorkspaceSummary(title: "Incognito", isPrivate: true)
+    let choices = WorkspaceSummary.linkFallbackChoices([mine, incognito, quick, agents, sharedSummary])
+    XCTAssertEqual(choices.map(\.title), ["Work 💼", "Quick ⚡️", "Shared with me"])
+    XCTAssertEqual(choices.last?.place, .sharedWithMe)
+    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.title, "Shared with me 📬", "still offered when its summary is missing")
+  }
+
   func testARuleSendsItsLinksToItsWorkspace() {
     rule("github.com", to: work)
     let p = plan("https://github.com/dewbrowser/app")

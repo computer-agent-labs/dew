@@ -132,6 +132,18 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
   /// One of Dew's own ("Shared with me", the Playground): can't be archived or deleted, and no link rule names it.
   public var isBuiltIn: Bool { isSpecial || isPlayground }
+  /// Shared with me itself, by its fixed id: `isSpecial` covers Quick and Agents too.
+  public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
+
+  /// "Other links open in"'s choices (Waypoints' footer, was Pages & Links' "Preferred workspace"): the person's
+  /// workspaces and Quick, no incognito one, then "Shared with me" last, the default. Shared with me is found by its id,
+  /// never as "Dew's own, not Quick", which since the Agents workspace named Agents for `.sharedWithMe`.
+  public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
+    let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
+      .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString)) }
+    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "Shared with me 📬"
+    return own + [(shared, .sharedWithMe)]
+  }
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,

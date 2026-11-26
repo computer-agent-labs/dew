@@ -553,15 +553,21 @@ enum TwinWaypoints {
                     setDefault: @escaping () -> Void) -> TwinSettingsSheet {
     let ctx = env.context
     // "Other links open in" (was Pages & Links' "Preferred workspace"): no incognito workspace, Quick too, then "Shared with me".
-    let workspaces = ctx.workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
-    var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
-    if let shared = ctx.workspaces.first(where: { $0.isSpecial && !$0.isQuick }) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
+    // A workspace that's gone shows Shared with me (last), where its links go (`externalLinkPlan`).
+    let places = WorkspaceSummary.linkFallbackChoices(ctx.workspaces)
     let fallback = TwinSettings.Row(title: "Other links open in", subtitle: "Links that match no waypoint.",
                                     control: .picker(id: "Preferred workspace", titles: places.map(\.0),
-                                                     selected: { places.firstIndex { $0.1 == (editor?.openIn ?? .sharedWithMe) } ?? 0 },
+                                                     selected: { places.firstIndex { $0.1 == (editor?.openIn ?? .sharedWithMe) } ?? places.count - 1 },
                                                      pick: { editor?.setOpenIn(places[$0].1) }),
                                     unavailable: !routes)
-    let footer = TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: [fallback]), changed: {})
+    // Pages & Links' mini-window row here too, over where the other links go: Never sends every link straight to its
+    // workspace.
+    let modes = LinkPreviewMode.allCases
+    let preview = TwinSettings.Row(title: LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle,
+                                   control: .picker(id: "waypoints.previewMode", titles: modes.map(\.title),
+                                                    selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
+                                   unavailable: !routes)
+    let footer = TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: [preview, fallback]), changed: {})
     var sheet = TwinSettingsSheet(id: "waypoints",
                                   kind: .panel(title: TwinLinkRulesCopy.title,
                                                content: Content(app: app, context: ctx, state: state, routes: routes, setDefault: setDefault),
