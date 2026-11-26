@@ -1660,6 +1660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
       return app.runtime.browser(for: tab)
     }
+    extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
     // A workspace title row's buttons show the action state (setIcon, badges) of the page that workspace shows: in the
     // window that shows it (each has its own open applet and right panel), its focused pane's page; never a
     // mini-window's. A workspace no window shows: its focused pane's page.

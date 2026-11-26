@@ -2317,6 +2317,15 @@ public final class TabRuntime {
     return true
   }
 
+  /// `browser`'s page takes the keyboard (`focusContent()`: the picker or a popup closing, a mini-window brought forward
+  /// or its question ending, fullscreen): a tab's page under an engine switch's cover takes it when it shows
+  /// (`defersFocus`, a person's ask). `window`: the window the ask is for, by default the page's.
+  public func focusPage(_ browser: any BrowserHandle, in window: NSWindow? = nil) {
+    if let tab = tab(for: browser), browsers[tab.id] === browser,
+       defersFocus(of: tab, explicit: true, in: window ?? browser.view.window) { return }
+    browser.focusContent()
+  }
+
   /// `view` or a view in it has the keyboard.
   static func holdsFocus(_ view: NSView) -> Bool {
     guard let responder = view.window?.firstResponder as? NSView else { return false }

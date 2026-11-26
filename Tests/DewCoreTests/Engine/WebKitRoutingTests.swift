@@ -894,7 +894,8 @@ final class WebKitRoutingTests: XCTestCase {
   }
 
   /// During an engine switch the page it leaves only shows: under a cover that takes every click and never the keyboard,
-  /// with nothing for accessibility. The new page gets the keyboard when it shows, and only if the old page had it.
+  /// with nothing for accessibility. The new page gets the keyboard when it shows, and only if the old page had it or
+  /// something asked for it meanwhile (`focusPage`).
   func testAnEngineSwitchsOldPageTakesNoInput() async throws {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.titled], backing: .buffered, defer: true)
     let content = try XCTUnwrap(window.contentView)
@@ -939,6 +940,19 @@ final class WebKitRoutingTests: XCTestCase {
     XCTAssertNil(backCover.superview, "its document drew: the cover went")
     XCTAssertTrue(window.firstResponder === elsewhere.currentEditor() || window.firstResponder === elsewhere,
                   "the old page didn't have the keyboard: it stays where it was")
+
+    // The keyboard still elsewhere, and a person's ask for the page while it's covered (`focusPage`: the picker's Esc,
+    // a popup closing): it waits, then the page takes the keyboard when it shows.
+    runtime.switchEngine(tab, to: .webkit, url: URL(string: "https://pending.test/c")!)
+    let asked = page(tab)
+    let askedCover = try XCTUnwrap(asked.view.subviews.first { $0 is EngineSwitchCover }, "over the next page")
+    content.addSubview(asked.view)
+    runtime.focusPage(asked)
+    XCTAssertFalse(window.firstResponder === asked.view, "the covered page doesn't take the keyboard yet")
+    asked.simulateNavigation(to: URL(string: "https://example.com/d")!, userGesture: true, isRedirect: false)
+    await settle()
+    XCTAssertNil(askedCover.superview, "its document: the cover went")
+    XCTAssertTrue(window.firstResponder === asked.view, "the ask made while it was covered: it has the keyboard now")
   }
 
   /// Back (or another switch) before the new page drew: the page on screen stays on screen, over the next page; the one
