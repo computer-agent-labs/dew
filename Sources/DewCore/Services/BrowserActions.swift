@@ -222,6 +222,9 @@ public final class BrowserActions {
       followPair(from: nil, to: workspace.primaryTab, in: workspace)
       let paired = workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
       if leftPair == true, !paired, !workspace.isAgents, fx.isSplitScreenOpen { fx.setSplitScreen(open: false) }
+    } else if leavesPrevious, workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil {
+      // Side kept on the page asked for: a main page with no pair keeps no panel to give back (`beforePair`).
+      workspace.liveState.beforePair = nil
     }
     fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }

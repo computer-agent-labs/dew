@@ -303,8 +303,13 @@ final class PageMoveSnapshot {
     // undo put the right panel back as it was or the panel changed since (a split screen closed stays closed); a side
     // page put back beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair
     // does; and a main page shown with no pair keeps no panel to go back to (`beforePair`).
-    if let main = workspace.primaryTab, mainsBack.contains(main.id), !panelBack, panelUntouched {
-      actions.followPair(from: nil, to: main, in: workspace)
+    if let main = workspace.primaryTab, mainsBack.contains(main.id) {
+      if !panelBack, panelUntouched {
+        actions.followPair(from: nil, to: main, in: workspace)
+      } else if workspace.secondaryTab == nil, let side = workspace.attachedSide(of: main) {
+        // Side empty: its pair's page goes back in, the panel left as it is.
+        actions.setSecondary(side, in: workspace)
+      }
     }
     actions.letGoOfAttached(in: workspace, panel: nil)
     if workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil { workspace.liveState.beforePair = nil }

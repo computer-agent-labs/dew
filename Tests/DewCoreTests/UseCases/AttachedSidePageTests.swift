@@ -245,6 +245,14 @@ final class AttachedSidePageTests: XCTestCase {
     actions.goToTab(docs)
     actions.goToTab(blank)
     XCTAssertTrue(away.workspace!.secondaryTab === blank && away.workspace!.tabs.contains(blank))
+
+    // Away's main page unpaired since, a panel noted for a pair there: asked for the same way, it's forgotten.
+    actions.detach(memo)
+    away.workspace!.liveState.beforePair = .init(panel: RightPanelShown(showing: true, view: .assistant))
+    actions.goToTab(docs)
+    actions.goToTab(aside)
+    XCTAssertTrue(away.workspace!.secondaryTab === aside)
+    XCTAssertNil(away.workspace!.liveState.beforePair)
   }
 
   /// The pair's side page closed while it shows: its split screen closes with it, and no loose side page goes beside the
@@ -328,6 +336,16 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(ws.attachedSide(of: docs) === notes)
     XCTAssertTrue(ws.secondaryTab === notes)
     XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Separated while not shown, Docs opened and Side opened empty by hand since: Undo puts Notes back in Side.
+    actions.goToTab(mail)
+    XCTAssertTrue(actions.detach(notes))
+    actions.goToTab(docs)
+    effects.setSplitScreen(open: true)
+    XCTAssertNil(ws.secondaryTab)
+    effects.performUndo()
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertTrue(effects.isSplitScreenOpen)
 
     // Paired with the split screen open, closed by hand after, Undo: Notes back in Side, the split screen still closed.
     effects.setSplitScreen(open: true)
