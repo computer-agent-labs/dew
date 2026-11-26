@@ -162,11 +162,11 @@ public final class Palette {
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
   /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); in Magic with
   /// nothing on screen lending a colour (no page accent, no wallpaper accent; on the Agents hub's frosted pictures, not
-  /// the last page's either), the frame's own background-tinted glass a step deeper than hover (`MagicGlass`), never a
+  /// the last page's either), the frame's own background colour a step deeper, see-through (`MagicGlass`), never a
   /// fallback accent.
   public var neutralSelection: (page: Color, tile: Color)? {
     if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
-    return plainGlassSelection ? (MagicGlass.selection, MagicGlass.tileSelection) : nil
+    return plainGlassSelection ? (MagicGlass.selection(on: background), MagicGlass.tileSelection(on: background)) : nil
   }
 
   private static let glassHighlight = Color.dynamic(light: Color.black.opacity(0.08), dark: Color.white.opacity(0.1))
@@ -521,15 +521,24 @@ public final class Palette {
   }
 }
 
-/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the frame's own glass, tinted
-/// by its background, deepened a step past hover's (`frameHighlight`: black 8 % / white 10 %) by a neutral veil, so the
-/// background's hue shows through; as clear as a regular workspace's 25 % accent pill (on the lavender sky's frosted frame the pill lands at HSLuv L 82 against the accent pill's 81, light; 26 against 29,
-/// dark).
+/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the frame's own background
+/// colour a step deeper (lighter in a dark window), a little richer, laid see-through over the frame's glass, so the
+/// selection is the same glass tinted with the background, never an accent the screen doesn't show (2026-11-26).
+/// A black or white veil read as a grey film over the tint; this carries the tint instead:
+/// periwinkle on the lavender sky, peach on the warm pictures, indigo in the dark.
 public enum MagicGlass {
-  /// The selected page's pill: black 16 % in light windows, white 18 % in dark ones.
-  public static let selection = Color.dynamic(light: Color.black.opacity(0.16), dark: Color.white.opacity(0.18))
-  /// The selected workspace tile: black 18 % / white 21 %.
-  public static let tileSelection = Color.dynamic(light: Color.black.opacity(0.18), dark: Color.white.opacity(0.21))
+  /// HSLuv lightness step (darker in light windows, lighter in dark ones), saturation added, and how much of it covers.
+  static let pillStep = 14.0, tileStep = 16.0, richer = 15.0, pillOpacity = 0.6, tileOpacity = 0.65
+
+  /// The selected page's pill over `background`.
+  public static func selection(on background: Color) -> Color {
+    background.darken(by: pillStep).saturate(by: richer).opacity(pillOpacity)
+  }
+
+  /// The selected workspace tile (and the open applet) over `background`: a touch deeper than the pill.
+  public static func tileSelection(on background: Color) -> Color {
+    background.darken(by: tileStep).saturate(by: richer).opacity(tileOpacity)
+  }
 }
 
 /// Incognito's look, "Ink glass": the Liquid Glass frame kept but almost opaque ink; neutral white selections; the
