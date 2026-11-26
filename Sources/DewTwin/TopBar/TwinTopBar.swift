@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The top bar (TopBar/TopBarView.swift, in AppKit): 48 pt, its 30 pt row centred on the cards' band below the top
-/// margin. The left segment (stoplights, sidebar toggle, Lazy Search) heads a docked sidebar on the frame, or sits on the
+/// margin. The left segment (stoplights, sidebar toggle, Ask Dew and Lazy Search) heads a docked sidebar on the frame, or sits on the
 /// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
 ///
 /// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
@@ -16,12 +16,15 @@ final class TwinTopBar: NSView {
   private let lazySearch: TwinTopBarButton
   private let focusMode: TwinTopBarButton
   private let dewAgent: TwinTopBarButton
+  /// Ask Dew in the sidebar's row (`TopBarDewAgentButton`, its default place since 2026-11-26): the same button as the top
+  /// bar's, drawn by whichever place has it.
+  private let sidebarDewAgent: TwinTopBarButton
   private let splitScreen: TwinTopBarButton
   /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`); its hairline is the cluster's.
   private let downloads: TwinTopBarButton
   /// "Your buttons": the right-hand buttons in the person's order with their own among them (`TopBarRightButtons`), the
-  /// four built-ins above drawn at home there; and the sidebar's row after the toggle (`TopBarLeftSegment.row`), Lazy
-  /// Search at home there.
+  /// four built-ins above drawn at home there; and the sidebar's row after the toggle (`TopBarLeftSegment.row`), Ask Dew
+  /// and Lazy Search at home there.
   private let rightCluster: TwinButtonCluster
   private let sidebarRow: TwinButtonCluster
   /// The left segment's buttons, the toggle and the row (`topbar.sidebarRow`): where drops land in the sidebar's row.
@@ -69,6 +72,8 @@ final class TwinTopBar: NSView {
   static let cardInset: CGFloat = 7
   static let stoplightsInset: CGFloat = 15
   static let cardStoplightsInset: CGFloat = 23
+  /// `toolTips`' first ones, the left segment's: the sidebar toggle's, Lazy Search's and its Ask Dew's.
+  private static let leftTipCount = 3
 
   init(app: AppState) {
     self.app = app
@@ -78,14 +83,15 @@ final class TwinTopBar: NSView {
     focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
     // Today's `LayerSymbol(name:color:font: .system(size: Metrics.topBarSymbolSize))`: the ink under ImageRenderer's mask.
     focusMode.layerSymbolFont = "system16"
-    dewAgent = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
+    dewAgent = TwinDewAgentButton.make(app: app)
+    sidebarDewAgent = TwinDewAgentButton.make(app: app)
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     downloads.progressFrameID = "topbar.downloads.progress"
     mainPill = TwinTitlePill(app: app, side: false)
     rightCluster = TwinButtonCluster(place: .topBar, app: app, home: [.focusMode: focusMode, .dewAgent: dewAgent, .downloads: downloads,
                                                                       .splitScreen: splitScreen])
-    sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
+    sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.dewAgent: sidebarDewAgent, .lazySearch: lazySearch])
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(marginChrome)
@@ -100,7 +106,9 @@ final class TwinTopBar: NSView {
     // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
     // `.dewAgentButton`, `.focusModeButton`).
     HintAnchors.tag(lazySearch, .lazySearchButton)
-    HintAnchors.tag(dewAgent, .dewAgentButton)
+    // Ask Dew's: the one in its place (`dewAgentInSidebar`, `updateRows`).
+    HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
+    HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar)
     HintAnchors.tag(focusMode, .focusModeButton)
     sidebarRow.barProbe = sidebarProbe
     for cluster in [rightCluster, sidebarRow] {
@@ -148,7 +156,6 @@ final class TwinTopBar: NSView {
       if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
       DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
     }
-    dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
     shown = readShown()
     tints = readTints()
@@ -201,10 +208,7 @@ final class TwinTopBar: NSView {
         return [DewToolTip("\(on ? "Leave" : "Enter") focus mode",
                            shortcut: on ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))]
       },
-      TwinToolTip(on: dewAgent, app: app) { [weak app] in
-        guard let app else { return [] }
-        return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
-      },
+      TwinDewAgentButton.toolTip(on: dewAgent, app: app),
       TwinToolTip(on: downloads, app: app) { [weak app] in
         guard let app else { return [] }
         let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
@@ -215,10 +219,12 @@ final class TwinTopBar: NSView {
         return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))]
       },
     ]
+    // The left segment's three (the toggle, Lazy Search and its Ask Dew) first.
+    toolTips.insert(TwinDewAgentButton.toolTip(on: sidebarDewAgent, app: app), at: Self.leftTipCount - 1)
     // The left segment's under the floating panel or leaving: the panel's header has its own.
-    for tip in toolTips.prefix(2) { tip.showWhen = { [weak self] in self?.leftSegment.isLive ?? false } }
+    for tip in toolTips.prefix(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.leftSegment.isLive ?? false } }
     // The page row's: while their row shows (not under its wipe).
-    for tip in toolTips.dropFirst(2) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
+    for tip in toolTips.dropFirst(Self.leftTipCount) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
   }
 
   @available(*, unavailable)
@@ -389,6 +395,8 @@ final class TwinTopBar: NSView {
     var dewAgentActive = false
     var rewording = false
     var showsDewAgent = false
+    /// Ask Dew is in the sidebar's row (its default place since 2026-11-26), not the top bar's buttons.
+    var dewAgentInSidebar = true
     var hasWorkspace = false
     var splitShowsSide = false
     var mainPaneTab = PageRef(nil)
@@ -470,6 +478,7 @@ final class TwinTopBar: NSView {
     s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     s.showsDewAgent = s.dewAgentActive || s.rewording || app.backend?.ai.isOn(.chat) != false
+    s.dewAgentInSidebar = app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
     s.hasWorkspace = app.currentWorkspace != nil
     s.splitShowsSide = app.splitScreenShowsSideTab
     s.mainPaneTab = PageRef(app.mainPaneTab)
@@ -546,7 +555,15 @@ final class TwinTopBar: NSView {
 
   /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
   /// in layout (a pill taking a new page starts observing it).
+  /// Which Ask Dew Tips point at, as last tagged (`updateRows`).
+  private var shownDewAgentInSidebar = true
+
   private func updateRows() {
+    if shown.dewAgentInSidebar != shownDewAgentInSidebar {
+      shownDewAgentInSidebar = shown.dewAgentInSidebar
+      HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
+      HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar)
+    }
     let split = self.split
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons.
@@ -602,37 +619,14 @@ final class TwinTopBar: NSView {
     CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
   }
 
-  /// The sidebar toggle and Lazy Search over a sidebar `width` wide, the toggle at `x` (the top bar's left segment and the
-  /// floating panel's header both use it). Today's TopBarView.swift:214-267 below 210 pt: ViewThatFits between
-  /// `HStack(spacing: 10) { toggle; Spacer(minLength: 0); search }` (two 10 pt gaps, the spacer can go to nothing) and the
-  /// toggle alone, measured on the buttons' ideal (glyph) widths; the picked row then lays its `.frame(maxWidth: 35)`
-  /// buttons out at up to 35 pt, giving width back down to their ideal when the row is short, the shortfall shared
-  ///.
-  struct LeftRow { var toggleWidth: CGFloat; var searchWidth: CGFloat; var searchHidden: Bool; var searchX: CGFloat }
-  static let leftRowGap: CGFloat = 20
-  static func leftRow(toggle: TwinTopBarButton, search: TwinTopBarButton, x: CGFloat, width: CGFloat) -> LeftRow {
-    let full = Metrics.topBarButtonMaxWidth
-    let idealT = min(full, toggle.intrinsicContentSize.width), idealS = min(full, search.intrinsicContentSize.width)
-    let hidden = width < Metrics.sidebarMinWidth && x + idealT + leftRowGap + idealS + Metrics.appMargin > width
-    if hidden {
-      let t = max(idealT, min(full, width - Metrics.appMargin - x))
-      return LeftRow(toggleWidth: t, searchWidth: full, searchHidden: true, searchX: x + t + leftRowGap)
-    }
-    var t = full, s = full
-    var over = t + s - (width - Metrics.appMargin - leftRowGap - x)
-    if over > 0 {
-      let cutT = min(over / 2, t - idealT); t -= cutT; over -= cutT
-      let cutS = min(over, s - idealS); s -= cutS; over -= cutS
-      if over > 0 { t -= min(over, t - idealT) }
-    }
-    return LeftRow(toggleWidth: t, searchWidth: s, searchHidden: false,
-                   searchX: max(x + t + leftRowGap, width - Metrics.appMargin - s))
-  }
+  /// Between the sidebar toggle and the sidebar's row over a sidebar (`HStack(spacing: 10)`): one gap after the toggle,
+  /// the row's spacer inside the row's own stack, so Ask Dew and Lazy Search fit whole in the narrowest sidebar.
+  static let leftRowGap: CGFloat = 10
 
   /// The left segment's buttons after the stoplights (TopBarLeftSegment's `buttons`, here and the floating panel's
   /// header): the sidebar toggle at `x`, then the sidebar's row ("Your buttons", `TopBarLeftSegment.row`): over a sidebar
-  /// `width` wide at the segment's end (`HStack(spacing: 10) { toggle; Spacer(minLength: 0); row }`, the row offered all
-  /// the room after the toggle, so it folds only when short of it); on the band (`width` nil) just after the toggle,
+  /// `width` wide at the segment's end (`HStack(spacing: 10) { toggle; HStack(spacing: 0) { Spacer(minLength: 0); row } }`,
+  /// one gap after the toggle, the row offered all the room after it, so it folds only when short of it); on the band (`width` nil) just after the toggle,
   /// folding as it would over the sidebar at its saved width (`bandRoom`). Left out when it has nothing to show (and
   /// isn't being customized). Narrower than the narrowest sidebar, what has no room hides, with no "…". Returns where the
   /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
@@ -722,8 +716,8 @@ final class TwinTopBar: NSView {
       MainActor.assumeIsolated {
         guard let self else { return }
         // Still gone (not back within the turn).
-        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(2).forEach { $0.dismiss() } }
-        if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(2).forEach { $0.dismiss() } }
+        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(Self.leftTipCount).forEach { $0.dismiss() } }
+        if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(Self.leftTipCount).forEach { $0.dismiss() } }
       }
     }
   }
@@ -775,7 +769,9 @@ final class TwinTopBar: NSView {
       sidebarToggle.ink = segmentInk
       sidebarRow.ink = segmentInk
       lazySearch.ink = segmentInk
-      for view in [lights, sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      for view in [lights, sidebarToggle, sidebarRow, lazySearch, sidebarDewAgent] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      TwinDewAgentButton.show(sidebarDewAgent, active: s.dewAgentActive, rewording: s.rewording, ink: segmentInk,
+                           appearance: (sidebarVisible ? nil : mainLook) ?? effectiveAppearance)
       sidebarRow.layoutMotion = layoutMotion
       rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x, rowTop: rowTop,
                                     width: geometry.topBarLeftSegmentWidth,
@@ -836,12 +832,9 @@ final class TwinTopBar: NSView {
     // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
     focusMode.symbol = s.focusMode ? "target" : "circle.circle"
     focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
-    let dewAgentActive = s.dewAgentActive
     let rewording = s.rewording
-    // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (then
-    // it pulses).
-    dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
-    dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: rightLook ?? effectiveAppearance) : nil
+    TwinDewAgentButton.show(dewAgent, active: s.dewAgentActive, rewording: rewording, ink: rightInk, appearance: rightLook ?? effectiveAppearance,
+                         pulse: false)
     splitScreen.isEnabled = s.hasWorkspace
     for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = rightInk }
     rightCluster.ink = rightInk
@@ -1228,5 +1221,35 @@ extension ShellGeometry.Input {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  }
+}
+
+/// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default or in the top bar's buttons: Dew's
+/// sparkle, filled in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); its tooltips;
+/// "Ask Dew" to VoiceOver. Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`, the row's rule).
+@MainActor
+enum TwinDewAgentButton {
+  static func make(app: AppState) -> TwinTopBarButton {
+    let button = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
+    button.setAccessibilityLabel("Ask Dew")
+    button.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
+    return button
+  }
+
+  static func toolTip(on button: TwinTopBarButton, app: AppState) -> TwinToolTip {
+    TwinToolTip(on: button, app: app) { [weak app] in
+      guard let app else { return [] }
+      return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
+    }
+  }
+
+  /// Its look on its band (`ink`, in `appearance`): lit while the chat shows or a reword runs; `pulse` false leaves the
+  /// pulse to the caller (the top bar sets it after its layout).
+  static func show(_ button: TwinTopBarButton, active: Bool, rewording: Bool, ink: ToolbarInk?, appearance: NSAppearance, pulse: Bool = true) {
+    let lit = active || rewording
+    button.symbol = (lit ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
+    button.tint = lit ? TwinInk.accent(BrandColor.fig.nsColor, on: ink, appearance: appearance) : nil
+    button.ink = ink
+    if pulse { button.pulsing = rewording }
   }
 }

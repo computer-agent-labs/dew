@@ -2,46 +2,41 @@ import Accessibility
 import AppKit
 import DewCore
 
-/// A workspace title row's extensions (Extensions/Views/ExtensionTitleRowViews.swift's `ExtensionTitleRowCluster`):
-/// `[⋮ menu] [open, unpinned] [pinned[2]] [pinned[1]] [pinned[0]] [new-extension ghost]`, 3 pt above and below. The ⋮
-/// menu shows when the row is narrow or more than three are pinned (fading in on slowSmooth while the row is hovered or
-/// nothing fits). The open popup hangs from its icon: an extension that isn't pinned (or is in the ⋮ menu) shows left of
-/// the pinned ones while open, so they don't move. `rowWidth` and `rowHovered` come from the title row.
+/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link
+/// (Extensions/Views/ExtensionTitleRowViews.swift's `ExtensionPillCluster`, `ExtensionPillLayout`): `[ghost] [open, not
+/// pinned] [puzzle] [pinned[1]] [pinned[0]]`, 24 pt each as the pill's buttons, the first pinned nearest Copy link, 30 pt
+/// tall. Three places at most: four or more pinned, the leftmost pinned place is the puzzle holding the rest. The open
+/// popup hangs from its icon (or, for one in the puzzle, from the puzzle). Icons coming and going fade on the change's
+/// curve (`.transition(.opacity)`); without one, at once.
 @MainActor
-final class TwinExtensionTitleCluster: NSView {
+final class TwinExtensionPillCluster: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
-  let workspaceID: UUID
-  /// Off on the workspace row's title, whose ⋯ opens the workspace's settings.
-  var overflowMenu = true { didSet { sync() } }
-  /// How many pinned icons fit, worked out by the title; nil: `ExtensionTitleRowLayout`'s rule.
-  var inlineLimit: Int? { didSet { if inlineLimit != oldValue { sync() } } }
-  var rowWidth: CGFloat = 0 { didSet { if rowWidth != oldValue { sync() } } }
-  var rowHovered = false { didSet { if rowHovered != oldValue { sync() } } }
-  /// Whether the sidebar is on screen (the ghost's popover waits for it). Set by the title row (on every layout), maybe
-  /// after the ghost was made: the ghost then watches what this one reads, once. Later settings are the same check, and
-  /// rebuilding the watch each time could drop a change it hasn't handled yet; a ghost made later reads it when it joins.
-  var sidebarShown: () -> Bool = { true } {
+  /// The workspace in front (`app.currentWorkspace`), set by the pill.
+  var workspaceID: UUID {
     didSet {
-      guard !watchesRowSidebar else { return }
-      watchesRowSidebar = true
-      ghost?.rewatchSidebar()
+      guard workspaceID != oldValue else { return }
+      observation?.resync()
+      sync()
     }
   }
-  private var watchesRowSidebar = false
-  private let moreMenu: TwinExtensionOverflowButton
+  /// The pinned icons and the open, unpinned one, by id (`t:` before the open one's: a pin that comes while it's open
+  /// fades the open one out and the pinned one in, as today's two views do).
   private var icons: [String: TwinExtensionIconButton] = [:]
-  private var order: [NSView] = []
+  private var puzzle: TwinExtensionPillOverflowButton?
   private var ghost: TwinExtensionGhost?
+  private var order: [NSView] = []
   private var observation: TwinObservation?
+  /// The icons it makes room for (`ExtensionPillLayout.places`), as last laid out.
+  private(set) var places = 0
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
     self.app = app
     self.system = system
     self.workspaceID = workspaceID
-    moreMenu = TwinExtensionOverflowButton(app: app, system: system, workspaceID: workspaceID)
     super.init(frame: .zero)
-    addSubview(moreMenu)
+    wantsLayer = true
+    E2EViewFramesTwin.tag(self, "topbar.extensions")
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] motion in self?.sync(motion: motion) })
     sync()
   }
@@ -51,73 +46,72 @@ final class TwinExtensionTitleCluster: NSView {
 
   /// What `sync` builds from, value-compared: a refresh that writes the same extensions back lays nothing out.
   private struct Shown: Equatable {
-    var pinned: [String]
-    var newID: String?
+    var layout: ExtensionPillLayout
     var installed: [ExtensionInfo]
-    var openID: String?
-    var currentWorkspaceID: UUID?
   }
 
   private func readShown() -> Shown {
-    let model = system.model
-    return Shown(pinned: model.pinnedExtensions(in: workspaceID).map(\.id), newID: model.newlyInstalledID, installed: model.installed,
-                 openID: system.openExtensionID(in: workspaceID), currentWorkspaceID: system.currentWorkspaceID)
+    Shown(layout: system.pillLayout(in: workspaceID), installed: system.model.installed)
   }
 
   override var isFlipped: Bool { true }
 
   /// The icons as the model has them now; with `motion` (the change's animation), the ones that come and go fade in and
-  /// out on it (`.transition(.opacity)`).
+  /// out on it.
   private func sync(motion: Animation? = nil) {
     let model = system.model
-    let pinned = model.pinnedExtensions(in: workspaceID)
-    let layout = ExtensionTitleRowLayout.make(rowWidth: Double(rowWidth), pinnedCount: pinned.count)
-    let inline = Array(pinned.prefix(inlineLimit.map { min(max($0, 0), pinned.count) } ?? layout.inlineCount))
-    let openID = system.openExtensionID(in: workspaceID)
-    let temporary = openID.flatMap { id in inline.contains { $0.id == id } ? nil : model.info(id) }
-    let newID = model.newlyInstalledID
-    let showGhost = newID != nil && newID != temporary?.id && workspaceID == system.currentWorkspaceID && !model.isPinned(newID!, in: workspaceID)
+    let layout = system.pillLayout(in: workspaceID)
     var shown: [NSView] = []
-    let showsMenu = layout.showsMenu && overflowMenu
-    moreMenu.isHidden = !showsMenu
-    if showsMenu {
-      moreMenu.extensions = pinned.dropFirst(layout.inlineCount).filter { $0.id != temporary?.id }
-      moreMenu.setVisible(rowHovered || layout.inlineCount == 0)
-      shown.append(moreMenu)
+    if let id = layout.ghost, let info = model.info(id) {
+      if ghost?.info.id != id {
+        ghost?.removeFromSuperview()
+        let view = TwinExtensionGhost(app: app, system: system, info: info, workspaceID: workspaceID)
+        addSubview(view)
+        ghost = view
+      }
+      shown.append(ghost!)
+    } else if let old = ghost {
+      ghost = nil
+      old.removeFromSuperview()
     }
     var keep: Set<String> = []
     func button(_ info: ExtensionInfo, temporary: Bool) -> TwinExtensionIconButton {
-      keep.insert(info.id)
-      let view = icons[info.id] ?? {
+      let key = (temporary ? "t:" : "") + info.id
+      keep.insert(key)
+      let view = icons[key] ?? {
         let view = TwinExtensionIconButton(app: app, system: system, workspaceID: workspaceID)
         addSubview(view)
-        icons[info.id] = view
+        icons[key] = view
         Self.fadeIn(view, motion: motion)
         return view
       }()
       view.show(info, isTemporary: temporary)
       return view
     }
-    if let temporary { shown.append(button(temporary, temporary: !model.isPinned(temporary.id, in: workspaceID))) }
-    for info in inline.reversed() { shown.append(button(info, temporary: false)) }
-    for (id, view) in icons where !keep.contains(id) {
-      icons[id] = nil
+    if let id = layout.temporary, let info = model.info(id) { shown.append(button(info, temporary: true)) }
+    if !layout.hidden.isEmpty {
+      let view = puzzle ?? {
+        let view = TwinExtensionPillOverflowButton(app: app, system: system, workspaceID: workspaceID)
+        addSubview(view)
+        puzzle = view
+        Self.fadeIn(view, motion: motion)
+        return view
+      }()
+      view.heldIDs = layout.hidden
+      shown.append(view)
+    } else if let old = puzzle {
+      puzzle = nil
+      old.leave()
+      Self.fadeOut(old, motion: motion)
+    }
+    for info in layout.inline.reversed().compactMap(model.info) { shown.append(button(info, temporary: false)) }
+    for (key, view) in icons where !keep.contains(key) {
+      icons[key] = nil
+      view.leave()
       Self.fadeOut(view, motion: motion)
     }
-    if showGhost, let newID, let info = model.info(newID) {
-      if ghost?.info.id != newID {
-        ghost?.removeFromSuperview()
-        let view = TwinExtensionGhost(app: app, system: system, info: info, workspaceID: workspaceID)
-        view.sidebarShown = { [weak self] in self?.sidebarShown() ?? true }
-        addSubview(view)
-        ghost = view
-      }
-      shown.append(ghost!)
-    } else {
-      ghost?.removeFromSuperview()
-      ghost = nil
-    }
     order = shown
+    places = layout.places
     invalidateIntrinsicContentSize()
     needsLayout = true
     superview?.needsLayout = true
@@ -134,43 +128,41 @@ final class TwinExtensionTitleCluster: NSView {
   }
 
   /// `.opacity` removal on `motion`: it stays where it was, taking no clicks, until it has faded; at once without one.
-  private static func fadeOut(_ view: TwinExtensionIconButton, motion: Animation?) {
+  private static func fadeOut(_ view: NSView, motion: Animation?) {
     guard let motion, let layer = view.layer, view.window != nil else {
       view.removeFromSuperview()
       return
     }
-    view.leave()
     TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
     DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
   }
 
-  /// `.padding(.vertical, 3)` around 29 pt buttons; the ⋮ menu at its own width.
-  override var fittingSize: NSSize {
-    let width = order.reduce(0) { $0 + ($1 === moreMenu ? moreMenu.fittingSize.width : TwinExtensionIconButton.width) }
-    return NSSize(width: width, height: order.isEmpty ? 0 : TwinExtensionIconButton.width + 6)
-  }
+  override var fittingSize: NSSize { NSSize(width: CGFloat(order.count) * TwinExtensionIconButton.width, height: order.isEmpty ? 0 : 30) }
 
   override var intrinsicContentSize: NSSize { fittingSize }
 
   override func layout() {
     super.layout()
     var x: CGFloat = 0
+    let w = TwinExtensionIconButton.width
     for view in order {
-      let w = view === moreMenu ? moreMenu.fittingSize.width : TwinExtensionIconButton.width
-      view.frame = CGRect(x: x, y: 3, width: w, height: max(0, bounds.height - 6))
+      // The puzzle fills the 30 pt row; an icon (17 pt, 6 pt above and below) is 29 pt, centred in it.
+      view.frame = view === puzzle ? CGRect(x: x, y: 0, width: w, height: bounds.height)
+        : CGRect(x: x, y: (bounds.height - 29) / 2, width: w, height: 29)
       x += w
     }
   }
 }
 
-/// A pinned icon (`ExtensionIconButton`): 17 pt in a 29 pt button in the tab-text style (primary at
-/// 50 %, 60 % hovered, on primary 8 % hovered, easing 0.1 s; r6); the open popup's icon on primary 10 % (r7). The page's
-/// action state: the icon the extension set and its badge. A tooltip on the right with the launcher's keys; a right click:
-/// its name, Pin / Unpin, Manage extensions. The open popup hangs from the icon of the active window's current workspace,
+/// A pinned icon (`ExtensionIconButton`): 17 pt in a 24 pt button (the title pill's) in the tab-text
+/// style (primary at 50 %, 60 % hovered, on primary 8 % hovered, easing 0.1 s; r6); the open popup's icon on primary 10 %
+/// (r7). The page's action state: the icon the extension set and its badge. A tooltip below with the launcher's keys; a
+/// right click: its name, Pin / Unpin, Manage extensions. The open popup hangs from the icon of the active window's current workspace,
 /// which reports its frame in the window.
 @MainActor
 final class TwinExtensionIconButton: NSView {
-  static let width: CGFloat = 29
+  /// The title pill's buttons' width.
+  static let width: CGFloat = 24
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID?
@@ -227,7 +219,7 @@ final class TwinExtensionIconButton: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     TwinPointer.button(self)
-    tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
+    tip = TwinToolTip(on: self, app: app, side: .below) { [weak self] in
       guard let self, let info = self.info else { return [] }
       let action = self.interactive ? self.system.actionAppearance(info.id, in: self.workspaceID, observe: false) : nil
       return [DewToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: self.app.keycaps(.favoriteExtensionsLauncher))]
@@ -313,7 +305,7 @@ final class TwinExtensionIconButton: NSView {
     needsLayout = true
   }
 
-  /// Fading out of the cluster (`TwinExtensionTitleCluster.fadeOut`): it's gone for clicks, VoiceOver, the popup's
+  /// Fading out of the cluster (`TwinExtensionPillCluster.fadeOut`): it's gone for clicks, VoiceOver, the popup's
   /// anchor and the E2E frames, and draws as it last did.
   private var leaving = false
 
@@ -325,7 +317,7 @@ final class TwinExtensionIconButton: NSView {
     if let badge { E2EViewFramesTwin.untag(badge) }
     setAccessibilityElement(false)
     if reported, let info {
-      system.reportIconFrame(info.id, frame: nil)
+      system.reportIconFrame(info.id, frame: nil, owner: owner)
       reported = false
       lastReported = nil
     }
@@ -379,6 +371,9 @@ final class TwinExtensionIconButton: NSView {
 
   private var lastReported: CGRect?
   private let ancestorObservers = TwinG3ObserverBag()
+  /// This icon, as the reporter (`IconFrameReporter`'s owner): going, it clears the frame only if it's still its own (the
+  /// same extension's icon coming in its place, as an open one gets pinned, may have reported first).
+  private let owner = UUID()
 
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
@@ -388,10 +383,10 @@ final class TwinExtensionIconButton: NSView {
       let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
       guard frame != lastReported else { return }
       lastReported = frame
-      system.reportIconFrame(info.id, frame: frame)
+      system.reportIconFrame(info.id, frame: frame, owner: owner)
       reported = true
     } else if reported {
-      system.reportIconFrame(info.id, frame: nil)
+      system.reportIconFrame(info.id, frame: nil, owner: owner)
       reported = false
       lastReported = nil
     }
@@ -428,7 +423,7 @@ final class TwinExtensionIconButton: NSView {
     super.viewDidMoveToWindow()
     watchAncestors()
     if window == nil, reported, let info {
-      system.reportIconFrame(info.id, frame: nil)
+      system.reportIconFrame(info.id, frame: nil, owner: owner)
       reported = false
       lastReported = nil
     } else {
@@ -517,7 +512,7 @@ extension TwinExtensionIconButton: AXCustomContentProvider {
 }
 
 /// An extension's badge (`ExtensionActionBadge`, chrome.action.setBadgeText) drawn like Chrome's: at most four characters,
-/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most the button's width (29 pt: wider text
+/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most the button's width (24 pt: wider text
 /// shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn
 /// opaque), else a neutral one with the most contrasting text.
 @MainActor
@@ -543,7 +538,7 @@ final class TwinExtensionBadge: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   /// The pinned button's width (`ExtensionActionBadge.maxWidth`).
-  static let maxWidth: CGFloat = 29
+  static let maxWidth: CGFloat = TwinExtensionIconButton.width
   private static let fontSize: CGFloat = 8.5
 
   func show(text: String, background: RGBA?, foreground: RGBA?) {
@@ -591,16 +586,45 @@ final class TwinExtensionBadge: NSView {
   }
 }
 
-/// The ⋮ menu (`ExtensionOverflowMenu`): "ellipsis" turned upright, 6 pt in, in the tab-icon style; its items: the
-/// extensions that don't fit (the page's icon and badge), a divider, Workspace Settings.
+/// The title pill's puzzle (`ExtensionPillOverflowButton`), in the first pinned place once four or more are pinned:
+/// `puzzlepiece.extension` at 13 pt semibold in a 24 × 30 pt tab-icon button, on primary 10 % (r7, 3 pt in above and
+/// below) while its dropdown shows or the open popup is one of its own. Its dropdown (a popover under it) holds the pinned
+/// ones that don't show, as Workspace Settings' tiles (a click opens one, its badge unpins it), with no title or "+".
+/// Their popups hang from it: the active window's current workspace's puzzle reports its frame
+/// (`ExtensionsSystem.reportPuzzleFrame`).
 @MainActor
-final class TwinExtensionOverflowButton: NSView {
+final class TwinExtensionPillOverflowButton: NSView, NSPopoverDelegate {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
-  var extensions: [ExtensionInfo] = []
-  private let button = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
-  private var visible = true
+  /// The pinned ones it holds, in pin order.
+  var heldIDs: [String] = [] {
+    didSet {
+      guard heldIDs != oldValue else { return }
+      list?.show(heldIDs)
+      observation?.resync()
+      takeState()
+    }
+  }
+  private let button = TwinTabActionButton(symbol: "puzzlepiece.extension")
+  private let chip = TwinStillLayer()
+  private var popover: DewPopover?
+  private var list: TwinExtensionPillOverflowList?
+  private var tip: TwinToolTip?
+  private var observation: TwinObservation?
+  private var state = State()
+  private var leaving = false
+  /// This puzzle, as the reporter: going, it clears the frame only if it's still its own (another window's may have
+  /// reported since).
+  private let owner = UUID()
+  private var lastReported: CGRect?
+  private let ancestorObservers = TwinG3ObserverBag()
+
+  /// Whether the open popup is one of its own, and whether it reports its frame (the active window's current workspace).
+  private struct State: Equatable {
+    var open = false
+    var reports = false
+  }
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
     self.app = app
@@ -608,11 +632,190 @@ final class TwinExtensionOverflowButton: NSView {
     self.workspaceID = workspaceID
     super.init(frame: .zero)
     wantsLayer = true
-    addSubview(button)
+    chip.cornerRadius = 7
+    chip.cornerCurve = .continuous
+    chip.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(chip)
+    button.weight = .semibold
     button.setAccessibilityLabel("More extensions")
-    button.action = { [weak self] in self?.open() }
-    opensMenu { [weak self] in self?.items ?? [] }
-    E2EViewFramesTwin.tag(self, "extension.menu.\(workspaceID.uuidString)")
+    button.setAccessibilityIdentifier("extension.overflow")
+    button.action = { [weak self] in self?.toggle() }
+    addSubview(button)
+    tip = TwinToolTip(on: button, app: app) { [DewToolTip("More extensions")] }
+    E2EViewFramesTwin.tag(self, "extension.overflow.\(workspaceID.uuidString)")
+    observation = TwinObservation(value: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.takeState() })
+    state = readState()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { false }
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+  private func readState() -> State {
+    State(open: system.openExtensionID(in: workspaceID).map { heldIDs.contains($0) } ?? false,
+          reports: app.isActiveWindow && workspaceID == system.currentWorkspaceID)
+  }
+
+  private func takeState() {
+    let old = state
+    state = readState()
+    if state.reports != old.reports {
+      // Its window gone to the back: its frame goes, unless another window's puzzle reported since. Back in front: its
+      // puzzle is the one popups hang from now (`.onChange(of: reports)`), reported again at the next layout.
+      if !state.reports, lastReported != nil { system.reportPuzzleFrame(nil, owner: owner) }
+      lastReported = nil
+    }
+    needsLayout = true
+  }
+
+  /// Fading out of the pill: gone for clicks, VoiceOver, the popup's anchor and the E2E frames; its dropdown closes.
+  func leave() {
+    leaving = true
+    observation?.cancel()
+    ancestorObservers.removeAll()
+    E2EViewFramesTwin.untag(self)
+    button.setAccessibilityElement(false)
+    popover?.close()
+    system.reportPuzzleFrame(nil, owner: owner)
+    lastReported = nil
+  }
+
+  override func layout() {
+    super.layout()
+    button.frame = bounds
+    let lit = (popover?.isShown == true) || state.open
+    chip.isHidden = !lit
+    chip.frame = bounds.insetBy(dx: 0, dy: 3)
+    chip.backgroundColor = NSColor.labelColor.opacity(0.1).cgColor(in: effectiveAppearance)
+    report()
+  }
+
+  /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
+  private func report() {
+    guard !leaving, state.reports, let window, let content = window.contentView else { return }
+    let inWindow = convert(bounds, to: nil)
+    let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
+    guard frame != lastReported else { return }
+    lastReported = frame
+    system.reportPuzzleFrame(frame, owner: owner)
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    super.setFrameOrigin(newOrigin)
+    needsLayout = true
+  }
+
+  /// A move of any view it sits in (the window resizing, the pill re-centring) moves the puzzle too.
+  private func watchAncestors() {
+    ancestorObservers.removeAll()
+    guard window != nil, !leaving else { return }
+    var view = superview
+    while let ancestor = view {
+      for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
+        ancestorObservers.add(NotificationCenter.default.addObserver(forName: name, object: ancestor, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.needsLayout = true }
+        })
+      }
+      view = ancestor.superview
+    }
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    watchAncestors()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    watchAncestors()
+    if window == nil {
+      // `.onDisappear { reportPuzzleFrame(nil, owner:) }`.
+      system.reportPuzzleFrame(nil, owner: owner)
+      lastReported = nil
+      popover?.close()
+    } else {
+      needsLayout = true
+    }
+  }
+
+  /// `.dewPopover(isPresented: $showing, arrowEdge: .bottom)`.
+  private func toggle() {
+    if let popover, popover.isShown {
+      popover.close()
+      return
+    }
+    let content = TwinExtensionPillOverflowList(app: app, system: system, workspaceID: workspaceID) { [weak self] in self?.popover?.close() }
+    content.show(heldIDs)
+    let controller = NSViewController()
+    controller.view = content
+    let popover = DewPopover()
+    popover.behavior = .transient
+    // In the window's light or dark, not the page band's (`inWindowAppearance`).
+    let dark = app.palette.resolvedColorScheme == .dark
+    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    popover.appearance = NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+                                      : (dark ? .darkAqua : .aqua))
+    content.appearance = popover.appearance
+    popover.contentViewController = controller
+    popover.contentSize = content.fittingSize
+    content.sizeChanged = { [weak popover, weak content] in
+      guard let content else { return }
+      content.frame.size = content.fittingSize
+      popover?.contentSize = content.fittingSize
+    }
+    popover.delegate = self
+    popover.show(relativeTo: bounds, of: self, side: .bottom)
+    self.popover = popover
+    list = content
+    needsLayout = true
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    popover = nil
+    list = nil
+    needsLayout = true
+  }
+}
+
+/// The puzzle's dropdown: the pinned ones that don't show in the pill as Workspace Settings' tiles (48 × 32 pt, 8 pt
+/// apart, `ExtensionSettingsTile`), 5 pt kept on the right and below for their pin badges, 12 pt in; on the popover's own
+/// glass filled with the theme's background (before macOS 26, the blur behind the window).
+@MainActor
+final class TwinExtensionPillOverflowList: NSView {
+  private let app: AppState
+  private let system: ExtensionsSystem
+  private let workspaceID: UUID
+  private let close: () -> Void
+  private var tiles: [String: TwinExtensionSettingsTile] = [:]
+  private var ordered: [TwinExtensionSettingsTile] = []
+  private var oldSurface: TwinG3GlassPanelSurface?
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  /// Its size changed (a tile came or went): the popover follows.
+  var sizeChanged: (() -> Void)?
+
+  init(app: AppState, system: ExtensionsSystem, workspaceID: UUID, close: @escaping () -> Void) {
+    self.app = app
+    self.system = system
+    self.workspaceID = workspaceID
+    self.close = close
+    colors = TwinPaletteColors(app.palette)
+    super.init(frame: .zero)
+    wantsLayer = true
+    if !LiquidGlass.isAvailable {
+      let surface = TwinG3GlassPanelSurface(app: app)
+      addSubview(surface)
+      oldSurface = surface
+    }
+    E2EViewFramesTwin.tag(self, "extension.overflow.list")
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -620,43 +823,63 @@ final class TwinExtensionOverflowButton: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// `.opacity(visible ? 1 : 0)` on slowSmooth.
-  func setVisible(_ shown: Bool) {
-    // Its first look is at once (SwiftUI animates only a change).
-    defer { shownOnce = true }
-    guard shown != visible || !shownOnce else { return }
-    visible = shown
-    TwinLayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: shownOnce ? AnimationPolicy.app(.slowSmooth) : nil)
+  /// The tiles for `ids`, in their order.
+  func show(_ ids: [String]) {
+    let infos = ids.compactMap(system.model.info)
+    var keep: Set<String> = []
+    ordered = infos.map { info in
+      keep.insert(info.id)
+      let tile = tiles[info.id] ?? {
+        let tile = TwinExtensionSettingsTile(app: app, system: system, workspaceID: workspaceID)
+        tile.onOpen = { [weak self] in self?.close() }
+        addSubview(tile)
+        tiles[info.id] = tile
+        return tile
+      }()
+      tile.show(info)
+      return tile
+    }
+    for (id, tile) in tiles where !keep.contains(id) {
+      tile.removeFromSuperview()
+      tiles[id] = nil
+    }
+    let size = fittingSize
+    if frame.size != size {
+      frame.size = size
+      sizeChanged?()
+    }
+    needsLayout = true
   }
 
-  private var shownOnce = false
+  override var fittingSize: NSSize {
+    let n = CGFloat(ordered.count)
+    let tile = TwinPinnedExtensionsSection.tile
+    return NSSize(width: 12 + n * tile.width + max(0, n - 1) * 8 + 5 + 12, height: 12 + tile.height + 5 + 12)
+  }
 
-  override var fittingSize: NSSize { NSSize(width: Metrics.leftIconWidth, height: TwinExtensionIconButton.width) }
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    needsLayout = true
+  }
 
   override func layout() {
     super.layout()
-    button.frame = bounds
-  }
-
-  private var items: [DewMenuItem] {
-    var items: [DewMenuItem] = extensions.map { info in
-      let action = system.actionAppearance(info.id, in: workspaceID, observe: false)
-      let badge = action?.badgeText.trimmingCharacters(in: .whitespaces) ?? ""
-      return .button(badge.isEmpty ? info.name : "\(info.name) (\(badge))",
-                     image: (action?.icon ?? system.icon(info.id)).map { TwinG3Images.resized($0, to: 17) }) { [weak system] in system?.togglePopup(info.id) }
+    // `popoverFill(theme.background)`: on the popover's frame view, so it covers the arrow too.
+    let fill = LiquidGlass.isAvailable
+      ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
+    TwinPopoverFill.apply(fill, to: self)
+    oldSurface?.frame = bounds
+    oldSurface?.needsLayout = true
+    let tile = TwinPinnedExtensionsSection.tile
+    for (index, view) in ordered.enumerated() {
+      view.frame = CGRect(x: 12 + CGFloat(index) * (tile.width + 8), y: 12, width: tile.width + 5, height: tile.height + 5)
     }
-    if !extensions.isEmpty { items.append(.divider) }
-    items.append(.button("Workspace Settings", systemImage: "gearshape.fill") { [weak system, workspaceID] in system?.openWorkspaceSettings(workspaceID) })
-    return items
-  }
-
-  private func open() {
-    TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: bounds.maxY + 2), in: self)
   }
 }
 
 /// The greyed icon of a just-installed extension (`NewExtensionGhost`, 80 % grey at 50 %) anchoring "New extension!"
-/// beside the title row, once the sidebar is on screen (0.4 s after). Not while Dew is behind another app: it would take
+/// under the title pill, once the top bar is on screen (0.4 s after; a floating one is held shown for it,
+/// `ExtensionsSystem.holdTopBarForPrompt`, until it's answered or gone). Not while Dew is behind another app: it would take
 /// the person's keyboard there (`PanelKeyboard`); it waits, and greets them when they come back to Dew. A click pins it
 /// and opens its popup.
 @MainActor
@@ -666,8 +889,9 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
   private let system: ExtensionsSystem
   private let workspaceID: UUID
   private let button: TwinExtensionIconButton
-  /// Whether the sidebar is on screen (an observable read: the popover hides while it's away and comes back with it).
-  var sidebarShown: () -> Bool = { true } { didSet { watchSidebar() } }
+  /// Whether the top bar is on screen (`currentShowTopBar`, an observable read: the popover hides while it's away and comes
+  /// back with it).
+  private var topBarShown: Bool { app.layout.currentShowTopBar }
   private var popover: DewPopover?
   private var timer: DispatchWorkItem?
   /// `presented`: the popover is wanted (shown while the sidebar is on screen).
@@ -706,40 +930,39 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     super.viewDidMoveToWindow()
     timer?.cancel()
     // Gone from the window (another workspace, the row rebuilt): the popover goes, the "new" state stays; back, it shows
-    // again if it was wanted.
-    guard window != nil else { closeQuietly(); return }
+    // again if it was wanted. Pinned or gone some other way (Workspace Settings' badge, an uninstall): the top bar is free
+    // to hide again (`.onDisappear { releaseTopBar() }`).
+    guard window != nil else {
+      closeQuietly()
+      releaseTopBar()
+      return
+    }
     watchSidebar()
     sidebarChanged()
   }
 
-  /// `.task(id: [sidebarShown, front.isFront])`: the sidebar's check and whether Dew is in front (`PanelKeyboard.FrontApp`).
+  /// `.task(id: [topBarShown, front.isFront])`: the top bar's check and whether Dew is in front (`PanelKeyboard.FrontApp`).
   private func watchSidebar() {
-    sidebarWatch = TwinObservation(value: { [weak self] in [self?.sidebarShown() ?? false, PanelKeyboard.FrontApp.shared.isFront] },
+    sidebarWatch = TwinObservation(value: { [weak self] in [self?.topBarShown ?? false, PanelKeyboard.FrontApp.shared.isFront] },
                                    changed: { [weak self] _ in self?.sidebarChanged() })
   }
 
-  /// The row's check changed under it: watch what it reads now (a show already wanted or scheduled goes on as it was).
-  func rewatchSidebar() {
-    guard window != nil else { return }
-    watchSidebar()
-  }
-
-  /// `.popover(isPresented: presented && sidebarShown)` and `.task(id: [sidebarShown, front.isFront])`.
+  /// `.popover(isPresented: presented && topBarShown)` and `.task(id: [topBarShown, front.isFront])`.
   private func sidebarChanged() {
     guard window != nil else { return }
-    if sidebarShown() {
+    if topBarShown {
       if presented, popover == nil { present() } else if !presented { schedule() }
     } else {
       closeQuietly()
     }
   }
 
-  /// `.task(id: [sidebarShown, front.isFront])`: wanted 0.4 s after the sidebar is on screen with Dew in front.
+  /// `.task(id: [topBarShown, front.isFront])`: wanted 0.4 s after the top bar is on screen with Dew in front.
   private func schedule() {
     timer?.cancel()
-    guard sidebarShown(), PanelKeyboard.FrontApp.shared.isFront, !presented else { return }
+    guard topBarShown, PanelKeyboard.FrontApp.shared.isFront, !presented else { return }
     let work = DispatchWorkItem { [weak self] in
-      guard let self, self.window != nil, self.popover == nil, self.sidebarShown(), PanelKeyboard.FrontApp.shared.isFront else { return }
+      guard let self, self.window != nil, self.popover == nil, self.topBarShown, PanelKeyboard.FrontApp.shared.isFront else { return }
       self.presented = true
       self.present()
     }
@@ -758,8 +981,8 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     popover.contentViewController = controller
     popover.contentSize = content.fittingSize
     popover.delegate = self
-    // `arrowEdge: .trailing`: beside the title row, like Workspace Settings.
-    popover.show(relativeTo: bounds, of: self, preferredEdge: .maxX)
+    // `arrowEdge: .bottom`: under the title pill.
+    popover.show(relativeTo: bounds, of: self, side: .bottom)
     self.popover = popover
   }
 
@@ -780,9 +1003,15 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
 
   func popoverDidClose(_ notification: Notification) {
     popover = nil
-    // A transient close is the person's too. `.onChange(of: presented) { if !shown { dismissNewExtension() } }`.
+    // A transient close is the person's too. `.onChange(of: presented) { if !shown { dismissNewExtension(); releaseTopBar() } }`.
     presented = false
     system.model.dismissNewExtension()
+    releaseTopBar()
+  }
+
+  /// Lets go of this window's top bar only (another window's prompt may hold its own).
+  private func releaseTopBar() {
+    if app.layout.showingExtensionPrompt { withAppAnimation(.fastSnap) { app.layout.showingExtensionPrompt = false } }
   }
 
   private func pinAndOpen() {
@@ -794,7 +1023,7 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
 }
 
 /// "New extension!" (`NewExtensionPopover`): its title (14 pt bold) and the name (caption 2, secondary, one line) 2 pt
-/// apart, the icon (28 pt) on the right; 10 pt down, "📌 Pin to left panel" (main-alt). 220 pt, 15 × 17 pt in, on the
+/// apart, the icon (28 pt) on the right; 10 pt down, "📌 Pin to top bar" (main-alt). 220 pt, 15 × 17 pt in, on the
 /// popover's own glass filled with the theme's background.
 @MainActor
 final class TwinNewExtensionPopover: NSView {
@@ -813,7 +1042,7 @@ final class TwinNewExtensionPopover: NSView {
     self.app = app
     colors = TwinPaletteColors(app.palette)
     icon = TwinExtensionIcon(system: system, id: info.id, size: 28)
-    pin = TwinExtensionNavButton(app: app, title: "Pin to left panel", icon: "pin.fill", style: .mainAlt)
+    pin = TwinExtensionNavButton(app: app, title: "Pin to top bar", icon: "pin.fill", style: .mainAlt)
     super.init(frame: CGRect(x: 0, y: 0, width: 220, height: 100))
     wantsLayer = true
     // Before macOS 26: a blur behind the window under the popover's content (`GlassPanelSurface(.behindWindow)`).
@@ -1016,7 +1245,7 @@ final class TwinExtensionNavButton: NSView {
 /// The workspace settings popover's "Extensions" section (`PinnedExtensionsSettingsSection`): its title (headline, medium),
 /// a line when none are on, then the workspace's extensions as 48 × 32 tiles (8 pt apart, rows 10 pt apart; 5 pt kept on
 /// the right and below for the pin badges), "+" last; past three rows it scrolls, three rows high. A click on a tile opens
-/// the extension (the settings close first: its popup hangs from the title row); its badge pins or unpins it.
+/// the extension (the settings close first: its popup hangs from the top bar); its badge pins or unpins it.
 @MainActor
 final class TwinPinnedExtensionsSection: NSView {
   static let tile = CGSize(width: 48, height: 32)
@@ -1159,6 +1388,8 @@ final class TwinExtensionSettingsTile: NSView {
   private let icon: TwinExtensionIcon
   private let pin = PinBadge()
   private var info: ExtensionInfo?
+  /// Closes what the tile is in before the extension opens (the pill's puzzle dropdown); nil: Workspace Settings.
+  var onOpen: (() -> Void)?
   private var hovered = false
   /// The hover as last laid out: only a change of it eases the plate, as today's `value: hovered`.
   private var shownHovered: Bool?
@@ -1272,10 +1503,10 @@ final class TwinExtensionSettingsTile: NSView {
   }
   override func accessibilityPerformPress() -> Bool { open(); return true }
 
-  /// The settings close first: the extension's popup hangs from the title row, under them.
+  /// The settings close first: the extension's popup hangs from the top bar, under them.
   private func open() {
     guard let info else { return }
-    app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
+    if let onOpen { onOpen() } else { app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil }
     let id = info.id
     Task { @MainActor [weak system] in system?.togglePopup(id) }
   }

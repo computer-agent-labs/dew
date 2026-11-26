@@ -20,7 +20,8 @@ import DewCore
 /// wide) and Preferences (Always show top bar, Show website address).
 ///
 /// A private page's pill has the "Incognito" tag after its left controls; a page with video, Picture in Picture; a site
-/// with saved or new passwords, the key. Every control says what it does in a tooltip.
+/// with saved or new passwords, the key. The main row's pill has the workspace's pinned extensions right before Copy link
+/// (`TwinExtensionPillCluster`, since 2026-11-26). Every control says what it does in a tooltip.
 ///
 /// What it shows is read in its observation (`Shown`, value-compared) and kept; `layout()` reads only that.
 @MainActor
@@ -118,6 +119,8 @@ final class TwinTitlePill: NSView {
   private var laidButtons = false
   private var overflowPopover: DewPopover?
   private var overflowList: TwinButtonOverflowList?
+  /// The workspace's pinned extensions (the main row's pill only), made once they have a place.
+  private var extensionCluster: TwinExtensionPillCluster?
   private let editOutline = TwinStillShapeLayer()
   /// Back and forward together, editable as one while customizing (`BackForwardButtons.editableButton`).
   private let navProbe = TwinAnchorHost()
@@ -186,6 +189,10 @@ final class TwinTitlePill: NSView {
     var addressDragged = false
     /// Focus mode is on (focus mode's button moved here is lit then).
     var focusModeOn = false
+    /// The workspace in front and the icons its pinned extensions take here (`ExtensionPillLayout.places`; 0 off the main
+    /// row's pill).
+    var extensionWorkspace: UUID?
+    var extensionPlaces = 0
   }
 
   init(app: AppState, side: Bool) {
@@ -559,6 +566,10 @@ final class TwinTitlePill: NSView {
       if s.applying.contains(.focusMode) { s.focusModeOn = app.focus.focusMode }
       s.editing = app.buttonEditing.isEditing
       if let drag = app.buttonEditing.drag, drag.source == .titleBar { s.dragged = drag.item }
+      if let extensions = app.extensions, let ws = app.currentWorkspace {
+        s.extensionWorkspace = ws.id
+        s.extensionPlaces = extensions.pillLayout(in: ws.id).places
+      }
     }
     return s
   }
@@ -568,12 +579,14 @@ final class TwinTitlePill: NSView {
   /// The main row's pill: the person's own buttons, and the editor's (`ButtonEditing`).
   private var showsOwnButtons: Bool { !side && !miniWindow }
 
-  /// A built-in, one moved here from the top bar, one of the person's own, a space, or the "…" of the ones that folded.
+  /// A built-in, one moved here from the top bar, one of the person's own, a space, the workspace's pinned extensions, or
+  /// the "…" of the ones that folded.
   enum PillButton: Hashable {
     case reload, pip, passwords, translator, copyLink, widthFit, project
     case other(ButtonLayout.BuiltIn)
     case command(CommandID)
     case space(Int)
+    case extensions
     case overflow
 
     var isSpace: Bool {
@@ -589,7 +602,7 @@ final class TwinTitlePill: NSView {
       case .other(let b): return .builtIn(b)
       case .command(let id): return .command(id)
       case .space(let n): return .space(n)
-      case .pip, .passwords, .translator, .widthFit, .project, .overflow: return nil
+      case .pip, .passwords, .translator, .widthFit, .project, .extensions, .overflow: return nil
       }
     }
 
@@ -603,10 +616,18 @@ final class TwinTitlePill: NSView {
     app.localProjects.state(for: tab.url).flatMap { LocalProjectChipLabel.make($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
-  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the others' their own.
+  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' an icon each, the
+  /// others' their own.
   private func width(of button: PillButton, _ s: Shown) -> CGFloat {
     if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label, errors: s.projectErrors) }
+    if button == .extensions { return CGFloat(s.extensionPlaces) * Self.iconWidth }
     return button.width
+  }
+
+  /// The icons the workspace's pinned extensions take in the main row's pill (`TitleBarPill.extensionPlaceCount`).
+  static func extensionPlaceCount(_ app: AppState) -> Int {
+    guard let extensions = app.extensions, let ws = app.currentWorkspace else { return 0 }
+    return extensions.pillLayout(in: ws.id).places
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order (`TitleBarPill.foldable`): copy link, the
@@ -644,14 +665,16 @@ final class TwinTitlePill: NSView {
     let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0, errors: app.localProjects.errors.count(for: tab)) } ?? 0
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth + projectWidth
+    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1) + extensionPlaceCount(app)) * iconWidth + projectWidth
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
   /// The right-hand buttons with `fold`'s out (`TitleBarPill.rightButtons`): the title bar's in the person's order,
   /// reload only while the pointer is on the pill (never while customizing), the width fit, Picture in Picture, passwords
   /// and translate while they apply just before copy link (or last without it); the person's own and the moved built-ins
-  /// on the main row's pill only; spaces only between two buttons; the "…" last when some folded.
+  /// on the main row's pill only, and so the workspace's pinned extensions, right before copy link (after the ones that
+  /// come and go, so those never move them), or last without it; spaces only between two buttons; the "…" last when some
+  /// folded.
   private func rightButtons(_ fold: ButtonFold?, _ s: Shown, hovering: Bool) -> [PillButton] {
     var situational: [PillButton] = []
     // A page served from this Mac: its project, first, next to the title.
@@ -668,6 +691,7 @@ final class TwinTitlePill: NSView {
       case .builtIn(.copyLink):
         b += situational
         situational = []
+        if s.extensionPlaces > 0 { b.append(.extensions) }
         b.append(.copyLink)
       case .builtIn(.backForward): break
       case .builtIn(let other): if showsOwnButtons, s.applying.contains(other) { b.append(.other(other)) }
@@ -676,8 +700,9 @@ final class TwinTitlePill: NSView {
       case .unknown: break
       }
     }
+    let extensions: [PillButton] = s.extensionPlaces > 0 && !b.contains(.extensions) ? [.extensions] : []
     var out: [PillButton] = []
-    for button in b + situational {
+    for button in b + situational + extensions {
       if button.isSpace, out.last?.isSpace ?? true { continue }
       out.append(button)
     }
@@ -708,6 +733,17 @@ final class TwinTitlePill: NSView {
   /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
   /// page or site, the translator's popover hanging from its button.
   private func applyShown() {
+    // The workspace's pinned extensions: made the first time they have a place, then kept on the workspace in front.
+    if let ws = shown.extensionWorkspace {
+      if let cluster = extensionCluster {
+        if cluster.workspaceID != ws { cluster.workspaceID = ws }
+      } else if shown.extensionPlaces > 0, let cluster = Group3Shell.pillCluster(app: app, workspaceID: ws) {
+        cluster.isHidden = true
+        // Before Copy link among the pill's views, as in today's row (VoiceOver reads them in that order).
+        addSubview(cluster, positioned: .below, relativeTo: copyLink)
+        extensionCluster = cluster
+      }
+    }
     reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
     pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"
     pip.highlighted = shown.inPictureInPicture
@@ -969,6 +1005,8 @@ final class TwinTitlePill: NSView {
     let wanted = Set(buttons)
     // The project's button: out on `.transition(.opacity)` where it was, under the layout's curve.
     if !wanted.contains(.project), !project.isHidden { fadeProject(in: false) }
+    // The extensions: gone with their last icon (each icon fades in the cluster itself).
+    if !wanted.contains(.extensions), let cluster = extensionCluster, !cluster.isHidden { cluster.isHidden = true }
     for (key, button) in fixed {
       button.ink = ink
       button.accent = s.accent
@@ -1000,6 +1038,15 @@ final class TwinTitlePill: NSView {
         if arriving { TwinLayerMotion.set(project, frame: frame, animation: nil) } else { put(project, frame) }
         if arriving { fadeProject(in: true) }
         project.needsLayout = true
+        continue
+      } else if button == .extensions {
+        // Its icons come and go in it, each fading on its own; the cluster itself is in place at once and moves with the
+        // others (`.fixedSize()` in the row's `HStack`).
+        guard let cluster = extensionCluster else { continue }
+        let arriving = cluster.isHidden || cluster.frame.isEmpty
+        cluster.isHidden = false
+        let clusterFrame = CGRect(x: right, y: (height - 30) / 2, width: buttonWidth, height: 30)
+        if arriving { TwinLayerMotion.set(cluster, frame: clusterFrame, animation: nil) } else { put(cluster, clusterFrame) }
         continue
       } else if let own = fixed[button] {
         let arriving = !own.isShown
