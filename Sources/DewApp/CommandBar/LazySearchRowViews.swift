@@ -340,9 +340,10 @@ struct LazySearchAnswerRow: View {
         .foregroundColor(.primary)
         .layoutPriority(1)
       if copyKeys {
+        // The key first, then what it does, as the bar's own chips say "⌥ Replace".
         HStack(spacing: 8) {
-          Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
           BarKeys(tokens: ["command", "c"], emphasized: highlighted)
+          Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
         }
         .padding(.leading, 15)
       } else if highlighted {
@@ -355,7 +356,8 @@ struct LazySearchAnswerRow: View {
       }
     }
     .padding(.vertical, 4)
-    .frame(height: 52)
+    // Over the bar, a list row's height (45 pt), not the field's.
+    .frame(height: copyKeys ? LazySearchView.rowHeight : 52)
     // VoiceOver says the row and its credit (`spoken`) as one button; the ⓘ is for the eye.
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(option.spoken ?? "\(option.title), \(option.subtitle ?? "")")
@@ -394,8 +396,8 @@ struct LazySearchAnswerAboveBar: View {
     return "\(said.hasSuffix(".") ? String(said.dropLast()) : said). Command C copies it."
   }
 
-  /// The answer's line (52 pt and 4 above and below) and the 8 pt gap to the bar, and 8 pt from the window's edge.
-  private static let lineRoom: CGFloat = 60 + 8 + 8
+  /// The answer's line (45 pt and 2 above and below) and the 8 pt gap to the bar, and 8 pt from the window's edge.
+  private static let lineRoom: CGFloat = 49 + 8 + 8
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -403,7 +405,9 @@ struct LazySearchAnswerAboveBar: View {
                         creditOpen: model.openCredit == option.id, toggleCredit: { model.toggleCredit(option) },
                         choose: { _ = model.copyAnswerAboveBar() }, copyKeys: true,
                         creditRoom: roomAboveBar.isFinite ? max(24, roomAboveBar - Self.lineRoom) : nil)
-      .padding(.vertical, 4)
+      .padding(.vertical, 2)
+      // Its keys' right edge on the bar's chips' (4.5 pt further right).
+      .padding(.trailing, 4)
       // The bar's own glass and, in light mode, its near-opaque fill under it, so it reads as one of its rows; its own
       // shadow, as the bar draws its own (`GlassPanelShadow`).
       .background(PanelGlass(rimInset: 1, reportsFrame: false))
