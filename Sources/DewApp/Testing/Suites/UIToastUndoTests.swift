@@ -59,7 +59,11 @@ extension UISuites {
       ctx.expect(found.contains { $0.role == "AXStaticText" && $0.text.contains("Marked as done") }, "the title is a text")
       ctx.expect(found.contains { $0.role == "AXButton" && $0.text.contains("Undo") }, "Undo is a button")
       app.toasts.clearAll()
-      try await ctx.waitUntil("none once the toast has gone", timeout: 3) { Self.axToastStack().isEmpty }
+      // Today's keeps the three while the card slides out, then a blank AXUnknown with the id for ~4 s (a stale SwiftUI
+      // node); the twin's go at once. What counts: none of its elements stays.
+      try await ctx.waitUntil("none of its elements once it goes", timeout: 3) {
+        Self.axToastStack().allSatisfy { $0.role == "AXUnknown" && $0.text.isEmpty }
+      }
     }
 
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
