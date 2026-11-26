@@ -239,10 +239,11 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(effects.isSplitScreenOpen)
     XCTAssertEqual(memo.lastAccessed, memoUsed, "Memo never showed on the way")
 
-    // An unused New Page in Side there, asked for the same way: shown, not pruned by the pair on the way.
+    // An unused New Page in Side there, asked for the same way: shown, not pruned by the pair on the way. (Made once the
+    // window has left Away, which prunes the unused New Pages of a workspace it leaves.)
+    actions.goToTab(docs)
     let blank = Fixture.tab(BrowserTab.newPageURL.absoluteString, in: away.workspace!)
     blank.displayInSideView = true
-    actions.goToTab(docs)
     actions.goToTab(blank)
     XCTAssertTrue(away.workspace!.secondaryTab === blank && away.workspace!.tabs.contains(blank))
 
