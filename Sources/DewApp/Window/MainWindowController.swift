@@ -512,7 +512,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   private func showSignInCard(fullScreen: Bool) {
     installOverlayLayers()
     guard let window = window as? MainWindow else { return }
-    if window.isOpaque {
+    if window.isEarlySplash, window.isOpaque {
       window.isOpaque = false
       window.backgroundColor = .clear
     }

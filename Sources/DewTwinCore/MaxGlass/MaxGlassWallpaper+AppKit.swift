@@ -2095,10 +2095,10 @@ public final class MaxGlassWallpaperView: NSView {
     }
     #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
-    let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
-    if nowBacked != backed || window.isOpaque != opaque {
+    if nowBacked != backed {
       backed = nowBacked
       // `seethrough`: the picture drawn, the window left see-through; the candidate default under study, so kept while it's measured.
+      let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
       window.isOpaque = opaque
       // The system's window colour: with it WindowServer treats the window as opaque and stops blending it with what's
       // behind, the whole of the desktop picture's saving (measured 2026-11-14: WindowServer GPU on a workspace switch
