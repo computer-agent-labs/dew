@@ -4,9 +4,10 @@ import DewCore
 /// The workspace's title with the workspace row on (Sidebar/WorkspaceRow/WorkspaceRowTitleView.swift's
 /// `WorkspaceRowTitleView` and `WorkspaceTitleBubble`, in AppKit), laid out as a page row: the workspace's icon where a
 /// page's favicon is, then its name, then the pinned extensions and a ⋯.
-/// - The **icon and name** (and the room after them) are the workspaces button: resting on them drops the row, a click
-///   pins it (a click again closes it). The icon "bubbles up" with the sidebar's emboss as the pointer comes on, and the
-///   row's drop falls from it. A dot on it when another workspace has something unread.
+/// - The **icon and name** (and the room after them) are the workspaces button: hovering swaps the workspace icon in place
+///   with a downward chevron without opening the row (nothing moves sideways); a click opens and pins the row and the
+///   chevron goes back to the icon (a click again closes it). The row's drop falls from the icon's circle. A dot on the
+///   icon when another workspace has something unread (main 472ce392a: resting on the title no longer drops the row).
 /// - The **⋯**, shown while the title is hovered, opens the workspace's settings popover (`TwinWorkspaceSettingsPresenter`).
 ///
 /// It reports its places to `WorkspaceRowController` (`titleLaidOut`) in the column's coordinates (the swipe view's, as
@@ -30,6 +31,15 @@ final class TwinWorkspaceRowTitle: NSView {
   private let tourLit = CAShapeLayer()
   private let name = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
+  /// The downward chevron in the icon's place while the closed title is hovered (`showsChevron`).
+  private let chevron = TwinStillLayer()
+  private var drawnChevron: (appearance: NSAppearance.Name, scale: CGFloat)?
+  private var shownChevron: Bool?
+  /// The E2E frames of the icon's slot, the chevron (only while it shows) and the name (`workspaceRow.icon`,
+  /// `workspaceRow.chevron`, `workspaceRow.titleText`): drawn nothing, never hit.
+  private let iconMark = Mark()
+  private let chevronMark = Mark()
+  private let nameMark = Mark()
   private let hat = TwinStillLayer()
   private let dot = TwinStillLayer()
   private let bubble = Bubble()
@@ -78,11 +88,13 @@ final class TwinWorkspaceRowTitle: NSView {
     tourLit.isHidden = true
     layer?.addSublayer(tourLit)
     addSubview(bubble)
-    for l in [icon, hat, dot] {
+    for l in [icon, chevron, hat, dot] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(l)
     }
     icon.zPosition = 5
+    chevron.zPosition = 5
+    chevron.opacity = 0
     hat.zPosition = 5
     dot.zPosition = 6
     dot.cornerRadius = 2.5
@@ -99,6 +111,11 @@ final class TwinWorkspaceRowTitle: NSView {
     addSubview(more)
     addSubview(switcherMark)
     E2EViewFramesTwin.tag(switcherMark, "workspaceRow.toggle")
+    for (mark, id) in [(iconMark, "workspaceRow.icon"), (chevronMark, "workspaceRow.chevron"), (nameMark, "workspaceRow.titleText")] {
+      addSubview(mark)
+      E2EViewFramesTwin.tag(mark, id)
+    }
+    chevronMark.isHidden = true
     row.glyphAnchor = bubble
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
@@ -140,6 +157,13 @@ final class TwinWorkspaceRowTitle: NSView {
     return CGRect(origin: snapped, size: rect.size)
   }
 
+  /// Puts `layer` at `rect` by its bounds and position, not its frame: its transform (the chevron swap's 80 %) stays
+  /// about its centre.
+  private static func place(_ layer: CALayer, _ rect: CGRect) {
+    layer.bounds = CGRect(origin: .zero, size: rect.size)
+    layer.position = CGPoint(x: rect.midX, y: rect.midY)
+  }
+
   /// The icon's place before its snap, so a move of the title snaps it again without a layout.
   private var iconUnsnapped: CGRect?
 
@@ -148,7 +172,7 @@ final class TwinWorkspaceRowTitle: NSView {
     guard let iconUnsnapped else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    icon.frame = onWindowPixels(iconUnsnapped)
+    Self.place(icon, onWindowPixels(iconUnsnapped))
     CATransaction.commit()
   }
 
@@ -385,9 +409,37 @@ final class TwinWorkspaceRowTitle: NSView {
       // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
       if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
       iconUnsnapped = place
-      icon.frame = onWindowPixels(place)
+      Self.place(icon, onWindowPixels(place))
     }
     icon.isHidden = drawn == nil
+    // Hovering the closed title (not during a drag or while editing) swaps the icon in place with a downward chevron
+    // (`showsChevron`, main 472ce392a): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
+    // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
+    // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
+    let showsChevron = hovering && !shown.rowVisible && !shown.dragging && editing == nil
+    let chevronMotion = shownChevron == nil || shownChevron == showsChevron ? nil : motion
+    shownChevron = showsChevron
+    if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
+       let image = TwinSymbols.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
+                                     appearance: appearance, scale: scale) {
+      image.apply(to: chevron)
+      chevron.bounds = CGRect(origin: .zero, size: image.size)
+      drawnChevron = (appearance.name, scale)
+    }
+    let chevronSize = chevron.bounds.size
+    let chevronPlace = onWindowPixels(CGRect(x: column.midX - chevronSize.width / 2, y: glyph.midY - chevronSize.height / 2,
+                                             width: chevronSize.width, height: chevronSize.height))
+    chevron.position = CGPoint(x: chevronPlace.midX, y: chevronPlace.midY)
+    let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
+    let whole = NSValue(caTransform3D: CATransform3DIdentity)
+    TwinLayerMotion.set(chevron, "opacity", to: showsChevron ? 1 : 0, animation: chevronMotion)
+    TwinLayerMotion.replace(chevron, "transform", to: showsChevron ? whole : shrunk, animation: chevronMotion)
+    TwinLayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
+    TwinLayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
+    chevronMark.isHidden = !showsChevron
+    chevronMark.frame = chevronPlace
+    // The icon's slot: the favicon column, the pill's height, centred on the title.
+    iconMark.frame = CGRect(x: column.minX, y: (bounds.height - Metrics.tabPillHeight) / 2, width: column.width, height: Metrics.tabPillHeight)
     // The bubble: a 30 pt circle centred on the glyph itself.
     bubble.frame = CGRect(x: glyph.midX - Self.bubble / 2, y: glyph.midY - Self.bubble / 2, width: Self.bubble, height: Self.bubble)
     let raised = (shown.bubbleRaised || shown.pinned) && editing == nil && !shown.dragging
@@ -438,6 +490,9 @@ final class TwinWorkspaceRowTitle: NSView {
     let size = name.intrinsicContentSize
     // The name's room, left-aligned (a label draws its words 2 pt in from its frame).
     name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: room + 4, height: ceil(size.height))
+    // The name's own frame (`.frame(height: Metrics.tabPillHeight)` on the `Text`): its words' width, the pill's height.
+    nameMark.frame = CGRect(x: x, y: (bounds.height - Metrics.tabPillHeight) / 2, width: min(room, ceil(words.size().width)),
+                            height: Metrics.tabPillHeight)
     scheduleReport()
   }
 

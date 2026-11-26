@@ -87,6 +87,36 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [onePassword])
   }
 
+  func testPinnedOrderIsTheOrderPinnedWhereverEachIsOn() {
+    // The top bar's pill shows them so: a later pin goes last and never moves the others, whether it's on everywhere
+    // or in this workspace only.
+    model.move(grammar, to: .workspace(work), from: work)
+    model.setPinned(grammar, in: work, pinned: true)
+    model.setPinned(ubol, in: work, pinned: true)
+    model.setPinned(onePassword, in: work, pinned: true)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [grammar, ubol, onePassword])
+    model.setPinned(grammar, in: work, pinned: true)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [grammar, ubol, onePassword], "pinned again where it is: nothing moves")
+    model.setPinned(grammar, in: work, pinned: false)
+    model.setPinned(grammar, in: work, pinned: true)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar], "unpinned and pinned again: last")
+    model.move(ubol, to: .workspace(work), from: work)
+    XCTAssertEqual(model.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar], "moved to the workspace: same place")
+    // Kept with the rest of the settings.
+    let persistence = InMemoryExtensionSettingsPersistence(model.settings)
+    let again = ExtensionsModel(controller: controller, persistence: persistence)
+    XCTAssertEqual(again.pinnedExtensions(in: work).map(\.id), [ubol, onePassword, grammar])
+  }
+
+  func testPinsFromBeforeTheOrderWasKeptAreStampedInTheirListsOrder() {
+    var settings = ExtensionSettings()
+    settings.globalActiveIDs = [onePassword, ubol]
+    settings.globalPinnedIDs = [ubol, onePassword]
+    let launched = ExtensionsModel(controller: controller, persistence: InMemoryExtensionSettingsPersistence(settings))
+    XCTAssertEqual(launched.pinnedExtensions(in: work).map(\.id), [ubol, onePassword])
+    XCTAssertEqual(launched.settings.pinStamps.count, 2, "stamped at launch: a synced record rewriting the lists moves nothing")
+  }
+
   func testMovesPreservePinsAndDisableUnpins() {
     model.setPinned(onePassword, in: work, pinned: true)
     model.move(onePassword, to: .workspace(work), from: work)
@@ -117,6 +147,23 @@ final class ExtensionsModelTests: XCTestCase {
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 150, pinnedCount: 1), .init(showsMenu: true, inlineCount: 0, overflowCount: 1))
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 160, pinnedCount: 1), .init(showsMenu: false, inlineCount: 1, overflowCount: 0))
     XCTAssertEqual(ExtensionTitleRowLayout.make(rowWidth: 100, pinnedCount: 0), .init(showsMenu: false, inlineCount: 0, overflowCount: 0))
+  }
+
+  func testTitlePillKeepsThreePlacesAndAPuzzleForTheRest() {
+    // A 4th pin turns the first pinned place into a puzzle holding the 3rd and 4th.
+    let three = ExtensionPillLayout(pinned: ["a", "b", "c"], open: nil, newlyInstalled: nil)
+    XCTAssertEqual([three.inline, three.hidden], [["a", "b", "c"], []])
+    XCTAssertEqual(three.places, 3)
+    let four = ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: nil, newlyInstalled: nil)
+    XCTAssertEqual([four.inline, four.hidden], [["a", "b"], ["c", "d"]])
+    XCTAssertEqual(four.places, 3, "the puzzle takes the 3rd place: nothing moves")
+    // A pinned one in the puzzle opens from the puzzle; one not pinned shows its own icon while open.
+    XCTAssertNil(ExtensionPillLayout(pinned: ["a", "b", "c", "d"], open: "d", newlyInstalled: nil).temporary)
+    let open = ExtensionPillLayout(pinned: ["a"], open: "x", newlyInstalled: "y")
+    XCTAssertEqual([open.temporary, open.ghost], ["x", "y"])
+    XCTAssertEqual(open.places, 3)
+    XCTAssertNil(ExtensionPillLayout(pinned: ["a"], open: "y", newlyInstalled: "y").ghost, "the one open is not a ghost too")
+    XCTAssertEqual(ExtensionPillLayout(pinned: [], open: nil, newlyInstalled: nil).places, 0)
   }
 
   func testApprovedInstallGetsItsScopeAndThePinPrompt() async throws {

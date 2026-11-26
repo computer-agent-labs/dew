@@ -4,12 +4,9 @@ import DewCore
 import SwiftUI
 
 extension ExtensionsSystem {
-  /// Pinned extensions of a workspace title row (above the first page): `[⋮ menu] [pinned[2]] [pinned[1]] [pinned[0]]
-  /// [new-extension ghost]`. The ⋮ menu shows when the row is narrow or more than three extensions are pinned.
-  func titleRowCluster(workspaceID: UUID, rowWidth: CGFloat, rowHovered: Bool, overflowMenu: Bool = true,
-                       inlineLimit: Int? = nil) -> some View {
-    ExtensionTitleRowCluster(system: self, workspaceID: workspaceID, rowWidth: rowWidth, rowHovered: rowHovered,
-                             overflowMenu: overflowMenu, inlineLimit: inlineLimit)
+  /// The pinned extensions in the main page's title pill, between reload and Copy link (`ExtensionPillLayout`).
+  func pillCluster(workspaceID: UUID) -> some View {
+    ExtensionPillCluster(system: self, workspaceID: workspaceID)
   }
 
   /// "Extensions" section of the Workspace Settings popover (the workspace's extensions, each pinned or not).
@@ -18,59 +15,12 @@ extension ExtensionsSystem {
   }
 }
 
-/// Old `WorkspaceTitleView` right cluster, without the gear (the workspace title opens Workspace Settings now).
-struct ExtensionTitleRowCluster: View {
-  let system: ExtensionsSystem
-  let workspaceID: UUID
-  let rowWidth: CGFloat
-  let rowHovered: Bool
-  /// The ⋮ menu for the pinned icons that don't fit. Off on the workspace row's title, whose ⋯ opens the workspace's
-  /// settings, where every extension of the workspace is (2026-11-10).
-  var overflowMenu = true
-  /// How many pinned icons fit, worked out by the title (the workspace row's title gives them up one by one before its
-  /// name shortens); nil: `ExtensionTitleRowLayout`'s rule.
-  var inlineLimit: Int?
-
-  var body: some View {
-    let model = system.model
-    let pinned = model.pinnedExtensions(in: workspaceID)
-    let layout = ExtensionTitleRowLayout.make(rowWidth: Double(rowWidth), pinnedCount: pinned.count)
-    let inline = Array(pinned.prefix(inlineLimit.map { min(max($0, 0), pinned.count) } ?? layout.inlineCount))
-    // The open popup hangs from its icon: an extension that isn't pinned (or is in the ⋮ menu) shows here while open,
-    // left of the pinned ones so they don't move. It isn't saved as pinned.
-    let openID = system.openExtensionID(in: workspaceID)
-    let temporary = openID.flatMap { id in inline.contains { $0.id == id } ? nil : model.info(id) }
-    let newID = model.newlyInstalledID
-    let showGhost = newID != nil && newID != temporary?.id && workspaceID == system.currentWorkspaceID
-      && !model.isPinned(newID!, in: workspaceID)
-    HStack(spacing: 0) {
-      if layout.showsMenu && overflowMenu {
-        ExtensionOverflowMenu(system: system, workspaceID: workspaceID,
-                              extensions: pinned.dropFirst(layout.inlineCount).filter { $0.id != temporary?.id },
-                              visible: rowHovered || layout.inlineCount == 0)
-      }
-      if let temporary {
-        ExtensionIconButton(system: system, info: temporary, workspaceID: workspaceID, isTemporary: !model.isPinned(temporary.id, in: workspaceID))
-          .transition(.opacity)
-      }
-      ForEach(Array(inline.reversed())) { info in
-        ExtensionIconButton(system: system, info: info, workspaceID: workspaceID)
-          .transition(.opacity)
-      }
-      if showGhost, let newID, let info = model.info(newID) {
-        NewExtensionGhost(system: system, info: info, workspaceID: workspaceID)
-      }
-    }
-    .padding(.vertical, 3)
-    .padding(.horizontal, 4)
-    .padding(.horizontal, -4)
-  }
-}
-
-/// Pinned icon: 17 pt icon in a 29 pt button, tab-text style, tooltip with the E keycap hint,
+/// Pinned icon: 17 pt icon in a 24 pt button (the title pill's), tab-text style, tooltip with the E keycap hint,
 /// right-click menu: name / Unpin (Pin for the icon of an open, unpinned extension) / Manage extensions. The icon of the
 /// open popup is highlighted and reports its frame: the popup hangs from it.
 struct ExtensionIconButton: View {
+  /// The title pill's buttons' width.
+  static let width: CGFloat = 24
   let system: ExtensionsSystem
   let info: ExtensionInfo
   let workspaceID: UUID?
@@ -101,18 +51,19 @@ struct ExtensionIconButton: View {
           .alignmentGuide(.trailing) { $0[.trailing] - 5 }
           .alignmentGuide(.bottom) { $0[VerticalAlignment.center] }
         }
-        .padding(6)
+        .padding(.vertical, 6)
+        .padding(.horizontal, (Self.width - 17) / 2)
     }
     .buttonStyle(.tabText)
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
-    .frame(width: 29)
+    .frame(width: Self.width)
     .accessibilityLabel(info.name)
     // For the speed runner outside the app, which reads only ids and a few set values: whether it runs here, in two
     // words. The badge VoiceOver used to read as the value is still read, as the button's custom content.
     .accessibilityValue(interactive ? (isActive ? "active" : "inactive") : "")
     .accessibilityCustomContent(AccessibilityCustomContentKey("Badge"), badgeText.isEmpty ? nil : Text(badgeText), importance: .high)
     .dewToolTip([DewToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: app.keycaps(.favoriteExtensionsLauncher))],
-                side: .trailing)
+                side: .below)
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
@@ -178,7 +129,7 @@ struct ExtensionActionBadge: View {
   }
 
   /// The pinned button's width.
-  static let maxWidth: CGFloat = 29
+  static let maxWidth: CGFloat = ExtensionIconButton.width
 
   static func relativeLuminance(_ c: RGBA) -> Double {
     func channel(_ v: Double) -> Double { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -196,7 +147,7 @@ struct ExtensionActionBadge: View {
       .minimumScaleFactor(0.6)
       .foregroundStyle(Color(nsColor: ink.nsColor))
       .padding(.horizontal, 2.5)
-      // At most the button's width (29 pt): from its right end 5 pt past the icon's, its left end goes at most 1 pt past
+      // At most the button's width (24 pt): from its right end 5 pt past the icon's, its left end goes at most 1 pt past
       // the button's left edge, 5 pt short of the next icon.
       .frame(minWidth: 12, maxWidth: Self.maxWidth, minHeight: 11)
       .fixedSize()  // as wide as its text: over the icon it's offered only the icon's 17 pt, which cut "1234" off
@@ -205,17 +156,110 @@ struct ExtensionActionBadge: View {
   }
 }
 
+/// The pill's pinned extensions (`ExtensionPillLayout`): `[ghost] [open, not pinned] [puzzle] [pinned[1]] [pinned[0]]`,
+/// 24 pt each as the pill's buttons, the first pinned nearest Copy link.
+struct ExtensionPillCluster: View {
+  let system: ExtensionsSystem
+  let workspaceID: UUID
+
+  var body: some View {
+    let model = system.model
+    let layout = system.pillLayout(in: workspaceID)
+    HStack(spacing: 0) {
+      if let ghost = layout.ghost, let info = model.info(ghost) {
+        NewExtensionGhost(system: system, info: info, workspaceID: workspaceID)
+      }
+      if let temporary = layout.temporary, let info = model.info(temporary) {
+        ExtensionIconButton(system: system, info: info, workspaceID: workspaceID, isTemporary: true)
+          .transition(.opacity)
+      }
+      if !layout.hidden.isEmpty {
+        ExtensionPillOverflowButton(system: system, workspaceID: workspaceID, hidden: layout.hidden)
+      }
+      ForEach(layout.inline.reversed().compactMap(model.info)) { info in
+        ExtensionIconButton(system: system, info: info, workspaceID: workspaceID)
+          .transition(.opacity)
+      }
+    }
+    .frame(height: 30)
+    .e2eFrame("topbar.extensions")
+  }
+}
+
+/// The pill's puzzle, in the first pinned place once four or more are pinned: its dropdown holds the pinned ones that
+/// don't show, as Workspace Settings' tiles (a click opens one, its badge unpins it), with no title or "+". Their popups
+/// hang from it.
+struct ExtensionPillOverflowButton: View {
+  let system: ExtensionsSystem
+  let workspaceID: UUID
+  let hidden: [String]
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  @State private var showing = false
+  /// Its frame, and this puzzle as the reporter (`ExtensionsSystem.reportPuzzleFrame`).
+  @State private var frame: CGRect?
+  @State private var owner = UUID()
+
+  var body: some View {
+    let open = system.openExtensionID(in: workspaceID).map { hidden.contains($0) } ?? false
+    let reports = app.isActiveWindow && workspaceID == system.currentWorkspaceID
+    Button { showing.toggle() } label: {
+      Image(systemName: "puzzlepiece.extension")
+        .font(.system(size: 13, weight: .semibold))
+        .frame(width: 24, height: 30)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.tabIcon)
+    .background {
+      if showing || open { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)).padding(.vertical, 3) }
+    }
+    .frame(width: 24)
+    .accessibilityLabel("More extensions")
+    .accessibilityIdentifier("extension.overflow")
+    .dewToolTip([DewToolTip("More extensions")])
+    .e2eFrame("extension.overflow.\(workspaceID.uuidString)")
+    // The popup of one in here hangs from the puzzle (`ExtensionsSystem.popupAnchor`).
+    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { now in
+      frame = now
+      if reports { system.reportPuzzleFrame(now, owner: owner) }
+    }
+    // Its window coming to the front: its puzzle is the one popups hang from now.
+    .onChange(of: reports) { _, now in if now, let frame { system.reportPuzzleFrame(frame, owner: owner) } }
+    .onDisappear { system.reportPuzzleFrame(nil, owner: owner) }
+    .dewPopover(isPresented: $showing, arrowEdge: .bottom) {
+      HStack(spacing: 8) {
+        ForEach(hidden.compactMap(system.model.info)) { info in
+          ExtensionSettingsTile(system: system, info: info, workspaceID: workspaceID) { showing = false }
+        }
+      }
+      // Room for the pin badges, which hang past the tiles' corners.
+      .padding(.trailing, 5)
+      .padding(.bottom, 5)
+      .padding(12)
+      .background {
+        if LiquidGlass.isAvailable { Color.clear.popoverFill(theme.background) } else { GlassPanelSurface(blendingMode: .behindWindow) }
+      }
+      .inWindowAppearance()
+      .e2eFrame("extension.overflow.list")
+    }
+  }
+}
+
 /// Reports a title-row icon's frame in the window (the anchored popup points at it).
 private struct IconFrameReporter: ViewModifier {
   let system: ExtensionsSystem
   let id: String
   let enabled: Bool
+  /// This icon, as the reporter: going, it clears the frame only if it's still its own (the same extension's icon coming
+  /// in its place, as an open one gets pinned, may have reported first).
+  @State private var owner = UUID()
 
   func body(content: Content) -> some View {
     if enabled {
       content
-        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { system.reportIconFrame(id, frame: $0) }
-        .onDisappear { system.reportIconFrame(id, frame: nil) }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { system.reportIconFrame(id, frame: $0, owner: owner) }
+        .onDisappear { system.reportIconFrame(id, frame: nil, owner: owner) }
     } else {
       content
     }
@@ -259,51 +303,17 @@ struct ExtensionIconImage: View {
   }
 }
 
-/// Vertical "⋯" menu (old overflow `Menu`): overflow extensions, divider, Workspace Settings.
-/// Uses `DewLazyMenuButton` so closed overflow menus never query `actionAppearance` or encode/decode/resize extension
-/// icons during page loads, while every click builds fresh live badges and icons on demand.
-struct ExtensionOverflowMenu: View {
-  let system: ExtensionsSystem
-  let workspaceID: UUID
-  let extensions: [ExtensionInfo]
-  let visible: Bool
-
-  private func buildMenuItems() -> [DewMenuItem] {
-    var items: [DewMenuItem] = extensions.map { info in
-      // The page's action state, as on the pinned buttons: the icon the extension set, its badge text after the name.
-      // Read without subscribing (`observe: false`) so closed overflow menus never register observation buckets.
-      let action = system.actionAppearance(info.id, in: workspaceID, observe: false)
-      let badge = action?.badgeText.trimmingCharacters(in: .whitespaces) ?? ""
-      return .button(badge.isEmpty ? info.name : "\(info.name) (\(badge))",
-                     image: (action?.icon ?? system.icon(info.id))?.resized(to: 17)) { system.togglePopup(info.id) }
-    }
-    if !extensions.isEmpty { items.append(.divider) }
-    items.append(.button("Workspace Settings", systemImage: "gearshape.fill") { system.openWorkspaceSettings(workspaceID) })
-    return items
-  }
-
-  var body: some View {
-    DewLazyMenuButton(items: buildMenuItems) {
-      Image(systemName: "ellipsis").rotationEffect(.degrees(-90)).padding(6)
-    }
-    .buttonStyle(.tabIcon)
-    .fixedSize()
-    .accessibilityLabel("More extensions")
-    .opacity(visible ? 1 : 0)
-    .animationWrapper(.slowSmooth, value: visible)
-    .e2eFrame("extension.menu.\(workspaceID.uuidString)")
-  }
-}
-
 /// Greyed icon of a just-installed extension anchoring the "New extension!" popover.
 struct NewExtensionGhost: View {
   let system: ExtensionsSystem
   let info: ExtensionInfo
   let workspaceID: UUID
+  @Environment(AppState.self) private var app
   @State private var presented = false
-  /// It shows once the sidebar is on screen (installed while it's hidden, it waits rather than open past its edge).
-  @Environment(\.sidebarShown) private var sidebarShown
   private var front: PanelKeyboard.FrontApp { .shared }
+  /// It shows once the top bar is on screen (installed while a floating one is hidden, it waits rather than open from off
+  /// the window).
+  private var topBarShown: Bool { app.layout.currentShowTopBar }
 
   var body: some View {
     // A click pins it and opens its popup: it looks pinned already, and a click did nothing (2026-11-04).
@@ -317,23 +327,35 @@ struct NewExtensionGhost: View {
       .grayscale(0.8)
       .opacity(0.5)
       // Its click pins and opens the extension, the popover closing as it does.
-      .dewPopover(isPresented: Binding(get: { presented && sidebarShown }, set: { presented = $0 }), arrowEdge: .trailing,
+      .dewPopover(isPresented: Binding(get: { presented && topBarShown }, set: { presented = $0 }), arrowEdge: .bottom,
                   anchorClickPassesThrough: true) {
-        // beside the title row, like Workspace Settings
+        // under the title pill
         NewExtensionPopover(system: system, info: info, workspaceID: workspaceID) { presented = false }
       }
       // Not while Dew is behind another app: it would take the person's keyboard there (`PanelKeyboard`). It waits, and
       // greets them when they come back to Dew.
-      .task(id: [sidebarShown, front.isFront]) {
-        guard sidebarShown, front.isFront, !presented else { return }
+      .task(id: [topBarShown, front.isFront]) {
+        guard topBarShown, front.isFront, !presented else { return }
         try? await Task.sleep(nanoseconds: 400_000_000)
         if !Task.isCancelled, front.isFront { presented = true }
       }
-      .onChange(of: presented) { _, shown in if !shown { system.model.dismissNewExtension() } }
+      .onChange(of: presented) { _, shown in
+        if !shown {
+          system.model.dismissNewExtension()
+          releaseTopBar()
+        }
+      }
+      // Pinned or gone some other way (Workspace Settings' badge, an uninstall): the top bar is free to hide again.
+      .onDisappear { releaseTopBar() }
+  }
+
+  /// Lets go of this window's top bar only (another window's prompt may hold its own).
+  private func releaseTopBar() {
+    if app.layout.showingExtensionPrompt { withAppAnimation(.fastSnap) { app.layout.showingExtensionPrompt = false } }
   }
 }
 
-/// "New extension!" + name + icon, [📌 Pin to left panel] (old pin popover).
+/// "New extension!" + name + icon, [📌 Pin to top bar] (old pin popover).
 struct NewExtensionPopover: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -353,7 +375,7 @@ struct NewExtensionPopover: View {
         Spacer()
         ExtensionIconImage(system: system, id: info.id, size: 28)
       }
-      ExtensionNavButton(title: "Pin to left panel", icon: "pin.fill", style: .mainAlt) {
+      ExtensionNavButton(title: "Pin to top bar", icon: "pin.fill", style: .mainAlt) {
         system.model.setPinned(info.id, in: workspaceID, pinned: true)
         system.model.dismissNewExtension()
         dismiss()
@@ -371,7 +393,7 @@ struct NewExtensionPopover: View {
 }
 
 /// Workspace Settings popover section: the workspace's extensions as tiles (2026-11-10). A click on a tile
-/// opens the extension (its popup, from the title row); the badge at its bottom-right corner pins it to the title row or
+/// opens the extension (its popup, from the top bar); the badge at its bottom-right corner pins it to the top bar or
 /// unpins it; "+" adds one: another installed extension to this workspace, the Chrome Web Store, or the manager.
 struct PinnedExtensionsSettingsSection: View {
   let system: ExtensionsSystem
@@ -422,6 +444,8 @@ private struct ExtensionSettingsTile: View {
   let system: ExtensionsSystem
   let info: ExtensionInfo
   let workspaceID: UUID
+  /// Closes what the tile is in before the extension opens (the pill's puzzle dropdown); nil: Workspace Settings.
+  var onOpen: (() -> Void)?
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -465,9 +489,9 @@ private struct ExtensionSettingsTile: View {
     }
   }
 
-  /// The settings close first: the extension's popup hangs from the title row, under them.
+  /// The settings close first: the extension's popup hangs from the top bar, under them.
   private func open() {
-    app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil
+    if let onOpen { onOpen() } else { app.library.workspace(withID: workspaceID)?.liveState.editingAttribute = nil }
     let id = info.id
     Task { @MainActor in system.togglePopup(id) }
   }

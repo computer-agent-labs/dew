@@ -3,7 +3,7 @@ import DewCore
 
 /// The applets above the workspace's title (Sidebar/AppletsSectionView.swift's `AppletsSectionView`, in AppKit): the
 /// set's tiles laid out by today's `AppletGrid` (rows of three, four sharing one row while they fit, columns that no
-/// longer fit hidden), then the "+" place while the last row has room; with no applet, the dashed "Add applets +" box.
+/// longer fit hidden), then the "+" place while the last row has room; with no applet, the dashed "Add pinned pages +" box.
 /// A tile: the page's favicon (18 pt, r3.8) on a light chip (white 42 % light / 6 % dark) with the rows' emboss, the
 /// open applet's tint at 28 % (14 % hovered), easing over 0.1 s. A click opens the applet; its menu as today's.
 ///
@@ -46,10 +46,10 @@ final class TwinApplets: NSView {
     E2EViewFramesTwin.anchor(self, "applets")  // today's uiAnchor applets on AppletsSectionView
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
-    slotTip = TwinToolTip(on: slot, app: app, text: { "Add an applet" })
+    slotTip = TwinToolTip(on: slot, app: app, text: { "Add a pinned page" })
     addTip = TwinToolTip(on: addBox, app: app, text: { [weak self] in
-      self?.workspace?.appletScope != .shared ? "Pin web apps for this workspace (it has its own profile, so its own applets)"
-        : "Pin web apps above your pages, in every workspace"
+      self?.workspace?.appletScope != .shared ? "Pin pages for this workspace (it has its own profile, so its own pinned pages)"
+        : "Pin pages at the top of the sidebar, one click away"
     })
     E2EViewFramesTwin.tag(self, "applets")
     observe()
@@ -499,7 +499,7 @@ final class TwinApplets: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       layer?.addSublayer(plus)
-      setAccessibilityLabel("Add an applet")
+      setAccessibilityLabel("Add a pinned page")
       E2EViewFramesTwin.tag(self, "applets.slot.0")
     }
 
@@ -517,13 +517,13 @@ final class TwinApplets: NSView {
     }
   }
 
-  /// No applet yet (`AppletAddBox`): "Add applets +" over "or drag a page here to pin it" (11 pt), the second line
+  /// No applet yet (`AppletAddBox`): "Add pinned pages +" over "or drag a page here to pin it" (11 pt), the second line
   /// shortened, then gone, then only the "+", as it narrows; primary at 38 % (60 % hovered).
   final class AddBox: Dashed {
     /// A page this set can take is being dragged: the drop outline in the dashed box's place (the set's own layer draws it).
     var dragging = false
     var isDropTarget = false
-    private let first = TwinLabel(labelWithString: "Add applets")
+    private let first = TwinLabel(labelWithString: "Add pinned pages")
     private let second = TwinLabel(labelWithString: "")
     private let plus = TwinStillLayer()
     /// `DEW_TWIN_RENDER=public`: the two lines drawn as SwiftUI draws them in the button at rest
@@ -537,7 +537,7 @@ final class TwinApplets: NSView {
       if !restWords.isEmpty { first.alphaValue = 0; second.alphaValue = 0 }
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
-      // Today's `Button` reads the lines it shows as its name ("Add applets, or drag a page here to pin it"): no texts of
+      // Today's `Button` reads the lines it shows as its name ("Add pinned pages, or drag a page here to pin it"): no texts of
       // their own.
       first.setAccessibilityElement(false)
       second.setAccessibilityElement(false)
@@ -550,10 +550,10 @@ final class TwinApplets: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The lines it shows, as the last layout left them (only the "+" left: "Add applets").
+    /// The lines it shows, as the last layout left them (only the "+" left: "Add pinned pages").
     override func accessibilityLabel() -> String? {
       let words = [first, second].filter { !$0.isHidden }.map(\.stringValue).filter { !$0.isEmpty }
-      return words.isEmpty ? "Add applets" : words.joined(separator: ", ")
+      return words.isEmpty ? "Add pinned pages" : words.joined(separator: ", ")
     }
 
     override func layout() {
