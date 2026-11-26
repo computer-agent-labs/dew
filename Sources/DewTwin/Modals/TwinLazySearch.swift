@@ -2355,7 +2355,8 @@ extension TwinLazySearch {
     override func accessibilityHitTest(_ point: NSPoint) -> Any? {
       if creditOpen, !credit.isHidden, credit.isAccessibilityElement(), let window {
         let p = credit.convert(window.convertPoint(fromScreen: point), from: nil)
-        if credit.bounds.contains(p) {
+        // Only its part in view: a credit scrolled in its box keeps its clipped words off the answer's line.
+        if credit.visibleRect.contains(p) {
           // The index crosses (an Int), the element is read from the credit's own list (Swift 6: an element isn't Sendable).
           if let index = credit.linkIndex(at: p), index < credit.linkElements.count { return credit.linkElements[index] }
           return credit

@@ -99,6 +99,9 @@ final class TwinLazySearchAnswerAboveBar: NSView {
       guard let self else { return }
       var next = self.read()
       next.revision = self.shown.revision &+ 1
+      // The answer gone: today's view leaves (its `.task` ends, its `@State` goes), so nothing waits to be said, the same
+      // answer coming back is said again, and the next one shows unhighlighted.
+      if next.option == nil { self.forgetShown() }
       self.shown = next
       self.needsLayout = true
       self.changed?()
@@ -116,6 +119,20 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     observation = nil
     announcement?.cancel()
     announcement = nil
+  }
+
+  /// What a shown answer leaves behind: its announcement waiting, what was said, the pointer's highlight.
+  private func forgetShown() {
+    announcement?.cancel()
+    announcement = nil
+    announced = nil
+    hovering = false
+  }
+
+  /// Out of its window (the bar closed with another window's opening): nothing it waited to say is said.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { forgetShown() }
   }
 
   /// Whether there's an answer to show (the layer hides it otherwise).
@@ -187,10 +204,12 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     guard text != announced else { return }
     announced = text
     announcement?.cancel()
-    announcement = Task { @MainActor in
+    announcement = Task { @MainActor [weak self] in
       try? await Task.sleep(nanoseconds: 700_000_000)
-      guard !Task.isCancelled, NSWorkspace.shared.isVoiceOverEnabled else { return }
-      NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested,
+      // Said only from the key window it's shown in (another window's bar never speaks for it).
+      guard !Task.isCancelled, NSWorkspace.shared.isVoiceOverEnabled, let self, !self.isHiddenOrHasHiddenAncestor,
+            let window = self.window, window.isKeyWindow else { return }
+      NSAccessibility.post(element: window, notification: .announcementRequested,
                            userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
   }

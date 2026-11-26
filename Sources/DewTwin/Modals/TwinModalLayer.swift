@@ -573,9 +573,10 @@ final class TwinModalLayer: NSView {
       height = dimensions.height ?? content.fittingSize.height
     }
     if content is TwinSpinner {
-      // The whole window, frosted.
+      // The whole window, frosted; no answer left over the bar it took the place of.
       content.frame = bounds
       panelShadow.isHidden = true
+      placeAnswerAboveBar(over: nil, top: 0)
       return
     }
     let top = ModalLayout.topOffset(for: modal, windowHeight: bounds.height) + (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
