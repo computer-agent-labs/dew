@@ -1250,10 +1250,9 @@ final class TwinTitlePill: NSView {
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoveringPill || hoverZone != nil else { return }
-    let zoneChanged = hoverZone != nil
     hoveringPill = false
     hoverZone = nil
-    hoverLaidOut(animated: zoneChanged)
+    hoverLaidOut()
   }
 
   private func zone(at point: NSPoint) -> HoverZone? {
@@ -1268,18 +1267,17 @@ final class TwinTitlePill: NSView {
     let inside = bounds.contains(point) && rowClip?.contains(point) != false
     let zone = inside ? zone(at: point) : nil
     guard inside != hoveringPill || zone != hoverZone else { return }
-    let zoneChanged = zone != hoverZone
     hoveringPill = inside
     hoverZone = zone
-    hoverLaidOut(animated: zoneChanged)
+    hoverLaidOut()
   }
 
-  /// A hover change lays the title out on `.animationWrapper(showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)`:
-  /// the scheme coming in re-centres the address slowly; the title's 80 → 100 % quickly. Only a change of its zone runs
-  /// on that curve: the pointer coming onto the pill over a button brings reload (and moves the title for it) at once.
-  private func hoverLaidOut(animated: Bool) {
+  /// A hover change lays the title out on today's `.animationWrapper(showURLInTitleBar ? .slowSmooth : .fastSnap, value:)`
+  /// of `hoveringTitle` and `hoveringButtons`: the scheme coming in re-centres the address slowly; the title's 80 → 100 %
+  /// quickly; reload comes and goes on the same curve, the pointer coming onto the pill over a button included.
+  private func hoverLaidOut() {
     let previous = layoutMotion
-    layoutMotion = animated ? AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap) : nil
+    layoutMotion = AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap)
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = previous
