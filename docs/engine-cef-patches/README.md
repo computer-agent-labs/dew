@@ -4,7 +4,7 @@ The release engine is CEF 158.0.3 (commit `8c29be2`, branch 8127), Chromium 158.
 applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-158` next to the main checkout. Dew's
 releases are built only with an official engine that holds exactly this list.
 
-Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, pending 0050 on
+Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, 0050 on
 0009's). So whether a patch is "already applied" isn't asked patch by patch. `scripts/engine-source-state.py` takes the
 files the patches touch as they were before Dew's patches (their HEAD, plus CEF's own patches), replays the list on a
 temp copy one patch at a time, in name order, and finds the step the tree's files equal: all of them is applied, an
@@ -15,6 +15,12 @@ when the list changes: that one is moved to the new list's replay, never by reve
 has to apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch
 that turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest
 applied, which is why some notes below say a patch keeps out of another's hunks.
+
+A tree that holds an older list is at no point of a new one when a patch joins with a lower number than patches the
+tree already has (0024 and 0025 sort before 0028), so `build-codec-cef.sh` on it stops: `--official` at once, a dev
+build after a warning, when its patch-by-patch fallback reaches a stacked hunk (0044 and 0047 rewrote 0022's).
+Rebuild such a tree from the files as they were before Dew's patches (their HEAD plus CEF's own patches), or let the
+train's incremental tree move to the new list by replay.
 
 `pending/` holds patches that are on main but not in the release engine yet.
 
@@ -133,8 +139,7 @@ their exports and falls back without them, as each story says; 0025 has none.
   profile's sites leak in; `done` runs once on the UI thread, false if the network service goes away). Dew's side: a Chromium page's card
   has no Continue anyway for a strict error, and a WebKit page asks the second export before its card.
   Without the exports, every error offers Continue anyway as
-  before. **Chromium pages get it only once the release engine is rebuilt with 0024; every test Mac's engine moves
-  with it.** Built as a 158 dev engine on a build Mac.
+  before. Chromium pages get it from engine `4C4C44CA` on. Built first as a 158 dev engine.
 
 - `0025-folder-pickers-ask-for-a-folder.patch` (a site's folder picker asks Dew for a folder).
   File System Access's `showDirectoryPicker()` opens `ui::SelectFileDialog::SELECT_FOLDER`, and CEF 158's
@@ -154,8 +159,8 @@ their exports and falls back without them, as each story says; 0025 has none.
   clearing, with limited coverage shown in Settings. The real-engine gate is `website-data-clear` with and without the
   patch, plus `sync-cookie-wipe` for cookie propagation. The exports stay at the end of `chrome_browser_context.cc`,
   outside 0010's patch context. (That was needed when each patch had to reverse on its own; since 2026-11-26 patches
-  may stack, and the check replays the whole list in order on the files as they were before Dew's patches; see
-  `../README.md`.)
+  may stack, and the check replays the whole list in order on the files as they were before Dew's patches; see the
+  top of this README.)
 
 - `0038-site-notifications-through-usernotifications.patch` (sites' banners from Dew reach macOS). Chromium 158 posts a site's banners from the browser process through `NSUserNotificationCenter`, and usernoted
   refuses that API from an app that has used `UNUserNotificationCenter`, as Dew's own notifications do ("Legacy client …

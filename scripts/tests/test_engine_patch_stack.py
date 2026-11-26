@@ -1,5 +1,5 @@
-"""Stacked engine patches (a later patch edits lines an earlier one added, as 0044/0047 do on 0022's and pending 0050
-on 0009's): scripts/build-codec-cef.sh and scripts/engine-source-state.py replay the list in order on a temp copy of the
+"""Stacked engine patches (a later patch edits lines an earlier one added, as 0044/0047 do on 0022's and 0050 on
+0009's): scripts/build-codec-cef.sh and scripts/engine-source-state.py replay the list in order on a temp copy of the
 files as they were before Dew's patches (HEAD, plus CEF's own patches) and compare the tree with each step, instead of
 reversing patches. Throwaway git trees; no Mac needed.
 
