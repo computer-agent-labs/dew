@@ -584,6 +584,21 @@ extension UISuites {
       let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), search = try await frame("topbar.lazySearch", "Lazy Search")
       ctx.expect(search.minX > toggle.maxX + 40, "Lazy Search at the row's end", "\(toggle.maxX) → \(search.minX)")
 
+      // Hidden, the page's pill (its back button first) follows Lazy Search on the band; it took the hidden sidebar's
+      // room before, back alone mid-bar (2026-11-26).
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the row on the band", timeout: 3) { app.layout.leftPanelWidth == 0 && shown("topbar.lazySearch") }
+      await ctx.sleep(0.5)
+      let bandSearch = try await frame("topbar.lazySearch", "Lazy Search on the band")
+      let bandPill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the page's pill")
+      ctx.expect(bandPill.minX - bandSearch.maxX < 20, "the page's pill follows Lazy Search on the band", "\(bandSearch.maxX) → \(bandPill.minX)")
+      ctx.capture(w, "buttons-sidebar-band-default")
+      // Docked again (hidden, it would come back as the floating panel).
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      try await ctx.waitUntil("the sidebar back", timeout: 3) { app.layout.leftPanelWidth > 0 && E2EViewFrames.frame("sidebar", in: w) != nil }
+      await ctx.sleep(0.5)
+
       // Customizing: nothing moves; a − on Lazy Search, none on the sidebar button.
       await ctx.sleep(0.3)
       let rest = YourButtonsLayout.controls(in: w)
@@ -668,6 +683,12 @@ extension UISuites {
       let copies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
       if copies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(copies.count) times: \(copies)") }
       YourButtonsLayout.expectSame(floatingRest, in: w, ctx, "the floating panel's row and the bars")
+      // The page's pill starts under the panel (after the band's buttons): a drop on the panel's row goes to the row.
+      let panelSearch = try ctx.unwrap(app.buttonEditing.itemFrames(.sidebar)[.builtIn(.lazySearch)], "Lazy Search in the panel's row")
+      let panelDrop = app.buttonEditing.target(at: CGPoint(x: panelSearch.minX + 3, y: panelSearch.midY),
+                                               for: .init(item: .builtIn(.focusMode), source: .topBar, location: .zero))
+      ctx.expect(panelDrop == .bar(.sidebar, before: .builtIn(.lazySearch)), "a drop on the panel's row lands in it, not in the title bar under it",
+                 "\(panelDrop)")
       await captureBoth("buttons-sidebar-floating-customize")
       app.buttonEditing.done()
       try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
