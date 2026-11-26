@@ -723,7 +723,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func presentPopup(_ popup: any BrowserHandle, for source: BrowserTab) {
     // A page of its own for saved logins and addresses (`PasswordsSystem+Popups`), before its card draws its list.
     app.passwords?.popupPageID(for: popup, openerTabID: source.id)
-    // A worker's page's popup becomes a page of the job's, behind, not a card over the person's page.
+    // A worker's page's popup becomes a page of its folder in Agents, behind (`inheritAgentThread`), not a card over the
+    // person's page.
     if AppExtras.appChat?.adoptJobPopup(popup, from: source, in: app) == true { return }
     modals(for: source).present(.popup(popup, sourceTabID: source.id), for: source.id)
   }
@@ -887,7 +888,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
   }
 
-  /// A page of a running job's workspace that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
+  /// A running job's worker's page that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
   /// turned down instead of popping up over the person's page, and the worker that opened it is told what (`what`).
   func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool = false) -> Bool {
     AppExtras.appChat?.turnedDownForJob(tab, what, personSignsIn: personSignsIn, in: app) ?? false

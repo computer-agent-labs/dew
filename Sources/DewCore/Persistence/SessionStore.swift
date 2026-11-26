@@ -478,7 +478,8 @@ public final class SessionStore {
                       readAt: thread.readAt, archivedAt: thread.archivedAt, state: thread.state.rawValue, runId: thread.runID?.uuidString,
                       pendingRequest: thread.pendingRequest.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) },
                       transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt,
-                      executionMacName: thread.executionMacName, sourceIsPrivate: thread.sourceIsPrivate, remote: thread.isRemote ? true : nil)
+                      executionMacName: thread.executionMacName, sourceIsPrivate: thread.sourceIsPrivate, remote: thread.isRemote ? true : nil,
+                      leadId: thread.leadID?.uuidString)
   }
 
   static func record(for event: AgentThreadEvent) -> AgentThreadEventRecord {
@@ -516,6 +517,7 @@ public final class SessionStore {
     thread.executionMacName = r.executionMacName
     thread.sourceIsPrivate = r.sourceIsPrivate
     thread.isRemote = r.remote == true
+    thread.leadID = r.leadId.flatMap(UUID.init(uuidString:))
     return thread
   }
 

@@ -50,6 +50,7 @@ final class AgentThreadPersistenceTests: XCTestCase {
   /// comes back idle, its run and request gone, so no old reply answers them.
   func testRoundTripRestoresThreadsAndSettlesInterruptedRuns() async throws {
     let thread = newThread()
+    let lead = UUID()
     let tab = try XCTUnwrap(actions.openAgentThread(thread))
     // The chat's transcript is kept as its owner wrote it, whatever it holds.
     let transcript = #"{"history":[{"user":"Hello"}],"holdsReading":true}"#
@@ -62,6 +63,8 @@ final class AgentThreadPersistenceTests: XCTestCase {
       $0.transcript = transcript
       $0.lastActivityAt = seen
       $0.readAt = seen
+      // A job's worker's link to its lead (saved on this Mac).
+      $0.leadID = lead
     }
     await store.waitForWrites()
     let saved = try await db.writer.read { try AgentThreadRecord.fetchOne($0, key: thread.id.uuidString) }
@@ -81,6 +84,7 @@ final class AgentThreadPersistenceTests: XCTestCase {
     XCTAssertEqual(back.transcript, transcript)
     XCTAssertEqual(back.lastActivityAt, seen)
     XCTAssertEqual(back.readAt, seen)
+    XCTAssertEqual(back.leadID, lead, "its lead, for a job's worker")
     if DewExtras.hasPrivateFeatures {
       XCTAssertEqual(back.state, .idle, "no run outlives its process")
       XCTAssertEqual(restored.interruptedAtLoad.map(\.id), [thread.id], "kept as it was saved, for analytics")

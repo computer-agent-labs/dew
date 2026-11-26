@@ -87,6 +87,11 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// wins). Saved, so a restored thread the person named is never named again. Nil: a thread named before this was kept
   /// (its question's words).
   public var titleSource: TitleSource?
+  /// A job's worker: the thread of the chat that leads its job. Workers go to the
+  /// hub and make their folders there. Its folder is its task's, it acts only on that folder's pages for good, it never
+  /// runs jobs of its own, and Hub New chat never takes it over. Saved on this Mac (`v27-agent-thread-lead`), not
+  /// synced: another Mac only shows it.
+  public var leadID: UUID?
   /// Goes up with every rename by the person (its chat's row, its folder): a name Dew Agent was asked for before it is
   /// dropped, even when the person renamed it back to the words it had. Not saved: no
   /// request outlives the process.

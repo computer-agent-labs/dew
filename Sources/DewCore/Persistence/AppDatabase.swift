@@ -387,6 +387,11 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v26-attached-side-page", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "tab") { t in t.add(column: "attachedTo", .text) }
     }
+    // A Dew Agent job's worker is a thread in Agents: the thread that leads its job.
+    m.registerMigration("v27-agent-thread-lead", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "leadId" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "leadId", .text) }
+    }
     return m
   }
 

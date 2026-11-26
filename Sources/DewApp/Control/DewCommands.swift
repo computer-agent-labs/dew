@@ -110,7 +110,18 @@ final class DewCommands {
   struct ThreadPages: Sendable {
     var workspace: UUID
     var refusal: String?
+    /// A job's worker's thread: every page it names, lists or gets by default
+    /// is one of its own folder's (`ownThreadPages`), never the person's or another thread's.
+    var ownThread: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void
+  }
+
+  /// A job's worker's own pages (`ThreadPages.ownThread`): its folder's web pages in Agents, never its chat. Nil for
+  /// every other caller.
+  func ownThreadPages() -> [BrowserTab]? {
+    guard let id = Self.threadPages?.ownThread, let app = delegate?.appState else { return nil }
+    guard let hub = app.library.workspace(withID: Workspace.agentsWorkspaceId) else { return [] }
+    return app.actions.agentThreadPages(id, in: hub).filter { $0.dewPage != .agentThread && !$0.liveState.pendingDeletion }
   }
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
@@ -397,8 +408,12 @@ final class DewCommands {
   /// The current workspace's pages in sidebar order, numbered from 1 as `dew tabs` shows them.
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
+    // A job's worker's are its folder's, whatever workspace is in front.
+    if let own = ownThreadPages() { return own.compactMap { app.tab($0.id) } }
     // A hub session's pages are its thread's own.
-    if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() { return own.compactMap { app.tab($0.id) } }
+    if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() {
+      return own.compactMap { app.tab($0.id) }
+    }
     // An outside agent without a hub session lists none of Agents: its pages are its threads'.
     if (workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID) == Workspace.agentsWorkspaceId, let caller = DewCaller.current,
        Self.agentRun(caller) != nil || Self.forAgentTool, !caller.isDewAgent, Self.threadPages == nil { return [] }
@@ -418,6 +433,7 @@ final class DewCommands {
   private func resolveTab(_ ref: String?) throws -> TabSummary {
     let app = try app
     let ref = ref ?? "active"
+    if let own = ownThreadPages() { return try resolveOwn(ref, in: own, app: app) }
     let id: UUID?
     let inSession = sessionWorkspace != nil
     switch ref.lowercased() {
@@ -440,6 +456,25 @@ final class DewCommands {
     return summary
   }
 
+  /// A job's worker's page (`ownThreadPages`): "active" and "main" are its newest, a number is from its own list, an id
+  /// matches only its own pages; it has no side page.
+  private func resolveOwn(_ ref: String, in own: [BrowserTab], app: AppState) throws -> TabSummary {
+    let id: UUID?
+    switch ref.lowercased() {
+    case "active", "current", "focused", "main", "primary": id = own.max { $0.createdAt < $1.createdAt }?.id
+    case "side", "secondary": id = nil
+    default:
+      switch DewReference.find(ref, numbered: own.map(\.id), among: own.map { .init(id: $0.id) }) {
+      case .found(let match): id = match
+      case .empty: throw Failure("the page's name is empty (dew tabs lists them)", code: 2)
+      case .none: throw Failure("no page \"\(ref)\" of yours (dew tabs lists them): open one of your own with open")
+      case .ambiguous(let count): throw Failure("\"\(ref)\" matches \(count) pages; give more of its id")
+      }
+    }
+    guard let id, let summary = app.tab(id) else { throw Failure("you have no page yet: open one of your own with open") }
+    return summary
+  }
+
   func browserTab(_ summary: TabSummary) throws -> BrowserTab {
     guard let tab = try app.library.tab(withID: summary.id) else { throw Failure("that page is gone") }
     return tab
@@ -451,7 +486,11 @@ final class DewCommands {
     let tab = try browserTab(summary)
     try requireNotHidden(tab)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
-    if !wasLoaded { _ = try await waitForLoad(summary, timeout: 30) }
+    if !wasLoaded {
+      _ = try await waitForLoad(summary, timeout: 30)
+      // Still the caller's after the wait: the person may have moved it to another thread, or out of a worker's folder.
+      try refuseOtherThreadsPage(summary.id)
+    }
     guard let browser = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
     return browser
   }
@@ -961,6 +1000,18 @@ extension DewCommands {
 
   func tabs(_ args: DewArguments) throws -> Output {
     let app = try app
+    // A job's worker: its own folder's pages, numbered as it names them (`resolveOwn`), whatever workspace is in front.
+    if let own = ownThreadPages() {
+      var rows: [[String]] = []
+      var data: [[String: Any]] = []
+      for (i, page) in own.enumerated() {
+        guard let t = app.tab(page.id) else { continue }
+        let (row, entry) = tabRow(t, number: i + 1, app: app)
+        rows.append(row)
+        data.append(entry)
+      }
+      return rows.isEmpty ? Output("no pages", data: data) : Output(Self.table(rows), data: data)
+    }
     let workspaces: [WorkspaceSummary] = args.has("all") ? try listedWorkspaces() : [try workspace(args[option: "workspace"])]
     var rows: [[String]] = []
     var data: [[String: Any]] = []
@@ -1082,7 +1133,7 @@ extension DewCommands {
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
     if args[option: "tab"] == nil { try ensureAutomaticSession() }
     let session = sessionWorkspace
-    let own = sessionThreadPages()
+    let own = sessionThreadPages() ?? ownThreadPages()
     let nothingOpen = own.map(\.isEmpty) ?? session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) }
       ?? ((app.activeTabID ?? app.primaryTabID) == nil)
     if args[option: "tab"] == nil, nothingOpen {

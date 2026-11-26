@@ -198,6 +198,8 @@ public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var executionMacName: String? = nil
   public var sourceIsPrivate: Bool? = nil
   public var remote: Bool? = nil
+  /// `AgentThread.leadID` (`v27-agent-thread-lead`).
+  public var leadId: String? = nil
 }
 
 /// An event in an outside agent's thread (`AgentThreadEvent`), oldest first per thread (`createdAt`, `id`). Goes with
