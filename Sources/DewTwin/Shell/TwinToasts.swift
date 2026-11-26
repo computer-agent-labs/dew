@@ -56,6 +56,12 @@ final class TwinToasts: NSView {
   private var handRelease: HandRelease?
 
   static let width: CGFloat = 350
+  /// The accessibility id of every element in the stack (each card's icon, texts, ✕ and pills, and Clear all), as today's
+  /// `ToastStackView` has it: its `.accessibilityIdentifier("content.toastStack")` sits on a container that isn't an
+  /// element itself, so SwiftUI hands it to each element inside, over their own ids (`toast.action`, `toast.dismiss.<id>`,
+  /// the symbol's name). The stack view here isn't an element either: on it alone the id was in no tree, and an assistive
+  /// app (VoiceOver) found no `content.toastStack` while a toast showed. The E2E frames keep their own names.
+  static let accessibilityID = "content.toastStack"
   static let clipMargin: CGFloat = 20
   /// Floats the stack clear of the page card's bottom edge (`ToastStack.bottomMargin`: `APP_MARGIN` + 18 pt).
   static let bottomMargin: CGFloat = ToastStackLayout.margin + 18
@@ -94,7 +100,7 @@ final class TwinToasts: NSView {
     clearAll.action = { [weak app] in app?.toasts.clearAll() }
     clearAll.grew = { [weak self] duration in self?.holdShadows(for: duration) }
     clip.addSubview(clearAll)
-    setAccessibilityIdentifier("content.toastStack")
+    setAccessibilityIdentifier(Self.accessibilityID)
     TwinPointer.region(clip) { [weak self] point in
       guard let self else { return false }
       let hand = self.pointsAtButton(self.convert(point, from: self.clip))
@@ -680,9 +686,22 @@ final class TwinToasts: NSView {
       wantsLayer = true
       label.font = .systemFont(ofSize: 12)
       addSubview(label)
-      setAccessibilityIdentifier("toastStack.clearAll")
+      setAccessibilityIdentifier(TwinToasts.accessibilityID)
       setAccessibilityRole(.button)
+      // Named by its words, now that its label isn't a child.
+      setAccessibilityLabel("Clear all")
       setAccessibilityElement(true)
+    }
+
+    /// A button to VoiceOver, named by its words: its label isn't a text of its own (today's `Button`).
+    override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+
+    /// VoiceOver's press clears, as today's Button does; not while it isn't shown.
+    override func accessibilityPerformPress() -> Bool {
+      // Shown and in the tree (a stack faded with its window isn't).
+      guard isEnabled, isAccessibilityElement(), let action else { return false }
+      action()
+      return true
     }
 
     @available(*, unavailable)
@@ -798,6 +817,8 @@ final class TwinToasts: NSView {
     private(set) var scale: CGFloat = 1
     /// Sliding out after its toast went (`leave`): it takes no clicks and carries no E2E or anchor id.
     private var leaving = false
+    /// Sliding out (`leave`): its pills take no press.
+    var isLeaving: Bool { leaving }
 
     /// Its toast went: it slides out (the stack's removal) as a view SwiftUI is removing, which takes no hits, and its ids
     /// go at once, as the leaving card is no target. Kept, its `toast.action` was found before the stack had laid out the
@@ -810,6 +831,31 @@ final class TwinToasts: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+    /// The icon (a layer) to VoiceOver, made once per symbol.
+    private var iconElement: (symbol: String, element: NSAccessibilityElement)?
+
+    /// Today's card to VoiceOver: its icon (`Image(systemName:)`, an image named as the symbol), the title, the ✕, the
+    /// text, the struck text, the keys and the pills, in that order; none while it slides out (SwiftUI drops a removed
+    /// view's elements at once). For Mark as done's toast: the image, "Marked as done" and Undo, as today's 3.
+    override func accessibilityChildren() -> [Any]? {
+      guard !leaving, let toast else { return [] }
+      let order: [NSView] = [title, dismiss, text, struck, keysLabel, keysFrame, primary, secondary] + more
+      var children = TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+        order.firstIndex { TwinAccessibility.isIn(child, $0) } ?? order.count
+      }
+      // (A name that isn't a symbol draws nothing, today's too.)
+      guard !icon.bounds.isEmpty, TwinAccessibility.isDrawn(content), TwinSymbols.spokenName(toast.icon).isSymbol else { return children }
+      let reuse = iconElement?.symbol == toast.icon ? iconElement?.element : nil
+      // The content fills the card, so the icon's frame is the same in both.
+      guard let element = TwinAccessibility.iconElement(.symbol(toast.icon), parent: self, frame: icon.frame, reuse: reuse) else {
+        return children
+      }
+      element.setAccessibilityIdentifier(TwinToasts.accessibilityID)
+      iconElement = (toast.icon, element)
+      children.insert(element, at: 0)
+      return children
+    }
 
     /// What a click at `point` (the stack's coordinates) hits on the card as it's drawn now (`TwinToasts.drawnPoint`, its
     /// depth scale and motion with it): nil off it, or while it leaves.
@@ -845,9 +891,11 @@ final class TwinToasts: NSView {
       dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismissByPerson(id: id) } }
       primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
       secondary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performSecondaryAction(id: id) } }
-      // ToastStackView's action pills: their ids and E2E frames (UIToastUndoTests, the Workspaces sheet's Undo).
-      primary.setAccessibilityIdentifier("toast.action")
-      secondary.setAccessibilityIdentifier("toast.secondaryAction")
+      // Every element's accessibility id is the stack's (`TwinToasts.accessibilityID`); the action pills' E2E frames keep
+      // their names (UIToastUndoTests, the Workspaces sheet's Undo).
+      for view in [title, text, struck, keysLabel, dismiss, primary, secondary, keysFrame] as [NSView] {
+        TwinAccessibility.setIdentifier(TwinToasts.accessibilityID, on: view)
+      }
       E2EViewFramesTwin.tag(primary, "toast.action")
       E2EViewFramesTwin.tag(secondary, "toast.secondaryAction")
     }
@@ -934,8 +982,7 @@ final class TwinToasts: NSView {
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
       E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
-      // Today's per-toast ids (ToastStackView): its ✕ and its key caps' row.
-      dismiss.setAccessibilityIdentifier("toast.dismiss.\(toast.id)")
+      // Today's per-toast E2E frames (ToastStackView): its ✕ and its key caps' row.
       E2EViewFramesTwin.untag(dismiss)
       E2EViewFramesTwin.tag(dismiss, "toast.dismiss.\(toast.id)")
       E2EViewFramesTwin.untag(keysFrame)
@@ -1023,7 +1070,7 @@ final class TwinToasts: NSView {
         let index = more.count
         let pill = PillButton()
         pill.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performMoreAction(id: id, index: index) } }
-        pill.setAccessibilityIdentifier("toast.moreAction.\(index)")
+        pill.setAccessibilityIdentifier(TwinToasts.accessibilityID)
         E2EViewFramesTwin.tag(pill, "toast.moreAction.\(index)")
         content.addSubview(pill)
         more.append(pill)
@@ -1183,6 +1230,19 @@ final class TwinToasts: NSView {
     override var isFlipped: Bool { true }
     /// Out of the accessibility tree while the stack is faded out with its window, as SwiftUI leaves a view at opacity 0 out.
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
+    /// A button to VoiceOver, named by its words: its title isn't a text of its own (today's `Button`).
+    override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+
+    /// VoiceOver's press does the pill's action (Undo, the second action, ✕, a more pill), as today's Button does; not on a card that isn't shown (leaving, or faded past the third).
+    override func accessibilityPerformPress() -> Bool {
+      // Not on a card sliding out: its opacity holds while it goes, so the drawn check alone lets a cached press through
+      //.
+      var card: NSView? = superview
+      while let view = card, !(view is Card) { card = view.superview }
+      guard let action, isAccessibilityElement(), (card as? Card)?.isLeaving != true else { return false }
+      action()
+      return true
+    }
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false

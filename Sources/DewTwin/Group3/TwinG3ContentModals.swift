@@ -61,6 +61,7 @@ final class TwinHTTPAuthModal: TwinG3Modal {
                           buttons: [TwinPromptCard.Button(title: "Log In", role: .mainAction) { respond(true) },
                                     TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }],
                           content: fields, identifier: "modal.httpAuth")
+    card.handsIdentifier = true
     super.init(frame: .zero)
     respond = { [weak self] login in
       guard let self else { return }
@@ -112,6 +113,7 @@ final class TwinExternalProtocolModal: TwinG3Modal {
                           buttons: [TwinPromptCard.Button(title: "Go!", role: .mainAction) { respond(true) },
                                     TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }],
                           content: padded, identifier: "modal.externalProtocol")
+    card.handsIdentifier = true
     super.init(frame: .zero)
     addSubview(card)
   }
@@ -205,7 +207,9 @@ enum TwinFileAccessModal {
     default: icon = isFolder ? "folder.fill" : "doc.fill"
     }
     // `ContentModalCard { EmptyView() }`: an empty content adds no room (SwiftUI's stack skips it).
-    return TwinPromptCard(app: app, title: title, icon: icon, text: text, buttons: buttons, identifier: "modal.fileAccess")
+    let card = TwinPromptCard(app: app, title: title, icon: icon, text: text, buttons: buttons, identifier: "modal.fileAccess")
+    card.handsIdentifier = true
+    return card
   }
 }
 
@@ -377,7 +381,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
       again.isBordered = false
       again.font = .systemFont(ofSize: 13)
       again.contentTintColor = .linkColor
-      again.setAccessibilityIdentifier("modal.deviceChooser.rescan")
+      TwinAccessibility.setIdentifier("modal.deviceChooser.rescan", on: again)
       TwinG3Action.attach(again) { [weak self] in self?.rescan?() }
       // `.link` with `dewButtonPointer`: the pointing hand.
       TwinPointer.button(again) { [weak self] in self?.again.isEnabled ?? false }

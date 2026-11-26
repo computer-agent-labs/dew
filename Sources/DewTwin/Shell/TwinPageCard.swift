@@ -1415,6 +1415,24 @@ final class TwinPoppedOutPlaceholder: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// Today's `PoppedOutPlaceholderView` sets `content.poppedOutPlaceholder` on a container that isn't an element: each element in it carries the id
+  /// (`TwinAccessibility.identified`).
+  override func accessibilityChildren() -> [Any]? {
+    var children = TwinAccessibility.unignored(super.accessibilityChildren() ?? [])
+    // The icon (a layer): today's `Image(systemName:)`, an image named as the symbol ("pip"), made once per symbol.
+    if let symbol = iconSymbol, !icon.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(.symbol(symbol), parent: stack, frame: icon.frame,
+                                                   reuse: iconElement?.symbol == symbol ? iconElement?.element : nil, namesUnnamed: true) {
+      iconElement = (symbol, element)
+      children.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), children)
+  }
+
+  /// The symbol drawn now (set in `layout()`), and its element.
+  private var iconSymbol: String?
+  private var iconElement: (symbol: String, element: NSAccessibilityElement)?
+
   override var isFlipped: Bool { true }
 
   private var fullscreen: Bool { shown.fullscreen }
@@ -1427,6 +1445,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     tint.backgroundColor = (shown.side ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
     let color = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 0.4)
     let symbol = fullscreen ? (hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") : (hovering ? "pip.exit" : "pip")
+    iconSymbol = symbol
     let words = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")
     // (Set only when it's different: setting a label's words lays the window out again.)
     if label.stringValue != words { label.stringValue = words }

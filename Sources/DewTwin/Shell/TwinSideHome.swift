@@ -545,7 +545,7 @@ final class TwinDownloadsSide: NSView {
       // `Image(systemName: "multiply.circle.fill")` at the body's size, secondary.
       cancel.show(title: nil, font: .systemFont(ofSize: 13), symbol: "multiply.circle.fill", spacing: 0, color: .secondaryLabelColor)
       undo.setAccessibilityIdentifier("sideView.downloads.undoRename")
-      detail.setAccessibilityIdentifier("sideView.downloads.originalName")
+      TwinAccessibility.setIdentifier("sideView.downloads.originalName", on: detail)
       for view in [icon, name, detail] as [NSView] { addSubview(view) }
       for l in [track, bar] {
         l.cornerRadius = 1.5
@@ -649,7 +649,7 @@ final class TwinDownloadsSide: NSView {
       truncated.addAttribute(.paragraphStyle, value: cut, range: NSRange(location: 0, length: truncated.length))
       detailText = truncated
       detail.setIfChanged(detailText)
-      detail.setAccessibilityIdentifier(failed ? "sideView.downloads.failed" : "sideView.downloads.originalName")
+      TwinAccessibility.setIdentifier(failed ? "sideView.downloads.failed" : "sideView.downloads.originalName", on: detail)
       let ds = detail.intrinsicContentSize
       let textHeight = ns.height + ds.height
       let rowHeight = max(40, textHeight)
