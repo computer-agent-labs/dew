@@ -51,19 +51,22 @@ extension UISuites {
       try await ctx.waitUntil("no toast has the id before", timeout: 3) { Self.axToastStack().isEmpty }
       app.actions.removeTab(page)
       // Read while it shows (it goes by itself 2.5 s after it came).
-      try await ctx.waitUntil("an assistive app finds the toast", timeout: 2) { !Self.axToastStack().isEmpty }
-      await ctx.sleep(0.2)
+      // All three in one read (a part-built tree doesn't count).
+      try await ctx.waitUntil("an assistive app finds the toast", timeout: 2) {
+        Self.axToastStack().map(\.role).sorted() == ["AXButton", "AXImage", "AXStaticText"]
+      }
       let found = Self.axToastStack()
       ctx.log("content.toastStack: \(found.map { "\($0.role) \"\($0.text)\"" }.joined(separator: ", "))")
       ctx.expectEqual(found.map(\.role).sorted(), ["AXButton", "AXImage", "AXStaticText"], "its icon, title and Undo, nothing else")
       ctx.expect(found.contains { $0.role == "AXStaticText" && $0.text.contains("Marked as done") }, "the title is a text")
       ctx.expect(found.contains { $0.role == "AXButton" && $0.text.contains("Undo") }, "Undo is a button")
+      // VoiceOver's press on Undo (AXPress) undoes, as a click does (the twin's pill had no press).
+      let undo = try ctx.unwrap(Self.axToastUndo(), "the Undo element")
+      ctx.expectEqual(AXUIElementPerformAction(undo, kAXPressAction as CFString), .success, "Undo takes AXPress")
+      try await ctx.waitUntil("AXPress on Undo brings the page back", timeout: 3) { !page.liveState.pendingDeletion }
       app.toasts.clearAll()
-      // Today's keeps the three while the card slides out, then a blank AXUnknown with the id for ~4 s (a stale SwiftUI
-      // node); the twin's go at once. What counts: none of its elements stays.
-      try await ctx.waitUntil("none of its elements once it goes", timeout: 3) {
-        Self.axToastStack().allSatisfy { $0.role == "AXUnknown" && $0.text.isEmpty }
-      }
+      // Today's keeps the three while the card slides out (a blank AXUnknown it leaves after is skipped by the read).
+      try await ctx.waitUntil("none of its elements once it goes", timeout: 3) { Self.axToastStack().isEmpty }
     }
 
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
@@ -99,6 +102,24 @@ extension UISuites {
     }
   }
 
+  /// The toast's Undo button as an assistive app has it (id `content.toastStack`, role AXButton, its words with "Undo").
+  @MainActor static func axToastUndo() -> AXUIElement? {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func find(_ e: AXUIElement, _ depth: Int) -> AXUIElement? {
+      guard depth < 80 else { return nil }
+      let role = attr(e, kAXRoleAttribute) as? String ?? ""
+      if role == "AXButton", attr(e, kAXIdentifierAttribute) as? String == "content.toastStack",
+         [kAXTitleAttribute, kAXDescriptionAttribute].contains(where: { (attr(e, $0) as? String)?.contains("Undo") == true }) { return e }
+      guard role != "AXWebArea" else { return nil }
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { if let hit = find(child, depth + 1) { return hit } }
+      return nil
+    }
+    return find(AXUIElementCreateApplication(getpid()), 0)
+  }
+
   /// The elements an assistive app reads in this app's windows (`AXUIElementCreateApplication`) whose id is
   /// `content.toastStack`: role and words (title, description, value). Pages' own trees are skipped.
   @MainActor static func axToastStack() -> [(role: String, text: String)] {
@@ -112,7 +133,9 @@ extension UISuites {
       let role = attr(e, kAXRoleAttribute) as? String ?? ""
       if attr(e, kAXIdentifierAttribute) as? String == "content.toastStack" {
         let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }
-        found.append((role, words.joined(separator: " | ")))
+        // A blank AXUnknown with the id can stay ~4 s after a toast goes (a stale node, seen once): no element of
+        // a toast, so every read skips it (before, during and after).
+        if !(role == "AXUnknown" && words.isEmpty) { found.append((role, words.joined(separator: " | "))) }
       }
       guard role != "AXWebArea" else { return }
       for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }

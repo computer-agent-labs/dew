@@ -688,11 +688,20 @@ final class TwinToasts: NSView {
       addSubview(label)
       setAccessibilityIdentifier(TwinToasts.accessibilityID)
       setAccessibilityRole(.button)
+      // Named by its words, now that its label isn't a child.
+      setAccessibilityLabel("Clear all")
       setAccessibilityElement(true)
     }
 
     /// A button to VoiceOver, named by its words: its label isn't a text of its own (today's `Button`).
     override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+
+    /// VoiceOver's press clears, as today's Button does; not while it isn't shown.
+    override func accessibilityPerformPress() -> Bool {
+      guard isEnabled, let action else { return false }
+      action()
+      return true
+    }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1220,6 +1229,13 @@ final class TwinToasts: NSView {
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
     /// A button to VoiceOver, named by its words: its title isn't a text of its own (today's `Button`).
     override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+
+    /// VoiceOver's press does the pill's action (Undo, the second action, ✕, a more pill), as today's Button does; not on a card that isn't shown (leaving, or faded past the third).
+    override func accessibilityPerformPress() -> Bool {
+      guard let action, isAccessibilityElement() else { return false }
+      action()
+      return true
+    }
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false
