@@ -13,6 +13,12 @@ final class TwinSidebarTipCard: NSView {
   private let onHover: (Bool) -> Void
   private var tracking: NSTrackingArea?
   private var hovering = false
+  private var styleWatch: TwinObservation?
+  private struct Style: Equatable {
+    var background: NSColor
+    var accent: NSColor
+    var contrast: Bool
+  }
 
   override var isFlipped: Bool { true }
 
@@ -30,6 +36,11 @@ final class TwinSidebarTipCard: NSView {
     setAccessibilityLabel("Tip: \(model.title)")
     setAccessibilityIdentifier("sidebar.tipCard")
     E2EViewFramesTwin.tag(self, "sidebar.tipCard")
+    // Its words' ink (the marked ones in the accent where it reads) follows Magic's colours and Increase contrast, as
+    // today's strip redraws from the palette.
+    let palette = app.palette, flags = MaxGlassDisplay.shared
+    styleWatch = TwinObservation(value: { Style(background: palette.background, accent: palette.accent, contrast: flags.increaseContrast) },
+                                 changed: { [weak self] _ in self?.strip.restyle() })
   }
 
   @available(*, unavailable)
