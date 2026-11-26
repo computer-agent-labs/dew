@@ -326,7 +326,14 @@ final class TwinToasts: NSView {
       // today's size. With the whole row it went ~20 % further, and its last swing still moved the cards ~0.2 s after the
       // shell had stopped (ui/focus mode's F presses). Leaving, only if Clear all was already out of sight.
       let rowHidden = !showsClearAll && (stackShown || clearAll.layer?.opacity == 0)
-      let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY - (rowHidden ? clearRow : 0))
+      var below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY - (rowHidden ? clearRow : 0))
+      if inToastLayer {
+        // Today's main-window layer (`ToastHostingView.offscreenTranslationY`): the top of what it draws (the first card,
+        // or Clear all while it shows) ends `clipMargin` below the window, at least 90 pt. By the stack's own height the
+        // card started 25 pt below, 5 pt further (the toast entrance E2E: 117.9 pt against today's 113).
+        let drawnTop = clipFrame.minY + Self.clipMargin + (rowHidden ? clearRow + 5 : 0)
+        below = clipFrame.offsetBy(dx: 0, dy: max(90, bounds.height - drawnTop + Self.clipMargin))
+      }
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
       if animated, let enter { moves = max(moves, enter.duration); stackMotionEnds = enter.duration }
       if stackShown {
@@ -480,7 +487,7 @@ final class TwinToasts: NSView {
   private func holdShadows(for duration: Double) {
     let now = CACurrentMediaTime()
     if duration > 0 {
-      setShadowPaths { _ in [] }
+      setShadowPaths(fromDrawn: true) { _ in [] }
       restAt = max(restAt, now + duration)
     }
     restWork?.cancel()
@@ -520,7 +527,10 @@ final class TwinToasts: NSView {
   }
 
   /// Each shadow view's paths: the fully opaque part on its own layer, the rest on its part layers (none: no shadow work).
-  private func setShadowPaths(_ parts: (NSView) -> [(path: CGPath, opacity: CGFloat)]) {
+  /// `fromDrawn` (while something moves): no paths, each shadow cast from what's drawn (an offscreen pass each), as
+  /// today's `.shadow`s are. An empty path there cast none: the solid stack slid in with no shadow and its shadows came on
+  /// as it came to rest, the last change on screen (still 32–43 ms after the rest had settled, measured).
+  private func setShadowPaths(fromDrawn: Bool = false, _ parts: (NSView) -> [(path: CGPath, opacity: CGFloat)]) {
     for (index, view) in shadows.enumerated() {
       guard let layer = view.layer else { continue }
       let all = parts(view)
@@ -528,8 +538,9 @@ final class TwinToasts: NSView {
       let faint = all.filter { $0.opacity < 1 }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      // None fully opaque: an empty path, never nil (a nil path draws the shadow from the content, offscreen).
-      let rest = solid ?? CGMutablePath()
+      // At rest with none fully opaque: an empty path, never nil (a nil path draws the shadow from the content,
+      // offscreen). Moving: nil, that offscreen pass on purpose.
+      let rest: CGPath? = fromDrawn ? nil : solid ?? CGMutablePath()
       if layer.shadowPath != rest { layer.shadowPath = rest }
       while partShadows[index].count < faint.count {
         let part = CALayer()
@@ -639,12 +650,15 @@ final class TwinToasts: NSView {
     return (tops, y)
   }
 
-  /// Hovered only over the cards and Clear all (the bounds of `hitRects`), as today's main-window toast layer has it
-  /// (`ToastHostingView.isPointInHoverArea`): set by the main window's layer. Without it (a mini-window's stack) the
-  /// whole clip, the cards' 20 pt margins and Clear all's row too, as today's in-root stack's padded `.onHover`. In the
-  /// main window the clip's margins kept the toast up while the pointer rested just above or beside its card, and a
-  /// pointer leaving the card there never ended the hover (measured up ~5.4–7.3 s, where ~3 s was expected).
-  var hoversCardsOnly = false
+  /// The main window's stack, in its toast layer (set by `ToastHostingView`), as today's `ToastHostingView` has it; without
+  /// it (a mini-window's), as today's in-root `ToastStackView`:
+  /// - hovered only over the cards and Clear all (the bounds of `hitRects`, `isPointInHoverArea`), not the whole clip with
+  ///   the cards' 20 pt margins and Clear all's row (the in-root stack's padded `.onHover`). With the clip, the main
+  ///   window's toast stayed up while the pointer rested just above or beside its card, and a pointer leaving the card
+  ///   there never ended the hover (measured up ~5.4–7.3 s, where ~3 s was expected);
+  /// - it comes up from `clipMargin` below the window (`offscreenTranslationY`), not by its own height
+  ///   (`.move(edge: .bottom)`, which leaves the cards 25 pt below).
+  var inToastLayer = false
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -658,15 +672,15 @@ final class TwinToasts: NSView {
   // Pointer action: toast-hover
   override func mouseEntered(with event: NSEvent) { hover(at: event.locationInWindow) }
   // Pointer action: toast-hover
-  override func mouseMoved(with event: NSEvent) { if hoversCardsOnly { hover(at: event.locationInWindow) } }
+  override func mouseMoved(with event: NSEvent) { if inToastLayer { hover(at: event.locationInWindow) } }
   // Pointer action: toast-hover
   override func mouseExited(with event: NSEvent) { app.toasts.isHovered = false }
 
   /// The pointer at `windowPoint` in the clip: the stack is hovered there (only over a card or Clear all with
-  /// `hoversCardsOnly`, and only while a toast is up, as today's `hovered && !toasts.isEmpty`).
+  /// `inToastLayer`, and only while a toast is up, as today's `hovered && !toasts.isEmpty`).
   private func hover(at windowPoint: NSPoint) {
     var over = !app.toasts.toasts.isEmpty
-    if over, hoversCardsOnly {
+    if over, inToastLayer {
       let rects = hitRects(in: self)
       over = shown && rects.reduce(CGRect.null) { $0.union($1) }.contains(convert(windowPoint, from: nil))
     }
@@ -1387,7 +1401,7 @@ final class ToastHostingView: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(stack)
-    stack.hoversCardsOnly = true
+    stack.inToastLayer = true
     hitArea.host = self
     stack.asksForLayout = { [weak self] in self?.needsLayout = true }
   }
