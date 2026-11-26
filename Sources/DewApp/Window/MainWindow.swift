@@ -390,6 +390,40 @@ final class MainWindow: StaysClosedWindow {
   /// True while this window was pre-ordered before `CefInitialize()` as an early native launch frame (`main.swift`):
   /// ordering it in then must not arm `firstFrameObserver` before `MainWindowController` attaches `RootHostingView`.
   var isEarlySplash = false
+  /// Frame at which the early splash window appeared on screen (`markEarlyShown` after `orderFront`), plus whether any
+  /// move or resize happened before adoption (catching round-trip moves back to the initial frame).
+  private var earlyShownFrame: NSRect?
+  private var earlyFrameAdjusted = false
+
+  /// Captures the frame the early window showed on screen at (after `orderFront`) and watches for any move or resize
+  /// until `MainWindowController.restoreFrame` adopts it.
+  func markEarlyShown() {
+    earlyShownFrame = frame
+    earlyFrameAdjusted = false
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: NSWindow.didMoveNotification, object: self)
+    center.removeObserver(self, name: NSWindow.didResizeNotification, object: self)
+    center.addObserver(self, selector: #selector(earlyWindowFrameDidChange), name: NSWindow.didMoveNotification, object: self)
+    center.addObserver(self, selector: #selector(earlyWindowFrameDidChange), name: NSWindow.didResizeNotification, object: self)
+  }
+
+  @objc private func earlyWindowFrameDidChange() {
+    if let shown = earlyShownFrame, frame != shown {
+      earlyFrameAdjusted = true
+    }
+  }
+
+  /// Returns and clears the early-splash frame tracking state when `MainWindowController.restoreFrame` adopts this window.
+  func takeEarlyFrameState() -> (shown: NSRect, adjusted: Bool)? {
+    guard let shown = earlyShownFrame else { return nil }
+    let adjusted = earlyFrameAdjusted || frame != shown
+    earlyShownFrame = nil
+    earlyFrameAdjusted = false
+    let center = NotificationCenter.default
+    center.removeObserver(self, name: NSWindow.didMoveNotification, object: self)
+    center.removeObserver(self, name: NSWindow.didResizeNotification, object: self)
+    return (shown, adjusted)
+  }
   /// The turn the window was first ordered in has committed its frame (E2E waits for it).
   private(set) var firstFrameCommitted = false
   private var firstFrameObserver: CFRunLoopObserver?
