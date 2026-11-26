@@ -7,9 +7,9 @@ import DewCore
 /// - A pop-up: the width it asked for: an extension's window its size (its card takes it), a page's `window.open` its
 ///   `width=`, up to the standard card's (548 pt). A pop-up that asked for none isn't grown for (it fits the pane,
 ///   `PageCardsRoot`), nor is a Peek.
-/// - The usual margin each side (`PresentedModalView.popupMargin`), as wherever the card fits.
+/// - The usual margin each side (`PopupCardMetrics.margin`), as wherever the card fits.
 /// - No wider than the window's share for the side view (`RightPanelState.maxWidth`, as a divider drag): the main pane
-///   keeps the rest, and a card still wider fits the pane as before (`PageCardsRoot.paneCardWidth`).
+///   keeps the rest, and a card still wider fits the pane as before (`PageCards.paneCardWidth`).
 /// - The divider dragged while it's grown: the person's new width stands and is saved; the page's cards don't grow it
 ///   again until its last one goes.
 extension AppState {
@@ -31,7 +31,7 @@ extension AppState {
           side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, sideCardFitDeclined != side.id,
           let list = PageCards.existingPresenter(for: side.id),
           let widest = list.stack.compactMap(naturalCardWidth).max() else { return nil }
-    return widest + 2 * PresentedModalView.popupMargin + sidePageInset(side)
+    return widest + 2 * PopupCardMetrics.margin + sidePageInset(side)
   }
 
   /// How much narrower the side page is than the panel (the window's margin, the card's edge): read off the page while
@@ -51,7 +51,7 @@ extension AppState {
       guard !runtime.isPeek(handle) else { return nil }
       // An extension's window takes the size it asked for (`PresentedModalView.popupCardSize`); a page's pop-up the
       // standard card, which the width it asked for fits within.
-      if let size = runtime.popupContentSize(of: handle) { return max(size.width, PresentedModalView.popupMinimum.width) }
+      if let size = runtime.popupContentSize(of: handle) { return max(size.width, PopupCardMetrics.minimum.width) }
       return runtime.popupRequestedWidth(of: handle).map { min($0, Metrics.popupModalSize.width) }
     }
     return Metrics.modalWidthSkinny

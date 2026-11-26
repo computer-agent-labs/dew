@@ -1,19 +1,19 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Each page's own cards: its pop-up, its site's questions (location, camera, devices, files, a passkey), its alerts,
-/// its sign-in box, a certificate or another app's link. They are the page's, not the window's (
-/// the container option): each card shows over its page wherever the page shows (a pane, either side of
+/// its sign-in box, a certificate or another app's link. They are the page's, not the window's: each card shows over
+/// its page wherever the page shows (a pane, either side of
 /// split view, a mini-window, HTML full screen), dims only that page, and goes and comes back with it. Nothing moves
-/// them when the page changes place: a page that leaves the screen keeps its cards, unseen, and shows them again with it.
+/// them when the page changes place: a page that leaves the screen keeps its cards, unseen, and shows them again with
+/// it.
 ///
 /// A page's list (`ModalPresenter`) is made with its first card and kept until its browser goes (`browserGone`). Its
-/// cards are drawn by a hosting view of their own (`PageCardsRoot`), made when the first card comes up (outside any
-/// SwiftUI update: a present comes from the engine or a click) and kept while one is up, so a page shown again puts the
-/// same view back. The view showing the page puts it in the page's card layer (`PageCardsLayerView`), the top of the
-/// pane, above what the pane draws over the page (the find bar, suggestions, the agent's pointer), as the window's
-/// modal layer was above them all; a Peek and the window's own cards (`AppState.modals`) stay in that window layer.
+/// cards are drawn by a view of their own (`makeHost`, a `PageCardsRoot`), made when the first card comes up (a present
+/// comes from the engine or a click) and kept while one is up, so a page shown again puts the same view back. The view
+/// showing the page puts it in the page's card layer (`PageCardsLayerView`), the top of the pane, above what the pane
+/// draws over the page (the find bar, suggestions, the agent's pointer), as the window's modal layer was above them
+/// all; a Peek and the window's own cards (`AppState.modals`) stay in that window layer.
 @MainActor
 enum PageCards {
   /// The pages' lists, observed: a view that asks whether a page has a card up is updated when its list is made.
@@ -25,7 +25,7 @@ enum PageCards {
     get { store.presenters }
     set { store.presenters = newValue }
   }
-  private static var hosts: [UUID: NSHostingView<PageCardsRoot>] = [:]
+  private static var hosts: [UUID: NSView] = [:]
   /// The card layers showing each page now (a pane can be drawn twice for a moment: the one in a window takes the cards).
   private static var layers: [UUID: [WeakLayer]] = [:]
   private struct WeakLayer { weak var view: PageCardsLayerView? }
@@ -58,10 +58,7 @@ enum PageCards {
     if presenter.current == nil {
       hosts.removeValue(forKey: tabID)?.removeFromSuperview()
     } else if hosts[tabID] == nil {
-      let host = NSHostingView(rootView: PageCardsRoot(tabID: tabID, presenter: presenter, app: nil, style: .pane, inBrowserWindow: true,
-                                                       keysBlocked: false))
-      host.sizingOptions = []
-      host.safeAreaRegions = []
+      let host = makeHost(tabID: tabID, presenter: presenter)
       host.autoresizingMask = [.width, .height]
       hosts[tabID] = host
       hostsMade += 1
@@ -103,7 +100,7 @@ enum PageCards {
   }
 
   /// The hosting view of `tabID`'s cards, while one is up.
-  static func host(for tabID: UUID) -> NSHostingView<PageCardsRoot>? { hosts[tabID] }
+  static func host(for tabID: UUID) -> NSView? { hosts[tabID] }
 
   /// The page's browser went (freed, snoozed, a new browser for it, or closed): what it was asking goes, answered as a
   /// click beside it does. Its pop-up stays open with it, unseen, and shows again when it does (its list stays for it).
@@ -144,37 +141,11 @@ enum PageCards {
   }
 }
 
-/// The card layer of a page's place (a pane, a mini-window's page, HTML full screen): the top of it, taking clicks and
-/// hover only while the page shown has a card up, then over the whole page.
-struct PageCardsLayer: NSViewRepresentable {
-  let tabID: UUID?
-  /// The page's place's corners: the dim stays inside them.
-  var cornerRadius: CGFloat = 0
-  var style: PageCardsRoot.Style = .pane
-  /// Something of the place's own is over the page's card (a mini-window's Peek or "Open subpage?", a command modal
-  /// shown there): the card doesn't take Return or Esc.
-  var keysBlocked = false
-  @Environment(AppState.self) private var app
-
-  func makeNSView(context: Context) -> PageCardsLayerView { PageCardsLayerView() }
-
-  func updateNSView(_ view: PageCardsLayerView, context: Context) {
-    view.layer?.cornerRadius = cornerRadius
-    view.show(tabID, app: app, style: style, keysBlocked: keysBlocked)
-  }
-
-  static func dismantleNSView(_ view: PageCardsLayerView, coordinator: ()) { view.show(nil, app: nil, style: .pane, keysBlocked: false) }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: PageCardsLayerView, context: Context) -> CGSize? {
-    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
-  }
-}
-
 /// Holds the shown page's cards (`PageCards.host(for:)`), the size of the page's place; empty, it isn't hit.
 final class PageCardsLayerView: NSView {
   private(set) var tabID: UUID?
   private weak var app: AppState?
-  private var style: PageCardsRoot.Style = .pane
+  private var style: PageCardStyle = .pane
   private var keysBlocked = false
 
   override init(frame: NSRect) {
@@ -220,7 +191,7 @@ final class PageCardsLayerView: NSView {
   /// Clicks and hover go through while no card shows.
   override func hitTest(_ point: NSPoint) -> NSView? { subviews.isEmpty ? nil : super.hitTest(point) }
 
-  func show(_ tabID: UUID?, app: AppState?, style: PageCardsRoot.Style, keysBlocked: Bool) {
+  func show(_ tabID: UUID?, app: AppState?, style: PageCardStyle, keysBlocked: Bool) {
     if tabID != self.tabID {
       PageCards.layer(self, shows: tabID, previous: self.tabID)
       self.tabID = tabID
@@ -256,12 +227,7 @@ final class PageCardsLayerView: NSView {
       host.frame = bounds
       addSubview(host)
     }
-    let inBrowserWindow = window is MainWindow
-    let root = host.rootView
-    if root.app !== app || root.style != style || root.inBrowserWindow != inBrowserWindow || root.keysBlocked != keysBlocked {
-      host.rootView = PageCardsRoot(tabID: tabID, presenter: root.presenter, app: app, style: style, inBrowserWindow: inBrowserWindow,
-                                    keysBlocked: keysBlocked)
-    }
+    PageCards.update(host, app: app, style: style, inBrowserWindow: window is MainWindow, keysBlocked: keysBlocked)
     if attaching { focusCardField() }
   }
 
@@ -274,7 +240,7 @@ final class PageCardsLayerView: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + (tries == 4 ? 0 : 0.08)) { [weak self] in
       MainActor.assumeIsolated {
         guard let self, let window = self.window, let host = self.subviews.first, let app = self.app, let tabID = self.tabID,
-              PageCardsRoot.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: self.keysBlocked) else { return }
+              PageCards.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: self.keysBlocked) else { return }
         if let responder = window.firstResponder as? NSView, responder.isDescendant(of: host) { return }
         if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, (editor.delegate as? NSView)?.isDescendant(of: host) == true { return }
         var fields: [NSTextField] = []
@@ -293,81 +259,19 @@ final class PageCardsLayerView: NSView {
   }
 }
 
-/// What a page's card layer draws: the page dimmed (only the page) and its top card, as the window's modal layer drew
-/// them over the window, sized to the page's place. Its keys (Return, Esc) are the focused page's alone: in split view
-/// the other page's card waits for a click on it.
-struct PageCardsRoot: View {
-  enum Style { case pane, miniWindow }
-
-  let tabID: UUID
-  let presenter: ModalPresenter
-  let app: AppState?
-  let style: Style
-  /// Shown in a browser window's pane (else a mini-window's or full screen's page, the only one there).
-  let inBrowserWindow: Bool
-  /// Something of the place's own is over the card (`PageCardsLayer.keysBlocked`).
-  let keysBlocked: Bool
-
-  var body: some View {
-    if let app {
-      GeometryReader { proxy in
-        if let modal = presenter.current {
-          ZStack {
-            backdrop
-              .contentShape(Rectangle())
-              // Pointer action: backdrop-click
-              .onTapGesture { ModalLayer.backdropTapped(modal, in: presenter, app: app) }
-            PresentedModalView(modal: modal, presenter: presenter, popupSize: popupSize(in: proxy.size),
-                               popupLimit: popupLimit(in: proxy.size))
-          }
-          .frame(width: proxy.size.width, height: proxy.size.height)
-          .environment(\.modalCardRoom, style == .pane ? Self.paneCardWidth(in: proxy.size.width) : proxy.size.width - 40)
-          .transition(.opacity)
-        }
-      }
-      .environment(\.modalTakesKeys, Self.takesKeys(app, tabID: tabID, inBrowserWindow: inBrowserWindow, keysBlocked: keysBlocked))
-      .environment(\.colorScheme, app.palette.resolvedColorScheme)
-      .environment(app)
-      .environment(app.palette)
-      .environment(app.library)
-      .ignoresSafeArea()
-    }
-  }
-
-  @ViewBuilder
-  private var backdrop: some View {
-    switch style {
-    case .pane: Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
-    case .miniWindow: Color.black.opacity(0.1)
-    }
-  }
-
+extension PageCards {
   /// The margin kept beside a card in a pane too narrow for a pop-up card's smallest size
-  /// (`PresentedModalView.popupMinimum`): the narrowest side pane. The card fits the pane (a pop-up's action bar over its
+  /// (`PopupCardMetrics.minimum`): the narrowest side pane. The card fits the pane (a pop-up's action bar over its
   /// right edge).
   static let paneCardMargin: CGFloat = 8
 
-  /// The widest a card can be in a pane `width` wide: the usual margin each side (`PresentedModalView.popupMargin`)
+  /// The widest a card can be in a pane `width` wide: the usual margin each side (`PopupCardMetrics.margin`)
   /// wherever a pop-up card's smallest size fits; in a narrower pane, the pane's width less `paneCardMargin` each side,
   /// however narrow. A card is never wider than its pane: a pop-up's (`popupLimit`), and a site's question's or an
-  /// alert's (`ContentModalCard`, 300 to 460 wide, through `modalCardRoom`). A mini-window's cards are no wider than its page
-  /// less 20 pt each side, as over the mini-window.
+  /// alert's (`ContentModalCard`, 300 to 460 wide, through `modalCardRoom`). A mini-window's cards are no wider than its
+  /// page less 20 pt each side, as over the mini-window.
   static func paneCardWidth(in width: CGFloat) -> CGFloat {
-    max(0, max(min(PresentedModalView.popupMinimum.width, width - 2 * paneCardMargin), width - 2 * PresentedModalView.popupMargin))
-  }
-
-  /// The most a pop-up's card can take: in a pane, `paneCardWidth`; in a mini-window, as over the window
-  /// (`PresentedModalView.popupLimit`).
-  private func popupLimit(in size: CGSize) -> CGSize {
-    let limit = PresentedModalView.popupLimit(in: size)
-    guard style == .pane else { return limit }
-    return CGSize(width: Self.paneCardWidth(in: size.width), height: limit.height)
-  }
-
-  /// The standard pop-up card, made smaller to fit a small page (a side pane, a mini-window).
-  private func popupSize(in size: CGSize) -> CGSize {
-    let limit = popupLimit(in: size)
-    return CGSize(width: min(Metrics.popupModalSize.width, limit.width), height: min(Metrics.popupModalSize.height, limit.height))
+    max(0, max(min(PopupCardMetrics.minimum.width, width - 2 * paneCardMargin), width - 2 * PopupCardMetrics.margin))
   }
 
   /// The card the person sees on top takes the keys: not while one of the window's own cards (an agent's question, a
@@ -383,14 +287,20 @@ struct PageCardsRoot: View {
   }
 }
 
-extension EnvironmentValues {
-  /// A card's Return and Esc are taken (`modalKeyHandling`): false for a page's card that isn't the focused page's.
-  @Entry var modalTakesKeys = true
+/// Where a page's cards show: a pane (dims only the page, cards no wider than it), or a mini-window's page.
+enum PageCardStyle { case pane, miniWindow }
+
+/// A pop-up's card, wherever it shows (`PresentedModalView` draws it): the margin kept around it and its smallest size.
+/// Shared, so the side panel's fit (`AppState.fitSideCard`) reads the same numbers.
+enum PopupCardMetrics {
+  static let margin: CGFloat = 16
+  /// The smallest card an extension's popup window gets (its action bar stays over it).
+  static let minimum = CGSize(width: 200, height: 120)
 }
 
 extension AppState {
   /// A click into a page's card (its pop-up's page, a field of its question) makes that page's pane the focused one, as a
-  /// click on the page does: its card then takes the keys (`PageCardsRoot`), and the pop-up's commands (⌘W, ⌘L, the
+  /// click on the page does: its card then takes the keys (`PageCards.takesKeys`), and the pop-up's commands (⌘W, ⌘L, the
   /// action bar's) act on it, not on the other pane's page.
   func focusPane(ofCardResponder responder: NSResponder?) {
     guard let view = responder as? NSView, let layer = PageCardsLayerView.containing(view), let tabID = layer.tabID,

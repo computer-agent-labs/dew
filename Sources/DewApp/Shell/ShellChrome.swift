@@ -486,9 +486,9 @@ struct PresentedModalView: View {
   @Environment(AppState.self) private var app
 
   /// The margin kept around a popup's card and its action bar.
-  static let popupMargin: CGFloat = 16
+  static let popupMargin = PopupCardMetrics.margin
   /// The smallest card an extension's popup window gets (its action bar stays over it).
-  static let popupMinimum = CGSize(width: 200, height: 120)
+  static let popupMinimum = PopupCardMetrics.minimum
 
   /// The most a popup's card can take in an area of `area` (its action bar above it, a margin around).
   static func popupLimit(in area: CGSize) -> CGSize {

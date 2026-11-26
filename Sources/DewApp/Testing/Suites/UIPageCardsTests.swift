@@ -193,7 +193,7 @@ extension UISuites {
         let (grow, growing) = sampleWidths(for: 1.2)
         _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello from the side page') }, 0), 1)")
         try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
-        let need = Metrics.modalWidthSkinny + 2 * PresentedModalView.popupMargin
+        let need = Metrics.modalWidthSkinny + 2 * PopupCardMetrics.margin
         try await ctx.waitUntil("the panel grows for the card", timeout: 4) { pane().width >= need - 0.5 }
         await growing.value
         ctx.expect(grow.seen.count == 2, "the side page resized once as it grew", "\(grow.seen)")
@@ -217,13 +217,13 @@ extension UISuites {
         }
         let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
         // The page as wide as the pop-up asked, with the margins (unless the window's share for the side view stops it).
-        let want = 500 + 2 * PresentedModalView.popupMargin
+        let want = 500 + 2 * PopupCardMetrics.margin
         try await ctx.waitUntil("the panel grows for the pop-up", timeout: 4) {
           abs(pane().width - want) < 1 || (pane().width < want && abs(app.rightPanel.width - app.rightPanel.maxWidth) < 0.5)
         }
         await ctx.sleep(0.6)
         let shown = popup.view.convert(popup.view.bounds, to: nil)
-        ctx.expect(abs(shown.width - min(500, pane().width - 2 * PresentedModalView.popupMargin)) <= 1, "the pop-up as wide as it asked",
+        ctx.expect(abs(shown.width - min(500, pane().width - 2 * PopupCardMetrics.margin)) <= 1, "the pop-up as wide as it asked",
                    "\(shown.width) in a pane \(pane().width)")
         ctx.expectEqual(app.rightPanel.savedWidth, RightPanelState.minWidth, "the person's width is kept, not the grown one")
         ctx.capture(w, "grow-popup-side")
