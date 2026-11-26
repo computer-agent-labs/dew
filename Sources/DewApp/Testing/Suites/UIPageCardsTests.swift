@@ -264,6 +264,39 @@ extension UISuites {
                    "\(widths), its width \(before)")
       }
 
+      // A page that leaves its pane while its alert is up and is answered elsewhere comes back to
+      // fit its pane: what its old pane kept for it is over.
+      try await ctx.step("a side page's alert, popped out and answered in its mini-window, the page back as the side page in a wider panel: it fits its pane, unfilled") {
+        let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
+        _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello again') }, 0), 1)")
+        try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
+        try await ctx.waitUntil("the panel grows for the card", timeout: 4) { !atPersonsWidth() }
+        app.effects.openInMiniWindow(sideTab)
+        try await ctx.waitUntil("the side page is in its mini-window", timeout: 6) {
+          sideTab.liveState.miniWindowID != nil && side.view.window != nil && side.view.window !== w
+        }
+        try ctx.unwrap(PageCards.existingPresenter(for: sideTab.id), "the side page's cards").dismiss()
+        try await ctx.waitUntil("answered in the mini-window", timeout: 4) { !alertUp() }
+        app.effects.returnFromMiniWindow(sideTab)
+        try await ctx.waitUntil("the mini-window closed", timeout: 6) { sideTab.liveState.miniWindowID == nil }
+        app.goToTab(try ctx.unwrap(UUID(uuidString: t["main"]), "main id"))
+        app.actions.setSecondary(sideTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+        app.effects.setSplitScreen(open: true)
+        // Back, and the panel no longer grown for the card it had: a width set while it's grown is the person's over it.
+        try await ctx.waitUntil("the page back as the side page", timeout: 8) {
+          side.view.window === w && app.displayedSecondaryTab === sideTab && app.rightPanel.temporaryWidth == nil
+        }
+        app.rightPanel.width = RightPanelState.minWidth + 120
+        try await ctx.waitUntil("its pane at the wider width", timeout: 4) { container.currentPageSize.width > 250 }
+        try await Task.sleep(for: .milliseconds(800))
+        ctx.expect(side.view.superview === container, "back in the same side pane", "\(String(describing: side.view.superview))")
+        ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "back, the side page fits its pane",
+                   "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
+        ctx.expect(container.layer?.backgroundColor == nil, "back, the pane isn't filled", "\(String(describing: container.layer?.backgroundColor))")
+        app.rightPanel.width = RightPanelState.minWidth
+        try await ctx.waitUntil("the side pane at its narrowest again", timeout: 4) { atPersonsWidth() && pane().width < 200 }
+      }
+
       try await ctx.step("a pop-up asking for 500 pt grows it to that, with the margins; closed, the person's width is back") {
         let child = try ctx.fixture("/popup/child.html", ["via": "grow"])
         _ = try await ctx.js(side, "(window.open(\(ctx.jsString(child.absoluteString)), 'grow', 'popup,width=500,height=600'), 1)", userGesture: true)
