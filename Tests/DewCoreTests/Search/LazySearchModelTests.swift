@@ -189,13 +189,17 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(top(model), ["go", "jump"])
     XCTAssertFalse(rows(model, "Settings").isEmpty, "the setting still listed")
     XCTAssertTrue(rows(model, "Help").isEmpty, "no Dew Agent's Help for a web page")
-    model.setAutocompleteSuggestion(nil)
-    model.searchText = "ask"
-    XCTAssertTrue(model.flatOptions.contains { $0.id == "Mode|ask" }, "Ask Dew's mode by its keyword")
-    model.setAutocompleteSuggestion("ask.com")
-    if top(model).first == "go" {
-      XCTAssertFalse(model.flatOptions.contains { $0.id == "Mode|ask" }, "nor its mode when ask.com completes")
-    }
+    // Ask Dew's keyword: its mode, unless the word completes to a site (ask.com, visited): then no Ask Dew row,
+    // and Tab doesn't open it.
+    context.history.append(HistoryEntry(url: URL(string: "https://ask.com/")!, lastVisitTitle: "Ask", visitScore: 400))
+    let ask = makeModel()
+    ask.searchText = "ask"
+    XCTAssertTrue(ask.flatOptions.contains { $0.id == "Mode|ask" }, "Ask Dew's mode by its keyword")
+    XCTAssertEqual(ask.tabTarget?.mode, .filter(.askDew))
+    ask.setAutocompleteSuggestion("ask.com")
+    XCTAssertEqual(top(ask).first, "go")
+    XCTAssertFalse(ask.flatOptions.contains { $0.id == "Mode|ask" }, "nor its mode when ask.com completes")
+    XCTAssertNotEqual(ask.tabTarget?.mode, .filter(.askDew), "Tab completes the site")
     model.searchText = "new page"
     XCTAssertEqual(top(model), ["search", "dewAgent"])
     XCTAssertEqual(titles(model).first { !$0.isEmpty }, "Commands", "the command named so: its group first")
@@ -392,6 +396,13 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(top(open), ["go"], "a path typed: that path's pages only")
     open.searchText = "github.com/apple/"
     XCTAssertTrue(isJump(open.flatOptions[1], to: other.id), "this path's page")
+
+    // Search under Go to searches what was typed, highlighted or not ("git", not the completed "github.com").
+    open.searchText = "git"
+    open.setAutocompleteSuggestion("github.com")
+    open.highlightedIndex = try XCTUnwrap(open.flatOptions.firstIndex { if case .search = $0.action { return true }; return false })
+    open.recompute(keepingHighlight: true)
+    XCTAssertEqual(open.selectedOption?.action, .search(query: "git"))
 
     // A site whose name only starts alike isn't it ("gitlab.com" has no open page here).
     open.searchText = "gitl"

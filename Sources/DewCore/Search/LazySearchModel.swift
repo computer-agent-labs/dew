@@ -1538,8 +1538,10 @@ public final class LazySearchModel {
        [.askDew, .askHelp].contains(now.action) {
       highlightedIndex = 0
     }
-    // The highlighted Search row searches the inline suggestion.
-    if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true, siteSearch == nil {
+    // The highlighted Search row searches the inline suggestion, unless that's a
+    // site Go to has on top: Search under it searches what was typed ("git", not "github.com").
+    if let suggestion = currentAutocompleteSuggestion, !snapshot.domainSet.contains(suggestion),
+       filterValue?.hasSeparateStructure != true, siteSearch == nil {
       var offset = 0
       for s in built.indices {
         let local = highlightedIndex - offset
@@ -1635,7 +1637,10 @@ extension LazySearchModel {
       return index.map { ($0, mode) }
     }
     let keyword = keywordMode
-    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode) { return keywordTarget(mode) }
+    // (Ask Dew's keyword over a web page, "ask" completing to ask.com: no Ask Dew there, Tab completes the site.)
+    let goesToPage = flatOptions.first.map { if case .goTo = $0.action { return true }; return false } ?? false
+    if let mode = keyword, !Self.isListedSite(mode), !Self.isAppMode(mode),
+       !(goesToPage && mode == .filter(.askDew)) { return keywordTarget(mode) }
     if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
     // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
     if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
