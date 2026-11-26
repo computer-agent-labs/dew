@@ -1813,7 +1813,7 @@ final class TabRuntimeTests: XCTestCase {
     let permission = ahead.simulatePermissionRequest([.notifications])
     XCTAssertTrue(host.dialogs.isEmpty, "nothing shown over the page on screen")
     XCTAssertEqual(dialog.response?.accept, false, "the dialog answered")
-    XCTAssertEqual(permission.decision, .deny)
+    XCTAssertTrue(permission.dismissedUnseen, "answered no by Dew, not counted toward the site's block")
     let reloads = ahead.reloadCount
     await settle()
 

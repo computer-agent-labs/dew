@@ -1111,9 +1111,16 @@ public final class MockPermissionRequest: PermissionRequest {
   public var canAllowOnce = false
   public private(set) var decision: PermissionDecision?
   public private(set) var remembered = false
+  /// Answered by Dew with nobody looking (`dismissUnseen`): a dismissal that doesn't count toward the site's block.
+  public private(set) var dismissedUnseen = false
   init(origin: URL?, kinds: Set<PermissionKind>) { self.origin = origin; self.kinds = kinds }
   /// A request no page made (UI scenarios, tests).
   public static func make(origin: URL?, kinds: Set<PermissionKind>) -> MockPermissionRequest { .init(origin: origin, kinds: kinds) }
+  public func dismissUnseen() {
+    guard decision == nil else { return }
+    dismissedUnseen = true
+    respond(.dismiss, remember: false)
+  }
   public func respond(_ decision: PermissionDecision, remember: Bool) {
     guard self.decision == nil else { return }
     self.decision = decision; remembered = remember
