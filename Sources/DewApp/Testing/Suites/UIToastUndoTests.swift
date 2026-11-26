@@ -35,6 +35,33 @@ extension UISuites {
       }
     }
 
+    // VoiceOver and the UI tests find a toast by `content.toastStack`: today's stack hands that id to
+    // each element in it (a container's id goes to the elements inside). The AppKit twin had it on a view that isn't an
+    // element, so an assistive app found none while the toast showed (0 elements, 3 expected).
+    // Foreground: the accessibility tree lists only windows on a shown desktop.
+    s.test("toast: an assistive app finds the Mark as done toast by content.toastStack (its icon and title and Undo) and none once it goes",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try await ctx.env.ensureForeground(w)
+      let t = try await ctx.workspace(d, "Toast reader", tree: [("a", []), ("b", [])])
+      let page = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      await d.e2eSelectTab(id: t["a"])
+      app.toasts.clearAll()
+      try await ctx.waitUntil("no toast has the id before", timeout: 3) { Self.axToastStack().isEmpty }
+      app.actions.removeTab(page)
+      // Read while it shows (it goes by itself 2.5 s after it came).
+      try await ctx.waitUntil("an assistive app finds the toast", timeout: 2) { !Self.axToastStack().isEmpty }
+      await ctx.sleep(0.2)
+      let found = Self.axToastStack()
+      ctx.log("content.toastStack: \(found.map { "\($0.role) \"\($0.text)\"" }.joined(separator: ", "))")
+      ctx.expectEqual(found.map(\.role).sorted(), ["AXButton", "AXImage", "AXStaticText"], "its icon, title and Undo, nothing else")
+      ctx.expect(found.contains { $0.role == "AXStaticText" && $0.text.contains("Marked as done") }, "the title is a text")
+      ctx.expect(found.contains { $0.role == "AXButton" && $0.text.contains("Undo") }, "Undo is a button")
+      app.toasts.clearAll()
+      try await ctx.waitUntil("none once the toast has gone", timeout: 3) { Self.axToastStack().isEmpty }
+    }
+
     // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
     // the move stays for Undo to take back. Runs the commands, so it needs no key window.
     s.test("undo: Reopen closed page brings back the page marked done, and leaves what was done since",
@@ -66,5 +93,27 @@ extension UISuites {
       env.run(.undoLastAction, keyboardShortcut: true)
       try await ctx.waitUntil("Undo takes the move back", timeout: 3) { b.workspace === home }
     }
+  }
+
+  /// The elements an assistive app reads in this app's windows (`AXUIElementCreateApplication`) whose id is
+  /// `content.toastStack`: role and words (title, description, value). Pages' own trees are skipped.
+  @MainActor static func axToastStack() -> [(role: String, text: String)] {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    var found: [(role: String, text: String)] = []
+    func walk(_ e: AXUIElement, _ depth: Int) {
+      guard depth < 80 else { return }
+      let role = attr(e, kAXRoleAttribute) as? String ?? ""
+      if attr(e, kAXIdentifierAttribute) as? String == "content.toastStack" {
+        let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }
+        found.append((role, words.joined(separator: " | ")))
+      }
+      guard role != "AXWebArea" else { return }
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }
+    }
+    walk(AXUIElementCreateApplication(getpid()), 0)
+    return found
   }
 }
