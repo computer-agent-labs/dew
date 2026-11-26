@@ -25,3 +25,12 @@ extension ExtensionsSystem {
     return count
   }
 }
+
+extension ExtensionsSystem {
+  /// The pill's extensions for the workspace in front (`ExtensionPillLayout`).
+  func pillLayout(in workspaceID: UUID) -> ExtensionPillLayout {
+    let current = workspaceID == currentWorkspaceID
+    return ExtensionPillLayout(pinned: model.pinnedExtensions(in: workspaceID).map(\.id), open: openExtensionID(in: workspaceID),
+                               newlyInstalled: current ? model.newlyInstalledID : nil)
+  }
+}

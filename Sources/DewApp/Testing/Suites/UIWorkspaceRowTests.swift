@@ -533,14 +533,14 @@ extension UISuites {
 
       try await openSettings()
       if let found = windowShowing("workspaceSettings.addExtension") { _ = ctx.capture(found.0, "workspace-settings-extensions") }
-      // The badge pins it to the title, and again unpins it; the settings stay open.
+      // The badge pins it to the top bar, and again unpins it; the settings stay open.
       for pinned in [true, false] {
         let (pw, badge) = try ctx.unwrap(windowShowing("workspaceSettings.extensionPin.\(probe.id)"), "the pin badge")
         await E2EInput.click(at: NSPoint(x: badge.midX, y: badge.midY), in: pw)
         try await ctx.waitUntil(pinned ? "the badge pins it" : "the badge unpins it", timeout: 2) {
           model.isPinned(probe.id, in: wsID) == pinned
         }
-        try await ctx.waitUntil(pinned ? "its icon on the title" : "its icon off the title", timeout: 2) {
+        try await ctx.waitUntil(pinned ? "its icon in the top bar" : "its icon out of the top bar", timeout: 2) {
           (E2EViewFrames.frame("extension.pinned.\(home.ws).\(probe.id)", in: w) != nil) == pinned
         }
         ctx.expect(app.currentWorkspace?.liveState.editingAttribute != nil, "the settings stay open")
@@ -561,7 +561,7 @@ extension UISuites {
       try await ctx.waitUntil("the + menu closes", timeout: 2) { menus.closed > closedBefore }
       try await ctx.waitUntil("the settings are still open", timeout: 2) { app.currentWorkspace?.liveState.editingAttribute != nil }
 
-      // A click on the tile opens the extension, from the title (the settings close first).
+      // A click on the tile opens the extension, from the top bar (the settings close first).
       let (tw, tile) = try ctx.unwrap(windowShowing("workspaceSettings.extension.\(probe.id)"), "the probe's tile")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: tw)
       try await ctx.waitUntil("the tile opens the extension and the settings close", timeout: 5) {

@@ -118,8 +118,8 @@ extension ExtensionsSystem: ExtensionDefaultsProviding {
     env.modals.present(.sensitiveOperation(SensitiveOperation(
       title: "Set \(info.name) as your default \(isPasswordManager ? "password manager" : "ad blocker")?",
       message: isPasswordManager
-        ? "The extension will be pinned to your left panel, and you will be able to open it quickly by hitting P."
-        : "The extension will be pinned to your left panel.",
+        ? "The extension will be pinned to your top bar, and you will be able to open it quickly by hitting P."
+        : "The extension will be pinned to your top bar.",
       icon: .symbol(isPasswordManager ? "key.fill" : "shield.checkerboard"),
       buttons: [ModalButton(title: "", style: .mainAction) { [weak self] in
         if isPasswordManager { self?.setDefaultPasswordManager(id) } else { self?.setDefaultAdBlocker(id) }
