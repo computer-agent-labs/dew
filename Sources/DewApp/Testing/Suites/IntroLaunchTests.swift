@@ -15,8 +15,9 @@ import UniformTypeIdentifiers
 /// - a Keychain box for a read of the copy's own (SecurityAgent's "… wants to use your confidential information stored
 ///   in …": an item made here that only `security` may read, which the copy reads at that moment from a background
 ///   thread, `--intro-watch-keychain`, as the engine reads its "Safe Storage" key). It outlives the copy that asked
-///   (seen 2026-11-25), so it's taken away by ending the SecurityAgent that shows it, by its process id (the Mac
-///   queue's way: that answers nothing).
+///   (seen in tests), so it's taken away by ending the SecurityAgent that shows it, by its process id (the test
+///   Macs' way: that answers nothing), and only once the box is read, through Accessibility, to name this launch's
+///   own item: another app's box is never ended.
 /// Nothing is ever pressed: each prompt is taken away by ending what asked for it, and each has its own time limit in
 /// case this app dies first.
 ///
@@ -421,26 +422,59 @@ enum IntroLaunch {
     var note: CFUserNotification?
     /// The process showing a Keychain box (SecurityAgent).
     var ownerPid: pid_t?
+    /// A Keychain box's item (its service), which the box names: what ties the box to this launch.
+    var service: String?
     var until: Double?
     var ended = false
 
     init(_ kind: Kind) { self.kind = kind }
 
-    /// Ends the process showing a Keychain box: nothing is pressed, and the read that asked fails as if cancelled.
-    static func endBox(_ pid: pid_t) {
-      guard kill(pid, SIGKILL) != 0 else { return }
+    /// A window of `pid` shows `text`, read through Accessibility (the Keychain box names the item it asks for). False
+    /// when this app isn't trusted for Accessibility, or the box can't be read.
+    static func boxShows(_ pid: pid_t, _ text: String) -> Bool {
+      guard AXIsProcessTrusted() else { return false }
+      let app = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(app, 1)
+      var value: CFTypeRef?
+      guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+            let windows = value as? [AXUIElement] else { return false }
+      var left = 400
+      func holds(_ element: AXUIElement) -> Bool {
+        left -= 1
+        guard left > 0 else { return false }
+        for attribute in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+          var found: CFTypeRef?
+          if AXUIElementCopyAttributeValue(element, attribute as CFString, &found) == .success,
+             let string = found as? String, string.contains(text) { return true }
+        }
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children) == .success,
+              let list = children as? [AXUIElement] else { return false }
+        return list.contains(where: holds)
+      }
+      return windows.contains(where: holds)
+    }
+
+    /// Ends the process showing this launch's Keychain box: nothing is pressed, and the read that asked fails as if
+    /// cancelled. Only a box that names this launch's own item (`boxShows`): another app's box, should one come at the
+    /// same moment, is never ended. Whether it was ended.
+    @discardableResult
+    static func endBox(_ pid: pid_t, naming service: String) -> Bool {
+      guard boxShows(pid, service) else { return false }
+      guard kill(pid, SIGKILL) != 0 else { return true }
       let sudo = Process()
       sudo.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
       sudo.arguments = ["-n", "/bin/kill", "-9", "\(pid)"]
       sudo.standardOutput = FileHandle.nullDevice
       sudo.standardError = FileHandle.nullDevice
       if (try? sudo.run()) != nil { sudo.waitUntilExit() }
+      return true
     }
 
     func end() {
       guard !ended else { return }
       ended = true
-      if kind == .keychain, let ownerPid { Self.endBox(ownerPid) }
+      if kind == .keychain, let ownerPid, let service { Self.endBox(ownerPid, naming: service) }
       if let note { CFUserNotificationCancel(note) }
       if let process, process.isRunning { process.terminate() }
       if let watchdog, watchdog.isRunning { watchdog.terminate() }
@@ -449,8 +483,10 @@ enum IntroLaunch {
 
   /// Puts a prompt of `kind` on screen and waits for its window; nil if none came (it's taken away again).
   /// `before`: its owner's windows that were there already (else: those there now).
-  static func raise(_ kind: Kind, _ ctx: E2EContext, before known: Set<Int>? = nil) async -> Raised? {
+  /// `service`: a Keychain box's item, which the box must name to count as this launch's.
+  static func raise(_ kind: Kind, _ ctx: E2EContext, before known: Set<Int>? = nil, service: String? = nil) async -> Raised? {
     let raised = Raised(kind)
+    raised.service = service
     let before = known ?? Set(windows().filter { $0.owner == kind.owner }.map(\.number))
     switch kind {
     case .keychain: break // The copy asks (`--intro-watch-keychain`).
@@ -481,11 +517,20 @@ enum IntroLaunch {
       try? watchdog.run()
       raised.watchdog = watchdog
     }
+    // A Keychain box counts only once it is read to name this launch's item (its text comes a moment after its window):
+    // another app's box, should one come at the same moment, is neither taken for this launch's nor ended by it.
     let came = await ctx.poll(timeout: 8, interval: 0.1) {
-      raised.window = windows().first { $0.owner == kind.owner && !before.contains($0.number) }?.number
+      raised.window = windows().first { window in
+        guard window.owner == kind.owner, !before.contains(window.number) else { return false }
+        guard kind == .keychain, let service else { return true }
+        return Raised.boxShows(window.pid, service)
+      }?.number
       return raised.window != nil
     }
     guard came else {
+      if kind == .keychain {
+        ctx.log("no SecurityAgent box naming this launch's item came (trusted for Accessibility: \(AXIsProcessTrusted()))")
+      }
       raised.end()
       return nil
     }
@@ -619,10 +664,7 @@ enum IntroLaunch {
         let mine = Set(raised.filter { $0.kind == .keychain }.compactMap(\.ownerPid))
         var ended = 0
         for _ in 0..<3 where securityBoxes(since: securityBefore).contains(where: { mine.contains($0.pid) }) {
-          for pid in mine {
-            Raised.endBox(pid)
-            ended += 1
-          }
+          for pid in mine where Raised.endBox(pid, naming: keychainService) { ended += 1 }
           await ctx.sleep(1.5)
         }
         let removed = tool("/usr/bin/security", ["delete-generic-password", "-s", keychainService])
@@ -689,7 +731,8 @@ enum IntroLaunch {
       // Prompts due now, and those whose time is up.
       while let next = pending.first, let at = next.at, clock >= at {
         pending.removeFirst()
-        if let prompt = await raise(next.kind, ctx, before: next.kind == .keychain ? securityBefore : nil) {
+        if let prompt = await raise(next.kind, ctx, before: next.kind == .keychain ? securityBefore : nil,
+                                    service: next.kind == .keychain ? keychainService : nil) {
           prompt.until = next.until
           raised.append(prompt)
         } else {
