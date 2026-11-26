@@ -121,6 +121,54 @@ final class ShadowWiringTests: E2ESuiteProvider {
           await ctx.sleep(0.6)
         }
       }
+      // In a window little wider than the bar, its shadow ended at the window's side in a hard line.
+      s.test("Lazy Search in a narrow window: its shadow fades out before the window's side", timeout: 120,
+             requires: [.shellDriver, .commandDriver, .fixtures, .realEngine, .captures]) { ctx in
+        if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+        let (d, w) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        let ids = try await ctx.workspace(d, "Shadow narrow", tree: [("a", [])])
+        let tabID = try ctx.unwrap(ids["a"], "tab")
+        try await ctx.clickRow(d, w, tabID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let saved = w.frame, scheme = app.colorScheme
+        ctx.onCleanup {
+          env.modals.dismiss()
+          w.setFrame(saved, display: true)
+          app.colorScheme = scheme
+        }
+        app.colorScheme = .light
+        // A known wide start, so the card's own width is measured, not one the window already cut.
+        let visible = try ctx.unwrap(w.screen?.visibleFrame, "the screen")
+        w.setFrame(NSRect(x: visible.minX, y: saved.minY, width: min(visible.width, 1200), height: saved.height), display: true)
+        await ctx.sleep(0.8)
+        env.modals.present(.lazySearch(LazySearchRequest()))
+        try await ctx.waitUntil("Lazy Search open", timeout: 3) { UIAnchors.frame("lazySearch.card", in: w) != nil }
+        let wide = try ctx.unwrap(UIAnchors.frame("lazySearch.card", in: w), "the card")
+        try ctx.require(wide.width + 20 < min(visible.width, 1200), "the card is narrower than the wide window")
+        // 10 pt each side: well inside the shadow's reach (blur 12, 2 right).
+        w.setFrame(NSRect(x: visible.minX, y: saved.minY, width: wide.width + 20, height: saved.height), display: true)
+        await ctx.sleep(1)
+        let card = try ctx.unwrap(UIAnchors.frame("lazySearch.card", in: w), "the card")
+        let side = w.contentLayoutRect.width
+        ctx.expect(abs(card.width - wide.width) <= 0.5 && abs(card.minX - 10) <= 1.5 && abs((side - card.maxX) - 10) <= 1.5,
+                   "the bar keeps its width with 10 pt each side",
+                   String(format: "card %.0f wide (was %.0f), %.1f left, %.1f right", card.width, wide.width, card.minX, side - card.maxX))
+        guard let image = E2ECapture.windowImage(w), let pixels = WindowPixels(image, window: w) else {
+          ctx.expect(false, "a capture")
+          return
+        }
+        // Each side's last column beside the card against the same column well under the card (y up). A shadow only
+        // darkens, and the frosted backdrop's own colour drifts a level or two down the window, so only darker counts.
+        let ys = stride(from: card.minY + 20, through: card.maxY - 20, by: 6).map { $0 }
+        for (name, x) in [("left", CGFloat(1.5)), ("right", side - 1.5)] {
+          let beside = pixels.meanLevel(xs: [x], ys: ys)
+          let under = pixels.meanLevel(xs: [x], ys: [card.minY - 70, card.minY - 76, card.minY - 82])
+          ctx.expect(beside >= 0 && under >= 0 && under - beside <= 1.5, "no shadow left at the window's \(name) side",
+                     String(format: "beside the card %.2f, under it %.2f (levels)", beside, under))
+        }
+      }
     }]
   }
 }
