@@ -71,15 +71,15 @@ extension UISuites {
         !page.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(page) ?? false)
       }
       app.toasts.clearAll()
-      // Today's keeps the three while the card slides out (a blank AXUnknown it leaves after is skipped by the read).
+      // Its three elements can stay while the card slides out (a blank AXUnknown left after is skipped by the read).
       try await ctx.waitUntil("none of its elements once it goes", timeout: 3) { Self.axToastStack().isEmpty }
     }
 
-    // How long the Mark as done toast stays (measured: ~5.4 s up in the AppKit app, ~3.0 s
-    // in today's). It goes `ToastCenter.dismissDelay` (2.5 s) after it came, then its card slides down; hovering the stack
-    // pauses that, and leaving it starts the 2.5 s again. Each: from `removeTab` to the toast gone from `app.toasts` and to
-    // its card gone from the screen (`toastCardDrawn`), within 0.3 s of today's.
-    s.test("toast life: with the pointer away the Mark as done toast goes 2.5 s after it came and its card slides away",
+    // How long the Mark as done toast stays (measured: ~5.4 s up, ~3.0 s expected). It
+    // goes `ToastCenter.dismissDelay` (1.5 s) after it came, then its card slides down; hovering the
+    // stack pauses that, and leaving it starts the 1.5 s again. Each: from `removeTab` to the toast gone from
+    // `app.toasts` and to its card gone from the screen (`toastCardDrawn`), within 0.3 s.
+    s.test("toast life: with the pointer away the Mark as done toast goes 1.5 s after it came and its card slides away",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -96,7 +96,7 @@ extension UISuites {
 
     // A pointer resting where the stack comes up: on the card, the stack takes it as hovered as the card comes up under
     // it (today's too: hover at 0.02 s, a test Mac, 26 Nov), and the toast stays until the pointer moves off; just off the
-    // card (above it, where Clear all comes after a hover, or beside it) it isn't on the stack, and the toast goes 2.5 s
+    // card (above it, where Clear all comes after a hover, or beside it) it isn't on the stack, and the toast goes 1.5 s
     // after it came. Foreground: the real pointer stays put while the stack comes up under it (a background run's pointer
     // only moves).
     s.test("toast life: with the pointer resting where the stack comes up the toast goes as today's (on the card it waits for the pointer to move off)",
@@ -134,9 +134,9 @@ extension UISuites {
       await E2EInput.hover(to: away, in: w)
     }
 
-    // Hovering pauses it; leaving starts the full 2.5 s again: it goes 2.5 s after the pointer left the stack, to the
+    // Hovering pauses it; leaving starts the full 1.5 s again: it goes 1.5 s after the pointer left the stack, to the
     // page's middle or just beside its card.
-    s.test("toast life: hovered then left the Mark as done toast goes 2.5 s after the pointer leaves",
+    s.test("toast life: hovered then left the Mark as done toast goes 1.5 s after the pointer leaves",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
