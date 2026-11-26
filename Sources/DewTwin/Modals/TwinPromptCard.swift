@@ -185,6 +185,28 @@ final class TwinPromptCard: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Today's prompt sets its id on the card from outside (`ContentModalCard { … }.accessibilityIdentifier("modal.httpAuth")`),
+  /// a container that isn't an element: each element in it carries the id (`TwinAccessibility.identified`). Set by the
+  /// prompts checked against today's tree; the others keep their elements' own ids.
+  var handsIdentifier = false
+
+  /// The icon (a layer) to VoiceOver, made once.
+  private var iconElement: NSAccessibilityElement?
+
+  override func accessibilityChildren() -> [Any]? {
+    let children = super.accessibilityChildren() ?? []
+    guard handsIdentifier else { return children }
+    // Today's card first reads its icon (`ContentIconPrime`): a symbol an image named as it ("Lock", or its name when it
+    // has no description), an emoji a text.
+    var elements = TwinAccessibility.unignored(children)
+    if let iconSpec, !icon.frame.isEmpty,
+       let element = TwinAccessibility.iconElement(iconSpec, parent: self, frame: icon.frame, reuse: iconElement, namesUnnamed: true) {
+      iconElement = element
+      elements.insert(element, at: 0)
+    }
+    return TwinAccessibility.identified(accessibilityIdentifier(), elements)
+  }
+
   /// A command dialog (`ModalDialogView`) tags no title frame, as today's: only `ContentModalCard` does.
   func untagTitle() { E2EViewFramesTwin.untag(title) }
 
@@ -545,7 +567,13 @@ final class TwinPromptCard: NSView {
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
-    var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    var isEnabled = true {
+      didSet {
+        guard isEnabled != oldValue else { return }
+        TwinPointer.refresh(self)
+        setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
+      }
+    }
     /// A `.disabled(_:)` look (`StandardButtonStyle.disabledOpacity`, 0.5): SwiftUI's `.opacity` on the button's views
     /// fades each part on its own, the fill (a layer at that opacity) and the title, glyph and key caps each over it; the button's own `alphaValue` faded them as one picture (the editor's Reset).
     var partsOpacity: CGFloat = 1 { didSet { if partsOpacity != oldValue { needsLayout = true } } }
@@ -593,6 +621,10 @@ final class TwinPromptCard: NSView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// A button to VoiceOver, named by its title: its words and key caps aren't texts of their own (today's `Button`;
+    /// axids 26 Nov: "Log In", no children).
+    override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
 
     override var isFlipped: Bool { true }
 
@@ -780,6 +812,13 @@ final class TwinPromptCard: NSView {
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
+    }
+
+    /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).
+    override func accessibilityPerformPress() -> Bool {
+      guard isEnabled, window != nil, TwinAccessibility.isDrawn(self) else { return false }
+      spec.action()
+      return true
     }
   }
 }
@@ -1029,7 +1068,7 @@ final class TwinConfirmationItems: NSView {
     if let moreLabel {
       moreLabel.font = .systemFont(ofSize: 13)
       moreLabel.textColor = .tertiaryLabelColor
-      moreLabel.setAccessibilityIdentifier("modal.confirmation.more")
+      TwinAccessibility.setIdentifier("modal.confirmation.more", on: moreLabel)
       addSubview(moreLabel)
     }
   }
@@ -1108,7 +1147,6 @@ enum TwinActionColors {
     case .cancelAction, .surpriseDanger: fill = background.highlighted(.low)
     case .touchIdAction: fill = .labelColor
     case .mildDanger: fill = .mildDanger
-    @unknown default: fill = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1)
     }
     let hovered: NSColor
     switch role {
@@ -1116,14 +1154,12 @@ enum TwinActionColors {
     case .cancelAction: hovered = background.highlighted(.mild)
     case .touchIdAction: hovered = NSColor.labelColor.opacity(0.8)
     case .mildDanger, .surpriseDanger: hovered = NSColor.mildDanger.opacity(0.8)
-    @unknown default: hovered = NSColor(srgbRed: 0x44 / 255, green: 0x19 / 255, blue: 0x49 / 255, alpha: 1).opacity(0.8)
     }
     let ink: NSColor
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: ink = background
     case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
     case .touchIdAction: ink = .staticBackground
-    @unknown default: ink = .white
     }
     return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
   }

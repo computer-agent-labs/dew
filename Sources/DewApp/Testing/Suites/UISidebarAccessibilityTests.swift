@@ -38,4 +38,22 @@ extension UISuites {
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
   }
+
+  /// The words (title, description, value) of every element an assistive app reads with `identifier`.
+  @MainActor static func axWords(_ identifier: String) -> [String] {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    var found: [String] = []
+    func walk(_ e: AXUIElement, _ depth: Int) {
+      guard depth < 80 else { return }
+      if attr(e, kAXIdentifierAttribute) as? String == identifier {
+        found.append([kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.joined(separator: " "))
+      }
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] { walk(child, depth + 1) }
+    }
+    walk(AXUIElementCreateApplication(getpid()), 0)
+    return found
+  }
 }

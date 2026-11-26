@@ -132,7 +132,7 @@ final class TwinMoveLinkRulesModal: NSView {
       targets.append(target)
       button.target = target
       button.action = #selector(TwinLinkRulesView.Target.run)
-      button.setAccessibilityIdentifier(id)
+      TwinAccessibility.setIdentifier(id, on: button)
       E2EViewFramesTwin.tag(button, id)
       column.addSubview(button)
       rows.append((button, indent, gap))
