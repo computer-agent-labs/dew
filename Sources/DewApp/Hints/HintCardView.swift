@@ -4,8 +4,8 @@ import SwiftUI
 
 // The Tips cards: one card in two sizes, built from Dew's own parts. The hint card is
 // the small size, the tour's the large one (`TourCardView`); both are this file's pieces.
-// - The surface is a toast's: the frame's glass with the frame's own fill (`Palette.frameGlassFillOpacity`) and the
-//   rows' emboss. No tint over it, no outline round it, no rail.
+// - The surface is a toast's: Dew's Liquid Glass (`FrameGlass`) tinted with `palette.background` (65 % light / 85 %
+//   dark / Ink glass in incognito) and the rows' emboss. No rim, no gradient, no rail.
 // - The title is the setup's face (the brand font bold, `SetupTitle`), the words the system's, as on the setup's steps.
 // - The last row is the same on both sizes (`HintActions`): the quiet action as words at the left ("Later", "Skip
 //   tour"), the main one a small flat button at the right ("Got it!", "Show me", "Done"): the setup's pair.
@@ -38,12 +38,6 @@ struct HintInk {
   /// The glyph on its soft disc: the card's colour, where it reads.
   var discInk: Color
 
-  /// Clear neutral glass fill: warm paper in light mode, warm-neutral charcoal in dark mode (never tinted with
-  /// Magic's wallpaper/accent `palette.background`, matching Sign-In and Lazy Search's clear glass).
-  static let lightGlassFill = Color.staticBackground
-  static let darkGlassFill = Color(red: 47 / 255, green: 45 / 255, blue: 46 / 255)
-  static let glassSurface = Color.dynamic(light: lightGlassFill, dark: darkGlassFill)
-
   /// On the frame's glass, for a card whose colour is `colour` (the accent; a tour step's): the labels' ink, the colour
   /// on the main button with `onAccentFill` on it.
   @MainActor
@@ -52,16 +46,17 @@ struct HintInk {
     return HintInk(title: .primary, body: Color.primary.opacity(increasedContrast ? 1 : 0.8), mainFill: colour,
                    mainLabel: onAccentFill(palette, on: colour, increasedContrast: increasedContrast),
                    quietLabel: Color.primary.opacity(increasedContrast ? 1 : 0.7),
-                   discInk: colour.readable(on: glassSurface, minimum: increasedContrast ? 7 : 3))
+                   discInk: colour.readable(on: palette.background, minimum: increasedContrast ? 7 : 3))
   }
 
   /// Ink on a part filled with the accent or a tour step's colour ("Got it!", "Start browsing", the glyph, the ✓):
-  /// `Color.staticBackground` (warm paper `#FFFCFA` in light, dark ink `#15171E` in dark — matching setup/sign-in
-  /// actions and never taking Magic's tinted `palette.background`, which turned purple on light wallpapers). With
-  /// Increase Contrast its lightness moves until it reads at 7:1 on `fill` (`Color.readable`); the fill is never reshaded.
+  /// `Color.staticBackground` in Magic mode (outside incognito, where `palette.background` tints with the wallpaper or
+  /// page colour and turned button labels purple), and `palette.background` everywhere else (Light, Dark, Auto, Custom
+  /// themes, and incognito). With Increase Contrast its lightness moves until it reads at 7:1 on `fill`
+  /// (`Color.readable`); the fill is never reshaded.
   @MainActor
   static func onAccentFill(_ palette: Palette, on fill: Color? = nil, increasedContrast: Bool = false) -> Color {
-    let base = Color.staticBackground
+    let base = palette.setting == .magic && !palette.incognito ? Color.staticBackground : palette.background
     return increasedContrast ? base.readable(on: fill ?? palette.accent, minimum: 7) : base
   }
 }
@@ -228,13 +223,16 @@ struct HintDisc: View {
   }
 }
 
-/// A card's background: a toast's (`ToastCardBackground`), in the card's shape: the frame's glass with the frame's own
-/// fill and the rows' emboss, and nothing else. No colour is washed or glowed over it (no
-/// gradients; a first version had the member card's glow under the words). With Reduce Transparency, or where the OS
-/// has no Liquid Glass, the fill is solid.
+/// A card's background: a toast's (`ToastCardBackground`), in the card's shape: Dew's Liquid Glass (`FrameGlass`)
+/// tinted with `palette.background` (65 % light / 85 % dark / Ink glass in incognito) and the rows' emboss, and
+/// nothing else. No rim, no gradient or colour wash (no gradients; 2026-11-17: no all-round
+/// contact line on raised cards). In full screen, with Reduce Transparency, or where our glass can't draw, the fill is
+/// solid `palette.background` (with a 0.5 pt inner hairline in light mode; dark already has `HintEmboss`'s white
+/// hairline).
 ///
-/// The glass is there, whole, from the entrance's first frame; the fill and the emboss come in over it (design
-/// A card fading in as one let the page's sharp text show through it, like a cross-fade).
+/// The glass and its tint (`FrameGlass`) are there, whole, from the entrance's first frame (fading
+/// the glass let the page's sharp text show through, and keeping the fill inside `FrameGlass` lets Increase Contrast's
+/// edge draw over the tint); `HintEmboss` and the words fade in over it (`HintAppears`).
 struct HintCardSurface: View {
   let shape: HintCardShape
   var backdrop: NSImage?
@@ -244,32 +242,32 @@ struct HintCardSurface: View {
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
   var body: some View {
-    let solid = reduceTransparency || !LiquidGlass.isAvailable
-    let dark = colorScheme == .dark
+    let solid = !palette.glassFrame || reduceTransparency || MaxGlass.drawsFlat
     ZStack {
       if !solid {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
-          // Liquid Glass lights its own edge all the way round, which read as an even rim. The
-          // rows' emboss is the only light a card has: the glass is laid a little past the card's outline and cut
-          // back to it, so its lit edge falls outside the cut.
-          if HintLook.glassEdge == .clip {
-            Color.clear.liquidGlass(in: HintCardShape(side: shape.side, tip: shape.tip, outset: 4)).clipShape(shape)
-          } else {
-            Color.clear.liquidGlass(in: shape)
-          }
+          FrameGlass(fill: palette.background, shape: shape,
+                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
         }
-        // No fade: there or not.
+        // No fade: glass and tint appear whole on frame 0.
         .opacity(stage == .hidden ? 0 : 1)
         .animation(nil, value: stage)
+        Color.clear
+          .modifier(HintEmboss(shape: shape))
+          .modifier(HintAppears(stage: stage))
+      } else {
+        shape.fill(palette.background)
+          .overlay {
+            if colorScheme != .dark {
+              // 0.5 pt inner hairline in light solid fallback (dark already has HintEmboss's white hairline).
+              shape.stroke(Color.primary.opacity(0.3), lineWidth: 1)
+                .clipShape(shape)
+            }
+          }
+          .modifier(HintEmboss(shape: shape))
+          .modifier(HintAppears(stage: stage))
       }
-      // Clear neutral glass over Liquid Glass: warm paper in light mode, warm-neutral charcoal in dark mode at Dew's
-      // standard glass fill opacity (`Palette.glassFillOpacity`: 65 % light / 85 % dark), with no wallpaper/accent tint.
-      let cardFill = dark ? HintInk.darkGlassFill : HintInk.lightGlassFill
-      let fillOpacity = solid ? 1.0 : Palette.glassFillOpacity(dark: dark)
-      shape.fill(cardFill.opacity(fillOpacity))
-        .modifier(HintEmboss(shape: shape))
-        .modifier(HintAppears(stage: stage))
     }
     .allowsHitTesting(false)
   }
@@ -466,7 +464,7 @@ struct HintBodyText: View {
   var body: some View {
     let font = Font.system(size: size)
     let emphasisFont = Font.system(size: size, weight: .semibold)
-    let emphasisInk = (keyFill ?? palette.accent).readable(on: HintInk.glassSurface, minimum: contrast == .increased ? 7 : Contrast.text)
+    let emphasisInk = (keyFill ?? palette.accent).readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text)
     let space = (size * 0.25).rounded()
     // 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
     // Only balance centred copy (e.g. finale); left-aligned cards and toasts fill their full text column naturally.
@@ -528,7 +526,7 @@ struct HintKeyCap: View {
       DewKeyCap(key: key, size: size, fill: colour)
     case .tint:
       DewKeyCap(key: key, size: size, fill: colour.opacity(0.15),
-                   ink: colour.readable(on: HintInk.glassSurface, minimum: contrast == .increased ? 7 : Contrast.text))
+                   ink: colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
     case .neutral:
       let more = contrast == .increased
       DewKeyCap(key: key, size: size, fill: Color.primary.opacity(more ? 0.14 : 0.08), ink: Color.primary.opacity(more ? 1 : 0.85),

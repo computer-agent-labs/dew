@@ -1737,13 +1737,40 @@ extension UISuites {
       }
     }
 
-    /// The window as captured, with the card's panel drawn over it from its own views: in an automated run the window
-    /// server's picture of the panel has the glass but not the words (they come in on an animation that a window off the
-    /// shown screen never plays), while a drawing of its views has them as they are now.
+    /// Our own windows (front to back) composed by WindowServer within `w`'s frame
+    /// (`CGWindowListCreateImageFromArray`), opt-in via `DEW_E2E_HINT_COMPOSITE=1` only (never in background mode,
+    /// and never touching `E2ECapture.screenCaptureAllowed` or other apps' windows).
+    @MainActor func compositeOwnWindows(_ w: NSWindow, panel: NSWindow?) -> CGImage? {
+      guard !E2EBackground.enabled,
+            ProcessInfo.processInfo.environment["DEW_E2E_HINT_COMPOSITE"] == "1",
+            let primary = NSScreen.screens.first,
+            let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
+      typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
+      let fn = unsafeBitCast(sym, to: Fn.self)
+      var windows: [NSWindow] = []
+      if let panel, panel.isVisible { windows.append(panel) }
+      windows.append(w)
+      var values = windows.map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
+      guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
+      let rect = CGRect(x: w.frame.minX, y: primary.frame.maxY - w.frame.maxY, width: w.frame.width, height: w.frame.height)
+      let bestResolution: UInt32 = 1 << 3
+      return fn(rect, array, bestResolution)?.takeRetainedValue()
+    }
+
+    /// Captures the window with any floating card panel over it. When `DEW_E2E_HINT_COMPOSITE=1` is set in a foreground
+    /// run, uses WindowServer's own-window composite so live GPU-composited `MaxGlass` blur shows honestly; otherwise
+    /// falls back to in-process `drawnWindowImage` (`cacheDisplay`) and labels the output `-flat` so flat layout
+    /// captures are never mistaken for live glass.
     @MainActor func filmCapture(_ ctx: E2EContext, _ w: NSWindow, _ name: String) {
+      let panel = cardPanel(w)
+      if let composed = compositeOwnWindows(w, panel: panel), let png = E2ECapture.pngData(composed) {
+        _ = ctx.attach(png, name: E2EContext.slug(name) + ".png")
+        return
+      }
       guard let base = E2ECapture.windowImage(w) else { return ctx.log("FILM capture \(name): no image") }
       var image = base
-      if let panel = cardPanel(w), let card = E2ECapture.drawnWindowImage(panel),
+      var usedFlatCard = false
+      if let panel, let card = E2ECapture.drawnWindowImage(panel),
          let space = CGColorSpace(name: CGColorSpace.sRGB),
          let draw = CGContext(data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
@@ -1752,8 +1779,10 @@ extension UISuites {
         let f = w.convertFromScreen(panel.frame)
         draw.draw(card, in: CGRect(x: f.minX * scale, y: f.minY * scale, width: f.width * scale, height: f.height * scale))
         image = draw.makeImage() ?? base
+        usedFlatCard = true
       }
-      if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: E2EContext.slug(name) + ".png") }
+      let slug = E2EContext.slug(name) + (usedFlatCard ? "-flat" : "") + ".png"
+      if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: slug) }
     }
 
     /// The card that's up, once its words are in (the glass is there from its first frame, the words come over it),
@@ -2362,6 +2391,223 @@ extension UISuites {
             hints.showForScenario(compact: nil, in: app)
             _ = await ctx.poll(timeout: 2) { hints.footerCard == nil }
             await ctx.sleep(0.2)
+          }
+        }
+      }
+    }
+
+    s.test("tips-glass-proof: live MaxGlass blur, tint parity, Magic, Incognito, Custom, solid fallback, tour, and Lazy Search side tip",
+           timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let wasClassic = app.preferences.classicSidebar
+      let wasScheme = app.preferences.colorScheme
+      let wasCustom = app.preferences.customTheme
+      let wasAppearance = NSApp.appearance
+      let wasGlassFrame = app.palette.glassFrame
+      let frame = w.frame
+      let previousWorkspace = app.currentWorkspace
+      var extraOverlays: [NSView] = []
+      var postedToasts: [String] = []
+      ctx.onCleanup {
+        for v in extraOverlays { v.removeFromSuperview() }
+        for id in postedToasts { app.toasts.dismiss(id: id) }
+        hints.showForScenario(card: nil)
+        hints.showForScenario(tour: nil)
+        hints.showForScenario(compact: nil, in: app)
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.commandSystem?.env.modals.dismiss()
+        if let previousWorkspace, app.library.workspaces.contains(previousWorkspace) {
+          app.actions.hints.automated { app.actions.goToWorkspace(previousWorkspace, userInitiated: false) }
+        }
+        app.setBoolPreference(.classicSidebar, wasClassic)
+        app.preferences.colorScheme = wasScheme
+        app.customTheme = wasCustom
+        NSApp.appearance = wasAppearance
+        app.updatePalette()
+        app.palette.glassFrame = wasGlassFrame
+        w.setFrame(frame, display: true)
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      let screen = w.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+      let wide = min(1440, screen.width - 10)
+      w.setFrame(NSRect(x: max(screen.minX, min(frame.minX, screen.maxX - wide)), y: frame.minY,
+                        width: max(frame.width, wide), height: max(frame.height, min(840, screen.height - 10))), display: true)
+      let ws = try await ctx.workspace(d, "GlassProof", tree: [("PR 812: sync fix – GitHub", []), ("Q4 Roadmap – Figma", [])])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws.ws) }
+      await ctx.sleep(0.5)
+
+      @MainActor func logRect(_ label: String, panel: NSWindow? = nil, toastID: String? = nil, extraFrameID: String? = nil) {
+        var parts = ["name=\(label)", "win=\(Int(w.frame.width))x\(Int(w.frame.height))", "scale=\(w.backingScaleFactor)"]
+        if let panel {
+          let f = w.convertFromScreen(panel.frame)
+          parts.append("panel=\(Int(f.minX)),\(Int(f.minY)),\(Int(f.width)),\(Int(f.height))")
+        }
+        if let toastID, let tf = E2EViewFrames.frame("toast.\(toastID)", in: w) {
+          parts.append("toast=\(Int(tf.minX)),\(Int(tf.minY)),\(Int(tf.width)),\(Int(tf.height))")
+        }
+        if let extraFrameID, let ef = E2EViewFrames.frame(extraFrameID, in: w) {
+          parts.append("\(extraFrameID)=\(Int(ef.minX)),\(Int(ef.minY)),\(Int(ef.width)),\(Int(ef.height))")
+        }
+        ctx.log("GLASS_PROOF " + parts.joined(separator: " "))
+      }
+
+      @MainActor func showFindCard(_ tok: Int) async -> NSWindow? {
+        guard let model = hints.cardModel(.findPage, token: tok, window: w.windowNumber) else { return nil }
+        hints.showForScenario(card: model)
+        _ = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
+        await ctx.sleep(0.55)
+        return cardPanel(w)
+      }
+
+      @MainActor func clearCard() async {
+        hints.showForScenario(card: nil)
+        _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
+        await ctx.sleep(0.25)
+      }
+
+      // 1. Dense black-on-white PopoverGlassText behind Find card (shown vs dismissed, light & dark) for the blur ratio.
+      var tok = 9700
+      for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        await ctx.sleep(0.4)
+        tok += 1
+        if let panel = await showFindCard(tok), let content = w.contentView {
+          let underRect = content.convert(w.convertFromScreen(panel.frame.insetBy(dx: -40, dy: -40)), from: nil)
+            .intersection(content.bounds)
+          let under = PopoverGlassText(frame: underRect)
+          content.addSubview(under, positioned: .above, relativeTo: nil)
+          extraOverlays.append(under)
+          await ctx.sleep(0.5)
+          logRect("proof-\(mode)-text-shown", panel: panel)
+          filmCapture(ctx, w, "proof-\(mode)-text-shown")
+          await clearCard()
+          logRect("proof-\(mode)-text-dismissed")
+          filmCapture(ctx, w, "proof-\(mode)-text-dismissed")
+          under.removeFromSuperview()
+          extraOverlays.removeAll { $0 === under }
+        }
+      }
+
+      // 2. Real page + sticky Toast beside Find card: Light, Dark, Magic Light (lavender), Magic Dark (indigo).
+      let toastVariants: [(String, ColorSchemeSetting, Bool, PageColors?)] = [
+        ("light-toast", .light, false, nil),
+        ("dark-toast", .dark, true, nil),
+        ("magic-light-toast", .magic, false,
+         PageColors(sampledTop: RGBA(r: 0.88, g: 0.82, b: 0.98), themeColor: RGBA(r: 0.88, g: 0.82, b: 0.98),
+                    background: RGBA(r: 0.92, g: 0.88, b: 0.99), accentOverride: RGBA(r: 0.45, g: 0.25, b: 0.82))),
+        ("magic-dark-toast", .magic, true,
+         PageColors(sampledTop: RGBA(r: 0.14, g: 0.11, b: 0.24), themeColor: RGBA(r: 0.14, g: 0.11, b: 0.24),
+                    background: RGBA(r: 0.12, g: 0.10, b: 0.21), accentOverride: RGBA(r: 0.65, g: 0.48, b: 0.98))),
+      ]
+      for (slug, scheme, dark, pageColors) in toastVariants {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        if let pageColors { app.palette.apply(page: pageColors) }
+        await ctx.sleep(0.45)
+        let tid = "glass-proof-\(slug)"
+        _ = app.toasts.post(Toast(id: tid, title: "Glass parity", text: "Toast beside tip card", sticky: true))
+        postedToasts.append(tid)
+        _ = await ctx.poll(timeout: 3) { E2EViewFrames.frame("toast.\(tid)", in: w) != nil }
+        tok += 1
+        let panel = await showFindCard(tok)
+        logRect("proof-\(slug)", panel: panel, toastID: tid)
+        filmCapture(ctx, w, "proof-\(slug)")
+        await clearCard()
+        app.toasts.dismiss(id: tid)
+        postedToasts.removeAll { $0 == tid }
+        await ctx.sleep(0.25)
+      }
+
+      // 3. Incognito (InkGlass) + Custom theme (Dusk) + Solid fallback (full screen, light & dark).
+      let incog = app.actions.createWorkspace(title: "GlassProof Private", icon: Workspace.incognitoIcon,
+                                              isPrivate: true, closesWhenEmpty: false, goTo: true)
+      ctx.onCleanup { app.actions.deleteWorkspace(incog, undoable: false, userInitiated: false) }
+      await ctx.sleep(0.45)
+      tok += 1
+      let incogPanel = await showFindCard(tok)
+      logRect("proof-incognito", panel: incogPanel)
+      filmCapture(ctx, w, "proof-incognito")
+      await clearCard()
+      if let reg = app.library.workspaces.first(where: { $0.id.uuidString == ws.ws }) {
+        app.actions.hints.automated { app.actions.goToWorkspace(reg, userInitiated: false) }
+      }
+      await ctx.sleep(0.35)
+
+      NSApp.appearance = NSAppearance(named: .darkAqua)
+      app.customTheme = CustomTheme.default.taking(CustomTheme.gradientPresets[4])
+      app.preferences.colorScheme = .custom
+      app.updatePalette()
+      await ctx.sleep(0.4)
+      tok += 1
+      let customPanel = await showFindCard(tok)
+      logRect("proof-custom-dusk", panel: customPanel)
+      filmCapture(ctx, w, "proof-custom-dusk")
+      await clearCard()
+
+      for dark in [false, true] {
+        let mode = dark ? "dark" : "light"
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.preferences.colorScheme = dark ? .dark : .light
+        app.updatePalette()
+        app.palette.glassFrame = false
+        await ctx.sleep(0.4)
+        tok += 1
+        let solidPanel = await showFindCard(tok)
+        logRect("proof-solid-\(mode)", panel: solidPanel)
+        filmCapture(ctx, w, "proof-solid-\(mode)")
+        await clearCard()
+      }
+      app.palette.glassFrame = wasGlassFrame
+
+      // 4. Walkthrough TourCard in Light and Magic Light (verifies button ink & tour glass).
+      if let env = app.commandSystem?.env {
+        for (slug, scheme, pageColors) in [
+          ("tour-light", ColorSchemeSetting.light, Optional<PageColors>.none),
+          ("tour-magic-light", ColorSchemeSetting.magic,
+           Optional(PageColors(sampledTop: RGBA(r: 0.88, g: 0.82, b: 0.98), themeColor: RGBA(r: 0.88, g: 0.82, b: 0.98),
+                               background: RGBA(r: 0.92, g: 0.88, b: 0.99), accentOverride: RGBA(r: 0.45, g: 0.25, b: 0.82)))),
+        ] {
+          NSApp.appearance = NSAppearance(named: .aqua)
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          if let pageColors { app.palette.apply(page: pageColors) }
+          await ctx.sleep(0.35)
+          env.run(.restartWalkthrough)
+          _ = await ctx.poll(timeout: 6) { hints.tourCard?.hidden == false && cardPanel(w) != nil }
+          await ctx.sleep(0.6)
+          logRect("proof-\(slug)", panel: cardPanel(w))
+          filmCapture(ctx, w, "proof-\(slug)")
+          if hints.isTourRunning { hints.send(.tourSkip) }
+          _ = await ctx.poll(timeout: 3) { cardPanel(w) == nil }
+          await ctx.sleep(0.25)
+        }
+
+        // 5. Lazy Search side tip (in-window, captured with [w] alone) in light & dark.
+        if let system = app.commandSystem {
+          for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            app.preferences.colorScheme = dark ? .dark : .light
+            app.updatePalette()
+            await ctx.sleep(0.35)
+            hints.reset()
+            env.run(.lazySearch)
+            _ = await ctx.poll(timeout: 3) { system.currentLazySearchModel != nil }
+            if let model = system.currentLazySearchModel {
+              model.searchText = "yt"
+              _ = await ctx.poll(timeout: 3) { E2EViewFrames.frame("lazySearch.sideTip", in: w) != nil }
+              await ctx.sleep(0.45)
+              logRect("proof-lazyside-\(mode)", extraFrameID: "lazySearch.sideTip")
+              filmCapture(ctx, w, "proof-lazyside-\(mode)")
+            }
+            env.modals.dismiss()
+            _ = await ctx.poll(timeout: 2) { env.modals.modal == nil }
+            await ctx.sleep(0.25)
           }
         }
       }

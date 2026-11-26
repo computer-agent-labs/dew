@@ -61,7 +61,7 @@ final class HintPresenter {
       }
       let words = parts.map { part in
         switch part {
-        case .text(let text): text
+        case .text(let text), .emphasis(let text): text
         case .keys(let keys): keys.joined(separator: " ")
         case .icon(let name): name == "done" ? "check mark" : "More"
         }
@@ -629,7 +629,7 @@ final class HintPresenter {
     // (`WorkspaceActionsRow.height`.)
     case .tidyBroom, .clearButton: TabListRowMetrics.actionsHeight
     // (In the sidebar's bottom bar a corner button; in the workspace column, a tile.)
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 24
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 24
     case .nowPlayingCard: 34
     case .sidebarParts: 120
     case .sidebarLocked: 30
@@ -654,7 +654,7 @@ final class HintPresenter {
     case .sidebarParts, .nowPlayingCard: 12
     case .sidebarLocked, .sidebarPages, .sidebarSide: 10
     case .practiceDoneButton: Metrics.tabActionCornerRadius
-    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton: 10
+    case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     case .dewAgentSetupPrompt: 13.5
     }
   }
@@ -712,7 +712,7 @@ final class HintPresenter {
     panel.takesPointer()
     if panel.parent !== window {
       panel.parent?.removeChildWindow(panel)
-      window.addChildWindow(panel, ordered: .above)
+      window.addChildPanel(panel, ordered: .above)
     }
     panel.displayIfNeeded()
     observe(window)
@@ -984,8 +984,14 @@ final class HintOverlayView: NSView {
   private var page: CGRect = .zero
   private var observation: TwinObservation?
   private var on = false
-  /// The palette's colours the card was last drawn in.
-  private var colours: (NSColor, NSColor)?
+  /// The palette's colours and glass/incognito state the card was last drawn in.
+  private struct StyleState: Equatable {
+    var background: NSColor
+    var accent: NSColor
+    var glassFrame: Bool
+    var incognito: Bool
+  }
+  private var styleState: StyleState?
   /// Its window closed: the layer is gone with it, as today's overlay disappears with its root (`onDisappear`).
   private var windowClosed = false
   private var closeWatch: NSObjectProtocol?
@@ -994,9 +1000,11 @@ final class HintOverlayView: NSView {
     var card: HintCardModel?
     var tour: TourCardModel?
     var dark: Bool
-    /// The colours a card is drawn in (today's panel root reads the palette from its environment).
+    /// The colours and glass flags a card is drawn in (today's panel root reads the palette from its environment).
     var background: NSColor?
     var accent: NSColor?
+    var glassFrame: Bool = false
+    var incognito: Bool = false
   }
 
   override var isFlipped: Bool { true }
@@ -1058,18 +1066,22 @@ final class HintOverlayView: NSView {
         guard let self else { return Inputs(dark: false) }
         let palette = self.app.palette
         return Inputs(card: self.app.hints?.card, tour: self.app.hints?.tourCard, dark: palette.resolvedColorScheme == .dark,
-                      background: palette.background, accent: palette.accent)
+                      background: palette.background, accent: palette.accent, glassFrame: palette.glassFrame,
+                      incognito: palette.incognito)
       }, changed: { [weak self] _ in
         guard let self else { return }
-        let colours = (self.app.palette.background, self.app.palette.accent)
-        if colours.0 != self.colours?.0 || colours.1 != self.colours?.1 {
-          self.colours = colours
+        let palette = self.app.palette
+        let style = StyleState(background: palette.background, accent: palette.accent,
+                               glassFrame: palette.glassFrame, incognito: palette.incognito)
+        if style != self.styleState {
+          self.styleState = style
           self.presenter.restyle()
         }
         self.presenter.update(app: self.app, page: self.page)
         self.spotlight.sync(animated: true)
       })
-      colours = (app.palette.background, app.palette.accent)
+      styleState = StyleState(background: app.palette.background, accent: app.palette.accent,
+                              glassFrame: app.palette.glassFrame, incognito: app.palette.incognito)
       presenter.update(app: app, page: page)
     } else if moved {
       presenter.update(app: app, page: page)

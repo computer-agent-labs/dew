@@ -802,7 +802,7 @@ final class HintPresenter {
     panel.takesPointer()
     if panel.parent !== window {
       panel.parent?.removeChildWindow(panel)
-      window.addChildWindow(panel, ordered: .above)
+      window.addChildPanel(panel, ordered: .above)
     }
     panel.displayIfNeeded()
     observe(window)

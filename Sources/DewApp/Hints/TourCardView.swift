@@ -119,7 +119,7 @@ struct TourCardView: View {
               Text(subtitle)
                 .font(.system(size: 13, weight: grey ? .regular : .medium))
                 .foregroundStyle(grey ? Color.primary.opacity(contrast == .increased ? 1 : 0.55)
-                                 : colour.readable(on: HintInk.glassSurface, minimum: contrast == .increased ? 7 : Contrast.text))
+                                 : colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
                 .lineLimit(3)
             }
           }
@@ -197,7 +197,7 @@ struct TourResultLine: View {
   var body: some View {
     Label(text, systemImage: "checkmark.circle.fill")
       .font(.system(size: 14, weight: .medium))
-      .foregroundStyle(colour.readable(on: HintInk.glassSurface, minimum: contrast == .increased ? 7 : Contrast.text))
+      .foregroundStyle(colour.readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text))
       .frame(maxWidth: .infinity, minHeight: HintButtonStyle.height, alignment: .leading)
       .accessibilityIdentifier("tour.card.result")
       .e2eFrame("tour.card.result")
