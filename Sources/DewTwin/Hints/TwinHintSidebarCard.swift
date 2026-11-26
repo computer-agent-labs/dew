@@ -106,6 +106,9 @@ final class TwinLazySearchSideTip: NSView {
   private var reduceTransparency = false
   private var displayFlags: TwinObservation?
   private var paletteWatch: TwinObservation?
+  private var glassChainRetries = 0
+  private var glassMaskSyncedToWindow = false
+  private var lastGlassTopDown: Bool?
 
   private struct PaletteInputs: Equatable {
     var background: NSColor
@@ -249,6 +252,13 @@ final class TwinLazySearchSideTip: NSView {
       glass.frame = cardRect
       glass.outline = .path { rect in shape.path(in: rect) }
       glass.dark = dark
+      glassMaskSyncedToWindow = glass.layer.map { HintCardView.reachesWindow($0) } ?? false
+      lastGlassTopDown = glass.layer.map { MaxGlassOutline.liesTopDown($0) }
+      glassChainRetries = 10
+    } else {
+      glassMaskSyncedToWindow = false
+      lastGlassTopDown = nil
+      glassChainRetries = 0
     }
     veilView.frame = cardRect
     veil.frame = cardRect
@@ -273,7 +283,27 @@ final class TwinLazySearchSideTip: NSView {
       edge.lineWidth = contrastLook.edgeWidth * 2
     }
     CATransaction.commit()
+    syncGlassMask()
     needsLayout = true
+  }
+
+  private func syncGlassMask() {
+    guard usesGlass, let glassLayer = glass.layer else { return }
+    let reached = HintCardView.reachesWindow(glassLayer)
+    let topDown = MaxGlassOutline.liesTopDown(glassLayer)
+    if (reached && !glassMaskSyncedToWindow) || lastGlassTopDown != topDown {
+      glassMaskSyncedToWindow = reached
+      lastGlassTopDown = topDown
+      let shape = HintCardShape(side: side, tip: side == nil ? nil : .centered(tipY))
+      glass.outline = .path { rect in shape.path(in: rect) }
+      glass.needsLayout = true
+    }
+    if !reached, glassChainRetries > 0 {
+      glassChainRetries -= 1
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated { self?.syncGlassMask() }
+      }
+    }
   }
 
   override func layout() {
@@ -281,6 +311,7 @@ final class TwinLazySearchSideTip: NSView {
     let lead = side == .leading ? HintCardMetrics.tipLength : 0
     strip.frame = CGRect(x: lead + 11, y: 9, width: Self.stripWidth, height: max(0, bounds.height - 18))
     beak.frame = CGRect(x: 0, y: max(0, tipY - 1), width: 2, height: 2)
+    syncGlassMask()
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {

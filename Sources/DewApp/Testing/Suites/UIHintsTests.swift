@@ -2575,10 +2575,13 @@ extension UISuites {
           NSApp.appearance = NSAppearance(named: .aqua)
           app.preferences.colorScheme = scheme
           app.updatePalette()
-          if let pageColors { app.palette.apply(page: pageColors) }
-          await ctx.sleep(0.35)
           env.run(.restartWalkthrough)
           _ = await ctx.poll(timeout: 6) { hints.tourCard?.hidden == false && cardPanel(w) != nil }
+          if let pageColors {
+            app.preferences.colorScheme = .magic
+            app.updatePalette()
+            app.palette.apply(page: pageColors)
+          }
           await ctx.sleep(0.6)
           logRect("proof-\(slug)", panel: cardPanel(w))
           filmCapture(ctx, w, "proof-\(slug)")
