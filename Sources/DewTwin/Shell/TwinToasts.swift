@@ -698,7 +698,8 @@ final class TwinToasts: NSView {
 
     /// VoiceOver's press clears, as today's Button does; not while it isn't shown.
     override func accessibilityPerformPress() -> Bool {
-      guard isEnabled, let action else { return false }
+      // Shown and in the tree (a stack faded with its window isn't).
+      guard isEnabled, isAccessibilityElement(), let action else { return false }
       action()
       return true
     }
@@ -816,6 +817,8 @@ final class TwinToasts: NSView {
     private(set) var scale: CGFloat = 1
     /// Sliding out after its toast went (`leave`): it takes no clicks and carries no E2E or anchor id.
     private var leaving = false
+    /// Sliding out (`leave`): its pills take no press.
+    var isLeaving: Bool { leaving }
 
     /// Its toast went: it slides out (the stack's removal) as a view SwiftUI is removing, which takes no hits, and its ids
     /// go at once, as the leaving card is no target. Kept, its `toast.action` was found before the stack had laid out the
@@ -1232,7 +1235,11 @@ final class TwinToasts: NSView {
 
     /// VoiceOver's press does the pill's action (Undo, the second action, ✕, a more pill), as today's Button does; not on a card that isn't shown (leaving, or faded past the third).
     override func accessibilityPerformPress() -> Bool {
-      guard let action, isAccessibilityElement() else { return false }
+      // Not on a card sliding out: its opacity holds while it goes, so the drawn check alone lets a cached press through
+      //.
+      var card: NSView? = superview
+      while let view = card, !(view is Card) { card = view.superview }
+      guard let action, isAccessibilityElement(), (card as? Card)?.isLeaving != true else { return false }
       action()
       return true
     }
