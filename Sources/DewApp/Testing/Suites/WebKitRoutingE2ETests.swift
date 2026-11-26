@@ -172,6 +172,124 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expect(after < 2.5, "released by the new page's draw, before the 3 s backstop", String(format: "%.2f s", after))
       }
 
+      // A page that paints no background shows the engine's base there (white); one that paints
+      // its own covers the whole canvas. A switch mustn't make the new page with the old page's colour as that base:
+      // after a dark page, Hacker News-like pages would have gray sides in that tab and in every page opened from it.
+      // Nor may a WebKit page pin its under-page colour at birth and report it for every later document.
+      s.test("canvas after an engine switch: the Chromium page made by Back is white where a page paints nothing, the page's own colour where it paints one (Chrome's), and its popup is white",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, c) = try await Self.switchedBack(ctx, app, d, w)
+        // Its sized popup (Chromium's OnBeforePopup, the engine's child of this page): white beside the content.
+        _ = try await c.evaluateJavaScript("document.getElementById('pop').click(); 1", userGesture: true)
+        try await ctx.waitUntil("the popup shows", timeout: 10) { Self.shownPopup(app) != nil }
+        let popup = try ctx.unwrap(Self.shownPopup(app), "the popup")
+        ctx.onCleanup { app.runtime.closePopup(popup); app.modals.dismissPopup(browserID: popup.id) }
+        try await ctx.waitUntil("the popup's page loads", timeout: 15) {
+          popup.state.url?.path == "/canvas/unstyled.html" && !popup.state.isLoading && popup.view.window != nil
+        }
+        ctx.expectEqual(popup.pageEngine, .chromium, "the popup: a Chromium page")
+        await Self.expectEdges(ctx, popup.view, .white, "the popup")
+        app.runtime.closePopup(popup)
+        app.modals.dismissPopup(browserID: popup.id)
+        try await ctx.waitUntil("the popup closed", timeout: 5) { Self.shownPopup(app) == nil }
+        // The same page, on through pages that paint nothing, blue (body, root), only a blue theme colour, and dark-scheme.
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        for (page, want) in Self.canvasRows {
+          let b = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/\(page).html", alt: true), in: .chromium)
+          ctx.expect(b === c, "\(page): the same Chromium page (no switch)")
+          await Self.expectEdges(ctx, b.view, want, "Chromium \(page)")
+        }
+        await Self.captureBoth(ctx, app, w, "canvas-switch-back")
+      }
+
+      s.test("canvas in a WebKit page: blue, theme-only, dark-scheme and unstyled pages report and show their own canvas, and its backing follows",
+             timeout: 120, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, b) = try await Self.open(ctx, app, d, w, "/canvas/unstyled.html")
+        ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit")
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        for (page, want) in Self.canvasRows {
+          let now = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/\(page).html"), in: .webkit)
+          ctx.expect(now === b, "\(page): the same WebKit page")
+          // What WebKit reports (Dew's toolbar, Magic and Dew Agent read it) and what backs the view where it hasn't drawn.
+          let reported = await ctx.poll(timeout: 5, interval: 0.1) { want.matches(b.state.pageBackgroundColor) }
+          ctx.expect(reported, "WebKit \(page): the reported page colour is \(want)", "\(b.state.pageBackgroundColor.map { "\($0)" } ?? "none")")
+          let backing = b.view.layer?.backgroundColor.flatMap { NSColor(cgColor: $0)?.usingColorSpace(.sRGB) }
+          ctx.expect(want.matches(backing.map { RGBA(r: $0.redComponent, g: $0.greenComponent, b: $0.blueComponent, a: $0.alphaComponent) }),
+                     "WebKit \(page): the view's backing is \(want)", "\(backing.map { "\($0)" } ?? "none")")
+          if page == "theme-blue" {
+            ctx.expect(Self.Canvas.blue.matches(b.state.themeColor), "the theme colour is reported apart: blue",
+                       "\(b.state.themeColor.map { "\($0)" } ?? "none")")
+          }
+          await Self.expectEdges(ctx, b.view, want, "WebKit \(page)")
+        }
+        await Self.captureBoth(ctx, app, w, "canvas-webkit")
+      }
+
+      s.test("canvas: a ⌘⌥-click Peek from the Chromium page made by Back is white beside its content, and still is once kept as a page (the same page)",
+             timeout: 120, requires: web.union([.foreground])) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let (tab, c) = try await Self.switchedBack(ctx, app, d, w)
+        let mode = app.commandSystem?.env.shortcuts.mappingMode
+        app.commandSystem?.env.setMappingMode(.modern)
+        ctx.onCleanup { if let mode { app.commandSystem?.env.setMappingMode(mode) } }
+        // ⌘⌥-click: Chromium opens it (its OnOpenURLFromTab, the engine's child of this page), Dew shows it in Peek.
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#peek", handle: c), in: w, modifiers: [.command, .option])
+        try await ctx.waitUntil("Peek shows", timeout: 8) { Self.shownPopup(app).map { app.runtime.isPeek($0) } ?? false }
+        let peek = try ctx.unwrap(Self.shownPopup(app), "the Peek")
+        ctx.onCleanup { if Self.shownPopup(app) === peek { app.runtime.closePopup(peek); app.modals.dismissPopup(browserID: peek.id) } }
+        try await ctx.waitUntil("its page loads", timeout: 15) {
+          peek.state.url?.path == "/canvas/unstyled.html" && !peek.state.isLoading && peek.view.window != nil
+        }
+        ctx.expectEqual(peek.pageEngine, .chromium, "the Peek: a Chromium page")
+        await Self.expectEdges(ctx, peek.view, .white, "the Peek")
+        await E2EInput.press(.rightArrow, modifiers: .option, in: w)
+        try await ctx.waitUntil("⌥→ keeps it as a page", timeout: 5) {
+          Self.shownPopup(app) == nil && app.runtime.tab(for: peek).map { $0 !== tab && app.runtime.shownView(for: $0) === peek.view } ?? false
+        }
+        await Self.expectEdges(ctx, peek.view, .white, "the kept page (the Peek's own browser)")
+        await Self.captureBoth(ctx, app, w, "canvas-kept-peek")
+      }
+
+      // A switch back to a dark Chromium page
+      // shows no white frame on the way (the new page starts on white, the old one covers it until it has drawn).
+      s.test("canvas: a switch back from a dark WebKit page to a dark Chromium page shows no white frame", timeout: 90, requires: web) { ctx in
+        let (app, d, w) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let (tab, _) = try await Self.open(ctx, app, d, w, "/canvas/dark.html", alt: true)
+        let webKit = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/dark.html"), in: .webkit)
+        await ctx.sleep(0.5)
+        let rect = webKit.view.convert(webKit.view.bounds, to: nil)
+        guard let sampler = E2EScreenSampler(window: w, rect: rect) else {
+          throw E2EEnvBlocked(description: "no screen sampler for this window")
+        }
+        try await ctx.firstCapture(sampler)
+        // The dark page answers late, as over a network: the new browser's blank first document commits well before it.
+        _ = await f.get("/__next", ["path": "/canvas/dark.html", "delay": "800"])
+        let t0 = ProcessInfo.processInfo.systemUptime
+        app.runtime.goBack(tab)
+        try await ctx.waitUntil("the WebKit page is gone from the window", timeout: 5) { webKit.view.window == nil }
+        let handoff = ProcessInfo.processInfo.systemUptime - t0
+        let chromium = try await Self.navigate(ctx, app, tab, to: f.url("/canvas/dark.html", alt: true), in: .chromium, alreadyGoing: true)
+        ctx.expect(handoff < 2.5, "the old page went once the dark page drew, not at the 3 s backstop",
+                   "\(String(format: "%.0f", handoff * 1000)) ms")
+        await ctx.sleep(0.6)
+        let samples = sampler.stop()
+        ctx.expect(chromium.pageEngine == .chromium, "back in Chromium")
+        let after = samples.filter { $0.time >= t0 }
+        let gaps = zip(after, after.dropFirst()).map { $1.time - $0.time }
+        let worstGap = gaps.max() ?? 0
+        let brightest = after.max { min($0.r, $0.g, $0.b) < min($1.r, $1.g, $1.b) }
+        ctx.log("switch back: \(after.count) captures, worst gap \(String(format: "%.1f", worstGap * 1000)) ms (\(sampler.method)), brightest \(brightest.map { "\($0)" } ?? "none")")
+        ctx.metric("webkit_routing.switch_back_captures", Double(after.count), unit: "count")
+        try ctx.require(after.count >= 10 && worstGap < 0.05, "the sampler kept up (≥10 captures, gaps under 50 ms)",
+                    "\(after.count) captures, worst gap \(String(format: "%.0f", worstGap * 1000)) ms")
+        // The whole pane averages the dark page and its white text: a white frame averages far above it.
+        let white = after.filter { min($0.r, $0.g, $0.b) > 150 }
+        ctx.expect(white.isEmpty, "no white frame between the dark pages", white.prefix(3).map { "\($0) at +\(String(format: "%.0f", ($0.time - t0) * 1000)) ms" }.joined(separator: ", "))
+      }
+
       s.test("the funnel: a WebKit stall loads the page in Chromium by itself (nothing saved); Chromium fails too, the bar offers Safari and another browser", timeout: 180, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)
         var openedApps: [String] = []
@@ -1872,6 +1990,89 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
     await open()
     _ = await ctx.poll(timeout: 6, interval: 0.1) { pick.done }
     return pick.ids
+  }
+
+  // MARK: Canvas
+
+  /// What a page's canvas should be, read from a report (0–1) or a pixel on screen (0–255). Loose on purpose: the
+  /// engines' own dark canvases differ (Chromium 18, WebKit 30), and a window capture goes through colour management.
+  enum Canvas: CustomStringConvertible {
+    case white, blue, dark
+    func matches(_ c: RGBA?) -> Bool {
+      guard let c, c.a >= 0.99 else { return false }
+      switch self {
+      case .white: return min(c.r, c.g, c.b) >= 0.96
+      case .blue: return c.b > 0.6 && c.r < 0.25
+      case .dark: return max(c.r, c.g, c.b) < 0.25
+      }
+    }
+    func matches(_ p: E2ECapture.Pixel) -> Bool {
+      switch self {
+      case .white: return min(p.r, p.g, p.b) > 245
+      case .blue: return p.b > 150 && p.r < 70
+      case .dark: return max(p.r, p.g, p.b) < 64
+      }
+    }
+    var description: String { switch self { case .white: "white"; case .blue: "blue"; case .dark: "dark" } }
+  }
+
+  /// Tests/Fixtures/canvas: a page that paints nothing, a blue body, a blue root, only a blue theme colour, and
+  /// `color-scheme: dark` with no background, and what a page shows beside its content.
+  static let canvasRows: [(String, Canvas)] = [("unstyled", .white), ("body-blue", .blue), ("root-blue", .blue),
+                                               ("theme-blue", .white), ("dark-scheme", .dark), ("unstyled", .white)]
+
+  /// The pixels 4 points in from `view`'s left and right edges, halfway down, as the window shows them, are `want`
+  /// (within 5 s: the page draws).
+  @MainActor static func expectEdges(_ ctx: E2EContext, _ view: NSView, _ want: Canvas, _ what: String) async {
+    var seen = "none"
+    let ok = await ctx.poll(timeout: 5, interval: 0.1) {
+      guard let window = view.window, let image = E2ECapture.windowImage(window),
+            let left = E2ECapture.pixel(in: view, at: NSPoint(x: 4, y: view.bounds.midY), image: image),
+            let right = E2ECapture.pixel(in: view, at: NSPoint(x: view.bounds.width - 5, y: view.bounds.midY), image: image) else { return false }
+      seen = "left \(left), right \(right)"
+      return want.matches(left) && want.matches(right)
+    }
+    ctx.log("\(what): beside the content \(seen)")
+    ctx.expect(ok, "\(what): \(want) beside the content", seen)
+  }
+
+  /// A dark Chromium page (unlisted), a switch to WebKit (a listed page), and Back: the Chromium page the switch back
+  /// made, on the dark page (Tests/Fixtures/canvas/dark.html, its link and popup button).
+  @MainActor static func switchedBack(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, _ w: NSWindow) async throws
+    -> (BrowserTab, any BrowserHandle) {
+    let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+    let (tab, c) = try await open(ctx, app, d, w, "/canvas/dark.html", alt: true)
+    ctx.expectEqual(c.pageEngine, .chromium, "unlisted: Chromium")
+    try await ctx.waitUntil("the dark page's colour is reported", timeout: 10) { Canvas.dark.matches(c.state.pageBackgroundColor) }
+    _ = try await navigate(ctx, app, tab, to: f.url("/canvas/unstyled.html"), in: .webkit)
+    app.runtime.goBack(tab)
+    let back = try await navigate(ctx, app, tab, to: f.url("/canvas/dark.html", alt: true), in: .chromium, alreadyGoing: true)
+    ctx.expect(back !== c, "Back made a new Chromium page (a switch)")
+    return (tab, back)
+  }
+
+  /// `tab`'s page goes to `url` (unless `alreadyGoing`) and shows it, loaded, in `engine`: its page then.
+  @MainActor static func navigate(_ ctx: E2EContext, _ app: AppState, _ tab: BrowserTab, to url: URL, in engine: PageEngine,
+                                  alreadyGoing: Bool = false) async throws -> any BrowserHandle {
+    if !alreadyGoing {
+      let b = try ctx.unwrap(app.runtime.browser(for: tab), "the page")
+      _ = try await b.evaluateJavaScript("setTimeout(() => { location.href = \(quoted(url.absoluteString)); }, 0); 1")
+    }
+    try await ctx.waitUntil("\(url.path) loads in \(engine)", timeout: 20) {
+      guard let now = app.runtime.browser(for: tab) else { return false }
+      return now.pageEngine == engine && now.state.url?.path == url.path && now.state.url?.host == url.host && !now.state.isLoading
+        && now.view.window != nil && app.runtime.shownView(for: tab) === now.view
+        // An engine switch's cover (the page it left, inside the new page's view until that drew) has gone: it takes the
+        // clicks meanwhile.
+        && !now.view.subviews.contains { String(describing: type(of: $0)) == "EngineSwitchCover" }
+    }
+    return try ctx.unwrap(app.runtime.browser(for: tab), "the page")
+  }
+
+  /// The popup or Peek shown over the page, if any.
+  @MainActor static func shownPopup(_ app: AppState) -> (any BrowserHandle)? {
+    if case .popup(let handle, _)? = app.modals.current { return handle }
+    return nil
   }
 
   /// `s` as a JavaScript string literal.

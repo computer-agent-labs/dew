@@ -926,8 +926,9 @@ final class AppState {
     if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
     SwitchCost.measure("focus.content") {
       let browser = runtime.browser(for: tab)
-      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile.
-      browser?.focusContent(unlessMovedFrom: window.firstResponder)
+      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile; a page
+      // under an engine switch's cover, when it shows (`defersFocus`).
+      if !runtime.defersFocus(of: tab, explicit: false, in: window) { browser?.focusContent(unlessMovedFrom: window.firstResponder) }
     }
   }
 

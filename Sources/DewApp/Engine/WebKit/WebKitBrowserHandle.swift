@@ -62,7 +62,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// has the page's focus. A new main document starts them over, as a Chromium page's commit does.
   private var editableFrames: Set<String> = []
 
-  init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, backgroundColor: RGBA, engine: WebKitBrowserEngine) {
+  init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, engine: WebKitBrowserEngine) {
     self.id = id
     self.profile = profile
     self.engine = engine
@@ -77,10 +77,12 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     controller.add(messages, contentWorld: WebKitPageScripts.world, name: WebKitPageScripts.focusHandler)
     let container = WebKitPageContainer(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
     container.wantsLayer = true
-    container.layer?.backgroundColor = backgroundColor.nsColor.cgColor
+    container.layer?.backgroundColor = NSColor.white.cgColor  // until the page reports its own (`refresh`)
     let web = DewWebView(frame: container.bounds, configuration: configuration)
     web.autoresizingMask = [.width, .height]
-    web.underPageBackgroundColor = backgroundColor.nsColor
+    // `underPageBackgroundColor` is never set: WebKit derives it from each document (its root's or body's background,
+    // a `color-scheme: dark` page's dark canvas, else white) and reports it here. Setting it pins it for the view's
+    // life: every later page would report (and bounce over) that colour, and pages that paint no background show it.
     web.allowsBackForwardNavigationGestures = true
     web.allowsMagnification = true
     web.alphaValue = 0
@@ -135,6 +137,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     s.isSecure = certificateWarningURL == nil && webView.url?.scheme == "https" && webView.hasOnlySecureContent
     s.themeColor = webView.themeColor.flatMap(Self.rgba)
     s.pageBackgroundColor = webView.underPageBackgroundColor.flatMap(Self.rgba)
+    if fields.contains(.colors) { updateContainerBackground(s.pageBackgroundColor) }
     s.isFullscreen = webView.fullscreenState == .inFullscreen || webView.fullscreenState == .enteringFullscreen
     // WebKit presents fullscreen itself: the web view moves to its own window, in a Space of its own, and back.
     s.isInOwnFullscreenWindow = webView.fullscreenState != .notInFullscreen
@@ -147,6 +150,15 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     guard next != state else { return }
     state = next
     delegate?.browserDidUpdateState(self, changed: fields)
+  }
+
+  /// What shows behind the web view where it hasn't drawn (before its first draw, a resize strip): the page's colour as
+  /// WebKit reports it, else white, as a Chromium page's host follows its canvas (`DewBrowser.updateHostBackground`).
+  /// Not behind `set`'s equal-state check: a refresh with no change still brings the layer up to date. A view's own
+  /// layer: no implicit animation.
+  private func updateContainerBackground(_ color: RGBA?) {
+    let opaque = color.flatMap { $0.a >= 1 ? $0 : nil } ?? RGBA(r: 1, g: 1, b: 1)
+    view.layer?.backgroundColor = opaque.nsColor.cgColor
   }
 
   private static func rgba(_ color: NSColor) -> RGBA? {
@@ -987,7 +999,7 @@ extension WebKitBrowserHandle: WKUIDelegate {
     case .allow: break
     }
     let child = engine.makePage(configuration: configuration,
-                                config: BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1)), opener: self)
+                                config: BrowserConfig(initialURL: nil, profile: profile), opener: self)
     // Held here until Dew adopts it (the engine keeps its pages weakly); closed when its opener went meanwhile.
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {

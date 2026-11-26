@@ -308,6 +308,9 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
   if (!b) {
     return true;  // Never let Chrome create stray windows for unknown openers.
   }
+  // CEF fills `settings` from the opener's before this call: a popup (and a Document PiP) starts on the page base, not
+  // on whatever the opener's browser was made with (`dew::PageBaseColor`).
+  settings.background_color = dew::PageBaseColor();
   if (target_disposition == CEF_WOD_NEW_PICTURE_IN_PICTURE) {
     // Document Picture-in-Picture: Chrome hosts it in its own always-on-top PiP window.
     CefRefPtr<Client> pip = new Client(nil, Kind::kPictureInPicture);

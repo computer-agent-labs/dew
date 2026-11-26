@@ -832,7 +832,6 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 - (void)hostViewWindowChanged;
 - (void)hostViewVisibilityChanged;
 - (void)ghostContentChanged;
-- (BOOL)hasOpaqueBackground;
 @end
 
 @implementation DewHostView {
@@ -850,8 +849,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 - (BOOL)isOpaque {
-  DewBrowser* owner = self.owner;
-  return !owner || owner.hasOpaqueBackground;
+  return YES;  // its layer is always an opaque colour: the page's canvas or white (`updateHostBackground`)
 }
 
 - (void)setFrameSize:(NSSize)newSize {
@@ -1107,7 +1105,6 @@ static const char kHostWindowLastVisiblePageAt = 0;
   NSView* _container;
   NSView* _compositorView;
   NSView* _webContentsView;
-  NSColor* _backgroundColor;
   BOOL _internal;
   // Web Store installs whose call went on to Chrome, which asks Dew itself (patch 0032): id → the page's icon and manifest.
   NSMutableDictionary<NSString*, NSDictionary*>* _storeInstallsAsked;
@@ -1381,7 +1378,6 @@ static const char kHostWindowLastVisiblePageAt = 0;
                    profileKind:(DewProfileKind)kind
                      profileID:(NSString*)profileID
                 requestContext:(CefRefPtr<CefRequestContext>)requestContext
-               backgroundColor:(NSColor*)backgroundColor
                         active:(BOOL)active
                       internal:(BOOL)internal {
   if ((self = [super init])) {
@@ -1390,7 +1386,6 @@ static const char kHostWindowLastVisiblePageAt = 0;
     _profileKind = kind;
     _profileIdentifier = [profileID copy];
     _requestContext = requestContext;
-    _backgroundColor = backgroundColor ?: NSColor.whiteColor;
     _active = active;
     _internal = internal;
     _title = @"";
@@ -1405,7 +1400,7 @@ static const char kHostWindowLastVisiblePageAt = 0;
                                 : NSMakeSize(800, 600);
     _hostView = [[DewHostView alloc] initWithFrame:NSMakeRect(0, 0, seedSize.width, seedSize.height)];
     _hostView.owner = self;
-    _hostView.layer.backgroundColor = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].CGColor;
+    _hostView.layer.backgroundColor = NSColor.whiteColor.CGColor;  // the page base (`dew::PageBaseColor`) until a page reports its canvas
     _hostView.autoresizesSubviews = YES;
     _container = [[DewPageContainerView alloc] initWithFrame:_hostView.bounds];
     _container.wantsLayer = YES;
@@ -1495,9 +1490,6 @@ static const char kHostWindowLastVisiblePageAt = 0;
 - (DewEngineCore*)engine {
   return _engine;
 }
-- (NSColor*)backgroundColor {
-  return _backgroundColor;
-}
 
 /// What shows behind Chromium's content where it hasn't drawn yet: a page made larger (the sidebar hiding, focus mode
 /// on) is resized at once, and the strip it grows by shows the host until Chromium paints it, a frame or two later on
@@ -1506,7 +1498,7 @@ static const char kHostWindowLastVisiblePageAt = 0;
 /// document keeps the last page's until it reports its own; one that reports none (about:blank, chrome://, extension
 /// pages) has the default from shortly after it has loaded (`onLoadEndMainFrame`).
 - (void)updateHostBackground {
-  NSColor* base = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
+  NSColor* base = NSColor.whiteColor;  // the page base, `dew::PageBaseColor`
   NSColor* canvas = [_canvasColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
   CGColorRef color = (canvas.alphaComponent >= 1 ? canvas : base).CGColor;
   CALayer* layer = _hostView.layer;
@@ -1699,10 +1691,6 @@ static const char kHostWindowLastVisiblePageAt = 0;
 - (BOOL)isClosed {
   return _closed;
 }
-- (BOOL)hasOpaqueBackground {
-  NSColor* srgb = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-  return !srgb || srgb.alphaComponent >= 0.999;
-}
 
 // MARK: Creation
 
@@ -1743,9 +1731,7 @@ static const char kHostWindowLastVisiblePageAt = 0;
 
 - (CefBrowserSettings)browserSettings {
   CefBrowserSettings settings;
-  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
-  settings.background_color = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255),
-                                              (int)(c.blueComponent * 255));
+  settings.background_color = dew::PageBaseColor();
   if (!getenv("DEW_ENGINE_PLAIN_SETTINGS")) {
     settings.chrome_status_bubble = STATE_DISABLED;
     settings.chrome_zoom_bubble = STATE_DISABLED;
@@ -2270,8 +2256,7 @@ static NSURL* WithStandIn(NSURL* url) {
     return;
   }
   [self configureGhostNSWindow:w];
-  NSColor* c = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.whiteColor;
-  cef_color_t bg = CefColorSetARGB(255, (int)(c.redComponent * 255), (int)(c.greenComponent * 255), (int)(c.blueComponent * 255));
+  cef_color_t bg = dew::PageBaseColor();
   window->SetBackgroundColor(bg);
   if (_browserView) {
     _browserView->SetBackgroundColor(bg);
@@ -6906,7 +6891,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                                            profileKind:_profileKind
                                              profileID:_profileIdentifier
                                         requestContext:_requestContext
-                                       backgroundColor:_backgroundColor
                                                 active:YES
                                               internal:_internal];
   child.opener = self;
@@ -6954,7 +6938,6 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                                            profileKind:_profileKind
                                              profileID:_profileIdentifier
                                         requestContext:_requestContext
-                                       backgroundColor:_backgroundColor
                                                 active:disposition != DewDispositionNewBackgroundTab
                                               internal:_internal];
   child.opener = self;
