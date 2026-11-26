@@ -68,6 +68,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let window = MainWindow(contentRect: frame,
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
+    // Early splash windows have no NSWindowController yet; without this, discarding `early` via `early.close()`
+    // before adoption (e.g. expired session / sign-in gate / cold external link) triggers AppKit's extra `-release`
+    // and over-releases `MainWindow` during `_NSWindowTransformAnimation dealloc`.
+    window.isReleasedWhenClosed = false
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.tabbingMode = .disallowed
