@@ -354,7 +354,9 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("agentPermission.scope", in: w) != nil, "the dialog's every-site choice is there")
       // Another process's `dew` while the read waits: it can't click the card (the chat is hidden from agents, and no
       // `dew ui` acts while an ask is open).
-      ctx.expectEqual(await dewArgs(["ui", "click", "20,20"]).status, 1, "dew ui can't click while it's open")
+      let probe = await dewArgs(["ui", "click", "20,20"])
+      ctx.expectEqual(probe.status, 1, "dew ui can't click while it's open")
+      ctx.expect((probe.stderr + probe.stdout).contains("only they can answer"), "refused as the person's to answer", probe.stderr + probe.stdout)
       ctx.expect(permissions.questions.first === first, "the same ask is still open")
       try await E2EWindowHelpers.captureBothAppearances(ctx, w, "dew-ask-in-chat")
 
@@ -386,7 +388,8 @@ extension UISuites {
       result = await running.value
       ctx.expectEqual(result.status, DewCommands.notAllowedCode, "archived: exit 7")
       ctx.expectEqual(ending(third)?.text, "Closed", "its row says it closed")
-      ctx.expect(!permissions.hasOpenQuestion && env.modals.modal == nil, "no question left, no dialog instead")
+      ctx.expect(!permissions.hasOpenQuestion, "no question left")
+      ctx.expect(app.allWindows.allSatisfy { window in window.modals.stack.isEmpty }, "no dialog instead, in any window")
     }
 
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",

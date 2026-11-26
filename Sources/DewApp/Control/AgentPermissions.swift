@@ -175,6 +175,8 @@ final class AgentPermissions {
 
   /// The account's data closes: every ask in a chat goes with it, unanswered (`AppDelegate.closeAccountData`).
   func accountClosing() {
+    // A command still running asks no more in this account's chats: its ask is over before it opens.
+    threadIsKept = { _ in false }
     threadsEnded(Set(((questions as [AgentAsk]) + fileQuestions).compactMap(\.threadID)))
   }
 
@@ -437,21 +439,24 @@ enum AgentPermissionNotification {
     guard Bundle.main.bundleIdentifier != nil else { return }
     let id = identifier(question)
     let askID = question.id
-    let center = UNUserNotificationCenter.current()
     if thread != nil { AgentNotifications.shared.install() }
     let threadText = thread?.uuidString
-    center.getNotificationSettings { settings in
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
       guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
-      let content = UNMutableNotificationContent()
-      content.title = title
-      content.body = "Open Dew to allow or deny it. It's waiting for you."
-      content.userInfo = threadText.map { [AgentNotifications.outsideThreadKey: $0] } ?? ["dewAgentPermission": true]
-      center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in
-        // Answered while macOS was asked: nothing stays up for it.
-        Task { @MainActor in
-          guard (NSApp.delegate as? AppDelegate)?.agentPermissions?.isOpen(id: askID) != true else { return }
-          UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
-          UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+      Task { @MainActor in
+        // Answered while the settings were read: nothing goes up for it.
+        guard (NSApp.delegate as? AppDelegate)?.agentPermissions?.isOpen(id: askID) == true else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = "Open Dew to allow or deny it. It's waiting for you."
+        content.userInfo = threadText.map { [AgentNotifications.outsideThreadKey: $0] } ?? ["dewAgentPermission": true]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { _ in
+          // Answered while it went up: it comes down.
+          Task { @MainActor in
+            guard (NSApp.delegate as? AppDelegate)?.agentPermissions?.isOpen(id: askID) != true else { return }
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id])
+          }
         }
       }
     }
