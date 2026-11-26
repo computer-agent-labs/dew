@@ -39,6 +39,10 @@ final class TwinRootView: NSView {
   private var sideCardFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget
+  /// RootView's `PaneDropTarget`s: the main card takes a dragged side page, the side card a dragged main page, with the
+  /// split screen open (main 0a224a558).
+  private let mainPaneDropTarget: TwinSplitDropTarget
+  private let sidePaneDropTarget: TwinSplitDropTarget
   private let splitHandle: TwinSplitHandle
   /// The override key's dim over the main and side holes, over the cards, under the top bar (RootView's `OverrideDimView`s).
   private let mainDim: TwinOverrideDim
@@ -105,6 +109,8 @@ final class TwinRootView: NSView {
     sidePanel = TwinPanelGlass(app: app)
     sideViews = TwinSideViews(app: app)
     splitDropTarget = TwinSplitDropTarget(app: app)
+    mainPaneDropTarget = TwinSplitDropTarget(app: app, slot: .mainCard)
+    sidePaneDropTarget = TwinSplitDropTarget(app: app, slot: .sideCard)
     splitHandle = TwinSplitHandle(app: app)
     mainDim = TwinOverrideDim(app: app, area: .main)
     sideDim = TwinOverrideDim(app: app, area: .side)
@@ -137,6 +143,8 @@ final class TwinRootView: NSView {
     sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
     addSubview(sideHost)
     addSubview(splitDropTarget)
+    addSubview(mainPaneDropTarget)
+    addSubview(sidePaneDropTarget)
     addSubview(mainDim)
     addSubview(sideDim)
     addSubview(topBar)
@@ -675,6 +683,11 @@ final class TwinRootView: NSView {
     sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
     step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
+    // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
+    step("paneDropTargets") {
+      mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
+      sidePaneDropTarget.place(shown ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+    }
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
     step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
     // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
@@ -1175,7 +1188,8 @@ final class TwinRootView: NSView {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
-        || view === workspaceSwitcher || view === splitDropTarget || view === sideHost {  // neither un-hides itself
+        || view === workspaceSwitcher || view === splitDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
+        || view === sideHost {  // neither un-hides itself
         view.isHidden = false
       }
     }
