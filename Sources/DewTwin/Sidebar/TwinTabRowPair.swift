@@ -559,6 +559,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     guard hypot(point.x - start.x, point.y - start.y) >= 10 else { return }
     wentFar = true
     row?.pairPress(false)
+    TwinTabRow.pairClickForgotten()
     app.dragController.beginTabDrag(side)
   }
 
@@ -572,8 +573,9 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     guard mouseDownPoint != nil, !wentFar, !shown.renaming else { return }
     // AppKit counts two quick clicks as a double-click wherever they land: it's this half's only when both were on it
     // (today's `TapGesture(count: 2)` on the half), never a click on the main page's half and then one here.
-    let bothHere = row?.pairClickEnded(on: .side, clickCount: event.clickCount) ?? true
-    guard !activating else { return }
+    // The window's activating press isn't a click here (today's tap never sees it): it starts no sequence.
+    guard !activating else { TwinTabRow.pairClickForgotten(); return }
+    let bothHere = row?.pairClickEnded(on: .side, clicks: event.clickCount, at: event.timestamp) ?? true
     bringForward()
     // A double-click renames the side page, not in select mode.
     // Pointer action: page-double-click
@@ -613,6 +615,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     field.delegate = self
     addSubview(field)
     renameField = field
+    TwinRenameSession.opened &+= 1
     if focusesNow { TwinRenameFocus.focusNow(field) }
   }
 
@@ -641,8 +644,11 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     needsLayout = true
     guard editing else { return }
     let page = side, typed = renameText.trimmingCharacters(in: .whitespaces), app = self.app
+    let session = TwinRenameSession.opened
     DispatchQueue.main.async {
-      guard app.sidebar.renamingTabID == page.id else { return }
+      // Only this edit's own session: a rename field opened meanwhile (sync moved the page into another row, which opened
+      // its field for the same page) keeps its rename.
+      guard app.sidebar.renamingTabID == page.id, TwinRenameSession.opened == session else { return }
       app.actions.endRename(page, typed: typed)
       app.sidebar.renamingTabID = nil
     }

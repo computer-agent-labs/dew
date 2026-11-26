@@ -794,16 +794,24 @@ final class TwinTabRow: NSView {
   /// A press on the pair's right half presses the whole row (one pill, `TwinPairSideHalf`).
   func pairPress(_ down: Bool) { press(down) }
 
-  /// The half the last click ended on (a pair's row; a plain row's clicks are all its main half's).
-  private var lastClickHalf: TwinPairShown.Half?
+  /// The last click that ended on a page row's half, window-wide (a row's own memory went stale across rows, drags and
+  /// cell reuse): its page, its half and its time.
+  private static var lastClick: (pageID: UUID, half: TwinPairShown.Half, at: TimeInterval)?
 
-  /// A click ended on `half`. True when it may finish a double-click there: a single click, or a second (third…) whose
-  /// click before it ended on the same half. AppKit's `clickCount` runs across views, so a click on one half and a quick
-  /// one on the other read as a double-click; today's two `TapGesture(count: 2)`s each need both taps on their own half.
-  func pairClickEnded(on half: TwinPairShown.Half, clickCount: Int) -> Bool {
-    defer { lastClickHalf = half }
-    return clickCount < 2 || lastClickHalf == half
+  /// A click ended on `half` of this row. True when it may finish a double-click there: a single click, or a second
+  /// (third…) whose click before it ended on the same half of the same row, within the double-click time. AppKit's
+  /// `clickCount` runs across views, so a click on one half and a quick one on the other read as a double-click; today's
+  /// two `TapGesture(count: 2)`s each need both taps on their own half.
+  func pairClickEnded(on half: TwinPairShown.Half, clicks: Int, at time: TimeInterval) -> Bool {
+    let last = Self.lastClick
+    Self.lastClick = (tab.id, half, time)
+    guard clicks >= 2 else { return true }
+    guard let last else { return false }
+    return last.pageID == tab.id && last.half == half && time - last.at <= NSEvent.doubleClickInterval
   }
+
+  /// A drag or the window's activating press ends a click sequence: its next click starts a new one.
+  static func pairClickForgotten() { lastClick = nil }
   /// A button of the pair's right half under the pointer keeps the pair's card away (`pageRowButtonHover(row)`).
   func pairButtonHovered(_ on: Bool) { pageButtonHovered(on) }
 
@@ -2565,6 +2573,7 @@ final class TwinTabRow: NSView {
     field.delegate = self
     addSubview(field)
     renameField = field
+    TwinRenameSession.opened &+= 1
     if focusesNow { TwinRenameFocus.focusNow(field) }
     // A page without a custom title gets Dew Agent's suggestion in the field.
     renameWithDew = false
@@ -2700,6 +2709,7 @@ final class TwinTabRow: NSView {
     if hypot(point.x - start.x, point.y - start.y) >= 10 {
       mouseDownPoint = nil
       press(false)
+      Self.pairClickForgotten()
       app.dragController.beginTabDrag(tab)
     }
   }
@@ -2737,7 +2747,7 @@ final class TwinTabRow: NSView {
     // A pair's row: the row's own click past the pill's middle (its edge beside the right half) is the right half's, and
     // never renames the main page (today's row drops a double-tap past `pairedSideMinX`).
     let half: TwinPairShown.Half = pairHalves && lastPill.map({ point.x >= $0.midX }) == true ? .side : .main
-    let bothHere = pairClickEnded(on: half, clickCount: event.clickCount) && half == .main
+    let bothHere = pairClickEnded(on: half, clicks: event.clickCount, at: event.timestamp) && half == .main
     // Every click of a double-click is a click, as today's Button fires on each release.
     app.clickTabRow(tab, appletOpen: appletOpen)
     // A double click renames (TabRowView's `startRename`), not in select mode, as its second click is let go, after that
@@ -2811,4 +2821,11 @@ private final class SlotHand: NSResponder {
 
   // Pointer action: none — the pointer's look
   override func mouseMoved(with event: NSEvent) { row?.movedPointer(at: event.locationInWindow) }
+}
+
+/// Rename fields opened, app-wide: a deferred save of an edit that ended runs only if no field opened since
+/// (`TwinPairSideHalf.releaseRename`).
+@MainActor
+enum TwinRenameSession {
+  static var opened = 0
 }

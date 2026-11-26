@@ -170,6 +170,10 @@ final class TwinRowInputs {
       if let old = attachTargetID { attachFlags[old]?.on = false }
       attachTargetID = now.attachTargetID
       if let new = now.attachTargetID { attachFlags[new]?.on = true }
+      // A drag's end: flags of pages that are gone (closed, done) go; the rest stay, so no live row loses its flag.
+      if now.attachTargetID == nil, let app {
+        attachFlags = attachFlags.filter { id, flag in flag.on || app.library.tab(withID: id) != nil }
+      }
     }
   }
 
