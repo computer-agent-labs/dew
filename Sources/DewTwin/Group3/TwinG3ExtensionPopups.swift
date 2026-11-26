@@ -1293,6 +1293,8 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
 /// a 1 pt line of primary at 8 %, then the page edge to edge (its bottom corners rounded).
 ///
 /// The glass takes the arrow through a mask over Apple's glass view (SwiftUI's `glassEffect(in:)` takes the shape itself).
+/// The line under the header is lifted over the glass host's fill, as the edge is: a layer added by hand sits under the
+/// subviews' layers, so it lay under the fill and didn't show.
 @MainActor
 final class TwinExtensionPopoverCard: NSView {
   let extensionID: String
@@ -1336,6 +1338,7 @@ final class TwinExtensionPopoverCard: NSView {
     edge.fillColor = nil
     edge.lineWidth = 0.5
     edge.zPosition = 20
+    line.zPosition = 20
     layer?.addSublayer(edge)
     layer?.addSublayer(line)
     addSubview(icon)
