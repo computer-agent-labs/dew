@@ -102,6 +102,14 @@ extension UISuites {
       ctx.expect(mainCard.maxX < sideCard.minX, "the side page is right of the main page",
                  "main \(NSStringFromRect(mainCard)), side \(NSStringFromRect(sideCard))")
       ctx.expect(sideCard.maxX <= width - sidebarWidth + 0.5, "the side card ends where the column starts", NSStringFromRect(sideCard))
+      // The sidebar's buttons still head its column, the toggle on the outer edge (what's under the pointer there logged).
+      if let toggle = E2EViewFrames.frame("topbar.sidebarToggle", in: w), let content = w.contentView {
+        let hit = content.superview?.hitTest(NSPoint(x: toggle.midX, y: toggle.midY))
+        ctx.log("split: toggle \(NSStringFromRect(toggle)), hit \(hit.map { "\(type(of: $0))" } ?? "none")")
+        ctx.expect(toggle.minX > width - sidebarWidth, "in split screen the sidebar's toggle heads its column", NSStringFromRect(toggle))
+      } else {
+        ctx.expect(false, "in split screen the sidebar's toggle is on screen")
+      }
       app.toggleSplitScreen()
       try await ctx.waitUntil("the split screen closes", timeout: 5) { !panel.showing }
       await ctx.sleep(0.6)
