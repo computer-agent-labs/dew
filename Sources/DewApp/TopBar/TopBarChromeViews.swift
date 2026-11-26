@@ -243,10 +243,10 @@ final class PageAddressHandleNSView: TopBarTrackingNSView {
   private var down: NSEvent?
   private var dragging = false
 
-  /// How far the pointer goes before a press is a drag (pt).
-  static let slop: CGFloat = 4
-  /// This handle's (`slop` unless set): a mini-window's is past a click's 3–4 pt wobble, so a click never moves it.
-  var dragSlop = PageAddressHandleNSView.slop
+  /// How far the pointer goes before a press is a drag (pt): past a click's wobble (3.6–5.7 pt measured, 2026-11-25), so
+  /// a click on the title edits the link and never carries the page or moves the window. The main window's and a
+  /// mini-window's alike.
+  static let slop: CGFloat = 6
   /// It takes the first click into an inactive window (a mini-window's: one opened behind by a link drags at once).
   var acceptsFirstClick = false
 
@@ -271,7 +271,7 @@ final class PageAddressHandleNSView: TopBarTrackingNSView {
   override func mouseDragged(with event: NSEvent) {
     guard let down, !dragging else { return }
     let dx = event.locationInWindow.x - down.locationInWindow.x, dy = event.locationInWindow.y - down.locationInWindow.y
-    guard hypot(dx, dy) >= dragSlop, let window else { return }
+    guard hypot(dx, dy) >= Self.slop, let window else { return }
     setPressed(false)
     if pageSpan?.contains(convert(down.locationInWindow, from: nil).x) == true, onDrag?() == true {
       dragging = true

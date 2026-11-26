@@ -235,7 +235,7 @@ final class TwinTabDragPreview: NSView {
     mini.layer?.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(mini.layer!, appearance: appearance, opacity: 0.2)
     if mini.layer?.sublayers?.contains(where: { $0.name == "light" }) != true {
-      for (index, color) in [NSColor.accentComplement, .accentMain, .accentSide].enumerated() {
+      for (index, color) in [NSColor.accentComplement, Swatch.mandarin, .accentSide].enumerated() {
         let light = TwinStillLayer()
         light.name = "light"
         light.backgroundColor = color.cgColor(in: appearance)

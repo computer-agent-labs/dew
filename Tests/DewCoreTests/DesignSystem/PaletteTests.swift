@@ -73,16 +73,45 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentAlt, .accentSide)
   }
 
+  /// Every accent reads alike on a light window's glass, 3:1 at least: mandarin, a light page's own (Magic), a Custom
+  /// theme's; a deep one stays as it is, and dark windows keep theirs.
+  func testEveryAccentReadsOnTheLightGlass() {
+    func lightContrast(_ palette: Palette) -> Double {
+      palette.accent.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass)
+    }
+    let mandarin = Palette(setting: .light)
+    XCTAssertGreaterThanOrEqual(lightContrast(mandarin), 3, "mandarin")
+    let magic = Palette(setting: .magic)
+    let yellow = RGBA(hex: "FFD000")!
+    magic.apply(page: PageColors(themeColor: RGBA(hex: "FFFFFF"), accentOverride: yellow))
+    XCTAssertGreaterThanOrEqual(lightContrast(magic), 2.99, "a light page accent, deepened")
+    let source = try! XCTUnwrap(PageColors(themeColor: RGBA(hex: "FFFFFF"), accentOverride: yellow).accentCandidate())
+    XCTAssertEqual(magic.accent.hsluv(for: Appearances.light).hue, source.hsluv.hue, accuracy: 1, "its hue kept")
+    assertHex(magic.accent.rgba(for: Appearances.dark), source.hex)   // dark windows keep it
+    let deep = Palette(setting: .magic)
+    deep.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
+    let expected = RGBA(hex: "3B5998")!.roundedToAccent(targetSaturation: deep.colorfulTargetSaturation)!
+    assertHex(deep.accent.rgba(for: Appearances.light), expected.hex)   // a deep accent stays as it is
+    let custom = Palette(setting: .custom)
+    // A Custom theme's own accent: an orange (its light accent sits lightest, 66) and a yellow.
+    for hue in [40.0, 87.0] {
+      custom.customTheme = CustomTheme(dots: [.init(hue: hue, chroma: 0.8)], appearance: .light)
+      XCTAssertGreaterThanOrEqual(lightContrast(custom), 2.99, "a Custom theme's own accent, hue \(hue)")
+    }
+  }
+
   func testAccentAltIsAccentRehuedTo273() {
     let palette = Palette(setting: .magic)
     palette.apply(page: PageColors(themeColor: RGBA(hex: "3B5998")))
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness, palette.accent.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
 
-    // No page accent: mandarin re-hued (raw P3 components).
+    // No page accent: the accent re-hued (raw P3 components), so it reads as the accent.
     palette.apply(page: nil)
     XCTAssertEqual(palette.accent, .accentMain)
-    assertHex(palette.accentAlt.rgba(for: Appearances.light), "B7A3FF")
+    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
+    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness,
+                   Color.accentMain.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
     assertHex(palette.accentAlt.rgba(for: Appearances.dark), "C9BBFF")
   }
 
@@ -148,7 +177,10 @@ final class PaletteTests: XCTestCase {
     // A dark average on a dark Mac: the average is the frame.
     assertHex(palette.background.rgba(for: Appearances.dark), "1B2636", tolerance: 0)
     XCTAssertEqual(palette.preferredColorScheme, .dark)
-    assertHex(palette.accent.rgba(for: Appearances.light), "FF6600", tolerance: 0)
+    assertHex(palette.accent.rgba(for: Appearances.dark), "FF6600", tolerance: 0)
+    // A light window reads it a little deeper (3:1 on the light glass), its hue kept.
+    XCTAssertGreaterThanOrEqual(palette.accent.srgbRGBA(for: Appearances.light).contrastRatio(with: Palette.lightGlass), 2.99)
+    XCTAssertEqual(palette.accent.hsluv(for: Appearances.light).hue, RGBA(hex: "FF6600")!.hsluv.hue, accuracy: 1)
     // The title bar takes the dark neutral, with its appearance, whatever appearance resolves it.
     assertHex(palette.titleBar.rgba(for: Appearances.light), RGBA(hex: "1F2536")!.highlighted(.low).hex)
     assertHex(palette.titleBar.rgba(for: Appearances.dark), RGBA(hex: "1F2536")!.highlighted(.low).hex)

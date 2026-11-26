@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// The page's questions group 3 builds (Content/Modals/PromptModalViews.swift's `PromptModalView` cases), each on the
-/// card today's `ContentModalCard` draws (`TwinPromptCard`): sign-in pages (a site's password, another app, a
-/// certificate), a device chooser, a file question, a passkey, and the agents' questions. nil for the others (`TwinPrompts`'s).
+/// card today's `ContentModalCard` draws (`TwinPromptCard`): sign-in pages (a site's password, another app), a device
+/// chooser, a file question, a passkey, and the agents' questions. nil for the others (`TwinPrompts`'s).
 @MainActor
 enum Group3Prompts {
   static func view(for modal: ModalPresenter.Modal, presenter: ModalPresenter, app: AppState) -> NSView? {
@@ -14,19 +14,6 @@ enum Group3Prompts {
       return TwinHTTPAuthModal(app: app, request: request, onDismiss: dismiss)
     case .externalProtocol(let request):
       return TwinExternalProtocolModal(app: app, request: request, onDismiss: dismiss)
-    case .certificate(let request):
-      // `CertificateModalView`: Go back / Continue anyway; Go back only on a host that only allows secure connections
-      // (HSTS, `canProceed`), with the line saying why. Go back leaves the failed load (`returnsToPage`); on a first load
-      // there's nowhere to go, the error card shows, and it says Cancel.
-      let respond = { (proceed: Bool) in
-        request.respond(proceed: proceed)
-        dismiss()
-      }
-      let back = TwinPromptCard.Button(title: request.returnsToPage ? "Go back" : "Cancel", role: .cancelAction) { respond(false) }
-      let buttons = request.canProceed ? [back, TwinPromptCard.Button(title: "Continue anyway", role: .mildDanger) { respond(true) }] : [back]
-      return TwinPromptCard(app: app, title: "This connection is not private", icon: "✋",
-                            text: ErrorPageContent.certificateDescription(host: request.url?.host(), noWayPast: !request.canProceed),
-                            buttons: buttons, identifier: "modal.certificate")
     case .deviceChooser(let request):
       return TwinDeviceChooserModal(app: app, request: request, onDismiss: dismiss)
     case .fileAccess(let question):

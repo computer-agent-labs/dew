@@ -583,6 +583,12 @@ struct PopupModalContainer: View {
       }
       PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
+        .overlay {
+          // A certificate error: the warning over the pop-up's page, as over a page in a pane.
+          if let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+            PopupCertificateWarningView(handle: handle, error: error).id(error)
+          }
+        }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: WindowCorners.style))
         // Saved logins and addresses under the pop-up's focused field (its page's coordinates, top-left), as over a
         // pane's page (`PaneCard.pageOverlays`): the pop-up is a page of its own there (`PasswordsSystem+Popups`).
@@ -671,6 +677,13 @@ struct PeekModalContainer: View {
         PeekBrowserView(handle: handle, presenter: presenter, size: card.size, cornerRadius: radius,
                         opens: AnimationPolicy.app.enabled)
           .frame(width: card.width, height: card.height)
+        // A certificate error: the warning over the Peek's page, as over a page in a pane.
+        if opened, let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+          PopupCertificateWarningView(handle: handle, error: error)
+            .id(error)
+            .frame(width: card.width, height: card.height)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
         // Saved logins and addresses under the Peek's focused field, as over a pop-up's page (`PopupModalContainer`):
         // its page is a page of its own there (`PasswordsSystem+Popups`).
         if let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {

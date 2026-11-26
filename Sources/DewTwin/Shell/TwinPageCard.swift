@@ -87,8 +87,15 @@ final class TwinPageCard: NSView {
   private var dewPageShown: DewPage?
   /// The shown agent page's identity (`ShellExtras.agentPage`): another one is made in its place.
   private var dewPageAgentID: String?
-  /// ⌘F's bar over the page's top, under the band.
+  /// ⌘F's bar over the page's top, under the band, in its clip (`findClip`).
   private var findBar: TwinFindBar?
+  /// PaneContent's find bar's `ZStack(alignment: .top)…clipped().padding(.top, topInset)` (main a9153621f): the page
+  /// below the band, so the bar never shows over the band while it slides. There only while the bar is (or slides out).
+  private var findClip: TwinFindBarClip?
+  /// A closed bar's clip while its bar slides up under the band; gone at once when another bar comes or the page changes.
+  private var leavingFindClip: TwinFindBarClip?
+  /// The animation the change being shown came with (the card's observation), for the find bar's slide.
+  private var changeMotion: Animation?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
   private var slowPage: TwinSlowPageOverlay?
   /// PaneContent's `ProtectedVideoBarOverlay` (`.id(tab.id)`): WebKit routing's bar as the shown page's toast.
@@ -313,7 +320,10 @@ final class TwinPageCard: NSView {
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
     observation = TwinObservation(value: { [weak self] in self?.readPage() ?? TwinReads() }, changed: { [weak self] motion in
-      self?.updatePage(animated: motion != nil)
+      guard let self else { return }
+      self.changeMotion = motion
+      defer { self.changeMotion = nil }
+      self.updatePage(animated: motion != nil)
     })
     page = readPageInputs()
     // The band's tint, re-measured from the page while it runs, and the page it's for: laid out again only when it's
@@ -607,7 +617,9 @@ final class TwinPageCard: NSView {
     let moving: [(NSView?, CGRect, Animation?)] = [
       (poppedOut, cut, peekMotion), (engineFullscreenCard, cut, peekMotion), (errorPage?.view, cut, peekMotion),
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
-      (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
+      (findClip, Self.findClipFrame(inside, band: bandHeight), motion),
+      (leavingFindClip, Self.findClipFrame(inside, band: bandHeight), motion),
+      (findBar, CGRect(x: 0, y: 0, width: inside.width, height: findBar?.height ?? TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
       (prePaint, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion), (agentCursor, contentInClip, motion),
@@ -747,21 +759,72 @@ final class TwinPageCard: NSView {
     return r
   }
 
-  /// PaneContent's find bar: over the page while it's finding, under the band.
-  private func showFindBar(_ tab: BrowserTab) {
+  /// The find bar's clip: the card's inside below the band.
+  private static func findClipFrame(_ inside: CGRect, band: CGFloat) -> CGRect {
+    CGRect(x: 0, y: band, width: inside.width, height: max(0, inside.height - band))
+  }
+
+  /// PaneContent's find bar: over the page while it's finding, under the band. It slides in from under the band and back
+  /// (0.2 s, `FindBarView.slide`) as it opens or closes on the page shown (`FindBarView.setShown`, main a9153621f); another
+  /// page's bar, or none, comes at once (today's pane keeps one bar view across its pages).
+  private func showFindBar(_ tab: BrowserTab, samePage: Bool) {
+    // `changeMotion` already went through the app's policy (`withAppAnimation` in `FindBarView.setShown`).
+    let slide = samePage ? changeMotion : nil
+    let clipFrame = Self.findClipFrame(bounds, band: bandHeight)
+    // Another page: a bar still sliding out goes at once (today's pane swaps its bar view without animation).
+    if !samePage { dropLeavingFindBar() }
     if page.isFinding {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
-        findBar?.removeFromSuperview()
+        dropFindBar(slide: nil)
+        dropLeavingFindBar()
+        let clip = TwinFindBarClip()
+        clip.frame = clipFrame
+        addSubview(clip, positioned: .below, relativeTo: cover)
         let bar = TwinFindBar(app: app, tab: tab)
         bar.onHeightChange = { [weak self] in self?.needsLayout = true }
-        addSubview(bar, positioned: .below, relativeTo: cover)
+        clip.addSubview(bar)
+        findClip = clip
         findBar = bar
+        let shown = CGRect(x: 0, y: 0, width: clipFrame.width, height: bar.height)
+        if let slide {
+          bar.frame = shown.offsetBy(dx: 0, dy: -shown.height)
+          TwinLayerMotion.set(bar, frame: shown, animation: slide)
+        } else {
+          bar.frame = shown
+        }
+        return
       }
-      findBar?.frame = CGRect(x: 0, y: bandHeight, width: bounds.width, height: findBar?.height ?? TwinFindBar.height)
-    } else if let bar = findBar {
-      bar.removeFromSuperview()
-      findBar = nil
+      findClip?.frame = clipFrame
+      if let bar = findBar { bar.frame.size = CGSize(width: clipFrame.width, height: bar.height) }
+    } else {
+      dropFindBar(slide: slide)
     }
+  }
+
+  /// Takes the find bar away: sliding up under the band (its clip goes once it has), or at once.
+  private func dropFindBar(slide: Animation?) {
+    let bar = findBar, clip = findClip
+    findBar = nil
+    findClip = nil
+    guard let slide, let bar, let clip else {
+      // The bar leaves its clip first: its `viewWillMove` marks this card as the place another page's bar may take over
+      // (`TwinFindBar.replacedIn`: the keys stay in the page).
+      bar?.removeFromSuperview()
+      clip?.removeFromSuperview()
+      return
+    }
+    dropLeavingFindBar()
+    leavingFindClip = clip
+    TwinLayerMotion.set(bar, frame: bar.frame.offsetBy(dx: 0, dy: -bar.frame.height), animation: slide)
+    DispatchQueue.main.asyncAfter(deadline: .now() + slide.duration + 0.05) { [weak self, weak clip] in
+      guard let self, let clip, self.leavingFindClip === clip else { return }
+      self.dropLeavingFindBar()
+    }
+  }
+
+  private func dropLeavingFindBar() {
+    leavingFindClip?.removeFromSuperview()
+    leavingFindClip = nil
   }
 
   /// PaneContent's slow-page overlay (`.id(tab.id)`: a new one per page), over the page and under the find bar.
@@ -796,7 +859,7 @@ final class TwinPageCard: NSView {
   /// inactive overlay views or `TwinCardShadow`s.
   private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
     showAgentPage(tab, frame: frame)
-    let topAnchor: NSView = agentPage ?? findBar ?? cover
+    let topAnchor: NSView = agentPage ?? findClip ?? cover
     if page.hasAgentCursor {
       if agentCursor?.overlayTab !== tab {
         agentCursor?.removeFromSuperview()
@@ -857,7 +920,7 @@ final class TwinPageCard: NSView {
     if agentPage?.overlayTab !== tab {
       agentPage?.removeFromSuperview()
       let view = TwinAgentPageOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .below, relativeTo: findBar ?? cover)
+      addSubview(view, positioned: .below, relativeTo: findClip ?? cover)
       agentPage = view
     }
     agentPage?.frame = bounds
@@ -1146,6 +1209,7 @@ final class TwinPageCard: NSView {
     if TwinInputLog.isOn, pane == .main, appliedTab !== tab {
       TwinInputLog.note("card main apply \(tab?.id.uuidString.prefix(8) ?? "nil")\(topBeforePlace != nil ? " (root's layout)" : "")")
     }
+    let samePage = appliedTab === tab
     appliedTab = tab
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
@@ -1161,8 +1225,8 @@ final class TwinPageCard: NSView {
       // own night sky instead.
       showNewPage(live || page.dewPage != .findTheRaccoon, dewPage: live || page.dewPage != nil)
       showDewPage(page.dewPage)
-      findBar?.removeFromSuperview()
-      findBar = nil
+      dropFindBar(slide: nil)
+      dropLeavingFindBar()
       slowPage?.removeFromSuperview()
       slowPage = nil
       showProtectedVideoBar(nil)
@@ -1192,7 +1256,7 @@ final class TwinPageCard: NSView {
     }
     showNewPage(false)
     showDewPage(nil)
-    showFindBar(tab)
+    showFindBar(tab, samePage: samePage)
     let away = page.away
     if away {
       let view = poppedOut.flatMap { $0.tab === tab ? $0 : nil } ?? {
@@ -1210,7 +1274,8 @@ final class TwinPageCard: NSView {
     }
     // A load error: the error page in the page's place (not for a page that's away or closing).
     if !away, !page.pendingDeletion, let error = page.error {
-      if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.code != error.code {
+      // Another error (another code, or the same one at another address: a warning for another host) is another card.
+      if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.view.error != error {
         errorPage?.view.removeFromSuperview()
         let view = TwinErrorPage(app: app, tab: tab, error: error)
         addSubview(view, positioned: .below, relativeTo: cover)
@@ -1443,3 +1508,23 @@ final class TwinPoppedOutPlaceholder: NSView {
 /// The floating sidebar shows over a page card: no tooltip of its controls through the panel (RootView's
 /// `dewToolTipUnderPanel` on `PaneCard` and `SidePaneCard`).
 extension TwinPageCard: TwinToolTipUnderPanel {}
+
+/// A page card's find bar's clip (`TwinPageCard.findClip`): it takes no clicks of its own (the page is under it), only the
+/// bar's.
+@MainActor
+final class TwinFindBarClip: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}

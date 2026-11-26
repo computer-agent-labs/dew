@@ -54,6 +54,14 @@ DewTopEdge* DewMeasureTopEdge(const uint8_t* rgba, size_t width, size_t height, 
 
 namespace dew {
 
+/// The base every Chromium page paints over where its document paints nothing (Hacker News's sides, plain text):
+/// opaque white, as in Chrome, for every browser, popup and the process. A page's own background covers it, and a
+/// `color-scheme: dark` page gets Chromium's dark canvas over it. Never a page's colour: Chromium keeps a browser's
+/// base for its whole life and copies it into the popups it opens, so one dark page would gray every later page there.
+inline cef_color_t PageBaseColor() {
+  return CefColorSetARGB(255, 255, 255, 255);
+}
+
 void Log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // Tests: dew-engine.log rotates past `bytes` (0: back to the default 10 MB).
 void SetLogLimitForTesting(off_t bytes);
@@ -574,7 +582,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
                    profileKind:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID
                 requestContext:(CefRefPtr<CefRequestContext>)requestContext
-               backgroundColor:(NSColor*)backgroundColor
                         active:(BOOL)active
                       internal:(BOOL)internal;
 /// Creates the Chromium browser (BrowserView + ghost CefWindow) navigating to `url`.
@@ -613,7 +620,6 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @property(nonatomic, readonly) CefRefPtr<CefBrowser> cefBrowser;
 @property(nonatomic, readonly) CefRefPtr<dew::BrowserViewDelegate> browserViewDelegate;
 @property(nonatomic, readonly, weak) DewEngineCore* engine;
-@property(nonatomic, readonly) NSColor* backgroundColor;
 @property(nonatomic) NSInteger extensionTargetTabId;  // hosted extension popup target
 /// Makes this browser's window Chrome's last-active one (extension "current window") without AppKit key changes.
 - (void)makeChromeLastActive;
@@ -718,6 +724,7 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                    code:(NSInteger)code
                             description:(NSString*)description
                                  strict:(BOOL)strict
+                      serverCertificate:(NSData* _Nullable)serverCertificate
                                callback:(CefRefPtr<CefCallback>)callback;
 + (instancetype)clientCertificateForHost:(NSString*)host
                                  isProxy:(BOOL)isProxy

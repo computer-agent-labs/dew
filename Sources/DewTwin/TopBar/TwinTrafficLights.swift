@@ -70,7 +70,7 @@ final class TwinTrafficLights: NSView {
     wantsLayer = true
     lights = [
       Light(color: .accentComplement, symbol: "multiply", label: "Close", identifier: "\(prefix).trafficLights.close", action: close),
-      Light(color: .accentMain, symbol: "minus", label: "Minimize", identifier: "\(prefix).trafficLights.minimize", action: minimize),
+      Light(color: Swatch.mandarin, symbol: "minus", label: "Minimize", identifier: "\(prefix).trafficLights.minimize", action: minimize),
       Light(color: .accentSide, symbol: "arrow.up.backward.and.arrow.down.forward", label: nil,
             identifier: "\(prefix).trafficLights.fullScreen", action: nil),
     ]

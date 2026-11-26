@@ -716,12 +716,14 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
                                    code:(NSInteger)code
                             description:(NSString*)description
                                  strict:(BOOL)strict
+                      serverCertificate:(NSData*)serverCertificate
                                callback:(CefRefPtr<CefCallback>)callback {
   DewPromptRequest* r = [[DewPromptRequest alloc] initWithKind:DewPromptKindCertificateError];
   r->_url = url;
   r->_errorCode = code;
   r->_errorDescription = [description copy] ?: @"";
   r->_strict = strict;
+  r->_serverCertificate = [serverCertificate copy];
   r->_certificate = callback;
   return r;
 }

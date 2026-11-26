@@ -162,7 +162,7 @@ final class WebKitBrowserEngine: BrowserEngine {
     Self.setPrivatePreference("backspaceKeyNavigationEnabled", false, in: configuration.preferences)
     WebKitNotifications.shared.prepare(configuration, profile: config.profile)
     let page = WebKitBrowserHandle(id: BrowserID(Self.idBase + nextID), profile: config.profile, configuration: configuration,
-                                   backgroundColor: config.backgroundColor, engine: self)
+                                   engine: self)
     page.applyColorScheme(colorScheme)
     if let url = config.initialURL { page.load(url) }
     pages.append(WeakPage(page: page))

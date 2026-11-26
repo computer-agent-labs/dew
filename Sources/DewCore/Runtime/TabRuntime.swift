@@ -34,7 +34,6 @@ public protocol TabRuntimeHost: AnyObject {
   func present(permission: any PermissionRequest, for tab: BrowserTab?)
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?)
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?)
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?)
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?)
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?)
   /// A site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth) and its questions about files on the Mac.
@@ -74,7 +73,6 @@ public extension TabRuntimeHost {
   func present(permission: any PermissionRequest, for tab: BrowserTab?) { permission.respond(.deny, remember: false) }
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) { mediaCapture.respond(allowed: [], remember: false) }
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { httpAuth.respond(username: nil, password: nil) }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) { certificateError.respond(proceed: false) }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { fileChooser.respond(urls: nil) }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) { externalProtocol.respond(open: false, remember: false) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) { deviceChooser.dismiss() }
@@ -385,83 +383,151 @@ public final class TabRuntime {
   /// page is, e.g. its mini-window).
   public func askingTab(for browser: any BrowserHandle) -> BrowserTab? { tab(for: browser) ?? popupSource(of: browser) }
 
-  /// The host of each page's last certificate question that had no way past (HSTS: `CertificateErrorRequest.canProceed`
-  /// false), so the error card that follows Go back has none either (`certificateErrorHasNoWayPast`).
-  private var noWayPastCertificateHosts: [UUID: String] = [:]
+  // MARK: Certificate warnings
 
-  func noteCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) {
-    guard let tab else { return }
-    if let host = request.url?.host(), !request.canProceed {
-      noWayPastCertificateHosts[tab.id] = host
-    } else {
-      noWayPastCertificateHosts[tab.id] = nil
+  /// A certificate error has no card (Chrome's model): every question is turned down at once and the
+  /// failed load is the warning, at the address the person wanted: Dew's error card over the page (a Peek's or pop-up's
+  /// over its card, `popupCertificateWarning`), with Go back and, unless the host only allows secure connections,
+  /// Continue anyway (`continuePastCertificate`). Kept by browser, so a Peek's and a pop-up's work as a page's.
+  ///
+  /// The host of each browser's last certificate question that had no way past (HSTS: `CertificateErrorRequest.canProceed`
+  /// false): its warning has no Continue anyway (`certificateErrorHasNoWayPast`).
+  private var noWayPastCertificateHosts: [BrowserID: String] = [:]
+
+  /// The certificate error each browser's warning shows (its last question, turned down): what Continue anyway lets
+  /// through, and nothing else (Chrome allows only the certificate and error it showed).
+  private struct ShownCertificateError: Equatable {
+    let host: String
+    let code: Int
+    /// The server's certificate, when the engine gave it.
+    let certificate: Data?
+
+    /// `request` is the shown error again: its host, its code, and its certificate when both sides have one.
+    @MainActor func matches(_ request: any CertificateErrorRequest) -> Bool {
+      guard request.url?.host() == host, request.errorCode == code else { return false }
+      guard let certificate else { return true }
+      return request.certificate == certificate
     }
   }
+  private var shownCertificateErrors: [BrowserID: ShownCertificateError] = [:]
 
-  /// A first load's certificate error has no card (2026-11-25): the error card at the failed address is the
-  /// warning. Its Continue anyway (`continuePastCertificate`) lets the host's certificate through on the page's next
-  /// question for it, by page, for the one load it starts: gone once that load ends without a question, or the page
-  /// goes to another host or starts another navigation.
-  private struct CertificatePass { let host: String; var navigated = false; var loading = false }
-  private var acceptsNextCertificate: [UUID: CertificatePass] = [:]
+  /// Continue anyway lets the shown error through on the browser's next question for it, for the one load it starts:
+  /// gone once that load ends without a question, or the page goes to another host or starts another navigation.
+  private struct CertificatePass {
+    let shown: ShownCertificateError
+    var host: String { shown.host }
+    var navigated = false
+    var loading = false
+  }
+  private var certificatePasses: [BrowserID: CertificatePass] = [:]
 
-  /// Answers the certificate question of `tab`'s own page (not a Peek's or a pop-up's: they have no error card) without a
-  /// card: yes when its error card's Continue anyway asked for it (only when `canProceed`), no on a first load
-  /// (`returnsToPage` false), so its error card shows as the warning. False: the card asks.
-  func answersCertificateQuestion(_ request: any CertificateErrorRequest, tab: BrowserTab?) -> Bool {
-    guard let tab else { return false }
-    let accepted = acceptsNextCertificate.removeValue(forKey: tab.id)?.host
-    if let host = request.url?.host(), accepted == host, request.canProceed {
-      request.respond(proceed: true)
-      return true
+  /// Each Peek's and pop-up's warning, for its card (they have no page of their own to show one).
+  private var popupWarnings: [BrowserID: PopupCertificateWarning] = [:]
+
+  /// Answers `browser`'s certificate question without a card: yes when its warning's Continue anyway asked for it and
+  /// it's the error that warning showed (only when `canProceed`), else no, and its warning shows this one.
+  func answerCertificateQuestion(_ request: any CertificateErrorRequest, browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    let host = request.url?.host()
+    noWayPastCertificateHosts[id] = request.canProceed ? nil : host
+    let proceeds = request.canProceed && certificatePasses.removeValue(forKey: id)?.shown.matches(request) == true
+    if !proceeds, let host {
+      shownCertificateErrors[id] = ShownCertificateError(host: host, code: request.errorCode, certificate: request.certificate)
     }
-    guard !request.returnsToPage else { return false }
-    request.respond(proceed: false)
-    return true
+    request.respond(proceed: proceeds)
   }
 
-  /// The error card's Continue anyway on a certificate error: the page's next question for that host is answered yes,
-  /// and the page loads again, so the site opens with its certificate let through, as the card's Continue anyway does.
-  /// None for a host that only allows secure connections.
+  /// The warning's Continue anyway: the browser's next question for that host is answered yes, and the failed address
+  /// loads again, so the site opens with its certificate let through (Chrome's proceed). None for a host that only
+  /// allows secure connections.
+  public func continuePastCertificate(_ browser: any BrowserHandle, url: URL?) {
+    let id = registeredID(of: browser)
+    if let shown = shownCertificateErrors[id], shown.host == url?.host(), !certificateErrorHasNoWayPast(browser, url: url) {
+      certificatePasses[id] = CertificatePass(shown: shown)
+    }
+    // The failed address again: a WebKit page's load never committed, so it has nothing to reload.
+    browser.retryFailedLoad()
+  }
+
   public func continuePastCertificate(_ tab: BrowserTab, url: URL?) {
-    if let host = url?.host(), !certificateErrorHasNoWayPast(tab, url: url) { acceptsNextCertificate[tab.id] = CertificatePass(host: host) }
-    // The failed address again: a WebKit page's first load never committed, so it has nothing to reload.
-    if let browser = browsers[tab.id] { browser.retryFailedLoad() } else { reload(tab) }
+    guard let browser = browsers[tab.id] else { reload(tab); return }
+    continuePastCertificate(browser, url: url)
+  }
+
+  /// `browser`'s certificate warning for `url` has no way past (its host only allows secure connections).
+  public func certificateErrorHasNoWayPast(_ browser: any BrowserHandle, url: URL?) -> Bool {
+    guard let host = url?.host() else { return false }
+    return noWayPastCertificateHosts[registeredID(of: browser)] == host
+  }
+
+  public func certificateErrorHasNoWayPast(_ tab: BrowserTab, url: URL?) -> Bool {
+    guard let browser = browsers[tab.id] else { return false }
+    return certificateErrorHasNoWayPast(browser, url: url)
+  }
+
+  /// A Peek's or pop-up's certificate warning, for its card. Nil for one Dew doesn't show.
+  public func popupCertificateWarning(for popup: any BrowserHandle) -> PopupCertificateWarning? {
+    let id = registeredID(of: popup)
+    guard popups[id] != nil else { return nil }
+    if let warning = popupWarnings[id] { return warning }
+    let warning = PopupCertificateWarning()
+    warning.update(popup.state)
+    popupWarnings[id] = warning
+    return warning
+  }
+
+  /// The Peeks and pop-ups over `tab` showing a certificate warning (an agent's click there acts for the failing site).
+  public func popupCertificateWarnings(over tab: BrowserTab) -> [(popup: any BrowserHandle, error: LoadError)] {
+    popupWarnings.compactMap { id, warning in
+      guard popups[id] == tab.id, let error = warning.error, let popup = popupHandles[id] else { return nil }
+      return (popup, error)
+    }
+  }
+
+  /// A Peek's or pop-up's Go back over its warning: back in its own history, or, with none, it closes (back to the page
+  /// it opened over).
+  public func leaveCertificateWarning(_ popup: any BrowserHandle) {
+    if popup.state.canGoBack { popup.goBack(); return }
+    if peeks.contains(registeredID(of: popup)) { closePeek(popup) } else { closePopup(popup) }
+    host?.popupDidClose(popup)
   }
 
   /// The page's main-frame navigation: a Continue anyway's pass holds for the one navigation it starts to its host.
-  private func certificatePassNavigates(_ tab: BrowserTab, _ request: NavigationRequest) {
-    guard var pass = acceptsNextCertificate[tab.id] else { return }
+  private func certificatePassNavigates(_ browser: any BrowserHandle, _ request: NavigationRequest) {
+    let id = registeredID(of: browser)
+    guard var pass = certificatePasses[id] else { return }
     if request.url.host() != pass.host || pass.navigated && !request.isRedirect {
-      acceptsNextCertificate[tab.id] = nil
+      certificatePasses[id] = nil
     } else {
       pass.navigated = true
-      acceptsNextCertificate[tab.id] = pass
+      certificatePasses[id] = pass
     }
   }
 
   /// The page's loading changed: a pass whose load ended without a certificate question is gone (it failed another way:
   /// offline, no such host, a timeout; or the site loaded). A load that ended on the certificate keeps it: WebKit asks
   /// after its load ended (`requiresSecureConnections` first).
-  private func certificatePassLoading(_ tab: BrowserTab, _ state: BrowserState) {
-    guard var pass = acceptsNextCertificate[tab.id] else { return }
+  private func certificatePassLoading(_ browser: any BrowserHandle, _ state: BrowserState) {
+    let id = registeredID(of: browser)
+    guard var pass = certificatePasses[id] else { return }
     if state.isLoading {
       pass.loading = true
-      acceptsNextCertificate[tab.id] = pass
+      certificatePasses[id] = pass
       return
     }
     guard pass.loading else { return }
     if let error = state.lastError {
-      if !ErrorPageContent.NetError.certErrors.contains(error.code) { acceptsNextCertificate[tab.id] = nil }
+      if !ErrorPageContent.NetError.certErrors.contains(error.code) { certificatePasses[id] = nil }
     } else if state.documentURL?.host() == pass.host {
-      acceptsNextCertificate[tab.id] = nil
+      certificatePasses[id] = nil
     }
   }
 
-  /// `tab`'s certificate error card for `url` has no way past (its host only allows secure connections).
-  public func certificateErrorHasNoWayPast(_ tab: BrowserTab, url: URL?) -> Bool {
-    guard let host = url?.host() else { return false }
-    return noWayPastCertificateHosts[tab.id] == host
+  private func forgetCertificateWarning(_ id: BrowserID) {
+    noWayPastCertificateHosts[id] = nil
+    shownCertificateErrors[id] = nil
+    certificatePasses[id] = nil
+    popupWarnings[id] = nil
   }
 
   /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
@@ -526,8 +592,7 @@ public final class TabRuntime {
       // checks, and `browserDidStartMainDocument` through the delegate. MockBrowserEngine, WebKit, incognito (needs content
       // settings applied before first request), and custom-UA tabs (needs DevTools Emulation override first) stay eager.
       let deferCreationUntilLoad = pageEngine == .chromium && !(engine.underlying is MockBrowserEngine) && !profile.isIncognito && customUA == nil
-      let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                                 startsHidden: startsHidden, engine: pageEngine,
+      let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: startsHidden, engine: pageEngine,
                                  deferCreationUntilLoad: deferCreationUntilLoad,
                                  initialSize: preferredBrowserSize?(tab) ?? .zero)
       handle = engine.createBrowser(config)
@@ -581,9 +646,8 @@ public final class TabRuntime {
 
   private func createArmedSpare(for profile: ProfileKind, preferredSize: CGSize) {
     guard !quitting, spareBrowser == nil else { return }
-    let config = BrowserConfig(initialURL: nil, profile: profile, backgroundColor: RGBA(r: 1, g: 1, b: 1),
-                               startsHidden: true, deferCreationUntilLoad: false, initialSize: preferredSize,
-                               emptySpare: true)
+    let config = BrowserConfig(initialURL: nil, profile: profile, startsHidden: true, deferCreationUntilLoad: false,
+                               initialSize: preferredSize, emptySpare: true)
     let handle = engine.createBrowser(config)
     handle.delegate = delegateProxy
     spareBrowser = (profile: profile, handle: handle)
@@ -740,10 +804,11 @@ public final class TabRuntime {
   public func unload(_ tab: BrowserTab, afterCommit: Bool = false) {
     comebacks.unloaded(tab)
     retiringFocus.remove(tab.id)
+    retiringFocusWindows[tab.id] = nil
     finishEngineSwitch(of: tab)
+    unshownBrowsers.removeValue(forKey: tab.id)?.close(force: true)
     crossEngineBack[tab.id] = nil
-    noWayPastCertificateHosts[tab.id] = nil
-    acceptsNextCertificate[tab.id] = nil
+    if let handle = browsers[tab.id] { forgetCertificateWarning(registeredID(of: handle)) }
     // A tab that switched: its serial moves on (it only ever grows), so a late answer for a switch before the unload
     // matches neither the page made again nor a switch after it. A tab that never switched has none and gets none.
     if let serial = engineSwitchSerials[tab.id] { engineSwitchSerials[tab.id] = serial &+ 1 }
@@ -2053,6 +2118,11 @@ public final class TabRuntime {
   /// page under it. And the tabs whose old page held the keyboard: the new page gets it when it shows.
   private var retiringCovers: [UUID: EngineSwitchCover] = [:]
   private var retiringFocus: Set<UUID> = []
+  /// The window each of those asks is for: a person's ask in a window drops the others there (`defersFocus`).
+  private var retiringFocusWindows: [UUID: ObjectIdentifier] = [:]
+  /// A switch undone before its Chromium page showed, to a WebKit page: that page, off screen and stopped, stays live
+  /// until the WebKit page's cookie port no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
+  private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
   static let engineSwitchCoverLimit: Duration = .seconds(3)
   /// Per tab, the one Back entry an engine switch leaves (one cross-engine Back entry): the page
   /// it left (its address and engine), or, for the same page loaded again in the other engine, the one before it. Back
@@ -2063,47 +2133,59 @@ public final class TabRuntime {
   private(set) var engineSwitchSerials: [UUID: Int] = [:]
 
   /// The view to show for `tab`: the page it's leaving while its replacement in the other engine loads, else its page's
-  /// (a WebKit replacement holds the page it's leaving itself, `switchEngine`).
+  /// (a replacement holds the page it's leaving itself, `switchEngine`).
   public func shownView(for tab: BrowserTab) -> NSView? {
     guard let cover = retiringCovers[tab.id], cover.superview !== browsers[tab.id]?.view else { return browsers[tab.id]?.view }
     return cover
   }
 
-  /// Loads `url` in `tab` again in the other engine: a new page in the tab's profile, made with the old page's colour
-  /// behind it. The old page stays on screen (muted, stopped, no longer the tab's) until the new one's first document
-  /// draws (`finishEngineSwitch`), so the switch shows no blank frame. Back returns to the page it left
-  /// (`crossEngineBack`; `recordsBack` false: this switch is that Back).
+  /// Loads `url` in `tab` again in the other engine: a new page in the tab's profile. The old page stays on screen
+  /// (muted, stopped, no longer the tab's) until the new one's first document draws (`finishEngineSwitch`), so the switch
+  /// shows no blank frame. Back returns to the page it left (`crossEngineBack`; `recordsBack` false: this switch is that
+  /// Back).
   public func switchEngine(_ tab: BrowserTab, to pageEngine: PageEngine, url: URL, recordsBack: Bool = true) {
     guard let old = browsers[tab.id] else { return }
     guard old.pageEngine != pageEngine else { old.load(url); return }
-    // A switch still showing the page before: that page's keyboard goes to this switch's new page.
-    let focusCarried = retiringFocus.remove(tab.id) != nil
-    finishEngineSwitch(of: tab)
+    // A switch still showing the page before: that page's keyboard goes to this switch's new page, and that page stays
+    // on screen, over this one; the earlier switch's page, never shown, goes (and the earlier backstop with it).
+    let focusCarried = retiringFocus.remove(tab.id) != nil, focusWindow = retiringFocusWindows.removeValue(forKey: tab.id)
+    let shown = retiringBrowsers.removeValue(forKey: tab.id).flatMap { page in retiringCovers.removeValue(forKey: tab.id).map { (page, $0) } }
+    if shown != nil { tab.liveState.browserGeneration &+= 1 } else { finishEngineSwitch(of: tab) }
     engineSwitchSerials[tab.id, default: 0] &+= 1
     if recordsBack { recordCrossEngineBack(of: tab, leaving: old, for: url) }
     let wasVisible = visibleTabIDs.contains(tab.id)
-    let background = old.state.pageBackgroundColor ?? old.state.themeColor ?? RGBA(r: 1, g: 1, b: 1)
-    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, backgroundColor: background,
-                                                    startsHidden: !wasVisible, engine: pageEngine))
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: old.profile, startsHidden: !wasVisible,
+                                                    engine: pageEngine))
     browsers.removeValue(forKey: tab.id)
     tabIDByBrowser = tabIDByBrowser.filter { $0.value != tab.id }
     old.delegate = nil
     old.setAudioMuted(true)
     old.stopLoading()
     if tab.liveState.isInPictureInPicture { old.exitPictureInPicture() }
-    retiringBrowsers[tab.id] = old
     // The old page stays to look at only: under a cover that takes every click, scroll and accessibility query, and
     // without the keyboard (the new page gets it when it shows, if the old one had it).
-    old.setIgnoresMouseMoves(true)
     if focusCarried || Self.holdsFocus(old.view) {
       retiringFocus.insert(tab.id)
+      retiringFocusWindows[tab.id] = old.view.window.map(ObjectIdentifier.init) ?? focusWindow
       old.view.window?.makeFirstResponder(nil)
     }
-    let cover = EngineSwitchCover(frame: old.view.frame)
-    old.view.superview?.addSubview(cover, positioned: .above, relativeTo: old.view)
-    old.view.frame = cover.bounds
-    old.view.autoresizingMask = [.width, .height]
-    cover.addSubview(old.view)
+    let cover: EngineSwitchCover
+    if case let (page, shownCover)? = shown {
+      shownCover.removeFromSuperview()
+      old.view.removeFromSuperview()
+      webKitRouting.browserClosed(old)
+      if pageEngine == .webkit { unshownBrowsers.updateValue(old, forKey: tab.id)?.close(force: true) } else { old.close(force: true) }
+      retiringBrowsers[tab.id] = page
+      cover = shownCover
+    } else {
+      retiringBrowsers[tab.id] = old
+      old.setIgnoresMouseMoves(true)
+      cover = EngineSwitchCover(frame: old.view.frame)
+      old.view.superview?.addSubview(cover, positioned: .above, relativeTo: old.view)
+      old.view.frame = cover.bounds
+      old.view.autoresizingMask = [.width, .height]
+      cover.addSubview(old.view)
+    }
     retiringCovers[tab.id] = cover
     editableTabs.remove(tab.id)
     typedTabs.remove(tab.id)
@@ -2114,14 +2196,13 @@ public final class TabRuntime {
     onBrowserGone?(tab.id)
     tab.liveState.protectedVideoBar = nil
     attach(handle, to: tab)
-    // A WebKit page draws, and runs the animation frames its paint check waits for, only in a window: it goes on screen
-    // at once, with the page it replaces on top of it (inside its view) until it drew. It takes no input until it shows
-    // (`WebKitBrowserHandle`); a Chromium page isn't on screen until then.
-    if pageEngine == .webkit {
-      cover.frame = handle.view.bounds
-      cover.autoresizingMask = [.width, .height]
-      handle.view.addSubview(cover)
-    }
+    // A page draws, and runs the animation frames its draw check waits for, only in a window: it goes on screen at once,
+    // with the page it replaces on top of it (inside its view) until it drew. Underneath, it starts on the engine's white
+    // base (`dew::PageBaseColor`), never the old page's colour: shown before it drew, a dark page to a dark page flashed
+    // white. It takes no input until it shows (the cover takes the pointer; WebKit: `WebKitBrowserHandle`).
+    cover.frame = handle.view.bounds
+    cover.autoresizingMask = [.width, .height]
+    handle.view.addSubview(cover)
     if wasVisible { handle.setVisible(true) }
     tab.liveState.loadState = .loading(0)
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
@@ -2133,10 +2214,18 @@ public final class TabRuntime {
       self.finishEngineSwitch(of: tab)
     }
     if pageEngine == .webkit {
-      webKitRouting.willLoad(handle, in: tab, url: url, source: old)
+      let tabID = tab.id
+      webKitRouting.willLoad(handle, in: tab, url: url, source: old) { [weak self, weak old] in
+        guard let self, let old, self.unshownBrowsers[tabID] === old else { return }
+        self.unshownBrowsers.removeValue(forKey: tabID)?.close(force: true)
+      }
     } else if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
       appliedUserAgents[tab.id] = userAgent
-      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+      // Only while it's still the tab's page (a switch undone meanwhile closed it).
+      handle.setUserAgentOverride(userAgent) { [weak self, weak handle, weak tab] in
+        guard let self, let handle, let tab, self.browsers[tab.id] === handle else { return }
+        handle.load(url)
+      }
     } else {
       handle.load(url)
     }
@@ -2185,7 +2274,47 @@ public final class TabRuntime {
     webKitRouting.browserClosed(old)  // its delegate went at the switch: no close reaches routing by itself
     old.close(force: true)
     tab.liveState.browserGeneration &+= 1
+    retiringFocusWindows[tab.id] = nil
     if retiringFocus.remove(tab.id) != nil, let handle = browsers[tab.id] { focusWhenShown(handle) }
+  }
+
+  /// A Chromium page an engine switch made committed its document: the page it left goes once this one has drawn its
+  /// content (`drawnAfterContent`), as a WebKit page's paint check lets it go. A failed answer (the document went), a
+  /// later document or another page meanwhile leaves it to the next commit or the backstop (`engineSwitchCoverLimit`).
+  /// The new browser's first blank document isn't the page (`DewBrowser`'s `mainDocumentCommitted:`): its real one follows.
+  func finishEngineSwitchWhenDrawn(of tab: BrowserTab, _ browser: any BrowserHandle) {
+    guard retiringBrowsers[tab.id] != nil, browser.addresses.document?.absoluteString.hasPrefix("about:blank") != true else { return }
+    let document = tab.liveState.documentGeneration
+    Task { @MainActor [weak self, weak tab, weak browser] in
+      let drawn = (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1"
+      guard drawn, let self, let tab, let browser, self.browsers[tab.id] === browser,
+            tab.liveState.documentGeneration == document else { return }
+      self.finishEngineSwitch(of: tab)
+    }
+  }
+
+  /// Resolves once the document's HTML is parsed (its own background known) and two frames drew after it.
+  static let drawnAfterContent = """
+    new Promise(r => { const drawn = () => requestAnimationFrame(() => requestAnimationFrame(() => r(1)));
+      document.readyState === 'loading' ? addEventListener('DOMContentLoaded', drawn, { once: true }) : drawn(); })
+    """
+
+  /// A keyboard ask for `tab`'s page while an engine switch's cover still shows the page before: it waits, and the
+  /// page gets the keyboard when it shows (`finishEngineSwitch`). `explicit` (a person's ask): from wherever it is now,
+  /// and the last word in `window`: an ask waiting there behind another cover is dropped.
+  public func defersFocus(of tab: BrowserTab, explicit: Bool, in window: NSWindow?) -> Bool {
+    let id = window.map(ObjectIdentifier.init)
+    if explicit, let id {
+      for other in retiringFocus where retiringFocusWindows[other] == id {
+        retiringFocus.remove(other)
+        retiringFocusWindows[other] = nil
+      }
+    }
+    guard retiringBrowsers[tab.id] != nil else { return false }
+    retiringFocus.insert(tab.id)
+    retiringFocusWindows[tab.id] = id ?? retiringFocusWindows[tab.id]
+    if explicit { window?.makeFirstResponder(nil) }
+    return true
   }
 
   /// `view` or a view in it has the keyboard.
@@ -2723,8 +2852,9 @@ public final class TabRuntime {
     let id = registeredID(of: browser)
     if changed.contains(.zoom) { peekFinds[id]?.pageWidthFitFactor = state.pageWidthFitFactor }
     if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
+    if !popupWarnings.isEmpty { popupWarnings[id]?.update(state) }
+    if changed.contains(.loading) { certificatePassLoading(browser, state) }
     guard let tab = tab(for: browser) else { return }
-    if changed.contains(.loading) { certificatePassLoading(tab, state) }
     apply(state, to: tab, changed: changed)
   }
 
@@ -3108,6 +3238,7 @@ public final class TabRuntime {
     openingPeeks.remove(registered)
     signedInPages[registered] = nil
     peekFinds[registered] = nil
+    forgetCertificateWarning(registered)
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -3422,8 +3553,8 @@ public final class TabRuntime {
        !extras.agentAllowsNavigation(tab.id, opener: tab.liveState.opener?.id, to: request.url) {
       return .cancel
     }
-    guard request.isMainFrame else { return scheme == "sigmaos" || BrowserTab.isInternal(request.url) ? .cancel : .allow }
-    if let tab = tab(for: browser) { certificatePassNavigates(tab, request) }
+    guard request.isMainFrame else { return BrowserTab.isInternal(request.url) ? .cancel : .allow }
+    certificatePassNavigates(browser, request)
     // Dew sign-in links opened as a page are the app's (it asks before using one).
     if let navigationInterceptor, navigationInterceptor(request.url, tab(for: browser)?.id) { return .cancel }
     // Dew's own pages (`dew://`, or SigmaOS's `sigma://` for them) are drawn natively: never loaded. A link to a New
@@ -3908,8 +4039,13 @@ public final class TabRuntime {
       if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: committedURL)
-      // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`).
-      if !browser.state.awaitsFirstDraw { runtime.finishEngineSwitch(of: tab) }
+      // The page an engine switch left stays on screen until the new one drew (a WebKit page: `awaitsFirstDraw`; a
+      // Chromium page: `finishEngineSwitchWhenDrawn`).
+      if browser.pageEngine == .chromium {
+        runtime.finishEngineSwitchWhenDrawn(of: tab, browser)
+      } else if !browser.state.awaitsFirstDraw {
+        runtime.finishEngineSwitch(of: tab)
+      }
       if runtime.webKitRouting.isOn || browser.pageEngine == .webkit { runtime.webKitRouting.documentCommitted(tab, browser: browser) }
       runtime.onDocumentLoadStarted?(tab.id)
     }
@@ -3965,11 +4101,8 @@ public final class TabRuntime {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(httpAuth: request, for: runtime?.askingTab(for: browser)) } else { request.respond(username: nil, password: nil) }
     }
     func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) {
-      let tab = runtime?.askingTab(for: browser)
-      runtime?.noteCertificateQuestion(request, tab: runtime?.tab(for: browser))
-      // A Peek's or a pop-up's question asks with its card: they have no error card to warn with.
-      if runtime?.answersCertificateQuestion(request, tab: runtime?.tab(for: browser)) == true { return }
-      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(certificateError: request, for: runtime?.askingTab(for: browser)) } else { request.respond(proceed: false) }
+      // A page loaded ahead asks again when it's shown (`asksWhileLoadedAhead`): its warning is that one's.
+      if runtime?.asksWhileLoadedAhead(browser) == false, let runtime { runtime.answerCertificateQuestion(request, browser: browser) } else { request.respond(proceed: false) }
     }
     func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
     func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {

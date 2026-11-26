@@ -54,8 +54,8 @@ public extension Color {
   static let staticBackground = Swatch.zero
   /// `Brand/base` (unused by the old UI; kept for parity).
   static let base = BrandColor.base.color
-  /// Mandarin (brand orange), the default accent.
-  static let accentMain = Swatch.mandarin
+  /// Mandarin (brand orange), the default accent: readable on light glass (`BrandColor.mandarinAccent`).
+  static let accentMain = BrandColor.mandarinAccent.color
   /// Fig (brand purple), the default `accentAlt`.
   static let accentSide = Swatch.fig
   /// Raspberry, the default `accentComplement`.

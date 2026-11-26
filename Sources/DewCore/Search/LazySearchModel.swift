@@ -59,7 +59,7 @@ public final class LazySearchModel {
   @ObservationIgnored private let requestIsPrivate: Bool
   /// The page whose URL the bar edits and its workspace (`LazySearchRequest.tabID` / `workspaceID`): Replace navigates
   /// that page and the pages the bar opens go into that workspace, even while the main window shows another one.
-  @ObservationIgnored private let targetTabID: UUID?
+  @ObservationIgnored let targetTabID: UUID?
   @ObservationIgnored private let targetWorkspaceID: UUID?
   /// ⌥⌘N's bar: the addresses it opens go into a mini-window (`LazySearchRequest.opensInMiniWindow`).
   @ObservationIgnored public let opensInMiniWindow: Bool
@@ -402,11 +402,11 @@ public final class LazySearchModel {
 
   /// Where what the bar opens goes is private: the edited page (`targetTabID`) is, else the current workspace is. A
   /// private page's address never goes into a normal page (it would be saved, synced and added to history there).
-  private var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
+  var opensIntoPrivate: Bool { !opensInMiniWindow && (targetTabID != nil ? requestIsPrivate : snapshot.isPrivateWorkspace) }
 
   /// Where what the bar opens goes: the edited page's workspace (a mini-window's, whatever the main window shows), else
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
-  private var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
+  var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
 
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
@@ -518,10 +518,6 @@ public final class LazySearchModel {
     guard let option = selectedOption, !text.isEmpty else { return nil }
     switch option.action {
     case .workspace: return nil
-    // A question: Search's engine and Ask Dew are both offered; the field says neither (a Google "G"
-    // over a Dew Agent row).
-    case .search where !useSecondaryAction && flatOptions.contains(where: { if case .ask = $0.action { return true }; return false }):
-      return nil
     default:
       if useSecondaryAction, let secondary = option.secondaryAction { return secondaryIcon(secondary) }
       return option.icon
@@ -600,8 +596,8 @@ public final class LazySearchModel {
   /// text (suggestions) don't move the highlight off it while it's still there.
   private var tabHeldDestination: String?
 
-  /// A row's id without the group it's listed under: a page leading in the top rows at "site/" ("Best|tab:…") is the same
-  /// row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
+  /// A row's id without the group it's listed under: the page to jump to in the top rows at "site/" ("Jump|tab:…") is
+  /// the same row once the path moves it into Pages ("Pages|tab:…"). Pages are one row per destination.
   private static func destination(of id: String) -> String {
     id.firstIndex(of: "|").map { String(id[id.index(after: $0)...]) } ?? id
   }
@@ -678,16 +674,44 @@ public final class LazySearchModel {
   /// private browsing too: nothing leaves the Mac. Computed once per text and minute; a city's time is redrawn as the
   /// minute turns while the bar stays open.
   public var localAnswer: LazySearchLocalAnswer? {
+    // (Before the cache: a mode keeps the text, so a cached answer would follow it in, or a cached none out.)
+    guard filterValue == nil, omniboxExtension == nil else { return nil }
     let text = self.text
     let now = env.now()
     let minute = Int(now.timeIntervalSince1970 / 60)
     if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
-    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates) : nil
+    let value = LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates)
     localAnswerCache = (text, minute, value)
     if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
     return value
   }
   @ObservationIgnored private var localAnswerCache: (text: String, minute: Int, value: LazySearchLocalAnswer?)?
+
+  /// The answer as a row: its kind's glyph, what it answers, the answer, and its credit (a click or ⌘C copies it).
+  private var answerOption: LazySearchOption? {
+    guard let answer = localAnswer else { return nil }
+    var row = LazySearchOption(
+      id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
+      icon: .symbol(answer.symbol), style: .answer, spoken: answer.spoken, credit: answer.credit)
+    row.creditLinks = answer.creditLinks
+    return row
+  }
+
+  /// The answer shown over the bar, like the tips, not in its list: never a row ⏎ or the arrows reach, so the top rows
+  /// stay the same. Set with the rows (`recompute`):
+  /// only for text typed in the default mode (not History, ⌘K's commands, a site's search or a mode), and not in ⌥⌘N's
+  /// bar, which only opens pages (and has no room over it, at the screen's corner).
+  public private(set) var answerAboveBar: LazySearchOption?
+
+  /// The answer over the bar, copied (a click on it, or ⌘C with nothing selected in the field), as ⏎ on its row: the
+  /// bar closes and a toast says what was copied. False when there's none.
+  @discardableResult public func copyAnswerAboveBar() -> Bool {
+    // The answer as it is now: a city's time copied as the minute turns, before the rows are made again, is the new one.
+    guard !disabled, answerAboveBar != nil, let row = answerOption else { return false }
+    env.lazySearchChoices += 1
+    perform(row, sectionTitle: "Answer")
+    return true
+  }
   @ObservationIgnored private var answerRefresh: Task<Void, Never>?
 
   /// Rebuilds the rows when the minute turns, for a city's time (once; the next build schedules the next).
@@ -707,6 +731,10 @@ public final class LazySearchModel {
   /// ⏎ / click: re-runs the builder only when an unmonitored input changed since the last rebuild, then performs the
   /// row at `min(index, count − 1)`.
   public func choose(at index: Int) {
+    // The row picked, by its id: the rebuild can move rows (one gone, one come). Moved, it's followed. Gone (a variant
+    // under ⇧ has its own id), the row at its place, but never Ask Dew taking the place of another row: ⏎ would send
+    // the text to Dew Agent.
+    let picked = flatOptions[safe: index]?.id
     let nowMinute = Int(env.now().timeIntervalSince1970 / 60)
     let autocompleteHighlightChanged = currentAutocompleteSuggestion != nil && highlightedIndex != lastRecomputedHighlight
     let needsRebuild = flatOptions.isEmpty
@@ -717,7 +745,14 @@ public final class LazySearchModel {
       || lastRecomputedKeepsPageText != keepsPageText
     if needsRebuild { recompute() }
     guard !flatOptions.isEmpty else { return }
-    let index = min(index, flatOptions.count - 1)
+    var index = min(index, flatOptions.count - 1)
+    if let picked, flatOptions[index].id != picked {
+      if let moved = flatOptions.firstIndex(where: { $0.id == picked }) {
+        index = moved
+      } else if [.askDew, .askHelp].contains(flatOptions[index].action) {
+        return
+      }
+    }
     let option = flatOptions[index]
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
@@ -801,8 +836,7 @@ public final class LazySearchModel {
       }
 
     case .askHelp:
-      // The Help row (or Ask Dew's, when the text reads as how to do something): Dew Agent's Help, whatever the text
-      // reads as.
+      // The Help row: Dew Agent's Help, whatever the text reads as.
       askDew(help: true)
 
     case .report(let code):
@@ -1053,7 +1087,7 @@ public final class LazySearchModel {
   /// chosen opens here, as a page of this workspace (in place with Replace), never by jumping out of it, and its visits
   /// add no history. Workspace rows still switch workspaces. The same for a private page's URL edited in a mini-window,
   /// whatever the main window shows: "here" is that page's workspace.
-  private func opensHere(_ tab: TabSummary) -> Bool {
+  func opensHere(_ tab: TabSummary) -> Bool {
     opensIntoPrivate && tab.workspaceID != destinationWorkspaceID
   }
 
@@ -1489,6 +1523,8 @@ public final class LazySearchModel {
       }
     }
     built = built.filter { !$0.options.isEmpty }
+    let answer = filterValue == nil && omniboxExtension == nil && siteSearch == nil && !opensInMiniWindow ? answerOption : nil
+    if answer != answerAboveBar { answerAboveBar = answer }
     if let keep, let index = built.flatMap(\.options).firstIndex(where: { $0.id == keep }) {
       highlightedIndex = index
     } else if let held, let index = built.flatMap(\.options).firstIndex(where: { Self.destination(of: $0.id) == held }) {
@@ -1496,8 +1532,16 @@ public final class LazySearchModel {
     }
     let count = built.reduce(0) { $0 + $1.options.count }
     if highlightedIndex >= count { highlightedIndex = max(0, count - 1) }
-    // The highlighted Search row searches the inline suggestion.
-    if let suggestion = currentAutocompleteSuggestion, filterValue?.hasSeparateStructure != true, siteSearch == nil {
+    // Ask Dew never takes the highlight because the row that had it went (a page closed from its row, the page to jump
+    // to gone): ⏎ would send the text to Dew Agent. The first row (Go to or Search) takes it.
+    if let current, let now = built.flatMap(\.options)[safe: highlightedIndex], now.id != current,
+       [.askDew, .askHelp].contains(now.action) {
+      highlightedIndex = 0
+    }
+    // The highlighted Search row searches the inline suggestion, unless that's a
+    // site Go to has on top: Search under it searches what was typed ("git", not "github.com").
+    if let suggestion = currentAutocompleteSuggestion, !snapshot.domainSet.contains(suggestion),
+       filterValue?.hasSeparateStructure != true, siteSearch == nil {
       var offset = 0
       for s in built.indices {
         let local = highlightedIndex - offset
@@ -1646,7 +1690,11 @@ extension LazySearchModel {
   private var keywordMode: LazySearchMode? {
     let typed = text.trimmingCharacters(in: .whitespaces)
     guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
-    return mode(forKeyword: typed)
+    let mode = mode(forKeyword: typed)
+    // Ask Dew's keyword over a web page ("ask" completing to a visited ask.com): no Ask Dew there, and Tab completes
+    // the site.
+    if mode == .filter(.askDew), let first = flatOptions.first, case .goTo = first.action { return nil }
+    return mode
   }
 
   /// What Tab does from a row, for its key's tooltip.

@@ -73,30 +73,3 @@ struct ExternalProtocolModalView: View {
   }
 }
 
-/// Certificate error (old ERR_CERT_* interstitial copy, shared with `ErrorPageContent.certificateDescription`):
-/// Go back / Continue anyway; Go back only on a host that only allows secure connections (HSTS, `canProceed`), as in
-/// Chrome. Go back leaves the failed load and goes back (`returnsToPage`); on a first load it says Cancel.
-struct CertificateModalView: View {
-  let request: any CertificateErrorRequest
-  let onDismiss: () -> Void
-
-  private func respond(proceed: Bool) {
-    request.respond(proceed: proceed)
-    onDismiss()
-  }
-
-  private var buttons: [ContentModalButton] {
-    // Back from the failed load; on a first load there's nowhere to go, and the error card shows.
-    let back = ContentModalButton(title: request.returnsToPage ? "Go back" : "Cancel", role: .cancelAction) { respond(proceed: false) }
-    guard request.canProceed else { return [back] }
-    return [back, ContentModalButton(title: "Continue anyway", role: .mildDanger) { respond(proceed: true) }]
-  }
-
-  var body: some View {
-    ContentModalCard(title: "This connection is not private", icon: .icon("✋"),
-                     text: ErrorPageContent.certificateDescription(host: request.url?.host(), noWayPast: !request.canProceed),
-                     buttons: buttons)
-      .modalKeyHandling(buttons)
-      .accessibilityIdentifier("modal.certificate")
-  }
-}

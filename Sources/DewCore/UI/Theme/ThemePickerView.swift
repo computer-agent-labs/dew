@@ -96,7 +96,7 @@ public struct ThemePickerView: View {
 
   /// The main dot's accent, or the ink when it's near grey.
   private var accentInk: Color {
-    shown.accent(dark: dark).map { Color(rgba: $0) } ?? Color.primary.opacity(0.75)
+    shown.accent(dark: dark).map { Color(rgba: dark ? $0 : Palette.readableOnLight($0)) } ?? Color.primary.opacity(0.75)
   }
 
   // MARK: Canvas

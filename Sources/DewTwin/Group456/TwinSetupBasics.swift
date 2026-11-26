@@ -556,7 +556,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
     default: value = name ?? "Extension"
     }
     let off = current == ExtensionDefaults.off
-    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : TwinSetupColors.accent,
+    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : .accentMain,
                  value: value)
   }
 
@@ -772,7 +772,7 @@ final class TwinSetupGlassMenu: NSView {
       logo = choice.logo
       titleLabel = TwinSetupText.line(choice.title, font: .systemFont(ofSize: 13, weight: .medium))
       subtitleLabel = choice.subtitle.map { TwinSetupText.line($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
-      tick = choice.selected ? TwinSetupSymbol("checkmark", pointSize: 11, weight: .bold, color: TwinSetupColors.accent) : nil
+      tick = choice.selected ? TwinSetupSymbol("checkmark", pointSize: 11, weight: .bold, color: .accentMain) : nil
       super.init(press: .plain, action: action)
       layer?.addSublayer(fill)
       layer?.addSublayer(iconLayer)

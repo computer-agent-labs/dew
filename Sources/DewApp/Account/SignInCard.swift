@@ -222,8 +222,10 @@ struct SignInCard<Middle: View, Slot: View>: View {
     }
     // In the window's corners (in the intro, dark showed a square hairline and lighter corner wedges otherwise).
     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    // In the intro only its Get started takes a click (the rest is still out of sight).
+    // In the intro only its Get started takes a click (the rest is still out of sight), and only it is a screen
+    // reader's: the fields under the intro would be read out unseen.
     .allowsHitTesting(reveal.isComplete)
+    .accessibilityHidden(!reveal.isComplete)
     .overlay { SignInWelcomeButton() }
   }
 }

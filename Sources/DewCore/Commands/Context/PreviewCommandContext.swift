@@ -58,6 +58,7 @@ public final class PreviewCommandContext: CommandContext {
   public var appsOpenedWithoutAsking: [String] = []
   /// "Always open in" rules (Settings › Pages & Links renders and tests), kept in the order they're added.
   public var linkRules: [LinkRule] = []
+  public var linkPreviewMode: LinkPreviewMode = .always
   public func saveLinkRule(_ rule: LinkRule) { linkRules.append(rule); record("saveLinkRule(\(rule.text))") }
   public func updateLinkRule(_ rule: LinkRule) {
     if let i = linkRules.firstIndex(where: { $0.id == rule.id }) { linkRules[i] = rule }

@@ -305,6 +305,17 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
     return s
   }
   public var userFacingTitleOrURLString: String? { userFacingTitle ?? userFacingURLString }
+  /// The title as drawn in the sidebar's row and the title bar: `userFacingTitle`, except that a local page still titled
+  /// as its dev template ("Vite + React + TS", none) reads as its project's name (`TabLiveState.localProjectName`).
+  /// Only for drawing: the project's name is the folder's, so it never goes into
+  /// anything sent off the Mac (Tidy, Dew Agent, naming), which read `userFacingTitle` / `titleForTabRow`.
+  public var drawnTitle: String? {
+    if let project = liveState.localProjectName, dewPage == nil, overriddenTitle?.isEmpty ?? true,
+       SearchTerms.extract(from: url) == nil, DevServerTitles.isGeneric(title) { return DevServerTitles.drawn(project: project, url: url) }
+    return userFacingTitle
+  }
+  /// `titleForTabRow` as drawn (`drawnTitle`).
+  public var drawnRowTitle: String { drawnTitle ?? userFacingURLString ?? "Unnamed page" }
   public var titleForTabRow: String { userFacingTitleOrURLString ?? "Unnamed page" }
   public var titleForWindow: String { userFacingTitleOrURLString ?? "Dew" }
   /// Placeholder of the rename field: the page's own title, else its URL, else "Page title". An empty title

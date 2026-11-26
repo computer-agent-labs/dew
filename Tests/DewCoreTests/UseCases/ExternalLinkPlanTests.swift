@@ -56,6 +56,11 @@ final class ExternalLinkPlanTests: XCTestCase {
     XCTAssertEqual(choices.map(\.title), ["Work 💼", "Quick ⚡️", "Shared with me"])
     XCTAssertEqual(choices.last?.place, .sharedWithMe)
     XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.title, "Shared with me 📬", "still offered when its summary is missing")
+    // A waypoint's own menu: no Agents (2026-11-26), except in the row of a rule already sending links there.
+    let all = [mine, incognito, quick, agents, sharedSummary]
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.title), ["Work", "Quick", "Shared with me"])
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: agents.id).map(\.id), [mine.id, quick.id, agents.id, sharedSummary.id])
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, quick.id, sharedSummary.id])
   }
 
   func testARuleSendsItsLinksToItsWorkspace() {

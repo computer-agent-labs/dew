@@ -523,7 +523,7 @@ final class DewPopover: NSObject {
       // when it first draws (the "…" list: no fade seen); the twin lays its content out first and played the whole fade
       // after it, linear.
       fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      fade.beginTime = layer.convertTime(start, from: nil)
+      fade.beginTime = layer.convertTime(start, from: nil)  // motion: the wall-clock start of the caller's Motion.duration fade
       fade.fillMode = .backwards
       layer.add(fade, forKey: "dew.popover.fade")
     }

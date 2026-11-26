@@ -308,6 +308,9 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
   if (!b) {
     return true;  // Never let Chrome create stray windows for unknown openers.
   }
+  // CEF fills `settings` from the opener's before this call: a popup (and a Document PiP) starts on the page base, not
+  // on whatever the opener's browser was made with (`dew::PageBaseColor`).
+  settings.background_color = dew::PageBaseColor();
   if (target_disposition == CEF_WOD_NEW_PICTURE_IN_PICTURE) {
     // Document Picture-in-Picture: Chrome hosts it in its own always-on-top PiP window.
     CefRefPtr<Client> pip = new Client(nil, Kind::kPictureInPicture);
@@ -766,10 +769,22 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
   // Without the export, every error can be continued past, as before.
   static const auto isStrict = reinterpret_cast<bool (*)()>(dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1"));
   const BOOL strict = isStrict && isStrict();
+  // The certificate the warning shows: Continue anyway lets through only that one (`TabRuntime.answerCertificateQuestion`).
+  NSData* der = nil;
+  if (ssl_info) {
+    if (CefRefPtr<CefX509Certificate> cert = ssl_info->GetX509Certificate()) {
+      if (CefRefPtr<CefBinaryValue> bytes = cert->GetDEREncoded()) {
+        NSMutableData* data = [NSMutableData dataWithLength:bytes->GetSize()];
+        bytes->GetData(data.mutableBytes, data.length, 0);
+        der = data;
+      }
+    }
+  }
   DewPromptRequest* req = [DewPromptRequest certificateErrorWithURL:ToURL(request_url)
                                                              code:cert_error
                                                       description:desc
                                                            strict:strict
+                                                serverCertificate:der
                                                          callback:callback];
   [b onPrompt:req];
   return true;

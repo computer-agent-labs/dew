@@ -1042,9 +1042,9 @@ final class TwinNudgingArrow: NSView {
     loop.keyTimes = [0, NSNumber(value: rest / period), NSNumber(value: (rest + stroke) / period), 1]
     let eased = CAMediaTimingFunction(name: .easeInEaseOut)
     loop.timingFunctions = [CAMediaTimingFunction(name: .linear), eased, eased]
-    loop.duration = period
+    loop.duration = period  // motion: the loop's period: its rest as designed, each stroke through Motion.duration above
     loop.repeatCount = .infinity
-    loop.beginTime = layer.convertTime(start, from: nil)
+    loop.beginTime = layer.convertTime(start, from: nil)  // motion: the caller's start (media time), not a length
     loop.isRemovedOnCompletion = false
     layer.add(loop, forKey: nudgeKey)
   }

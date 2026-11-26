@@ -31,7 +31,7 @@ final class RowShownFields {
     var isPrivate: Bool
 
     @MainActor init(_ tab: BrowserTab) {
-      title = tab.titleForTabRow
+      title = tab.drawnRowTitle
       fullTitle = tab.title ?? tab.urlString
       overriddenTitle = tab.overriddenTitle
       url = tab.url

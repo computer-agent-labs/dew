@@ -62,6 +62,9 @@ final class TwinMiniWindowRoot: NSView {
   private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
+  /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
+  /// header as it slides (main a9153621f's test films the strip above it).
+  private let findClip = TwinFindBarClip()
   /// "Open subpage?" or the page's question, over a 10 % scrim on the page.
   private let questionLayer = QuestionLayer()
   private var question: NSView?
@@ -250,7 +253,8 @@ final class TwinMiniWindowRoot: NSView {
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
-        // Under a blocked page's error card when one shows (today's ZStack order), else under the trouble card.
+        // Under a blocked page's or a certificate warning's error card when one shows (today's ZStack order), else
+        // under the trouble card.
         addSubview(view, positioned: .below, relativeTo: errorPage?.view ?? trouble)
         slowPage = view
       }
@@ -260,13 +264,15 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (only a blocked page's; read by `readShown` and `update`).
+  /// The page's load error when Dew's card shows for it here (a blocked page's or a certificate warning's,
+  /// `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
     guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
     return error
   }
 
-  /// Dew's error card for a blocked page (made here, never in a layout pass): over "Still waiting…", under the trouble card.
+  /// Dew's error card for a blocked page or a certificate warning (made here, never in a layout pass): over "Still
+  /// waiting…", under the trouble card.
   private func updateErrorPage() {
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
@@ -361,7 +367,7 @@ final class TwinMiniWindowRoot: NSView {
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
   private func updateFindBar(fullscreen: Bool) {
     let shows = tab.liveState.isFinding && !fullscreen
-    let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+    let motion = AnimationPolicy.app(FindBarView.slide)
     if shows, findBar == nil {
       let bar = TwinFindBar(app: app, tab: tab, inMiniWindow: true)
       // MiniWindowContentView's `.dewToolTipsHidden(pageQuestionShowing || commandModalShowing)`.
@@ -369,9 +375,9 @@ final class TwinMiniWindowRoot: NSView {
         guard let self else { return false }
         return self.pageQuestionShowing || self.commandModalShowing
       }
-      addSubview(bar, positioned: .above, relativeTo: host)
+      findClip.addSubview(bar)
       findBar = bar
-      bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - bar.height, width: host.frame.width, height: bar.height)
+      bar.frame = findFrame.offsetBy(dx: 0, dy: -bar.height)
       TwinLayerMotion.set(bar, frame: findFrame, animation: motion)
     } else if !shows, let bar = findBar {
       findBar = nil
@@ -380,8 +386,9 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
+  /// The bar's place in its clip (the page's frame).
   private var findFrame: CGRect {
-    CGRect(x: host.frame.minX, y: host.frame.minY, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
+    CGRect(x: 0, y: 0, width: host.frame.width, height: findBar?.height ?? TwinFindBar.height)
   }
 
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
@@ -536,6 +543,11 @@ final class TwinMiniWindowRoot: NSView {
     outline.frame = card
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    // Over the page's trouble, slow-page and error cards, under its questions and modals (today's MiniWindowRootView order).
+    if findClip.superview == nil { addSubview(findClip, positioned: .below, relativeTo: questionLayer) }
+    findClip.frame = page
+    findClip.layer?.cornerRadius = max(0, radius - inset)
+    findClip.layer?.cornerCurve = .continuous
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)

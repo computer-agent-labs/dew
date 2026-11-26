@@ -357,9 +357,39 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
   /// 8 pt in, 6 pt to the text, the ✕ beside the text.
   var compact = false {
     didSet {
-      layer?.cornerRadius = compact ? 6 : 5
+      layer?.cornerRadius = compact ? compactRadius : 5
       needsLayout = true
     }
+  }
+  /// The compact field's height, corner and inset on both sides (Settings' search field in the title row: 28, r7, 9).
+  var compactHeight: CGFloat = 24 { didSet { needsLayout = true } }
+  var compactRadius: CGFloat = 6 { didSet { if compact { layer?.cornerRadius = compactRadius } } }
+  var compactInset: CGFloat = 8 { didSet { needsLayout = true } }
+
+  /// ↑, ↓, Return and the like typed in the field (`control(_:textView:doCommandBy:)`): true, taken. Nil: the field's own.
+  var command: ((Selector) -> Bool)?
+
+  /// The keys to the field (⌘F, Settings opened plain).
+  func focus() {
+    guard let window, !isFocused else { return }
+    window.makeFirstResponder(field)
+  }
+
+  /// The field is being typed in.
+  var isFocused: Bool {
+    guard let editor = field.currentEditor() else { return false }
+    return window?.firstResponder === editor
+  }
+
+  /// Sets the words, as typing would (`changed` runs).
+  func setText(_ text: String) {
+    guard field.stringValue != text else { return }
+    field.stringValue = text
+    textChanged()
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    command?(commandSelector) ?? false
   }
 
   /// `.accessibilityIdentifier(id)` and `.e2eFrame(id)` on today's field: the id on the text field, the frame the field's.
@@ -409,7 +439,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  override var fittingSize: NSSize { NSSize(width: 200, height: compact ? 24 : ceil(field.intrinsicContentSize.height) + 16) }
+  override var fittingSize: NSSize { NSSize(width: 200, height: compact ? compactHeight : ceil(field.intrinsicContentSize.height) + 16) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -445,16 +475,16 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     field.frame = CGRect(x: x - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - 5 - x + 2), height: fh)
   }
 
-  /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, 8 pt in on both sides.
+  /// `compactBody`: `HStack(spacing: 6)` of the glass, the field and (with text) the ✕, `compactInset` in on both sides.
   private func layoutCompact(appearance: NSAppearance, scale: CGFloat) {
     layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    var x: CGFloat = 8
+    var x: CGFloat = compactInset
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
       g.apply(to: glass)
       glass.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
       x += g.size.width + 6
     }
-    var end = bounds.width - 8
+    var end = bounds.width - compactInset
     clear.isHidden = field.stringValue.isEmpty
     if !clear.isHidden {
       let cs = clear.fittingSize

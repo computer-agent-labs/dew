@@ -16,13 +16,27 @@ struct ErrorPageView: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @State private var seed = UInt64.random(in: .min ... .max)
-  @State private var showContent = false
   @State private var cardSize = CGSize.zero
 
   private var content: ErrorPageContent? {
+    if let local {
+      return ErrorPageContent(icon: "💤", title: local.title, text: local.text, action: .reload)
+    }
     let url = error.failedURL ?? tab.url
     return ErrorPageContent.make(code: error.code, url: url, canGoBack: app.runtime.canGoBack(tab), seed: seed,
                                  noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: url))
+  }
+
+  /// A page served from this Mac whose connection was refused: its server isn't running. Names the project that last
+  /// served it when Dew remembers one.
+  /// With "Show the project behind local pages" off, Dew's usual card, with no port check (2026-11-24).
+  private var localAddress: LocalAddress? {
+    guard error.code == ErrorPageContent.NetError.connectionRefused, app.localProjects.isOn else { return nil }
+    return LocalAddress(error.failedURL ?? tab.url)
+  }
+
+  private var local: LocalProjectCopy.Refused? {
+    localAddress.map { LocalProjectCopy.refused($0, remembered: app.localProjects.remembered(for: error.failedURL ?? tab.url)) }
   }
 
   /// A WebKit page's card offers Chromium (`WebKitRouting.offersChromium`): the page's own menu can't open over the card.
@@ -36,6 +50,143 @@ struct ErrorPageView: View {
   /// A small card offering the game (a split or side pane, down to 240×200 pt): smaller icon, text and gaps, so its
   /// two buttons fit under the text. Other cards keep the old page's sizes.
   private var compact: Bool { offersGame && (cardSize.height < 420 || cardSize.width < 360) }
+
+  var body: some View {
+    // A refused local page with a project: Open in the person's terminal (and Copy its command) in place of the action.
+    let folder = local?.folder
+    ErrorCardView(content: content, compact: compact, mainStyle: tab.displayInSideView ? .mainAlt : .main,
+                  showsAction: folder == nil, perform: perform) {
+      if let folder {
+        // The project's folder in the person's terminal; its command to paste there.
+        ContentNavigationButton(title: "Open in \(terminalName)", style: tab.displayInSideView ? .mainAlt : .main) {
+          openTerminal(folder)
+        }
+        .accessibilityIdentifier("content.errorPage.openTerminal")
+        .e2eFrame("content.errorPage.openTerminal")
+        if let command = local?.command {
+          ContentNavigationButton(title: "Copy “\(command)”", style: .cancelOn(palette.background)) { copy(command) }
+            .accessibilityIdentifier("content.errorPage.copyCommand")
+            .e2eFrame("content.errorPage.copyCommand")
+        }
+      }
+      if offersGame {
+        // Chrome has its dinosaur; Dew has raccoons.
+        RaccoonPlayButton(fillSpace: true, offeredBy: tab)
+      }
+      if offersChromium {
+        ContentNavigationButton(title: Self.openInChromium, style: .cancelOn(palette.background), action: openInChromium)
+          .accessibilityIdentifier("content.errorPage.openInChromium")
+          .e2eFrame("content.errorPage.openInChromium")
+      }
+    }
+    // Pointer action: error-card-right-click
+    .contextMenu {
+      if offersChromium { Button(Self.openInChromium, action: openInChromium) }
+    }
+    .accessibilityIdentifier("content.errorPage")
+    .e2eFrame("content.errorPage")
+    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
+    // A local page's server isn't running: its project button says so (`LocalProjects.refused`), and the page's retry
+    // goes the moment its port answers (a connect to the loopback port each second while this card shows, half an hour
+    // at most), through the error card's own retries (`ErrorAutoRetry.retryNow`), as when the connection comes back.
+    .task(id: localAddress) {
+      guard let address = localAddress else { return }
+      app.localProjects.refused(error.failedURL ?? tab.url)
+      guard address.isLoopback || address.host.hasSuffix(".localhost") else { return }
+      let port = address.port
+      for _ in 0..<1800 {
+        try? await Task.sleep(for: .seconds(1))
+        if Task.isCancelled { return }
+        app.localProjects.portChecks += 1
+        let up = await Task.detached(priority: .utility) { PortProbe.isListening(port: port) }.value
+        if Task.isCancelled { return }
+        guard up else { continue }
+        // A page the retries don't follow (none started yet): its own reload, once.
+        if !app.runtime.errorRetry.tracks(tab.id) { app.runtime.reload(tab); return }
+        app.runtime.errorRetry.retryNow(tab.id)
+      }
+    }
+  }
+
+  private var terminalName: String {
+    ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: app.services.machineDefaults)?.name ?? "Terminal"
+  }
+
+  private func openTerminal(_ folder: URL) {
+    let defaults = app.services.machineDefaults
+    guard let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) else { return }
+    ProjectApps.open(folder, with: terminal, key: ProjectApps.terminalKey, defaults: defaults)
+  }
+
+  private func copy(_ command: String) {
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(command, forType: .string)
+    app.toasts.post(Toast(title: "Copied command", text: command, icon: "doc.on.doc", iconColorRole: .accent))
+  }
+
+  static let openInChromium = "Open in Chromium"
+
+  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
+  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
+
+  private func perform(_ action: ErrorPageContent.Action) {
+    switch action {
+    case .reload:
+      app.runtime.tryAgain(tab)
+    case .continueAnyway:
+      app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
+    case .editURL:
+      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+    case .goBack, .backToSafety:
+      app.runtime.goBack(tab)
+    }
+  }
+}
+
+/// A Peek's or pop-up's certificate warning, over its card (they have no page of their own to show one): a page's
+/// warning, whose Go back goes back in the Peek or, with nowhere to go, closes it (back to the page under it), so it
+/// always says Go back.
+struct PopupCertificateWarningView: View {
+  let handle: any BrowserHandle
+  let error: LoadError
+
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @State private var seed = UInt64.random(in: .min ... .max)
+
+  private var content: ErrorPageContent? {
+    ErrorPageContent.make(code: error.code, url: error.failedURL, canGoBack: true, seed: seed,
+                          noWayPast: app.runtime.certificateErrorHasNoWayPast(handle, url: error.failedURL))
+  }
+
+  var body: some View {
+    ErrorCardView(content: content, compact: true, mainStyle: .main, perform: perform) { EmptyView() }
+      .background(palette.background)
+      .accessibilityIdentifier("content.errorPage")
+      .e2eFrame("content.errorPage")
+  }
+
+  private func perform(_ action: ErrorPageContent.Action) {
+    switch action {
+    case .continueAnyway: app.runtime.continuePastCertificate(handle, url: error.failedURL)
+    default: app.runtime.leaveCertificateWarning(handle)
+    }
+  }
+}
+
+/// The error card's look: icon, title, text and its buttons,
+/// every one as wide as the widest; a certificate warning's Continue anyway the quiet one under the main button.
+struct ErrorCardView<Extra: View>: View {
+  let content: ErrorPageContent?
+  let compact: Bool
+  let mainStyle: ContentNavigationButton.Style
+  /// The main action's button; off when `extra` puts others in its place (a refused local page's Open in Terminal).
+  var showsAction = true
+  let perform: (ErrorPageContent.Action) -> Void
+  @ViewBuilder let extra: () -> Extra
+
+  @Environment(Palette.self) private var palette
+  @State private var showContent = false
 
   var body: some View {
     VStack(spacing: compact ? 10 : 25) {
@@ -57,18 +208,16 @@ struct ErrorPageView: View {
 
         // One set: every button as wide as the widest (each fills the stack, which is only as wide as its widest).
         VStack(spacing: compact ? 6 : 10) {
-          ContentNavigationButton(title: content.action.rawValue, style: tab.displayInSideView ? .mainAlt : .main,
-                                  action: performAction)
-            .e2eFrame("content.errorPage.action")
-          if offersGame {
-            // Chrome has its dinosaur; Dew has raccoons.
-            RaccoonPlayButton(fillSpace: true, offeredBy: tab)
+          if showsAction {
+            ContentNavigationButton(title: content.action.rawValue, style: mainStyle) { perform(content.action) }
+              .e2eFrame("content.errorPage.action")
           }
-          if offersChromium {
-            ContentNavigationButton(title: Self.openInChromium, style: .cancelOn(palette.background), action: openInChromium)
-              .accessibilityIdentifier("content.errorPage.openInChromium")
-              .e2eFrame("content.errorPage.openInChromium")
+          if let proceed = content.proceed {
+            ContentNavigationButton(title: proceed.rawValue, style: .cancelOn(palette.background)) { perform(proceed) }
+              .accessibilityIdentifier("content.errorPage.proceed")
+              .e2eFrame("content.errorPage.proceed")
           }
+          extra()
         }
         .fixedSize(horizontal: true, vertical: false)
         .padding(.top, compact ? 0 : 10)
@@ -77,36 +226,10 @@ struct ErrorPageView: View {
     .padding(10)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .contentShape(Rectangle())
-    // Pointer action: error-card-right-click
-    .contextMenu {
-      if offersChromium { Button(Self.openInChromium, action: openInChromium) }
-    }
     .onAppear { showContent = true }
     .scaleEffect(showContent ? 1 : 0.01)
     .opacity(showContent ? 1 : 0)
     .animationWrapper(.spring(), value: showContent)
-    .accessibilityIdentifier("content.errorPage")
-    .e2eFrame("content.errorPage")
-    .onGeometryChange(for: CGSize.self) { $0.size } action: { cardSize = $0 }
-  }
-
-  static let openInChromium = "Open in Chromium"
-
-  /// As the page menu's "Open in Chromium": saved for the site, and the failed address loads in Chromium.
-  private func openInChromium() { app.runtime.webKitRouting.open(tab, in: .chromium) }
-
-  private func performAction() {
-    guard let action = content?.action else { return }
-    switch action {
-    case .reload:
-      app.runtime.tryAgain(tab)
-    case .forceReload:
-      app.runtime.continuePastCertificate(tab, url: error.failedURL ?? tab.url)
-    case .editURL:
-      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
-    case .goBack:
-      app.runtime.goBack(tab)
-    }
   }
 }
 

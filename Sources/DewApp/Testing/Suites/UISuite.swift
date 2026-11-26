@@ -1018,6 +1018,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
       addDragRegionTests(s)
 
+      // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
+      addLocalProjectTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
@@ -1148,6 +1151,8 @@ final class UISuites: E2ESuiteProvider {
       addMagicPaletteTests(s)
       // MARK: The Custom theme's picker (UIThemePickerTests.swift)
       addThemePickerTests(s)
+      // MARK: Settings' search: the title row's field, its results and the jump (UISettingsSearchTests.swift)
+      addSettingsSearchTests(s)
       addDiscardTests(s)
       // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
       addComebackTests(s)

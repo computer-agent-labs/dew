@@ -455,6 +455,91 @@ enum IntroLaunch {
       return windows.contains(where: holds)
     }
 
+    /// What a screen reader has to go on just now, read through Accessibility: the app and the element macOS says have
+    /// the keyboard focus, and what `pid` (the copy) says of its focused window and of each window it has. Not what
+    /// VoiceOver speaks. Nil when this app isn't trusted for Accessibility.
+    static func screenReaderView(of pid: pid_t) -> ScreenReaderView? {
+      guard AXIsProcessTrusted() else { return nil }
+      func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+      }
+      func element(_ from: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(from, attribute as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+      }
+      // Role, subrole, title and label only: never a field's value.
+      func says(_ element: AXUIElement?) -> String {
+        guard let element else { return "none" }
+        return [("role", kAXRoleAttribute), ("subrole", kAXSubroleAttribute), ("title", kAXTitleAttribute), ("label", kAXDescriptionAttribute)]
+          .map { "\($0.0) \(string(element, $0.1).map { "\"\($0)\"" } ?? "-")" }.joined(separator: ", ")
+      }
+      let system = AXUIElementCreateSystemWide(), copy = AXUIElementCreateApplication(pid)
+      AXUIElementSetMessagingTimeout(system, 1)
+      AXUIElementSetMessagingTimeout(copy, 1)
+      var lines: [String] = []
+      let focused = element(system, kAXFocusedApplicationAttribute)
+      var owner: pid_t = 0
+      if let focused { AXUIElementGetPid(focused, &owner) }
+      lines.append("the app with the keyboard focus: \(focused.flatMap { string($0, kAXTitleAttribute) } ?? "none") (\(owner == pid ? "the copy" : "not the copy"))")
+      let item = element(system, kAXFocusedUIElementAttribute)
+      var itemOwner: pid_t = 0
+      if let item { AXUIElementGetPid(item, &itemOwner) }
+      lines.append("the element with the keyboard focus (\(item == nil ? "none" : itemOwner == pid ? "the copy's" : "not the copy's")): \(says(item))")
+      let label = item.flatMap { string($0, kAXDescriptionAttribute) } ?? ""
+      let window = element(copy, kAXFocusedWindowAttribute)
+      lines.append("the copy's focused window: \(says(window))")
+      // What that window holds for a screen reader to go through: its buttons by name, and how many fields.
+      var buttons: [String] = [], unnamed: [String] = [], fields = 0, left = 600
+      func walk(_ item: AXUIElement) {
+        left -= 1
+        guard left > 0 else { return }
+        switch string(item, kAXRoleAttribute) {
+        case "AXButton":
+          let name = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap { string(item, $0) }.first { !$0.isEmpty }
+          if let name { buttons.append(name) } else { unnamed.append(string(item, kAXSubroleAttribute) ?? "no subrole") }
+        case "AXTextField", "AXTextArea", "AXSecureTextField": fields += 1
+        default: break
+        }
+        var children: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(item, kAXChildrenAttribute as CFString, &children) == .success,
+              let list = children as? [AXUIElement] else { return }
+        list.forEach(walk)
+      }
+      if let window { walk(window) }
+      lines.append("in that window: \(fields) field(s), buttons by name: \(buttons.isEmpty ? "none" : buttons.joined(separator: ", "))"
+                   + ", buttons without a name: \(unnamed.isEmpty ? "none" : unnamed.joined(separator: ", "))")
+      // The window's own buttons, asked for by name rather than found among its children (a tool that presses by them).
+      let own = [("close", kAXCloseButtonAttribute), ("minimise", kAXMinimizeButtonAttribute), ("zoom", kAXZoomButtonAttribute)]
+        .filter { button in window.flatMap { element($0, button.1) } != nil }.map(\.0)
+      lines.append("that window's own buttons, asked for by name: \(own.isEmpty ? "none given" : own.joined(separator: ", "))")
+      lines.append("the copy's focused element: \(says(element(copy, kAXFocusedUIElementAttribute)))")
+      var value: CFTypeRef?
+      if AXUIElementCopyAttributeValue(copy, kAXWindowsAttribute as CFString, &value) == .success, let windows = value as? [AXUIElement] {
+        for window in windows.prefix(12) { lines.append("a window of the copy: \(says(window))") }
+      } else {
+        lines.append("the copy's windows: not read")
+      }
+      return ScreenReaderView(lines: lines, focusIsTheCopys: item != nil && owner == pid && itemOwner == pid, focusLabel: label,
+                              windowLabel: window.flatMap { string($0, kAXDescriptionAttribute) } ?? "", fields: fields,
+                              buttons: buttons.count + unnamed.count)
+    }
+
+    struct ScreenReaderView {
+      var lines: [String]
+      /// The app and the element macOS says have the keyboard focus are the copy's.
+      var focusIsTheCopys: Bool
+      /// That element's label ("" for none).
+      var focusLabel: String
+      /// The copy's focused window: its label ("" for none), and how many fields and buttons it holds (named or not).
+      var windowLabel: String
+      var fields: Int
+      var buttons: Int
+    }
+
     /// Ends the process showing this launch's Keychain box: nothing is pressed, and the read that asked fails as if
     /// cancelled. Only a box that names this launch's own item (`boxShows`): another app's box, should one come at the
     /// same moment, is never ended. Whether it was ended.
@@ -724,6 +809,7 @@ enum IntroLaunch {
     var lines: [String] = []
     var clicks = 0, clicksToStart: Int?
     var keys = 0, keysToStart: Int?, lastKeyboard = "none read", pressedUnder: [String] = []
+    var screenReader: Raised.ScreenReaderView?
     var tookAt: Double?, laterKeys = 0
     let deadline = Date().addingTimeInterval(60)
     while Date() < deadline {
@@ -797,6 +883,8 @@ enum IntroLaunch {
             : panelKey && front.map { boxes.contains($0.processIdentifier) } == true
           lastKeyboard = "Dew in front \(active), card key \(cardKey), panel key \(panelKey), welcome waiting \(holding); in front: \(front?.localizedName ?? "?")"
           if fresh, agrees, holding || wantsLater {
+            // What a screen reader has to go on, as the first key is about to be pressed.
+            if !wantsLater, keys == 0 { screenReader = Raised.screenReaderView(of: pid_t(pid)) }
             if wantsLater { laterKeys += 1 } else { keys += 1 }
             pressedUnder.append(panelKey ? "panel" : "card")
             ctx.log(String(format: "%.2f s: Space (\(wantsLater ? "after Get started" : "\(keys)")); the copy: \(lastKeyboard)", clock))
@@ -896,6 +984,24 @@ enum IntroLaunch {
                    pressedUnder.joined(separator: ", "))
       }
       ctx.log("keys pressed under: \(pressedUnder.joined(separator: ", "))")
+      if let screenReader {
+        ctx.attach(Data(screenReader.lines.joined(separator: "\n").utf8), name: "screen-reader.txt")
+        for line in screenReader.lines { ctx.log("screen reader: \(line)") }
+        // Under a box nobody sees, the welcome and its key are what Accessibility gives, not the box (the key panel's
+        // label). With the card the key window, its window says the welcome, and Get started is all there is in it:
+        // the sign-in's buttons and field, still out of sight, aren't there to be read out or pressed.
+        if pressedUnder.first == "panel" {
+          ctx.expect(screenReader.focusIsTheCopys && !screenReader.focusLabel.isEmpty,
+                     "under a hidden box, a screen reader is given the welcome (the key panel's label), not the box",
+                     screenReader.lines.prefix(2).joined(separator: "; "))
+        } else {
+          ctx.expect(screenReader.focusIsTheCopys && !screenReader.windowLabel.isEmpty,
+                     "the card's window says the welcome to a screen reader while it waits", screenReader.lines.prefix(3).joined(separator: "; "))
+          ctx.expect(screenReader.fields == 0 && screenReader.buttons == 1,
+                     "Get started is the one thing in the window for a screen reader: nothing out of sight",
+                     screenReader.lines.first { $0.hasPrefix("in that window") } ?? "not read")
+        }
+      }
       // The key panel kept the keys till the card was at rest, and is gone since (the box has them, not a window of Dew's).
       if pressedUnder.contains("panel"), let rest = json(watch.appendingPathComponent("rest.json")) {
         ctx.expect(rest["panelKeyAtRest"] as? Bool == true, "the key panel had the keys till the card was at rest", "\(rest)")

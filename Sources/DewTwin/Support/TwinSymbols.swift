@@ -415,10 +415,13 @@ enum E2EViewFramesTwin {
 
   /// `settings.<key>` for a Settings row titled `title`: today's `.uiAnchor("settings.<key>")` on that row
   /// (`UIAnchors.settingPlaces`' label, or an AI feature's switch that syncs, `when: feature.syncs`). "Search from any
-  /// app" carries its keys in its title ("… with ⌥Space").
+  /// app" carries its keys in its title ("… with ⌥Space"). A row with no setting of its own that Settings' search jumps to
+  /// (Default browser, Site Search, App icon, Folders…) is `preferences.find.<id>`, by the same titles today's rows tag
+  /// themselves with (`settingsSearchAnchor(title:)`, `SettingsSearch.rowAnchor(forTitle:)`).
   static func settingAnchor(forRowTitle title: String) -> String? {
     if let key = settingTitles[title] { return "settings.\(key)" }
-    return title.hasPrefix("Search from any app") ? "settings.search-from-any-app" : nil
+    if title.hasPrefix("Search from any app") { return "settings.search-from-any-app" }
+    return SettingsSearch.rowAnchor(forTitle: title).map { "preferences.find.\($0)" }
   }
 
   private static let settingTitles: [String: String] = {

@@ -114,6 +114,8 @@ final class SignInIntro: NSObject {
   private var keyPanel: IntroKeyPanel?
   /// Something made the window opaque while the intro played (said once).
   private var madeOpaque = false
+  /// The welcome is waiting and a screen reader has been told (`tellWelcome`).
+  private var welcomeTold = false
   /// The card is at rest at its usual level, the prompts in sight over it: nothing takes keys for the intro any more.
   private var keyboardReleased = false
   /// When the card went back to its usual level (the other windows are back).
@@ -356,7 +358,28 @@ final class SignInIntro: NSObject {
       }
       seeThrough()
     }
+    // Told once Get started takes a press (the button over half in, `FirstLaunchIntroClock.resume`), not as the
+    // waiting begins: a Return a second early does nothing.
+    tellWelcome(frame.holding && frame.welcome > 0.5)
     keepKeys(holding: frame.holding)
+  }
+
+  /// What a screen reader is told while the welcome waits: on the card's window, and on the key panel under a password
+  /// box (`IntroKeyPanel`).
+  fileprivate static let welcomeSays = "Welcome to Dew. Press Return to get started."
+
+  /// The welcome waits for a press, or no longer does: a screen reader is told once as it begins to, and the card's
+  /// window (and the key panel, `keepKeys`) says so for as long as it waits. The sign-in's fields, still out of sight
+  /// under the intro, say nothing meanwhile (`SignInCard`), though the first of them has the keyboard focus. Not in a
+  /// capture, which steps through the frames by itself.
+  private func tellWelcome(_ waits: Bool) {
+    guard capture == nil, waits != welcomeTold else { return }
+    welcomeTold = waits
+    window.setAccessibilityLabel(waits ? Self.welcomeSays : nil)
+    guard waits else { return }
+    // From the window that has the keys: the key panel's under a password box.
+    NSAccessibility.post(element: keyPanel ?? window, notification: .announcementRequested,
+                         userInfo: [.announcement: Self.welcomeSays, .priority: NSAccessibilityPriorityLevel.high.rawValue])
   }
 
   // MARK: The keyboard under a password box
@@ -424,7 +447,7 @@ final class SignInIntro: NSObject {
       if !Self.inFront, holding, !Self.panelOnly { AppActivation.activate(ignoringOtherApps: true) }
       return dropKeyPanel()
     }
-    keyPanel.saysGetStarted = holding
+    keyPanel.saysGetStarted = welcomeTold
     // Key: the intro's own key panel, up only while a password box under the intro is (`takeKeys`).
     if !keyPanel.isKeyWindow, mayRekey() { keyPanel.makeKey() }
   }
@@ -466,7 +489,7 @@ final class SignInIntro: NSObject {
     panel.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenAuxiliary]
     // The card's level (raised while the intro plays).
     panel.level = window.level
-    panel.saysGetStarted = model.reveal.frame.holding
+    panel.saysGetStarted = welcomeTold
     panel.orderFrontRegardless()
     // Key: the intro's own key panel (`takeKeys`): the keys of a macOS prompt nobody sees, not a popover's.
     panel.makeKey()
@@ -533,6 +556,7 @@ final class SignInIntro: NSObject {
   fileprivate func finish(playedThrough: Bool = false) {
     guard !isFinished else { return }
     isFinished = true
+    tellWelcome(false)
     link?.invalidate()
     link = nil
     app.signInIntro = nil
@@ -565,7 +589,11 @@ final class SignInIntro: NSObject {
       // same. Should they come back after all, the focus is still settled then (`releaseIfReady`).
       if !desktopReturned { letGoOfKeys() }
     }
-    DispatchQueue.main.async { [window] in window.invalidateShadow() }
+    DispatchQueue.main.async { [window] in
+      window.invalidateShadow()
+      // The sign-in's buttons and field are a screen reader's from here (`SignInCard`, once the card has drawn them).
+      NSAccessibility.post(element: window, notification: .layoutChanged)
+    }
     logFrameTimes()
     watch?.finished(self, playedThrough: playedThrough, frames: frames)
     glass?.skip()
@@ -806,9 +834,16 @@ final class SignInIntro: NSObject {
     return shadow
   }
 
+  /// The window's three buttons, as far in as the card's reveal has them. While they don't show they aren't a screen
+  /// reader's either: its press isn't a click, and would close or shrink the card under the intro. On the button's
+  /// cell, which is what Accessibility reads (on the button itself, or as "hidden", they stayed in the window's
+  /// children and under its own close/minimise/zoom names: E2E `intro/welcome 8`, 2026-11-26).
+  /// The title bar's own zoom button throughout (`titleBarZoomButton`), so what fades it and what brings it back reach
+  /// the same one should a sign-in put the app's lights in the window before the intro's end.
   private func setStoplights(_ alpha: Double) {
-    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      window.standardWindowButton(kind)?.alphaValue = alpha
+    for button in [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton] {
+      button?.alphaValue = alpha
+      button?.cell?.setAccessibilityElement(alpha > 0)
     }
   }
 
@@ -952,7 +987,7 @@ private final class IntroKeyPanel: NSPanel {
   var saysGetStarted = false {
     didSet {
       guard saysGetStarted != oldValue || accessibilityLabel() == nil else { return }
-      setAccessibilityLabel(saysGetStarted ? "Welcome to Dew. Press Return to get started." : "Dew")
+      setAccessibilityLabel(saysGetStarted ? SignInIntro.welcomeSays : "Dew")
     }
   }
 
