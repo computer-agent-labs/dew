@@ -342,10 +342,10 @@ final class TwinPrefSectionLabel: NSView {
 }
 
 /// `PrefSearchField`: a magnifier and a plain 13 pt field, 8 pt in on the left, 5 on the right, 8 above and below, on
-/// the theme's background a step lighter, r5; a clear button (✕ circle) at the end while there's text.
+/// the primary at 7 % (no theme tint: the theme's background a step lighter read as a peach or blue slab on Settings'
+/// glass under Magic), r5; a clear button (✕ circle) at the end while there's text.
 @MainActor
 final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
-  private let app: AppState
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let clear = TwinBasicButton(symbol: "xmark.circle.fill")
@@ -405,11 +405,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     textChanged()
   }
 
-  /// The field's background, read while in a window (layout reads only this).
-  private let colorFeed = TwinPaletteFeed()
-
   init(app: AppState, placeholder: String) {
-    self.app = app
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 5
@@ -441,9 +437,10 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var fittingSize: NSSize { NSSize(width: 200, height: compact ? compactHeight : ceil(field.intrinsicContentSize.height) + 16) }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    colorFeed.follow(self, app: app)
+  /// The fill and the magnifier are resolved in layout: a new appearance lays them out again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   func controlTextDidChange(_ obj: Notification) { textChanged() }
@@ -461,7 +458,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
       layoutCompact(appearance: appearance, scale: scale)
       return
     }
-    layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
       g.apply(to: glass)
