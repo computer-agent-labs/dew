@@ -9,9 +9,9 @@ import DewCore
 /// One gate for the whole window, not each view: a local monitor holds back the enters and cursor updates of views
 /// under a modal (and their exits), and on a move it takes the hover off a view the pointer is still on once a modal
 /// covers it, and gives it back once nothing does. What a modal shows (`TwinModalLayer`, the shell's
-/// `TwinShellModalLayer`) and the toasts keep their own hover; so does the shown sidebar under a page's question where
-/// clicks go through the backdrop's hole (`isUnderDewModal(at:)`), and a command modal covers that too. Follows
-/// `AppState.isAnyModalShowing`, so toasts never stop it; mini-windows aren't touched (as today's).
+/// `TwinShellModalLayer`, a page's card layer `PageCardsLayerView`) and the toasts keep their own hover. A page's own card
+/// covers only its page (`PageCards.covers`): the sidebar, the top bar and the other pane hover on. Follows
+/// `AppState.isAnyModalShowing` and the pages' cards, so toasts never stop it; mini-windows aren't touched (as today's).
 ///
 /// Today's gate is the ROOT's (`RootHostingView`'s own tracking area): a sidebar row's `.onHover` runs in that row's own
 /// hosting view (`RowHostingView`, one per table cell), which the gate never reaches, so those still light under
@@ -131,22 +131,25 @@ enum TwinModalHoverGate {
     for key in deadHeld { held[key] = nil }
   }
 
-  /// A view under a modal in its browser window at `windowPoint`, as today's `isUnderDewModal(at:)`.
+  /// A view under a modal in its browser window at `windowPoint`, as today's `isUnderDewModal(at:)`: one of the window's
+  /// own, or a page's own card over that page (`PageCards.covers`: only its page, so the rest of the window hovers).
   static func covers(_ view: NSView, at windowPoint: NSPoint) -> Bool {
     guard !(view is TwinHoversUnderModal), let window = view.window, let controller = window.windowController as? MainWindowController,
-          controller.app.isAnyModalShowing, !isModalOwn(view) else { return false }
-    if controller.app.isCommandModalShowing { return true }
-    // The shell's own modal: under it, except where its backdrop's hole lets clicks through (the shown sidebar under a
-    // page's question).
-    guard let shell = shellLayer(in: window), let parent = shell.superview else { return true }
-    return shell.hitTest(parent.convert(windowPoint, from: nil)) != nil
+          !isModalOwn(view) else { return false }
+    if controller.app.isAnyModalShowing {
+      if controller.app.isCommandModalShowing { return true }
+      // The shell's own modal: under it, except where nothing of it takes the click.
+      guard let shell = shellLayer(in: window), let parent = shell.superview else { return true }
+      if shell.hitTest(parent.convert(windowPoint, from: nil)) != nil { return true }
+    }
+    return PageCards.covers(windowPoint: windowPoint, in: window)
   }
 
   /// Shown by a modal (or a toast): keeps its own hover.
   private static func isModalOwn(_ view: NSView) -> Bool {
     var v: NSView? = view
     while let at = v {
-      if at is TwinModalLayer || at is TwinShellModalLayer || at is TwinToasts || at is ToastHostingView { return true }
+      if at is TwinModalLayer || at is TwinShellModalLayer || at is PageCardsLayerView || at is TwinToasts || at is ToastHostingView { return true }
       v = at.superview
     }
     return false

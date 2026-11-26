@@ -192,6 +192,8 @@ final class TwinHTMLFullscreenRoot: NSView {
   private let host: TwinBrowserHost
   /// Stuck or crashed: `PageTroubleOverlay` over the whole window (it fades itself in and out).
   private let trouble: TwinPageTroubleOverlay
+  /// The page's own cards (an alert, a question, its pop-up: `PageCards`) over it here, where it is.
+  private let pageCards = PageCardsLayerView()
   private var observation: TwinObservation?
   private weak var hostWindow: NSWindow?
   /// The page is on its way out (read outside layout: port rule 1).
@@ -208,6 +210,8 @@ final class TwinHTMLFullscreenRoot: NSView {
     wantsLayer = true
     layer?.backgroundColor = NSColor.black.cgColor
     addSubview(host)
+    // Over the page and its trouble card (which goes in right above the page).
+    addSubview(pageCards)
     setAccessibilityIdentifier("htmlFullscreen")
     // Value-compared: a page rewriting the same title (or a load report its title is read through) updates nothing.
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
@@ -250,6 +254,7 @@ final class TwinHTMLFullscreenRoot: NSView {
     hostWindow?.title = tab.titleForWindow
     appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     isEnding = state.isEnding
+    pageCards.show(isEnding ? nil : tab.id, app: app, style: .pane, keysBlocked: false)
     needsLayout = true
   }
 
@@ -275,6 +280,7 @@ final class TwinHTMLFullscreenRoot: NSView {
     } else {
       if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
       trouble.frame = bounds
+      pageCards.frame = bounds
     }
   }
 }

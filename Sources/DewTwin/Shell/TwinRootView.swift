@@ -1151,7 +1151,8 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { _ = app.backend?.account.isSignedIn }, changed: { _ in
       guard app.enforcesAccountGate else { return }
       if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-      // Centred and corner cards alike.
+      // The window's own cards (centred and corner), and what its shown pages ask (their pop-ups stay with
+      // them: `PageCards`).
       app.cards.dismissAllInWindow()
       if app.requiresSignIn {
         for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }

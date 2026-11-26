@@ -90,8 +90,7 @@ final class TwinPromptCard: NSView {
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   private(set) var cardWidth: CGFloat
-  /// Its width before it widens (`width`), and widened to hold its row and title (`ModalCardWidth`).
-  private let baseWidth: CGFloat
+  /// Widened from `width` to hold its row and title (`ModalCardWidth`).
   private var widenedWidth: CGFloat
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
@@ -117,7 +116,6 @@ final class TwinPromptCard: NSView {
     self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
-    baseWidth = width
     widenedWidth = width
     self.fillsWidth = fillsWidth
     sideBySide = buttonsSideBySide && buttons.count == 2
@@ -201,6 +199,7 @@ final class TwinPromptCard: NSView {
     outline.zPosition = 5
     layer?.addSublayer(outline)
     setAccessibilityIdentifier(identifier)
+    E2EViewFramesTwin.tag(self, "contentModal.card")
     setAccessibilityRole(.group)
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
@@ -282,6 +281,8 @@ final class TwinPromptCard: NSView {
     guard window != nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window else { return event }
+      // A page's card that isn't the focused page's, or has one of its place's own over it, leaves the keys alone.
+      guard PageCardsLayerView.takesKeys(self) else { return event }
       // A key that ends an input method's composition (marked text in the field) is the field's (`ContentKeyMonitor`).
       if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
       for spec in self.specs where !spec.triggerKeys.isEmpty {
@@ -376,7 +377,7 @@ final class TwinPromptCard: NSView {
       .map(\.layout.height).max() ?? 24
   }
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
-  private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth || leading ? inner : 220 }
+  private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth || leading ? inner : min(220, inner) }
 
   /// A modal card (`TwinModalButtonRow`) reads from the left as Arc's dialogs do, its icon, title and text
   /// against the leading edge over the full width.
@@ -428,7 +429,8 @@ final class TwinPromptCard: NSView {
     text.preferredMaxLayoutWidth = textWidth(inner) + 4 + Self.room(text, column: textWidth(inner))
     let iconSize: CGSize? = iconSpec == nil ? nil : CGSize(width: 30, height: 30)
     // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
-    let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0) : (content?.fittingSize.height ?? 0)
+    let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0)
+      : ((content as? TwinWidthMeasured)?.height(width: inner) ?? content?.fittingSize.height ?? 0)
     let h = ActionButton.height
     // Stacked, the next-to-last of three or more takes 7 pt more under it unless it's a cancel (`ModalDialogView`'s
     // `.padding(.bottom, 7)`, as `layout()` places them): measured without it, Your new setup's card was 7 pt short.
@@ -526,10 +528,11 @@ final class TwinPromptCard: NSView {
 
   override var fittingSize: NSSize { NSSize(width: cardWidth, height: height(width: cardWidth)) }
 
-  /// Widened no further than `room` (what's around it less 20 pt each side: a 400 pt mini-window's page), never under
-  /// its own width (`ModalCardWidth.room`).
+  /// No wider than `room` (what's around it less its margins: a 400 pt mini-window's page less 20 pt each side, a pane's
+  /// page less `PageCards.paneCardWidth`'s, `ModalCardWidth.room`): widened no further, and narrower than its own width
+  /// where the room is (a page's card in a narrow pane), its title and text wrapping inside and its buttons narrowing.
   func fit(room: CGFloat) {
-    let width = max(baseWidth, min(widenedWidth, room))
+    let width = min(widenedWidth, room)
     guard width != cardWidth else { return }
     cardWidth = width
     needsLayout = true
@@ -539,6 +542,8 @@ final class TwinPromptCard: NSView {
   /// prompts), as SwiftUI's `modalCardRoom` reaches every card under it.
   static func fitAll(in view: NSView, room: CGFloat) {
     if let card = view as? TwinPromptCard { card.fit(room: room); return }
+    // A card made again from its state keeps it (`TwinG3CardHost.room`).
+    if let host = view as? TwinG3CardHost { host.room = room; return }
     for sub in view.subviews { fitAll(in: sub, room: room) }
   }
 
@@ -1107,11 +1112,17 @@ enum TwinPrompts {
   }
 }
 
+/// A card's content that is as tall as it lays out at a width (`TwinPromptCard`'s inside, narrower in a narrow pane).
+@MainActor
+protocol TwinWidthMeasured: NSView {
+  func height(width: CGFloat) -> CGFloat
+}
+
 /// `PermissionRowsView`: each kind's symbol in a 20 pt column, its label (body, secondary) and detail (callout, tertiary,
 /// 2 pt under it), 8 pt apart; the macOS note under them (callout, tertiary, in the text column, 4 pt up); "Remember for
 /// this site" 4 pt further down.
 @MainActor
-final class TwinPermissionRows: NSView {
+final class TwinPermissionRows: NSView, TwinWidthMeasured {
   private var labels: [NSTextField] = []
   private var details: [NSTextField?] = []
   private var icons: [CALayer] = []
@@ -1176,8 +1187,7 @@ final class TwinPermissionRows: NSView {
   override var isFlipped: Bool { true }
 
   override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: place(width: TwinPromptCard.width - 40, apply: false)) }
-
-  /// Its height at `width` (a corner card's column).
+  /// Its height at `width` (a narrow pane's card's column).
   func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
 
   override func layout() {
@@ -1241,7 +1251,7 @@ final class TwinPermissionRows: NSView {
 /// `ConfirmationItemsView`: each item's symbol (13 pt medium, secondary) in a 20 × 18 box, its title (body, secondary, one
 /// line) and detail (callout, tertiary, 2 pt under), 8 pt apart; past the limit "and N more" (body, tertiary) 28 pt in.
 @MainActor
-final class TwinConfirmationItems: NSView {
+final class TwinConfirmationItems: NSView, TwinWidthMeasured {
   private let items: [ConfirmationRequest.Item]
   private var titles: [NSTextField] = []
   private var details: [NSTextField?] = []
@@ -1286,6 +1296,7 @@ final class TwinConfirmationItems: NSView {
 
   override var isFlipped: Bool { true }
   override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: place(width: TwinPromptCard.width - 40, apply: false)) }
+  func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
 
   override func layout() {
     super.layout()

@@ -154,6 +154,10 @@ final class TwinPageCard: NSView {
   private var suggestionsTab: UUID?
   /// The agent's marker where the card's edge has no room, Dew Agent's notice and a question's banner, over the pointer.
   private var agentPage: (any PageOverlay)?
+  /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over everything drawn on the page, as the
+  /// window's modal layer was, under the band (PaneContent's last overlay, `PageCardsLayer`). Not for a page shown
+  /// elsewhere (a mini-window, full screen: its cards are there) or Dew's own pages.
+  private let cardsLayer = PageCardsLayerView()
   /// The card in the root's coordinates (`place`), for where the agent's label goes.
   private(set) var cardInRoot: CGRect = .zero
   /// The card's faint fill (white 0.1 at 3 %) under the page, and its outline (primary at 5 %, 1 pt; the typing ring:
@@ -328,6 +332,7 @@ final class TwinPageCard: NSView {
     addSubview(drawerLayer, positioned: .above, relativeTo: reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
+    addSubview(cardsLayer, positioned: .above, relativeTo: cover)
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
@@ -684,6 +689,8 @@ final class TwinPageCard: NSView {
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(reportLayer, frame: inside, animation: motion)
     TwinLayerMotion.set(drawerLayer, frame: inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
+    TwinLayerMotion.set(cardsLayer, frame: inside, animation: motion)
+    cardsLayer.layer?.cornerRadius = contentRadius
     (reportLayer as? any PageReportOverlay)?.cutBack(peekInset, cornerRadius: contentRadius, animation: peekMotion)
     // PaneCard's `PixelHeight`: whole pixels, rounded up (a hair under one is that one), so the divider sits on a row.
     let pixel = window?.backingScaleFactor ?? 2
@@ -1358,6 +1365,9 @@ final class TwinPageCard: NSView {
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine. A setup's live chat
     // in the hub's middle takes this place whatever the page under it is (today's `page`'s first branch).
     let live = page.hubLiveChat != nil
+    // The page's own cards show over it here while it's a web page in this pane (`PageCardsLayer`'s condition).
+    let cardsShown = !page.isNativePage && !page.away && !page.engineFullscreenWindow
+    cardsLayer.show(cardsShown ? tab?.id : nil, app: app, style: .pane, keysBlocked: false)
     guard let tab, !page.isNativePage, !live else {
       attach.release(frame: contentInClip)
       poppedOut?.removeFromSuperview()

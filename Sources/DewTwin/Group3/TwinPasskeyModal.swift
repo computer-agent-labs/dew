@@ -110,7 +110,7 @@ final class TwinPasskeyModal: TwinG3Modal {
     request.onChange = { [weak self] in self?.refresh() }
     refresh()
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window else { return event }
+      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self) else { return event }
       return self.moveSelection(event) ? nil : event
     }
     focusPIN()
@@ -174,7 +174,7 @@ final class TwinPasskeyModal: TwinG3Modal {
 
   /// The card's content (`VStack(spacing: 8) { content; error }`): nothing for a step with none and no error (the empty
   /// stack still takes its place, 0 pt).
-  final class Content: NSView {
+  final class Content: NSView, TwinWidthMeasured {
     private let app: AppState
     var pick: ((Int) -> Void)?
     let pin: TwinG3Field
@@ -268,11 +268,15 @@ final class TwinPasskeyModal: TwinG3Modal {
     private var listHeight: CGFloat { min(rowsHeight, 200) }
     private var keyLineHeight: CGFloat { ceil(keyLine.intrinsicContentSize.height) }
 
-    /// The content's own part's height (`content(_:)`).
-    private var partHeight: CGFloat {
+    /// The QR code's side, its white margin in, at a width: in a narrow pane's card (`PasskeyQRCode`'s
+    /// `modalCardRoom`) it shrinks to the card's inside, still square.
+    private func qrSide(_ width: CGFloat) -> CGFloat { max(0, min(QRCode.side, width)) }
+
+    /// The content's own part's height (`content(_:)`) at a width.
+    private func partHeight(width: CGFloat) -> CGFloat {
       switch shown {
       case .none: return 0
-      case .qr(_, let securityKey): return QRCode.side + (securityKey ? 12 + keyLineHeight : 0)
+      case .qr(_, let securityKey): return qrSide(width) + (securityKey ? 12 + keyLineHeight : 0)
       case .spinner: return 16
       case .pinEntry: return pin.height
       case .newPIN: return pin.height + 5 + confirmation.height
@@ -280,15 +284,17 @@ final class TwinPasskeyModal: TwinG3Modal {
       }
     }
 
-    private var errorHeight: CGFloat {
+    private func errorHeight(width: CGFloat) -> CGFloat {
       guard errorText != nil else { return 0 }
       errorLabel.preferredMaxLayoutWidth = width
       return ceil(errorLabel.intrinsicContentSize.height)
     }
 
-    override var fittingSize: NSSize {
-      let parts = [shown == .none ? nil : partHeight, errorText == nil ? nil : errorHeight].compactMap { $0 }
-      return NSSize(width: width, height: parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * 8)
+    override var fittingSize: NSSize { NSSize(width: width, height: height(width: width)) }
+
+    func height(width: CGFloat) -> CGFloat {
+      let parts = [shown == .none ? nil : partHeight(width: width), errorText == nil ? nil : errorHeight(width: width)].compactMap { $0 }
+      return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * 8
     }
 
     override func layout() {
@@ -298,8 +304,9 @@ final class TwinPasskeyModal: TwinG3Modal {
       switch shown {
       case .none: break
       case .qr(_, let securityKey):
-        qr.frame = CGRect(x: ((w - QRCode.side) / 2).rounded(), y: 0, width: QRCode.side, height: QRCode.side)
-        y = QRCode.side
+        let side = qrSide(w)
+        qr.frame = CGRect(x: ((w - side) / 2).rounded(), y: 0, width: side, height: side)
+        y = side
         if securityKey {
           // `Label(_, systemImage: "key.horizontal")`: the symbol, 6 pt, the words; centred, callout in secondary.
           let appearance = effectiveAppearance, scale = window?.backingScaleFactor ?? 2
@@ -338,7 +345,7 @@ final class TwinPasskeyModal: TwinG3Modal {
       }
       if errorText != nil {
         if shown != .none { y += 8 }
-        errorLabel.frame = CGRect(x: 0, y: y, width: w, height: errorHeight)
+        errorLabel.frame = CGRect(x: 0, y: y, width: w, height: errorHeight(width: w))
       }
     }
 

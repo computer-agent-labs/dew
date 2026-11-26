@@ -442,7 +442,7 @@ final class TwinAgentDialogCard: TwinG3Modal {
     // In a chat: clicks only (a chat can hold several, and the person may be typing).
     guard window != nil, !inline else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window else { return event }
+      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self) else { return event }
       if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
       for spec in self.specs where !spec.triggerKeys.isEmpty {
         if event.matches(keyCapTokens: spec.triggerKeys) {

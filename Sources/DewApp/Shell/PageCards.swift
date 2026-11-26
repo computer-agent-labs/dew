@@ -188,6 +188,14 @@ final class PageCardsLayerView: NSView {
     return nil
   }
 
+  /// A card's own key handling may act on a key now: always outside a page's card layer, and in one only while its card
+  /// takes the keys (`PageCards.takesKeys`; the AppKit app's cards, whose keys are their own monitors').
+  static func takesKeys(_ view: NSView) -> Bool {
+    guard let layer = containing(view) else { return true }
+    guard let app = layer.app, let tabID = layer.tabID, let window = layer.window else { return false }
+    return PageCards.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: layer.keysBlocked)
+  }
+
   /// Clicks and hover go through while no card shows.
   override func hitTest(_ point: NSPoint) -> NSView? { subviews.isEmpty ? nil : super.hitTest(point) }
 

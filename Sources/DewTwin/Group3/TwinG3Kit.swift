@@ -55,6 +55,15 @@ final class TwinG3CardHost: TwinG3Modal {
   private let spec: () -> Spec
   private(set) var card: TwinPromptCard?
   override var promptCard: TwinPromptCard? { card }
+  /// The card's room where it shows (`TwinPromptCard.fit(room:)`: a mini-window's page, a page's card in a narrow pane),
+  /// kept for the cards made again.
+  var room: CGFloat = .infinity {
+    didSet {
+      guard room != oldValue else { return }
+      card?.fit(room: room)
+      sizeChanged()
+    }
+  }
   private var observation: TwinObservation?
 
   init(app: AppState, identifier: String, content: NSView? = nil, spec: @escaping () -> Spec) {
@@ -78,6 +87,7 @@ final class TwinG3CardHost: TwinG3Modal {
     let next = TwinPromptCard(app: app, title: s.title, iconSpec: s.icon, iconColor: s.iconColor, titleKeys: s.titleKeys, text: s.text,
                               buttons: s.buttons, content: content, contentSpacing: s.contentSpacing, keyRowAlways: s.keyRowAlways,
                               identifier: cardIdentifier)
+    next.fit(room: room)
     card?.removeFromSuperview()
     addSubview(next)
     card = next
@@ -163,7 +173,7 @@ final class TwinG3Field: NSView, NSTextFieldDelegate {
 
 /// A vertical stack of views at the stack's width, `spacing` apart (SwiftUI's `VStack` for group 3's card content).
 @MainActor
-final class TwinG3Stack: NSView {
+final class TwinG3Stack: NSView, TwinWidthMeasured {
   private(set) var rows: [NSView]
   let spacing: CGFloat
   /// Each row's height at a width (nil: its `fittingSize`).
@@ -197,9 +207,13 @@ final class TwinG3Stack: NSView {
 
   override var fittingSize: NSSize {
     let width = TwinPromptCard.width - 40
+    return NSSize(width: width, height: height(width: width))
+  }
+
+  /// Its height laid out at `width` (a card's inside, narrower in a narrow pane).
+  func height(width: CGFloat) -> CGFloat {
     let rows = shown
-    let h = rows.reduce(0) { $0 + height(of: $1, width: width) } + CGFloat(max(0, rows.count - 1)) * spacing
-    return NSSize(width: width, height: h)
+    return rows.reduce(0) { $0 + height(of: $1, width: width) } + CGFloat(max(0, rows.count - 1)) * spacing
   }
 
   override func layout() {

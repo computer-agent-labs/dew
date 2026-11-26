@@ -65,7 +65,10 @@ final class TwinMiniWindowRoot: NSView {
   /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
   /// header as it slides (main a9153621f's test films the strip above it).
   private let findClip = TwinFindBarClip()
-  /// "Open subpage?" or the page's question, over a 10 % scrim on the page.
+  /// The page's own cards (its pop-up, its questions, its alerts: `PageCards`) over the page, as in a pane: only while
+  /// this is the page's mini-window (one closing as the page pops out again keeps its hands off), under this window's own.
+  private let pageCards = PageCardsLayerView()
+  /// "Open subpage?" or one of this window's own cards (a Peek's), over a 10 % scrim on the page.
   private let questionLayer = QuestionLayer()
   private var question: NSView?
   private var questionKey: String?
@@ -133,6 +136,8 @@ final class TwinMiniWindowRoot: NSView {
     questionShadow.isHidden = true
     questionShadowFrame.isHidden = true
     E2EViewFramesTwin.tag(questionShadowFrame, "glassPanel.shadow")
+    pageCards.layer?.cornerCurve = .continuous
+    addSubview(pageCards)
     addSubview(questionLayer)
     if let system = app.commandSystem {
       let layer = TwinModalLayer(app: app, system: system, miniWindowTabID: tab.id)
@@ -185,6 +190,8 @@ final class TwinMiniWindowRoot: NSView {
     r.add(state.looksKey)
     r.add(prompt.request?.title)
     r.add(modals.stack.map { TwinPrompts.viewKey(for: $0) })
+    r.add(PageCards.hasCard(tab.id))
+    r.add(tab.liveState.miniWindowID)
     if case .popup(_, let sourceTabID)? = modals.current { r.add(sourceTabID) }
     if let modals = app.commandSystem?.env.modals {
       r.add(modals.modal)
@@ -220,8 +227,8 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// "Open subpage?" or a question of the page.
-  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
+  /// "Open subpage?", a card of the window's (a Peek) or of the page (`PageCards`).
+  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil || PageCards.hasCard(tab.id) }
 
   /// A card at the page's top right: one of its own questions there, or a needs-you card while this is the key window.
   private var cornerShows: Bool { !modals.corner.isEmpty || !app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty }
@@ -248,6 +255,10 @@ final class TwinMiniWindowRoot: NSView {
       controller?.questionDidChange(showing: question)
     }
     updateFindBar(fullscreen: fullscreen)
+    // Only while this is the page's mini-window: a closed one (its controller gone, the page's id cleared) keeps none.
+    let isPagesWindow = controller.map { tab.liveState.miniWindowID == $0.id } ?? false
+    pageCards.show(isPagesWindow ? tab.id : nil, app: app, style: .miniWindow,
+                   keysBlocked: prompt.request != nil || modals.current != nil || commandModalShowing)
     updateQuestion()
     updateSlowPage()
     updateErrorPage()
@@ -555,14 +566,17 @@ final class TwinMiniWindowRoot: NSView {
     outline.frame = card
     outline.cornerRadius = radius
     outline.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    // Over the page's trouble, slow-page and error cards, under its questions and modals (today's MiniWindowRootView order).
-    if findClip.superview == nil { addSubview(findClip, positioned: .below, relativeTo: questionLayer) }
+    // Over the page's trouble, slow-page and error cards, under its own cards (`PageCardsLayer`), questions and modals
+    // (today's MiniWindowRootView order).
+    if findClip.superview == nil { addSubview(findClip, positioned: .below, relativeTo: pageCards) }
     findClip.frame = page
     findClip.layer?.cornerRadius = max(0, radius - inset)
     findClip.layer?.cornerCurve = .continuous
     if let bar = findBar { TwinLayerMotion.set(bar, frame: findFrame, animation: nil) }
     // The toasts over the card, at its bottom centre.
     toasts.place(size: card.size, origin: card.origin)
+    pageCards.frame = page
+    pageCards.layer?.cornerRadius = max(0, radius - inset)
     questionLayer.frame = page
     questionLayer.cornerRadius = max(0, radius - inset)
     if let commandModals {

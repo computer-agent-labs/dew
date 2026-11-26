@@ -4,7 +4,7 @@ import DewCore
 /// The shell's own modal layer (Shell/ShellChrome.swift's `ModalLayer`, in AppKit): over the shell while
 /// `app.modals.current` is set, taking clicks only then. A Peek: a clear backdrop (a click there closes it) and the page
 /// cards blurred and dimmed behind it (`peekBlurred`: the main card; the side card's blur is its host's, so it slides with it), then the Peek's card. Anything else: grey at 30 % in luminosity
-/// (with a hole for a shown sidebar when a page asks a question), a click there answers no / closes / asks to close a
+/// (a page's question is its page's own now, `PageCards`), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card.
 ///
 /// Built so far: Peek (and its find bar, `TwinFindBar`), pop-ups (`TwinPopupStack`), the page questions on today's card
@@ -29,7 +29,6 @@ class TwinShellModalLayer: NSView {
     var modal: ModalPresenter.Modal?
     var isPeek = false
     var peekFromSide = false
-    var isPageQuestion = false
     var cardRadius: CGFloat = 0
   }
   private var shown = Shown()
@@ -65,7 +64,6 @@ class TwinShellModalLayer: NSView {
         r.add(self.app.runtime.isPeek(handle))
         r.add(self.app.library.tab(withID: sourceID)?.displayInSideView == true)
       }
-      r.add(modal.map { self.app.modals.isPageQuestion($0) })
       r.add(self.app.layout.windowCornerRadius)
       return r
     }, changed: { [weak self] motion in self?.takeShown(motion: motion) })
@@ -82,7 +80,6 @@ class TwinShellModalLayer: NSView {
     if let modal = next.modal {
       next.isPeek = Self.isPeek(modal, app: app)
       if case .popup(_, let sourceID) = modal { next.peekFromSide = app.library.tab(withID: sourceID)?.displayInSideView == true }
-      next.isPageQuestion = app.modals.isPageQuestion(modal)
     }
     next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let fade = motion.flatMap { AnimationPolicy.app.enabled ? $0 : nil }
@@ -253,9 +250,8 @@ class TwinShellModalLayer: NSView {
       peek?.place(frames, cornerRadius: shown.cardRadius, motion: motion)
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
-      let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-      let hole = shown.isPageQuestion && geometry.input.sidebarVisible ? sidebar : .zero
-      backdrop.showTone(effectiveAppearance, hole: hole)
+      // No hole: a page's question is the page's own now (`PageCards`), never in this window list.
+      backdrop.showTone(effectiveAppearance, hole: .zero)
       if let popups = stub as? TwinPopupStack, case .popup(let handle, let sourceID) = modal {
         popups.frame = bounds
         popups.show(front: handle, sourceTabID: sourceID)
@@ -1112,6 +1108,10 @@ final class TwinPopupStack: NSView {
   /// Over a mini-window's page (`PresentedModalView(popupSize:popupLimit:)` there): the page card is the area, the
   /// standard card fits it with its action bar (548 at most, 16 pt in), and it's centred on it (no top bar).
   var inMiniWindow = false
+  /// Over a pane's page (a page's own pop-up, `TwinPageCardsRoot`): the page is the area, no wider than the pane allows
+  /// (`PageCards.paneCardWidth`, so in the narrowest side pane the card fits it, its action bar over its right edge), the
+  /// standard card made smaller to fit, centred on the page.
+  var inPane = false
 
   /// What `show` lays out, as the observation last read it (`show` runs from the layer's layout): the
   /// front pop-up and its page, the one waiting under it, each one's asked-for size and whether the presenter still
@@ -1183,11 +1183,12 @@ final class TwinPopupStack: NSView {
 
   /// `popupLimit(in:)` and `popupCardSize(requested:standard:limit:)`.
   private func cardSize(for handle: any BrowserHandle, in window: CGSize) -> CGSize {
-    let area = inMiniWindow ? window : CGSize(width: window.width, height: window.height - Metrics.topBarHeight)
-    let limit = CGSize(width: max(Self.minimum.width, area.width - 2 * Self.margin),
+    let area = inMiniWindow || inPane ? window : CGSize(width: window.width, height: window.height - Metrics.topBarHeight)
+    let limit = CGSize(width: inPane ? PageCards.paneCardWidth(in: area.width) : max(Self.minimum.width, area.width - 2 * Self.margin),
                        height: max(Self.minimum.height, area.height - 2 * Self.margin - ActionBar.height - 8))
     let standard = inMiniWindow
       ? CGSize(width: min(Metrics.popupModalSize.width, window.width - 32), height: min(Metrics.popupModalSize.height, window.height - 32 - 38))
+      : inPane ? CGSize(width: min(Metrics.popupModalSize.width, limit.width), height: min(Metrics.popupModalSize.height, limit.height))
       : Metrics.popupModalSize
     guard let requested = shown.sizes[handle.id], requested.width > 0, requested.height > 0 else { return standard }
     return CGSize(width: min(max(requested.width, Self.minimum.width), limit.width).rounded(),
@@ -1207,7 +1208,7 @@ final class TwinPopupStack: NSView {
     // `ZStack(alignment: .top)`: as tall as the tallest card's container (the behind card's offset doesn't count).
     let tallest = handles.map { cardSize(for: $0.0, in: bounds.size).height }.max() ?? frontSize.height
     let blockHeight = ActionBar.height + 8 + tallest
-    let top = (bounds.height - blockHeight) / 2 + (inMiniWindow ? 0 : Metrics.topBarHeight / 2)
+    let top = (bounds.height - blockHeight) / 2 + (inMiniWindow || inPane ? 0 : Metrics.topBarHeight / 2)
     for (handle, behind) in handles {
       let card = cards[handle.id] ?? {
         let card = Card(app: app, presenter: presenter, handle: handle)
@@ -1390,6 +1391,7 @@ final class TwinPopupStack: NSView {
         TwinToolTip(on: side, app: app, text: { "Open as side page" }, side: .above),
       ]
       for tip in toolTips { tip.layer = .modal }
+      E2EViewFramesTwin.tag(self, "popup.actionBar")
     }
 
     @available(*, unavailable)

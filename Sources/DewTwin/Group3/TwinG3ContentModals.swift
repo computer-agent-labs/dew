@@ -329,7 +329,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
     guard window != nil else { return }
     request.onChange = { [weak self] in self?.refresh() }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.window === self.window else { return event }
+      guard let self, event.window === self.window, PageCardsLayerView.takesKeys(self) else { return event }
       return self.moveSelection(event) ? nil : event
     }
   }
