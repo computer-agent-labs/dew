@@ -182,7 +182,9 @@ extension UISuites {
         let task = Task { @MainActor in
           while CACurrentMediaTime() - start < seconds {
             let w = side.view.frame.width
-            if widths.seen.last.map({ abs($0 - w) > 0.5 }) ?? true { widths.seen.append(w) }
+            // Over a point: a spring that stops a fraction short of its end is fitted there by the settle pass, then
+            // once more when the layout lands on the end (the shared hold's, not this motion's).
+            if widths.seen.last.map({ abs($0 - w) > 1 }) ?? true { widths.seen.append(w) }
             try? await Task.sleep(for: .milliseconds(4))
           }
         }
@@ -190,6 +192,11 @@ extension UISuites {
       }
 
       try await ctx.step("an alert grows it to fit, the page laid out once each way; closed, the person's width is back") {
+        // From a page that has fitted its narrowest pane (its settle pass), not one still on its way there.
+        let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
+        try await ctx.waitUntil("the side page fits its pane", timeout: 4) {
+          abs(side.view.frame.width - container.currentPageSize.width) < 0.5
+        }
         let (grow, growing) = sampleWidths(for: 1.2)
         _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello from the side page') }, 0), 1)")
         try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
@@ -197,6 +204,8 @@ extension UISuites {
         try await ctx.waitUntil("the panel grows for the card", timeout: 4) { pane().width >= need - 0.5 }
         await growing.value
         ctx.expect(grow.seen.count == 2, "the side page resized once as it grew", "\(grow.seen)")
+        ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "grown, the side page fits its pane exactly",
+                   "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
         let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the alert's card")
         ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "the card at its own width", "\(card.width)")
         ctx.expect(pane().insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the pane", "card \(card), pane \(pane())")
@@ -207,6 +216,8 @@ extension UISuites {
         try await ctx.waitUntil("closed, the person's width is back", timeout: 4) { !alertUp() && atPersonsWidth() }
         await givingBack.value
         ctx.expect(back.seen.count == 2, "the side page resized once, at the end of the give-back", "\(back.seen)")
+        ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "given back, the side page fits its pane exactly",
+                   "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
       }
 
       try await ctx.step("a pop-up asking for 500 pt grows it to that, with the margins; closed, the person's width is back") {
