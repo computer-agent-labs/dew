@@ -685,7 +685,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       RunLoop.main.add(timer, forMode: .common)   // live resize runs the event-tracking mode
       settleTimer = timer
     }
-    let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: liveTop ?? pageInsets.top), size: size)
+    var frame = CGRect(origin: CGPoint(x: pageInsets.left, y: liveTop ?? pageInsets.top), size: size)
+    if heldSize != nil {
+      frame.origin = wholePixelOrigin(frame.origin, overhang: CGSize(width: size.width - exact.width, height: size.height - exact.height))
+    }
     if page.frame != frame {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
       if ShellPerfCounters.enabled {
@@ -696,6 +699,22 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       }
       page.frame = frame
     }
+  }
+
+  /// The page's corner on a whole device pixel of the window while the container moves (its frames land between
+  /// pixels): the engine's picture was sampled between pixels, and where a page that can't draw yet (an `alert()`)
+  /// still shows its old, narrower picture beside the background the engine fills the rest with, that picture's last
+  /// column blended with what's behind the page: a darker line down the page all through the grow on a Retina screen in
+  /// dark mode (a recording, 25 Nov). Moved up and left, never down or right, and only along a side where the
+  /// held page overhangs its container (right, bottom), and never by more than it overhangs there (near a spring's end
+  /// that can be under a pixel), so no strip opens. A move, not a resize: no layout.
+  private func wholePixelOrigin(_ origin: CGPoint, overhang: CGSize) -> CGPoint {
+    guard let window, window.backingScaleFactor > 0 else { return origin }
+    let scale = window.backingScaleFactor
+    let corner = convert(origin, to: nil)   // the window's coordinates are not flipped: the page's top is its max y
+    let dx = overhang.width > 0 ? max((corner.x * scale).rounded(.down) / scale - corner.x, -overhang.width) : 0
+    let dy = overhang.height > 0 ? min((corner.y * scale).rounded(.up) / scale - corner.y, overhang.height) : 0
+    return CGPoint(x: origin.x + dx, y: origin.y + (isFlipped ? -dy : dy))
   }
 
   func hideAll() {
