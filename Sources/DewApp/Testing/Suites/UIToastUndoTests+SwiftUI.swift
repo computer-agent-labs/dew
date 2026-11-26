@@ -22,4 +22,8 @@ extension UISuites {
           let host = ToastHostingView.find(in: content.superview ?? content), let layer = host.layer else { return nil }
     return abs((layer.presentation() ?? layer).transform.m42)
   }
+
+  /// The stack's shadows are cast now: today's are `.shadow`s of what the stack draws, in its content, always.
+  @MainActor
+  static func toastShadowsCast(in window: NSWindow) -> Bool { true }
 }

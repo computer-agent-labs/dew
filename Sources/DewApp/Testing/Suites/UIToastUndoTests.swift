@@ -165,9 +165,10 @@ extension UISuites {
     // The card comes up as today's: from just below the window on the 0.55-damped spring, settling at the same time after
     // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later).
     // Its offset from where it rests, every ~4 ms from `removeTab` (`toastCardOffset`: what's drawn, the layers'
-    // presentation, against the card's frame).
+    // presentation, against the card's frame), and the stack's shadows cast while it moves (`toastShadowsCast`), on the
+    // glass frame (macOS 26 on: the cards cast their own) and the solid one (full screen: the stack casts three).
     s.test("toast entrance: the Mark as done card comes up from just below the window and settles as today's",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try await ctx.env.ensureForeground(w)
@@ -175,18 +176,24 @@ extension UISuites {
       await d.e2eSelectTab(id: t["c"])
       let content = try ctx.unwrap(w.contentView, "content view")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: w)   // away from the stack
-      for name in ["a", "b"] {
+      defer { app.forcesSolidFrame = false }
+      for (name, solid) in [("a", false), ("b", true)] {
+        app.forcesSolidFrame = solid
         try await Self.clearToasts(ctx, app, w)
-        await ctx.sleep(0.5)
+        await ctx.sleep(0.8)
+        try ctx.require(app.palette.glassFrame == (!solid && LiquidGlass.isAvailable), "\(name): the \(solid ? "solid" : "glass") frame")
         let page = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "page \(name)")
         let entrance = try await Self.toastEntrance(ctx, app, w, removing: page)
         let card = try ctx.unwrap(E2EViewFrames.frame("toast.undo.\(BrowserActions.markedAsDoneTitle)", in: w), "the card at rest")
-        let detail = String(format: "travel %.1f pt (card top %.1f pt up), moves %.3f s, still %.3f s after removeTab: %.3f s of motion; %@",
-                            entrance.travel, card.maxY, entrance.moved, entrance.still, entrance.still - entrance.moved, entrance.curve)
-        ctx.log("toast entrance \(name): \(detail)")
+        let detail = String(format: "travel %.1f pt (card top %.1f pt up), moves %.3f s, still %.3f s after removeTab: %.3f s of motion; no stack shadow in %d of %d moving samples; %@",
+                            entrance.travel, card.maxY, entrance.moved, entrance.still, entrance.still - entrance.moved,
+                            entrance.shadowless, entrance.moving, entrance.curve)
+        ctx.log("toast entrance \(name) (\(app.palette.glassFrame ? "glass" : "solid") frame): \(detail)")
         // The card's top starts 20 pt below the window (`ToastHostingView.offscreenTranslationY`: clipMargin).
         ctx.expect(abs(entrance.travel - (card.maxY + 20)) <= 1.5, "\(name): the card comes up from 20 pt below the window", detail)
         ctx.expect(entrance.still - entrance.moved <= Self.toastEntranceMotion + 0.03, "\(name): it settles as soon after it starts as today's", detail)
+        // Today's stack casts its shadows as it moves (`.shadow`s of what it draws); none appear only once it rests.
+        ctx.expect(entrance.moving > 0 && entrance.shadowless == 0, "\(name): its shadows come up with it", detail)
       }
     }
 
@@ -305,14 +312,21 @@ extension UISuites {
   /// first moved toward it and when it was last more than 0.5 pt off it (seconds after `removeTab`), and the offset every
   /// 50 ms (`curve`).
   @MainActor static func toastEntrance(_ ctx: E2EContext, _ app: AppState, _ w: NSWindow, removing page: BrowserTab) async throws
-    -> (travel: CGFloat, moved: Double, still: Double, curve: String) {
+    -> (travel: CGFloat, moved: Double, still: Double, curve: String, shadowless: Int, moving: Int) {
     let id = "undo.\(BrowserActions.markedAsDoneTitle)"
     let t0 = e2eNowNs()
     func since() -> Double { Double(e2eNowNs() - t0) / 1e9 }
     app.actions.removeTab(page)
     var samples: [(t: Double, offset: CGFloat)] = []
+    var shadowless = 0, moving = 0
     while since() < 2.0 {
-      if let offset = toastCardOffset(in: w, id: id) { samples.append((since(), offset)) }
+      if let offset = toastCardOffset(in: w, id: id) {
+        samples.append((since(), offset))
+        if offset > 0.5 {
+          moving += 1
+          if !toastShadowsCast(in: w) { shadowless += 1 }
+        }
+      }
       await ctx.sleep(0.004)
     }
     let travel = samples.map(\.offset).max() ?? 0
@@ -326,7 +340,7 @@ extension UISuites {
       curve.append(String(format: "%.0f:%.1f", sample.t * 1000, sample.offset))
       next = (sample.t / 0.05).rounded(.down) * 0.05 + 0.05
     }
-    return (travel, moved, still, curve.joined(separator: " "))
+    return (travel, moved, still, curve.joined(separator: " "), shadowless, moving)
   }
 
   /// The toast's Undo button as an assistive app has it (id `content.toastStack`, role AXButton, its words with "Undo").

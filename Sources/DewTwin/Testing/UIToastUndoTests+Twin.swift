@@ -25,4 +25,20 @@ extension UISuites {
     guard let clip = card(host.stack)?.superview?.layer else { return nil }
     return abs((clip.presentation() ?? clip).position.y - clip.position.y)
   }
+
+  /// The stack's shadows are cast now: none of its shadow views (black, a shadow opacity) has an empty path with no
+  /// part of it cast either (a nil path: from what's drawn; a path: from it; on glass they're off by design).
+  @MainActor
+  static func toastShadowsCast(in window: NSWindow) -> Bool {
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return true }
+    func cast(_ view: NSView) -> Bool {
+      guard !(view is TwinToasts.Card) else { return true }
+      if let layer = view.layer, layer.shadowOpacity > 0, !view.isHiddenOrHasHiddenAncestor, let path = layer.shadowPath, path.isEmpty,
+         !(layer.sublayers ?? []).contains(where: { !$0.isHidden && $0.shadowOpacity > 0 && !($0.shadowPath?.isEmpty ?? true) }) {
+        return false
+      }
+      return view.subviews.allSatisfy(cast)
+    }
+    return cast(host.stack)
+  }
 }
