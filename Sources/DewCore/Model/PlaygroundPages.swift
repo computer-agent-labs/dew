@@ -17,12 +17,13 @@ public enum PlaygroundPages {
     public var line: String
   }
 
-  /// In sidebar order. The second is the one the tour's first step asks for (`TourScript.practicePage`).
-  public static let pages: [Page] = [
-    Page(title: "Page one", emoji: "🌱", line: "This is a practice page. Nothing here can break."),
-    Page(title: TourScript.practicePage, emoji: "🎈", line: "You found it. That's Lazy Search: type a few letters, press Return."),
-    Page(title: "Page three", emoji: "🪁", line: "One more page to practise on. Mark it done when you like."),
-  ]
+  /// In sidebar order. `Page one` is staged only on an empty fresh workspace so something is in front before Lazy Search;
+  /// `Page two` is what the tour asks the person to find and mark done (`TourScript.practicePage`).
+  public static let pageOne = Page(title: "Page one", emoji: "🌱", line: "This is a practice page. Nothing here can break.")
+  public static let pageTwo = Page(title: TourScript.practicePage, emoji: "🎈",
+                                   line: "You found it. That's Lazy Search: type a few letters, press Return.")
+
+  public static let pages: [Page] = [pageOne, pageTwo]
 
   /// What every practice page's address starts with: how one is told from a page the person opened in the Playground.
   public static let addressPrefix = "data:text/html;charset=utf-8,%3C!--dew-playground--%3E"

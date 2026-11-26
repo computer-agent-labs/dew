@@ -57,9 +57,12 @@ public enum SessionBackup {
         try database.writer.backup(to: queue)
         try queue.inDatabase { db in
           try db.execute(sql: "PRAGMA secure_delete = ON")
-          // Nor the tour's Playground (this Mac's only).
+          // Nor the tour's Playground (legacy workspace) or ephemeral practice pages staged in a real workspace.
+          // Literal prefix compare (never LIKE: `PlaygroundPages.addressPrefix` contains `%` characters).
           let playground = Workspace.playgroundWorkspaceID.uuidString
+          let prefix = PlaygroundPages.addressPrefix
           try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate OR id = ?)", arguments: [playground])
+          try db.execute(sql: "DELETE FROM tab WHERE substr(url, 1, length(?)) = ? COLLATE BINARY", arguments: [prefix, prefix])
           try db.execute(sql: "DELETE FROM workspace WHERE isPrivate OR id = ?", arguments: [playground])
           // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
           try db.execute(sql: "PRAGMA journal_mode = DELETE")

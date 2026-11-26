@@ -85,8 +85,8 @@ struct TourCardView: View {
       // on the main button: Next, then the next step's.
       footer(ink: ink, colour: colour)
     }
-    // Workspaces sits in the sidebar under the row: no wider than the sidebar (2026-11-22).
-    .frame(width: model.step == .workspaces ? HintCardMetrics.narrowTextWidth : HintCardMetrics.textWidth, alignment: .leading)
+    // Only a card sitting inside the sidebar under the open workspace row uses the narrow sidebar width.
+    .frame(width: model.anchor == .homeWorkspaceTile ? HintCardMetrics.narrowTextWidth : HintCardMetrics.textWidth, alignment: .leading)
     .padding(HintCardMetrics.padding)
     .padding(side.map { Edge.Set($0) } ?? [], HintCardMetrics.tipLength)
     // The words come in over the glass, which is there from the first frame (`HintCardSurface`).
@@ -177,10 +177,11 @@ struct TourCardView: View {
       // back when they are.
       return (notNowAction, .init(title: "Turn on AI", id: "tour.card.showMe", perform: showMe), false)
     default:
-      // (The sidebar step has nothing to do but read: "Next". Show me's hop, away: "Hop back", which comes back and
-      // goes on. Ask Dew with AI off: its Show me turns AI on first.)
+      // (The sidebar step and Quick-in-other-window fallback have nothing to demo: "Next". Show me's hop, away:
+      // "Hop back", which comes back and goes on. Ask Dew with AI off: its Show me turns AI on first.)
       let main: HintActions.Action = model.demo ? .init(title: "Hop back", id: "tour.card.hopBack", perform: showMe)
-        : .init(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe", perform: showMe)
+        : .init(title: model.needsAI ? "Turn on AI" : (model.step == .sidebar || model.usesNextButton) ? "Next" : "Show me",
+                id: "tour.card.showMe", perform: showMe)
       return (skipTour, main, false)
     }
   }

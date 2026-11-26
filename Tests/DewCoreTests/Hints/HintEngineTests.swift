@@ -11,8 +11,8 @@ final class HintEngineTests: XCTestCase {
     var now = Date(timeIntervalSince1970: 1_800_000_000)
     var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .clearablePagesInWorkspace: 30,
                                       .workspaces: 1, .windowWidth: 1400],
-                              flags: [.dewAgentOn, .regularWorkspace, .globalSearchReady, .splitClosed,
-                                      .sidebarFooterFree, .previewsOn, .agentQuestionWaiting],
+                              flags: [.dewAgentOn, .askDewOn, .regularWorkspace, .globalSearchReady, .splitClosed,
+                                      .sidebarFooterFree, .previewsOn, .agentQuestionWaiting, .activePageClearable],
                               visibleAnchors: Set(HintAnchorID.allCases))
     var log: [HintEffect] = []
 
@@ -125,11 +125,16 @@ final class HintEngineTests: XCTestCase {
     XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired, "once could be an accident")
   }
 
-  func testFlippingBetweenTwoPagesOffersRecentPages() {
+  func testFlippingBetweenTwoPagesOffersSplitThenRecentPages() {
     var rig = Rig.settled()
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
     XCTAssertEqual(rig.engine.ledger.totals["flipBetweenTwoPages"], 1)
-    XCTAssertEqual(rig.engine.openChances, [.recentPages])
+    XCTAssertEqual(rig.engine.openChances, [.recentPages, .split])
+    XCTAssertEqual(rig.wake()?.hint, .split, "Split (priority 4) beats Recent Pages (priority 3) when Split was not practiced")
+    rig.send(.signal(.sideOpened), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["split"]?.retired, .mastered)
+    // Once Split is mastered, flipping between two pages offers Recent Pages.
+    for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
     XCTAssertEqual(rig.wake()?.hint, .recentPages)
     rig.send(.signal(.recentPagesOpened), after: 5)
     XCTAssertEqual(rig.engine.ledger.records["recent-pages"]?.retired, .mastered)
@@ -250,6 +255,7 @@ final class HintEngineTests: XCTestCase {
 
   func testAHintWaitsForItsControl() {
     var rig = Rig.settled()
+    rig.send(.signal(.quickOpened))
     rig.context.stats[.workspaces] = 3
     rig.context.visibleAnchors = []
     rig.send(.signal(.workspaceCreated), after: 3)
@@ -499,7 +505,7 @@ final class HintEngineTests: XCTestCase {
     rig.send(.ended(token: card.token, .gotIt, visibleFor: 5), after: 5)
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
     let second = rig.show()!
-    XCTAssertEqual(second.hint, .recentPages)
+    XCTAssertEqual(second.hint, .split)
     rig.send(.ended(token: second.token, .gotIt, visibleFor: 5), after: 5)
     rig.send(.signal(.pageSavedToShelves), after: 3)
     XCTAssertNil(rig.wake(), "two a day")
@@ -630,50 +636,55 @@ final class HintEngineTests: XCTestCase {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     var effects = rig.send(.setupFinished(cohort: .imported, tour: true))
-    XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .imported, resumed: false))), "where things live comes first")
-    effects = rig.send(.tourStepDone(.done), after: 5)
+    XCTAssertTrue(effects.contains(.tour(.show(.sidebar, cohort: .imported, resumed: false))), "sidebar sections come first")
+    effects = rig.send(.tourStepDone(.done, performed: true), after: 5)
     XCTAssertFalse(effects.contains { if case .tour = $0 { return true } else { return false } }, "not this step's action")
-    // The tour's order: sidebar, search, done, workspace, hop, split, Dew Agent; then Set Up
-    // with Dew, when its tick was kept, before "You're all set!".
     let order: [TourStep] = [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale]
     XCTAssertEqual(TourStep.allCases, order)
-    XCTAssertEqual(TourStep.first, order.first)
-    for (step, next) in zip(order, order.dropFirst()) {
-      effects = rig.send(.tourStepDone(step), after: 5)
+    XCTAssertEqual(TourStep.first, .sidebar)
+    let activeOrder = Array(order.drop(while: { $0 != TourStep.first }))
+    for (step, next) in zip(activeOrder, activeOrder.dropFirst()) {
+      effects = rig.send(.tourStepDone(step, performed: true), after: 5)
       XCTAssertTrue(effects.contains(.tour(.show(next, cohort: .imported, resumed: false))), "\(step) then \(next)")
     }
     XCTAssertEqual(rig.engine.ledger.totals, [:], "practice isn't mastery")
     XCTAssertNil(rig.wake())
   }
 
-  func testSkippingEndsTheTourAndHintsWaitFiveMinutes() {
+  func testSkippingEndsTheTourShowsReceiptImmediatelyAndRegularHintsWait() {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
-    rig.send(.tourStepDone(.sidebar), after: 5)
-    rig.send(.tourStepDone(.lazySearch), after: 5)
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 5)
+    rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
     XCTAssertTrue(rig.send(.tourSkip, after: 5).contains(.tour(.end(completed: false))))
     XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
     XCTAssertEqual(rig.engine.ledger.stats.toursSkippedAt, ["done": 1])
+    // The one-shot Skip receipt bypasses `quietAfterTour` and `quietAfterLaunch`.
+    let receipt = rig.show()
+    XCTAssertEqual(receipt?.hint, .tourSkipped)
+    rig.send(.ended(token: receipt!.token, .gotIt, visibleFor: 5), after: 5)
+    // Regular hints still wait for the post-impression gap + quiet window.
     rig.use(3 * 60)
     rig.threeDones()
     XCTAssertNil(rig.wake())
-    rig.use(3 * 60)
+    rig.use(8 * 60)
     rig.threeDones()
     XCTAssertEqual(rig.wake()?.hint, .doneKey, "a skipped step's hint stays live")
   }
 
-  func testTheTourComesBackOnceAfterAQuitThenGivesUp() {
+  func testTheTourComesBackOnceAfterAQuitThenGivesUpSilently() {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
-    rig.send(.tourStepDone(.sidebar), after: 5)
-    rig.send(.tourStepDone(.lazySearch), after: 5)
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 5)
+    rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
     var effects = rig.send(.launched(ordinary: true), after: 600)
     XCTAssertTrue(effects.contains(.tour(.show(.done, cohort: .fresh, resumed: true))))
     effects = rig.send(.launched(ordinary: true), after: 600)
     XCTAssertTrue(effects.contains(.tour(.end(completed: false))))
     XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
+    XCTAssertEqual(rig.engine.openChances, [], "2-launch abandon is silent (no receipt)")
   }
 
   /// Tips switched off mid-tour: the tour is silent (the app shows none of it), so opening Dew isn't a chance it was
@@ -682,8 +693,8 @@ final class HintEngineTests: XCTestCase {
     var rig = Rig()
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
-    rig.send(.tourStepDone(.sidebar), after: 5)
-    rig.send(.tourStepDone(.lazySearch), after: 5)
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 5)
+    rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
     rig.context.tipsOn = false
     for _ in 0..<4 {
       let effects = rig.send(.launched(ordinary: true), after: 86_400)
@@ -702,9 +713,10 @@ final class HintEngineTests: XCTestCase {
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
     rig.send(.launched(ordinary: true), after: 600)
-    rig.send(.tourStepDone(.sidebar), after: 5)
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 5)
+    rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
     let effects = rig.send(.launched(ordinary: true), after: 600)
-    XCTAssertTrue(effects.contains(.tour(.show(.lazySearch, cohort: .fresh, resumed: true))))
+    XCTAssertTrue(effects.contains(.tour(.show(.done, cohort: .fresh, resumed: true))))
   }
 
   func testAnUpdaterRestartOrACrashNeverCountsAgainstTheTour() {
@@ -739,15 +751,19 @@ final class HintEngineTests: XCTestCase {
 
   // MARK: - Set off by what the person does
 
-  /// Someone who took the tour to its end, a few minutes on.
-  private func toured(nets: Bool = false, pacing: HintPacing = HintPacing()) -> Rig {
+  /// Someone who performed all tour steps themselves (and already asked Dew when testing unrelated nets), a few minutes on.
+  private func toured(nets: Bool = false, pacing: HintPacing = HintPacing(), askedDew: Bool = true) -> Rig {
     var rig = Rig(pacing: pacing, nets: nets)
     rig.context.stats[.pagesInWorkspace] = 8
     rig.context.stats[.unlockedPagesInWorkspace] = 8
     rig.context.stats[.clearablePagesInWorkspace] = 8
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
-    rig.send(.tourFinish, after: 60)
+    for step in TourStep.allCases.drop(while: { $0 != TourStep.first }) where step != .finale {
+      rig.send(.tourStepDone(step, performed: true), after: 5)
+    }
+    if askedDew { rig.send(.signal(.dewAgentAsked), after: 2) }
+    rig.send(.tourFinish, after: 10)
     rig.use(6 * 60)
     return rig
   }
@@ -793,11 +809,15 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(rig.engine.openChances, [])
   }
 
-  func testTheToursStepsAreNotRepeatedToSomeoneWhoTookIt() {
+  func testTheToursStepsAreNotRepeatedToSomeoneWhoPerformedThemWhileDoneKeyStillTeachesShortcut() {
     var rig = toured()
-    rig.threeDones()
+    for page in 0..<6 { rig.send(.pageSwitched(page: page, via: .pointer), after: 5) }
+    rig.send(.signal(.workspaceSwitched), after: 5)
     for i in 0..<5 { rig.send(.pageSwitched(page: i % 2, via: .key), after: 5) }
-    XCTAssertEqual(rig.engine.openChances, [.recentPages], "no Done key repeated after finishing the tour")
+    XCTAssertEqual(rig.engine.openChances, [.recentPages], "performed tour steps (findPage, workspace, split) are not repeated")
+    // Clicking ✓ repeatedly still teaches the Done shortcut key even if `.done` was performed in the tour.
+    rig.threeDones()
+    XCTAssertTrue(rig.engine.openChances.contains(.doneKey), "doneKey still teaches the keyboard shortcut after 3 pointer Dones")
   }
 
   func testTheThirdLinkOpenedAsAPageOffersPeek() {
@@ -957,7 +977,7 @@ final class HintEngineTests: XCTestCase {
     rig.send(.signal(.mediaPlayerUsed), after: 5)
     XCTAssertEqual(rig.engine.ledger.records["media-player"]?.retired, .mastered)
 
-    // 3. Archive finished spaces (4+ workspaces).
+    // 3. Archive old workspaces (4+ workspaces).
     rig = toured()
     rig.send(.command(.showAllWorkspaces, via: .other))
     rig.context.stats[.workspaces] = 4
@@ -1221,7 +1241,9 @@ final class HintEngineTests: XCTestCase {
     XCTAssertTrue(overview.text(hasKey: true)!.contains("{keys}"))
     XCTAssertFalse(overview.text(hasKey: false)!.contains("{keys}"))
     XCTAssertNil(HintCatalogue.definition(.doneKey)!.copy.text(hasKey: false), "a hint about a key has nothing to say without one")
-    XCTAssertEqual(HintCatalogue.definition(.tidy)!.copy.text(hasKey: false), HintCatalogue.definition(.tidy)!.copy.body)
+    let tidy = HintCatalogue.definition(.tidy)!.copy
+    XCTAssertTrue(tidy.text(hasKey: true)!.contains("{keys}"))
+    XCTAssertFalse(tidy.text(hasKey: false)!.contains("{keys}"))
     for step in TourStep.allCases {
       XCTAssertFalse(TourScript.copy(step, cohort: .fresh).text(hasKey: false).contains("{keys}"))
     }
@@ -1244,10 +1266,11 @@ final class HintEngineTests: XCTestCase {
       XCTAssertLessThanOrEqual(definition.copy.title.count, HintCatalogue.titleLimit, "\(definition.id): \(definition.copy.title)")
       XCTAssertFalse(definition.copy.title.contains("\n"), "\(definition.id): a title is one line")
       for body in [definition.copy.body, definition.copy.bodyWithoutKey].compactMap({ $0 }) {
-        XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit, "\(definition.id): \(body)")
-        XCTAssertFalse(body.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip copy")
+        let visible = HintCatalogue.plainText(body)
+        XCTAssertLessThanOrEqual(visible.count, HintCatalogue.bodyLimit, "\(definition.id): \(visible)")
+        XCTAssertFalse(visible.contains("\u{2014}"), "\(definition.id): em dashes are banned in tip copy")
+        XCTAssertLessThanOrEqual(sentenceCount(visible), 2, "\(definition.id): two sentences at most: \(visible)")
       }
-      XCTAssertLessThanOrEqual(definition.copy.body.components(separatedBy: ". ").count, 2, "\(definition.id): two sentences at most")
       if definition.copy.body.contains("{keys}") && definition.copy.staticKeys.isEmpty {
         XCTAssertNotNil(definition.command ?? (definition.on.isEmpty ? .lazySearch : nil), "\(definition.id) names keys")
       }
@@ -1255,63 +1278,87 @@ final class HintEngineTests: XCTestCase {
       if !definition.on.isEmpty || !definition.onCommands.isEmpty {
         XCTAssertFalse(definition.mastery.isEmpty && definition.masteryCommands.isEmpty, "\(definition.id) can be learned")
       }
-      // A crucial hint's safety net shows it without its moment: it must make sense then.
-      if definition.byUse != nil { XCTAssertFalse(definition.repeatsTour, "\(definition.id)") }
     }
+    // Check every AskDewAvailability copy variant and column/row workspace body against strict title/body/2-sentence limits.
+    for id in [HintID.askDew, .tourSkipped] {
+      for avail in [AskDewAvailability.ready(panelOpen: false), .ready(panelOpen: true), .aiOff, .unavailable] {
+        for hasKey in [true, false] {
+          let resolved = HintCatalogue.dewAgentTipCopy(for: id, availability: avail, hasKey: hasKey)!
+          let visible = HintCatalogue.plainText(resolved.body)
+          XCTAssertLessThanOrEqual(resolved.title.count, HintCatalogue.titleLimit, "\(id) \(avail): \(resolved.title)")
+          XCTAssertLessThanOrEqual(visible.count, HintCatalogue.bodyLimit, "\(id) \(avail): \(visible)")
+          XCTAssertFalse(visible.contains("\u{2014}"), "\(id) \(avail)")
+          XCTAssertLessThanOrEqual(sentenceCount(visible), 2, "\(id) \(avail): \(visible)")
+          XCTAssertEqual(resolved.body.contains("{keys}"), resolved.usesKey, "\(id) \(avail)")
+        }
+      }
+    }
+    for row in [true, false] {
+      let body = HintCatalogue.workspaceTipBody(row: row)
+      XCTAssertLessThanOrEqual(body.count, HintCatalogue.bodyLimit)
+      XCTAssertLessThanOrEqual(sentenceCount(body), 2)
+      XCTAssertFalse(body.contains("\u{2014}"))
+      XCTAssertFalse(body.contains("+"), "+ is at the sidebar bottom and has its own tip")
+    }
+    XCTAssertEqual(HintCatalogue.definition(.workspace)?.copy.title, "Your workspaces vs Dew’s")
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
         let copy = TourScript.copy(step, cohort: cohort)
         XCTAssertFalse(copy.title.isEmpty)
         if copy.body.contains("{keys}") { XCTAssertNotNil(copy.command) }
-        // A second key is a second command's, and every sentence has a form without keys.
         if (copy.body + (copy.bodyAway ?? "")).contains("{keys2}") { XCTAssertNotNil(copy.command2) }
         for away in [false, true] { XCTAssertFalse(copy.text(hasKey: false, away: away).contains("{keys"), "\(step)") }
       }
     }
     XCTAssertEqual(HintCatalogue.titleLimit, 26)
     XCTAssertEqual(HintCatalogue.bodyLimit, 110)
-    // The tour's cards keep to the hints' title limit and their own for the words, in every variant.
     XCTAssertEqual(TourScript.bodyLimit, 150)
     for step in TourStep.allCases {
       for cohort in [TourCohort.fresh, .imported] {
-        for dewAgent in [true, false] {
+        for avail in [AskDewAvailability.ready(panelOpen: false), .aiOff, .unavailable] {
           for row in [true, false] {
-            let copy = TourScript.copy(step, cohort: cohort, dewAgent: dewAgent, row: row)
-            XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
-            for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? ""] {
-              // (The ⋯'s icon is one mark on the card.)
-              XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
+            for hasPractice in [true, false] {
+              for awayInQuick in [true, false] {
+                for quickElsewhere in [false, true] {
+                  let copy = TourScript.copy(step, cohort: cohort, dewAgent: avail == .ready(panelOpen: false), row: row,
+                                             dewAgentAvailability: avail, hasPracticePages: hasPractice,
+                                             awayInQuick: awayInQuick, quickInOtherWindow: quickElsewhere,
+                                             otherLocalWorkspace: quickElsewhere)
+                  XCTAssertLessThanOrEqual(copy.title.count, HintCatalogue.titleLimit, copy.title)
+                  for body in [copy.body, copy.bodyWithoutKey, copy.bodyWithoutControl ?? "", copy.bodyAway ?? "", copy.bodyAwayWithoutKey ?? "", copy.bodyDemo ?? ""] {
+                    XCTAssertLessThanOrEqual(body.replacingOccurrences(of: "{more}", with: "⋯").replacingOccurrences(of: "{done}", with: "✓").count, TourScript.bodyLimit, body)
+                  }
+                }
+              }
             }
           }
         }
       }
     }
     XCTAssertTrue(TourScript.copy(.finale, cohort: .fresh).body.hasSuffix("Ask Dew any time."))
-    // What Dew Agent is for, said on its card (2026-11-17): how to do something, a change, a task.
+    XCTAssertTrue(TourScript.copy(.lazySearch, cohort: .fresh).body.contains("Confused? Ask Dew."))
+    XCTAssertTrue(TourScript.copy(.lazySearch, cohort: .fresh, dewAgent: false).body.contains("Confused? Open Dew Help."))
     for word in ["how", "change", "done for you"] { XCTAssertTrue(TourScript.copy(.askDew, cohort: .fresh).body.contains(word), word) }
-    // With the workspace row the Workspaces step is two cards: open the row, then move between them.
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
-    // With the row, the row and the hop are one card: it names the ⋯ too.
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
-    XCTAssertTrue(TourScript.copy(.workspaces, cohort: .fresh, row: true).body.contains("{more}"))
+    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).anchor, .workspaceRow)
+    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: true).title, "Quick")
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
+    XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.contains("{more}"), "the workspace's settings are named, by their icon")
-    // The sidebar one part at a time: four cards, top to bottom, each ringing its own part, each within the limits.
     let parts = (0..<TourStep.sidebarParts(locked: true)).map { TourScript.sidebarPart($0) }
     XCTAssertEqual(parts.map(\.anchor), [.sidebarLocked, .sidebarPages, .sidebarSide], "not the applets: setup teaches them")
-    // Without the Locked section (Classic sidebar on, as a new account starts): Pages and Side.
     XCTAssertEqual((0..<TourStep.sidebarParts(locked: false)).map { TourScript.sidebarPart($0, locked: false).anchor }, [.sidebarPages, .sidebarSide])
     for part in parts {
       XCTAssertLessThanOrEqual(part.title.count, HintCatalogue.titleLimit, part.title)
       XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)
       XCTAssertNil(part.command, "nothing to press: Next")
     }
-    XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew off: not named")
+    XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew unavailable: not named")
+    XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, hasPracticePages: false).body.contains("practice pages"), "no practice pages left: first clause omitted")
     XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
                    "ask last, then Set Up with Dew")
-    // Set Up with Dew points at its prompt in Dew Agent's list; with AI off it points at nothing and says AI must be on (its
-    // button turns it on). Ask Dew the same: the step stays with AI off.
     XCTAssertEqual(TourScript.copy(.dewAgentSetup, cohort: .imported).anchor, .dewAgentSetupPrompt)
     let askOff = TourScript.copy(.askDew, cohort: .fresh, dewAgent: false)
     XCTAssertNil(askOff.anchor)
@@ -1320,7 +1367,6 @@ final class HintEngineTests: XCTestCase {
     let setupOff = TourScript.copy(.dewAgentSetup, cohort: .imported, dewAgent: false)
     XCTAssertNil(setupOff.anchor)
     XCTAssertTrue(setupOff.body.hasSuffix("Turn on AI first."), setupOff.body)
-    // It names what it would sort, live, and what Dew Agent reads to do it, before it starts.
     let counted = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 214, bookmarks: 1_300))
     XCTAssertEqual(counted.body, "Dew Agent can sort your 214 pages and 1,300 bookmarks into workspaces. It reads them and your site visits. Pick “Set up my browser”.")
     let most = TourScript.copy(.dewAgentSetup, cohort: .imported, setup: SetupCounts(pages: 12_345, bookmarks: 7_200))
@@ -1328,23 +1374,216 @@ final class HintEngineTests: XCTestCase {
     XCTAssertLessThanOrEqual(counted.body.count, TourScript.bodyLimit)
     XCTAssertEqual(SetupCounts(pages: 0, bookmarks: 7_200).text, "your 5,000 of 7,200 bookmarks", "more than a setup reads: says so")
     XCTAssertEqual(SetupCounts(pages: 1, bookmarks: 0).text, "your 1 page")
-    // Hop: both keys (up and down), and the second half asks them back with the key that goes down.
     for row in [true, false] {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row)
-      XCTAssertEqual([hop.command, hop.command2], [.previousWorkspace, .nextWorkspace])
-      XCTAssertTrue(hop.body.contains("{keys}/{keys2}"), "one ⌘ for both: \(hop.body)")
-      XCTAssertTrue(hop.text(hasKey: true, away: true).contains("come back to the Playground"))
+      XCTAssertEqual(hop.command, .goToQuick)
+      XCTAssertEqual(hop.anchor, .workspaceRow)
+      XCTAssertTrue(hop.body.contains("Your workspaces") && hop.body.contains("Quick"))
+      XCTAssertFalse(hop.body.contains("+"), "no + button in the top workspace row")
+      let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
+      XCTAssertEqual(inQuick.title, "Quick")
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("Quick"))
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("Shared with me"))
     }
     XCTAssertTrue(TourScript.copy(.split, cohort: .fresh).body.contains("drag this page to the right side"), "the words")
     XCTAssertTrue(TourScript.copy(.workspaceRow, cohort: .fresh).body.hasPrefix("Give each project its own workspace"))
-    XCTAssertTrue(TourScript.copy(.workspaces, cohort: .imported).body.contains("came over"), "an import's spaces are named")
     XCTAssertEqual(TourScript.copy(.askDew, cohort: .fresh).anchor, .dewAgentButton)
-    // Each step rings the exact control it asks for: the ✓ on the row, the tile to go back to.
     XCTAssertEqual(TourScript.copy(.done, cohort: .fresh).anchor, .practiceDoneButton)
-    for cohort in [TourCohort.fresh, .imported] { XCTAssertEqual(TourScript.copy(.workspaces, cohort: cohort).anchor, .homeWorkspaceTile) }
     let ask = TourScript.copy(.askDew, cohort: .fresh)
     XCTAssertFalse(ask.text(hasKey: false, hasControl: false).contains("up here"), "nothing to point at: no \"up here\"")
     XCTAssertLessThanOrEqual(ask.text(hasKey: false, hasControl: false).count, TourScript.bodyLimit)
+  }
+
+  private func sentenceCount(_ text: String) -> Int {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return 0 }
+    return trimmed.replacingOccurrences(of: "? ", with: ". ")
+      .replacingOccurrences(of: "! ", with: ". ")
+      .components(separatedBy: ". ").count
+  }
+
+  // MARK: - Game-like walkthrough mastery, skip/rush backups, deferrals & abandon
+
+  func testRushedTourWithShowMeLeavesBackupTipsAndNetsEligible() {
+    var rig = Rig(nets: true)
+    rig.context.visibleAnchors = []
+    rig.context.flags.remove(.sidebarFooterFree)
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    for step in TourStep.allCases.drop(while: { $0 != TourStep.first }) where step != .finale {
+      rig.send(.tourStepDone(step, performed: false), after: 5)
+    }
+    rig.send(.tourFinish, after: 5)
+    XCTAssertEqual(rig.engine.ledger.tour.status, .completed)
+    XCTAssertEqual(rig.engine.ledger.tour.practiced, [], "Show me / left-out steps grant zero practiced credit")
+    rig.use(6 * 60)
+    for page in 0..<5 { rig.send(.pageSwitched(page: page, via: .pointer), after: 5) }
+    XCTAssertTrue(rig.engine.openChances.contains(.findPage))
+    rig.send(.signal(.workspaceSwitched), after: 5)
+    XCTAssertTrue(rig.engine.openChances.contains(.workspace))
+    // Verify each safety net opens on schedule after a Show-me-rushed tour (15m, 20m, 30m, 60m).
+    rig.use(9 * 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.askDew))
+    rig.use(5 * 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.findPage))
+    rig.use(10 * 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.markDone))
+    rig.use(30 * 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.workspace))
+  }
+
+  func testLegacyCompletedLedgerDefaultsAllStepsPracticedWhileSkippedDefaultsEmpty() throws {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .secondsSince1970
+    let completedJSON = Data(#"{"schema":1,"setupFinished":true,"tour":{"status":"completed","launchesWithoutProgress":0}}"#.utf8)
+    let completed = try decoder.decode(HintLedger.self, from: completedJSON)
+    XCTAssertEqual(completed.tour.practiced, TourStep.allCases, "old completed ledger does not re-teach existing finishers")
+    let skippedJSON = Data(#"{"schema":1,"setupFinished":true,"tour":{"status":"skipped","launchesWithoutProgress":0}}"#.utf8)
+    let skipped = try decoder.decode(HintLedger.self, from: skippedJSON)
+    XCTAssertEqual(skipped.tour.practiced, [])
+  }
+
+  func testMasteredBySavedTotalsRetiresBeforeChanceOrNetOpens() {
+    var ledger = HintLedger()
+    ledger.setupFinished = true
+    ledger.tour.status = .skipped
+    ledger.tourEndedActive = 0
+    ledger.totals[HintSignal.foundPageInLazySearch.rawValue] = 1
+    ledger.totals[HintSignal.doneByPointer.rawValue] = 1
+    ledger.totals[HintSignal.dewAgentAsked.rawValue] = 1
+    ledger.totals[HintSignal.quickOpened.rawValue] = 1
+    var rig = Rig(ledger: ledger, nets: true)
+    rig.send(.launched(ordinary: true))
+    rig.use(65 * 60)
+    XCTAssertFalse(rig.engine.openChances.contains(.findPage))
+    XCTAssertFalse(rig.engine.openChances.contains(.markDone))
+    XCTAssertFalse(rig.engine.openChances.contains(.askDew))
+    XCTAssertFalse(rig.engine.openChances.contains(.workspace))
+    XCTAssertEqual(rig.engine.ledger.records["find-page"]?.retired, .mastered)
+    XCTAssertEqual(rig.engine.ledger.records["mark-done"]?.retired, .mastered)
+    XCTAssertEqual(rig.engine.ledger.records["ask-dew"]?.retired, .mastered)
+    XCTAssertEqual(rig.engine.ledger.records["workspace"]?.retired, .mastered)
+  }
+
+  func testFindPageNotMasteredByLazySearchCommandAloneAndMarkDoneNeedsClearableActivePage() {
+    var rig = Rig.settled()
+    rig.send(.command(.lazySearch, via: .key), after: 5)
+    XCTAssertNil(rig.engine.ledger.records["find-page"]?.retired, "opening Lazy Search for a URL does not master findPage")
+    for page in 0..<5 { rig.send(.pageSwitched(page: page, via: .pointer), after: 5) }
+    XCTAssertTrue(rig.engine.openChances.contains(.findPage))
+    rig.send(.signal(.foundPageInLazySearch), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["find-page"]?.retired, .mastered)
+
+    var doneRig = Rig.settled()
+    doneRig.context.flags.remove(.activePageClearable)
+    doneRig.send(.signal(.pageOpened), after: 5)
+    XCTAssertFalse(doneRig.engine.openChances.contains(.markDone), "locked/non-clearable active page must not trigger markDone")
+    doneRig.context.flags.insert(.activePageClearable)
+    doneRig.send(.signal(.pageOpened), after: 5)
+    XCTAssertTrue(doneRig.engine.openChances.contains(.markDone))
+  }
+
+  func testLookedLostAndSharedArrivalDeferredAcrossTourAndQuiet() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.signal(.lookedLost), after: 5)
+    rig.send(.signal(.sharedPageArrived), after: 5)
+    rig.send(.tourFinish, after: 10)
+    rig.use(3 * 60)
+    XCTAssertEqual(rig.engine.openChances, [], "held during post-tour quiet")
+    rig.use(3 * 60)
+    XCTAssertTrue(rig.engine.openChances.contains(.askDew), "deferred lookedLost opens after quiet")
+    XCTAssertTrue(rig.engine.openChances.contains(.sharedWithMe), "deferred sharedPageArrived opens after quiet when tile visible")
+
+    var quietRig = Rig()
+    quietRig.send(.launched(ordinary: true))
+    quietRig.send(.setupFinished(cohort: .fresh, tour: true))
+    quietRig.send(.tourFinish, after: 10)
+    quietRig.use(60)
+    quietRig.send(.signal(.lookedLost), after: 5)
+    quietRig.send(.signal(.sharedPageArrived), after: 5)
+    quietRig.use(5 * 60)
+    XCTAssertTrue(quietRig.engine.openChances.contains(.askDew))
+    XCTAssertTrue(quietRig.engine.openChances.contains(.sharedWithMe))
+    quietRig.send(.signal(.helpOpened), after: 2)
+    quietRig.send(.signal(.sharedWithMeOpened), after: 2)
+    XCTAssertEqual(quietRig.engine.ledger.records["ask-dew"]?.retired, .mastered)
+    XCTAssertEqual(quietRig.engine.ledger.records["shared-with-me"]?.retired, .mastered)
+  }
+
+  func testSkipReceiptDeduplicatesAskDewNetWhileUnseenReceiptLeavesNetIntact() {
+    var rig = Rig(nets: true)
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.send(.tourSkip, after: 5)
+    let receipt = rig.show()!
+    XCTAssertEqual(receipt.hint, .tourSkipped)
+    XCTAssertEqual(rig.engine.ledger.records["ask-dew"]?.shows, 1)
+    XCTAssertNil(rig.engine.ledger.records["ask-dew"]?.lastShown, "lastShown stays nil so later mastery isn't miscounted")
+    XCTAssertEqual(rig.engine.ledger.impressions.count, 1)
+    rig.send(.ended(token: receipt.token, .gotIt, visibleFor: 5), after: 5)
+    rig.use(16 * 60)
+    XCTAssertFalse(rig.engine.openChances.contains(.askDew), "15m net suppressed after skip receipt was presented")
+    rig.send(.signal(.lookedLost), after: 5)
+    XCTAssertTrue(rig.engine.openChances.contains(.askDew))
+
+    var unseen = Rig(nets: true)
+    unseen.send(.launched(ordinary: true))
+    unseen.send(.setupFinished(cohort: .fresh, tour: true))
+    unseen.context.flags.remove(.sidebarFooterFree)
+    unseen.send(.tourSkip, after: 5)
+    unseen.send(.activity, after: 130)
+    XCTAssertEqual(unseen.engine.ledger.impressions.count, 0)
+    XCTAssertEqual(unseen.engine.ledger.records["ask-dew"]?.shows ?? 0, 0)
+    unseen.context.flags.insert(.sidebarFooterFree)
+    // 130s already elapsed (within idleLimit), so +13m crosses the 15m net without expiring the 120s chance window.
+    unseen.use(13 * 60)
+    XCTAssertTrue(unseen.engine.openChances.contains(.askDew), "15m net still covers someone whose receipt expired unseen")
+    XCTAssertEqual(unseen.wake()?.hint, .askDew)
+  }
+
+  func testThreeMinuteNoProgressAutoAbandonsPausesAndRespectsDeadlinePrecedence() {
+    var rig = Rig()
+    rig.send(.launched(ordinary: true))
+    rig.send(.setupFinished(cohort: .fresh, tour: true))
+    rig.use(150)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    rig.send(.tourStepDone(.sidebar, performed: true), after: 35)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .lazySearch)
+    rig.send(.tourStepDone(.lazySearch, performed: true), after: 5)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .done)
+    rig.context.tipsOn = false
+    rig.use(240)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    rig.context.tipsOn = true
+    rig.context.busy = [.inactive]
+    rig.use(240)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    rig.context.busy = []
+    rig.send(.tourStepDone(.done, performed: true), after: 5)
+    rig.send(.tourStepDone(.workspaceRow, performed: false), after: 5)
+    rig.send(.tourOutwardHop, after: 100)
+    rig.use(100)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive)
+    rig.send(.tourStepDone(.workspaces, performed: true), after: 5)
+    rig.send(.tourStepDone(.split, performed: false), after: 5)
+    XCTAssertEqual(rig.engine.ledger.tour.step, .askDew)
+    rig.context.flags.remove(.askDewOn)
+    rig.use(240)
+    XCTAssertTrue(rig.engine.ledger.tour.isActive, "clock pauses on askDew while AI is off")
+    rig.context.flags.insert(.askDewOn)
+    rig.use(180)
+    XCTAssertEqual(rig.engine.ledger.tour.status, .skipped)
+    XCTAssertTrue(rig.engine.openChances.contains(.tourSkipped))
+  }
+
+  func testResetTipsClearsPracticedAndDeferredSignals() {
+    var rig = toured(askedDew: false)
+    XCTAssertFalse(rig.engine.ledger.tour.practiced.isEmpty)
+    rig.send(.reset, after: 5)
+    XCTAssertEqual(rig.engine.ledger.tour.practiced, [])
   }
 
   func testSafetyNetWaitsForVisibleAnchorWithoutIdlePolling() {
@@ -1354,6 +1593,7 @@ final class HintEngineTests: XCTestCase {
     rig.send(.setupFinished(cohort: .fresh, tour: false))
     rig.send(.signal(.searchedFromAnyApp))
     rig.send(.signal(.sidebarCreateOpened))
+    rig.send(.signal(.dewAgentAsked))
     rig.log = []
     rig.use(3 * 3600 + 60)
     XCTAssertTrue(rig.engine.openChances.contains(.overview), "safety net opens when eligible even before anchors are polled")
@@ -1391,5 +1631,62 @@ final class HintEngineTests: XCTestCase {
     rig.context.flags.insert(.agentQuestionWaiting)
     rig.send(.contextChanged, after: 1)
     XCTAssertEqual(rig.wake(after: 2)?.hint, .agentsReplyAnywhere, "presents while question is still waiting")
+  }
+
+  func testPairPagesTipStaysGatedUntilEnabledThenTriggersAndMasters() {
+    var rig = toured()
+    rig.send(.signal(.sideOpened), after: 5)
+    rig.send(.signal(.sideOpened), after: 5)
+    XCTAssertEqual(rig.engine.openChances, [], "does not fire before attached pages feature is enabled")
+    rig.context.flags.insert(.attachedPagesEnabled)
+    rig.send(.signal(.sideOpened), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .pairPages)
+    rig.send(.signal(.pagesPaired), after: 5)
+    XCTAssertEqual(rig.engine.ledger.records["pair-pages"]?.retired, .mastered)
+  }
+
+  @MainActor
+  func testEveryTipAndTourShortcutFollowsActiveMappingStyle() throws {
+    func makeStore(_ mode: ShortcutMappingMode, singleKeys: Bool = true) -> ShortcutStore {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      settings.enableSingleKeyShortcuts = singleKeys
+      return ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence(settings)),
+                           remappableOrder: CommandRegistry.standard.remappableOrder)
+    }
+    let modern = makeStore(.modern)
+    let traditional = makeStore(.traditional)
+    let traditionalNoSingle = makeStore(.traditional, singleKeys: false)
+
+    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Traditional.
+    let expected: [(HintID, [String], [String])] = [
+      (.focus, ["f"], ["shift", "command", "f"]),
+      (.overview, ["shift", "command", "a"], ["shift", "command", "a"]),
+      (.quick, ["q"], ["control", "q"]),
+      (.tidy, ["z"], ["command", "z"]),
+      (.recentPages, ["control", "tab"], ["control", "tab"]),
+      (.lazyAnywhere, ["command", "option", "n"], ["command", "option", "n"]),
+      (.shelves, ["option", "b"], ["shift", "command", "b"]),
+      (.popOut, ["option", "o"], ["option", "o"]),
+      (.cheatSheet, ["c"], ["command", "/"]),
+      (.findPage, ["space"], ["command", "t"]),
+      (.markDone, ["d"], ["command", "w"]),
+      (.doneKey, ["d"], ["command", "w"]),
+      (.split, ["shift", "arrow.right"], ["shift", "control", "arrow.right"]),
+      (.askDew, ["a"], ["command", "option", "a"]),
+      (.tourSkipped, ["a"], ["command", "option", "a"]),
+    ]
+    for (id, modernKeys, tradKeys) in expected {
+      let def = try XCTUnwrap(HintCatalogue.definition(id))
+      let cmd = try XCTUnwrap(def.command, "\(id) must bind a live CommandID")
+      XCTAssertTrue(def.copy.staticKeys.isEmpty, "\(id) must use live command keycaps, not hardcoded staticKeys")
+      let shownTrad: CommandID = cmd == .lazySearch ? .newPage : cmd
+      XCTAssertEqual(modern.keycaps(for: cmd), modernKeys, "\(id) Modern")
+      XCTAssertEqual(traditional.keycaps(for: shownTrad), tradKeys, "\(id) Traditional")
+      XCTAssertEqual(traditionalNoSingle.keycaps(for: shownTrad), tradKeys, "\(id) Traditional without single keys")
+    }
+    // Remapping recentPages updates its displayed shortcut immediately.
+    modern.setShortcuts([Shortcut("r", [.control, .option])], for: .recentPageNext)
+    XCTAssertEqual(modern.keycaps(for: .recentPageNext), ["control", "option", "r"])
   }
 }
