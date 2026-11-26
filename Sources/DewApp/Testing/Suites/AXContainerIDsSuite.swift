@@ -1,0 +1,250 @@
+import AppKit
+import ApplicationServices
+import DewCore
+
+/// Which accessibility elements carry a container's id (explicit only: `--e2e=axids`; the AppKit twin's container ids,
+/// 26 Nov). SwiftUI gives an `.accessibilityIdentifier` set on a container that isn't an element to the elements inside
+/// it, over their own ids (the toast stack, `content.toastStack`); the twin had such ids on plain views that are in no
+/// accessibility tree. In both apps, each state below is built and, for each id, the run's log lists the elements an
+/// assistive app reads with it (role, words, children) and every element inside the container's E2E frame (role, id,
+/// words): the two apps' runs diff line for line. Nothing is checked (a state that can't be built is logged and
+/// skipped). Read in-process through the accessibility API (`AXUIElementCreateApplication(getpid())`), as the toast's
+/// test does: no Accessibility grant is needed for the app's own elements.
+final class AXContainerIDSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("axids", explicitOnly: true) { s in
+      s.summary = "The elements that carry a container's accessibility id, per state (no checks): today's app vs the twin"
+      s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out",
+             timeout: 240, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+        try await AXContainerIDsRun(ctx).pages()
+      }
+      s.test("prompts: sign in, open app, files, certificate", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+        try await AXContainerIDsRun(ctx).prompts()
+      }
+      s.addTests(at: "dewAgent")
+      s.test("mini-window: its tip", timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+        try await AXContainerIDsRun(ctx).miniWindowTip()
+      }
+    }]
+  }
+}
+
+@MainActor
+final class AXContainerIDsRun {
+  let ctx: E2EContext
+  init(_ ctx: E2EContext) { self.ctx = ctx }
+
+  // MARK: States
+
+  func pages() async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    try await ctx.env.ensureForeground(w)
+    let t = try await ctx.workspace(d, "AX ids", tree: [("a", []), ("b", [])], urls: [try ctx.fixture("/nav/a.html"), try ctx.fixture("/nav/b.html")])
+    try await ctx.clickRow(d, w, t["a"])
+    _ = try await ctx.readyBrowser(d, w, t["a"])
+    let tab = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+    try await ctx.waitUntil("page a titled", timeout: 10) { tab.title == "Nav A" }
+    await settle()
+    dump("page", ids: [("topbar.titleBar", "topbar.titleBar")], in: w)
+
+    await state("error card") {
+      ctx.onCleanup { tab.liveState.loadState = .loaded(nil) }
+      tab.liveState.loadState = .loaded(LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil))
+      try await ctx.waitUntil("the card", timeout: 5) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
+      await settle()
+      dump("error card", ids: [("content.errorPage", "content.errorPage")], in: w)
+      tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
+      try await ctx.waitUntil("the raccoon's offer", timeout: 5) { E2EViewFrames.frame("content.raccoonGame.offer", in: w) != nil }
+      await settle()
+      dump("offline card", ids: [("content.errorPage", "content.errorPage"), ("content.raccoonGame.offer", "content.raccoonGame.offer")], in: w)
+      tab.liveState.loadState = .loaded(nil)
+    }
+
+    await state("trouble") {
+      ctx.onCleanup { tab.liveState.trouble = nil }
+      tab.liveState.trouble = .crashed(again: false)
+      try await ctx.waitUntil("the trouble card", timeout: 5) { E2EViewFrames.frame("content.pageTrouble.\(tab.id.uuidString)", in: w) != nil }
+      await settle()
+      dump("crashed", ids: [("content.pageTrouble", "content.pageTrouble.\(tab.id.uuidString)")], in: w)
+      tab.liveState.trouble = nil
+    }
+
+    await state("slow page") {
+      let live = tab.liveState
+      ctx.onCleanup { live.slowPage = nil; live.navigationPendingSince = nil }
+      let since = Date().addingTimeInterval(-25)
+      live.navigationPendingSince = since
+      live.slowPage = SlowPage.Record(since: since, url: URL(string: "https://slow.example"), inPage: false,
+                                      documentGeneration: live.documentGeneration, browserGeneration: live.browserGeneration)
+      try await ctx.waitUntil("the slow page's toast", timeout: 5) { E2EViewFrames.frame("content.slowPage.\(tab.id.uuidString)", in: w) != nil }
+      await settle()
+      dump("slow page", ids: [("content.slowPage", "content.slowPage.\(tab.id.uuidString)")], in: w)
+      live.slowPage = nil
+      live.navigationPendingSince = nil
+    }
+
+    await state("popped out") {
+      let live = tab.liveState
+      ctx.onCleanup { live.miniWindowID = nil }
+      live.miniWindowID = UUID()
+      try await ctx.waitUntil("the placeholder", timeout: 5) {
+        E2EViewFrames.frame("content.poppedOutPlaceholder.\(tab.id.uuidString)", in: w) != nil
+      }
+      await settle()
+      dump("popped out", ids: [("content.poppedOutPlaceholder", "content.poppedOutPlaceholder.\(tab.id.uuidString)")], in: w)
+      live.miniWindowID = nil
+    }
+
+    await state("new page") {
+      let empty = await d.e2eCreateWorkspace(title: "AX ids empty \(Int.random(in: 100...999))")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: empty) }
+      await d.e2eSelectWorkspace(id: empty)
+      try await ctx.waitUntil("the new page's background", timeout: 5) { E2EViewFrames.frame("content.newPageBackground", in: w) != nil }
+      await settle()
+      dump("new page", ids: [("content.newPageBackground", "content.newPageBackground"), ("topbar.titleBar", "topbar.titleBar")], in: w)
+    }
+  }
+
+  func prompts() async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    try await ctx.env.ensureForeground(w)
+    let t = try await ctx.workspace(d, "AX ids prompts", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+    try await ctx.clickRow(d, w, t["a"])
+    _ = try await ctx.readyBrowser(d, w, t["a"])
+    let tabID = try ctx.unwrap(UUID(uuidString: t["a"]), "page a")
+    ctx.onCleanup { _ = app.modals.take(for: tabID) }
+    let cases: [(String, ModalPresenter.Modal)] = [
+      ("modal.httpAuth", .httpAuth(StandInAuth())),
+      ("modal.externalProtocol", .externalProtocol(StandInProtocol())),
+      ("modal.fileAccess", .fileAccess(StandInFiles())),
+    ]
+    for (id, modal) in cases {
+      await state(id) {
+        app.modals.present(modal, for: tabID)
+        try await ctx.waitUntil("\(id) up", timeout: 5) { app.modals.current?.id == modal.id }
+        await settle()
+        dump(id, ids: [(id, nil)], in: w)
+        _ = app.modals.take(for: tabID)
+        await ctx.sleep(0.6)
+      }
+    }
+  }
+
+  func miniWindowTip() async throws {
+    let (d, _) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let tipsOn = app.preferences.enableNudges
+    ctx.onCleanup {
+      app.preferences.enableNudges = tipsOn
+      app.tips.markSeen(.miniWindowLinks)
+    }
+    app.preferences.enableNudges = true
+    app.performBackendAction(.resetNudges)
+    let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
+    let id = tab.id.uuidString
+    try await ctx.waitUntil("the tip shows", timeout: 3) { E2EViewFrames.frame("miniWindow.tip.\(id)", in: mini) != nil }
+    await settle()
+    dump("mini-window tip", ids: [("miniWindow.tip", "miniWindow.tip.\(id)")], in: mini)
+  }
+
+  // MARK: Reading
+
+  func settle() async { await ctx.sleep(1.0) }
+
+  /// A state built by `body`; one that fails is logged and the next goes on.
+  func state(_ name: String, _ body: () async throws -> Void) async {
+    do { try await body() } catch { ctx.log("STATE \(name): not built (\(error))") }
+  }
+
+  /// For each id: the elements carrying it, and the elements inside its container's E2E frame (`frameTag` in `window`).
+  func dump(_ name: String, ids: [(id: String, frameTag: String?)], in window: NSWindow) {
+    let all = AXIDElement.walk()
+    ctx.log("STATE \(name): \(all.count) elements")
+    for (id, tag) in ids {
+      let carrying = all.filter { $0.id == id }
+      ctx.log("ID \(id): \(carrying.count) — \(carrying.map(\.brief).joined(separator: " · "))")
+      guard let tag, let rect = E2EViewFrames.frame(tag, in: window) else {
+        if tag != nil { ctx.log("IN \(id): no frame \(tag ?? "")") }
+        continue
+      }
+      let screen = window.convertToScreen(rect)
+      let top = (NSScreen.screens.first?.frame.maxY ?? 0) - screen.maxY
+      let region = CGRect(x: screen.minX, y: top, width: screen.width, height: screen.height).insetBy(dx: -1, dy: -1)
+      let inside = all.filter { region.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) && $0.role != "AXWindow" }
+      ctx.log("IN \(id) (\(inside.count)): \(inside.prefix(40).map { "\($0.brief) id=\($0.id ?? "-")" }.joined(separator: " · "))")
+    }
+  }
+}
+
+/// One element as an assistive app reads it.
+@MainActor
+private struct AXIDElement {
+  var role: String
+  var subrole: String?
+  var id: String?
+  var words: String
+  var frame: CGRect
+  var children: Int
+
+  var brief: String {
+    "\(subrole.map { "\(role)/\($0)" } ?? role) \"\(words)\"\(children > 0 ? " [\(children)]" : "")"
+  }
+
+  /// Every element of this app's windows (not the menu bar, not a page's own tree).
+  static func walk() -> [AXIDElement] {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func frame(_ e: AXUIElement) -> CGRect {
+      var point = CGPoint.zero, size = CGSize.zero
+      if let p = attr(e, kAXPositionAttribute), CFGetTypeID(p) == AXValueGetTypeID() { AXValueGetValue(p as! AXValue, .cgPoint, &point) }
+      if let s = attr(e, kAXSizeAttribute), CFGetTypeID(s) == AXValueGetTypeID() { AXValueGetValue(s as! AXValue, .cgSize, &size) }
+      return CGRect(origin: point, size: size)
+    }
+    var out: [AXIDElement] = []
+    func visit(_ e: AXUIElement, _ depth: Int) {
+      guard depth < 80, out.count < 6000 else { return }
+      let role = attr(e, kAXRoleAttribute) as? String ?? "?"
+      guard role != "AXMenuBar" else { return }
+      let children = (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+      let words = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attr(e, $0) as? String }.filter { !$0.isEmpty }
+      if depth > 0 {
+        out.append(AXIDElement(role: role, subrole: attr(e, kAXSubroleAttribute) as? String, id: attr(e, kAXIdentifierAttribute) as? String,
+                               words: String(words.joined(separator: " | ").prefix(60)), frame: frame(e), children: children.count))
+      }
+      guard role != "AXWebArea" else { return }
+      for child in children { visit(child, depth + 1) }
+    }
+    visit(AXUIElementCreateApplication(getpid()), 0)
+    return out
+  }
+}
+
+// MARK: - Stand-ins
+
+@MainActor private final class StandInAuth: HTTPAuthRequest {
+  let origin = URL(string: "https://example.com")
+  let realm = "Example"
+  let isProxy = false
+  func respond(username: String?, password: String?) {}
+}
+
+@MainActor private final class StandInProtocol: ExternalProtocolRequest {
+  let url = URL(string: "mailto:someone@example.com")!
+  let origin = URL(string: "https://example.com")
+  let userGesture = true
+  func respond(open: Bool, remember: Bool) {}
+}
+
+@MainActor private final class StandInFiles: FileAccessQuestion {
+  let kind = FileAccessQuestionKind.access
+  let origin = URL(string: "https://example.com")
+  let files = [FileAccessFile(path: "/Users/e2e/Project", name: "Project", isDirectory: true, access: .readwrite)]
+  let isDirectory = true
+  var onClose: (@MainActor () -> Void)?
+  func respond(_ answer: FileAccessAnswer) {}
+}
+
