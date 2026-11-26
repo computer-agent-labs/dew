@@ -143,6 +143,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
   private var tips: [TwinToolTip] = []
   private var halfTip: TwinToolTip?
   private var renameField: SidebarNSTextField?
+  private var renameSession = 0  // `TwinRenameSession.opened` when this half's field opened
   private var renameText = ""
   /// The pointer is on its ✓: the side page's title strikes through.
   private var hoveringDone = false
@@ -575,7 +576,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     // (today's `TapGesture(count: 2)` on the half), never a click on the main page's half and then one here.
     // The window's activating press isn't a click here (today's tap never sees it): it starts no sequence.
     guard !activating else { TwinTabRow.pairClickForgotten(); return }
-    let bothHere = row?.pairClickEnded(on: .side, clicks: event.clickCount, at: event.timestamp) ?? true
+    let bothHere = row?.pairClickEnded(on: .side, page: side.id, clicks: event.clickCount) ?? true
     bringForward()
     // A double-click renames the side page, not in select mode.
     // Pointer action: page-double-click
@@ -616,6 +617,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     addSubview(field)
     renameField = field
     TwinRenameSession.opened &+= 1
+    renameSession = TwinRenameSession.opened
     if focusesNow { TwinRenameFocus.focusNow(field) }
   }
 
@@ -644,7 +646,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     needsLayout = true
     guard editing else { return }
     let page = side, typed = renameText.trimmingCharacters(in: .whitespaces), app = self.app
-    let session = TwinRenameSession.opened
+    let session = renameSession
     DispatchQueue.main.async {
       // Only this edit's own session: a rename field opened meanwhile (sync moved the page into another row, which opened
       // its field for the same page) keeps its rename.

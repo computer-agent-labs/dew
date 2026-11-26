@@ -794,20 +794,20 @@ final class TwinTabRow: NSView {
   /// A press on the pair's right half presses the whole row (one pill, `TwinPairSideHalf`).
   func pairPress(_ down: Bool) { press(down) }
 
-  /// The last click that ended on a page row's half, window-wide (a row's own memory went stale across rows, drags and
-  /// cell reuse): its page, its half and its time.
-  private static var lastClick: (pageID: UUID, half: TwinPairShown.Half, at: TimeInterval)?
+  /// The last click that ended on a page row's half, app-wide (a row's own memory went stale across rows, drags and
+  /// cell reuse): its page and its half. AppKit's `clickCount` already holds the double-click time.
+  private static var lastClick: (pageID: UUID, half: TwinPairShown.Half)?
 
   /// A click ended on `half` of this row. True when it may finish a double-click there: a single click, or a second
-  /// (third…) whose click before it ended on the same half of the same row, within the double-click time. AppKit's
+  /// (third…) whose click before it ended on the same half of the same page. AppKit's
   /// `clickCount` runs across views, so a click on one half and a quick one on the other read as a double-click; today's
   /// two `TapGesture(count: 2)`s each need both taps on their own half.
-  func pairClickEnded(on half: TwinPairShown.Half, clicks: Int, at time: TimeInterval) -> Bool {
+  func pairClickEnded(on half: TwinPairShown.Half, page: UUID, clicks: Int) -> Bool {
     let last = Self.lastClick
-    Self.lastClick = (tab.id, half, time)
+    Self.lastClick = (page, half)
     guard clicks >= 2 else { return true }
     guard let last else { return false }
-    return last.pageID == tab.id && last.half == half && time - last.at <= NSEvent.doubleClickInterval
+    return last.pageID == page && last.half == half
   }
 
   /// A drag or the window's activating press ends a click sequence: its next click starts a new one.
@@ -2747,7 +2747,7 @@ final class TwinTabRow: NSView {
     // A pair's row: the row's own click past the pill's middle (its edge beside the right half) is the right half's, and
     // never renames the main page (today's row drops a double-tap past `pairedSideMinX`).
     let half: TwinPairShown.Half = pairHalves && lastPill.map({ point.x >= $0.midX }) == true ? .side : .main
-    let bothHere = pairClickEnded(on: half, clicks: event.clickCount, at: event.timestamp) && half == .main
+    let bothHere = pairClickEnded(on: half, page: tab.id, clicks: event.clickCount) && half == .main
     // Every click of a double-click is a click, as today's Button fires on each release.
     app.clickTabRow(tab, appletOpen: appletOpen)
     // A double click renames (TabRowView's `startRename`), not in select mode, as its second click is let go, after that
