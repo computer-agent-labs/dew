@@ -558,6 +558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           early.orderOut(nil)
           early.close()
           precreatedWindow = nil
+          LaunchMarks.mark("window.earlyClosed")  // the release preflight's expired-session launch checks for it
         }
         adoptedEarlyWindow = nil
       }
