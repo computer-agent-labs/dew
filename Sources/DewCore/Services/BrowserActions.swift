@@ -74,6 +74,9 @@ public final class BrowserActions {
   @ObservationIgnored public var keepsQuickShown = false
   /// ⌥[ / ⌥] is switching pages: nothing is stamped meanwhile.
   @ObservationIgnored private var steppingLastAccessed = false
+  /// A loose side page `goToTab` asked for in another workspace: the switch leaves Side on it, as in its own workspace,
+  /// even beside a main page with a pair (`switchWorkspace`).
+  @ObservationIgnored private var sideAskedFor: BrowserTab?
   /// The page ⌥[ / ⌥] last went to, and its stamp, until another page is used.
   @ObservationIgnored private var lastAccessedCursor: (tab: UUID, stamp: Date)?
   @ObservationIgnored private var lastCreated: (tab: BrowserTab, by: BrowserTab)?
@@ -215,7 +218,7 @@ public final class BrowserActions {
     // The page shown there brings its pair, or Side lets go of another page's (`followPair`), as within a workspace: a
     // page opened there from another workspace was set while the window didn't show it. Before the window shows the
     // workspace's panes (`didSwitchWorkspace`), so an attached page never shows beside another page, even for a moment.
-    if leavesPrevious {
+    if leavesPrevious, sideAskedFor == nil || workspace.secondaryTab !== sideAskedFor {
       followPair(from: nil, to: workspace.primaryTab, in: workspace)
       let paired = workspace.primaryTab.flatMap { workspace.attachedSide(of: $0) } != nil
       if leftPair == true, !paired, !workspace.isAgents, fx.isSplitScreenOpen { fx.setSplitScreen(open: false) }
@@ -297,16 +300,9 @@ public final class BrowserActions {
       setSecondary(tab, in: workspace)
     }
     if !sameWorkspace {
+      sideAskedFor = tab.displayInSideView && workspace.attachedMain(of: tab) == nil ? tab : nil
       goToWorkspace(workspace, userInitiated: false)
-      // A side page asked for: shown, as in its own workspace, also beside a main page with a pair (the switch gave Side
-      // to that pair), and its split screen open, also when leaving a pair closed the one shown before.
-      if tab.displayInSideView {
-        if workspace.attachedMain(of: tab) == nil, workspace.secondaryTab !== tab {
-          setSecondary(tab, in: workspace)
-          workspace.liveState.focusedOn = .secondary
-        }
-        if !fx.isSplitScreenOpen { fx.setSplitScreen(open: true) }
-      }
+      sideAskedFor = nil
     } else if wasTarget {
       // setPrimary / setSecondary already called fx.didActivate(tab) when the pane pointer changed; avoid firing twice.
       fx.didActivate(tab)

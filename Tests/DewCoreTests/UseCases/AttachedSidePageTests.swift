@@ -232,10 +232,19 @@ final class AttachedSidePageTests: XCTestCase {
     actions.attach(memo, to: away)
     XCTAssertTrue(away.workspace!.secondaryTab === memo)
     actions.goToTab(docs)
+    let memoUsed = memo.lastAccessed
     actions.goToTab(aside)
     XCTAssertTrue(away.workspace!.secondaryTab === aside)
     XCTAssertEqual(away.workspace!.liveState.focusedOn, .secondary)
     XCTAssertTrue(effects.isSplitScreenOpen)
+    XCTAssertEqual(memo.lastAccessed, memoUsed, "Memo never showed on the way")
+
+    // An unused New Page in Side there, asked for the same way: shown, not pruned by the pair on the way.
+    let blank = Fixture.tab(BrowserTab.newPageURL.absoluteString, in: away.workspace!)
+    blank.displayInSideView = true
+    actions.goToTab(docs)
+    actions.goToTab(blank)
+    XCTAssertTrue(away.workspace!.secondaryTab === blank && away.workspace!.tabs.contains(blank))
   }
 
   /// The pair's side page closed while it shows: its split screen closes with it, and no loose side page goes beside the
@@ -319,6 +328,26 @@ final class AttachedSidePageTests: XCTestCase {
     XCTAssertTrue(ws.attachedSide(of: docs) === notes)
     XCTAssertTrue(ws.secondaryTab === notes)
     XCTAssertFalse(effects.isSplitScreenOpen)
+
+    // Paired with the split screen open, closed by hand after, Undo: Notes back in Side, the split screen still closed.
+    effects.setSplitScreen(open: true)
+    XCTAssertTrue(actions.attach(memo, to: docs))
+    effects.setSplitScreen(open: false)
+    effects.performUndo()
+    XCTAssertTrue(ws.secondaryTab === notes)
+    XCTAssertFalse(effects.isSplitScreenOpen)
+  }
+
+  /// A pair that took Dew Agent's panel, undone: the panel comes back and the pair keeps no panel to give back later.
+  func testUndoingAPairForgetsThePanelItTook() {
+    let docs = page("docs"), notes = page("notes", side: true)
+    actions.setPrimary(docs, in: ws)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    XCTAssertTrue(effects.isSplitScreenOpen)
+    effects.performUndo()
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
+    XCTAssertNil(ws.liveState.beforePair)
   }
 
   /// Separated, a page goes right under its partner as a drop there would: in its folder.

@@ -257,6 +257,8 @@ final class PageMoveSnapshot {
     let secondaryBack = current.secondary === after.secondary && before.secondary !== after.secondary
     let focusBack = current.focusedOn == after.focusedOn
     let panelBack = current.panel != nil && current.panel == after.panel && before.panel != after.panel
+    // The right panel as the move left it: not closed or changed by hand since.
+    let panelUntouched = current.panel == after.panel
     // Sections first, set straight (a page and its subpages), not through ⇧→, which would place them anew; then the
     // locks, parents, folders and order as they were.
     for page in pages.pages where page.tab.workspace === workspace && page.tab.displayInSideView != page.side {
@@ -298,11 +300,13 @@ final class PageMoveSnapshot {
     if focusBack { workspace.liveState.focusedOn = before.focusedOn }
     if panelBack, let panel = before.panel { actions.fx.restoreRightPanel(panel) }
     // The pairs as they were: the main page shown, its pair changed back, brings its side page (`followPair`), unless the
-    // undo put the right panel back as it was (a split screen closed then stays closed); and a side page put back beside
-    // a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair does.
-    if let main = workspace.primaryTab, mainsBack.contains(main.id), !panelBack {
+    // undo put the right panel back as it was or the panel changed since (a split screen closed stays closed); a side
+    // page put back beside a main page it isn't paired with (another page picked since) lets go of it, as leaving a pair
+    // does; and a main page shown with no pair keeps no panel to go back to (`beforePair`).
+    if let main = workspace.primaryTab, mainsBack.contains(main.id), !panelBack, panelUntouched {
       actions.followPair(from: nil, to: main, in: workspace)
     }
     actions.letGoOfAttached(in: workspace, panel: nil)
+    if workspace.primaryTab.flatMap({ workspace.attachedSide(of: $0) }) == nil { workspace.liveState.beforePair = nil }
   }
 }
