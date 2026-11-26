@@ -108,11 +108,9 @@ struct TabRowView: View {
   // MARK: Colours
 
   private func tabColor(opaqueAccent: Bool) -> Color {
-    let magic = app.preferences.colorScheme == .magic
-    // The pill over the Agents hub's frosted pictures: the picture's own colour (`Palette.frostedSelection`).
-    let base = magic ? palette.frostedSelection ?? palette.accent : sidebarSectionColor(section, palette: palette)
+    let base = app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(section, palette: palette)
     // Incognito's pill is neutral white (Ink glass); the sub-page indicator keeps the accent.
-    let colored = opaqueAccent ? (magic ? palette.accent : base) : palette.neutralSelection?.page ?? base.opacity(0.25)
+    let colored = opaqueAccent ? base : palette.neutralSelection?.page ?? base.opacity(0.25)
     let grey = palette.frameHighlight
     switch pill.fill {
     case .tint: return colored

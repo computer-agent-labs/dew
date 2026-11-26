@@ -137,7 +137,7 @@ private extension View {
 /// The tint of an open page (`TabRowView.tabColor`): the accent in Magic mode, else the main section's colour.
 @MainActor
 private func appletTint(_ app: AppState, _ palette: Palette) -> Color {
-  app.preferences.colorScheme == .magic ? palette.frostedSelection ?? palette.accent : sidebarSectionColor(.main, palette: palette)
+  app.preferences.colorScheme == .magic ? palette.accent : sidebarSectionColor(.main, palette: palette)
 }
 
 /// One applet: its favicon on a tile; the open applet takes the selection tint, hovering adds half of it. While ⌥ is
@@ -160,11 +160,15 @@ private struct AppletTile: View {
     let tint = appletTint(app, palette)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let lit = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
+    // Magic with nothing lending a colour: the open one plain glass, as a page's pill (`Palette.neutralSelection`), the
+    // hovered one hover's glass.
+    let plain = palette.plainGlassSelection
+    let fill = !plain ? tint.opacity(lit) : active ? MagicGlass.tileSelection : lit > 0 ? palette.frameHighlight : .clear
     Button { app.actions.goToApplet(tab) } label: {
       TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
         .frame(maxWidth: .infinity)
         .frame(height: AppletGrid.tileHeight)
-        .background { AppletTileSurface(tint: tint.opacity(lit)) }
+        .background { AppletTileSurface(tint: fill) }
         .overlay(alignment: .bottomTrailing) {
           if let number {
             ShortcutNumberBadge(number: number)

@@ -1078,7 +1078,7 @@ private struct PeekButtonStyle: ButtonStyle {
     func body(content: Content) -> some View {
       let radius = Metrics.tabRowCornerRadius
       let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-      let tint = palette.neutralSelection?.page ?? (palette.frostedSelection ?? palette.accent).opacity(0.25)
+      let tint = palette.neutralSelection?.page ?? palette.accent.opacity(0.25)
       content
         .background {
           shape.fill(palette.background)

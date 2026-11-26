@@ -32,22 +32,15 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public var stops: [ToolbarAppearance.Stop]
     /// The dithered picture drawn in place of the gradient (`BackdropArt`'s name); nil: the gradient.
     public let art: String?
-    /// The accent the selected page's pill and workspace tile take over this look's frosted page (the Agents hub,
-    /// `Palette.frostedSelection`), set by hand so the pill lands in the picture's family: the lavender sky's on the
-    /// lavender a workspace showing a page has (about #C4C6F8 light over the hub's glass, #3E3C7E dark); the warm
-    /// pictures' a warm one. Every look in the set names one, so the hub never borrows the last page's. Nil: the
-    /// accent.
-    public let selection: RGBA?
     /// The box's average colour: a gradient's on a 32 × 20 grid over a 16:10 box, `roundedToHPLuv` like a wallpaper's;
     /// a picture's is its own, unrounded (`BackdropArt.average`). Worked out once, as the top bar reads it on every
     /// redraw over a new page.
     public private(set) var average = RGBA(r: 0, g: 0, b: 0)
 
-    public init(_ shape: Shape, _ stops: [(String, Double)], art: String? = nil, selection: String? = nil) {
+    public init(_ shape: Shape, _ stops: [(String, Double)], art: String? = nil) {
       self.shape = shape
       self.stops = stops.map { ToolbarAppearance.Stop(location: $0.1, color: RGBA(hex: $0.0) ?? RGBA(r: 0, g: 0, b: 0)) }
       self.art = art
-      self.selection = selection.flatMap { RGBA(hex: $0) }
       average = Self.average(of: self)
     }
 
@@ -119,7 +112,7 @@ public struct NewPageBackdrop: Equatable, Sendable {
     }
 
     /// What Magic takes from it while it shows: the frame takes its average colour; the accent stays the brand's.
-    public var wallpaperColors: WallpaperColors { WallpaperColors(average: average, selection: selection) }
+    public var wallpaperColors: WallpaperColors { WallpaperColors(average: average) }
 
     /// The top bar over it takes light UI (dark symbols).
     public var prefersLightScheme: Bool { average.prefersLightScheme }
@@ -152,26 +145,26 @@ public struct NewPageBackdrop: Equatable, Sendable {
 
   public static let lavenderSky = NewPageBackdrop(
     name: "Lavender to sky",
-    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light", selection: "A88BF6"),
-    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)], art: "backdrop-D1-clouds-dark", selection: "9B82FF"))
+    light: Look(.linear(degrees: 160), [("E5DEF8", 0), ("D8E7F1", 1)], art: "backdrop-D1-clouds-light"),
+    dark: Look(.linear(degrees: 160), [("2B2546", 0), ("1A2A3D", 1)], art: "backdrop-D1-clouds-dark"))
 
   public static let butterApricot = NewPageBackdrop(
     name: "Butter to apricot",
-    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)], art: "backdrop-D20-warm-rim-light", selection: "EE8E50"),
-    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)], art: "backdrop-D20-warm-rim-dark", selection: "F29A5E"))
+    light: Look(.linear(degrees: 170), [("FBE6B4", 0), ("FFDCC6", 1)], art: "backdrop-D20-warm-rim-light"),
+    dark: Look(.linear(degrees: 170), [("3A2B17", 0), ("3D2220", 1)], art: "backdrop-D20-warm-rim-dark"))
 
   /// A sunrise (`#FBBC4E` into cream), rising from below the bottom edge.
   public static let sunriseGlow = NewPageBackdrop(
     name: "Sunrise glow",
     light: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("FBBC4E", 0), ("FFF8EB", 0.7)],
-               art: "backdrop-D3-sun-light", selection: "F2A23A"),
+               art: "backdrop-D3-sun-light"),
     dark: Look(.radial(center: CGPoint(x: 0.5, y: 1.1), radii: CGSize(width: 1.2, height: 0.9)), [("C27A1E", 0), ("201710", 0.72)],
-              art: "backdrop-D3-sun-dark", selection: "F5AE4A"))
+              art: "backdrop-D3-sun-dark"))
 
   public static let skySage = NewPageBackdrop(
     name: "Sky to sage",
-    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)], art: "backdrop-D19-prism-light", selection: "6A9CD6"),
-    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)], art: "backdrop-D19-prism-dark", selection: "7AAAE0"))
+    light: Look(.linear(degrees: 180), [("D8E7F1", 0), ("DCE5D6", 1)], art: "backdrop-D19-prism-light"),
+    dark: Look(.linear(degrees: 180), [("1A2636", 0), ("1C2B24", 1)], art: "backdrop-D19-prism-dark"))
 
   public static let all: [NewPageBackdrop] = [lavenderSky, butterApricot, sunriseGlow, skySage]
 

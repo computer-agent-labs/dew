@@ -159,9 +159,15 @@ public final class Palette {
   /// the `highlighted(.low)` step. Not a white chip on light glass: at 50 % it's invisible over a near-white frame.
   public var frameHighlight: Color { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
 
-  /// The selected page's pill and the selected workspace tile, on the frame: their accent tint, or in incognito the
-  /// neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`; nil = the caller's accent tint).
-  public var neutralSelection: (page: Color, tile: Color)? { incognito ? (InkGlass.selection, InkGlass.tileSelection) : nil }
+  /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
+  /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); in Magic with
+  /// nothing on screen lending a colour (no page accent, no wallpaper accent; on the Agents hub's frosted pictures, not
+  /// the last page's either), the frame's own background-tinted glass a step deeper than hover (`MagicGlass`), never a
+  /// fallback accent.
+  public var neutralSelection: (page: Color, tile: Color)? {
+    if incognito { return (InkGlass.selection, InkGlass.tileSelection) }
+    return plainGlassSelection ? (MagicGlass.selection, MagicGlass.tileSelection) : nil
+  }
 
   private static let glassHighlight = Color.dynamic(light: Color.black.opacity(0.08), dark: Color.white.opacity(0.1))
 
@@ -177,12 +183,8 @@ public final class Palette {
   public private(set) var accentAlt: Color = .accentSide
   /// Raspberry, or the accent in magic mode.
   public private(set) var accentComplement: Color = .accentComplement
-  /// The selected page's pill and the selected workspace tile over the Agents hub's frosted pictures (Magic, every
-  /// background on screen frosted): the picture's own selection accent (`NewPageBackdrop.Look.selection`: lavender for
-  /// the lavender sky), the family a workspace showing a page takes, instead of the brand's mandarin over lavender's
-  /// dusty rose. Nil everywhere else, and for a picture without one: the accent as before. Buttons, Send and the other
-  /// accents keep `accent`.
-  public private(set) var frostedSelection: Color?
+  /// Magic with nothing on screen lending a colour: the selection is plain glass (`neutralSelection`).
+  public private(set) var plainGlassSelection = false
   /// Accent for "here" modifiers (pink fallback).
   public private(set) var accentHereModifier: Color = Swatch.pink
   /// The Custom theme's frame gradient, top-leading to bottom-trailing (nil: the frame is `background`, flat).
@@ -303,7 +305,7 @@ public final class Palette {
     var pageColor: PageColor?
     var titleSource: TitleSource?
     var accentSource: RGBA?
-    var frostedSelectionSource: RGBA?
+    var plainGlassSelection: Bool
     var customTheme: CustomTheme?
   }
 
@@ -330,10 +332,13 @@ public final class Palette {
       pageAccent = nil
     }
     let accentSource = pageAccent ?? activeWallpaper?.accent
-    // The frosted pictures alone: the picture's own selection accent (`NewPageBackdrop.Look.selection`, set by hand: its
-    // pastel average fails `roundedToAccent`'s colourful test, and forced it turns lime or navy on other pictures). Whatever page was open before (Magic keeps its accent) isn't on screen: the hub's
-    // selection is the picture's, every time.
-    let frostedSelectionSource: RGBA? = frostedOnly && showsWallpaper ? wallpaper?.selection : nil
+    // The selection's own source: as the accent's, but over frosted pictures alone (the Agents hub) not the page shown
+    // before, which isn't on screen (Magic keeps its accent for buttons and Send). None: plain glass.
+    var shownPageAccent = pageAccentColor ?? (frostedOnly && showsWallpaper ? nil : lastPageAccentColor)
+    if !includeFaviconColor, shownPageAccent?.isBasicallyMonochrome == true {
+      shownPageAccent = nil
+    }
+    let selectionIsPlain = (shownPageAccent ?? activeWallpaper?.accent) == nil
 
     // Non-magic outputs don't depend on the page, so page changes don't republish them; nor do incognito's.
     let isMagic = setting == .magic && !incognito
@@ -350,7 +355,7 @@ public final class Palette {
     }
     let inputs = Inputs(incognito: incognito, setting: setting, systemIsDark: readsSystem && systemIsDark, pageColor: isMagic ? effectivePageColor : nil,
                         titleSource: isMagic ? titleSource : nil, accentSource: isMagic ? accentSource : nil,
-                        frostedSelectionSource: isMagic ? frostedSelectionSource : nil,
+                        plainGlassSelection: isMagic && selectionIsPlain,
                         customTheme: setting == .custom && !incognito ? customTheme : nil)
     guard inputs != lastInputs else { return }
     lastInputs = inputs
@@ -358,7 +363,7 @@ public final class Palette {
     frameGradient = nil
     frameGrain = 0
     frameGlassBoost = 0
-    frostedSelection = inputs.frostedSelectionSource.map { Color(rgba: $0) }
+    self.plainGlassSelection = inputs.plainGlassSelection
     guard !incognito else {
       // Ink glass: the frame and the toolbar bands ink, the brand accents (their dark shades), always dark.
       background = InkGlass.frame
@@ -395,11 +400,13 @@ public final class Palette {
     accentHereModifier = magicAccent ?? Swatch.pink
     accentComplement = accent
 
-    // accentAlt: fig when the accent is monochrome, else the accent re-hued to 273.2
+    // accentAlt: fig when the accent is monochrome, else the accent re-hued to 273.2; with no accent source, fig itself,
+    // as Light and Dark (re-hued mandarin is a washed lavender, #C6ACFF, that the Side drop area's lightened text all but
+    // loses on Magic's sidebar).
     if let accentSource {
       accentAlt = Self.accentAlt(for: accentSource)
     } else {
-      accentAlt = Self.mandarinAlt
+      accentAlt = .accentSide
     }
 
     // background: page colour; the static background is hue-matched to the accent
@@ -483,7 +490,6 @@ public final class Palette {
   }
 
   private static let staticTitleBar = Color.staticBackground.highlighted(.low)
-  private static let mandarinAlt = Color.accentMain.withHue(273.2)
   private static let staticBackgroundHexes: Set<String> = [RGBA(r: 1, g: 252 / 255, b: 250 / 255).hex, RGBA(r: 21 / 255, g: 23 / 255, b: 30 / 255).hex]
 
   /// Old code compared `pageColor.hex` with `staticBackground.hex` (either appearance).
@@ -513,6 +519,17 @@ public final class Palette {
       return .dynamic { ColorMath.isDark($0) ? darkColor : lightColor }
     }
   }
+}
+
+/// Magic's selection where nothing on screen lends a colour (`Palette.neutralSelection`): the frame's own glass, tinted
+/// by its background, deepened a step past hover's (`frameHighlight`: black 8 % / white 10 %) by a neutral veil, so the
+/// background's hue shows through; as clear as a regular workspace's 25 % accent pill (on the lavender sky's frosted frame the pill lands at HSLuv L 82 against the accent pill's 81, light; 26 against 29,
+/// dark).
+public enum MagicGlass {
+  /// The selected page's pill: black 16 % in light windows, white 18 % in dark ones.
+  public static let selection = Color.dynamic(light: Color.black.opacity(0.16), dark: Color.white.opacity(0.18))
+  /// The selected workspace tile: black 18 % / white 21 %.
+  public static let tileSelection = Color.dynamic(light: Color.black.opacity(0.18), dark: Color.white.opacity(0.21))
 }
 
 /// Incognito's look, "Ink glass": the Liquid Glass frame kept but almost opaque ink; neutral white selections; the

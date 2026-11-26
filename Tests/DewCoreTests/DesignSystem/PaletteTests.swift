@@ -209,42 +209,30 @@ final class PaletteTests: XCTestCase {
     assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
   }
 
-  /// The selected pill and tile over the hub's frosted pictures take the picture's own selection accent (the lavender a
-  /// workspace shows, not mandarin over lavender's dusty rose, nor the last page's accent), only while every background
-  /// is frosted; the accent itself (buttons, Send) stays as it was.
-  func testFrostedPicturesGiveTheSelectionThePicturesColour() {
+  /// Magic with nothing on screen lending a colour selects in plain glass: no per-picture or fallback accent on the
+  /// pill and tile, on the hub's frosted pictures whatever page came before; a page's accent still tints them; the
+  /// accent itself (buttons, Send) stays the brand's; the secondary accent falls back to fig, as Light and Dark.
+  func testMagicWithNothingLendingAColourSelectsInPlainGlass() {
     let look = NewPageBackdrop.lavenderSky.light
-    let lavender = try? XCTUnwrap(look.selection)
     let palette = Palette(setting: .magic, systemIsDark: false)
+    XCTAssertNotNil(palette.neutralSelection, "Magic, nothing on screen: plain glass")
+    XCTAssertEqual(palette.accent, .accentMain, "buttons and Send keep the brand's accent")
+    XCTAssertEqual(palette.accentAlt, .accentSide, "no accent source: fig itself, not mandarin re-hued")
     palette.apply(wallpaper: look.wallpaperColors)
     palette.backdropAppeared(frosted: true)
-    XCTAssertEqual(palette.frostedSelection?.rgba(for: Appearances.light).hex, lavender?.hex, "frosted alone: the picture's")
-    XCTAssertEqual(palette.accent, .accentMain, "buttons and Send keep the brand's accent")
-    // Over the frosted frame, at the pill's 25 %: the regular workspace's lavender (#C8C4F6), within a few steps.
-    if let lavender {
-      let frame = NewPageBackdrop.Frost.veiled(look.average, dark: false)
-      let pill = [(frame.r, lavender.r), (frame.g, lavender.g), (frame.b, lavender.b)].map { ($0.0 * 0.75 + $0.1 * 0.25) * 255 }
-      for (got, want) in zip(pill, [200.0, 196, 246]) { XCTAssertEqual(got, want, accuracy: 8, "the pill on the frosted frame") }
-    }
-    // A plain background beside it: the selection as before.
-    palette.backdropAppeared(frosted: false)
-    XCTAssertNil(palette.frostedSelection, "a plain background on screen: the accent as before")
-    palette.backdropDisappeared(frosted: false)
-    // The accent a page lent before (Magic keeps it): not on screen, the picture's still.
+    XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture: plain glass")
+    // A page lends an accent: its tint, not glass; on the hub (frosted alone) the page shown before isn't on screen.
     palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
-    XCTAssertEqual(palette.frostedSelection?.rgba(for: Appearances.light).hex, lavender?.hex, "the picture's, not the last page's")
     palette.apply(page: nil)
-    // Every picture in the set names its own, in light and dark: the hub never borrows the last page's.
-    for backdrop in NewPageBackdrop.all {
-      XCTAssertNotNil(backdrop.light.selection, "\(backdrop.name), light")
-      XCTAssertNotNil(backdrop.dark.selection, "\(backdrop.name), dark")
-    }
-    // A picture without one (a desktop's colours): none. Off Magic: none.
-    palette.apply(wallpaper: WallpaperColors(average: look.average))
-    XCTAssertNil(palette.frostedSelection, "a picture without one keeps the accent")
-    palette.apply(wallpaper: look.wallpaperColors)
+    XCTAssertNotNil(palette.neutralSelection, "frosted alone: the last page's accent doesn't tint the hub's selection")
+    palette.backdropAppeared(frosted: false)
+    XCTAssertNil(palette.neutralSelection, "a plain background beside it: the last page's accent, as before")
+    palette.backdropDisappeared(frosted: false)
+    palette.backdropDisappeared(frosted: true)
+    XCTAssertNil(palette.neutralSelection, "a page's workspace: its accent")
+    // Off Magic: the section colours as before.
     palette.setting = .light
-    XCTAssertNil(palette.frostedSelection, "only in Magic")
+    XCTAssertNil(palette.neutralSelection, "only in Magic")
   }
 
   /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance

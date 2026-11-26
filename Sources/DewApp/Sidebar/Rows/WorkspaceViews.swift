@@ -40,10 +40,9 @@ struct WorkspaceTileView: View {
 
   private var backgroundColor: Color {
     if isSelected || isDropTarget || isDragPlaceholder {
-      // The selected tile over the Agents hub's frosted pictures: the picture's own colour (`Palette.frostedSelection`);
-      // a drop target or a drag's place keeps the accent.
-      let tint = isSelected ? palette.frostedSelection ?? palette.accentComplement : palette.accentComplement
-      return palette.neutralSelection?.tile ?? tint.opacity(0.25)
+      // Magic's plain glass is the selected tile's only; a drop target or a drag's place keeps the accent.
+      let neutral = isSelected || !palette.plainGlassSelection ? palette.neutralSelection?.tile : nil
+      return neutral ?? palette.accentComplement.opacity(0.25)
     }
     return palette.frameHighlight
   }
