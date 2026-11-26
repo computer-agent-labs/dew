@@ -847,13 +847,10 @@ final class TwinExtensionPillOverflowList: NSView {
       self?.followAppearance()
       self?.needsLayout = true
     }
-    schemeObservation = TwinObservation(value: { [weak app] in app?.palette.resolvedColorScheme == .dark },
-                                        changed: { [weak self] _ in self?.followAppearance() })
   }
 
   /// The popover's appearance, given to it as the theme switches (`followAppearance`).
   var appearanceChanged: ((NSAppearance?) -> Void)?
-  private var schemeObservation: TwinObservation?
 
   /// The window's light or dark (`inWindowAppearance`; the high-contrast one with Increase contrast), on the list and its
   /// popover.
@@ -1559,7 +1556,8 @@ final class TwinExtensionSettingsTile: NSView {
   // A SwiftUI button: with Full Keyboard Access a Tab stop (then its pin badge), AppKit's focus ring round the tile's
   // r8 plate; Space or Return opens it.
   override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && info != nil }
-  override var canBecomeKeyView: Bool { acceptsFirstResponder }
+  // Not under Workspace Settings' icon picker, which fades the section to 0 over it.
+  override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
   override var focusRingMaskBounds: NSRect { CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile) }
   override func drawFocusRingMask() {
     NSBezierPath(roundedRect: CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile), xRadius: 8, yRadius: 8).fill()
@@ -1641,7 +1639,7 @@ final class TwinExtensionSettingsTile: NSView {
     // Its own SwiftUI button: a Full Keyboard Access stop after its tile, ringed round its circle; Space or Return pins or
     // unpins.
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && tap != nil }
-    override var canBecomeKeyView: Bool { acceptsFirstResponder }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(ovalIn: bounds).fill() }
     override func keyDown(with event: NSEvent) {
