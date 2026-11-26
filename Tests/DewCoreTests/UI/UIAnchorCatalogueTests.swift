@@ -156,6 +156,8 @@ final class UIAnchorCatalogueTests: XCTestCase {
     "Keep pages for": "Hindsight: a shorter time deletes kept text at once",
     "Also keep …": "Hindsight's kinds of pages: the person's",
     "Other links open in": "one of the person's workspaces, kept in the site preferences' default row, which CommandEnvironment can't reach; the Links from other apps page says where it is",
+    // Not settings yet.
+    "Fit pages that are slightly too wide": "added on main after this test; becoming a setting is a follow-up",
   ]
 
   /// Every switch and picker in Settings (`SettingsToggle`, `SettingsPicker`, `SettingsDefaultPicker` in
