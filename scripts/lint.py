@@ -39,6 +39,11 @@
    regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
    has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
    twin, or on the twin's own branch (its gate is `--check --strict`).
+9. Every SF Symbol the sources name is on the twin's outline tables' name list (`tools/twin-symbols/names.py --check`):
+   a name names.py finds that is an SF Symbol on macOS 26 (tools/twin-symbols/sf-symbols-26.txt.gz, CoreGlyphs' own
+   names and aliases) and isn't in PixelSymbolsNames.all was never considered for TwinSymbolOutlines-26/27.txt, so the
+   AppKit twin draws it as AppKit's bitmap (on macOS 27 a point off SwiftUI's frame). 25 such names slipped in between
+   19 and 26 Nov. A listed name the tables leave out by design passes. Checked for the checkout's own tools.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -350,11 +355,24 @@ def twin_ledger(root):
     return ["twin: " + (line[len("error: "):] if line.startswith("error: ") else line) for line in lines]
 
 
+def twin_symbols(root):
+    """Rule 9: every SF Symbol named in Sources is on the twin's outline tables' name list (the checkout's own
+    tools/twin-symbols/names.py --check; nothing without it)."""
+    script = os.path.join(root, "tools", "twin-symbols", "names.py")
+    if not os.path.exists(script):
+        return []
+    proc = subprocess.run([sys.executable, script, "--check", root], capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    lines = [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or [f"exit {proc.returncode}"]
+    return ["twin symbols: " + line for line in lines]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out).")
+                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
@@ -370,6 +388,7 @@ def main(argv=None):
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
     problems += twin_ledger(args.root)
+    problems += twin_symbols(args.root)
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

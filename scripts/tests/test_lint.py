@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s scripts/tests
 """
 import contextlib
+import gzip
 import importlib.util
 import io
 import os
@@ -236,6 +237,25 @@ class LintTests(unittest.TestCase):
         # Listing it twice covers both.
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+
+    # 9. SF Symbols on the twin's outline tables' name list.
+
+    def test_an_sf_symbol_off_the_tables_name_list_fails(self):
+        self.write("tools/twin-symbols/names.py", (SCRIPT.parent.parent / "tools/twin-symbols/names.py").read_text())
+        with gzip.open(os.path.join(self.root, "tools/twin-symbols/sf-symbols-26.txt.gz"), "wt") as f:
+            f.write("bell\nsuitcase\ntray\n")
+        self.write("Sources/DewApp/Testing/Suites/PixelSymbolsNames.swift", 'let all = """\n    bell tray\n    """\n')
+        # Not SF Symbols (a query item's name, a key): never on the list, fine.
+        self.write("Sources/DewApp/A.swift", 'let a = ["language": "bell", "id": "tray"]\n')
+        self.assertEqual(lint.twin_symbols(self.root), [])
+        # A symbol main starts drawing that the tables never considered.
+        self.write("Sources/DewTwin/B.swift", 'let b = Image(systemName: "bell")\nlet c = "suitcase"\n')
+        problems = lint.twin_symbols(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('Sources/DewTwin/B.swift:2: the SF Symbol "suitcase"', problems[0])
+        # On the list (whether or not the tables carry a line for it): fine.
+        self.write("Sources/DewApp/Testing/Suites/PixelSymbolsNames.swift", 'let all = """\n    bell suitcase tray\n    """\n')
+        self.assertEqual(lint.twin_symbols(self.root), [])
 
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)
