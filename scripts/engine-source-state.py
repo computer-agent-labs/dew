@@ -108,6 +108,11 @@ def numstat(src, patch, strip):
     return names, summary, sides[0] ^ sides[1]
 
 
+def moves(summary):
+    """Whether git's --summary lines hold a rename or a copy."""
+    return any(line.startswith((" rename ", " copy ")) for line in summary.splitlines())
+
+
 def patch_paths(src, patch, strip="-p1"):
     """Every path a listed patch touches (`numstat`). Raises ValueError for a copy (git's summary says " copy a => b")
     and for a path that is absolute or holds a `..` part: nothing outside the tree is read."""
@@ -186,12 +191,15 @@ def pristine(src, names, work):
             state[name] = None
     for i, (entry, prefix, cef_patch) in enumerate(cef_entries(src)):
         maybe = [n for n in names if n.startswith(prefix)]
-        touched, _, moved = numstat(src, cef_patch, "-p0") if maybe else (set(), "", set())
+        touched, summary, moved = numstat(src, cef_patch, "-p0") if maybe else (set(), "", set())
         mine = sorted(n for n in maybe if n[len(prefix):] in touched)
         renamed = [n for n in mine if n[len(prefix):] in moved]
         if renamed:
             raise ValueError(f"{renamed[0]} is a side of a rename or copy in CEF's {entry['name']}.patch: a Dew patch "
                              "touching a CEF-renamed path isn't supported")
+        if mine and moves(summary):   # a side named both ways (renamed away, then made again) isn't in `moved`
+            raise ValueError(f"CEF's {entry['name']}.patch renames or copies a file and touches {mine[0]}, which a "
+                             "Dew patch touches too: not supported")
         if not mine:
             continue
         folder = work / f"cef-{i}"
@@ -346,7 +354,11 @@ def main():
             pass   # check_patches reported it
     for entry, prefix, cef_patch in cef_entries(src):   # only the entries CEF applies; paths by git's parser
         try:
-            covered |= {prefix + n for n in numstat(src, cef_patch, "-p0")[0]}
+            names, summary, _ = numstat(src, cef_patch, "-p0")
+            if moves(summary):   # a copy's untouched source would count as changed
+                raise ValueError(f"CEF's {entry['name']}.patch renames or copies a file: the full gate can't account "
+                                 "for it")
+            covered |= {prefix + n for n in names}
         except ValueError as error:
             if official:
                 errors.append(str(error))

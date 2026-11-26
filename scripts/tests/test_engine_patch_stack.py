@@ -354,6 +354,22 @@ class PatchStackTest(unittest.TestCase):
                                                     "a Dew patch touching a CEF-renamed path isn't supported"):
                 self.check([patch])
 
+    def test_a_cef_rename_or_copy_fails_closed_where_one_side_is_named_twice(self):
+        self.base({"api.cc": "".join(lines("api", 10)), "from.cc": "".join(lines("from", 10))}, cef_patches=[
+            ("chrome_redo", "diff --git api.cc impl.cc\nsimilarity index 100%\nrename from api.cc\nrename to impl.cc\n"
+                            "diff --git api.cc api.cc\nnew file mode 100644\n--- /dev/null\n+++ api.cc\n@@ -0,0 +1 @@\n"
+                            "+made again\n"),   # renamed away, then made again: both directions name api.cc
+            ("chrome_copy", "diff --git from.cc to.cc\nsimilarity index 100%\ncopy from from.cc\ncopy to to.cc\n")])
+        self.assertEqual((self.src / "api.cc").read_text(), "made again\n")
+        dew = self.make_patch("0001-api", {"api.cc": "made again\ndew\n"})
+        self.reset_to_base()
+        with self.assertRaisesRegex(ValueError, "CEF's chrome_redo.patch renames or copies a file and touches api.cc"):
+            self.check([dew])
+        self.write({"from.cc": "stray\n"})   # the copy leaves its source alone: no credit for an edit there
+        run = self.source_state("--official", patches=[])
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("CEF's chrome_copy.patch renames or copies a file", run.stderr)
+
     def source_state(self, *args, patches=None):
         return subprocess.run([sys.executable, str(SCRIPTS / "engine-source-state.py"), str(self.src), *args,
                                *map(str, patches if patches is not None else self.patches)],
