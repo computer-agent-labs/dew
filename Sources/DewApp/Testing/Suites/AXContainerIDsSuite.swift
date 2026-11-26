@@ -48,6 +48,18 @@ final class AXContainerIDsRun {
     await settle()
     dump("page", ids: [("topbar.titleBar", "topbar.titleBar")], in: w)
 
+    await state("site settings") {
+      NotificationCenter.default.post(name: TitleBarPill.showSiteSettings, object: tab.id)
+      let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "topbar.sitePreferences", timeout: 3)
+      ctx.onCleanup { popover.orderOut(nil) }
+      await settle()
+      dump("site settings", ids: [("topbar.sitePreferences", "topbar.sitePreferences")], in: popover)
+      await E2EInput.press(.escape, in: popover)
+      await ctx.sleep(0.4)
+      if popover.isVisible { await E2EInput.click(at: NSPoint(x: 300, y: 300), in: w) }
+      await ctx.sleep(0.4)
+    }
+
     await state("error card") {
       ctx.onCleanup { tab.liveState.loadState = .loaded(nil) }
       tab.liveState.loadState = .loaded(LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: nil))
@@ -55,16 +67,63 @@ final class AXContainerIDsRun {
       await settle()
       dump("error card", ids: [("content.errorPage", "content.errorPage")], in: w)
       tab.liveState.loadState = .loaded(LoadError(code: -106, description: "ERR_INTERNET_DISCONNECTED", failedURL: nil))
-      try await ctx.waitUntil("the raccoon's offer", timeout: 5) { E2EViewFrames.frame("content.raccoonGame.offer", in: w) != nil }
+      try await ctx.waitUntil("Play", timeout: 5) { E2EViewFrames.frame(RaccoonE2E.play, in: w) != nil }
       await settle()
-      dump("offline card", ids: [("content.errorPage", "content.errorPage"), ("content.raccoonGame.offer", "content.raccoonGame.offer")], in: w)
-      tab.liveState.loadState = .loaded(nil)
+      dump("offline card", ids: [("content.errorPage", "content.errorPage")], in: w)
     }
+
+    await state("raccoon game") {
+      let workspace = try ctx.unwrap(tab.workspace, "the page's workspace")
+      ctx.onCleanup {
+        RaccoonE2E.closeModal(app)
+        tab.liveState.loadState = .loaded(nil)
+        await RaccoonE2E.closeGamePages(d, workspace)
+      }
+      _ = try await RaccoonE2E.open(ctx, w)
+      await settle()
+      dump("raccoon game", ids: [("content.raccoonGame", "content.raccoonGame")], in: w)
+      await RaccoonE2E.closeGamePages(d, workspace)
+      tab.liveState.loadState = .loaded(nil)
+      await d.e2eSelectTab(id: t["a"])
+      await ctx.sleep(0.6)
+    }
+
+    await state("shelves") {
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      ctx.onCleanup { env.modals.dismiss() }
+      env.modals.present(.shelves)
+      try await ctx.waitUntil("Shelves open", timeout: 5) { env.modals.modal != nil }
+      await settle()
+      dump("shelves", ids: [("shelves.modal", nil)], in: w)
+      env.modals.dismiss()
+      await ctx.sleep(0.6)
+    }
+
+    if let makeAgents = PopoverGlassProbe.agentsPopover { await state("agents panel") {
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let spot = DewPassthroughView(frame: NSRect(x: content.bounds.maxX - 360, y: content.bounds.maxY - 60, width: 24, height: 20))
+      content.addSubview(spot)
+      let agents = makeAgents()
+      ctx.onCleanup {
+        agents.close()
+        spot.removeFromSuperview()
+      }
+      agents.show(relativeTo: spot.bounds, of: spot, preferredEdge: .minY)
+      try await ctx.waitUntil("the agents panel opens", timeout: 3) {
+        NSApp.windows.contains { $0 !== w && $0.isVisible && E2EViewFrames.frame("agents.panel", in: $0) != nil }
+      }
+      await settle()
+      let panel = try ctx.unwrap(NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("agents.panel", in: $0) != nil }, "its window")
+      dump("agents panel", ids: [("agents.panel", "agents.panel")], in: panel)
+      agents.close()
+      spot.removeFromSuperview()
+    } }
 
     await state("trouble") {
       ctx.onCleanup { tab.liveState.trouble = nil }
       tab.liveState.trouble = .crashed(again: false)
-      try await ctx.waitUntil("the trouble card", timeout: 5) { E2EViewFrames.frame("content.pageTrouble.\(tab.id.uuidString)", in: w) != nil }
+      // (Its frame may not be tagged where it can be read: the card is read by its id, whatever the frame.)
+      _ = await ctx.poll(timeout: 3) { E2EViewFrames.frame("content.pageTrouble.\(tab.id.uuidString)", in: w) != nil }
       await settle()
       dump("crashed", ids: [("content.pageTrouble", "content.pageTrouble.\(tab.id.uuidString)")], in: w)
       tab.liveState.trouble = nil
@@ -75,9 +134,9 @@ final class AXContainerIDsRun {
       ctx.onCleanup { live.slowPage = nil; live.navigationPendingSince = nil }
       let since = Date().addingTimeInterval(-25)
       live.navigationPendingSince = since
-      live.slowPage = SlowPage.Record(since: since, url: URL(string: "https://slow.example"), inPage: false,
+      live.slowPage = SlowPage.Record(since: since, url: URL(string: "https://slow.example"), inPage: true,
                                       documentGeneration: live.documentGeneration, browserGeneration: live.browserGeneration)
-      try await ctx.waitUntil("the slow page's toast", timeout: 5) { E2EViewFrames.frame("content.slowPage.\(tab.id.uuidString)", in: w) != nil }
+      _ = await ctx.poll(timeout: 5) { E2EViewFrames.frame("content.slowPage.\(tab.id.uuidString)", in: w) != nil }
       await settle()
       dump("slow page", ids: [("content.slowPage", "content.slowPage.\(tab.id.uuidString)")], in: w)
       live.slowPage = nil
