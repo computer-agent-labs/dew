@@ -802,10 +802,13 @@ enum TwinGeneralPreferences {
       }
       // Read here so a pick in Waypoints' footer (the same setting) shows on this row when the sheet closes.
       _ = ctx.linkPreviewMode
-      links.append(TwinSettings.Row(title: LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle,
-                                    control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
-                                                     selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
-                                    unavailable: !routes))
+      var preview = TwinSettings.Row(title: LinkPreviewMode.settingTitle, subtitle: LinkPreviewMode.settingSubtitle,
+                                     control: .picker(id: "Preview links in the mini-window first", titles: modes.map(\.title),
+                                                      selected: { modes.firstIndex(of: ctx.linkPreviewMode) ?? 0 }, pick: { ctx.linkPreviewMode = modes[$0] }),
+                                     unavailable: !routes)
+      // Help's and agents' anchor on the picker (`.uiAnchor("settings.link-preview")`): the `link-preview` setting.
+      preview.controlFrameID = "settings.link-preview"
+      links.append(preview)
       // Waypoints (`LinkRulesRow`, 2026-11-16): the count and the button that opens the rules in a sheet
       // over Settings. The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
       _ = ctx.archivedWorkspaces.count   // the count's paused part follows archiving
