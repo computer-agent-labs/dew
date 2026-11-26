@@ -23,7 +23,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
   private let profilesCard = TwinScrollingCard()
   private let workspacesCard = TwinScrollingCard()
   private let notes: [(icon: String, text: String)] = [
-    ("person.2.circle", "Separate in each profile: cookies and sign-ins, site data, applets, and what extensions are signed in to."),
+    ("person.2.circle", "Separate in each profile: cookies and sign-ins, site data, pinned pages, and what extensions are signed in to."),
     ("square.on.square", "The same in every profile: history, saved passwords, and the extensions you install."),
   ]
   private var noteLabels: [NSTextField] = []
@@ -134,7 +134,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     let applets = library.applets(in: AppletScope(profileID: profile.id)).count
     let w = workspaces.count
     var parts = [workspaces.isEmpty ? "No workspaces" : "\(w) \(w == 1 ? "workspace" : "workspaces")"]
-    if applets > 0 { parts.append("\(applets) \(applets == 1 ? "applet" : "applets")") }
+    if applets > 0 { parts.append("\(applets) \(applets == 1 ? "pinned page" : "pinned pages")") }
     return parts.joined(separator: " · ")
   }
 
@@ -222,7 +222,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     let target = actions.profileTakingOver(from: profile.id)
     let count = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }.count
     let moves = count == 0 ? "" : "Its \(count) \(count == 1 ? "workspace" : "workspaces") \(count == 1 ? "moves" : "move") to **\(target.name)**. "
-    let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its applets go there too, as many as fit. "
+    let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its pinned pages go there too, as many as fit. "
     let id = profile.id
     let modals = env.modals
     let title = "Delete “\(profile.name)”?"

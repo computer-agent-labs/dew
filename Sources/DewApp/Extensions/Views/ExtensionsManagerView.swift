@@ -157,7 +157,7 @@ struct ExtensionsManagerView: View {
         infoRow("🧩", "Download any extension",
                 "You can download extensions directly from the Chrome Extension Store, except ad-blockers (because it's already built-in!).")
         infoRow("👌", "Workspace-specific", "Choose which workspaces to activate your extensions in. They're installed in every workspace; each profile keeps their sign-in separate.")
-        infoRow("📌", "Pinned", "Pin any extension to easily access it from your left panel.")
+        infoRow("📌", "Pinned", "Pin any extension to easily access it from your top bar.")
       }
       HStack(spacing: 8) {
         Spacer(minLength: 0)
@@ -490,7 +490,7 @@ struct ExtensionManagerTile: View {
         }
         .buttonStyle(.dewPlain)
         .cmdHover { pinHovered = $0 }
-        .dewToolTip(isPinned ? "Unpin" : "Pin to left panel")
+        .dewToolTip(isPinned ? "Unpin" : "Pin to top bar")
         .accessibilityLabel(isPinned ? "Unpin \(info.name)" : "Pin \(info.name)")
         .e2eFrame("extension.tile.pin.\(info.id)")
         .padding(3)
@@ -520,7 +520,7 @@ struct ExtensionTileMenu: View {
     if enabled {
       Button("Options") { system.openOptions(info.id) }.disabled(info.optionsURL == nil)
       Divider()
-      Toggle("Pin to left panel", isOn: Binding(get: { model.isPinned(info.id, in: workspaceID) },
+      Toggle("Pin to top bar", isOn: Binding(get: { model.isPinned(info.id, in: workspaceID) },
                                                 set: { model.setPinned(info.id, in: workspaceID, pinned: $0) }))
     }
     if !global || !enabled {

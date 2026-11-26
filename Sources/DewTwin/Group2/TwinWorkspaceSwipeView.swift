@@ -656,8 +656,8 @@ final class TwinWorkspaceColumnPreview: NSView {
       if case .actions = row.kind {
         view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
       } else if case .lockDropArea(taken: false) = row.kind {
-        // "Drop here to lock", there at rest until a page is locked, as the list draws it (`PreviewRow`, main 93f692df5):
-        // a blank row in its place made the hand-over to the real column jump.
+        // "Drop here to lock" as the list draws it (`PreviewRow`). The rows read here have no drag and no hover reveal, so
+        // since main 472ce392a it isn't among them at rest (it shows only on hover or during a drag).
         view = TwinLockDropArea(app: app, preview: true)
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
@@ -766,7 +766,7 @@ final class TwinWorkspaceColumnPreview: NSView {
 
   /// The applets as `TwinApplets` draws them at rest, drawn only (`AppletsSectionView` under `sidebarPreview`): no drop
   /// frame, test frames, tooltips, hover or drag. Each tile its favicon (18 pt, r3.8) on a light chip in the applets'
-  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add applets +" box.
+  /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add pinned pages +" box.
   final class PreviewApplets: NSView {
     private let app: AppState
     /// The workspace's applets and whether its set takes more, handed in by the preview (from its observation).
@@ -776,7 +776,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     private var tiles: [(chip: CALayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
     private let dashes = TwinStillShapeLayer()
     private let plus = TwinStillLayer()
-    private let addTitle = TwinLabel(labelWithString: "Add applets")
+    private let addTitle = TwinLabel(labelWithString: "Add pinned pages")
     private let addHint = TwinLabel(labelWithString: "")
 
     init(app: AppState) {
@@ -850,7 +850,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       let applets = self.applets
       let ink = NSColor.labelColor
       if applets.isEmpty {
-        // No applet yet: the dashed box, "Add applets +" over "or drag a page here to pin it" (11 pt), primary at 38 %.
+        // No applet yet: the dashed box, "Add pinned pages +" over "or drag a page here to pin it" (11 pt), primary at 38 %.
         let box = CGRect(x: 0, y: 0, width: bounds.width, height: AppletGrid.tileHeight)
         dashes.isHidden = false
         plus.isHidden = false

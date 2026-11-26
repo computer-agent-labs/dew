@@ -60,6 +60,34 @@ enum TwinMenus {
 /// items, order, titles, symbols, enabled states and actions.
 @MainActor
 enum TwinTabRowMenu {
+  /// `AttachSideMenuItems`: Split with and Separate for pages paired with main pages (`BrowserActions.attach`): a page
+  /// joins the main page shown (from either section), the main page shown takes the side page shown; a pair's row
+  /// separates them. Not in Agents.
+  static func attachSideItems(for tab: BrowserTab, app: AppState) -> [DewMenuItem] {
+    guard let workspace = tab.workspace, !workspace.isAgents else { return [] }
+    let split = "rectangle.split.2x1"
+    if tab.displayInSideView {
+      if let main = workspace.attachedMain(of: tab) {
+        return [.button("Separate from \(short(main.titleForTabRow))", systemImage: "xmark.rectangle") { app.actions.detach(tab) }]
+      } else if let main = workspace.primaryTab, app.actions.canAttach(tab, to: main) {
+        return [.button("Split with \(short(main.titleForTabRow))", systemImage: split) { app.actions.attach(tab, to: main) }]
+      }
+    } else if let side = workspace.attachedSide(of: tab) {
+      return [.button("Separate \(short(side.titleForTabRow))", systemImage: "xmark.rectangle") { app.actions.detach(side) }]
+    } else if let main = workspace.primaryTab, main !== tab, app.actions.canAttach(tab, to: main) {
+      // A main page not shown joins the one shown, as its side page.
+      return [.button("Split with \(short(main.titleForTabRow))", systemImage: split) { app.actions.attach(tab, to: main) }]
+    } else if workspace.primaryTab === tab, let side = workspace.secondaryTab, app.actions.canAttach(side, to: tab) {
+      return [.button("Split with \(short(side.titleForTabRow))", systemImage: split) { app.actions.attach(side, to: tab) }]
+    }
+    return []
+  }
+
+  /// `AttachSideMenuItems.short`: a page's name short enough for a menu item.
+  static func short(_ title: String) -> String {
+    title.count > 28 ? String(title.prefix(27)) + "…" : title
+  }
+
   /// `FolderPageMenuItems`: turn the page (or the selection) into a folder, or a divider when they're all in one folder;
   /// move them to another folder (in this workspace or another one it can move to), as pages or as a new divider; take
   /// them out of their folder.
@@ -182,13 +210,14 @@ enum TwinTabRowMenu {
       // One Undo for them all.
       app.actions.sendPagesAcross(roots, toSide: !tab.displayInSideView)
     })
+    if !isSelectMode { items += attachSideItems(for: tab, app: app) }
     if tab.liveState.miniWindowID != nil {
       items.append(.button("Return to main window", systemImage: "pip.exit") { app.effects.returnFromMiniWindow(tab) })
     } else {
       items.append(.button("Open in mini-window", systemImage: "pip") { app.effects.openMiniWindows(for: [tab]) })
     }
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
-      items.append(.button("Pin as Applet", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
+      items.append(.button("Pin page", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
     // Not across the private browsing boundary (`BrowserActions.canMove`). Quick takes pages too (pages without a home yet;
     // 2026-11-16), not Shared with me or the tour's Playground; the tour's practice pages stay in the Playground.
