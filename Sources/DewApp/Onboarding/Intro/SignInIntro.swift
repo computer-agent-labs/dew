@@ -112,6 +112,8 @@ final class SignInIntro: NSObject {
   /// The keyboard under a password box (`takeKeys`, `keepKeys`): the panel that has the keys, how many went up, and how
   /// often one was made the key window again, with the last time.
   private var keyPanel: IntroKeyPanel?
+  /// Something made the window opaque while the intro played (said once).
+  private var madeOpaque = false
   /// The card is at rest at its usual level, the prompts in sight over it: nothing takes keys for the intro any more.
   private var keyboardReleased = false
   /// When the card went back to its usual level (the other windows are back).
@@ -343,6 +345,17 @@ final class SignInIntro: NSObject {
       setStoplights(IntroTiming.current.stoplights(at: frame.signTime))
     }
     frames += 1
+    // The window stays see-through for as long as the intro plays, whatever lays itself under the frame meanwhile:
+    // looked at on each frame (a flag's read). Later the desktop picture's view put the window's solid colour
+    // back after `seeThrough`, and the card was a white box through the whole intro (2026-11-26).
+    if window.isOpaque {
+      if !madeOpaque {
+        madeOpaque = true
+        Self.log.error("the intro's window was made opaque while it plays: see-through again")
+        watch?.event("the window was made opaque: see-through again")
+      }
+      seeThrough()
+    }
     keepKeys(holding: frame.holding)
   }
 

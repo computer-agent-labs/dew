@@ -831,7 +831,10 @@ enum IntroLaunch {
     }
     if let events = try? Data(contentsOf: watch.appendingPathComponent("events.txt")) {
       ctx.attach(events, name: "events.txt")
-      ctx.log("what the intro did about the focus: " + (String(data: events, encoding: .utf8) ?? "").replacingOccurrences(of: "\n", with: " | "))
+      let text = String(data: events, encoding: .utf8) ?? ""
+      ctx.log("what the intro did about the focus: " + text.replacingOccurrences(of: "\n", with: " | "))
+      // The intro puts a window made opaque under it right again, which would hide that something did.
+      ctx.expect(!text.contains("made opaque"), "nothing made the intro's window opaque while it played")
     }
     if keyGetStarted {
       ctx.metric("intro.keysToGetStarted", Double(keysToStart ?? -1), unit: "keys")
