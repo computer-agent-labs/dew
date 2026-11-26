@@ -233,6 +233,7 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
 /// page up (`DragController.beginAddressDrag`) for the other pane to take; a drag from beside the title moves the window
 /// (`performDrag`, as the bar's empty space, `TopBarChromeNSView`). The window server moves the window from none of the
 /// top bar (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`), so what a drag does is this view's to say.
+/// A mini-window's title has one too, carrying no page: a drag anywhere on it moves the window.
 final class PageAddressHandleNSView: TopBarTrackingNSView {
   var onClick: (@MainActor () -> Void)?
   /// The drag went past the slop from the title: picks the page up. Returns whether it did.
@@ -244,8 +245,20 @@ final class PageAddressHandleNSView: TopBarTrackingNSView {
 
   /// How far the pointer goes before a press is a drag (pt).
   static let slop: CGFloat = 4
+  /// This handle's (`slop` unless set): a mini-window's is past a click's 3–4 pt wobble, so a click never moves it.
+  var dragSlop = PageAddressHandleNSView.slop
+  /// It takes the first click into an inactive window (a mini-window's: one opened behind by a link drags at once).
+  var acceptsFirstClick = false
 
   override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { acceptsFirstClick }
+
+  /// A click held on a Force Touch trackpad sends pressure events with the press, and they stay here. Passed on
+  /// (NSView's default), they reached the title under the handle, which took them as a press of its own: the title
+  /// stayed pressed in through a drag, and the address editor opened as the pressure let go (a mini-window dragged by
+  /// its title).
+  // Pointer action: none — a held trackpad's pressure, kept from the button under the handle
+  override func pressureChange(with event: NSEvent) {}
 
   // Pointer action: side-page-bar-drag
   override func mouseDown(with event: NSEvent) {
@@ -258,7 +271,7 @@ final class PageAddressHandleNSView: TopBarTrackingNSView {
   override func mouseDragged(with event: NSEvent) {
     guard let down, !dragging else { return }
     let dx = event.locationInWindow.x - down.locationInWindow.x, dy = event.locationInWindow.y - down.locationInWindow.y
-    guard hypot(dx, dy) >= Self.slop, let window else { return }
+    guard hypot(dx, dy) >= dragSlop, let window else { return }
     setPressed(false)
     if pageSpan?.contains(convert(down.locationInWindow, from: nil).x) == true, onDrag?() == true {
       dragging = true

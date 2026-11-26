@@ -722,6 +722,62 @@ final class TwinMiniWindowHeader: NSView {
   /// Out of the accessibility tree while it isn't drawn (hidden, or faded out), as today's.
   override func accessibilityChildren() -> [Any]? { TwinAccessibility.isDrawn(self) ? super.accessibilityChildren() : [] }
 
+  // MARK: The title-bar strip's drag (main 4fa0f854e, as `TwinTopBar`'s for the main window)
+
+  // The window's top 32 pt (the title-bar strip, over the header's lights, title and ⌄) was the window server's to drag:
+  // a click with a normal click's small wobble on ⌄ or back ran it and moved the window a few points. Today's root
+  // hosting view answers AppKit's private question for the strip (`MiniWindowHostingView`); the twin keeps to public
+  // API: while the pointer is over the header the window isn't movable (`NSWindow.isMovable`), so the window server
+  // moves it from none of it, and the header's empty strip (`TopBarChromeNSView`) and its title (`TwinTitlePill`) drag
+  // it with `performDrag`. Off the header it is movable again (the window's background, as today's).
+  private var stripTracking: NSTrackingArea?
+  /// The window this header made unmovable, to give back.
+  private weak var heldWindow: NSWindow?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let stripTracking { removeTrackingArea(stripTracking) }
+    // Pointer action: none — whether a press here may move the window
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    stripTracking = area
+  }
+
+  // Pointer action: none — whether a press here may move the window
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    holdWindow()
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    releaseWindow()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { releaseWindow() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Shown under a still pointer: no enter comes.
+    guard let window else { return }
+    if bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { holdWindow() }
+  }
+
+  private func holdWindow() {
+    guard let window else { return }
+    if window.isMovable { window.isMovable = false }
+    heldWindow = window
+  }
+
+  private func releaseWindow() {
+    guard let held = heldWindow else { return }
+    heldWindow = nil
+    if !held.isMovable { held.isMovable = true }
+  }
+
   override func layout() {
     super.layout()
     chrome.frame = bounds

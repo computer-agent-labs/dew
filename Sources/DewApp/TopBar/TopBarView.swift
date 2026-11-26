@@ -1158,9 +1158,9 @@ struct TitleBarPill: View {
     }
   }
 
-  /// The page's title is its handle in the main window's bars (2026-11-25): not a mini-window's, not while
-  /// customizing the buttons, not in Agents.
-  private var showsAddressHandle: Bool { !miniWindow && !isEditing && tab.workspace?.isAgents != true }
+  /// The page's title is its handle in the main window's bars (2026-11-25): not while customizing the buttons, not
+  /// in Agents. A mini-window's title has one that carries no page: a drag anywhere on it moves the window.
+  private var showsAddressHandle: Bool { miniWindow || (!isEditing && tab.workspace?.isAgents != true) }
 
   /// The page's address as its handle, over the title's click area: a click anywhere on it edits the link, as the
   /// button under it does; a drag from the title (`pageSpan`, x in the area) carries the page off as its row to the
@@ -1170,8 +1170,13 @@ struct TitleBarPill: View {
     PageAddressHandle(pageSpan: pageSpan,
                       onHover: { hoverZone(.center, $0) },
                       onClick: { editLink() },
-                      onDrag: { app.dragController.beginAddressDrag(tab, from: edges.title) },
-                      onPress: { pressingTitle = $0 })
+                      // A mini-window's title carries no page: the drag moves the window.
+                      onDrag: { miniWindow ? false : app.dragController.beginAddressDrag(tab, from: edges.title) },
+                      onPress: { pressingTitle = $0 },
+                      // A link's mini-window opened behind drags by its title at once.
+                      acceptsFirstClick: miniWindow,
+                      // A mini-window's title drags from past a click's wobble, so a click never moves it.
+                      slop: miniWindow ? 6 : PageAddressHandleNSView.slop)
   }
 
   /// The left title-bar button `.summary` (Dew Agent "Summarize"); New Pages only while they have a report. Never on an
