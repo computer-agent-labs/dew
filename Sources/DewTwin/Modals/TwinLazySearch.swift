@@ -110,7 +110,7 @@ final class TwinLazySearch: NSView {
     lastModeEntries = model.modeEntryCount
     lastInSiteSearch = model.siteSearch != nil
     modifierChips = LazySearchModifiers.allCases.map { (modifier: $0, chip: FieldKeyChip(animatesHover: true)) }
-    field = TwinNavigableField(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
+    field = TwinNavigableField(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     super.init(frame: .zero)
     wantsLayer = true
     clip.wantsLayer = true
@@ -294,7 +294,7 @@ final class TwinLazySearch: NSView {
     hideLeftovers()
     isShown = true
     isHidden = false
-    field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
+    field.startOver(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     followMoves(window != nil)
     update()
@@ -322,7 +322,7 @@ final class TwinLazySearch: NSView {
     field.dismantle()
   }
 
-  private static func fieldConfig(_ model: LazySearchModel, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool)
+  private static func fieldConfig(_ model: LazySearchModel, app: AppState, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool)
     -> TwinNavigableField.Config {
     let ghost = model.ghostText
     return TwinNavigableField.Config(
@@ -336,6 +336,9 @@ final class TwinLazySearch: NSView {
       onSuggestionChange: { model.setAutocompleteSuggestion($0) },
       cancel: { model.env.modals.clickOut(keyboardShortcut: true) },
       onCommandDelete: { model.removeHighlightedHistory() },
+      // ⌘C with nothing selected copies the answer over the bar (only the answer shown: none while the tour's line has
+      // its place, `lazySearchAboveBarTaken`; read as the key comes, as the place follows the tour).
+      onCopyWhenNothingSelected: { [weak app] in app?.hints?.lazySearchLine == nil && model.copyAnswerAboveBar() },
       onTab: { model.handleTab(backward: $0) },
       textRevision: model.textRevision,
       disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp)
@@ -631,7 +634,7 @@ final class TwinLazySearch: NSView {
       lastHighlight = model.highlightedIndex
       keyboardMoved(from: previous, to: model.highlightedIndex, options: options)
     }
-    field.update(Self.fieldConfig(model, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count, isWarmUp: isWarmUp))
+    field.update(Self.fieldConfig(model, app: app, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count, isWarmUp: isWarmUp))
     takeShown()
     updatePrefixChips()
     // Only History's edits animate (`.smooth(duration: 0.3)` on `historyEdits`), and the gone rows leaving after them in a
@@ -2079,10 +2082,33 @@ extension TwinLazySearch {
   /// stays and nothing is chosen. The credit: 12 pt secondary plain words, the app's own links on their words in Dew's
   /// accent (`LazySearchLocalAnswer.creditText`), 48 pt in, 16 before the end, 10 under. Only the line takes the row's
   /// click (Copy); a click on the credit's link opens it as a Dew page and the bar closes.
+  ///
+  /// Over the bar (`aboveBar`, today's `copyKeys`, in `TwinLazySearchAnswerAboveBar`): a list row's height (45 pt), "⌘ C"
+  /// (the bar's keys, emphasized under the pointer) then "Copy" 8 pt after them, always on the right, as no ⏎ reaches it;
+  /// the credit opens above the line (10 over it; the line stays by the bar, its ⓘ under the pointer), at most
+  /// `creditRoom` tall, then scrolled. Its click, ⓘ and link go to `aboveBar`'s actions, not to a list.
   final class AnswerRow: NSView {
     static let height: CGFloat = 52
 
+    /// Over the bar: what a click on the line, the ⓘ and the credit's link do (`LazySearchAnswerAboveBar`'s row).
+    struct AboveBar {
+      var choose: () -> Void
+      var toggleCredit: () -> Void
+      var openLink: (URL) -> Void
+    }
+
     private weak var owner: TwinLazySearch?
+    private let aboveBar: AboveBar?
+    /// Where the line is in the row: under the open credit over the bar, else at the top.
+    private var lineY: CGFloat = 0
+    private var lineHeight: CGFloat { aboveBar == nil ? Self.height : TwinLazySearch.rowHeight }
+    /// The credit's text height and what shows of it (less when it scrolls in `creditRoom`).
+    private var creditTextHeight: CGFloat = 0
+    private var creditShownHeight: CGFloat = 0
+    /// Over the bar: the open credit in a scroll view when it's taller than the room over the bar.
+    private var creditScroll: NSScrollView?
+    /// Over the bar: "⌘ C" before "Copy" (`BarKeys(tokens: ["command", "c"], emphasized: highlighted)`).
+    private var copyKeys: TwinBarKeys?
     private var option: LazySearchOption?
     private var index = 0
     private let pill = TwinStillLayer()
@@ -2098,8 +2124,9 @@ extension TwinLazySearch {
     private var creditOpen = false
     private var tracking: NSTrackingArea?
 
-    init(owner: TwinLazySearch) {
+    init(owner: TwinLazySearch?, aboveBar: AboveBar? = nil) {
       self.owner = owner
+      self.aboveBar = aboveBar
       super.init(frame: .zero)
       wantsLayer = true
       pill.cornerRadius = 8
@@ -2121,8 +2148,14 @@ extension TwinLazySearch {
       info.isHidden = true
       addSubview(info)
       credit.isHidden = true
-      credit.open = { [weak self] url in self?.owner?.openCreditLink(url) }
+      credit.open = { [weak self] url in self?.openLink(url) }
       addSubview(credit)
+      if aboveBar != nil {
+        let keys = TwinBarKeys()
+        keys.layer.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(keys.layer)
+        copyKeys = keys
+      }
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       E2EViewFramesTwin.tag(self, "lazySearch.answer")
@@ -2136,24 +2169,78 @@ extension TwinLazySearch {
     private static func answerFont(_ size: CGFloat) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
 
     /// The credit's words for `option` (open or not) and the row's height at `width`: 52, and with the credit open its
-    /// text and 10 under. Before `show`, so the list frames the row at its height.
-    func prepareCredit(_ option: LazySearchOption, open: Bool, accent: NSColor, width: CGFloat) -> CGFloat {
+    /// text and 10 under. Before `show`, so the list frames the row at its height. Over the bar: 45, and with the credit
+    /// open 10 and its text above the line, the text at most `creditRoom` less those 10 (then it scrolls).
+    func prepareCredit(_ option: LazySearchOption, open: Bool, accent: NSColor, width: CGFloat, creditRoom: CGFloat? = nil) -> CGFloat {
       creditOpen = open && option.credit != nil
+      lineY = 0
       guard creditOpen, let words = option.credit else {
         credit.isHidden = true
-        return Self.height
+        creditScroll?.isHidden = true
+        creditTextHeight = 0
+        creditShownHeight = 0
+        return lineHeight
       }
       credit.set(words, links: option.creditLinks, accent: accent)
       credit.isHidden = false
       // The VStack's 8 pt each side, then 48 before the text and 16 after it.
-      return Self.height + credit.textHeight(width: max(1, width - 16 - 64)) + 10
+      creditTextHeight = credit.textHeight(width: max(1, width - 16 - 64))
+      creditShownHeight = creditTextHeight
+      guard aboveBar != nil else { return Self.height + creditTextHeight + 10 }
+      // `ScrollView { words }.frame(height: max(0, creditRoom - 10))` once its 10 and its text pass the room.
+      if let creditRoom, creditTextHeight + 10 > creditRoom { creditShownHeight = max(0, creditRoom - 10) }
+      lineY = 10 + creditShownHeight
+      return lineHeight + creditShownHeight + 10
+    }
+
+    /// The open credit over the bar, in a scroll view of `creditShownHeight` when its text is taller, else as it is.
+    private func placeCreditAbove(width: CGFloat) {
+      let frame = CGRect(x: 8, y: 10, width: max(0, width - 16), height: creditShownHeight)
+      if creditShownHeight < creditTextHeight {
+        let scroll = creditScroll ?? {
+          let scroll = NSScrollView()
+          scroll.drawsBackground = false
+          scroll.hasVerticalScroller = true
+          scroll.autohidesScrollers = true
+          scroll.scrollerStyle = .overlay
+          scroll.hasHorizontalScroller = false
+          addSubview(scroll)
+          creditScroll = scroll
+          return scroll
+        }()
+        if scroll.documentView !== credit { scroll.documentView = credit }
+        scroll.isHidden = false
+        scroll.frame = frame
+        credit.frame = CGRect(x: 0, y: 0, width: frame.width, height: creditTextHeight)
+      } else {
+        if credit.superview !== self {
+          creditScroll?.documentView = nil
+          addSubview(credit)
+        }
+        creditScroll?.isHidden = true
+        credit.frame = frame
+      }
+    }
+
+    /// The credit as it shows in the row (its scroll view's frame while it scrolls).
+    private var creditShownFrame: CGRect {
+      if let creditScroll, !creditScroll.isHidden { return creditScroll.frame }
+      return credit.frame
+    }
+
+    private func choose(_ option: LazySearchOption) {
+      if let aboveBar { aboveBar.choose() } else { owner?.choseAnswer(option) }
+    }
+
+    private func openLink(_ url: URL) {
+      if let aboveBar { aboveBar.openLink(url) } else { owner?.openCreditLink(url) }
     }
 
     func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, context: RowContext,
               cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
       self.option = option
       self.index = index
-      let width = bounds.width, height = Self.height
+      let width = bounds.width, height = lineHeight, top = lineY
       let dark = ColorMath.isDark(appearance)
       pill.isHidden = !highlighted
       pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: bounds.height)
@@ -2170,20 +2257,38 @@ extension TwinLazySearch {
         icon.isHidden = false
         drawn.apply(to: icon)
         icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
+        icon.frame = drawn.frame.offsetBy(dx: x, dy: top + (height - boxHeight) / 2)
       } else {
         icon.isHidden = true
       }
       let textX = x + 20 + 12
       var end = width - 8 - 16
+      // Over the bar: "⌘ C" then "Copy", always (the key first, as the bar's own chips say "⌥ Replace"), 15 pt in from the
+      // answer's 12; its keys emphasized under the pointer.
+      if let copyKeys {
+        chevron.isHidden = true
+        action.isHidden = false
+        action.stringValue = actionText
+        action.textColor = .secondaryLabelColor
+        let s = action.intrinsicContentSize
+        end -= s.width - 4
+        action.frame = CGRect(x: end - 2, y: top + (height - s.height) / 2, width: s.width, height: s.height)
+        end -= 8
+        copyKeys.update(["command", "c"], emphasized: highlighted, appearance: appearance, scale: scale)
+        end -= copyKeys.size.width
+        copyKeys.place(at: CGPoint(x: end, y: TwinPixel.round(top + (height - copyKeys.size.height) / 2, scale: scale)))
+        end -= 15 + 12
+      }
       // "Copy ›" on the highlighted row, 15 pt in from the answer's 12.
-      chevron.isHidden = !highlighted
-      action.isHidden = !highlighted
-      if highlighted {
+      if copyKeys == nil {
+        chevron.isHidden = !highlighted
+        action.isHidden = !highlighted
+      }
+      if copyKeys == nil, highlighted {
         if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
                                           scale: scale) {
           symbol.apply(to: chevron)
-          chevron.frame = CGRect(x: end - 16 + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width,
+          chevron.frame = CGRect(x: end - 16 + (16 - symbol.size.width) / 2, y: top + (height - symbol.size.height) / 2, width: symbol.size.width,
                                  height: symbol.size.height)
         }
         end -= 16 + 4
@@ -2191,7 +2296,7 @@ extension TwinLazySearch {
         action.textColor = .secondaryLabelColor
         let s = action.intrinsicContentSize
         end -= s.width - 4
-        action.frame = CGRect(x: end - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
+        action.frame = CGRect(x: end - 2, y: top + (height - s.height) / 2, width: s.width, height: s.height)
         end -= 15 + 12
       }
       // The ⓘ after what it answers (`HStack(spacing: 6)`): 18 pt, always whole.
@@ -2211,23 +2316,27 @@ extension TwinLazySearch {
       let a = answer.intrinsicContentSize
       let answerWidth = min(a.width - 4, room)
       let answerX = end - answerWidth
-      answer.frame = CGRect(x: answerX - 2, y: (height - a.height) / 2, width: answerWidth + 4, height: a.height)
+      answer.frame = CGRect(x: answerX - 2, y: top + (height - a.height) / 2, width: answerWidth + 4, height: a.height)
       // What it answers, from the glyph to 12 pt before the answer (less the ⓘ's room), leading.
       question.stringValue = questionText
       question.textColor = .secondaryLabelColor
       let q = question.intrinsicContentSize
       let questionWidth = questionText.isEmpty ? 0 : max(0, min(q.width - 4, answerX - 12 - textX - infoRoom))
-      question.frame = CGRect(x: textX - 2, y: (height - q.height) / 2, width: questionWidth + 4, height: q.height)
+      question.frame = CGRect(x: textX - 2, y: top + (height - q.height) / 2, width: questionWidth + 4, height: q.height)
       question.isHidden = questionText.isEmpty
       info.isHidden = !hasCredit
       if hasCredit {
         let infoX = questionText.isEmpty ? textX : textX + questionWidth + 6
-        info.frame = CGRect(x: infoX, y: (height - 18) / 2, width: 18, height: 18)
+        info.frame = CGRect(x: infoX, y: top + (height - 18) / 2, width: 18, height: 18)
         info.show(open: creditOpen, appearance: appearance, scale: scale)
       }
-      // The credit under the line: the VStack's 8 pt in, its text 48 in from there.
+      // The credit under the line (over the bar: above it, 10 over its top): the VStack's 8 pt in, its text 48 in from there.
       if creditOpen {
-        credit.frame = CGRect(x: 8, y: height, width: max(0, width - 16), height: max(0, bounds.height - height))
+        if aboveBar != nil {
+          placeCreditAbove(width: width)
+        } else {
+          credit.frame = CGRect(x: 8, y: height, width: max(0, width - 16), height: max(0, bounds.height - height))
+        }
         credit.needsDisplay = true
       }
       setAccessibilityLabel(option.spoken ?? "\(option.title), \(questionText)")
@@ -2236,7 +2345,7 @@ extension TwinLazySearch {
 
     /// VoiceOver's button is the line; the open credit beside it (an element only for a link to reach).
     override func accessibilityFrame() -> NSRect {
-      NSAccessibility.screenRect(fromView: self, rect: CGRect(x: 8, y: 0, width: max(0, bounds.width - 16), height: Self.height))
+      NSAccessibility.screenRect(fromView: self, rect: CGRect(x: 8, y: lineY, width: max(0, bounds.width - 16), height: lineHeight))
     }
 
     override func accessibilityChildren() -> [Any]? { creditOpen && credit.isAccessibilityElement() ? [credit] : [] }
@@ -2258,6 +2367,9 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      tracking = nil
+      // Over the bar its glass takes the hover (`TwinLazySearchAnswerAboveBar`): no list to tell.
+      guard aboveBar == nil else { return }
       // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
@@ -2265,7 +2377,7 @@ extension TwinLazySearch {
     }
 
     // Pointer action: none — highlights the row
-    override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseEntered(with event: NSEvent) { if aboveBar == nil { owner?.hovered(index) } }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     /// The ⓘ toggles the credit; the line (8 pt in each side) chooses the row; the credit takes clicks only on its link.
@@ -2274,17 +2386,17 @@ extension TwinLazySearch {
       let p = convert(event.locationInWindow, from: nil)
       guard let option, bounds.contains(p) else { return }
       if !info.isHidden, info.frame.contains(p) {
-        owner?.toggledCredit(option)
-      } else if p.y < Self.height {
-        if p.x >= 8, p.x <= bounds.width - 8 { owner?.choseAnswer(option) }
-      } else if creditOpen, credit.frame.contains(p), let url = credit.link(at: credit.convert(p, from: self)) {
-        owner?.openCreditLink(url)
+        if let aboveBar { aboveBar.toggleCredit() } else { owner?.toggledCredit(option) }
+      } else if p.y >= lineY, p.y < lineY + lineHeight {
+        if p.x >= 8, p.x <= bounds.width - 8 { choose(option) }
+      } else if creditOpen, creditShownFrame.contains(p), let url = credit.link(at: credit.convert(p, from: self)) {
+        openLink(url)
       }
     }
-    /// VoiceOver's press: what a click on the line does.
+    /// VoiceOver's press: what a click on the line does (over the bar: it copies, as a click does).
     override func accessibilityPerformPress() -> Bool {
       guard let option else { return false }
-      owner?.choseAnswer(option)
+      choose(option)
       return true
     }
   }
