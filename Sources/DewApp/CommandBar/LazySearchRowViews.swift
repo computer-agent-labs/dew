@@ -654,9 +654,15 @@ struct LazySearchHighlight: View {
   var body: some View {
     // Held ⌥ / ⇧ (or locked): the row is what Enter opens in place or beside, so it takes the selected page row's glass,
     // tinted with the modifier and embossed (2026-11-11).
-    RoundedRectangle(cornerRadius: 8, style: .continuous)
-      .fill(tint.map { $0.opacity(colorScheme == .dark ? 0.26 : 0.18) } ?? (colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)))
-      .embossed(tint != nil, cornerRadius: 8)
+    if let tint {
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.18))
+        .embossed(cornerRadius: 8)
+    } else {
+      // The highlighted row is the page row's raised glass (picking C over a flat fill that read weak,
+      // nearly gone in dark): the frame's glass with its emboss, at the frame's fill like a button (`stepsUp: false`).
+      EmbossedCardBackground(cornerRadius: 8, stepsUp: false)
+    }
   }
 }
 
