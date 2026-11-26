@@ -31,6 +31,13 @@ public final class GoogleBrowserSignIn {
     }
   }
 
+  /// Whether the page opens in a window of Dew's own: only when the default browser is this app. macOS keeps the
+  /// default browser as a bundle id, so the id is what's compared. Any other Dew (the installed one, for a dev copy) is
+  /// a browser like Safari: the page opens there, signed in to Google as that Dew is, and answers through the listener.
+  public static func opensInOwnWindow(defaultBrowser: String?, this: String?) -> Bool {
+    defaultBrowser != nil && defaultBrowser == this
+  }
+
   /// Whether `url` goes to this sign-in's listener: Dew's own sign-in window stops there and hands it to `take`.
   public func isReturn(_ url: URL) -> Bool { loopback.isListenerAddress(url) }
 
