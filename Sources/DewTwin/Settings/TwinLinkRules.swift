@@ -55,7 +55,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     self.parts = parts
     super.init(frame: .zero)
     wantsLayer = true
-    choices = Self.choices(context)
+    choices = WorkspaceSummary.linkRuleChoices(context.workspaces)
     if parts == .rules {
       empty.font = TwinSettings.subtitleFont
       empty.isSelectable = false
@@ -65,7 +65,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       let ruleList = context.linkRules
       empty.isHidden = !ruleList.isEmpty
       for rule in ruleList {
-        let row = RuleRow(app: app, rule: rule, choices: choices, pausedIn: archived[rule.workspaceID], context: context)
+        let row = RuleRow(app: app, rule: rule, choices: WorkspaceSummary.linkRuleChoices(context.workspaces, keeping: rule.workspaceID), pausedIn: archived[rule.workspaceID], context: context)
         rules.append(row)
         addSubview(row)
       }
@@ -96,6 +96,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     tips.append(TwinToolTip(on: addBox, app: app, text: { "“Is exactly” wins over “contains”, then the longest text" }))
     layer?.addSublayer(addArrow)
     addWorkspace.set(choices.map { TwinLazyPopUp.Choice(IconText.titleWithIcon($0)) }, selected: nil)
+    E2EViewFramesTwin.tag(addWorkspace, "preferences.linkRules.new.workspace")
     addWorkspace.picked = { [weak self] index in
       guard let self, self.choices.indices.contains(index) else { return }
       self.state.workspaceID = self.choices[index].id
@@ -127,12 +128,6 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
         window.makeFirstResponder(self.addField)
       }
     }
-  }
-
-  /// The workspaces a rule can name: the open ones but incognito ones and the tour's Playground, then "Shared with me".
-  static func choices(_ context: any CommandContext) -> [WorkspaceSummary] {
-    let open = context.workspaces.filter { !$0.isPrivate }
-    return open.filter { !$0.isBuiltIn } + open.filter(\.isSpecial)
   }
 
   /// `LinkRuleMatchPicker`: `DewPopUpPicker` (main a29e95050), its menu holding the chosen item until it opens.
@@ -295,7 +290,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       TwinLinkRulesView.matchMenu(match, selected: rule.match)
       match.picked = { [weak self] index in
         guard let self else { return }
-        var edited = self.rule
+        var edited = self.saved
         edited.match = LinkRule.Match.allCases[index]
         self.context.updateLinkRule(edited)
       }
@@ -321,9 +316,10 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       tips.append(TwinToolTip(on: box, app: app, text: { rule.text }))
       // `LinkRuleWorkspacePicker`: `DewPopUpPicker`, no title when the rule's workspace isn't one of them.
       workspace.set(titles.map { TwinLazyPopUp.Choice($0) }, selected: ids.firstIndex(of: rule.workspaceID))
+      E2EViewFramesTwin.tag(workspace, "preferences.linkRules.workspace.\(rule.text)")
       workspace.picked = { [weak self] index in
         guard let self, self.ids.indices.contains(index) else { return }
-        var edited = self.rule
+        var edited = self.saved
         edited.workspaceID = self.ids[index]
         self.context.updateLinkRule(edited)
       }
@@ -429,6 +425,10 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       super.viewWillMove(toWindow: newWindow)
     }
 
+    /// The rule as saved now: a row being replaced (the list made again after its workspace changed) still holds the one
+    /// it was made with, and its typed text is saved on top of the newer one, not that.
+    private var saved: LinkRule { context.linkRules.first { $0.id == rule.id } ?? rule }
+
     private var committed = false
 
     private func commit() {
@@ -437,7 +437,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       guard !trimmed.isEmpty else { field.stringValue = rule.text; return }
       guard trimmed != rule.text else { return }
       committed = true
-      var edited = rule
+      var edited = saved
       edited.text = trimmed
       context.updateLinkRule(edited)
     }

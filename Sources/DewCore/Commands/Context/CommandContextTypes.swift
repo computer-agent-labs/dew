@@ -135,6 +135,14 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   /// Shared with me itself, by its fixed id: `isSpecial` covers Quick and Agents too.
   public var isSharedWithMe: Bool { id == Workspace.sharedWithMeWorkspaceId }
 
+  /// The workspaces a waypoint can name: the open ones but incognito ones and the tour's Playground, then Quick and
+  /// "Shared with me". Never Agents, the agents' hub (2026-11-26), unless it is `kept`: a rule saved before that
+  /// keeps showing where its links go until it's moved or removed.
+  public static func linkRuleChoices(_ workspaces: [WorkspaceSummary], keeping kept: UUID? = nil) -> [WorkspaceSummary] {
+    let open = workspaces.filter { !$0.isPrivate }
+    return open.filter { !$0.isBuiltIn } + open.filter { $0.isSpecial && (!$0.isAgents || $0.id == kept) }
+  }
+
   /// "Other links open in"'s choices (Waypoints' footer, was Pages & Links' "Preferred workspace"): the person's
   /// workspaces and Quick, no incognito one, then "Shared with me" last, the default. Shared with me is found by its id,
   /// never as "Dew's own, not Quick", which since the Agents workspace named Agents for `.sharedWithMe`.

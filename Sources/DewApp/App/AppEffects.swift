@@ -674,8 +674,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// the page moves there and returns to the main window. A page that was already open stays where it was: a copy goes
   /// there and shows instead.
   func openInWorkspace(_ tab: BrowserTab, _ workspace: Workspace, remember: Bool) {
-    // Not for a private page: rules are saved, and its site stays private.
-    if remember, tab.workspace?.isPrivate != true, let site = LinkRule.siteText(for: tab.url) {
+    // Not for a private page: rules are saved, and its site stays private. Never to Agents, the agents' hub
+    // (not a waypoint's place; its row says "Go", not "Save and Go").
+    if remember, tab.workspace?.isPrivate != true, !workspace.isAgents, let site = LinkRule.siteText(for: tab.url) {
       app.library.saveLinkRule(LinkRule(text: site, workspaceID: workspace.id))
       app.actions.hints.signal(.linkRuleSaved)
     }

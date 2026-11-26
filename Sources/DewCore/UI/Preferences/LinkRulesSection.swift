@@ -66,7 +66,7 @@ struct LinkRulesEditor: View {
 
   var body: some View {
     let context = env.context
-    let choices = Self.choices(context)
+    let choices = WorkspaceSummary.linkRuleChoices(context.workspaces)
     let archived = Dictionary(context.archivedWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     let rules = context.linkRules
     VStack(alignment: .leading, spacing: LinkRuleMetrics.rowSpacing) {
@@ -78,7 +78,7 @@ struct LinkRulesEditor: View {
           .accessibilityIdentifier("preferences.linkRules.empty")
       }
       ForEach(rules) { rule in
-        LinkRuleRow(rule: rule, choices: choices, pausedIn: archived[rule.workspaceID], context: context)
+        LinkRuleRow(rule: rule, choices: WorkspaceSummary.linkRuleChoices(context.workspaces, keeping: rule.workspaceID), pausedIn: archived[rule.workspaceID], context: context)
           .id("\(rule.id.uuidString)|\(rule.text)")
       }
       }
@@ -121,6 +121,7 @@ struct LinkRulesEditor: View {
       Image(systemName: "arrow.right").foregroundColor(.secondary)
           .padding(.horizontal, LinkRuleMetrics.arrowGap - LinkRuleMetrics.gap)
       LinkRuleWorkspacePicker(selection: Binding(get: { target?.id }, set: { workspaceID.wrappedValue = $0 }), choices: choices, paused: nil)
+        .e2eFrame("preferences.linkRules.new.workspace")
       // As wide as its column, so it ends on the card's right edge with the menus above, and ✕ centres on it.
       Button { add(to: target) } label: { Text("Add").font(SettingsMetrics.titleFont).lineLimit(1).frame(maxWidth: .infinity) }
         .buttonStyle(.simple(.secondary, slim: true))
@@ -136,12 +137,6 @@ struct LinkRulesEditor: View {
     guard !trimmed.isEmpty, let target else { return }
     env.context.saveLinkRule(LinkRule(match: match.wrappedValue, text: trimmed, workspaceID: target.id))
     text.wrappedValue = ""
-  }
-
-  /// The workspaces a rule can name: the open ones but incognito ones and the tour's Playground, then "Shared with me".
-  static func choices(_ context: any CommandContext) -> [WorkspaceSummary] {
-    let open = context.workspaces.filter { !$0.isPrivate }
-    return open.filter { !$0.isBuiltIn } + open.filter(\.isSpecial)
   }
 }
 
@@ -246,6 +241,7 @@ private struct LinkRuleRow: View {
           Image(systemName: "arrow.right").foregroundColor(.secondary)
           .padding(.horizontal, LinkRuleMetrics.arrowGap - LinkRuleMetrics.gap)
           LinkRuleWorkspacePicker(selection: Binding(get: { rule.workspaceID }, set: { save(workspace: $0) }), choices: choices, paused: pausedIn)
+            .e2eFrame("preferences.linkRules.workspace.\(rule.text)")
         }
         // Greyed while paused, but its ✕ stays at full strength: a paused rule can still go.
         .opacity(pausedIn == nil ? 1 : 0.5)
