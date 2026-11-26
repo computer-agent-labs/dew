@@ -1,0 +1,1835 @@
+import AppKit
+import DewCore
+
+// Help's reports in AppKit (Modals/Screens/ReportModalViews.swift and ReportBundle+SwiftUI.swift): the send sheet for a problem
+// or an idea, which shows everything that goes with it before it's sent, and Your reports, the list and each report's
+// thread with the Dew team. No AI: it works with Settings › AI off.
+
+/// Where the send sheet looks for crash reports (ReportModalViews.swift's `ReportSheetView.crashDirectories`; E2E points
+/// it at a made-up folder): the twin's `TwinReportSheet.crashDirectories`.
+@MainActor
+enum ReportSheetView {
+  static var crashDirectories: [URL] {
+    get { TwinReportSheet.crashDirectories }
+    set { TwinReportSheet.crashDirectories = newValue }
+  }
+}
+
+/// Where the send sheet may be in its window (`ReportSheetRoom`, the same maths): the window's height, the top bar's, and
+/// how far below the top bar the layer puts the sheet.
+struct TwinReportSheetRoom: Equatable {
+  var windowHeight: CGFloat
+  var topBar: CGFloat
+  var top: CGFloat
+  static let margin: CGFloat = 24
+
+  var maxHeight: CGFloat { max(300, windowHeight - topBar - 2 * Self.margin) }
+
+  func lift(for height: CGFloat) -> CGFloat {
+    let overflow = topBar + top + min(height, maxHeight) - (windowHeight - Self.margin)
+    return max(0, min(top - Self.margin, overflow))
+  }
+}
+
+// MARK: - The send sheet
+
+/// `.report`: "Report a problem" / "Suggest an idea" (`ReportSheetView`), a wide dialog: the text, "Sent with it" (each
+/// part a row, the diagnostics' ticks), what's too much, an error, and Send (⌘↩: ↩ is a new line) and Cancel (esc). At
+/// most the window's height less 24 pt above and below (`TwinReportSheetRoom`), moved up to stay inside it; past that,
+/// "Sent with it" scrolls.
+@MainActor
+final class TwinReportSheet: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let request: ReportRequest
+  private let dialog: TwinWideDialog
+  private let body = Body()
+  private let bundle = ReportBundle()
+  private let details = ReportDetails.current()
+  private var crash: ReportCrashAttachment?
+  private var includeCrash = false
+  private var sending = false
+  /// Send was pressed while Dew's log was still being read: it goes once the log is in (`ReportBundle.waitForLog`).
+  private var waitingForLog = false
+  private var error: String?
+  private var observation: TwinObservation?
+  private var monitor: Any?
+  var room: TwinReportSheetRoom? { didSet { if room != oldValue { dialog.maxHeight = room?.maxHeight; needsLayout = true } } }
+
+  // The parts.
+  private let editor = Editor()
+  private let sent = SentScroll()
+  private let tooMuchLabel = TwinWrappingLabel("", font: .systemFont(ofSize: 12), color: .mildDanger)
+  private let errorLabel = TwinWrappingLabel("", font: .systemFont(ofSize: 12), color: .mildDanger)
+  private let signInNote = TwinWrappingLabel("What you wrote stays here until you sign in.", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private var send: TwinPromptCard.ActionButton!
+  private var signIn: TwinPromptCard.ActionButton!
+  private var cancel: TwinPromptCard.ActionButton!
+
+  private var isProblem: Bool { request.kind == .problem }
+  private var backend: DewBackend? { env.backend }
+  private var signedIn: Bool { backend?.account.isSignedIn == true }
+  /// `signedIn` as `refresh` last read it (the body's layout reads this).
+  fileprivate private(set) var shownSignedIn = false
+  private var trimmed: String { editor.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var length: Int { DewReportLimits.length(trimmed) }
+  private var selection: (bytes: Int, count: Int) { isProblem ? bundle.selection(crash: crash, includeCrash: includeCrash) : (0, 0) }
+  private var tooMuch: Bool { selection.bytes > DewReportLimits.attachments || selection.count > DewReportLimits.attachmentCount }
+  private var canSend: Bool { signedIn && !sending && !trimmed.isEmpty && length <= DewReportLimits.text && !bundle.capturingSlow && !tooMuch }
+
+  init(env: CommandEnvironment, app: AppState, request: ReportRequest) {
+    self.env = env
+    self.app = app
+    self.request = request
+    let problem = request.kind == .problem
+    dialog = TwinWideDialog(app: app, title: problem ? "Report a problem" : "Suggest an idea",
+                            iconSpec: .symbol(problem ? "exclamationmark.bubble.fill" : "lightbulb.fill"),
+                            text: problem ? "Say what happened and what you expected. The Dew team reads every report."
+                                          : "Say what you'd like Dew to do, and why. The Dew team reads every idea.",
+                            content: body, identifier: "report.sheet")
+    super.init(frame: .zero)
+    addSubview(dialog)
+    E2EViewFramesTwin.tag(self, "report.sheet")
+    body.sheet = self
+    editor.placeholder = problem ? "Pages go blank after my Mac wakes from sleep…" : "A way to…"
+    editor.changed = { [weak self] in self?.textChanged() }
+    send = makeSend(title: "Send")
+    signIn = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: "Sign in to send", role: .mainAction, testID: "report.signIn",
+                                                                              shortcutEnabled: false) { [weak env] in env?.modals.present(.signIn) })
+    cancel = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
+      env?.modals.dismiss()
+    })
+    tooMuchLabel.setAccessibilityIdentifier("report.tooMuch")
+    errorLabel.setAccessibilityIdentifier("report.error")
+    for view in [editor, sent, tooMuchLabel, errorLabel, signInNote, send!, signIn!, cancel!] as [NSView] { body.addSubview(view) }
+    sent.sheet = self
+    load()
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.backend?.account.isSignedIn
+      _ = self.bundle.samples.count
+      _ = self.bundle.events.count
+      _ = self.bundle.log
+      _ = self.bundle.dumps.count
+      _ = self.bundle.payloads.count
+      _ = self.bundle.slow.count
+      _ = self.bundle.capturingSlow
+      _ = self.bundle.slowFailed
+      _ = self.bundle.includeHealth
+      _ = self.bundle.includeProblems
+      _ = self.bundle.includeLog
+      _ = self.bundle.includeDumps
+      _ = self.bundle.includePayloads
+      _ = self.bundle.includeSlow
+      _ = self.bundle.payloadFiles.count
+      _ = self.bundle.crashFile
+    }, changed: { [weak self] _ in self?.refresh() })
+    refresh()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override var fittingSize: NSSize { dialog.fittingSize }
+
+  /// Where the layer puts it: its height in the room it has, moved up (`lift`) to keep 24 pt below it.
+  func frame(in bounds: CGRect, topBarHeight: CGFloat, top: CGFloat) -> CGRect {
+    room = TwinReportSheetRoom(windowHeight: bounds.height, topBar: topBarHeight, top: top)
+    let size = dialog.fittingSize
+    let lift = room?.lift(for: size.height) ?? 0
+    return CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: topBarHeight + top - lift, width: size.width, height: size.height)
+  }
+
+  override func layout() {
+    super.layout()
+    dialog.frame = bounds
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    guard let window else {
+      Self.removePreview()
+      return
+    }
+    // The text field has the keys: ⌘↩ sends, esc cancels.
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window else { return event }
+      if event.matches(keyCapTokens: ["command", "return"]) {
+        if self.signedIn { self.sendReport() }
+        return nil
+      }
+      if event.matches(keyCapTokens: ["esc"]) {
+        self.env.modals.dismiss()
+        return nil
+      }
+      return event
+    }
+    DispatchQueue.main.async { [weak self] in self?.editor.focus() }
+    _ = window
+  }
+
+  private func textChanged() {
+    backend?.reports.drafts[request.kind] = editor.text
+    // A keystroke changes only the count and Send, never the rows (a ticked box keeps its focus).
+    refresh(rows: false)
+  }
+
+  private func load() {
+    editor.text = backend?.reports.drafts[request.kind] ?? ""
+    guard isProblem else { return }
+    let source = env.diagnostics
+    let slow = request.slow
+    let bundle = self.bundle
+    Task { await bundle.load(source, slow: slow) }
+    let path = request.crashReportPath
+    let fromNote = request.fromCrashNote
+    let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
+    let bundleID = Bundle.main.bundleIdentifier ?? "com.dewbrowser.macos"
+    let directories = Self.crashDirectories
+    Task { [weak self] in
+      let found = await Task.detached(priority: .userInitiated) {
+        ReportCrashAttachment.find(path: path, in: directories, appName: appName, appBundleID: bundleID)
+      }.value
+      guard let self else { return }
+      self.crash = found
+      self.bundle.setCrash(found)
+      // Ticked only for the note's own report: a page crash has none, and Dew's latest crash may be another one.
+      let own = path.flatMap { CrashReports.reportFile(at: $0)?.resolvingSymlinksInPath() }
+      self.includeCrash = fromNote && own != nil && found?.url.resolvingSymlinksInPath() == own && found?.tooLarge == false
+      self.refresh()
+    }
+  }
+
+  private func makeSend(title: String) -> TwinPromptCard.ActionButton {
+    let button = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: title, role: .mainAction, keys: ["command", "return"], testID: "report.send") {
+      [weak self] in self?.sendReport()
+    })
+    // Whether Send waits for the log, for the suites (`.e2eFrame(waitingForLog ? … : …)`).
+    E2EViewFramesTwin.tag(button, waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
+    return button
+  }
+
+  /// What the rows show, but not what's ticked: they're built again only when this changes.
+  private var rowsKey: String {
+    let b = bundle
+    return [b.samples.count, b.events.count, b.dumps.count, b.payloads.count, b.slow.count, b.log?.utf8.count ?? -1].map(String.init).joined(separator: ",")
+      + "\(b.capturingSlow)\(b.slowFailed)\(crash?.name ?? "")\(crash?.tooLarge == true)\(b.problems.prefix(3))"
+  }
+  private var shownRowsKey: String?
+  /// The log's row while it's read: "Reading…" after its tick only while it's ticked, set in place so the box keeps its focus.
+  private weak var readingCheck: Check?
+
+  /// Everything shown again (what's ticked, the bundle, the sign-in); the rows only when what they show changed.
+  private func refresh(rows: Bool = true) {
+    if rows, rowsKey != shownRowsKey {
+      shownRowsKey = rowsKey
+      sent.rebuild()
+    }
+    if let row = readingCheck, bundle.log == nil, bundle.includeLog != (row.trailing != nil) {
+      row.trailing = bundle.includeLog ? Reading() : nil
+      row.needsLayout = true
+    }
+    sent.header?.seeAll.isEnabled = selection.count > 0
+    tooMuchLabel.stringValue = "That's more than a report can carry (\(ReportBundle.size(DewReportLimits.attachments))). Untick something."
+    tooMuchLabel.isHidden = !tooMuch
+    errorLabel.stringValue = error ?? ""
+    errorLabel.isHidden = error == nil
+    // "Reading Dew's log…" while Send waits for it, "Sending…" while it goes (the button's title, as today's).
+    let title = waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send"
+    if send.accessibilityLabel() != title {
+      let old = send!
+      send = makeSend(title: title)
+      // In the old one's place at once, so its pointer follows its state under a still pointer (`TwinPointer.refresh`).
+      send.frame = old.frame
+      body.replaceSubview(old, with: send)
+    }
+    shownSignedIn = signedIn
+    signInNote.isHidden = signedIn
+    send.isHidden = !signedIn
+    signIn.isHidden = signedIn
+    send.alphaValue = canSend ? 1 : 0.5
+    send.isEnabled = canSend
+    editor.limitNote(length: length)
+    body.needsLayout = true
+    dialog.needsLayout = true
+    superview?.needsLayout = true
+  }
+
+  // MARK: Rows
+
+  fileprivate func sentRows() -> [NSView] {
+    var rows: [NSView] = []
+    let header = SentHeader(showsAll: isProblem) { [weak self] in
+      guard let self else { return }
+      Self.showEverything(self.bundle.attachments(crash: self.crash, includeCrash: self.includeCrash))
+    }
+    header.seeAll.isEnabled = selection.count > 0
+    rows.append(header)
+    rows.append(SentRow(icon: "app.badge", title: "Dew \(details.app.version)"))
+    rows.append(SentRow(icon: "laptopcomputer", title: details.macLine))
+    if isProblem { rows += diagnosticRows() }
+    if isProblem, let crash {
+      let when = crash.time.formatted(date: .abbreviated, time: .shortened)
+      let size = ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)
+      let row = Check(title: "Dew's crash report from \(when) (\(size))", isOn: includeCrash, id: "report.includeCrash", lines: 1) { [weak self] on in
+        self?.includeCrash = on
+        self?.refresh()
+      }
+      row.box.isEnabled = !crash.tooLarge
+      row.trailing = TwinLinkButton("Show", identifier: "report.showCrash") { Self.showRedacted(crash) }
+      rows.append(row)
+      rows.append(Caption(crash.tooLarge ? "It's too large to send." : "Your name and folders are taken out before it's sent."))
+    }
+    return rows
+  }
+
+  /// The flight recorder's rows: health, recent problems, the log, "Dew is slow right now", crash dumps, macOS's reports.
+  private func diagnosticRows() -> [NSView] {
+    var rows: [NSView] = []
+    let b = bundle
+    if request.slow || !b.slow.isEmpty {
+      if b.capturingSlow {
+        rows.append(Working("Watching Dew for 10 seconds…", id: "report.slowCapturing"))
+      } else if b.slowFailed {
+        let row = SentRow(icon: "exclamationmark.triangle", title: "macOS didn't let Dew sample itself. Dew's health below still has the last seconds.",
+                          secondary: true, wraps: true)
+        row.setAccessibilityIdentifier("report.slowFailed")
+        rows.append(row)
+      } else if !b.slow.isEmpty {
+        rows.append(check(\.includeSlow, "Dew was slow: what Dew and its GPU process were doing for 3 seconds", size: b.slow.reduce(0) { $0 + $1.bytes },
+                          id: "report.includeSlow"))
+      }
+    }
+    // Its label says what it holds (`bundle.healthLabel`, main 3ec692b3b: the freezes too, or only those); the chart only
+    // with samples.
+    if let label = b.healthLabel {
+      rows.append(check(\.includeHealth, label, id: "report.includeHealth"))
+      if !b.samples.isEmpty { rows.append(TwinReportHealthChart(samples: b.samples, app: app)) }
+    }
+    if !b.events.isEmpty {
+      let problems = b.problems
+      rows.append(check(\.includeProblems, problems.isEmpty ? "What Dew noted, last 2 hours, with each page's site: no problems"
+                                                            : "Recent problems, with each page's site: \(problems.prefix(3).joined(separator: ", "))",
+                        id: "report.includeProblems"))
+    }
+    if let log = b.log {
+      if !log.isEmpty { rows.append(check(\.includeLog, "Dew's log (addresses and your name taken out)", size: log.utf8.count, id: "report.includeLog")) }
+    } else {
+      // Still being read: its tick is there already, so it can be left out without waiting (Send's wait ends too).
+      let row = check(\.includeLog, "Dew's log (addresses and your name taken out)", id: "report.includeLogReading")
+      if b.includeLog { row.trailing = Reading() }
+      readingCheck = row
+      rows.append(row)
+    }
+    if !b.dumps.isEmpty {
+      rows.append(check(\.includeDumps, "Crash dumps from the last day (\(b.dumps.count))", size: b.dumpBytes, id: "report.includeDumps"))
+      rows.append(Caption("Dew's and its helpers'. They can hold parts of the pages that were open, private ones too, and their addresses, and folder and user names in file paths."))
+    }
+    if !b.payloads.isEmpty {
+      rows.append(check(\.includePayloads, "macOS's reports on Dew from the last week (\(b.payloads.count))", size: b.payloadBytes, id: "report.includePayloads"))
+    }
+    return rows
+  }
+
+  private func check(_ key: ReferenceWritableKeyPath<ReportBundle, Bool>, _ title: String, size: Int? = nil, id: String) -> Check {
+    Check(title: size.map { "\(title) · \(ReportBundle.size($0))" } ?? title, isOn: bundle[keyPath: key], id: id, lines: 2) { [weak self] on in
+      self?.bundle[keyPath: key] = on
+    }
+  }
+
+  // MARK: Send
+
+  /// Send always carries the log when it's ticked: still being read, the button says "Reading Dew's log…" and the
+  /// report goes once it's in, or after `ReportBundle.logWait` with a line saying it wasn't ready.
+  private func sendReport() {
+    guard canSend, let backend else { return }
+    let bundle = self.bundle
+    let waits = isProblem && bundle.includeLog && bundle.log == nil
+    sending = true
+    waitingForLog = waits
+    error = nil
+    refresh(rows: false)
+    let env = self.env
+    let fromNote = request.fromCrashNote
+    let modalID = env.modals.modalID
+    Task { [weak self] in
+      if waits {
+        await bundle.waitForLog()
+        self?.waitingForLog = false
+        // Closed (or another modal opened) while waiting: nothing goes.
+        guard env.modals.modalID == modalID, let self else { self?.sending = false; self?.refresh(rows: false); return }
+        self.refresh(rows: false)
+      }
+      guard let self else { return }
+      let submission = DewReportSubmission(kind: self.request.kind, text: self.trimmed, app: self.details.app, mac: self.details.mac,
+                                           attachments: self.isProblem ? bundle.attachments(crash: self.crash, includeCrash: self.includeCrash) : [])
+      do {
+        let report = try await backend.reports.send(submission)
+        if fromNote { (env.context as? AppState)?.crashNoteReported() }
+        // Sent: the sheet closes, unless the person has gone on to another modal meanwhile.
+        if env.modals.modalID == modalID { env.modals.dismiss() }
+        backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
+      } catch {
+        self.sending = false
+        self.error = DewAPIError.from(error).errorDescription
+        self.refresh(rows: false)
+      }
+    }
+  }
+
+  /// Where Show writes the redacted copy; removed when the sheet closes.
+  static var previewFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("Dew report preview", isDirectory: true) }
+
+  static func removePreview() { try? FileManager.default.removeItem(at: previewFolder) }
+
+  static func showRedacted(_ crash: ReportCrashAttachment) {
+    let folder = previewFolder
+    try? FileManager.default.removeItem(at: folder)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let file = folder.appendingPathComponent(crash.name)
+    guard (try? crash.redacted.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+    CrashNoteFinder.show(file, true)
+  }
+
+  static func showEverything(_ attachments: [DewReportAttachment]) {
+    let folder = previewFolder
+    try? FileManager.default.removeItem(at: folder)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for attachment in attachments {
+      let file = folder.appendingPathComponent(attachment.name)
+      if let text = attachment.text { try? text.write(to: file, atomically: true, encoding: .utf8) }
+      if let base64 = attachment.base64, let data = Data(base64Encoded: base64) { try? data.write(to: file) }
+    }
+    CrashNoteFinder.show(folder, false)
+  }
+
+  /// Where Dew's crash reports are looked for (E2E points it at a made-up folder).
+  static var crashDirectories: [URL] = CrashReports.directories
+
+  // MARK: Layout of the content (16 pt apart)
+
+  /// A view that draws nothing and takes no clicks: an E2E frame's probe.
+  final class PassThrough: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// The dialog's content: the text (80…130 pt), "Sent with it" (gives way first: as tall as its rows, at least about four
+  /// of them once it scrolls), what's too much, an error, the sign-in note, the buttons.
+  final class Body: NSView, TwinDialogContent {
+    weak var sheet: TwinReportSheet?
+    override var isFlipped: Bool { true }
+
+    private func parts(_ s: TwinReportSheet) -> [NSView] {
+      [s.tooMuchLabel, s.errorLabel, s.signInNote].filter { !$0.isHidden }
+    }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      guard let s = sheet else { return 0 }
+      return plan(s, width: width, available: available).total
+    }
+
+    private func plan(_ s: TwinReportSheet, width: CGFloat, available: CGFloat) -> (editor: CGFloat, sent: CGFloat, total: CGFloat) {
+      let fixed = parts(s).reduce(CGFloat(0)) { $0 + ($1 as! TwinWrappingLabel).height(for: width, available: .greatestFiniteMagnitude) + 16 }
+        + TwinPromptCard.ActionButton.height
+      let rows = s.sent.rowsHeight(width: width)
+      let sentMin = min(rows, SentScroll.least)
+      let editor = min(130, max(80, available - fixed - 16 - sentMin - 16))
+      let sent = min(rows, max(sentMin, available - fixed - 16 - editor - 16))
+      return (editor, sent, editor + 16 + sent + 16 + fixed)
+    }
+
+    override func layout() {
+      super.layout()
+      guard let s = sheet else { return }
+      let width = bounds.width
+      let p = plan(s, width: width, available: bounds.height)
+      var y: CGFloat = 0
+      s.editor.frame = CGRect(x: 0, y: y, width: width, height: p.editor)
+      y += p.editor + 16
+      s.sent.frame = CGRect(x: 0, y: y, width: width, height: p.sent)
+      y += p.sent + 16
+      for label in parts(s) {
+        let h = (label as! TwinWrappingLabel).height(for: width, available: .greatestFiniteMagnitude)
+        // 1 pt out: the wrapping field's own inset put its words 1 pt right of "Sent with it" and the editor (measured);
+        // today's `Text` starts on the column.
+        label.frame = CGRect(x: -1, y: y, width: width, height: h)
+        y += h + 16
+      }
+      // Send and Cancel together on the left, 2 pt out.
+      let main: TwinPromptCard.ActionButton = s.shownSignedIn ? s.send : s.signIn
+      let mw = main.naturalWidth
+      main.frame = CGRect(x: -2, y: y, width: mw, height: TwinPromptCard.ActionButton.height)
+      s.cancel.frame = CGRect(x: -2 + mw + 8, y: y, width: s.cancel.naturalWidth, height: TwinPromptCard.ActionButton.height)
+    }
+  }
+
+  /// The text (`TextEditor`): body, 6 × 8 pt in, on primary at 5 % (r10), the placeholder in tertiary; the count once it's
+  /// within 500 of the limit (red past it).
+  final class Editor: NSView, NSTextViewDelegate {
+    private let scroll = NSScrollView()
+    private let textView = NSTextView()
+    private let placeholderLabel = TwinLabel(labelWithString: "")
+    private let count = TwinLabel(labelWithString: "")
+    /// `TextEditor`'s frame (`e2eFrame("report.text")`): the box less its 6 × 8 pt padding, whatever the text's length.
+    private let textFrame = PassThrough()
+    var changed: (() -> Void)?
+    var placeholder: String = "" { didSet { placeholderLabel.stringValue = placeholder } }
+    var text: String {
+      get { textView.string }
+      set { textView.string = newValue; placeholderLabel.isHidden = !newValue.isEmpty }
+    }
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.cornerRadius = 10
+      layer?.cornerCurve = .continuous
+      scroll.drawsBackground = false
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      textView.drawsBackground = false
+      textView.font = .systemFont(ofSize: 13)
+      textView.isRichText = false
+      textView.allowsUndo = true
+      textView.textContainerInset = NSSize(width: 6, height: 8)
+      textView.isVerticallyResizable = true
+      textView.autoresizingMask = [.width]
+      textView.textContainer?.widthTracksTextView = true
+      textView.delegate = self
+      textView.setAccessibilityIdentifier("report.text")
+      scroll.documentView = textView
+      addSubview(scroll)
+      addSubview(textFrame)
+      E2EViewFramesTwin.tag(textFrame, "report.text")
+      placeholderLabel.font = .systemFont(ofSize: 13)
+      placeholderLabel.textColor = .tertiaryLabelColor
+      addSubview(placeholderLabel)
+      count.font = .systemFont(ofSize: 10)
+      count.isHidden = true
+      addSubview(count)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func focus() { window?.makeFirstResponder(textView) }
+
+    func textDidChange(_ notification: Notification) {
+      placeholderLabel.isHidden = !textView.string.isEmpty
+      changed?()
+    }
+
+    func limitNote(length: Int) {
+      count.isHidden = length <= DewReportLimits.text - 500
+      count.stringValue = "\(length) / \(DewReportLimits.text)"
+      count.textColor = length > DewReportLimits.text ? .mildDanger : .secondaryLabelColor
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+      scroll.frame = bounds
+      textFrame.frame = bounds.insetBy(dx: 6, dy: 8)
+      textView.frame.size.width = scroll.contentSize.width
+      // At least as tall as the box: a click anywhere in it, under a short text too, puts the caret in the text.
+      textView.minSize = NSSize(width: 0, height: scroll.contentSize.height)
+      if textView.frame.height < scroll.contentSize.height { textView.frame.size.height = scroll.contentSize.height }
+      let ps = placeholderLabel.intrinsicContentSize
+      placeholderLabel.frame = CGRect(x: 11 - 2 + 5, y: 8, width: min(ps.width, bounds.width - 20), height: ps.height)
+      let cs = count.intrinsicContentSize
+      count.frame = CGRect(x: bounds.width - 8 - cs.width + 2, y: bounds.height - 8 - cs.height, width: cs.width, height: cs.height)
+    }
+  }
+
+  /// "Sent with it" (`ReportSentScroll`): as tall as its rows while the sheet fits its window; past that, the room that's
+  /// left, scrolling, with a soft edge where more is above or below, and a thumb in the margin while it scrolls.
+  final class SentScroll: NSView {
+    weak var sheet: TwinReportSheet?
+    static let fade: CGFloat = 36
+    static let least: CGFloat = 120
+    private let scroll = NSScrollView()
+    private let stack = TwinCappedScroll.Stack()
+    private let mask = TwinStillGradientLayer()
+    private let thumb = TwinStillLayer()
+    /// The E2E tests' probes (nothing drawn): the rows' own frame (`report.sent`, as tall as the rows), where it fades above
+    /// and below, and the thumb.
+    private let rowsFrame = PassThrough()
+    private let fadeAbove = PassThrough()
+    private let fadeBelow = PassThrough()
+    private let thumbFrame = PassThrough()
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      stack.spacing = 8
+      scroll.drawsBackground = false
+      scroll.documentView = stack
+      scroll.contentView.postsBoundsChangedNotifications = true
+      updateScrollers()
+      addSubview(scroll)
+      thumb.cornerRadius = 2
+      thumb.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+      layer?.addSublayer(thumb)
+      // "Sent with it" and its rows: one group for VoiceOver (`.accessibilityElement(children: .contain)`).
+      stack.setAccessibilityElement(true)
+      stack.setAccessibilityRole(.group)
+      stack.setAccessibilityIdentifier("report.sent")
+      stack.addSubview(rowsFrame)
+      E2EViewFramesTwin.tag(rowsFrame, "report.sent")
+      E2EViewFramesTwin.tag(fadeAbove, "report.sentScroll.fadeAbove")
+      E2EViewFramesTwin.tag(fadeBelow, "report.sentScroll.fadeBelow")
+      E2EViewFramesTwin.tag(thumbFrame, "report.sentScroll.indicator")
+      E2EViewFramesTwin.tag(self, "report.sentScroll")
+      NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+      NotificationCenter.default.addObserver(self, selector: #selector(stylesChanged), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override var clipsToBounds: Bool { get { false } set {} }
+
+    private var legacy: Bool { NSScroller.preferredScrollerStyle == .legacy }
+
+    private func updateScrollers() {
+      // Always-shown scrollers (a mouse) stay, so they can be dragged; overlay ones are replaced by the thumb.
+      scroll.hasVerticalScroller = legacy
+    }
+
+    @objc private func stylesChanged() { updateScrollers(); needsLayout = true }
+    @objc private func scrolled() { updateEdges() }
+
+    /// "Sent with it" and See everything, the first row.
+    var header: SentHeader? { stack.rows.first as? SentHeader }
+
+    func rebuild() {
+      guard let sheet else { return }
+      stack.rows = sheet.sentRows()
+      needsLayout = true
+    }
+
+    func rowsHeight(width: CGFloat) -> CGFloat { stack.height(for: width) }
+
+    override func layout() {
+      super.layout()
+      scroll.frame = bounds
+      let h = stack.height(for: bounds.width)
+      stack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
+      rowsFrame.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
+      updateEdges()
+    }
+
+    private func updateEdges() {
+      let clip = scroll.contentView.bounds
+      let rows = stack.height(for: bounds.width)
+      let above = clip.minY > 1
+      let below = rows > clip.maxY + 1
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if above || below {
+        let h = max(1, bounds.height)
+        let f = Double(Self.fade / h)
+        mask.frame = bounds
+        mask.startPoint = CGPoint(x: 0.5, y: 0)
+        mask.endPoint = CGPoint(x: 0.5, y: 1)
+        let faint = NSColor.black.withAlphaComponent(0.08).cgColor, solid = NSColor.black.cgColor
+        mask.colors = [above ? faint : solid, solid, solid, below ? faint : solid]
+        mask.locations = [0, NSNumber(value: above ? f : 0), NSNumber(value: below ? 1 - f : 1), 1]
+        scroll.layer?.mask = mask
+      } else {
+        scroll.layer?.mask = nil
+      }
+      // Where it fades (`if moreAbove { … e2eFrame("report.sentScroll.fadeAbove") }`): there only while it does.
+      place(fadeAbove, above, CGRect(x: 0, y: 0, width: bounds.width, height: Self.fade))
+      place(fadeBelow, below, CGRect(x: 0, y: bounds.height - Self.fade, width: bounds.width, height: Self.fade))
+      // The thumb in the sheet's margin, right of the rows (4 pt, primary at 30 %).
+      let shows = !legacy && (above || below) && rows > bounds.height && bounds.height > 0
+      thumb.isHidden = !shows
+      if shows {
+        let viewport = bounds.height
+        let t = max(24, viewport * viewport / rows)
+        let progress = min(1, max(0, clip.minY / (rows - viewport)))
+        thumb.backgroundColor = NSColor.labelColor.opacity(0.3).cgColor(in: effectiveAppearance)
+        thumb.frame = CGRect(x: bounds.width + 16 - 2, y: progress * (viewport - t), width: 4, height: t)
+      }
+      place(thumbFrame, shows, thumb.frame)
+      CATransaction.commit()
+    }
+
+    /// A probe in its place while `on`, out of the view (not found) while not.
+    private func place(_ probe: NSView, _ on: Bool, _ frame: CGRect) {
+      if on {
+        if probe.superview !== self { addSubview(probe) }
+        probe.frame = frame
+      } else if probe.superview != nil {
+        probe.removeFromSuperview()
+      }
+    }
+
+    // MARK: A focused row scrolls into view (`.onChange(of: focused) { withAnimation(Motion.scaled(.easeOut(duration: 0.2)))
+    // { proxy.scrollTo(id) } }`): the least scroll that shows it, over 0.2 s at the app's length on SwiftUI's ease out,
+    // stepped by a display link.
+
+    private static var revealDuration: CFTimeInterval { Motion.duration(0.2) }
+    private var focusObservation: NSKeyValueObservation?
+    private var revealLink: CADisplayLink?
+    private var reveal: (from: CGFloat, to: CGFloat, start: CFTimeInterval)?
+    /// Where the last step put the list: anything else moving it (a wheel, a trackpad, the scroller) ends the reveal.
+    private var revealAt: CGFloat = 0
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      focusObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+        MainActor.assumeIsolated { self?.revealFocused(window.firstResponder as? NSView) }
+      }
+      if window == nil { stopReveal() }
+    }
+
+    private func revealFocused(_ focused: NSView?) {
+      // Only a checkbox: today's rows carry `.focused($focusedRow, equals:)` and `.id` on their Toggles alone (See everything
+      // and the crash row's Show, a button in the same row, don't scroll it).
+      guard let box = focused as? NSButton, let check = box.superview as? Check, check.box === box, check.isDescendant(of: stack) else { return }
+      // Against laid-out rows (a row added in this pass has no frame yet) in the list's laid-out height (the sheet sets it), as
+      // SwiftUI's scrollTo is.
+      if let sheet { sheet.layoutSubtreeIfNeeded() } else { layoutSubtreeIfNeeded() }
+      let clip = scroll.contentView
+      let row = stack.convert(box.bounds, from: box)
+      // Where the list is headed: a reveal under way counts as done, so a row that will be in view leaves it alone; unless
+      // something else has moved the list since its last step, which ends it.
+      if reveal != nil, abs(clip.bounds.minY - revealAt) >= 1 { stopReveal() }
+      var shown = clip.bounds
+      if let reveal { shown.origin.y = reveal.to }
+      var y = shown.minY
+      if row.minY < shown.minY { y = row.minY } else if row.maxY > shown.maxY { y = min(row.minY, row.maxY - shown.height) }
+      y = max(0, min(y, stack.frame.height - shown.height))
+      guard abs(y - shown.minY) > 0.25 else { return }
+      shown = clip.bounds
+      guard AnimationPolicy.app.enabled else {
+        stopReveal()
+        clip.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(clip)
+        return
+      }
+      reveal = (shown.minY, y, CACurrentMediaTime())
+      revealAt = shown.minY
+      ShellPerfCounters.motion(Self.revealDuration)
+      if revealLink == nil {
+        let link = displayLink(target: RevealLinkProxy(self), selector: #selector(RevealLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        revealLink = link
+      }
+    }
+
+    /// The display link's target (it keeps its target alive: this keeps the list weak).
+    @MainActor
+    private final class RevealLinkProxy: NSObject {
+      weak var list: SentScroll?
+      init(_ list: SentScroll) { self.list = list }
+      @objc func tick(_ link: CADisplayLink) {
+        guard let list else { return link.invalidate() }
+        list.revealTick(link)
+      }
+    }
+
+    fileprivate func revealTick(_ link: CADisplayLink) {
+      guard let reveal else { return stopReveal() }
+      let clip = scroll.contentView
+      guard abs(clip.bounds.minY - revealAt) < 1 else { return stopReveal() }
+      let u = min(1, max(0, (link.targetTimestamp - reveal.start) / Self.revealDuration))
+      clip.scroll(to: NSPoint(x: 0, y: reveal.from + (reveal.to - reveal.from) * Self.easeOut(u)))
+      scroll.reflectScrolledClipView(clip)
+      revealAt = clip.bounds.minY
+      if u >= 1 { stopReveal() }
+    }
+
+    private func stopReveal() {
+      revealLink?.invalidate()
+      revealLink = nil
+      reveal = nil
+    }
+
+    /// SwiftUI's `.easeOut` (CAMediaTimingFunction's ease out, the cubic Bézier 0, 0, 0.58, 1) at time `u` of 0…1.
+    static func easeOut(_ u: Double) -> Double {
+      let x1 = 0.0, x2 = 0.58, y1 = 0.0, y2 = 1.0
+      func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double { 3 * (1 - t) * (1 - t) * t * a + 3 * (1 - t) * t * t * b + t * t * t }
+      guard u > 0 else { return 0 }
+      guard u < 1 else { return 1 }
+      var lo = 0.0, hi = 1.0
+      for _ in 0..<40 {
+        let t = (lo + hi) / 2
+        if bezier(t, x1, x2) < u { lo = t } else { hi = t }
+      }
+      return bezier((lo + hi) / 2, y1, y2)
+    }
+  }
+
+  /// "Sent with it" and See everything.
+  final class SentHeader: NSView, TwinDialogContent {
+    let label = TwinLabel(labelWithString: "Sent with it")
+    let seeAll: TwinLinkButton
+    private let showsAll: Bool
+
+    init(showsAll: Bool, seeEverything: @escaping () -> Void) {
+      self.showsAll = showsAll
+      seeAll = TwinLinkButton("See everything", identifier: "report.seeEverything", action: seeEverything)
+      super.init(frame: .zero)
+      label.font = .systemFont(ofSize: 12, weight: .semibold)
+      label.textColor = .secondaryLabelColor
+      addSubview(label)
+      if showsAll { addSubview(seeAll) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    /// The `HStack`'s height: its callout line (15 pt), as today's; 18 put "Sent with it" 1.5 pt and its rows 3 pt lower
+    /// (measured).
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { SentRow.line }
+
+    override func layout() {
+      super.layout()
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      // The link's text ends at the row's end, as today's `.link` button's: the button's intrinsic width came out narrower
+      // than its 12 pt title and cut it ("See everythi"); its title is centred, so 10 pt each side of the text's own width.
+      let b = seeAll.intrinsicContentSize
+      let tw = ceil(seeAll.attributedTitle.size().width)
+      seeAll.frame = CGRect(x: bounds.width - tw - 10, y: (bounds.height - b.height) / 2, width: tw + 20, height: b.height)
+    }
+  }
+
+  /// A part that goes, one row: its symbol in a 14 pt column (secondary), 8 pt, its title (one line, cut in the middle);
+  /// a callout line tall (`line`), the symbol centred on it.
+  final class SentRow: NSView, TwinDialogContent {
+    /// The rows' height: SwiftUI's callout line (12 pt), so the rows sit 23 pt apart under `spacing: 8`, as today's (16
+    /// spaced them 1 pt looser each).
+    static let line: CGFloat = 15
+    private let icon = TwinStillLayer()
+    private let label: NSTextField
+    private let name: String
+    private let wraps: Bool
+
+    init(icon: String, title: String, secondary: Bool = false, wraps: Bool = false) {
+      name = icon
+      self.wraps = wraps
+      label = wraps ? TwinWrapLabel(wrappingLabelWithString: title) : TwinLabel(labelWithString: title)
+      super.init(frame: .zero)
+      wantsLayer = true
+      self.icon.actions = ["contents": NSNull(), "frame": NSNull()]
+      layer?.addSublayer(self.icon)
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = secondary ? .secondaryLabelColor : .labelColor
+      label.lineBreakMode = wraps ? .byWordWrapping : .byTruncatingMiddle
+      label.isSelectable = false
+      addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      guard wraps else { return Self.line }
+      label.preferredMaxLayoutWidth = width - 22
+      return max(Self.line, ceil(label.intrinsicContentSize.height))
+    }
+
+    override func layout() {
+      super.layout()
+      if let image = TwinSymbols.image(name, pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        image.apply(to: icon)
+        icon.frame = CGRect(x: 7 - image.size.width / 2, y: (Self.line - image.size.height) / 2, width: image.size.width, height: image.size.height)
+      }
+      label.preferredMaxLayoutWidth = bounds.width - 22
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 22 - 2, y: wraps ? 0 : (bounds.height - s.height) / 2, width: bounds.width - 20, height: wraps ? bounds.height : s.height)
+    }
+  }
+
+  /// A checkbox row (`Toggle(...).toggleStyle(.checkbox)`), up to `lines` lines, with something after it (Show).
+  final class Check: NSView, TwinDialogContent {
+    let box: NSButton
+    var trailing: NSView? { didSet { oldValue?.removeFromSuperview(); if let trailing { addSubview(trailing) } } }
+    private let lines: Int
+
+    init(title: String, isOn: Bool, id: String, lines: Int, changed: @escaping (Bool) -> Void) {
+      self.lines = lines
+      let target = Target(changed)
+      box = NSButton(checkboxWithTitle: title, target: target, action: #selector(Target.run(_:)))
+      super.init(frame: .zero)
+      objc_setAssociatedObject(box, "twin.target", target, .OBJC_ASSOCIATION_RETAIN)
+      box.state = isOn ? .on : .off
+      box.font = .systemFont(ofSize: 12)
+      box.cell?.wraps = lines > 1
+      box.cell?.lineBreakMode = lines > 1 ? .byWordWrapping : .byTruncatingTail
+      (box.cell as? NSButtonCell)?.usesSingleLineMode = lines == 1
+      box.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(box, id)
+      addSubview(box)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private var trailingWidth: CGFloat { trailing.map { $0.intrinsicContentSize.width + 8 } ?? 0 }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      let size = box.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: width - trailingWidth, height: 1000)) ?? .zero
+      let line: CGFloat = 16
+      return min(max(line, ceil(size.height)), line * CGFloat(lines) + 2)
+    }
+
+    override func layout() {
+      super.layout()
+      let w = bounds.width - trailingWidth
+      let size = box.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: w, height: bounds.height)) ?? .zero
+      box.frame = CGRect(x: 0, y: 0, width: min(w, ceil(size.width)), height: bounds.height)
+      if let trailing {
+        let s = trailing.intrinsicContentSize
+        trailing.frame = CGRect(x: box.frame.maxX + 8, y: (min(bounds.height, 16) - s.height) / 2, width: s.width, height: s.height)
+      }
+    }
+
+    @MainActor private final class Target: NSObject {
+      let changed: (Bool) -> Void
+      init(_ changed: @escaping (Bool) -> Void) { self.changed = changed }
+      @objc func run(_ sender: NSButton) { changed(sender.state == .on) }
+    }
+  }
+
+  /// A caption under a row (caption, secondary, 22 pt in, wrapping).
+  final class Caption: NSView, TwinDialogContent {
+    private let label: NSTextField
+    init(_ text: String) {
+      label = TwinWrapLabel(wrappingLabelWithString: text)
+      super.init(frame: .zero)
+      label.font = .systemFont(ofSize: 10)
+      label.textColor = .secondaryLabelColor
+      label.isSelectable = false
+      addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      label.preferredMaxLayoutWidth = width - 22
+      return ceil(label.intrinsicContentSize.height)
+    }
+
+    override func layout() {
+      super.layout()
+      label.frame = CGRect(x: 22 - 2, y: 0, width: bounds.width - 20, height: bounds.height)
+    }
+  }
+
+  /// "Reading…" after the log's tick while it's read: a small spinner, 8 pt, the word (secondary).
+  final class Reading: NSView {
+    private let spinner = NSProgressIndicator()
+    private let label = TwinLabel(labelWithString: "Reading…")
+
+    init() {
+      super.init(frame: .zero)
+      spinner.style = .spinning
+      spinner.controlSize = .small
+      spinner.isIndeterminate = true
+      spinner.startAnimation(nil)
+      addSubview(spinner)
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = .secondaryLabelColor
+      addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+      let s = label.intrinsicContentSize
+      return NSSize(width: 16 + 8 + s.width - 4, height: 16)
+    }
+
+    override func layout() {
+      super.layout()
+      spinner.frame = CGRect(x: 0, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 16 + 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+  }
+
+  /// A small spinner (14 pt column) and what it's doing.
+  final class Working: NSView, TwinDialogContent {
+    private let spinner = NSProgressIndicator()
+    private let label: NSTextField
+    init(_ text: String, id: String?, secondary: Bool = false) {
+      label = TwinLabel(labelWithString: text)
+      super.init(frame: .zero)
+      spinner.style = .spinning
+      spinner.controlSize = .small
+      spinner.isIndeterminate = true
+      spinner.startAnimation(nil)
+      addSubview(spinner)
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = secondary ? .secondaryLabelColor : .labelColor
+      addSubview(label)
+      if let id { setAccessibilityIdentifier(id); E2EViewFramesTwin.tag(self, id) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
+
+    override func layout() {
+      super.layout()
+      spinner.frame = CGRect(x: 0, y: 0, width: 14, height: 14)
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 22 - 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - 20), height: s.height)
+    }
+  }
+}
+
+// MARK: - The health chart
+
+/// The last two hours of Dew's memory, CPU and energy, small, one chart each (ReportBundle.swift's `ReportHealthChart`,
+/// whose Swift Charts area and line are drawn here in Core Graphics): three columns 14 pt apart, 46 pt tall; each its name
+/// (caption, secondary) and its value now (monospaced digits), then the area (the accent at 18 %) under the line (the
+/// accent, 1.2 pt, butt caps and miter joins: `StrokeStyle`'s own), the time across, up the area's automatic domain (0 and the
+/// most, rounded out to a nice step, as Swift Charts does: `yDomain`). 22 pt in, under its tick. It follows the accent.
+@MainActor
+final class TwinReportHealthChart: NSView, TwinDialogContent {
+  private let app: AppState
+  private let samples: [HealthSample]
+  private var columns: [Column] = []
+  private var observation: TwinObservation?
+  /// The accent as last read (layout reads this copy).
+  private var accent: NSColor
+
+  init(samples: [HealthSample], app: AppState) {
+    self.app = app
+    self.samples = samples
+    accent = app.palette.accent
+    super.init(frame: .zero)
+    let rated = samples.filter { $0.interval > 0 }
+    columns = [
+      Column(title: "Memory", value: ByteCountFormatter.string(fromByteCount: Int64(samples.last?.footprint ?? 0), countStyle: .memory),
+             points: samples.map { ($0.time, Double($0.footprint) / 1_073_741_824) }),
+      Column(title: "CPU", value: "\(Int((rated.last?.cpu ?? 0).rounded())) %", points: rated.map { ($0.time, $0.cpu) }),
+      Column(title: "Energy", value: Self.energyNow(rated), points: rated.map { ($0.time, Double($0.energy) / max(1, $0.interval)) }),
+    ]
+    for column in columns { addSubview(column) }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel(columns.map { "\($0.title) \($0.value)" }.joined(separator: ", "))
+    setAccessibilityIdentifier("report.healthChart")
+    observation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  func height(for width: CGFloat, available: CGFloat) -> CGFloat { 46 }
+
+  /// Swift Charts' automatic y domain for an area: including 0, its ends rounded out to a nice step (D3's
+  /// `nice(count)`); an all-zero series gets 0…1. To confirm against today's sheet by capture.
+  static func yDomain(_ values: [Double], count: Int = 5) -> ClosedRange<Double> {
+    var lower = min(0, values.min() ?? 0)
+    var upper = max(0, values.max() ?? 0)
+    guard upper > lower, lower.isFinite, upper.isFinite else { return 0...1 }
+    // D3's `nice`: round out to the tick step until it settles (at most 10 passes).
+    var previous: Double?
+    for _ in 0..<10 {
+      let step = tickIncrement(lower, upper, count: count)
+      if step == previous { break }
+      previous = step
+      if step > 0 {
+        lower = (lower / step).rounded(.down) * step
+        upper = (upper / step).rounded(.up) * step
+      } else if step < 0 {
+        lower = (lower * step).rounded(.up) / step
+        upper = (upper * step).rounded(.down) / step
+      } else {
+        break
+      }
+    }
+    return upper > lower ? lower...upper : 0...1
+  }
+
+  /// D3's `tickIncrement`: a step of 1, 2 or 5 × 10ⁿ giving about `count` ticks; negative for a fraction (its reciprocal).
+  static func tickIncrement(_ start: Double, _ stop: Double, count: Int) -> Double {
+    let step = (stop - start) / Double(max(1, count))
+    let power = (log10(step)).rounded(.down)
+    let error = step / pow(10, power)
+    let factor: Double = error >= 7.0710678118654755 ? 10 : error >= 3.1622776601683795 ? 5 : error >= 1.4142135623730951 ? 2 : 1
+    return power >= 0 ? factor * pow(10, power) : -pow(10, -power) / factor
+  }
+
+  /// Energy has no unit yet (the kernel's billed energy): now against the two hours' average.
+  static func energyNow(_ rated: [HealthSample]) -> String {
+    let rates = rated.map { Double($0.energy) / max(1, $0.interval) }
+    guard let last = rates.last, !rates.isEmpty else { return "–" }
+    let average = rates.reduce(0, +) / Double(rates.count)
+    guard average > 0 else { return "–" }
+    return "\(String(format: "%.1f", last / average))× avg"
+  }
+
+  override func layout() {
+    super.layout()
+    let x0: CGFloat = 22
+    let w = (bounds.width - x0 - 2 * 14) / 3
+    for (index, column) in columns.enumerated() {
+      column.accent = accent
+      column.frame = CGRect(x: x0 + CGFloat(index) * (w + 14), y: 0, width: max(0, w), height: bounds.height)
+    }
+  }
+
+  final class Column: NSView {
+    let title: String
+    let value: String
+    private let points: [(Date, Double)]
+    private let titleLabel: NSTextField
+    private let valueLabel: NSTextField
+    private let area = TwinStillShapeLayer()
+    private let line = TwinStillShapeLayer()
+    var accent: NSColor = .controlAccentColor { didSet { needsLayout = true } }
+
+    init(title: String, value: String, points: [(Date, Double)]) {
+      self.title = title
+      self.value = value
+      self.points = points
+      titleLabel = TwinLabel(labelWithString: title)
+      valueLabel = TwinLabel(labelWithString: value)
+      super.init(frame: .zero)
+      wantsLayer = true
+      titleLabel.font = .systemFont(ofSize: 10)
+      titleLabel.textColor = .secondaryLabelColor
+      valueLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+      addSubview(titleLabel)
+      addSubview(valueLabel)
+      for l in [area, line] {
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "frame": NSNull()]
+        layer?.addSublayer(l)
+      }
+      line.fillColor = nil
+      line.lineWidth = 1.2
+      line.lineCap = .butt
+      line.lineJoin = .miter
+      line.miterLimit = 10
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let ts = titleLabel.intrinsicContentSize, vs = valueLabel.intrinsicContentSize
+      titleLabel.frame = CGRect(x: -2, y: 0, width: ts.width, height: ts.height)
+      valueLabel.frame = CGRect(x: bounds.width - vs.width + 2, y: 0, width: vs.width, height: vs.height)
+      let plot = CGRect(x: 0, y: max(ts.height, vs.height) + 2, width: bounds.width, height: max(0, bounds.height - max(ts.height, vs.height) - 2))
+      area.frame = bounds
+      line.frame = bounds
+      area.fillColor = accent.opacity(0.18).cgColor(in: appearance)
+      line.strokeColor = accent.cgColor(in: appearance)
+      guard let first = points.first?.0, let last = points.last?.0, points.count > 1 else {
+        area.path = nil
+        line.path = nil
+        return
+      }
+      let span = max(1, last.timeIntervalSince(first))
+      let domain = TwinReportHealthChart.yDomain(points.map(\.1))
+      let range = domain.upperBound - domain.lowerBound
+      func at(_ p: (Date, Double)) -> CGPoint {
+        CGPoint(x: plot.minX + CGFloat(p.0.timeIntervalSince(first) / span) * plot.width,
+                y: plot.maxY - CGFloat((p.1 - domain.lowerBound) / range) * plot.height)
+      }
+      let zero = plot.maxY - CGFloat((0 - domain.lowerBound) / range) * plot.height
+      let stroke = CGMutablePath()
+      stroke.move(to: at(points[0]))
+      for p in points.dropFirst() { stroke.addLine(to: at(p)) }
+      let fill = CGMutablePath()
+      fill.addPath(stroke)
+      fill.addLine(to: CGPoint(x: at(points[points.count - 1]).x, y: zero))
+      fill.addLine(to: CGPoint(x: at(points[0]).x, y: zero))
+      fill.closeSubpath()
+      area.path = fill
+      line.path = stroke
+    }
+  }
+}
+
+// MARK: - Your reports
+
+/// `.reports`: what the person has sent, newest change first (`ReportsModalView`); a report opens its thread in place
+/// (`ReportThreadView`). Both are wide dialogs.
+@MainActor
+final class TwinReports: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private var open: String?
+  private var loading = true
+  private var shown: NSView?
+  private var observation: TwinObservation?
+
+  private var store: ReportsStore? { env.backend?.reports }
+
+  init(env: CommandEnvironment, app: AppState, code: String?) {
+    self.env = env
+    self.app = app
+    open = code
+    super.init(frame: .zero)
+    observation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.store?.reports
+      _ = self.env.backend?.account.isSignedIn
+    }, changed: { [weak self] _ in if self?.open == nil { self?.show() } })
+    show()
+    Task { [weak self] in
+      await self?.store?.refresh()
+      self?.loading = false
+      if self?.open == nil { self?.show() }
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { shown?.fittingSize ?? NSSize(width: TwinWideDialog.width, height: 200) }
+
+  private func show() {
+    shown?.removeFromSuperview()
+    let view: NSView = open.map { code in
+      TwinReportThread(env: env, app: app, code: code) { [weak self] in
+        self?.open = nil
+        self?.show()
+      }
+    } ?? list()
+    addSubview(view)
+    shown = view
+    needsLayout = true
+    superview?.needsLayout = true
+  }
+
+  override func layout() {
+    super.layout()
+    shown?.frame = bounds
+  }
+
+  private func list() -> NSView {
+    let content = ListContent()
+    if env.backend?.account.isSignedIn != true {
+      content.message = TwinWrappingLabel("Sign in to see your reports.", font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+    } else if let reports = store?.reports, !reports.isEmpty {
+      let scroll = TwinCappedScroll(cap: 330)
+      scroll.stack.spacing = 2
+      scroll.stack.rows = reports.map { report in
+        Row(report: report) { [weak self] in
+          self?.open = report.code
+          self?.show()
+        }
+      }
+      content.list = scroll
+    } else {
+      let label = TwinWrappingLabel(loading ? "Looking…" : "Nothing sent yet. Report a problem or suggest an idea, and it shows here.",
+                                    font: .systemFont(ofSize: 13), color: .secondaryLabelColor)
+      label.setAccessibilityIdentifier("reports.empty")
+      content.message = label
+    }
+    let env = self.env
+    content.buttons = [
+      TwinPromptCard.ActionButton(app: app, spec: .init(title: "Report a problem", role: .secondaryAction, shortcutEnabled: false) {
+        env.modals.present(.report(ReportRequest(kind: .problem)))
+      }),
+      TwinPromptCard.ActionButton(app: app, spec: .init(title: "Suggest an idea", role: .secondaryAction, shortcutEnabled: false) {
+        env.modals.present(.report(ReportRequest(kind: .idea)))
+      }),
+    ]
+    let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    // A plain `ActionButtonStyle(.cancelAction)` button, not `ModalActionButtonView`: no "esc" after its title.
+    done.showsKeys = false
+    content.trailing = done
+    let dialog = TwinWideDialog(app: app, title: "Your reports", iconSpec: .symbol("tray.full.fill"),
+                                text: "What you've sent, and what the Dew team says. Open one to read it or answer.",
+                                content: content, identifier: "reports.list")
+    content.escape = { env.modals.dismiss() }
+    return dialog
+  }
+
+  /// The list's content: a message or the rows (14 pt apart), then the buttons (Report a problem, Suggest an idea; Done at
+  /// the right, Esc).
+  final class ListContent: NSView, TwinDialogContent {
+    var message: TwinWrappingLabel? { didSet { if let message { addSubview(message) } } }
+    var list: TwinCappedScroll? { didSet { if let list { addSubview(list) } } }
+    var buttons: [TwinPromptCard.ActionButton] = [] { didSet { buttons.forEach(addSubview) } }
+    var trailing: TwinPromptCard.ActionButton? { didSet { if let trailing { addSubview(trailing) } } }
+    /// Esc: Done (`.keyboardShortcut(.cancelAction)`).
+    var escape: (() -> Void)?
+    private var monitor: Any?
+    override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+      guard window != nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self, event.window === self.window, event.matches(keyCapTokens: ["esc"]) else { return event }
+        self.escape?()
+        return nil
+      }
+    }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      let top = message?.height(for: width, available: available) ?? list?.height(for: width, available: available) ?? 0
+      return top + 14 + TwinPromptCard.ActionButton.height
+    }
+
+    override func layout() {
+      super.layout()
+      let width = bounds.width
+      var y: CGFloat = 0
+      if let message {
+        let h = message.height(for: width, available: .greatestFiniteMagnitude)
+        message.frame = CGRect(x: -2, y: y, width: width + 4, height: h)
+        y += h
+      }
+      if let list {
+        let h = list.height(for: width, available: bounds.height)
+        list.frame = CGRect(x: 0, y: y, width: width, height: h)
+        y += h
+      }
+      y += 14
+      var x: CGFloat = 0
+      for button in buttons {
+        let w = button.naturalWidth
+        button.frame = CGRect(x: x, y: y, width: w, height: TwinPromptCard.ActionButton.height)
+        x += w + 8
+      }
+      if let trailing {
+        let w = trailing.naturalWidth
+        trailing.frame = CGRect(x: width - w, y: y, width: w, height: TwinPromptCard.ActionButton.height)
+      }
+    }
+  }
+
+  /// A report in the list (`ReportRow`): the unread dot (7 pt, the accent), its title (semibold while unread) and "DEW-12 ·
+  /// status · when" (callout, secondary), a chevron (caption semibold, tertiary); 8 × 7 pt in, primary at 6 % hovered (r8).
+  final class Row: NSView, TwinDialogContent {
+    private let report: DewReport
+    private let action: () -> Void
+    private let dot = TwinStillLayer()
+    private let title = TwinLabel(labelWithString: "")
+    private let detail = TwinLabel(labelWithString: "")
+    private let chevron = TwinStillLayer()
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(report: DewReport, action: @escaping () -> Void) {
+      self.report = report
+      self.action = action
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 8
+      layer?.cornerCurve = .continuous
+      for l in [dot, chevron] { l.actions = ["frame": NSNull(), "contents": NSNull(), "backgroundColor": NSNull()]; layer?.addSublayer(l) }
+      dot.cornerRadius = 3.5
+      title.stringValue = report.title
+      title.font = .systemFont(ofSize: 13, weight: report.unread ? .semibold : .regular)
+      title.lineBreakMode = .byTruncatingTail
+      detail.stringValue = "\(report.code) · \(report.statusTitle(currentBuild: AppVersion.build())) · \(report.updated.formatted(.relative(presentation: .named)))"
+      detail.font = .systemFont(ofSize: 12)
+      detail.textColor = .secondaryLabelColor
+      detail.lineBreakMode = .byTruncatingTail
+      addSubview(title)
+      addSubview(detail)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(report.title)
+      setAccessibilityIdentifier("reports.row.\(report.code)")
+      E2EViewFramesTwin.tag(self, "reports.row.\(report.code)")
+      TwinPointer.button(self)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      7 + ceil(title.intrinsicContentSize.height) + 2 + ceil(detail.intrinsicContentSize.height) + 7
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: appearance)
+      dot.backgroundColor = (report.unread ? NSColor.controlAccentColor : .clear).cgColor(in: appearance)
+      dot.frame = CGRect(x: 8, y: 7 + 6, width: 7, height: 7)
+      let x: CGFloat = 8 + 7 + 10
+      let ts = title.intrinsicContentSize, ds = detail.intrinsicContentSize
+      var chevronWidth: CGFloat = 0
+      if let image = TwinSymbols.image("chevron.right", pointSize: 10, weight: .semibold, color: .tertiaryLabelColor, appearance: appearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        image.apply(to: chevron)
+        chevron.frame = CGRect(x: bounds.width - 8 - image.size.width, y: 7 + 4, width: image.size.width, height: image.size.height)
+        chevronWidth = image.size.width + 10
+      }
+      let w = max(0, bounds.width - x - 8 - chevronWidth)
+      title.frame = CGRect(x: x - 2, y: 7, width: min(ts.width, w + 4), height: ts.height)
+      detail.frame = CGRect(x: x - 2, y: 7 + ts.height + 2, width: min(ds.width, w + 4), height: ds.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: none — the hover look
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
+    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
+    override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
+    override func accessibilityPerformPress() -> Bool { action(); return true }
+  }
+}
+
+/// One report (`ReportThreadView`): its status in the person's words, what they wrote, the thread, the crash report sent
+/// with it (Delete it), and a field to answer; ‹ Your reports and Done.
+@MainActor
+final class TwinReportThread: NSView {
+  private let env: CommandEnvironment
+  private let app: AppState
+  private let code: String
+  private let back: () -> Void
+  private var thread: DewAPIClient.ReportThread?
+  private var sending = false
+  private var error: String?
+  private var dialog: TwinWideDialog!
+  private let content = Content()
+  /// The report as the store has it, followed until its thread loads (today's `report` reads the store while `thread` is nil).
+  private var reportObservation: TwinObservation?
+
+  private var store: ReportsStore? { env.backend?.reports }
+  private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
+
+  init(env: CommandEnvironment, app: AppState, code: String, back: @escaping () -> Void) {
+    self.env = env
+    self.app = app
+    self.code = code
+    self.back = back
+    super.init(frame: .zero)
+    content.owner = self
+    rebuild()
+    let code = self.code
+    reportObservation = TwinObservation(value: { [weak self] in self?.store?.reports.first { $0.code == code } }, changed: { [weak self] _ in
+      guard let self, self.thread == nil else { return }
+      self.rebuild()
+    })
+    Task { [weak self] in await self?.load() }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var fittingSize: NSSize { dialog.fittingSize }
+
+  override func layout() {
+    super.layout()
+    dialog.frame = bounds
+  }
+
+  private func rebuild() {
+    let reply = content.field.stringValue
+    // Typing in the field when the thread arrives: the field keeps the keys (and where the cursor was).
+    let editing = content.field.currentEditor()
+    let selection = editing?.selectedRange
+    dialog?.removeFromSuperview()
+    dialog = TwinWideDialog(app: app, title: report?.title ?? code,
+                            iconSpec: .symbol(report?.kind == .idea ? "lightbulb.fill" : "exclamationmark.bubble.fill"),
+                            content: content, identifier: "report.thread")
+    addSubview(dialog)
+    content.build(report: report, messages: thread?.messages ?? [], error: error, sending: sending)
+    content.field.stringValue = reply
+    content.sending = sending
+    content.updateSend()
+    needsLayout = true
+    superview?.needsLayout = true
+    if editing != nil, let window {
+      window.makeFirstResponder(content.field)
+      if let selection { content.field.currentEditor()?.selectedRange = selection }
+    }
+  }
+
+  private func load() async {
+    guard let store else { return }
+    do { thread = try await store.thread(code) } catch { self.error = DewAPIError.from(error).errorDescription }
+    rebuild()
+  }
+
+  fileprivate func sendReply() {
+    let trimmed = content.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    // ⏎ in the field comes here too: the same limit as the Send button.
+    guard let store, !sending, !trimmed.isEmpty, DewReportLimits.length(trimmed) <= DewReportLimits.reply else { return }
+    sending = true
+    error = nil
+    rebuild()
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        self.thread = try await store.reply(self.code, text: trimmed)
+        self.content.field.stringValue = ""
+      } catch {
+        self.error = DewAPIError.from(error).errorDescription
+      }
+      self.sending = false
+      self.rebuild()
+    }
+  }
+
+  fileprivate func deleteAttachments() {
+    guard let store else { return }
+    Task { [weak self] in
+      guard let self else { return }
+      do {
+        let updated = try await store.deleteAttachments(self.code)
+        self.thread?.ticket = updated
+      } catch {
+        self.error = DewAPIError.from(error).errorDescription
+      }
+      self.rebuild()
+    }
+  }
+
+  fileprivate func goBack() { back() }
+  fileprivate func done() { env.modals.dismiss() }
+
+  /// The thread's content, 14 pt apart.
+  final class Content: NSView, TwinDialogContent, NSTextFieldDelegate {
+    weak var owner: TwinReportThread?
+    private var parts: [NSView] = []
+    let field = NSTextField()
+    private var sendButton: TwinPromptCard.ActionButton?
+    private var backButton: TwinPromptCard.ActionButton?
+    private var doneButton: TwinPromptCard.ActionButton?
+    private var scroll: TwinCappedScroll?
+    private var monitor: Any?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      field.font = .systemFont(ofSize: 13)
+      field.isBordered = false
+      field.drawsBackground = false
+      field.focusRingType = .none
+      field.usesSingleLineMode = false
+      field.cell?.wraps = true
+      field.cell?.isScrollable = false
+      field.maximumNumberOfLines = 4
+      field.delegate = self
+      field.setAccessibilityIdentifier("report.thread.reply")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      monitor = nil
+      guard window != nil else { return }
+      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+        guard let self, event.window === self.window, event.matches(keyCapTokens: ["esc"]) else { return event }
+        self.owner?.done()
+        return nil
+      }
+    }
+
+    var sending = false
+
+    /// Send at full strength only with something to send within the limit (`.disabled(...)` today).
+    func updateSend() {
+      let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      let off = sending || trimmed.isEmpty || DewReportLimits.length(trimmed) > DewReportLimits.reply
+      sendButton?.alphaValue = off ? 0.5 : 1
+      sendButton?.isEnabled = !off
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+      updateSend()
+      // The field grows to four lines: the card and the layer lay out again.
+      var view: NSView? = self
+      for _ in 0..<5 { view?.needsLayout = true; view = view?.superview }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+      if selector == #selector(NSResponder.insertNewline(_:)) {
+        owner?.sendReply()
+        return true
+      }
+      return false
+    }
+
+    func build(report: DewReport?, messages: [DewReportMessage], error: String?, sending: Bool) {
+      for part in parts { part.removeFromSuperview() }
+      parts = []
+      scroll = nil
+      guard let owner else { return }
+      let app = owner.app
+      if let report {
+        let build = AppVersion.build()
+        let status = TwinWrappingLabel("\(report.code) · \(report.statusTitle(currentBuild: build))", font: .systemFont(ofSize: 13, weight: .semibold))
+        status.setAccessibilityIdentifier("report.thread.status")
+        let statusDetail = TwinWrappingLabel(report.statusDetail(currentBuild: build), font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+        let head = Pair(top: status, bottom: statusDetail, spacing: 2)
+        parts.append(head)
+        let bubbles = TwinCappedScroll(cap: 260)
+        bubbles.stack.spacing = 10
+        var rows: [NSView] = [Bubble(author: "You", text: report.text, date: report.created, mine: true)]
+        for message in messages {
+          rows.append(Bubble(author: message.author == .dew ? "Dew team" : "You", text: message.text, date: message.date, mine: message.author == .person))
+        }
+        bubbles.stack.rows = rows
+        scroll = bubbles
+        parts.append(bubbles)
+        if let crash = report.attachments.first(where: { $0.kind == "crash" }) {
+          let row = AttachmentRow(text: "Crash report sent (\(ByteCountFormatter.string(fromByteCount: Int64(crash.bytes), countStyle: .file)))") { [weak owner] in
+            owner?.deleteAttachments()
+          }
+          parts.append(row)
+        }
+        field.placeholderString = report.status == .needsInfo ? "Answer the Dew team" : "Add to it"
+        let answer = Answer(field: field)
+        let send = TwinPromptCard.ActionButton(app: app, spec: .init(title: sending ? "Sending…" : "Send", role: .mainAction, testID: "report.thread.send",
+                                                                    shortcutEnabled: false) { [weak owner] in owner?.sendReply() })
+        answer.send = send
+        sendButton = send
+        parts.append(answer)
+      } else {
+        parts.append(TwinWrappingLabel("Looking…", font: .systemFont(ofSize: 13), color: .secondaryLabelColor))
+      }
+      if let error {
+        let label = TwinWrappingLabel(error, font: .systemFont(ofSize: 12), color: .mildDanger)
+        label.setAccessibilityIdentifier("report.thread.error")
+        parts.append(label)
+      }
+      let back = TwinPromptCard.ActionButton(app: app, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
+                                                                  shortcutEnabled: false) { [weak owner] in owner?.goBack() })
+      let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
+      done.showsKeys = false  // a plain `ActionButtonStyle` button: no "esc" after its title
+      backButton = back
+      doneButton = done
+      let row = ButtonRow(leading: back, trailing: done)
+      parts.append(row)
+      parts.forEach(addSubview)
+      needsLayout = true
+    }
+
+    private func h(_ view: NSView, _ width: CGFloat) -> CGFloat {
+      (view as? TwinDialogContent)?.height(for: width, available: .greatestFiniteMagnitude) ?? view.fittingSize.height
+    }
+
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      parts.reduce(0) { $0 + h($1, width) } + 14 * CGFloat(max(0, parts.count - 1))
+    }
+
+    override func layout() {
+      super.layout()
+      var y: CGFloat = 0
+      for part in parts {
+        let height = h(part, bounds.width)
+        part.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
+        y += height + 14
+      }
+    }
+  }
+
+  /// Two labels stacked.
+  final class Pair: NSView, TwinDialogContent {
+    private let top: TwinWrappingLabel, bottom: TwinWrappingLabel, spacing: CGFloat
+    init(top: TwinWrappingLabel, bottom: TwinWrappingLabel, spacing: CGFloat) {
+      self.top = top; self.bottom = bottom; self.spacing = spacing
+      super.init(frame: .zero)
+      addSubview(top)
+      addSubview(bottom)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      top.height(for: width, available: available) + spacing + bottom.height(for: width, available: available)
+    }
+    override func layout() {
+      super.layout()
+      let a = top.height(for: bounds.width, available: .greatestFiniteMagnitude)
+      top.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: a)
+      bottom.frame = CGRect(x: -2, y: a + spacing, width: bounds.width + 4, height: bottom.height(for: bounds.width, available: .greatestFiniteMagnitude))
+    }
+  }
+
+  /// A message (`ReportBubble`): "Author · date" (caption, secondary), 3 pt, the text (selectable, wrapping); 10 pt in, on
+  /// primary at 5 % (the person's) or the accent at 10 % (the Dew team's), r10.
+  final class Bubble: NSView, TwinDialogContent {
+    private let head: NSTextField
+    private let body: NSTextField
+    private let mine: Bool
+    init(author: String, text: String, date: Date, mine: Bool) {
+      head = TwinLabel(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
+      // `Text(text).textSelection(.enabled)`.
+      let words = TwinWrapLabel(wrappingLabelWithString: text)
+      words.selectsText = true
+      body = words
+      self.mine = mine
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 10
+      layer?.cornerCurve = .continuous
+      head.font = .systemFont(ofSize: 10)
+      head.textColor = .secondaryLabelColor
+      body.font = .systemFont(ofSize: 13)
+      addSubview(head)
+      addSubview(body)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      body.preferredMaxLayoutWidth = width - 20
+      return 10 + ceil(head.intrinsicContentSize.height) + 3 + ceil(body.intrinsicContentSize.height) + 10
+    }
+    override func layout() {
+      super.layout()
+      layer?.backgroundColor = (mine ? NSColor.labelColor.opacity(0.05) : NSColor.controlAccentColor.opacity(0.10)).cgColor(in: effectiveAppearance)
+      let hs = head.intrinsicContentSize
+      head.frame = CGRect(x: 10 - 2, y: 10, width: min(hs.width, bounds.width - 16), height: hs.height)
+      body.preferredMaxLayoutWidth = bounds.width - 20
+      let bs = body.intrinsicContentSize
+      body.frame = CGRect(x: 10 - 2, y: 10 + hs.height + 3, width: bounds.width - 16, height: ceil(bs.height))
+    }
+  }
+
+  /// "📎 Crash report sent (size)" and Delete it.
+  final class AttachmentRow: NSView, TwinDialogContent {
+    private let clip = TwinStillLayer()
+    private let label: NSTextField
+    private let delete: TwinLinkButton
+    init(text: String, delete: @escaping () -> Void) {
+      label = TwinLabel(labelWithString: text)
+      self.delete = TwinLinkButton("Delete it", identifier: "report.thread.deleteAttachments", action: delete)
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.addSublayer(clip)
+      label.font = .systemFont(ofSize: 12)
+      addSubview(label)
+      addSubview(self.delete)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { 16 }
+    override func layout() {
+      super.layout()
+      var x: CGFloat = 0
+      if let image = TwinSymbols.image("paperclip", pointSize: 12, color: .secondaryLabelColor, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
+        image.apply(to: clip)
+        clip.frame = CGRect(x: 0, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        x = image.size.width + 8
+      }
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+      let d = delete.intrinsicContentSize
+      delete.frame = CGRect(x: label.frame.maxX + 8 - 2, y: (bounds.height - d.height) / 2, width: d.width, height: d.height)
+    }
+  }
+
+  /// The answer field (1 to 4 lines, 8 pt in, on primary at 5 %, r8) and Send, bottoms level.
+  final class Answer: NSView, TwinDialogContent {
+    private let field: NSTextField
+    private let box = NSView()
+    var send: TwinPromptCard.ActionButton? { didSet { oldValue?.removeFromSuperview(); if let send { addSubview(send) } } }
+    init(field: NSTextField) {
+      self.field = field
+      super.init(frame: .zero)
+      box.wantsLayer = true
+      box.layer?.cornerRadius = 8
+      box.layer?.cornerCurve = .continuous
+      addSubview(box)
+      field.removeFromSuperview()
+      box.addSubview(field)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    private var sendWidth: CGFloat { send?.naturalWidth ?? 0 }
+    private func fieldHeight(_ width: CGFloat) -> CGFloat {
+      let w = width - sendWidth - 8 - 16
+      let size = field.cell?.cellSize(forBounds: CGRect(x: 0, y: 0, width: w, height: 1000)) ?? CGSize(width: w, height: 17)
+      return min(max(17, ceil(size.height)), 17 * 4)
+    }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { max(fieldHeight(width) + 16, TwinPromptCard.ActionButton.height) }
+    override func layout() {
+      super.layout()
+      box.layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
+      let fh = fieldHeight(bounds.width)
+      let bw = bounds.width - sendWidth - 8
+      box.frame = CGRect(x: 0, y: bounds.height - fh - 16, width: bw, height: fh + 16)
+      field.frame = CGRect(x: 8, y: 8, width: bw - 16, height: fh)
+      send?.frame = CGRect(x: bounds.width - sendWidth, y: bounds.height - TwinPromptCard.ActionButton.height, width: sendWidth,
+                           height: TwinPromptCard.ActionButton.height)
+    }
+  }
+
+  /// ‹ Your reports at the left, Done at the right.
+  final class ButtonRow: NSView, TwinDialogContent {
+    private let leading: TwinPromptCard.ActionButton, trailing: TwinPromptCard.ActionButton
+    init(leading: TwinPromptCard.ActionButton, trailing: TwinPromptCard.ActionButton) {
+      self.leading = leading; self.trailing = trailing
+      super.init(frame: .zero)
+      addSubview(leading)
+      addSubview(trailing)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat { TwinPromptCard.ActionButton.height }
+    override func layout() {
+      super.layout()
+      let lw = leading.naturalWidth, tw = trailing.naturalWidth
+      leading.frame = CGRect(x: 0, y: 0, width: lw, height: bounds.height)
+      trailing.frame = CGRect(x: bounds.width - tw, y: 0, width: tw, height: bounds.height)
+    }
+  }
+}

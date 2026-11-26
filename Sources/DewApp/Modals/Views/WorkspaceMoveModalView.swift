@@ -25,7 +25,14 @@ struct WorkspaceMoveModalView: View {
     target.tabIDs.first.flatMap { env?.context.tab($0)?.isPrivate } ?? (env?.context.currentWorkspace?.isPrivate ?? false)
   }
 
-  private var workspaces: [WorkspaceSummary] { (env?.context.visibleWorkspaces ?? []).filter { $0.isPrivate == movesPrivatePages } }
+  /// One of the tour's practice pages is among them: those stay in the Playground, so there's nowhere to offer.
+  private var movesPracticePages: Bool {
+    target.tabIDs.contains { PlaygroundPages.isPractice(env?.context.tab($0)?.url) }
+  }
+
+  private var workspaces: [WorkspaceSummary] {
+    movesPracticePages ? [] : (env?.context.visibleWorkspaces ?? []).filter { $0.isPrivate == movesPrivatePages }
+  }
 
   private var options: [ModalOption] {
     workspaces.enumerated().map { index, workspace in
@@ -36,7 +43,8 @@ struct WorkspaceMoveModalView: View {
   }
 
   private func createOption(searchText: String) -> [ModalOption] {
-    [ModalOption(id: createOptionID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
+    if movesPracticePages { return [] }
+    return [ModalOption(id: createOptionID, title: "Create new workspace", icon: .symbol("plus"), applyCircleMask: false, shortcutLabels: ["+"]) {
       guard let env else { return }
       let newWorkspaceID: UUID?
       if searchText.isEmpty, movesPrivatePages {

@@ -1,12 +1,11 @@
 import AppKit
 import DewCore
 
-/// On a new workspace, the new page button made a second New Page row instead of taking over the existing one. The
-/// empty workspace's "+ New Page" button stayed and the New Page showed under it: two New Page rows. The button now
-/// becomes the New Page row (`SidebarRowsBuilder
-/// .loneFreshNewPage`). With the workspace row (the usual layout) and with the workspace column: a new workspace from
-/// the "+" menu, the button clicked, one row in its place; the button again goes to it; given up (Esc), the button is
-/// back; used (an address loaded), the button is back above it, under the hairline.
+/// On a new workspace, the New Page button becomes the new page's row instead of adding a second one under it
+/// (two New Page rows) (`SidebarRowsBuilder.loneFreshNewPage`). With the workspace row (the usual layout) and with the
+/// workspace column: a new workspace from the "+" menu, the button clicked, one row in its place; the button again goes
+/// to it; given up (Esc), the button is back; used (an address loaded), the button is back above it, under the
+/// hairline, with "Drop here to lock" above that until a page is locked.
 extension UISuites {
   func addEmptyWorkspaceNewPageTests(_ s: E2ESuite) {
     for layout in ["workspace row", "workspace column"] {
@@ -60,7 +59,7 @@ extension UISuites {
         try await ctx.waitUntil("given up: the button again", timeout: 3) { !lazySearchOpen() && ws.tabs.isEmpty && rows() == ["create.main"] }
         _ = ctx.capture(w, "\(shot)-3-given-up")
 
-        // Used: an address loaded in it brings the button back above it, under the hairline.
+        // Used: an address loaded in it brings the button back above it, under the hairline (no empty lock drop row at rest).
         await E2EInput.click(at: NSPoint(x: buttonRect.minX + 70, y: buttonRect.midY), in: w)
         try await ctx.waitUntil("Lazy Search on a New Page again", timeout: 3) { lazySearchOpen() && ws.tabs.count == 1 }
         let used = try ctx.unwrap(ws.tabs.first, "the New Page")

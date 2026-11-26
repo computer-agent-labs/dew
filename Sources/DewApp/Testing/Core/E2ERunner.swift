@@ -138,9 +138,8 @@ final class E2ERunner {
         // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
         // reaches the next.
         r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
-        // The capture helper ending, refusing or not answering during the test or its cleanups: why a sampler's samples
-        // stopped early or came from the app.
-        r.log += E2ECaptureHelper.takeNotes().map { "⚠︎ \($0)" }
+        // A screen sampler that couldn't capture on its own connection (once a run): its captures can stall the app.
+        r.log += E2EScreenSampler.takeNotes().map { "⚠︎ \($0)" }
         results.append(r)
         if E2EPrivacy.enabled {
           e2eLog.notice("\(r.status.rawValue, privacy: .public) \(suite.name, privacy: .public)/\(test.name, privacy: .public) \(Int(r.durationMs))ms \(r.reason ?? "", privacy: .private)")
@@ -193,6 +192,8 @@ final class E2ERunner {
                            assertions: [], steps: [], metrics: [], artifacts: [], log: [], tags: test.tags)
     }
     let ctx = E2EContext(runner: self, suiteContext: suiteCtx, test: test.name)
+    // Foreground runs: every test starts with the real pointer at the same neutral spot (`parkRealPointer`).
+    if let was = await E2EInput.parkRealPointer() { ctx.log("real pointer parked at the menu bar's middle; it was at \(was)") }
     E2EScreenshotsAppearActive.refresh()
     let ghostBefore = environment.ghostKeyEvents.count
     let lostBefore = lostClicks
@@ -201,7 +202,7 @@ final class E2ERunner {
     let keyFocusAsksBefore = E2EBackgroundKeyFocus.intercepted
     environment.noteBackgroundActive()   // active already as it starts (background mode)
     let coveredBefore = WindowInput.coveredSpots.count
-    let windowsBefore = E2ELeftoverWindows.open()
+    let windowsBefore = E2ELeftoverWindows.openAtStart()
     let transientsBefore = E2ELeftoverWindows.transients()
     // Not in an explicit suite: a relaunch phase (persist-write) leaves its window's layout on purpose for the next
     // launch to find, and the window saves it as it changes.
@@ -210,7 +211,11 @@ final class E2ERunner {
     let workspacesBefore = suite.explicitOnly ? nil : E2ELeftoverWorkspaces.snapshot()
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
-      defer { ctx.bodyEndedMs = ctx.elapsedMs }
+      self.displayEvidenceEvent("test-start", test: "\(suite.name)/\(test.name)")
+      defer {
+        ctx.bodyEndedMs = ctx.elapsedMs
+        self.displayEvidenceEvent("test-end", test: "\(suite.name)/\(test.name)")
+      }
       try await test.body(ctx)
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
@@ -302,7 +307,7 @@ final class E2ERunner {
       ctx.capture(w, "failure")
     }
     // After the failure's capture, which shows them.
-    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows,
+    for line in await E2ELeftoverWindows.closeLeftovers(after: "\(suite.name)/\(test.name)", before: windowsBefore + ctx.keptOpenWindows.map(E2ELeftoverWindows.Window.init),
                                                         outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     for line in await E2ELeftoverWindows.closeTransients(after: "\(suite.name)/\(test.name)", before: transientsBefore,
                                                          outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
@@ -410,7 +415,7 @@ final class E2ERunner {
     return E2EEnvironmentInfo(appVersion: version, engine: engine.versionDescription, engineIsMock: engineIsMock,
                               macOS: ProcessInfo.processInfo.operatingSystemVersionString, arguments: CommandLine.arguments,
                               pid: ProcessInfo.processInfo.processIdentifier, fixturesURL: fixtures?.baseURL.absoluteString,
-                              inProcessGPU: options.inProcessGPU, hardware: cString(model))
+                              inProcessGPU: options.inProcessGPU, hardware: cString(model), backdrop: E2EBackdropPath.current)
   }
 
   private func writeResults(complete: Bool, exitCode code: Int32? = nil) {
@@ -462,6 +467,15 @@ final class E2ERunner {
     realQuitRequested = true
     realQuit = how
   }
+
+  /// Set by a test (a crash phase: `dew-agent-crash-write`): after results are written the app neither quits nor saves
+  /// anything more. It keeps running as it is, its work going, and writes `kill-requested`; scripts/run-e2e.sh then
+  /// SIGKILLs this pid, as a crash or a force quit ends Dew, and the next launch on the profile finds what that left.
+  /// Only in a launch the script started to end in the kill (`--e2e-kill-expected`, its spec's `PHASE_KILL`): a name
+  /// pattern that picks a crash suite up with others (`dew-agent-*`) runs them as one ordinary launch.
+  private(set) var killRequested = false
+  var killExpected: Bool { options.passthroughSwitches.keys.contains("e2e-kill-expected") }
+  func requestKill() { killRequested = killExpected }
 
   private func quitForReal(code: Int32) async {
     let epochMs = Int(Date().timeIntervalSince1970 * 1000)
@@ -550,12 +564,50 @@ final class E2ERunner {
     }
     """
 
+  private func displayEvidenceEvent(_ event: String, test: String) {
+    guard CommandLine.arguments.contains("--e2e-display-evidence") else { return }
+    let file = outputDirectory.appendingPathComponent("display-tests.tsv")
+    let prefix = "--e2e-front-display="
+    let expected = CommandLine.arguments.first { $0.hasPrefix(prefix) }
+      .flatMap { UUID(uuidString: String($0.dropFirst(prefix.count))) }
+    var key = NSApp.keyWindow == nil ? "none" : "other"
+    if let expected, let number = NSApp.keyWindow?.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+       number.uint32Value == CGMainDisplayID(),
+       let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue(),
+       UUID(uuidString: CFUUIDCreateString(nil, uuid) as String) == expected {
+      key = "primary"
+    }
+    let line = "\(e2eNowNs())\t\(event)\t\(test)\t\(NSApp.isActive)\t\(environment.focusIntervals.count)\t\(key)\n"
+    if let handle = try? FileHandle(forWritingTo: file) {
+      defer { try? handle.close() }
+      _ = try? handle.seekToEnd()
+      try? handle.write(contentsOf: Data(line.utf8))
+    } else {
+      try? line.write(to: file, atomically: true, encoding: .utf8)
+    }
+  }
+
   private func finish(exitCode code: Int32, note: String? = nil) async {
     guard !finished else { return }
     finished = true
+    E2EHiddenDisplay.current?.finish()
+    displayEvidenceEvent("finish", test: "-")
     if let note { e2eLog.error("\(note, privacy: .public)") }
     writeResults(complete: true, exitCode: code)
     try? "\(code)\n".write(to: outputDirectory.appendingPathComponent("done"), atomically: true, encoding: .utf8)
+    if killRequested {
+      // No applicationWillTerminate, no engine shutdown, no browser closed: nothing a quit would do. The script kills
+      // this pid within a second of the marker; if it never does, the launch ends on its own and the script says so.
+      let notKilled = outputDirectory.appendingPathComponent("kill-not-received")
+      Thread.detachNewThread {
+        Thread.sleep(forTimeInterval: 30)
+        try? "no SIGKILL 30 s after kill-requested\n".write(to: notKilled, atomically: true, encoding: .utf8)
+        _exit(4)
+      }
+      let epochMs = Int(Date().timeIntervalSince1970 * 1000)
+      try? "\(epochMs)\n".write(to: outputDirectory.appendingPathComponent("kill-requested"), atomically: true, encoding: .utf8)
+      return
+    }
     if realQuitRequested {
       for (_, o) in retained { (o as? E2EBrowser)?.handle.close(force: true) }
       retained.removeAll()

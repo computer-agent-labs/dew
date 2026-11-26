@@ -24,6 +24,9 @@ NS_SWIFT_UI_ACTOR
     didOpenChild:(DewBrowser*)child
      disposition:(DewDisposition)disposition
         features:(DewPopupFeatures*)features;
+/// A link Chromium opens by its address with no `window.opener` (`OnOpenURLFromTab`: a ⌘-, ⇧-, ⌘⌥- or middle-click),
+/// after `willOpenURL` allowed it. YES: the app opened it as a page of its own; NO: the browser makes it its child.
+- (BOOL)browser:(DewBrowser*)browser opensURLInNewPage:(NSURL*)url disposition:(DewDisposition)disposition;
 - (DewNavigationPolicy)browser:(DewBrowser*)browser
       decidePolicyForURL:(NSURL*)url
              isMainFrame:(BOOL)isMainFrame
@@ -55,6 +58,10 @@ NS_SWIFT_UI_ACTOR
                      origin:(nullable NSURL*)origin
                 isMainFrame:(BOOL)isMainFrame;
 @optional
+/// A committed content-view resize or a change in whether the browser is shown.
+- (void)browserPageWidthFitViewportChanged:(DewBrowser*)browser;
+/// Chromium released temporary fit at navigation or in response to another zoom.
+- (void)browser:(DewBrowser*)browser didEndPageWidthFitForManualZoom:(BOOL)manualZoom;
 /// A device chooser (Chromium patch 0018); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsDeviceChooser:(DewDeviceChooserRequest*)request;
 /// A question about files (Chromium patch 0018); unimplemented → dismissed.
@@ -77,12 +84,16 @@ NS_SWIFT_UI_ACTOR
 /// The view to embed. Stable for the browser's lifetime.
 @property(nonatomic, readonly) NSView* hostView;
 @property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
+/// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
+@property(nonatomic) BOOL skipsSimpleSubframePolicy;
 /// True for helper browsers the engine uses internally (never shown to the app).
 @property(nonatomic, readonly) BOOL isInternal;
 
 // State (see BrowserState in the engine contract).
 @property(nonatomic, readonly, copy, nullable) NSURL* url;
 @property(nonatomic, readonly, copy) NSString* title;
+/// The URL that was current when `title` last changed (nil until a title arrives for the current document).
+@property(nonatomic, readonly, copy, nullable) NSURL* titleURL;
 @property(nonatomic, readonly) BOOL isLoading;
 @property(nonatomic, readonly) double progress;
 @property(nonatomic, readonly) BOOL canGoBack;
@@ -119,6 +130,10 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL underBarShowsTop;
 /// `pageBackgroundColor` is the default canvas: the page sets no background of its own.
 @property(nonatomic, readonly) BOOL pageBackgroundIsDefault;
+/// The request the delegate's `decidePolicyForURL:` is asked about: its method, uppercase ("GET", "POST", "HEAD"…),
+/// and whether it has a body. Valid during that call.
+@property(nonatomic, readonly, copy) NSString* policyMethod;
+@property(nonatomic, readonly) BOOL policyHasBody;
 /// The accepted top capture saw only the window's default background while the page was loading.
 @property(nonatomic, readonly) BOOL topEdgeIsProvisional;
 /// The page's background colour (body / root, else the default canvas colour).
@@ -206,6 +221,10 @@ NS_SWIFT_UI_ACTOR
 - (void)find:(NSString*)text forward:(BOOL)forward matchCase:(BOOL)matchCase findNext:(BOOL)findNext;
 - (void)stopFindingClearSelection:(BOOL)clearSelection;
 - (void)setZoomLevel:(double)level;
+@property(nonatomic, readonly) BOOL supportsPageWidthFit;
+@property(nonatomic, readonly) BOOL pageWidthFitVisible;
+@property(nonatomic, readonly) NSSize pageWidthFitViewport;
+- (BOOL)setPageWidthFitFactor:(double)factor;
 /// Chromium auto-resize (hosted extension popups): the page lays out between these sizes and reports the size it
 /// wants in `autoSize`. Calling it again applies new bounds.
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;
@@ -219,6 +238,9 @@ NS_SWIFT_UI_ACTOR
 - (void)evaluateJavaScript:(NSString*)script
                userGesture:(BOOL)userGesture
                 completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
+/// Reads up to 4000 characters of visible text from the main frame directly via renderer IPC (no DevTools session /
+/// V8 Inspector attach) for Translator page-language detection. Completion receives nil if the browser/frame is unavailable.
+- (void)sampleLanguageTextWithCompletion:(void (^)(NSString* _Nullable text))completion;
 /// Runs `script` in the main world of each of the page's frames whose URL `match` accepts (out-of-process frames too),
 /// straight from the browser process (`CefFrame::ExecuteJavaScript`): no other frame's script sees it. Fire and forget;
 /// returns how many frames it was sent to.
@@ -276,6 +298,11 @@ NS_SWIFT_UI_ACTOR
 - (NSDictionary<NSString*, id>*)debugInfo;
 /// View + layer tree around the host view and inside the ghost window (diagnostics).
 - (NSString*)viewTreeDump;
+@end
+
+@interface DewBrowser (ShownContextMenu)
+/// Test hook: the page context menu being shown now, if any (a test closes the menu it opened).
++ (nullable NSMenu*)testShownContextMenu;
 @end
 
 NS_ASSUME_NONNULL_END

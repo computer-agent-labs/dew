@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreGraphics
 import DewCore
+import UserNotifications
 
 // Swift wrappers conforming Dew* request objects to the engine contract protocols.
 
@@ -38,6 +39,36 @@ final class CEFPermissionRequest: PermissionRequest {
     case .allow: core.respond(with: .allow, remember: remember)
     case .deny: core.respond(with: .deny, remember: remember)
     case .dismiss: core.respond(with: .dismiss, remember: remember)
+    }
+  }
+}
+
+/// macOS's question about notifications, at launch: with patch 0038 Chromium posts sites' banners through
+/// UNUserNotificationCenter, which (unlike NSUserNotificationCenter) never asks macOS by itself, so Dew asks once at
+/// launch while macOS hasn't been asked for this Dew, as Chrome's own old-API connection does at its launch. Once
+/// decided, nothing is asked again (System Settings changes it).
+@MainActor
+enum SiteNotificationsAuthorization {
+  /// Tests: macOS's answer for this Dew as read at launch, and whether Dew asked then (nil: not read, no patch 0038).
+  static private(set) var launchStatus: UNAuthorizationStatus?
+  static private(set) var askedAtLaunch = false
+
+  static func askAtLaunchIfUndecided() {
+    guard DewEngineCore.siteNotificationsUseUserNotifications() else { return }
+    let center = UNUserNotificationCenter.current()
+    center.getNotificationSettings { settings in
+      let status = settings.authorizationStatus
+      let ask = status == .notDetermined
+      Task { @MainActor in
+        launchStatus = status
+        askedAtLaunch = ask
+        DewEngineCore.logLine("notifications: macOS's answer at launch \(status.rawValue)\(ask ? "; asking" : "")")
+      }
+      guard ask else { return }
+      center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+        let detail = error.map { " (\($0.localizedDescription))" } ?? ""
+        Task { @MainActor in DewEngineCore.logLine("notifications: macOS answered \(granted ? "allowed" : "not allowed")\(detail)") }
+      }
     }
   }
 }
@@ -87,7 +118,10 @@ final class CEFCertificateErrorRequest: CertificateErrorRequest {
   var url: URL? { core.url }
   var errorCode: Int { core.errorCode }
   var errorDescription: String { core.errorDescription }
-  func respond(proceed: Bool) { core.respondProceed(proceed) }
+  var canProceed: Bool { !core.strict }
+  var certificate: Data? { core.serverCertificate }
+  /// No: Chromium commits its error page at the failed address, Dew's warning over it (Chrome's committed interstitial).
+  func respond(proceed: Bool) { core.respondProceed(proceed && canProceed) }
 }
 
 @MainActor
@@ -288,6 +322,21 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
 final class CEFDownloadItem: DownloadItem {
   let core: DewDownload
   init(core: DewDownload) { self.core = core }
+
+  /// Finder's progress bar on the file, as Chrome's download status updater would show it: Chrome's own shows none in
+  /// Dew, since it shows one only while it writes "name.crdownload" and CEF writes Dew's downloads under their final
+  /// name. Shown while in progress (paused too) and not flagged; taken down at the end or a flag. A path that is a
+  /// ".crdownload" is Chrome's own to show (an engine that writes one), so Dew shows none.
+  private lazy var finder = FinderDownloadProgress { [weak self] in self?.cancel() }
+  func refreshFinder() {
+    switch state {
+    case .inProgress, .paused:
+      guard danger == .none, let file = destination, !file.path.hasSuffix(DownloadNaming.partialSuffix) else { return finder.end() }
+      finder.update(file: file, received: receivedBytes, total: totalBytes)
+    case .completed, .cancelled, .failed:
+      finder.end()
+    }
+  }
   var id: Int { core.identifier }
   var url: URL? { core.url }
   var suggestedFilename: String { core.suggestedFilename }

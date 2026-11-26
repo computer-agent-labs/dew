@@ -41,27 +41,51 @@ public final class MockBrowserEngine: BrowserEngine {
   func forget(_ handle: MockBrowserHandle) { browsers[handle.id] = nil }
 
   func makeChild(of parent: MockBrowserHandle, url: URL?) -> MockBrowserHandle {
-    let child = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: parent.profile), engine: self)
+    let child = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: parent.profile, engine: parent.pageEngine), engine: self)
     browsers[child.id] = child
     return child
   }
 
   public func setUserScripts(_ scripts: [UserScript]) { userScripts = scripts }
   public private(set) var clearedProfiles: [ProfileKind] = []
-  public func clearBrowsingData(profile: ProfileKind, since: Date?) async {
+  /// A controlled completion boundary for tests of an account switch during a data clear.
+  public var didClearData: (@MainActor () -> Void)?
+  /// Hosts that only allow secure connections, by profile (`requiresSecureConnections`), and the questions asked.
+  public var secureOnlyHosts: [ProfileKind: Set<String>] = [:]
+  public private(set) var secureConnectionQuestions: [(host: String, profile: ProfileKind)] = []
+
+  public func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool {
+    secureConnectionQuestions.append((host, profile))
+    return secureOnlyHosts[profile]?.contains(host) == true
+  }
+
+  public func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult {
     clearedProfiles.append(profile)
-    if since == nil { cookieStores[profile] = nil }
+    cookieStores[profile] = nil
+    didClearData?()
+    return .cleared
+  }
+  public func clearCookies(profile: ProfileKind) async -> Bool {
+    cookieStores[profile] = nil
+    didClearData?()
+    return true
   }
   public func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int { cookies.count }
   /// In-memory cookie stores (`importCookies` / `allCookies`), per profile.
   public private(set) var cookieStores: [ProfileKind: [CookieRecord.Key: CookieRecord]] = [:]
   /// Cookies `importCookies` refuses (tests of engine rejections).
   public var rejectCookie: (@MainActor (CookieRecord) -> Bool)?
+  /// `importCookies` calls so far.
+  public private(set) var importCookiesCalls = 0
+  /// A cookie a page sets right after `importCookies` wrote this one (tests of a write racing a page).
+  public var cookieSetAfterImport: (@MainActor (CookieRecord) -> CookieRecord?)?
   public func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
+    importCookiesCalls += 1
     var stored = 0
     for cookie in cookies where rejectCookie?(cookie) != true {
       cookieStores[profile, default: [:]][cookie.key] = cookie
       stored += 1
+      if let set = cookieSetAfterImport?(cookie) { cookieStores[profile, default: [:]][set.key] = set }
     }
     return stored
   }
@@ -100,9 +124,12 @@ public final class MockBrowserEngine: BrowserEngine {
   }
   public func deleteProfileData(_ profile: ProfileKind) async {}
   public private(set) var deletedWebsiteData: [(sites: [String], profile: ProfileKind)] = []
-  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async {
+  @discardableResult
+  public func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult {
     deletedWebsiteData.append((sites, profile))
     cookieStores[profile] = cookieStores[profile]?.filter { !WebsiteDataCatalog.cookie(domain: $0.value.domain, isIn: Set(sites)) }
+    didClearData?()
+    return .cleared
   }
   /// Last values passed to the profile-wide settings (nil = never set).
   public private(set) var thirdPartyCookiesAllowed: Bool?
@@ -111,6 +138,8 @@ public final class MockBrowserEngine: BrowserEngine {
   public private(set) var defaultContentSettings: [ContentSettingKind: ContentSettingValue] = [:]
   public func setThirdPartyCookiesAllowed(_ allowed: Bool) { thirdPartyCookiesAllowed = allowed }
   public func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) { defaultContentSettings[kind] = value }
+  public private(set) var protectedPlaybackWatch = false
+  public func setProtectedPlaybackWatch(_ on: Bool) { protectedPlaybackWatch = on }
   /// Accounts whose profiles were switched to, in order (tests).
   public private(set) var switchedProfiles: [String] = []
   public func closeAccountProfiles() async {
@@ -176,6 +205,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// Like the CEF engine: `-id` once the underlying browser is detached (see `simulateIdentifierDetached`).
   public var id: BrowserID { identifierDetached ? BrowserID(-registeredID.rawValue) : registeredID }
   public let profile: ProfileKind
+  /// The engine its config asked for (`BrowserConfig.engine`): a mock engine standing in for WebKit makes WebKit pages.
+  public let pageEngine: PageEngine
+  public var capabilities: PageCapabilities { pageEngine == .webkit ? .none : .engine }
   public let view: NSView
   public weak var delegate: (any BrowserHandleDelegate)?
   public private(set) var state = BrowserState()
@@ -189,16 +221,19 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public private(set) var ignoresMouseMoves = false
   public private(set) var isClosed = false
   public private(set) var evaluatedScripts: [String] = []
+  /// Explicit initial document titles by URL (tests simulating placeholder titles like `"Slack"` on load).
+  public var pageTitles: [URL: String] = [:]
+  private var pendingFields: BrowserState.Fields = []
   private var findText = ""
   private var findOrdinal = 0
 
   init(config: BrowserConfig, engine: MockBrowserEngine) {
     registeredID = BrowserID(Self.nextID); Self.nextID += 1
     profile = config.profile
+    pageEngine = config.engine
     self.engine = engine
     initialURL = config.initialURL
     let page = MockPageView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-    page.backgroundColorValue = config.backgroundColor
     view = page
     page.handle = self
     isVisible = !config.startsHidden
@@ -216,9 +251,19 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: false, isRedirect: false, transition: "typed"))
   }
 
+  /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
+  /// without one throws as an engine without DevTools.
+  public var devToolsAnswers: [String: String] = [:]
+  public func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    guard let answer = devToolsAnswers[method] else { throw DevToolsUnavailable() }
+    return answer
+  }
+
   /// A navigation the page or its server started (a server redirect by default): decided as such, then loaded.
-  public func simulateNavigation(to url: URL, userGesture: Bool = false, isRedirect: Bool = true) {
-    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: userGesture, isRedirect: isRedirect, transition: "link"))
+  public func simulateNavigation(to url: URL, userGesture: Bool = false, isRedirect: Bool = true, method: String = "GET", hasBody: Bool = false,
+                                 transition: String = "link") {
+    navigate(NavigationRequest(url: url, isMainFrame: true, userGesture: userGesture, isRedirect: isRedirect, transition: transition,
+                               method: method, hasBody: hasBody))
   }
 
   private func navigate(_ request: NavigationRequest) {
@@ -234,7 +279,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     }
     state.pendingNavigationURL = url
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: request.method.uppercased() == "POST")
       return
     }
     if url.host() == "pending.test" {
@@ -257,6 +302,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     // Like the CEF engine (`onLoadStartMainFrame`): the new page's colours come with it, and the previous page's are
     // cleared before the new document is announced.
     state.documentURL = url
+    state.titleURL = nil
     state.themeColor = nil
     state.pageTopColor = nil
     state.pageTopEdge = nil
@@ -284,6 +330,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if url.host() == "stalled.test" {
       // Its HTML is in, and one of its resources never finishes: loading for ever.
       state.title = MockPage.title(for: url)
+      state.titleURL = url
       state.mainContentLoadedAt = Date()
       notify([.title, .content])
       return
@@ -330,7 +377,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       (view as? MockPageView)?.render(title: "", url: url, error: code)
       return
     }
-    state.title = entry.title
+    let title = pageTitles[entry.url] ?? entry.title
+    state.title = title
+    state.titleURL = entry.url
     state.faviconURL = MockPage.faviconURL(for: url)
     // Most real pages have a white top and no theme-color; a few hosts get a colourful one (Magic theme testing).
     state.themeColor = MockPage.hasThemeColor(url) ? MockPage.themeColor(for: url) : nil
@@ -381,7 +430,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.progress = 0.1
     notify([.loading, .content])
     if let host = url.host(), engine?.unreachableHosts.contains(host) == true {
-      failUnreachable(url)
+      failUnreachable(url, isPost: error.isPost)
     } else {
       startLoad(url)
     }
@@ -399,15 +448,15 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
 
   /// A load to a server that's down: ERR_CONNECTION_REFUSED after the engine's load time, nothing committed (the error
-  /// replaces what the page showed, as Chromium's error page does).
-  private func failUnreachable(_ url: URL) {
+  /// replaces what the page showed, as Chromium's error page does). `isPost`: it was a form's POST (`LoadError.isPost`).
+  private func failUnreachable(_ url: URL, isPost: Bool = false) {
     loadTask?.cancel()
     state.isLoading = true
     state.progress = 0.1
     notify(.loading)
     let fail = { @MainActor [weak self] in
       guard let self else { return }
-      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url)
+      self.state.lastError = LoadError(code: -102, description: "ERR_CONNECTION_REFUSED", failedURL: url, isPost: isPost)
       self.state.loadFailureCount += 1
       self.state.navigationPendingSince = nil
       self.state.pendingNavigationURL = nil
@@ -472,11 +521,18 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   public func setIgnoresMouseMoves(_ ignore: Bool) { ignoresMouseMoves = ignore }
   public func exitFullscreen() {
-    guard state.isFullscreen else { return }
+    guard state.isFullscreen || state.isInOwnFullscreenWindow else { return }
     state.isFullscreen = false
+    state.isInOwnFullscreenWindow = false
     notify(.fullscreen)
   }
   public func focusContent() { view.window?.makeFirstResponder(view) }
+  /// Automatic focus asks (`focusContent(unlessMovedFrom:)`) so far; the mock is always shown, so it takes the keyboard.
+  public private(set) var automaticFocusAsks = 0
+  public func focusContent(unlessMovedFrom responder: NSResponder?) {
+    automaticFocusAsks += 1
+    focusContent()
+  }
 
   // MARK: Find
 
@@ -539,8 +595,9 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
       while Date() < busyUntil {}
     }
     if let scriptResult, let result = scriptResult(script) { return result }
-    // A comeback's wait for two frames (`PageComebacks.twoFrames`): drawn, unless the page has no document.
-    if script == PageComebacks.twoFrames { return state.isDiscarded || isClosed ? nil : "1" }
+    // A comeback's wait for two frames (`PageComebacks.twoFrames`), an engine switch's (`TabRuntime.drawnAfterContent`):
+    // drawn, unless the page has no document.
+    if script == PageComebacks.twoFrames || script == TabRuntime.drawnAfterContent { return state.isDiscarded || isClosed ? nil : "1" }
     if script.contains("document.title") { return "\"\(state.title)\"" }
     if script.contains("location.href") { return "\"\(state.url?.absoluteString ?? "")\"" }
     return nil
@@ -610,11 +667,45 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
+  /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
+  public func simulateLoadError(code: Int, url: URL) {
+    state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
+    state.loadFailureCount += 1
+    state.isLoading = false
+    notify([.loading, .content])
+  }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.
-  public func simulateAddressChange(to url: URL) {
+  /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
+  public func simulateAddressChange(to url: URL, deliver: Bool = true) {
     if history.indices.contains(index) { history[index].url = url } else { history = [(url, MockPage.title(for: url))]; index = 0 }
     state.url = url
-    notify(.url)
+    if deliver {
+      let fields = pendingFields.union(.url)
+      pendingFields = []
+      notify(fields)
+    } else {
+      pendingFields.insert(.url)
+    }
+  }
+  /// The page updates `document.title` after a load or `history.pushState` (CEF `OnTitleChange`).
+  /// `deliver: false` holds the notification back to simulate CEF coalescing callbacks in one run-loop turn.
+  public func simulateTitleChange(_ title: String, deliver: Bool = true) {
+    if history.indices.contains(index) { history[index].title = title }
+    state.title = title
+    state.titleURL = state.url
+    if deliver {
+      let fields = pendingFields.union(.title)
+      pendingFields = []
+      notify(fields)
+    } else {
+      pendingFields.insert(.title)
+    }
+  }
+  /// A subframe starts or finishes loading inside the current main document (no `browserDidStartMainDocument`).
+  public func simulateSubframeLoading(_ loading: Bool) {
+    state.isLoading = loading
+    state.progress = loading ? 0.5 : 1
+    notify(.loading)
   }
   /// The pointer entered (`url`) or left (nil) a link (CEF `OnStatusMessage`).
   public func simulateHoverLink(_ url: URL?) { delegate?.browser(self, didHoverLink: url) }
@@ -735,6 +826,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.focus)
   }
 
+  /// Simulates Chromium's generic loading-state flip (e.g. a subframe load on the same document).
+  public func simulateLoading(_ loading: Bool, progress: Double? = nil) {
+    state.isLoading = loading
+    if let progress { state.progress = progress }
+    notify(.loading)
+  }
+
   /// A main-frame navigation cancelled before it committed, as the CEF engine reports ERR_ABORTED.
   public func simulateNavigationCancelled() { delegate?.browserDidCancelMainFrameNavigation(self) }
 
@@ -768,6 +866,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   public func simulateHTMLFullscreen(_ on: Bool) {
     state.isFullscreen = on
+    notify(.fullscreen)
+  }
+
+  /// Fullscreen in the engine's own window, as WebKit shows it: `fullscreen` false with `window` true is that window
+  /// still taking the page back.
+  public func simulateOwnFullscreenWindow(fullscreen: Bool, window: Bool) {
+    state.isFullscreen = fullscreen
+    state.isInOwnFullscreenWindow = window
     notify(.fullscreen)
   }
 
@@ -812,7 +918,6 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 @MainActor
 final class MockPageView: NSView {
   weak var handle: MockBrowserHandle?
-  var backgroundColorValue = RGBA(r: 1, g: 1, b: 1)
   private var title = ""
   private var url: URL?
   private var errorCode: Int?
@@ -883,6 +988,12 @@ public enum MockPage {
   public static let loremIpsum = "Dew mock page. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."
 
   public static func title(for url: URL) -> String {
+    // A page kept in its own address (`data:text/html`, like the tour's practice pages) has the `<title>` written in
+    // it, as an engine reads it.
+    if url.scheme == "data", let html = url.absoluteString.removingPercentEncoding, let open = html.range(of: "<title>"),
+       let close = html.range(of: "</title>", range: open.upperBound..<html.endIndex), open.upperBound < close.lowerBound {
+      return String(html[open.upperBound..<close.lowerBound])
+    }
     guard let host = url.host(), !host.isEmpty else { return url.absoluteString }
     var name = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     if let dot = name.firstIndex(of: ".") { name = String(name[..<dot]) }

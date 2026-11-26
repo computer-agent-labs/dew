@@ -378,12 +378,6 @@ final class MainWindow: StaysClosedWindow {
     if let event = fallback(event) { super.sendEvent(event) }
   }
 
-  /// Edit ▸ Undo / ⌘Z: text views and web content earlier in the responder chain keep their own undo; past them the
-  /// action must reach `AppDelegate.undo(_:)` (Dew undo stack) instead of NSWindow's empty undo manager.
-  override func responds(to aSelector: Selector!) -> Bool {
-    if aSelector == Selector(("undo:")) || aSelector == Selector(("redo:")) { return false }
-    return super.responds(to: aSelector)
-  }
   override var canBecomeKey: Bool { !isClosed }
 
   /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
@@ -393,6 +387,9 @@ final class MainWindow: StaysClosedWindow {
   /// (no caller does: the first window shows in `didFinishLaunching`, others from events or tasks), the next pass's commit
   /// would end the count, taking in that frame too.
   private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
+  /// True while this window was pre-ordered before `CefInitialize()` as an early native launch frame (`main.swift`):
+  /// ordering it in then must not arm `firstFrameObserver` before `MainWindowController` attaches `RootHostingView`.
+  var isEarlySplash = false
   /// The turn the window was first ordered in has committed its frame (E2E waits for it).
   private(set) var firstFrameCommitted = false
   private var firstFrameObserver: CFRunLoopObserver?
@@ -400,12 +397,12 @@ final class MainWindow: StaysClosedWindow {
   func noteRootLayoutToFirstFrame(size: CGSize, ms: Double) {
     guard !firstFrameCommitted else { return }
     rootLayoutsToFirstFrame.append((size, ms))
-    if isVisible { armFirstFrameEnd() }
+    if isVisible, !isEarlySplash { armFirstFrameEnd() }
   }
 
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     super.order(place, relativeTo: otherWin)
-    if place != .out, isVisible { armFirstFrameEnd() }
+    if place != .out, isVisible, !isEarlySplash { armFirstFrameEnd() }
   }
 
   private func armFirstFrameEnd() {

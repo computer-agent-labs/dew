@@ -15,7 +15,7 @@ final class UISuites: E2ESuiteProvider {
     }, E2ESuite("mission-control", explicitOnly: true) { s in
       s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
       addMissionControlTests(s)
-    }, persistWrite(), persistVerify()]
+    }, persistWrite(), persistVerify()] + windowRelaunchSuites()
   }
 
   private func ui() -> E2ESuite {
@@ -67,24 +67,12 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.press("w", modifiers: .command, in: w)   // closing the last tab → the previous one becomes active
         try await ctx.waitUntil("last tab removed", timeout: 3) { ctx.tab(d, o[2]) == nil }
         ctx.expectEqual(d.e2eActiveTabID(), o[0], "closing the last tab selects the previous one")
-        let undoTarget = NSApp.target(forAction: Selector(("undo:")), to: nil, from: nil).map { String(describing: type(of: $0)) } ?? "nil"
-        ctx.log("⌘Z → undo: resolves to \(undoTarget); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        // The page shown after the switch takes the keyboard focus on the next turn: once it has it, Edit ▸ Undo is
-        // the page's own undo (as in any browser); ⌘Z itself still reaches the app's (checked below).
-        let pageFocused = w.firstResponder.map { String(describing: type(of: $0)) } == "RenderWidgetHostViewCocoa"
-        ctx.expect(undoTarget == "AppDelegate" || pageFocused, "Edit ▸ Undo (⌘Z) reaches the app's undo (responder chain) until the page takes the focus",
-                   "undo: resolves to \(undoTarget)")
+        ctx.log("⌘Z: first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Whether the next page has the keyboard yet or not, ⌘Z is Dew's undo there (Edit ▸ Undo too: UIEditUndoMenuTests).
         await E2EInput.press("z", modifiers: .command, in: w)
-        if await ctx.poll(timeout: 1.5, { ctx.tab(d, o[2]) != nil }) {
-          await E2EInput.press("z", modifiers: .command, in: w)
-          try await ctx.waitUntil("second ⌘Z restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
-        } else {
-          ctx.expect(false, "⌘Z restores the last closed tab", "no effect; verifying undo semantics through the app's undo action instead")
-          await d.e2eUndo()
-          try await ctx.waitUntil("undo restores the last closed tab", timeout: 3) { ctx.tab(d, o[2]) != nil }
-          await d.e2eUndo()
-          try await ctx.waitUntil("second undo restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
-        }
+        try await ctx.waitUntil("⌘Z restores the last closed tab", timeout: 3) { ctx.tab(d, o[2]) != nil }
+        await E2EInput.press("z", modifiers: .command, in: w)
+        try await ctx.waitUntil("second ⌘Z restores the first closed tab", timeout: 3) { ctx.tab(d, o[1]) != nil }
         ctx.expectEqual(ctx.order(d, t.ws), o, "⌘Z restores the original positions")
         ctx.checkTree(d, "after ⌘Z")
         await ctx.checkPersisted(d, "after ⌘Z")
@@ -1030,6 +1018,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
       addDragRegionTests(s)
 
+      // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
+      addLocalProjectTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
@@ -1061,6 +1052,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The Side section follows Main and grows with its pages up to 70 % of the window (UISidebarSideSectionTests.swift)
       addSideSectionTests(s)
+      // A side page dropped on a main page's row attaches to it (UISidebarAttachSideTests.swift)
+      addAttachSideTests(s)
 
       // MARK: A page dragged above Main's first page lands at its top (UISidebarDragOvershootTests.swift)
       addDragOvershootTests(s)
@@ -1123,6 +1116,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Mini-window: D / ⌘W mark its page as done (UIMiniWindowShortcutTests.swift)
       addMiniWindowShortcutTests(s)
 
+      // MARK: Edit ▸ Undo: Dew's last step or a field's typing, one item (UIEditUndoMenuTests.swift)
+      addEditUndoMenuTests(s)
+
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
 
@@ -1155,6 +1151,8 @@ final class UISuites: E2ESuiteProvider {
       addMagicPaletteTests(s)
       // MARK: The Custom theme's picker (UIThemePickerTests.swift)
       addThemePickerTests(s)
+      // MARK: Settings' search: the title row's field, its results and the jump (UISettingsSearchTests.swift)
+      addSettingsSearchTests(s)
       addDiscardTests(s)
       // MARK: A freed page comes back with its last picture (UICrashNoteComebackTests.swift)
       addComebackTests(s)
@@ -1204,6 +1202,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The top bar's downloads glyph takes progress 4 times a second (UIDownloadsGlyphTests.swift)
       addDownloadsGlyphTests(s)
+      // MARK: Tips: hints as toasts and card models, the tour in the Playground; run with --hints (UIHintsTests.swift)
+      addHintsTests(s)
 
       // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
       addHistoryTests(s)
@@ -1306,6 +1306,8 @@ final class UISuites: E2ESuiteProvider {
       addSwitchTurnTests(s)
       // MARK: ⌘→ puts the side page in the side card in the open's own pass (UISplitOpenStepTests.swift)
       addSplitOpenStepTests(s)
+      // MARK: The side page dragged by its address onto the main card goes to Main (UISidePageAddressDragTests.swift)
+      addSidePageAddressDragTests(s)
       // MARK: A click on the split divider keeps the chosen width (UISplitDividerTests.swift)
       addSplitDividerTests(s)
 
@@ -1340,6 +1342,8 @@ final class UISuites: E2ESuiteProvider {
       addWorkspaceProfileTests(s)
       // MARK: The Workspaces sheet: every workspace's pages; go to one, drag one to another workspace (UIWorkspaceOverviewTests.swift)
       addWorkspaceOverviewTests(s)
+      // MARK: Dew's own workspaces' glyphs, rest and hovered (UISpecialWorkspaceIconsTests.swift)
+      addSpecialWorkspaceIconTests(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)
@@ -1362,6 +1366,8 @@ final class UISuites: E2ESuiteProvider {
       addWindowsTests(s)
       // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
       addLaunchFrameTests(s)
+      // MARK: The page is laid out at its card's inner size in every layout (UIPageViewportTests.swift)
+      addPageViewportTests(s)
       // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
       addLaunchAfterShowTests(s)
       // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
@@ -1374,6 +1380,8 @@ final class UISuites: E2ESuiteProvider {
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
       addMemoryPressureTests(s)
+      // MARK: Marking a page as done shows the next one loaded (UIPageAfterClosingTests.swift)
+      addPageAfterClosingTests(s)
       // MARK: A freed page's row greys without its fade's frames while Dew is unseen and not in front (UIUnseenRowFadeTests.swift)
       addUnseenRowFadeTests(s)
       // MARK: A page's dialog and a crashed page's reload (UIStabilityTests.swift)
@@ -1419,6 +1427,8 @@ final class UISuites: E2ESuiteProvider {
                                  "incognitoURLs": urls.map(\.absoluteString).joined(separator: " ")])
         ctx.log("incognito workspace at \(app.library.workspaces.firstIndex(of: ws) ?? -1) in the rail, \(tabs.count) pages")
       }
+      // Dew Agent's: a run going when Dew quits, a report on a side page (Private/).
+      s.addTests(at: "beforeTree")
       s.test("shell: build and record the tree, then quit through applicationWillTerminate", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()
         _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])], keep: true)
@@ -1564,6 +1574,8 @@ final class UISuites: E2ESuiteProvider {
         ctx.expect(!summary.appCrashed, "the app itself didn't crash")
         ctx.expectEqual(CrashReports.lastRun(in: app.defaults)?.pid, ProcessInfo.processInfo.processIdentifier, "this launch is on record now")
       }
+      // After the tree's checks: Dew Agent's run cut off by the quit (Private/).
+      s.addTests(at: "afterTree")
       // Last: it closes the restored second window.
       addWindowsPersistVerifyTest(s)
     }

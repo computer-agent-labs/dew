@@ -8,29 +8,52 @@ import SwiftUI
 /// `.allowsHitTesting(false)` here: on a container it also switches off the cards' ✕, action pills, hover fan-out and
 /// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
+  /// Optional override used by `ToastLayerRoot` so the last toast stays rendered while sliding out on Core Animation.
+  var displayedToasts: [Toast]? = nil
+  /// When true (`ToastLayerRoot`), the empty↔non-empty slide-in/out spring runs on `ToastHostingView`'s Core Animation
+  /// layer rather than SwiftUI's `.move(edge: .bottom)` transition (zero main-thread layout/preference frames per slide).
+  var slidesInCoreAnimation: Bool = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
-  private var toasts: [Toast] { app.toasts.visibleToasts }
+  private var toasts: [Toast] { displayedToasts ?? app.toasts.visibleToasts }
 
   var body: some View {
-    VStack(spacing: 0) {
-      Spacer(minLength: 0)
-
-      if !toasts.isEmpty {
-        ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
-                   glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 }, onClearAll: { app.toasts.clearAll() }) { toast in
-          ToastCardView(toast: toast)
+    if slidesInCoreAnimation {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { _ in },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
         }
-        .transition(.move(edge: .bottom))
       }
-    }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("content.toastStack")
+    } else {
+      VStack(spacing: 0) {
+        Spacer(minLength: 0)
+
+        if !toasts.isEmpty {
+          ToastStack(items: toasts, hovered: app.toasts.isHovered, showsClearAll: app.toasts.showsClearAll,
+                     glass: palette.glassFrame, onHover: { app.toasts.isHovered = $0 && !app.toasts.toasts.isEmpty },
+                     onClearAll: { app.toasts.clearAll() }) { toast in
+            ToastCardView(toast: toast)
+          }
+          .onDisappear { app.toasts.resetHoverIfEmpty() }
+          .transition(.move(edge: .bottom))
+        }
+      }
 #if DEW_E2E
-    .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
+      .modifier(ToastSlideProbe(progress: toasts.isEmpty ? 0 : 1))
 #endif
-    .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .accessibilityIdentifier("content.toastStack")
+      .animationWrapper(.spring(dampingFraction: 0.55), value: toasts.isEmpty)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .accessibilityIdentifier("content.toastStack")
+    }
   }
 }
 
@@ -39,6 +62,8 @@ private struct ToastCardView: View {
   let toast: Toast
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.colorSchemeContrast) private var contrast
 
   private var iconColor: Color {
     switch toast.iconColorRole {
@@ -53,19 +78,19 @@ private struct ToastCardView: View {
     VStack(alignment: .leading, spacing: 5) {
       HStack(alignment: .center, spacing: 0) {
         Image(systemName: toast.icon)
-          .font(.system(size: 18, weight: .bold, design: .rounded))
+          .font(.system(size: 16, weight: .semibold, design: .rounded))
           .foregroundStyle(iconColor)
           .frame(width: 30, alignment: .leading)
 
         Text(toast.title)
-          .font(.body.weight(.medium))
+          .font(.body.weight(.semibold))
           .foregroundStyle(.primary)
           .lineLimit(1)
 
         Spacer(minLength: 8)
 
         if toast.showsDismissButton {
-          Button { app.toasts.dismiss(id: toast.id) } label: {
+          Button { app.toasts.dismissByPerson(id: toast.id) } label: {
             Image(systemName: "multiply")
               .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Color.secondary.opacity(0.9))
@@ -102,7 +127,18 @@ private struct ToastCardView: View {
               .font(.body)
               .foregroundStyle(.secondary)
           }
-          ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          if toast.glassKeys {
+            HStack(spacing: 3) {
+              // In menu order, as every other key row in Dew (the store's raw order showed ⌘⌥).
+              ForEach(Array(ShortcutModifiers.menuOrdered(toast.keys).enumerated()), id: \.offset) { _, key in
+                HintGlassKey(key: key, height: 18, more: contrast == .increased)
+              }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(toast.keys)))
+          } else {
+            ContentKeyCapRow(keys: toast.keys, size: 20, style: .secondary, spacing: 3)
+          }
         }
         .padding(.leading, 30)
         .e2eFrame("toast.keys.\(toast.id)")
@@ -116,6 +152,16 @@ private struct ToastCardView: View {
           }
         }
         .padding(.leading, 30)
+        if !toast.moreActions.isEmpty {
+          HStack(spacing: 16) {
+            ForEach(Array(toast.moreActions.enumerated()), id: \.offset) { index, more in
+              ToastActionPill(action: more, secondary: true, testID: "toast.moreAction.\(index)") {
+                app.toasts.performMoreAction(id: toast.id, index: index)
+              }
+            }
+          }
+          .padding(.leading, 30)
+        }
       }
 
       if let progress = toast.progress {
@@ -141,6 +187,7 @@ private struct ToastCardView: View {
 private struct ToastCardBackground: View {
   static let cornerRadius = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
@@ -159,6 +206,8 @@ private struct ToastCardBackground: View {
 private struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
+  /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
+  var testID: String? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -181,8 +230,8 @@ private struct ToastActionPill: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
-    .accessibilityIdentifier(secondary ? "toast.secondaryAction" : "toast.action")
-    .e2eFrame(secondary ? "toast.secondaryAction" : "toast.action")
+    .accessibilityIdentifier(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
+    .e2eFrame(testID ?? (secondary ? "toast.secondaryAction" : "toast.action"))
   }
 }
 

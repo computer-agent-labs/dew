@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// Sync against the mock server (`scripts/mock-dew/sync.mjs`): live sync's records both ways (this Mac's edits up
 /// within seconds, another Mac's down, history and settings included), and Settings › Account's Sync tiles and the
@@ -148,7 +149,7 @@ final class DewSyncSuites: E2ESuiteProvider {
         // The other Mac: renames page B, adds a page under A, and makes a workspace with a page.
         let later = (Date().timeIntervalSince1970 + 1) * 1000
         let added = UUID(), otherWS = UUID(), otherPage = UUID()
-        func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, later] } }
+        func set(_ fields: [String: Any], at: Double? = nil) -> [String: Any] { fields.mapValues { [$0, at ?? later] } }
         let pushed = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "page", "id": b.id.uuidString, "set": set(["overriddenTitle": "Renamed there"])],
           ["collection": "page", "id": added.uuidString, "create": true, "set": set([
@@ -174,6 +175,46 @@ final class DewSyncSuites: E2ESuiteProvider {
         ctx.expectEqual(app.library.workspace(withID: otherWS)?.icon, "🛰️", "their workspace")
         ctx.expectEqual(app.library.workspace(withID: otherWS)?.tabs.first?.title, "Other Mac's page", "with its page")
         ctx.expect(!app.library.contains(secret) || secret.tabs.count == 1, "the incognito workspace is untouched")
+
+        // The other Mac reassigns this workspace while its fixture page is showing.
+        let profileID = UUID()
+        let savedWorkspace = app.currentWorkspace
+        app.actions.goToTab(a, userInitiated: false)
+        try await ctx.waitUntil("the page is showing in Personal", timeout: 5) {
+          app.displayedPrimaryTab === a && app.runtime.browser(for: a)?.profile == .shared
+        }
+        ctx.onCleanup {
+          if let savedWorkspace, app.library.contains(savedWorkspace) { app.actions.goToWorkspace(savedWorkspace, userInitiated: false) }
+          app.actions.deleteProfile(profileID)
+        }
+        let applet = try ctx.unwrap(app.actions.addApplet(url: urlC, title: "Profile sync applet"), "the shared applet")
+        ctx.onCleanup {
+          if app.library.activeApplet === applet { app.actions.leaveApplet() }
+          app.runtime.unload(applet)
+          app.library.removeApplet(applet)
+        }
+        try await ctx.waitUntil("the shared applet is showing", timeout: 5) { app.displayedPrimaryTab === applet }
+        let profileAt = (Date().timeIntervalSince1970 + 1) * 1000
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "profile", "id": profileID.uuidString, "create": true, "set": set(["name": "Reading Profile"])],
+          ["collection": "workspace", "id": otherWS.uuidString, "set": set(["profile": profileID.uuidString], at: profileAt)],
+          ["collection": "workspace", "id": ws.id.uuidString, "set": set(["profile": NSNull()], at: profileAt)],
+        ]])
+        try await ctx.waitUntil("the other workspace changes profiles", timeout: 10) {
+          app.library.workspace(withID: otherWS)?.profileID == profileID && !live.isSyncing
+        }
+        ctx.expect(app.library.activeApplet === applet && app.displayedPrimaryTab === applet, "a matching active applet stays open")
+        _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+          ["collection": "workspace", "id": otherWS.uuidString, "set": set(["profile": NSNull()], at: profileAt + 1)],
+          ["collection": "workspace", "id": ws.id.uuidString, "set": set(["profile": profileID.uuidString], at: profileAt + 1)],
+        ]])
+        try await ctx.waitUntil("the shown page uses the synced workspace profile", timeout: 10) {
+          ws.profileID == profileID && app.displayedPrimaryTab === a
+            && app.runtime.browser(for: a)?.profile == .isolated(id: profileID.uuidString)
+        }
+        ctx.expect(app.library.activeApplet == nil && app.activeApplet == nil, "the out-of-scope active applet is left")
+        ctx.expect(applet.isApplet && app.runtime.browser(for: applet)?.profile == .shared,
+                   "another workspace still uses the shared applet; it stays pinned and loaded")
 
         // The other Mac closes page B: it goes here.
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
@@ -360,6 +401,120 @@ final class DewSyncSuites: E2ESuiteProvider {
         sync.setAutoSync([], showNotification: false)
       }
 
+      s.test("cookies opt-out: queued sets stay local past 10 seconds and resume only when enabled",
+             requires: [.fixtures, .realEngine]) { ctx in
+        try Self.refusePrivateRun(ctx)
+        try await E2EDew.resetMock(ctx)
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let backend = try E2EDew.backend(ctx)
+        let sync = try ctx.unwrap(backend.sync, "cloud sync")
+        let live = try ctx.unwrap(app.liveSync, "live sync")
+        let email = "sync-cookie-opt-out@example.com"
+        try await E2EDew.signIn(ctx, email: email)
+        let savedAutoSync = sync.autoSync, savedNow = live.now
+        let savedUrgent = live.urgentDelay, savedAmbient = live.ambientDelay
+        let savedPoll = live.pollInterval, savedCookies = live.cookieInterval
+        sync.setAutoSync([], showNotification: false)
+        // Drive sync completion ourselves; advancing this clock needs no wall-clock wait against the mock server.
+        var clock = Date()
+        live.now = { clock }
+        live.urgentDelay = .seconds(3600)
+        live.ambientDelay = .seconds(3600)
+        live.pollInterval = .seconds(3600)
+        live.cookieInterval = .seconds(3600)
+        let personal = app.library.profiles.filter(\.isPersonal)
+        let jar = LiveCookies(store: EngineCookieStore(engine: ctx.engine))
+        let site = "sync-opt-out.example"
+        let key = LiveCookies.key(profileKey: "personal", site: site)
+        ctx.onCleanup {
+          sync.setAutoSync([], showNotification: false)
+          _ = await jar.apply(LiveApplyPlan(upserts: [key: LiveCookies.emptySet]), profiles: personal)
+          live.now = savedNow
+          live.urgentDelay = savedUrgent
+          live.ambientDelay = savedAmbient
+          live.pollInterval = savedPoll
+          live.cookieInterval = savedCookies
+          sync.setAutoSync(savedAutoSync, showNotification: false)
+        }
+        @MainActor func round() async throws {
+          try await ctx.waitUntil("live sync is ready", timeout: 15) { !live.isSyncing }
+          app.session.flushSynchronously()
+          await live.syncNow()
+          try await ctx.waitUntil("live sync finished", timeout: 15) { !live.isSyncing }
+          ctx.expect(live.lastError == nil, "the round completed without an error", live.lastError ?? "")
+        }
+        @MainActor func cookieRow(_ recordKey: LiveRecordKey? = nil) async throws -> JSONValue? {
+          let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+          return records.first { $0["collection"].string == "cookies" && $0["id"].string == (recordKey ?? key).id }
+        }
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        try await round()
+        let fields: LiveFields = [LiveCookies.field: .array([.object([
+          "name": .string("t5_opt_out"), "domain": .string("." + site), "path": .string("/"),
+          "value": .string("dark"), "expires": .number(clock.timeIntervalSince1970 + 604800),
+        ])])]
+        let stored = await jar.apply(LiveApplyPlan(upserts: [key: fields]), profiles: personal)
+        ctx.expect(stored.failed.isEmpty, "the synthetic preference cookie is stored")
+        await live.checkCookies()
+        ctx.expect(live.state.pending[key.string] != nil, "a cookie set is queued before opting out")
+        sync.setAutoSync([.session], showNotification: false)
+        clock += 120
+        try await round()
+        let paused = try await cookieRow()
+        ctx.expect(paused == nil, "a sync 120 seconds after opt-out sent no cookie set")
+        ctx.expect(live.isActive && !sync.autoSync.contains(.cookies), "workspaces still sync with Cookies off")
+        ctx.expect(live.state.pending[key.string] != nil, "the cookie set stays deferred")
+        ctx.metric("cookies.opt_out_elapsed_seconds", 120, unit: "s")
+
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        clock += 1
+        try await round()
+        let resumed = try await cookieRow()
+        ctx.expectEqual(resumed?["fields"]["cookies"].array?.first?["value"].string, "dark", "enabling Cookies sends the deferred set")
+        ctx.expect(live.state.pending[key.string] == nil, "the resumed set is acknowledged")
+
+        // The Preferences clear path remembers a deliberate clear while Cookies is off. Five sites would otherwise be
+        // refused as an incidental wipe; its first enabled cookie check must keep the person's intent.
+        let sites = (0..<5).map { "sync-paused-clear-\($0).example" }
+        let keys = sites.map { LiveCookies.key(profileKey: "personal", site: $0) }
+        ctx.onCleanup {
+          sync.setAutoSync([], showNotification: false)
+          _ = await jar.apply(LiveApplyPlan(upserts: Dictionary(uniqueKeysWithValues: keys.map { ($0, LiveCookies.emptySet) })), profiles: personal)
+        }
+        var seed = LiveApplyPlan()
+        for (site, key) in zip(sites, keys) {
+          seed.upserts[key] = [LiveCookies.field: .array([.object([
+            "name": .string("t5_deferred_clear"), "domain": .string("." + site), "path": .string("/"),
+            "value": .string("dark"), "expires": .number(clock.timeIntervalSince1970 + 604800),
+          ])])]
+        }
+        let seeded = await jar.apply(seed, profiles: personal)
+        ctx.expect(seeded.failed.isEmpty, "the five synthetic sites are stored")
+        await live.checkCookies()
+        try await round()
+        sync.setAutoSync([.session], showNotification: false)
+        await app.clearWebsiteData(domains: sites, profileID: nil)
+        await live.checkCookies()
+        clock += 120
+        try await round()
+        for key in keys {
+          let row = try await cookieRow(key)
+          ctx.expectEqual(row?["fields"]["cookies"].array?.count, 1, "the deliberate clear stays local with Cookies off")
+          ctx.expect(live.state.pending[key.string] == nil, "no cookie change is queued by an off-state check")
+        }
+        sync.setAutoSync([.session, .cookies], showNotification: false)
+        await live.checkCookies()
+        ctx.expect(keys.allSatisfy { live.state.pending[$0.string]?.cleared == true }, "the resumed clear keeps its intentional-clear markers")
+        try await round()
+        for key in keys {
+          let row = try await cookieRow(key)
+          ctx.expectEqual(row?["fields"]["cookies"].array?.count, 0, "the server accepts the deliberately deferred clear")
+        }
+        let local = await jar.records(profiles: personal)
+        ctx.expect(keys.allSatisfy { local[$0] == nil }, "the cleared sites stay cleared here")
+        ctx.expectEqual(local[key]?[LiveCookies.field]?.array?.first?.object?["value"]?.string, "dark", "the uncleared site is kept")
+      }
+
       s.test("cookies: a site's set reads back exactly as applied, and a page's cookies read the same each time (nothing is sent again)",
              requires: [.fixtures, .realEngine]) { ctx in
         try Self.refusePrivateRun(ctx)
@@ -446,9 +601,132 @@ final class DewSyncSuites: E2ESuiteProvider {
       }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
-      s.summary = "Engine 158 drops every saved cookie at first launch: the server refuses a wipe (5 or more sites emptied in one push) and the Mac's cookies come back; one site emptied still syncs, and Clear data (all websites) goes through, marked `cleared` (mock server)"
-      s.test("a wipe doesn't spread: another Mac's is refused and this Mac keeps its cookies, one site's sign-out still reaches it; this Mac's own wipe at launch is refused and its cookies come back; Clear data (all websites), another Mac's or this one's, goes through",
+      s.summary = "The server refuses an accidental wipe, keeps ordinary sign-outs, and accepts confirmed cookie deletion across profiles (mock server)"
+      s.test("a wipe doesn't spread; confirmed Clear all cookies clears Personal and named profiles and syncs",
              timeout: 180, requires: [.fixtures, .realEngine]) { ctx in try await Self.cookieWipe(ctx) }
+    },
+    E2ESuite("website-data-clear", explicitOnly: true) { s in
+      s.summary = "Clear website data from disposable browser profiles, including closed sites with storage only"
+      s.test("website data: clear all reaches closed sites in the selected profile",
+             timeout: 120, requires: [.fixtures, .realEngine, .shellDriver]) { ctx in
+        guard !E2EPrivacy.enabled else { try ctx.skip("clears website data only in a disposable profile") }
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let (_, window) = try await ctx.shell()
+        let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+        ctx.onCleanup { env.modals.dismiss() }
+        let patches = DewEngineBootstrap.diagnostics(app.engine)["chromiumPatches"] as? [String] ?? []
+        let nativeClear = patches.contains { $0.contains("0036-clear-website-data") }
+        let expectedResult: WebsiteDataClearResult = nativeClear ? .cleared : .partial
+        let named = app.actions.createProfile(name: "Website data fixture")
+        ctx.onCleanup { app.actions.deleteProfile(named.id) }
+        let url = try ctx.fixture("/nav/a.html")
+        let host = try ctx.unwrap(url.host, "fixture host")
+        var otherComponents = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        otherComponents?.host = host == "localhost" ? "127.0.0.1" : "localhost"
+        let otherURL = try ctx.unwrap(otherComponents?.url, "distinct loopback site on the same nondefault port")
+        let marker = "dew-website-clear-\(UUID().uuidString)"
+        let populate = """
+          (async () => {
+            localStorage.setItem('\(marker)', 'yes');
+            const cache = await caches.open('\(marker)');
+            await cache.put('/test-value', new Response('yes'));
+            await new Promise((resolve, reject) => {
+              const request = indexedDB.open('\(marker)', 1);
+              request.onupgradeneeded = () => request.result.createObjectStore('value');
+              request.onsuccess = () => { request.result.close(); resolve(); };
+              request.onerror = () => reject(request.error);
+            });
+            return true;
+          })()
+          """
+        let storage = """
+          (async () => [
+            localStorage.getItem('\(marker)') === 'yes',
+            await caches.has('\(marker)'),
+            (await indexedDB.databases()).some(db => db.name === '\(marker)')
+          ])()
+          """
+        let expected = [JSONValue.bool(true), .bool(true), .bool(true)]
+        let erased = [JSONValue.bool(false), .bool(false), .bool(false)]
+        @MainActor func close(_ page: E2EBrowser) async throws {
+          page.handle.close(force: true)
+          try await ctx.waitUntil("fixture page closed") { page.probe.closed > 0 }
+        }
+        for (address, profile) in [(url, ProfileKind.shared), (url, named.engineProfile), (otherURL, .shared)] {
+          let page = try await ctx.openBrowser(address, profile: profile, foreground: false)
+          let populated = try await ctx.js(page.handle, populate).bool
+          ctx.expectEqual(populated, true, "fixture prepared persistent website stores")
+          let seeded = try await ctx.js(page.handle, storage).array
+          ctx.expectEqual(seeded, expected, "local storage, Cache Storage and IndexedDB are present")
+          try await close(page)
+          page.host.window.orderOut(nil)
+        }
+
+        let cookies = await app.engine.allCookies(profile: .shared)
+        ctx.expect(cookies.isEmpty, "both Personal sites have storage and zero cookies")
+        let inventory = await app.websiteDataInventory(profileID: nil)
+        ctx.expectEqual(inventory.includesSiteStorage, nativeClear, "inventory knows whether Chromium can enumerate stores")
+        env.modals.present(.accountPreferences(.websiteSettings(.manageWebsiteData)))
+        let clearButton = "preferences.button.websites.clearData"
+        try await ctx.waitUntil("Website Data loaded", timeout: 15) {
+          E2EViewFrames.frame(clearButton, in: window) != nil
+        }
+        if nativeClear {
+          let row = try ctx.unwrap(inventory.records.first { $0.domain == host }, "closed, cookie-free site is listed")
+          ctx.expectEqual(Set(row.kinds), ["Local Storage", "Site storage"], "Local Storage and quota storage are listed")
+          let anchor = "preferences.row.\(host)"
+          try await ctx.waitUntil("closed site's actual Settings row") { E2EViewFrames.frame(anchor, in: window) != nil }
+          let frame = try ctx.unwrap(E2EViewFrames.frame(anchor, in: window), "storage-only row frame")
+          await E2EInput.click(at: CGPoint(x: frame.midX, y: frame.midY), in: window)
+          await ctx.sleep(0.25)
+          try ctx.require(ctx.capture(window, "storage-only-site-selected-before") != nil, "captured the selected storage-only row")
+          let button = try ctx.unwrap(E2EViewFrames.frame(clearButton, in: window), "selected clear button")
+          await E2EInput.click(at: CGPoint(x: button.midX, y: button.midY), in: window)
+          try await ctx.waitUntil("selected site's row alone disappears", timeout: 20) {
+            E2EViewFrames.frame(anchor, in: window) == nil &&
+              E2EViewFrames.frame("preferences.row.\(otherURL.host ?? "")", in: window) != nil
+          }
+          await ctx.sleep(0.25)
+          try ctx.require(ctx.capture(window, "selected-site-cleared-other-site-still-listed") != nil, "captured the remaining row")
+        } else {
+          ctx.expect(inventory.records.isEmpty, "older Chromium cannot list these storage-only sites")
+          try await ctx.waitUntil("stock inventory notice") {
+            E2EViewFrames.frame("preferences.websiteData.limitedInventory", in: window) != nil
+          }
+          try ctx.require(ctx.capture(window, "stock-engine-incomplete-inventory") != nil, "captured the stock inventory notice")
+        }
+        env.modals.dismiss()
+
+        if nativeClear {
+          for (address, profile, expectedData) in [(url, ProfileKind.shared, erased), (otherURL, .shared, expected),
+                                                  (url, named.engineProfile, expected)] {
+            let page = try await ctx.openBrowser(address, profile: profile, foreground: false)
+            let contents = try await ctx.js(page.handle, storage).array
+            ctx.expectEqual(contents, expectedData, "selected clear reaches its nondefault port and preserves the other site and profile")
+            try await close(page)
+            page.host.window.orderOut(nil)
+          }
+        }
+
+        let namedClear = await app.clearWebsiteData(domains: nil, profileID: named.id)
+        ctx.expectEqual(namedClear, expectedResult, "0036 fully clears the profile; the stock fallback reports partial coverage")
+        let namedPage = try await ctx.openBrowser(url, profile: named.engineProfile, foreground: false)
+        let namedData = try await ctx.js(namedPage.handle, storage).array
+        ctx.expectEqual(namedData, nativeClear ? erased : expected, "the result matches the named profile's closed-site data")
+        try await close(namedPage)
+
+        let personalURL = nativeClear ? otherURL : url
+        let personalBefore = try await ctx.openBrowser(personalURL, foreground: false)
+        let otherData = try await ctx.js(personalBefore.handle, storage).array
+        ctx.expectEqual(otherData, expected, "clearing the named profile does not change Personal")
+        try await close(personalBefore)
+
+        let personalClear = await app.clearWebsiteData(domains: nil, profileID: nil)
+        ctx.expectEqual(personalClear, expectedResult, "Personal uses the same successful or partial clear as a named profile")
+        let personalAfter = try await ctx.openBrowser(personalURL, foreground: false)
+        let personalData = try await ctx.js(personalAfter.handle, storage).array
+        ctx.expectEqual(personalData, nativeClear ? erased : expected, "the result matches Personal's closed-site data")
+      }
     },
     E2ESuite("sync-cookie-signout", explicitOnly: true) { s in
       s.summary = "Signing out with cookie sync on (run-e2e.sh launches it with --account-data): a site's sign-out syncs and stays; Log out of Dew sends nothing and leaves none of the account's cookies open; the next account gets none of them through 6 minutes of cookie checks (mock server)"
@@ -513,9 +791,9 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
 
     /// The account's cookie rows of these sites on the mock: id → (cookies, time, device).
-    func rows(_ email: String) async throws -> [String: (count: Int, time: Double, device: String)] {
+    func rows(_ email: String, including extra: LiveRecordKey? = nil) async throws -> [String: (count: Int, time: Double, device: String)] {
       let all = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
-      let ids = Set(keys.map(\.id))
+      let ids = Set((keys + [extra].compactMap { $0 }).map(\.id))
       var out: [String: (count: Int, time: Double, device: String)] = [:]
       for r in all where r["collection"].string == "cookies" {
         guard let id = r["id"].string, ids.contains(id) else { continue }
@@ -531,8 +809,8 @@ final class DewSyncSuites: E2ESuiteProvider {
   /// took it, and they went). Another Mac emptying one site (a sign-out) still reaches this Mac. As Mac A: live sync stops
   /// (a quit), the engine's cookies are deleted, live sync starts again (a launch: the first sync, then a cookie check at
   /// once): its 5 empty sets are refused and the server's sets come back into the engine. Then Clear data (all websites):
-  /// another Mac's 5 empty sets marked `cleared` go in and this Mac's cookies go; this Mac's own (`clearWebsiteData`,
-  /// as Preferences › Websites does it) goes up marked and in, and nothing comes back.
+  /// another Mac's 5 empty sets marked `cleared` go in and this Mac's cookies go. This Mac's confirmed Clear all cookies
+  /// clears Personal and a named profile with no open page, leaves other storage alone, and syncs the deletion.
   @MainActor
   static func cookieWipe(_ ctx: E2EContext) async throws {
     try refusePrivateRun(ctx)
@@ -650,25 +928,66 @@ final class DewSyncSuites: E2ESuiteProvider {
     }
     ctx.metric("wipe.b_clear_all_ms", Date().timeIntervalSince(started) * 1000)
 
-    // This Mac's own Clear data (all websites), after its cookies are back: its 5 empty sets go in, for the other Macs.
-    try await sites.writePage(b.handle)
-    _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
-    await sites.writeOthers()
-    try await ctx.waitUntil("the 7 test cookies are stored again", timeout: 10) { await sites.total() == 7 }
-    await live.checkCookies()
-    try await ctx.waitUntil("the 5 sets are on the server again", timeout: 15) {
-      rows = try await sites.rows(email)
-      return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
+    func restoreCookieSets() async throws {
+      try await sites.writePage(b.handle)
+      _ = try await b.handle.evaluateJavaScript("document.cookie = '\(WipeSites.names[0])=1; path=/; max-age=604800; samesite=lax'; true", userGesture: false)
+      await sites.writeOthers()
+      try await ctx.waitUntil("the 7 test cookies are stored again", timeout: 10) { await sites.total() == 7 }
+      await live.checkCookies()
+      try await ctx.waitUntil("the 5 sets are on the server again", timeout: 15) {
+        rows = try await sites.rows(email)
+        return rows.count == 5 && rows.values.allSatisfy { $0.count > 0 }
+      }
     }
+    try await restoreCookieSets()
     let device = try E2EDew.backend(ctx).config.deviceID
-    started = Date()
-    await app.clearWebsiteData(domains: nil, profileID: nil)
-    try await ctx.waitUntil("this Mac's cleared sets are on the server", timeout: 20) {
+    let settingsClear = await app.clearWebsiteData(domains: nil, profileID: nil)
+    ctx.expect(settingsClear.cookiesCleared, "Settings' clear removes cookies even on an engine with partial storage coverage")
+    try await ctx.waitUntil("Settings' clear reaches the server", timeout: 20) {
       rows = try await sites.rows(email)
       return rows.count == 5 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
     }
+    try await restoreCookieSets()
+
+    // The separate Clear all cookies command also deletes a named profile's cookies without disturbing storage.
+    let named = app.actions.createProfile(name: "Cookie clear fixture")
+    let namedKey = LiveCookies.key(profileKey: LiveCookies.profileKey(named), site: "named-cookie-clear.example")
+    let namedCookie = CookieRecord(domain: ".named-cookie-clear.example", name: "fixture", path: "/", value: "1",
+                                   expiresDate: Date().addingTimeInterval(86_400))
+    let stored = await app.engine.importCookies([namedCookie], profile: named.engineProfile)
+    ctx.expectEqual(stored, 1, "a cookie is stored in the named profile without opening a page there")
+    _ = try await b.handle.evaluateJavaScript("localStorage.setItem('dew-cookie-clear', 'keep'); true", userGesture: false)
+    let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+    ctx.onCleanup {
+      env.modals.dismiss()
+      app.actions.deleteProfile(named.id)
+      _ = try? await b.handle.evaluateJavaScript("localStorage.removeItem('dew-cookie-clear'); true", userGesture: false)
+    }
+    await live.checkCookies()
+    try await ctx.waitUntil("the named profile's cookie is on the server", timeout: 15) {
+      try await sites.rows(email, including: namedKey)[namedKey.id]?.count == 1
+    }
+    env.run(.clearAllCookies)
+    guard case .sensitiveOperation(let confirmation) = env.modals.modal else {
+      try ctx.fail("Clear all cookies didn't ask first")
+    }
+    let cookiesBeforeConfirmation = await sites.total()
+    ctx.expectEqual(cookiesBeforeConfirmation, 7, "opening the confirmation does not clear cookies")
+    if let window = app.window { ctx.capture(window, "clear-all-cookies-confirmation") }
+    started = Date()
+    confirmation.buttons[0].action()
+    ctx.expect(env.modals.modal == nil, "the confirmation closes")
+    try await ctx.waitUntil("the named profile's cookie is gone", timeout: 10) {
+      await app.engine.allCookies(profile: named.engineProfile).isEmpty
+    }
+    let storage = try await ctx.js(b.handle, "localStorage.getItem('dew-cookie-clear')").string
+    ctx.expectEqual(storage, "keep", "clearing cookies leaves website storage in place")
+    try await ctx.waitUntil("this Mac's cleared sets are on the server", timeout: 20) {
+      rows = try await sites.rows(email, including: namedKey)
+      return rows.count == 6 && rows.values.allSatisfy { $0.count == 0 && $0.device == device }
+    }
     ctx.metric("wipe.a_clear_all_up_ms", Date().timeIntervalSince(started) * 1000)
-    ctx.log("after this Mac's Clear data (all websites): \(tally(rows))")
+    ctx.log("after this Mac's Clear all cookies: \(tally(rows))")
     // Three polls and a cookie check later, nothing came back.
     try await Task.sleep(for: .seconds(3))
     await live.checkCookies()

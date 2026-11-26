@@ -138,7 +138,39 @@ extension UISuites {
       }
     }
 
-    s.test("workspace overview: the workspace column's last tile opens it; the first arrow starts on this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
+    // The real pointer only moves in a run in front (`E2EInput.hover`): a hover held back while it rests never counts.
+    s.test("workspace overview: the pointer off a card, in the gap beside it, keeps that card raised, not this workspace's; ↩ goes to it",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let home = try await ctx.workspace(d, "Overview gap A", tree: [("a", [])])
+      let other = try await ctx.workspace(d, "Overview gap B", tree: [("b", [])])
+      await d.e2eSelectWorkspace(id: home.ws)
+      try await openOverview(ctx, env, w)
+      let here = try await shown(ctx, card(home.ws), in: w, "this workspace's card")
+      let there = try await shown(ctx, card(other.ws), in: w, "the other card")
+      // The two are side by side (new workspaces come one after the other): the gap is between them.
+      let gapX = there.minX > here.maxX ? (here.maxX + there.minX) / 2 : (there.maxX + here.minX) / 2
+      let gapWidth = there.minX > here.maxX ? there.minX - here.maxX : here.minX - there.maxX
+      ctx.expect(abs(gapWidth - WorkspaceOverviewLayout.cardSpacing) < 1, "the two cards are side by side", "here \(here) there \(there)")
+      @MainActor func raised() -> String? { WorkspaceOverviewState.shown?.raisedCard?.uuidString }
+      await E2EInput.hover(to: NSPoint(x: there.midX, y: there.midY), in: w)
+      try await ctx.waitUntil("the card under the pointer rises", timeout: 3) { raised() == other.ws }
+      // Off it, into the gap: on no card, the one last pointed at stays raised (it went back to this window's own).
+      await E2EInput.hover(to: NSPoint(x: gapX, y: there.midY), in: w)
+      await ctx.sleep(0.4)
+      _ = ctx.capture(w, "workspace-overview-gap")
+      ctx.expectEqual(raised(), other.ws, "in the gap the card last pointed at is still the raised one")
+      let homeID = try ctx.unwrap(UUID(uuidString: home.ws), "this workspace's id")
+      ctx.expect(WorkspaceOverviewState.shown?.drawFlag(homeID).raised == false, "this workspace's card doesn't rise in the gap")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("↩ goes to the raised card's workspace", timeout: 5) {
+        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == other.ws
+      }
+    }
+
+    s.test("workspace overview: the workspace column's last tile opens it; the first arrow steps off this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -197,8 +229,7 @@ extension UISuites {
         try await ctx.waitUntil(what, timeout: 3) { highlight() == id }
       }
       ctx.expect(highlight() == nil, "nothing is highlighted before a key")
-      try await press(toSecond, "the first arrow starts on this workspace's card", lands: first.ws)
-      try await press(toSecond, "an arrow goes to the card beside", lands: second.ws)
+      try await press(toSecond, "the first arrow goes from this workspace's card to the one beside", lands: second.ws)
       _ = ctx.capture(w, "workspace-overview-keys")
       try await press(toFirst, "the other arrow comes back", lands: first.ws)
       try await press(atFirst < atSecond ? .downArrow : .upArrow, "↑ / ↓ go a card at a time too", lands: second.ws)
@@ -314,15 +345,19 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("workspaceOverview.dragPreview", in: w) == nil, "the floating page is gone")
     }
 
-    s.test("workspace overview: a search leaves the cards with a match; ↩ goes to the first one's workspace; Esc clears the search, then closes",
+    s.test("workspace overview: search opens matching pages by keyboard, pointer and click; a name match opens its workspace; Esc clears then closes",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }
       // Names no page of a real profile has.
       let tag = "ov\(Int.random(in: 10_000...99_999))"
-      let first = try await ctx.workspace(d, "Overview find", tree: [("\(tag)alpha", ["\(tag)kid"]), ("\(tag)beta", [])])
-      let second = try await ctx.workspace(d, "Overview other", tree: [("\(tag)gamma", [])])
+      let workspaceName = "\(tag)-workspace"
+      let first = try await ctx.workspace(d, "Overview find \(workspaceName)", tree: [("\(tag)alpha", ["\(tag)kid"]), ("\(tag)beta", [])])
+      let second = try await ctx.workspace(d, "Overview other \(workspaceName)", tree: [("\(tag)gamma", [])])
+      await d.e2eSelectWorkspace(id: first.ws)
+      try await ctx.clickRow(d, w, first["\(tag)alpha"])
+      await d.e2eSelectWorkspace(id: second.ws)
       try await ctx.clickRow(d, w, second["\(tag)gamma"])
 
       try await openOverview(ctx, env, w)
@@ -333,24 +368,194 @@ extension UISuites {
       }
       _ = ctx.capture(w, "workspace-overview-search")
       await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("↩ goes to the match's workspace", timeout: 5) {
-        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
+      try await ctx.waitUntil("↩ opens the matched page rather than the workspace's last page", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)beta"])
       }
 
-      // A subpage found: its page is over it to place it.
+      // A subpage found: its page is over it to place it, but the subpage itself opens.
       await d.e2eSelectWorkspace(id: second.ws)
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)ki", in: w)
-      _ = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
+      let subpage = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
       _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "its page, over it")
-      env.modals.dismiss()
-      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
+      await E2EInput.click(at: NSPoint(x: subpage.midX, y: subpage.midY), in: w)
+      try await ctx.waitUntil("a click opens the matched subpage", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)kid"])
+      }
+
+      // Search for all fixture pages. The keys follow their displayed order within each card.
+      let firstMatch = try ctx.unwrap(first.order.first, "the first result")
+      let nextMatch = try ctx.unwrap(first.order.dropFirst().first, "the second result")
+      try await ctx.clickRow(d, w, firstMatch)
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      _ = try await shown(ctx, page(nextMatch), in: w, "the second result in the first workspace")
+      await E2EInput.press(.downArrow, in: w)
+      await E2EInput.press(.upArrow, in: w)
+      await E2EInput.press(.downArrow, in: w)
+      let otherMatch = try await shown(ctx, page(second["\(tag)gamma"]), in: w, "a match in the other workspace")
+      _ = ctx.capture(w, "workspace-overview-search-selection")
+      // The pointer picks a match too: moving onto another card's matching row moves the highlight there.
+      let gamma = try ctx.unwrap(UUID(uuidString: second["\(tag)gamma"]), "the other match's ID")
+      let lastMatch = try ctx.unwrap(first.order.last, "the last result in the first workspace")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("the pointer is over the other matching card", timeout: 3) {
+        WorkspaceOverviewState.shown?.pointedCard?.uuidString == second.ws
+      }
+      // What a pick costs, as the pointer goes between matching rows on two cards, then on one: the two rows it moves
+      // between, and the raise's two cards (as the pointer alone raises them; some runs those cards' rows too), never
+      // the sheet. Read on the cheapest pick: what a pick itself costs comes with every one, and the app redrawing for
+      // its own reasons (a page loading elsewhere) only adds to some.
+      if let ownRow = E2EViewFrames.frame(page(lastMatch), in: w), let topRow = E2EViewFrames.frame(page(firstMatch), in: w) {
+        func counts() -> [Int] { [WorkspaceOverviewModalView.bodies, WorkspaceOverviewCardView.bodies, WorkspaceOverviewPageRow.bodies] }
+        func moves(_ a: CGRect, _ b: CGRect) async -> [[Int]] {
+          var picks: [[Int]] = []
+          for _ in 0..<2 {
+            for row in [a, b] {
+              let before = counts()
+              await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+              await ctx.sleep(0.15)
+              picks.append(zip(counts(), before).map { $0 - $1 })
+            }
+          }
+          return picks
+        }
+        await ctx.sleep(0.3)
+        let across = await moves(ownRow, otherMatch), within = await moves(topRow, ownRow)
+        for (label, picks) in [("across", across), ("within", within)] {
+          for (i, name) in ["sheet", "card", "row"].enumerated() {
+            ctx.metric("pick \(label): \(name) bodies per pick", Double(picks.map { $0[i] }.reduce(0, +)) / Double(picks.count), unit: "count")
+          }
+          ctx.expect(picks.contains { $0[0] == 0 }, "a pick \(label) cards doesn't re-evaluate the sheet",
+                     "sheet, card, row bodies by pick: \(picks)")
+        }
+        await E2EInput.hover(to: NSPoint(x: otherMatch.midX, y: otherMatch.midY), in: w)
+      }
+      _ = await ctx.poll(timeout: 1) { WorkspaceOverviewState.shown?.highlightedPage == gamma }
+      await ctx.sleep(0.3)
+      _ = ctx.capture(w, "workspace-overview-search-hover")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, gamma, "the pointer moves the highlight to the matching row under it")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the raised card is the highlighted page's")
+      // The keys go on from it, to the first card's last result (from the keys' own match ↑ would have gone to the first
+      // result), and the pointer resting on the row doesn't take the highlight back.
+      await E2EInput.press(.upArrow, in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage?.uuidString, lastMatch,
+                      "↑ goes on from the pointer's match, and the resting pointer leaves it there")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, first.ws, "the raise goes with the keys' match")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX + 4, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("a move on the row takes the highlight again", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
+      // Typing under the pointer resting on that row: the search starts on its first match again, and the rows laid out
+      // anew under the still pointer don't take the highlight back.
+      await E2EInput.press(.delete, in: w)
+      await E2EInput.type(String(tag.suffix(1)), in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage?.uuidString, firstMatch,
+                      "typing under a resting pointer leaves the highlight on the search's first match")
+      await E2EInput.hover(to: NSPoint(x: otherMatch.midX - 4, y: otherMatch.midY), in: w)
+      try await ctx.waitUntil("a move on the row takes the highlight after typing", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the match the pointer picked", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, second["\(tag)gamma"])
+      }
+
+      // A page highlight holds while the pointer is on its card's rows, the gaps between them included; off them (here a
+      // card's name) it goes, and ↩ goes to the raised card's workspace.
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      let topRow = try await shown(ctx, page(firstMatch), in: w, "the first result")
+      let nextRow = try await shown(ctx, page(nextMatch), in: w, "the second result")
+      let pickedTop = try ctx.unwrap(UUID(uuidString: firstMatch), "the first result's ID")
+      await E2EInput.hover(to: NSPoint(x: topRow.midX, y: topRow.midY), in: w)
+      try await ctx.waitUntil("the pointer picks the first result", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == pickedTop
+      }
+      let (lower, upper) = topRow.minY < nextRow.minY ? (topRow, nextRow) : (nextRow, topRow)
+      await E2EInput.hover(to: NSPoint(x: topRow.midX, y: (lower.maxY + upper.minY) / 2), in: w)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, pickedTop, "the gap between two rows keeps the highlight")
+      let gammaRow = try await shown(ctx, page(second["\(tag)gamma"]), in: w, "the other card's match")
+      await E2EInput.hover(to: NSPoint(x: gammaRow.midX, y: gammaRow.midY), in: w)
+      try await ctx.waitUntil("the pointer picks the other card's match", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == gamma
+      }
+      let firstName = try await shown(ctx, "workspaceOverview.header.\(first.ws)", in: w, "the first card's name")
+      await E2EInput.hover(to: NSPoint(x: firstName.midX, y: firstName.midY), in: w)
+      try await ctx.waitUntil("off its card's rows the page loses the highlight, and the card under the pointer is raised", timeout: 3) {
+        WorkspaceOverviewState.shown?.highlightedPage == nil && WorkspaceOverviewState.shown?.raisedCard?.uuidString == first.ws
+      }
+      // The results changing (a matching page opening on the card the pointer left) keep it so: no page highlighted
+      // there, the card under the pointer still raised.
+      let extra = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "\(tag)delta"]), workspaceID: second.ws, parentID: nil, select: false)
+      _ = try await shown(ctx, page(extra), in: w, "a new match on the card the pointer left")
+      await ctx.sleep(0.2)
+      ctx.expect(WorkspaceOverviewState.shown?.highlightedPage == nil && WorkspaceOverviewState.shown?.raisedCard?.uuidString == first.ws,
+                 "the results changing bring no page highlight back",
+                 "page \(WorkspaceOverviewState.shown?.highlightedPage?.uuidString ?? "none"), raised \(WorkspaceOverviewState.shown?.raisedCard?.uuidString ?? "none")")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return goes to the raised card's workspace", timeout: 5) {
+        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
+      }
+      await d.e2eCloseTab(id: extra)
+
+      // A page the keys chose stays highlighted wherever the pointer goes: ↩ opens it with the pointer on another card's
+      // name, that card raised.
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      _ = try await shown(ctx, page(nextMatch), in: w, "the second result")
+      await E2EInput.press(.downArrow, in: w)
+      let keyed = try ctx.unwrap(UUID(uuidString: nextMatch), "the second result's ID")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, keyed, "↓ highlights the second result")
+      let secondName = try await shown(ctx, "workspaceOverview.header.\(second.ws)", in: w, "the other card's name")
+      await E2EInput.hover(to: NSPoint(x: secondName.midX, y: secondName.midY), in: w)
+      try await ctx.waitUntil("the card under the pointer is raised", timeout: 3) {
+        WorkspaceOverviewState.shown?.raisedCard?.uuidString == second.ws
+      }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, keyed, "the keys' page keeps the highlight off its card")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the keys' page", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, nextMatch)
+      }
+
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type("Overview find", in: w)
+      _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "the pages of a workspace found by name")
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("a workspace-name match opens its last page", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, nextMatch)
+      }
+
+      // If only workspace names match, Return follows the raised card.
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(workspaceName, in: w)
+      let otherCard = try await shown(ctx, card(second.ws), in: w, "the other workspace-name match")
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlight?.uuidString, first.ws, "the keyboard starts on the first workspace")
+      ctx.expect(WorkspaceOverviewState.shown?.highlightedPage == nil, "the workspace-name search highlights a card")
+      await E2EInput.hover(to: NSPoint(x: otherCard.midX, y: otherCard.midY), in: w)
+      try await ctx.waitUntil("the pointer raises the other workspace-name match", timeout: 3) {
+        WorkspaceOverviewState.shown?.raisedCard?.uuidString == second.ws
+      }
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("Return opens the raised workspace when only workspace names match", timeout: 5) {
+        env.modals.modal == nil && ctx.isDisplayed(d, w, second["\(tag)gamma"])
+      }
 
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)zzz", in: w)
       try await ctx.waitUntil("nothing matches", timeout: 3) {
         E2EViewFrames.frame("workspaceOverview.noMatch", in: w) != nil && E2EViewFrames.frame(card(first.ws), in: w) == nil
       }
+      await E2EInput.press(.returnKey, in: w)
+      ctx.expect(env.modals.modal == .workspaceOverview, "Return has no result to open")
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc clears the search: every card is back", timeout: 3) {
         E2EViewFrames.frame(card(first.ws), in: w) != nil && E2EViewFrames.frame(card(second.ws), in: w) != nil
@@ -362,6 +567,160 @@ extension UISuites {
       for event in CommandTrackSuites.keyEvents(.escape, in: w) { E2EInput.dispatch(event) }
       try await expectTheDimStaysGone(ctx, env, system, "Esc")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "nothing was gone to")
+    }
+
+    // A search narrows the matching cards, down to one, and they show in their places at once, not sliding there.
+    // Watched on
+    // screen from a strip opened in the middle of a row of cards (as a real profile's is): each key that narrows the
+    // matching cards, down to one, or brings them back, changes the strip in one frame, with nothing sliding after it.
+    s.test("workspace overview: a search that narrows or widens the cards shows them in their places at once, with no slide",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let tag = "sl\(Int.random(in: 10_000...99_999))"
+      // A row of cards, five of them matching the tag between others that don't; "b" leaves the third and fifth of
+      // them, "bq" the fifth.
+      let pages: [[String]] = [["other1"], ["\(tag)a"], ["other2"], ["\(tag)a"], ["other3"], ["\(tag)b"], ["other4"],
+                               ["\(tag)a"], ["other5"], ["\(tag)a", "\(tag)bq"], ["other6"]]
+      var trees: [E2ETree] = []
+      for (i, titles) in pages.enumerated() {
+        let tree = try await ctx.workspace(d, "Overview slide \(i)", tree: titles.map { ($0, []) })
+        if titles.contains(where: { $0.hasPrefix(tag) }) { for id in tree.order { try await ctx.clickRow(d, w, id) } }
+        trees.append(tree)
+      }
+      let ids = try trees.map { try ctx.unwrap(UUID(uuidString: $0.ws), "a card's id") }
+      // Opened on a card in the middle: the strip is scrolled.
+      await d.e2eSelectWorkspace(id: trees[4].ws)
+      try await openOverview(ctx, env, w)
+      let state = try ctx.unwrap(WorkspaceOverviewState.shown, "the sheet's state")
+      let strip = try ctx.unwrap(E2EViewFrames.frame("workspaceOverview.strip", in: w), "the strip")
+      // Recorded only when asked for (`DEW_E2E_RECORD_VIDEO=1` in `DEW_E2E_APP_ENV`, for a before/after pair).
+      let recorder = E2EVideoRecorder.isRequested ? E2EVideoRecorder(window: w, rect: strip) : nil
+      ctx.onCleanup { _ = try? await recorder?.finish(to: ctx.artifactDirectory.appendingPathComponent("search-video")) }
+      @MainActor func shownCards() -> [Int] { (state.searchCards ?? []).compactMap { ids.firstIndex(of: $0.id) } }
+      @MainActor func xs() -> String {
+        shownCards().map { i in "\(i)@\(state.cardFrames[ids[i]].map { "\(Int($0.minX))" } ?? "-")" }.joined(separator: " ")
+      }
+
+      /// The strip's frames from `act` until the cards are `expected` and 0.6 s after: how many changed from the one
+      /// before. The first few that changed are kept as pictures.
+      @MainActor func changes(_ name: String, expected: [Int], _ act: () async -> Void) async throws -> Int {
+        // The pointer off the cards: a card rising under it is a change of its own.
+        await E2EInput.hover(to: NSPoint(x: 6, y: 6), in: w)
+        await ctx.sleep(0.6)
+        let before = xs()
+        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true, thumbnails: true), "sampler")
+        try await ctx.firstCapture(sampler)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await act()
+        try await ctx.waitUntil("\(name): the cards \(expected) show", timeout: 3) { shownCards() == expected }
+        await ctx.sleep(0.6)
+        let samples = sampler.stop()
+        // Finer than a change of colour across the strip: a card's name and first row sliding over a few frames change
+        // little of a 64-pixel-wide thumbnail, and only a little each (main's slide, 2026-11-23: 0.3-0.7 % of it by more
+        // than 24 levels a frame, 1-8 % by more than 8).
+        let pairs = zip(samples.dropFirst(), samples).filter {
+          (E2EScreenSampler.changedFraction($0.thumb, $1.thumb, threshold: 8) ?? 0) > 0.005
+        }
+        ctx.log("\(name): \(pairs.count) of \(samples.count) captures changed, at " +
+                pairs.map { String(format: "%.0f", ($0.0.time - t0) * 1000) }.joined(separator: ", ") + " ms; cards (index@x) \(before) → \(xs())")
+        for (i, pair) in pairs.prefix(8).enumerated() {
+          guard let image = pair.0.image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+          ctx.attach(png, name: String(format: "%@-%02d-%03.0fms.png", name, i, (pair.0.time - t0) * 1000), allowedWhenPrivate: true)
+        }
+        ctx.metric("wso.search.\(name)_frames_changed", samples: [Double(pairs.count)], unit: "count")
+        return pairs.count
+      }
+      @MainActor func key(_ c: Character) async { await E2EInput.press(c, in: w) }
+      // The tag as typed, a key at a time; then the keys that narrow it to one card, and the ones that bring them back.
+      for c in tag { await key(c); await ctx.sleep(0.05) }
+      try await ctx.waitUntil("the five matching cards show", timeout: 3) { shownCards() == [1, 3, 5, 7, 9] }
+      // One change is the cards going; a second, the next frame's rows or the card's raise. A slide is many.
+      let steps: [(String, [Int], () async -> Void)] = [
+        ("narrow-b", [5, 9], { await key("b") }),
+        ("narrow-q", [9], { await key("q") }),
+        ("widen-q", [5, 9], { await E2EInput.press(.delete, in: w) }),
+        ("widen-b", [1, 3, 5, 7, 9], { await E2EInput.press(.delete, in: w) }),
+      ]
+      for (name, expected, act) in steps {
+        let changed = try await changes(name, expected: expected, act)
+        ctx.expect(changed <= 2, "\(name): the cards are in their places at once", "\(changed) frames changed")
+      }
+    }
+
+    // The raise eases a card's own look (its fill, emboss, lift) over 0.15 s, and nothing else that changes in the same
+    // update. Read on screen as the pointer moves
+    // onto another card's matching row: the card rises with the pointer, and the row's highlight comes in the same
+    // update. The row is lit at once; the card's fill under its rows goes up over the frames after.
+    s.test("workspace overview: a raise eases the card's own look, and a row highlighted with it is lit at once",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      let tag = "rs\(Int.random(in: 10_000...99_999))"
+      let first = try await ctx.workspace(d, "Overview raise one", tree: [("\(tag)one", [])])
+      for id in first.order { try await ctx.clickRow(d, w, id) }
+      let second = try await ctx.workspace(d, "Overview raise two", tree: [("\(tag)two", [])])
+      for id in second.order { try await ctx.clickRow(d, w, id) }
+      await d.e2eSelectWorkspace(id: first.ws)
+      try await openOverview(ctx, env, w)
+      await E2EInput.type(tag, in: w)
+      let row = try await shown(ctx, page(second["\(tag)two"]), in: w, "the other card's match")
+      let cardFrame = try await shown(ctx, card(second.ws), in: w, "the other card")
+      let strip = try ctx.unwrap(E2EViewFrames.frame("workspaceOverview.strip", in: w), "the strip")
+      let two = try ctx.unwrap(UUID(uuidString: second["\(tag)two"]), "the match's ID")
+      // The keys' match is the first card's; the pointer off the cards.
+      await E2EInput.hover(to: NSPoint(x: 6, y: 6), in: w)
+      await ctx.sleep(0.6)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, first.ws, "the keys' card is raised first")
+      // The row lit, and the card's empty fill under its rows (clear of its edge, its outline and the list's fade).
+      let rowPart = row.insetBy(dx: 12, dy: 6)
+      let fillPart = NSRect(x: cardFrame.minX + 24, y: cardFrame.minY + 24, width: cardFrame.width - 48, height: 40)
+      let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true), "sampler")
+      try await ctx.firstCapture(sampler)
+      let t0 = ProcessInfo.processInfo.systemUptime
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the pointer's row is highlighted", timeout: 3) { WorkspaceOverviewState.shown?.highlightedPage == two }
+      await ctx.sleep(0.6)
+      let samples = sampler.stop()
+      ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the pointer's card is raised")
+
+      /// How far each capture from `t0` is between the part's look before and its settled look (0–1), and the change's
+      /// size (0–255 in the most changed channel of the part's mean colour).
+      func progress(_ part: NSRect) -> (full: Double, steps: [(time: Double, done: Double)]) {
+        let means = samples.compactMap { s in s.image.flatMap { E2EScreenSampler.mean(of: $0, part: part, of: strip, at: s.time) } }
+        guard let before = means.last(where: { $0.time < t0 }), let settled = means.last else { return (0, []) }
+        let full = settled.distance(to: before)
+        guard full > 0 else { return (0, []) }
+        return (full, means.filter { $0.time >= t0 }.map { ($0.time - t0, 1 - $0.distance(to: settled) / full) })
+      }
+      func between(_ steps: [(time: Double, done: Double)], _ low: Double, _ high: Double) -> [String] {
+        steps.filter { $0.done > low && $0.done < high }.map { String(format: "%.0f ms %.0f%%", $0.time * 1000, $0.done * 100) }
+      }
+      let lit = progress(rowPart), fill = progress(fillPart)
+      let litMid = between(lit.steps, 0.25, 0.75), fillMid = between(fill.steps, 0.15, 0.85)
+      ctx.log(String(format: "row: %.0f levels, part way: %@; card fill: %.0f levels, part way: %@", lit.full,
+                     litMid.joined(separator: ", "), fill.full, fillMid.joined(separator: ", ")))
+      // Frames of the change, for a before/after strip.
+      var last: E2EScreenSampler.Sample?
+      var kept = 0
+      for sample in samples where sample.time >= t0 - 0.05 && kept < 14 {
+        guard let image = sample.image else { continue }
+        if let last, let a = E2EScreenSampler.mean(of: image, part: fillPart, of: strip, at: 0),
+           let lastImage = last.image, let b = E2EScreenSampler.mean(of: lastImage, part: fillPart, of: strip, at: 0),
+           let c = E2EScreenSampler.mean(of: image, part: rowPart, of: strip, at: 0),
+           let e = E2EScreenSampler.mean(of: lastImage, part: rowPart, of: strip, at: 0),
+           a.distance(to: b) < 0.5 && c.distance(to: e) < 0.5 { continue }
+        last = sample
+        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+        ctx.attach(png, name: String(format: "raise-%02d-%+04.0fms.png", kept, (sample.time - t0) * 1000), allowedWhenPrivate: true)
+        kept += 1
+      }
+      ctx.expect(lit.full >= 8, "the row's highlight shows", String(format: "%.0f levels", lit.full))
+      ctx.expect(litMid.isEmpty, "the row is lit at once, not faded in with the card's raise", litMid.joined(separator: ", "))
+      ctx.expect(fill.full >= 2 && !fillMid.isEmpty, "the card's fill still eases up",
+                 String(format: "%.0f levels, part way: %@", fill.full, fillMid.joined(separator: ", ")))
     }
 
     s.test("workspace overview: a page held on the strip's edge brings in the cards past it and drops on one, its own card out of sight",

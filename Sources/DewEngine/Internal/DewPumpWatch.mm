@@ -9,12 +9,14 @@
 #import "DewPumpWatch.h"
 
 #include <mach/mach_time.h>
+#include <os/lock.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
+#include <set>
 
 namespace dew {
 namespace {
@@ -23,7 +25,8 @@ using pumpwatch::Turn;
 
 pumpwatch::ActiveTurn g_turn;
 pumpwatch::Ring<32> g_ring;
-uint64_t g_turn_seq = 0;  // main thread only
+uint64_t g_turn_seq = 0;         // main thread only
+uint64_t g_last_turn_end_ns = 0; // main thread only
 
 std::atomic<uint64_t> g_loop_wakes{0};
 std::atomic<uint64_t> g_deferred{0};
@@ -42,6 +45,8 @@ std::atomic<uint64_t> g_last_write_bytes{0};
 std::atomic<uint64_t> g_last_write_took_ns{0};
 std::atomic<uint64_t> g_last_write_end_ns{0};
 
+// Every turn that has ended (the main-thread freeze recorder counts the ones that end during a freeze).
+std::atomic<uint64_t> g_turns_ended{0};
 // Turns that ran past the threshold, counted when they end (exact; the watchdog can miss one shorter than its period).
 std::atomic<uint64_t> g_long_turns{0};
 std::atomic<uint64_t> g_longest_ns{0};
@@ -63,8 +68,12 @@ std::string g_log_path;       // dew-engine.log, read when the watchdog starts
 thread_act_t g_main_thread = MACH_PORT_NULL;
 uintptr_t g_stack_top = 0;
 dispatch_queue_t g_queue = nullptr;
-dispatch_source_t g_timer = nullptr;
+os_unfair_lock g_timer_lock = OS_UNFAIR_LOCK_INIT;
+dispatch_source_t g_timer = nullptr;  // guarded by g_timer_lock
 pumpwatch::Watch* g_watch = nullptr;  // used on g_queue only
+bool g_started = false;               // main thread only
+std::atomic<bool> g_watch_running{false};
+std::atomic<bool> g_timer_armed{false};
 
 uint64_t TicksToNs(uint64_t ticks) {
   static const double scale = [] {
@@ -83,7 +92,7 @@ int ModeIndex(CFStringRef mode) {
   if (!mode) {
     return 0;
   }
-  if (CFEqual(mode, kCFRunLoopDefaultMode)) {
+  if (mode == kCFRunLoopDefaultMode || CFEqual(mode, kCFRunLoopDefaultMode)) {
     return 1;
   }
   if (CFEqual(mode, (__bridge CFStringRef)NSEventTrackingRunLoopMode)) {
@@ -98,7 +107,21 @@ int ModeIndex(CFStringRef mode) {
   return 0;
 }
 
+void DisarmTimerIfIdle();
+
 void OnLoopActivity(CFRunLoopActivity activity) {
+  MainFreezeCheckpoint(activity);  // first: its clock read is the checkpoint's time
+  if (activity == kCFRunLoopBeforeTimers) {
+    return;  // the freeze recorder's only
+  }
+  if (activity == kCFRunLoopBeforeWaiting) {
+    if (g_timer_armed.load(std::memory_order_relaxed) &&
+        g_last_turn_end_ns > 0 && NowNs() - g_last_turn_end_ns > 50 * NSEC_PER_MSEC &&
+        g_turn.Read().id == 0 && !g_pipe_writing.load(std::memory_order_acquire)) {
+      DisarmTimerIfIdle();
+    }
+    return;
+  }
   if (activity == kCFRunLoopAfterWaiting) {
     g_loop_wakes.fetch_add(1, std::memory_order_relaxed);
     return;
@@ -158,15 +181,20 @@ bool StillRunning(const Turn& t) {
 // lookup still stuck from an earlier report isn't joined by another).
 std::atomic<bool> g_symbolizing{false};
 
-std::map<uintptr_t, std::string> SymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
+std::map<uintptr_t, std::string> SymbolNamesBounded(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
   struct Lookup {
     std::vector<std::pair<uintptr_t, bool>> pcs;  // address, is a return address
     std::map<uintptr_t, std::string> names;
   };
   auto lookup = std::make_shared<Lookup>();
+  // Each address once (a long freeze's 160 samples repeat most of their frames): the first sight decides whether it is
+  // a return address, as the names map keeps the first name for an address.
+  std::set<uintptr_t> seen;
   for (const auto& pcs : samples) {
     for (size_t f = 0; f < pcs.size(); ++f) {
-      lookup->pcs.emplace_back(pcs[f], f > 0);  // all but the pc are return addresses (the link register too)
+      if (seen.insert(pcs[f]).second) {
+        lookup->pcs.emplace_back(pcs[f], f > 0);  // all but the pc are return addresses (the link register too)
+      }
     }
   }
   if (lookup->pcs.empty()) {
@@ -246,7 +274,7 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
       raw.emplace_back(pcs, pcs + n);
     }
   }
-  const std::map<uintptr_t, std::string> names = SymbolNames(raw, &s.symbols_missing);
+  const std::map<uintptr_t, std::string> names = SymbolNamesBounded(raw, &s.symbols_missing);
   for (const auto& pcs : raw) {
     std::vector<std::string> frames;
     for (size_t f = 0; f < pcs.size(); ++f) {
@@ -262,14 +290,88 @@ pumpwatch::Snapshot TakeSnapshot(const Turn& t, uint64_t now_ns) {
   return s;
 }
 
-void StartTimer() {
-  g_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
-  dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
-  dispatch_source_set_event_handler(g_timer, ^{
+constexpr uint64_t kWatchdogPeriodNs = 2 * NSEC_PER_SEC;
+constexpr uint64_t kWatchdogLeewayNs = NSEC_PER_SEC / 2;
+
+void ArmTimerLocked() {
+  if (!g_timer) {
+    g_timer_armed.store(false, std::memory_order_release);
+    return;
+  }
+  dispatch_source_set_timer(g_timer, dispatch_time(DISPATCH_TIME_NOW, kWatchdogPeriodNs), kWatchdogPeriodNs,
+                            kWatchdogLeewayNs);
+}
+
+void StartTimerOnQueue() {
+  dispatch_source_t old_timer = nullptr;
+  dispatch_source_t new_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, g_queue);
+  dispatch_source_set_timer(new_timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+  dispatch_source_set_event_handler(new_timer, ^{
     g_ticks.fetch_add(1, std::memory_order_relaxed);
     g_watch->Tick();
+    // Self-disarm on the first idle tick (2 s after the last turn) so idle tabs pay zero watchdog wakeups while still
+    // catching every >= 2 s main-thread freeze within 2–4 s.
+    const bool busy = g_turn.Read().id != 0 || g_pipe_writing.load(std::memory_order_acquire);
+    if (busy) {
+      return;
+    }
+    os_unfair_lock_lock(&g_timer_lock);
+    if (g_timer) {
+      g_timer_armed.store(false, std::memory_order_seq_cst);
+      dispatch_source_set_timer(g_timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+      std::atomic_thread_fence(std::memory_order_seq_cst);
+      if (g_turn.Read().id != 0 || g_pipe_writing.load(std::memory_order_seq_cst)) {
+        if (!g_timer_armed.exchange(true, std::memory_order_acq_rel)) {
+          ArmTimerLocked();
+        }
+      }
+    }
+    os_unfair_lock_unlock(&g_timer_lock);
   });
-  dispatch_resume(g_timer);
+  dispatch_resume(new_timer);
+  os_unfair_lock_lock(&g_timer_lock);
+  old_timer = g_timer;
+  g_timer = new_timer;
+  g_timer_armed.store(true, std::memory_order_release);
+  ArmTimerLocked();
+  os_unfair_lock_unlock(&g_timer_lock);
+  if (old_timer) {
+    dispatch_source_cancel(old_timer);
+  }
+}
+
+void DisarmTimerIfIdle() {
+  os_unfair_lock_lock(&g_timer_lock);
+  if (g_timer && g_timer_armed.load(std::memory_order_relaxed) &&
+      g_turn.Read().id == 0 && !g_pipe_writing.load(std::memory_order_seq_cst)) {
+    g_timer_armed.store(false, std::memory_order_seq_cst);
+    dispatch_source_set_timer(g_timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+    std::atomic_thread_fence(std::memory_order_seq_cst);
+    if (g_watch_running.load(std::memory_order_relaxed) &&
+        (g_turn.Read().id != 0 || g_pipe_writing.load(std::memory_order_seq_cst))) {
+      if (!g_timer_armed.exchange(true, std::memory_order_acq_rel)) {
+        ArmTimerLocked();
+      }
+    }
+  }
+  os_unfair_lock_unlock(&g_timer_lock);
+}
+
+void EnsureTimerArmed() {
+  if (!g_watch_running.load(std::memory_order_acquire)) {
+    return;
+  }
+  if (g_timer_armed.load(std::memory_order_seq_cst)) {
+    return;
+  }
+  // Arm the timer source directly under g_timer_lock instead of dispatch_async(g_queue):
+  // avoids waking a GCD worker thread on every sporadic idle pump turn.
+  os_unfair_lock_lock(&g_timer_lock);
+  if (g_watch_running.load(std::memory_order_relaxed) && g_timer && !g_timer_armed.load(std::memory_order_relaxed)) {
+    g_timer_armed.store(true, std::memory_order_release);
+    ArmTimerLocked();
+  }
+  os_unfair_lock_unlock(&g_timer_lock);
 }
 
 }  // namespace
@@ -281,9 +383,11 @@ void PumpWatchInstall(CFRunLoopRef main_loop) {
   g_main_loop = main_loop;
   g_main_thread = pthread_mach_thread_np(pthread_self());
   g_stack_top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
-  g_images.LoadFromDyld();
+  MainFreezeInstall(main_loop);
   g_loop_observer = CFRunLoopObserverCreateWithHandler(
-      kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopAfterWaiting, true, LONG_MIN,
+      kCFAllocatorDefault,
+      kCFRunLoopEntry | kCFRunLoopExit | kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting | kCFRunLoopAfterWaiting,
+      true, LONG_MIN,
       ^(CFRunLoopObserverRef, CFRunLoopActivity activity) {
         OnLoopActivity(activity);
       });
@@ -291,39 +395,63 @@ void PumpWatchInstall(CFRunLoopRef main_loop) {
 }
 
 void PumpWatchStart() {
-  if (g_timer) {
+  MainFreezeStart();
+  if (g_started) {
     return;
   }
+  g_started = true;
   if (!g_queue) {
     g_queue = dispatch_queue_create("DewEngine.PumpWatch",
                                     dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
   }
-  if (g_watch) {  // started again after a stop: same watch, same budget
-    StartTimer();
-    return;
+  if (!g_watch) {
+    g_watch = new pumpwatch::Watch();
+    g_watch->detector.threshold_ns = kThresholdNs;
+    g_watch->now = [] { return NowNs(); };
+    g_watch->read_turn = [] { return ReadTurn(); };
+    g_watch->snapshot = [](const Turn& t, uint64_t now_ns) {
+      // Before the samples (they take 0.2 s): a turn that ends meanwhile still says it has this report.
+      g_last_report_turn.store(t.id);
+      g_reports.store(g_watch->detector.reports());
+      g_last_report_at.store(CFAbsoluteTimeGetCurrent());
+      return TakeSnapshot(t, now_ns);
+    };
+    g_log_path = LogPath();
+    g_watch->write = [](const std::vector<std::string>& lines, uint32_t, const Turn&) {
+      LogLinesBounded(lines, g_log_path);
+    };
   }
-  g_watch = new pumpwatch::Watch();
-  g_watch->detector.threshold_ns = kThresholdNs;
-  g_watch->now = [] { return NowNs(); };
-  g_watch->read_turn = [] { return ReadTurn(); };
-  g_watch->snapshot = [](const Turn& t, uint64_t now_ns) {
-    // Before the samples (they take 0.2 s): a turn that ends meanwhile still says it has this report.
-    g_last_report_turn.store(t.id);
-    g_reports.store(g_watch->detector.reports());
-    g_last_report_at.store(CFAbsoluteTimeGetCurrent());
-    return TakeSnapshot(t, now_ns);
-  };
-  g_log_path = LogPath();
-  g_watch->write = [](const std::vector<std::string>& lines, uint32_t, const Turn&) {
-    LogLinesBounded(lines, g_log_path);
-  };
-  StartTimer();
+  g_timer_armed.store(true, std::memory_order_release);
+  g_watch_running.store(true, std::memory_order_release);
+  dispatch_async(g_queue, ^{
+    static bool g_images_loaded = false;
+    if (!g_images_loaded) {
+      g_images.LoadFromDyld();
+      g_images_loaded = true;
+    }
+    StartTimerOnQueue();
+  });
 }
 
 void PumpWatchStop() {
-  if (g_timer) {
-    dispatch_source_cancel(g_timer);
-    g_timer = nullptr;  // g_watch stays: a tick already running may still use it
+  MainFreezeStop();
+  if (!g_started) {
+    return;
+  }
+  g_started = false;
+  g_watch_running.store(false, std::memory_order_release);
+  if (g_queue) {
+    dispatch_async(g_queue, ^{
+      dispatch_source_t old_timer = nullptr;
+      os_unfair_lock_lock(&g_timer_lock);
+      g_timer_armed.store(false, std::memory_order_release);
+      old_timer = g_timer;
+      g_timer = nullptr;  // g_watch stays: a tick already running may still use it
+      os_unfair_lock_unlock(&g_timer_lock);
+      if (old_timer) {
+        dispatch_source_cancel(old_timer);
+      }
+    });
   }
 }
 
@@ -335,10 +463,23 @@ void PumpWatchTurnBegin(uint64_t start_ticks, const char* wake) {
   t.loop_wakes_at_start = g_loop_wakes.load(std::memory_order_relaxed);
   t.deferred_at_start = g_deferred.load(std::memory_order_relaxed);
   g_turn.Begin(t);
+  EnsureTimerArmed();
 }
 
 void PumpWatchTurnEnd(uint64_t start_ticks, uint64_t end_ticks) {
   g_turn.End();
+  g_turns_ended.store(g_turns_ended.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // main thread only
+  const uint64_t start_ns = TicksToNs(start_ticks);
+  const uint64_t end_ns = TicksToNs(end_ticks);
+  const uint64_t idle_gap_ns = (g_last_turn_end_ns && start_ns > g_last_turn_end_ns) ? (start_ns - g_last_turn_end_ns) : 0;
+  g_last_turn_end_ns = end_ns;
+  // Disarm the 2 s watchdog immediately after a sporadic idle turn (> 100 ms idle gap since the previous turn) so
+  // low-rate background activity doesn't wake DewEngine.PumpWatch 2 s later just to disarm itself. Hot bursts keep
+  // the timer armed with zero per-turn lock overhead; a hung turn never reaches TurnEnd, preserving 2 s freeze detection.
+  if (idle_gap_ns > 100 * NSEC_PER_MSEC && !g_pipe_writing.load(std::memory_order_acquire) &&
+      g_timer_armed.load(std::memory_order_relaxed)) {
+    DisarmTimerIfIdle();
+  }
   const uint64_t ns = TicksToNs(end_ticks - start_ticks);
   if (ns < kThresholdNs) {
     return;
@@ -363,6 +504,7 @@ void PumpWatchPipeWriteBegin(const std::string& method, size_t bytes) {
   g_pipe_start_ns.store(NowNs(), std::memory_order_relaxed);
   g_pipe_seq.fetch_add(1);
   g_pipe_writing.store(true);
+  EnsureTimerArmed();
 }
 
 void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
@@ -379,6 +521,46 @@ void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
     g_long_pipe_writes.fetch_add(1);
     Log("browser pipe: writing %s (%zu bytes) took %.1f s", method.c_str(), bytes, pumpwatch::Seconds(took));
   }
+}
+
+std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples,
+                                                      bool* missing) {
+  return SymbolNamesBounded(samples, missing);
+}
+
+const pumpwatch::Images& PumpWatchImages() {
+  return g_images;
+}
+
+thread_act_t PumpWatchMainThread() {
+  return g_main_thread;
+}
+
+uintptr_t PumpWatchMainStackTop() {
+  return g_stack_top;
+}
+
+bool PumpWatchCurrentTurn(uint64_t* start_ns, const char** wake) {
+  const Turn t = g_turn.Read();
+  if (!t.id) {
+    return false;
+  }
+  *start_ns = t.start_ns;
+  *wake = t.wake;
+  return true;
+}
+
+uint64_t PumpWatchTurnsEnded() {
+  return g_turns_ended.load(std::memory_order_relaxed);
+}
+
+std::string PumpWatchLoopModes() {
+  const int depth = g_depth.load();
+  std::string out = pumpwatch::Format("depth %d", depth);
+  for (int i = 0; i < std::min(depth, pumpwatch::kMaxDepth); ++i) {
+    out += std::string(i ? " > " : ": ") + pumpwatch::ModeName(g_modes[i].load());
+  }
+  return out;
 }
 
 NSDictionary* PumpWatchStats() {

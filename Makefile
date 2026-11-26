@@ -69,7 +69,7 @@ try:
 	@echo "make try: CONFIG=$(CONFIG) isn't one it runs: Debug, or Release (what ships)"; exit 2
 else
 try: build
-	scripts/dev-app.sh $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
+	scripts/dev-app.sh --this-desktop $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
 endif
 
 # `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; README.md, "Unit tests

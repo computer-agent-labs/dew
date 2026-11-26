@@ -9,7 +9,7 @@ extension AppServices {
     suggestions.add(AddressSuggestions(showsAddress: { [preferences] in preferences.showURLInTitleBar }) { [weak self] in
       guard let self, let app = windows.active else { return }
       app.setBoolPreference(.showUrlInTitleBar, true)
-      windows.registerUndo(title: "Website name in the top bar", stack: false, undo: { [weak app] in
+      windows.registerUndo(title: "Website name in the top bar", menuName: "Show Website Name", stack: false, undo: { [weak app] in
         app?.setBoolPreference(.showUrlInTitleBar, false)
       }, cleanup: nil)
       windows.present(toast: ActionToast(title: "The top bar shows the website name", subtitle: "Hover it to see the full address.",
@@ -18,7 +18,9 @@ extension AppServices {
     suggestions.add(LinkRuleSuggestions(library: library) { [weak self] host, workspaceID in
       guard let self, let ws = library.workspaces.first(where: { $0.id == workspaceID }) else { return }
       let rule = library.saveLinkRule(LinkRule(text: host, workspaceID: workspaceID))
-      windows.registerUndo(title: "Always open in \(ws.displayTitle)", stack: false, undo: { [weak library] in
+      // A rule saved, as from Settings or a link's mini-window: Tips' "Send it home" has nothing left to say.
+      actions.hints.signal(.linkRuleSaved)
+      windows.registerUndo(title: "Always open in \(ws.displayTitle)", menuName: "Link Rule", stack: false, undo: { [weak library] in
         // Only while it's still the rule taken: one edited since is the person's.
         guard let library, library.linkRules.first(where: { $0.id == rule.id }) == rule else { return }
         library.removeLinkRule(id: rule.id)
@@ -36,14 +38,14 @@ extension AppServices {
       // What Undo puts back: the host's own zoom as it was (none, usually), not a pinned 100%.
       let before = editor.zoomFactorSetting
       editor.setZoomPercent(percent)
-      windows.registerUndo(title: "Zoom for \(host)", stack: false, undo: { [weak self] in self?.siteZoomEditor(host)?.setZoomFactor(before) },
+      windows.registerUndo(title: "Zoom for \(host)", menuName: "Zoom", stack: false, undo: { [weak self] in self?.siteZoomEditor(host)?.setZoomFactor(before) },
                            cleanup: nil)
       windows.present(toast: ActionToast(title: "\(host) at \(percent)% on all your Macs", subtitle: "It's in the site's settings.",
                                          icon: "plus.magnifyingglass", sentiment: .positive, showsUndo: true))
     })
     // A link from another app the person moves to another workspace (a rule's move isn't theirs), by its exact host.
     actions.didMoveTab = { [weak self] tab, workspace in
-      guard let self, tab.liveState.cameFromOtherApp, !workspace.isPrivate, !workspace.isSpecial,
+      guard let self, tab.liveState.cameFromOtherApp, !workspace.isPrivate, !workspace.isBuiltIn,
             let signal = SuggestionSignal.linkMoved(url: tab.url, to: workspace.id) else { return }
       record(signal, page: tab)
     }

@@ -1,0 +1,156 @@
+import XCTest
+@testable import DewCore
+
+/// "Protected playback failed" (`ProtectedPlaybackClassifier`, positive only), the visit's funnel
+/// (`ProtectedVideoFunnel`) and the saved WebKit failures (`WebKitPlaybackFailures`).
+@MainActor
+final class ProtectedPlaybackTests: XCTestCase {
+  private let page = URL(string: "https://www.netflix.com/watch/1")!
+
+  private func classify(_ r: ProtectedPlaybackReport, _ engine: PageEngine = .chromium, frame: String? = nil) -> ProtectedPlaybackFailure? {
+    ProtectedPlaybackClassifier.classify(r, engine: engine, frameURL: frame.map { URL(string: $0)! } ?? page,
+                                         isMainFrame: frame == nil, pageURL: page)
+  }
+
+  private let wv = "com.widevine.alpha", fps = "com.apple.fps", ck = "org.w3.clearkey"
+
+  func testFires() {
+    let rows: [(ProtectedPlaybackReport, PageEngine, String?, ProtectedPlaybackFailure)] = [
+      (.init(kind: .accessRejected, keySystem: wv, media: true, granted: false), .chromium, nil, .accessRejected),
+      (.init(kind: .accessRejected, keySystem: fps, media: true, granted: false), .chromium, nil, .accessRejected),
+      (.init(kind: .generateRejected, keySystem: wv), .chromium, nil, .generateRejected),
+      (.init(kind: .updateRejected, keySystem: wv), .chromium, nil, .updateRejected),
+      (.init(kind: .keyStatus, keySystem: wv, status: "output-restricted", usable: 0), .chromium, nil, .keyStatus),
+      (.init(kind: .keyStatus, keySystem: wv, status: "internal-error", usable: 0), .chromium, nil, .keyStatus),
+      (.init(kind: .mediaError, keySystem: wv, code: 3, keys: true), .chromium, nil, .mediaError),
+      (.init(kind: .mediaError, keySystem: fps, code: 4, keys: true, source: true), .webkit, nil, .mediaError),
+      (.init(kind: .mediaError, keySystem: wv, code: 4, keys: true), .chromium, nil, .mediaError),
+      (.init(kind: .mediaError, initDataType: "sinf", code: 3, keys: true), .webkit, nil, .mediaError),
+      (.init(kind: .legacyKeyError, keySystem: "com.apple.fps.1_0"), .webkit, nil, .legacyKeyError),
+      (.init(kind: .stall, initDataType: "skd", stalledMs: 15_000, advanced: false, paused: false, hidden: false), .webkit, nil, .stall),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 12_000, advanced: false, paused: false, hidden: false, updated: false), .chromium, nil, .stall),
+      // A frame of the page's own site (the player in an iframe on assets.netflix.com).
+      (.init(kind: .generateRejected, keySystem: wv), .chromium, "https://assets.netflix.com/player", .generateRejected),
+    ]
+    for (report, engine, frame, failure) in rows {
+      XCTAssertEqual(classify(report, engine, frame: frame), failure, "\(report.kind) \(engine) \(frame ?? "main")")
+    }
+  }
+
+  func testNeverFires() {
+    let rows: [(ProtectedPlaybackReport, PageEngine, String?, String)] = [
+      (.init(kind: .generateRejected, keySystem: ck), .chromium, nil, "Clear Key"),
+      (.init(kind: .mediaError, initDataType: "keyids", code: 3, keys: true), .webkit, nil, "Clear Key's init data in WebKit"),
+      (.init(kind: .mediaError, initDataType: "cenc", code: 3, keys: true), .webkit, nil, "WebKit, cenc init data: not proven FairPlay"),
+      (.init(kind: .mediaError, code: 3, keys: true), .webkit, nil, "WebKit, no key system proven"),
+      (.init(kind: .stall, stalledMs: 20_000, advanced: false, paused: false, hidden: false), .webkit, nil, "WebKit, a stall not proven FairPlay"),
+      (.init(kind: .stall, keySystem: fps, stalledMs: 14_999, advanced: false, paused: false, hidden: false), .webkit, nil,
+       "WebKit, a key wait under 15 s (it can't see a licence's update: a slow licence)"),
+      (.init(kind: .mediaError, keySystem: wv, code: 4, keys: true, source: false), .chromium, nil, "a player emptying its element (src = '')"),
+      (.init(kind: .mediaError, keySystem: fps, code: 4, keys: true, source: false), .webkit, nil, "the same in WebKit"),
+      (.init(kind: .accessRejected, keySystem: wv, media: false, granted: false), .chromium, nil, "a probe without media"),
+      (.init(kind: .accessRejected, keySystem: fps, media: true, granted: true), .chromium, nil, "a refusal, then a grant (players try in turn)"),
+      (.init(kind: .generateRejected, keySystem: wv), .chromium, "https://ads.doubleclick.net/player", "another site's (ad) frame"),
+      (.init(kind: .keyStatus, keySystem: wv, status: "output-restricted", usable: 1), .chromium, nil, "a quality cap: one key restricted, one usable"),
+      (.init(kind: .keyStatus, keySystem: wv, status: "expired", usable: 0), .chromium, nil, "an expired key"),
+      (.init(kind: .mediaError, keySystem: wv, code: 3, keys: false), .chromium, nil, "a media error without keys"),
+      (.init(kind: .mediaError, keySystem: wv, code: 1, keys: true), .chromium, nil, "an abort"),
+      (.init(kind: .mediaError, keySystem: wv, code: 2, keys: true), .chromium, nil, "a network error"),
+      (.init(kind: .mediaError, code: 3, keys: true), .chromium, nil, "Chromium keys it didn't see made"),
+      (.init(kind: .legacyKeyError, keySystem: fps), .chromium, nil, "a legacy event Chromium has none of"),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 9_999, advanced: false, paused: false, hidden: false), .chromium, nil, "a slow start"),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: true, paused: false, hidden: false), .chromium, nil, "it played on"),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: true, hidden: false), .chromium, nil, "paused"),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: false, hidden: true), .chromium, nil, "hidden"),
+      (.init(kind: .stall, keySystem: wv, stalledMs: 20_000, advanced: false, paused: false, hidden: false, updated: true), .chromium, nil,
+       "a licence arrived: buffering, not keys"),
+      (.init(kind: .generateRejected, keySystem: wv, trusted: false), .chromium, nil, "a page's own event"),
+    ]
+    for (report, engine, frame, why) in rows {
+      XCTAssertNil(classify(report, engine, frame: frame), why)
+    }
+  }
+
+  func testReportsDecode() throws {
+    let r = try XCTUnwrap(ProtectedPlaybackReport.decode(#"{"kind":"key-status","keySystem":"com.widevine.alpha","status":"output-restricted","usable":0,"trusted":true}"#))
+    XCTAssertEqual(r.kind, .keyStatus)
+    XCTAssertEqual(r.usable, 0)
+    XCTAssertNil(ProtectedPlaybackReport.decode(#"{"kind":"no-licence"}"#), "an unknown kind (\"no licence seen\" never fires)")
+    XCTAssertNil(ProtectedPlaybackReport.decode(String(repeating: " ", count: 5000)))
+  }
+
+  // MARK: The funnel
+
+  func testWebKitFailureReloadsInChromiumOnceThenTheBar() {
+    var f = ProtectedVideoFunnel()
+    f.documentCommitted(page, engine: .webkit)
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
+    f.switched(to: .chromium)
+    f.documentCommitted(page, engine: .chromium)
+    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false),
+                   .showBar(.init(tryWebKit: false, tryChromium: false)), "tried in WebKit: no Try in WebKit")
+    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false), .none, "the bar once per attempt")
+    f.documentCommitted(URL(string: "https://www.netflix.com/watch/2")!, engine: .chromium)
+    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false),
+                   .showBar(.init(tryWebKit: false, tryChromium: false)), "each document its own bar")
+    XCTAssertTrue(f.switchedToChromium, "the visit's switches stay")
+    // The person tries WebKit again from the menu: it fails again; no loop back to Chromium by itself.
+    f.switched(to: .webkit)
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: false, hasUnsavedInput: false),
+                   .showBar(.init(tryWebKit: false, tryChromium: false)), "one switch per direction per visit")
+    // A WebKit page the list put there after the switch (not the person's choice): its bar offers Chromium.
+    f.documentCommitted(URL(string: "https://www.netflix.com/watch/3")!, engine: .webkit)
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false),
+                   .showBar(.init(tryWebKit: false, tryChromium: true)), "no switch by itself again, but Load in Chromium")
+  }
+
+  func testChromiumFailureOffersWebKitWhenNotTried() {
+    var f = ProtectedVideoFunnel()
+    f.documentCommitted(page, engine: .chromium)
+    XCTAssertEqual(f.failed(in: .chromium, automaticWebKit: false, hasUnsavedInput: false), .showBar(.init(tryWebKit: true)))
+    f.switched(to: .webkit)  // Try in WebKit
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: false, hasUnsavedInput: false), .showBar(.init(tryChromium: true)),
+                   "a WebKit page the person chose stays; the bar offers Chromium back")
+  }
+
+  func testUnsavedInputHoldsTheSwitch() {
+    var f = ProtectedVideoFunnel()
+    f.documentCommitted(page, engine: .webkit)
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: true), .showBar(.init(tryChromium: true)))
+    XCTAssertFalse(f.switchedToChromium)
+  }
+
+  func testAnotherSiteIsANewVisit() {
+    var f = ProtectedVideoFunnel()
+    f.documentCommitted(page, engine: .webkit)
+    _ = f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false)
+    f.documentCommitted(URL(string: "https://www.netflix.com/browse")!, engine: .chromium)
+    XCTAssertTrue(f.switchedToChromium, "the same site: the same visit")
+    f.documentCommitted(URL(string: "https://www.disneyplus.com/")!, engine: .webkit)
+    XCTAssertFalse(f.switchedToChromium)
+    XCTAssertEqual(f.failed(in: .webkit, automaticWebKit: true, hasUnsavedInput: false), .reloadInChromium)
+  }
+
+  // MARK: Saved failures
+
+  func testSavedFailuresArePerProfileAndClearedWhenDewUpdates() throws {
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: "webkit-failures-\(UUID())"))
+    let a = WebKitPlaybackFailures(defaults: defaults, build: "1.0(10)")
+    a.save(site: "netflix.com", profile: .shared)
+    XCTAssertTrue(a.failed(site: "netflix.com", profile: .shared))
+    XCTAssertFalse(a.failed(site: "netflix.com", profile: .isolated(id: "W")), "another profile's")
+    XCTAssertTrue(WebKitPlaybackFailures(defaults: defaults, build: "1.0(10)").failed(site: "netflix.com", profile: .shared), "kept")
+    let updated = WebKitPlaybackFailures(defaults: defaults, build: "1.1(11)")
+    XCTAssertFalse(updated.failed(site: "netflix.com", profile: .shared), "an update tries WebKit again")
+    XCTAssertNil(defaults.dictionary(forKey: WebKitPlaybackFailures.defaultsKey))
+    // Private pages: in memory only.
+    let priv = ProfileKind.incognito(id: "p1")
+    updated.save(site: "netflix.com", profile: priv)
+    XCTAssertTrue(updated.failed(site: "netflix.com", profile: priv))
+    XCTAssertFalse(updated.failed(site: "netflix.com", profile: .incognito(id: "p2")))
+    XCTAssertNil(defaults.dictionary(forKey: WebKitPlaybackFailures.defaultsKey), "nothing of a private page is written")
+    updated.save(site: "disneyplus.com", profile: .shared)
+    updated.forget(site: "disneyplus.com", profile: .shared)
+    XCTAssertFalse(updated.failed(site: "disneyplus.com", profile: .shared), "a manual choice clears it")
+  }
+}

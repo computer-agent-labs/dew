@@ -10,14 +10,18 @@ public struct LiveSyncSources {
   public var shortcuts: ShortcutStore?
   /// The tips seen (`Tips`).
   public var tips: Tips?
+  /// The account's extensions and default password manager / ad blocker (`webext`, `extdefaults`: `LiveExtensions.swift`).
+  /// Attached once the app has them (`LiveSyncService.attachExtensions`).
+  public var extensions: ExtensionsModel?
 
   public init(library: BrowserLibrary, preferences: Preferences? = nil, dewAgent: DewAgentSettings? = nil, shortcuts: ShortcutStore? = nil,
-              tips: Tips? = nil) {
+              tips: Tips? = nil, extensions: ExtensionsModel? = nil) {
     self.library = library
     self.preferences = preferences
     self.dewAgent = dewAgent
     self.shortcuts = shortcuts
     self.tips = tips
+    self.extensions = extensions
   }
 }
 
@@ -61,7 +65,7 @@ public enum LiveSyncRecords {
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, commandSettings, remap, tips, visit, historyClear, cookies]
+                                               settings, commandSettings, remap, tips, webext, extDefaults, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                           settings, commandSettings, remap]
@@ -142,7 +146,8 @@ public enum LiveSyncRecords {
     return out
   }
 
-  /// Every record of the library and the settings (a join, a library swapped in, live sync turned on).
+  /// Every record of the library and the settings (a join, a library swapped in, live sync turned on). Not the
+  /// extensions': they're compared on their own (`LiveSyncService.outgoingExtensions`).
   public static func all(_ sources: LiveSyncSources) -> [LiveRecordKey: LiveFields] {
     let library = sources.library
     var out: [LiveRecordKey: LiveFields] = [:]
@@ -207,6 +212,7 @@ public enum LiveSyncRecords {
       default: return nil
       }
     case commandSettings, remap: return commandRecord(for: key, in: sources)
+    case webext, extDefaults: return extensionRecord(for: key, in: sources)
     case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
     default: return nil
     }
@@ -214,14 +220,15 @@ public enum LiveSyncRecords {
 
   // MARK: Items
 
-  /// The workspaces live sync carries: open, then archived; never private ones or "Shared with me". Quick is carried: its
-  /// pages are the person's on every Mac, under its one id.
+  /// The workspaces live sync carries: open, then archived; never private ones, "Shared with me", Agents or the tour's
+  /// Playground. Quick is carried: its pages are the person's on every Mac, under its one id. Agents stays on this Mac,
+  /// with its pages and folders: its threads sync as their own records (`agentThread`).
   public static func syncedWorkspaces(_ library: BrowserLibrary) -> [Workspace] {
     let archived = library.archivedWorkspaces.filter { !library.workspaces.contains($0) }
     return (library.workspaces + archived).filter(isSynced)
   }
 
-  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe }
+  static func isSynced(_ ws: Workspace) -> Bool { !ws.isPrivate && !ws.isSharedWithMe && !ws.isAgents && !ws.isPlayground }
 
   static func isSynced(_ ws: Workspace, in library: BrowserLibrary) -> Bool {
     library.contains(ws) && isSynced(ws) && !library.liveSyncDetachedWorkspaces().contains(ws.id.uuidString)
@@ -232,7 +239,7 @@ public enum LiveSyncRecords {
   /// isn't (the service sends it only over a record the server has).
   static func incognitoStub(_ key: LiveRecordKey, in library: BrowserLibrary) -> LiveFields? {
     guard key.collection == workspace, let id = UUID(uuidString: key.id), let ws = library.workspace(withID: id), library.contains(ws),
-          !ws.isSpecial, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
+          !ws.isBuiltIn, ws.isPrivate || library.liveSyncDetachedWorkspaces().contains(key.id) else { return nil }
     var stub = workspaceFields(ws, in: library).mapValues { _ in LiveValue.null }
     stub["incognito"] = .bool(true)
     return stub
@@ -279,6 +286,9 @@ public enum LiveSyncRecords {
       "locked": .bool(tab.locked),
       "lockedUrl": LiveValue(urlString(tab.lockedURL)),
       "collapsed": .bool(tab.collapseChildren),
+      // The main page this side page is attached to (`BrowserTab.attachedToID`). A Mac on an earlier build leaves it as
+      // it is and sends the page back without it, which keeps it (fields merge one by one).
+      "attachedTo": LiveValue(tab.attachedToID),
       // Snooze is gone: kept under its name for Macs on earlier builds, always empty, so a page this Mac
       // sends is awake there too, and the server's copy loses an old date as its page changes.
       "snooze": .null,
@@ -466,7 +476,7 @@ public enum LiveSyncRecords {
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
-                                                                .glassBackground, .enableAnimations]
+                                                                .glassBackground, .enableAnimations, .playProtectedVideoWithWebKit]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }
 

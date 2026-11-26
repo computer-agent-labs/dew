@@ -43,8 +43,21 @@ public enum TestLaunch {
   public static let isBackground = has("e2e-background")
   /// The desktop background mode keeps every window on (`--e2e-space=<ManagedSpaceID>`).
   public static let backgroundSpace: UInt64? = value("e2e-space").flatMap { UInt64($0) }
+  /// `--dev-space=<ManagedSpaceID>` (scripts/dev-app.sh): a dev copy's windows open on that desktop and stay there, and
+  /// nothing else of background mode: not an automated run (`isAutomated` reads `--e2e…` and `--ui-…`), no private
+  /// clipboard, no muted audio.
+  public static let devSpace: UInt64? = value("dev-space").flatMap { UInt64($0) }
+  /// Windows kept on a desktop of their own: background mode, or a dev copy's `--dev-space`. What assumes its windows
+  /// move between Spaces (no pointer styles, no "show on every desktop" panels, no `.moveToActiveSpace`) asks this, not
+  /// `isBackground`, which also means the rest of background mode.
+  public static let keepsOwnDesktop = isBackground || devSpace != nil
   /// A perf run (`--e2e-frames=off`): no `.e2eFrame`s and no `.uiAnchor`s.
   public static let framesOff = has("e2e-frames=off")
+  /// `--e2e-drm-routes=<host>,<host>`: fixture hosts added to the DRM list for this run (`DRMRouteMatcher`): any port,
+  /// any path, http too. The WebKit routing E2E runs (`webkit-routing`) use the fixture server's `127.0.0.1` or `localhost`.
+  public static let drmRouteHosts: [String] = value("e2e-drm-routes").map {
+    $0.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+  } ?? []
 #else
   @inlinable public static var isCompiled: Bool { false }
   @inlinable public static var arguments: [String] { [] }
@@ -55,7 +68,10 @@ public enum TestLaunch {
   @inlinable public static func value(_ name: String, in arguments: [String] = []) -> String? { nil }
   @inlinable public static var isBackground: Bool { false }
   @inlinable public static var backgroundSpace: UInt64? { nil }
+  @inlinable public static var devSpace: UInt64? { nil }
+  @inlinable public static var keepsOwnDesktop: Bool { false }
   @inlinable public static var framesOff: Bool { false }
+  @inlinable public static var drmRouteHosts: [String] { [] }
 #endif
 
   /// The harness switches `LaunchOptions.parse` reads by name, without the leading `--`. A build without the harness

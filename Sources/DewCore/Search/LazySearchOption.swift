@@ -20,7 +20,7 @@ public enum LazySearchAction: Equatable, Sendable {
   case omnibox(extensionID: String, name: String, text: String)
   /// History's row when a search finds nothing and Hindsight is off: Settings, where it's turned on.
   case setUpHindsight
-  /// The "Ask Dew" row, first when the typed text reads as a question or a task (`LazySearchModel.intent`): ⏎ sends the
+  /// The "Ask Dew" row, under the web's (Go to or Search) and a page to jump to, for whatever is typed: ⏎ sends the
   /// text to Dew Agent.
   case askDew
 

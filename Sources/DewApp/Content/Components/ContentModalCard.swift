@@ -21,7 +21,7 @@ struct ContentModalButton: Identifiable {
   /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
   var morePersonOnly: String?
   var toolTip: String?
-  /// What VoiceOver adds after the title ("for the rest of this chat").
+  /// What VoiceOver adds after the title ("For this chat").
   var hint: String?
   var action: () -> Void
 
@@ -232,7 +232,7 @@ struct ContentModalSwitchRow: View {
   }
 }
 
-/// `ModalView.ActionButton` (skinny): full width (min 200), optional 15 pt icon, one-line title, key-cap hints
+/// `ModalView.ActionButton` (skinny): full width (min 200), optional 15 pt icon, one-line title, shortcut hints
 /// ("return" / "esc" always for main / cancel, others on hover) mirrored invisibly on the left to keep the title
 /// centred. Keyboard triggering is done by the presenting view's key monitor.
 struct ContentModalActionButton: View {
@@ -241,6 +241,9 @@ struct ContentModalActionButton: View {
   var minWidth: CGFloat = 200
   /// Off where there's no room for them (`ContentModalCard.buttonsSideBySide` in the narrowest panel).
   var showsShortcuts = true
+  /// A split button's room each side of its words: less where two must fit side by side in the narrowest panel (Set Up's
+  /// Open ⌄); the words stay centred in the wider button either way.
+  var splitPadding: CGFloat = 15
   @State private var hovering = false
   @State private var showingMore = false
   /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
@@ -249,11 +252,8 @@ struct ContentModalActionButton: View {
   @ViewBuilder
   private var shortcuts: some View {
     if showsShortcuts, hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
-      HStack(spacing: 0) {
-        ForEach(Array(ShortcutModifiers.menuOrdered(button.triggerShortcuts).enumerated()), id: \.offset) { _, key in
-          ContentKeyCapView(keyboardShortcut: key, highlighted: hovering, size: 17, style: .actionButton(button.role))
-        }
-      }
+      // Plain glyphs in the label's quieter colour, no key cap.
+      ButtonShortcutText(tokens: ShortcutModifiers.menuOrdered(button.triggerShortcuts))
     }
   }
 
@@ -291,6 +291,7 @@ struct ContentModalActionButton: View {
 
       Text(button.title)
         .lineLimit(1)
+        .centeredOnLetters(button.title, size: 13, weight: .semibold)
 
       Spacer(minLength: 0)
 
@@ -301,12 +302,12 @@ struct ContentModalActionButton: View {
   }
 
   /// A split button (2026-11-17): the answer and an arrow with the others in Dew's list, one rounded shape with
-  /// no gap, two buttons. The answer takes the width, the arrow 32 pt, a thin white line between them; each part
+  /// no gap, two buttons. The answer takes the width, the arrow 32 pt, a thin line between them; each part
   /// darkens alone under the pointer and while pressed, the arrow too while its list is open.
   private var split: some View {
     HStack(spacing: 0) {
       Button(action: button.action) { label }
-        .buttonStyle(ContentModalSplitPartStyle(role: button.role, horizontalPadding: 15))
+        .buttonStyle(ContentModalSplitPartStyle(role: button.role, horizontalPadding: splitPadding))
         // Pointer action: none — the hover look
         .onHover { hovering = $0 }
         .modifier(ContentModalToolTip(text: button.toolTip, hint: button.hint))
@@ -318,7 +319,9 @@ struct ContentModalActionButton: View {
       .buttonStyle(ContentModalSplitPartStyle(role: button.role, horizontalPadding: 0, held: showingMore))
       .frame(width: 32)
       .overlay(alignment: .leading) {
-        Rectangle().fill(.white.opacity(0.45)).frame(width: 1).padding(.vertical, 8).allowsHitTesting(false)
+        // White on the main button's fill; the label's colour, faint, on a quiet one (Set Up's Open ⌄), where white vanishes.
+        Rectangle().fill(button.role == .mainAction ? Color.white.opacity(0.45) : Color.primary.opacity(0.16))
+          .frame(width: 1).padding(.vertical, 8).allowsHitTesting(false)
       }
       // Dew's list, not AppKit's menu: with Dew in the background, `dew ui click` here is refused, not listed.
       .opensMenu()
@@ -353,7 +356,8 @@ struct ContentModalActionButton: View {
 
 /// One part of `ContentModalActionButton`'s split button: the role's fill and type (`ActionButtonStyle`) as a plain
 /// rectangle (the pair is rounded as one), darker while the pointer is over it and darker still while pressed, in both
-/// appearances; no press scale, which would pull the parts apart.
+/// appearances; no press scale, which would pull the parts apart. The quiet role draws as the agents' way out
+/// (`AgentDialogDecline`): its words in the label's colour on a light fill, never looking switched off.
 private struct ContentModalSplitPartStyle: ButtonStyle {
   let role: ActionButtonStyle.Role
   let horizontalPadding: CGFloat
@@ -368,6 +372,7 @@ private struct ContentModalSplitPartStyle: ButtonStyle {
 
 private struct ContentModalSplitPart: View {
   @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
   let configuration: ButtonStyleConfiguration
   let role: ActionButtonStyle.Role
   let horizontalPadding: CGFloat
@@ -376,11 +381,14 @@ private struct ContentModalSplitPart: View {
 
   var body: some View {
     let colors = ActionButtonStyle.colors(for: role, background: palette.background, accent: palette.accent)
-    let fill = configuration.isPressed || held ? colors.background.darken(by: 14, invertInDarkMode: false)
+    let quiet = role == .cancelAction
+    let pressed = configuration.isPressed || held
+    let quietFill = Color.primary.opacity((colorScheme == .dark ? 0.11 : 0.07) + (pressed ? 0.08 : hovered ? 0.04 : 0))
+    let fill = quiet ? quietFill : pressed ? colors.background.darken(by: 14, invertInDarkMode: false)
       : hovered ? colors.background.darken(by: 7, invertInDarkMode: false) : colors.background
     configuration.label
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(hovered ? colors.hoveredForeground : colors.foreground)
+      .foregroundStyle(quiet ? Color.primary : hovered ? colors.hoveredForeground : colors.foreground)
       .padding(.horizontal, horizontalPadding)
       .padding(.vertical, 12)
       .frame(maxHeight: .infinity)
@@ -417,5 +425,44 @@ extension ContentModalButton {
     case .cancel: return .cancelAction
     case .danger: return .mildDanger
     }
+  }
+}
+
+/// A button's shortcut as plain glyphs ("⌘↩", "esc") beside its title, in the label's own colour a step quieter: no key
+/// cap and no border on a button. Key caps stay for hints outside buttons.
+struct ButtonShortcutText: View {
+  let tokens: [String]
+
+  var body: some View {
+    HStack(spacing: 2) {
+      ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+        let symbol = KeyGlyph.symbol(for: token)
+        if KeyGlyph.words.contains(symbol) || symbol.count == 1 {
+          let shown = symbol.count == 1 ? symbol.uppercased() : symbol
+          Text(verbatim: shown).font(.system(size: 12, weight: .medium)).centeredOnLetters(shown, size: 12, weight: .medium)
+        } else {
+          Image(systemName: symbol).font(.system(size: 11, weight: .medium))
+        }
+      }
+    }
+    .foregroundStyle(.secondary)
+    .lineLimit(1)
+    .fixedSize()
+    .accessibilityHidden(true)
+  }
+}
+
+extension View {
+  /// Centres this text on its letters rather than on its line: a line's box is centred about on its capitals, so words
+  /// of small letters only ("posthog.com", "esc") sat higher than a ⌄ or a ⌘ beside them. A line through a button's
+  /// middle now runs through the middle of each part. `text` is what it shows; `size` and `weight` its font's.
+  func centeredOnLetters(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> some View {
+    let font = NSFont.systemFont(ofSize: size, weight: weight)
+    // The box's middle and the letters', each above the baseline (`descender` is negative).
+    let boxMiddle = (font.ascender + font.descender) / 2
+    let tall = text.contains { $0.isUppercase || $0.isNumber }
+    let lettersMiddle = (tall ? font.capHeight : font.xHeight) / 2
+    let shift = boxMiddle - lettersMiddle
+    return alignmentGuide(VerticalAlignment.center) { $0[VerticalAlignment.center] + shift }
   }
 }

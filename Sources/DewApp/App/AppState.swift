@@ -1,7 +1,19 @@
 import AppKit
 import Observation
 import DewCore
-import SwiftUI
+
+/// Size reporting for a browser pane container (`BrowserContainerView`, or its AppKit twin equivalent).
+@MainActor
+protocol BrowserPaneSizing: AnyObject {
+  var currentPageSize: CGSize { get }
+}
+
+/// Direct synchronous AppKit pre-first-load cover dismissal: a new tab's cover goes without waiting a frame for an
+/// observation.
+@MainActor
+protocol PreFirstLoadCoverHiding: AnyObject {
+  func hidePreFirstLoadCover(for tabID: UUID)
+}
 
 /// One browser window's state (one session can have several windows): which workspace it shows, its layout,
 /// panels, sidebar, modals and toasts. The services and the model are the app's (`AppServices`), read through
@@ -32,6 +44,7 @@ final class AppState {
   var notificationMuting: WebNotificationMuting { services.notificationMuting }
   var actions: BrowserActions { services.actions }
   var runtime: TabRuntime { services.runtime }
+  var localProjects: LocalProjects { services.localProjects }
   var undoStack: UndoStack { services.undoStack }
   var downloads: DownloadsModel { services.downloads }
   var keyHandlerBox: KeyHandlerBox { services.keyHandlerBox }
@@ -82,6 +95,8 @@ final class AppState {
     get { services.onboarding }
     set { services.onboarding = newValue }
   }
+  /// Tips: the tour and the hints, shared by every window (`HintSystem`).
+  var hints: HintSystem? { services.hints }
   /// Signed out → the sign-in card, signed in → setup (still the card), then the browser.
   /// Automation explicitly opts out; account E2E turns this on for the welcome-window tests.
   var enforcesAccountGate: Bool {
@@ -141,6 +156,9 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The pointer is on this window's Tips card (`HintPresenter`): the card covers the page under it, which gets no
+  /// moves meanwhile (`updateMouseShield`).
+  @ObservationIgnored var pointerOnHintCard = false
   /// This window's layer for Find the Raccoon's raccoons out at the sidebar (`RaccoonLayerView`).
   @ObservationIgnored weak var raccoonLayer: RaccoonLayerView?
   /// Find the Raccoon is on screen in this window: the window is in the Dark theme while it is, whatever the theme
@@ -156,11 +174,28 @@ final class AppState {
   }
   /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
   @ObservationIgnored weak var commandLayerView: NSView?
+  /// Window overlay layers installed independently on demand by `MainWindowController`.
+  enum OverlayLayer { case toast, command, modal, raccoon }
+  /// Installs a specific deferred window overlay layer synchronously on first use.
+  @ObservationIgnored var ensureOverlayLayer: (@MainActor (OverlayLayer) -> Void)?
+  /// Live browser pane containers and sidebar list container (pure `NSView` so shared with the twin), used by
+  /// `RootHostingView` and `LiveColumnHost` to skip redundant SwiftUI hover hit-testing over self-tracked AppKit/CEF areas.
+  @ObservationIgnored weak var mainBrowserContainer: NSView?
+  @ObservationIgnored weak var sideBrowserContainer: NSView?
+  @ObservationIgnored weak var tabListContainer: NSView?
+  /// Synchronous flush for AppKit-backed shell views (`TwinUpdateCycle.shared.flush()`) after an engine-driven tab switch.
+  @ObservationIgnored var flushShellUpdates: (@MainActor () -> Void)?
+  /// Attaches an already-created primary tab's browser view synchronously into the main pane container before
+  /// `syncEngineVisibility()` runs, so a tab switch shows its page without a frame's delay.
+  @ObservationIgnored var attachPrimaryBrowserImmediately: (@MainActor (BrowserTab) -> Void)?
 
   // Window state
   var isFullScreen = false
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
+  /// This window's pages the engine's own fullscreen window took (WebKit's), kept while it shows them, shown here or
+  /// not any more (the pane went to another page): closing this window ends their fullscreen (`engineFullscreenTabs`).
+  @ObservationIgnored var engineFullscreenTabIDs: Set<UUID> = []
   /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
   @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true
@@ -169,6 +204,10 @@ final class AppState {
   var missionControlBlur = false
   /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
   var signInIntro: SignInIntroModel?
+  /// The inactive window's dim shows (`WindowDimInCommandLayer`, the root's): the window isn't key, and the first-launch
+  /// intro isn't playing. A macOS prompt taking the keyboard mid-intro would otherwise dim the card's whole frame, its
+  /// glass and mark with it (seen on a test Mac: 2 of 10 launches under a password prompt); the dim comes in at its end.
+  var showsInactiveDim: Bool { !isKeyWindow && signInIntro == nil }
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).
   var showsStandInDesktop = false
   /// Snapshots and tests: the main window's frame solid on macOS 26 too, as in full screen (and on macOS 15, where focus
@@ -180,7 +219,10 @@ final class AppState {
   /// The theme picker shows over this window (`ThemePickerPanel`; `showThemePicker()`): colour dots on Magic's HSLuv
   /// rails, for the Custom theme.
   var showsThemePicker = false
-  var windowWidth: CGFloat = 1200
+  @ObservationIgnored var windowWidth: CGFloat = 1200
+
+  /// The private side's values for this window that views follow (`hubSetupPane` in `Private/`), by name.
+  var observedExtraValues: [String: Any] = [:]
 
   /// Debounced (0.1 s) pages shown in the main / side panes (absorbs rapid j/k switching).
   private(set) var displayedPrimaryTab: BrowserTab?
@@ -222,8 +264,20 @@ final class AppState {
     shownWorkspace = workspace
     self.activeApplet = activeApplet
 
+    toasts.onPost = { [weak self] in self?.ensureOverlayLayer?(.toast) }
+    modals.onPresent = { [weak self] in self?.ensureOverlayLayer?(.modal) }
+
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
+    // An entry on Ask Dew is decided, and counted as the person's use when it's theirs, once the panel is open or
+    // opening (the turn after: an open's width step comes after its entry), not only when the panel next draws
+    // (the panel's hooks), which a window that isn't drawing may not do for a while. Each entry is handled once.
+    rightPanel.onAssistantEntry = { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        AppExtras.appChat?.assistantEntry(in: self)
+      }
+    }
     effects = AppEffects(app: self)
     dragController = DragController(app: self)
     edgeReveal = EdgeRevealController(app: self)
@@ -256,6 +310,11 @@ final class AppState {
   }
 
   /// The window shows its pages (called once it is built).
+  /// Set while cold-launching for an external http(s) link so the link's mini-window (or tab) gets exclusive
+  /// Chromium UI-thread + renderer startup until it paints, before the main window's restored tab begins loading.
+  var deferMainPaneUntilExternalLink = false
+
+  /// Launches the initial view state (`refreshDisplayedTabs`).
   func start() {
     refreshDisplayedTabs(immediately: true)
   }
@@ -450,13 +509,44 @@ final class AppState {
       // (e.g. twice per sidebar drag, when the split-screen drop target opens and closes).
       // The side card sliding out (⌘→ closing, `SideCardHost`) keeps the page it shows until it has gone past the window's
       // edge: let go after the close's 100 ms debounce, it left the card with part of its slide still to go.
-      let primary = self.mainPaneTab
-      let secondary = self.splitScreenShowsSideTab ? ws?.secondaryTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil
+      let rawPrimary = self.mainPaneTab
+      let primary = (self.deferMainPaneUntilExternalLink && rawPrimary?.liveState.cameFromOtherApp != true) ? nil : rawPrimary
+      let secondary = self.deferMainPaneUntilExternalLink
+        ? nil
+        : (self.splitScreenShowsSideTab ? ws?.secondaryTab : self.sideCardSlidingOut ? self.displayedSecondaryTab : nil)
       let left = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { $0?.id })
         .subtracting([primary, secondary].compactMap { $0?.id })
-      if self.displayedPrimaryTab !== primary || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
-      if self.displayedPrimaryTab !== primary { self.displayedPrimaryTab = primary }
+      let primaryChanged = self.displayedPrimaryTab !== primary
+      if primaryChanged || self.displayedSecondaryTab !== secondary { SwitchCost.count("refresh.changedPanes") }
+      // A thread's chat a pane stops drawing: a quoted passage in it holds a screenshot off a moment longer, as the
+      // panel's does when it closes.
+      let keptThreads = Set([primary, secondary].compactMap { DewPage.agentThreadID($0?.url) })
+      let leftThreads = Set([self.displayedPrimaryTab, self.displayedSecondaryTab].compactMap { DewPage.agentThreadID($0?.url) })
+        .subtracting(keptThreads)
+      if !leftThreads.isEmpty { AppExtras.appChat?.panesLeft(leftThreads, in: self) }
+      if primaryChanged { self.displayedPrimaryTab = primary }
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
+      if primary?.dewPage == .findTheRaccoon || secondary?.dewPage == .findTheRaccoon {
+        self.ensureOverlayLayer?(.raccoon)
+      }
+      let hadPrimaryBrowser = primary.map { self.runtime.browser(for: $0) != nil } ?? false
+      let deferTabHide = primaryChanged && !left.isEmpty && self.isActiveWindow
+        && !(engineAfterCommit && Self.defersEngineUntilCommitted)
+        && (hadPrimaryBrowser || primary.map { self.runtime.hasWarmSpare(for: $0) } == true)
+        && primary.map {
+          !$0.isNewPage && $0.dewPage == nil && !$0.liveState.pendingDeletion
+            && !$0.liveState.isDiscarded && !$0.liveState.isCrashed
+            && $0.liveState.loadError == nil
+            && $0.liveState.trouble == nil && $0.liveState.comeback == nil
+            && $0.liveState.miniWindowID == nil && !$0.liveState.inFullscreenWindow
+            && ($0.workspace.map { self.library.workspaces.contains($0) } ?? true)
+        } == true
+      if primaryChanged, let primary, !self.requiresSignIn, self.onboarding == nil, self.presentationHold == nil {
+        // Release firstResponder from outgoing pages before BrowserContainerView detaches their host views,
+        // avoiding AppKit's whole-window nextValidKeyView search and preventing focus from landing on an NSTextView.
+        if !left.isEmpty { self.releaseKeysFromPagesLeftBehind() }
+        if hadPrimaryBrowser { self.attachPrimaryBrowserImmediately?(primary) }
+      }
       // A page's pop-up doesn't stay over the page shown now: it would take every click in the window (another window's
       // action took this one to another workspace with a page's pop-up up). It stays open with its page, unseen, and
       // comes back with it (below). First, so the questions the pop-up asked (filed under its page) go below.
@@ -482,7 +572,12 @@ final class AppState {
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
-        self.syncEngineVisibility()
+        self.syncEngineVisibility(deferHide: deferTabHide)
+        if primaryChanged, let primary, !hadPrimaryBrowser, !self.isClosed, self.displayedPrimaryTab === primary,
+           !self.requiresSignIn, self.onboarding == nil, self.presentationHold == nil,
+           self.runtime.browser(for: primary)?.view.superview !== self.mainBrowserContainer {
+          self.attachPrimaryBrowserImmediately?(primary)
+        }
       }
     }
     if immediately {
@@ -520,6 +615,9 @@ final class AppState {
     sideCardSlidingOut = out
     // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
     if gone { refreshDisplayedTabs(nextTurn: true) }
+    // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
+    // side view go back now.
+    if !out { extensions?.endLeavingSide(from: self) }
   }
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
@@ -639,20 +737,25 @@ final class AppState {
   /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
   static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
 
+  /// `DEW_RETHEME_IN_ROOT=1` (read once): the root view reads the window's light or dark look in its own body as before,
+  /// not in a modifier of its own (`RootColorScheme`), so a page colour that turns the window light or dark re-runs the
+  /// whole shell's body (for a perf comparison: a dark-to-light change in the middle of a load).
+  static let rethemeInRoot = ProcessInfo.processInfo.environment["DEW_RETHEME_IN_ROOT"] == "1"
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
 
-  func syncEngineVisibility() {
+  func syncEngineVisibility(deferHide: Bool = false) {
     // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
-    // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
-    // coloured, the extensions told, and the focus pass starts, as before; hiding the pages left behind
-    // (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own refresh of the same switch
-    // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
+    // A workspace switch or loaded page-to-page switch keeps what's drawn in its turn: the new
+    // pages are shown, activated and coloured, the extensions told, and the focus pass starts, as before; hiding the
+    // pages left behind (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own
+    // refresh of the same switch (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
     let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
-      && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
+      && (switchFinishPending || (isActiveWindow && (deferHide || (lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
     SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
     guard !requiresSignIn, onboarding == nil, !isClosed else { return }
@@ -811,6 +914,8 @@ final class AppState {
   private func focusDisplayedPage() {
     focusWhenKey = false
     guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
+          sidebar.renamingTabID == nil, sidebar.renamingFolderItemID == nil,
+          currentWorkspace?.liveState.editingAttribute == nil,
           let tab = focusedTab, !tab.isNewPage, let window else { return }
     guard window.isKeyWindow else {
       focusWhenKey = true
@@ -820,7 +925,12 @@ final class AppState {
     let switched = focusPassTabID != tab.id
     focusPassTabID = tab.id
     if !switched, let responder = window.firstResponder, extensions?.popupBrowser(containing: responder) != nil { return }
-    SwitchCost.measure("focus.content") { runtime.browser(for: tab)?.focusContent() }
+    SwitchCost.measure("focus.content") {
+      let browser = runtime.browser(for: tab)
+      // Automatic: a WebKit page not shown yet takes it at its reveal only if nobody moved the keyboard meanwhile; a page
+      // under an engine switch's cover, when it shows (`defersFocus`).
+      if !runtime.defersFocus(of: tab, explicit: false, in: window) { browser?.focusContent(unlessMovedFrom: window.firstResponder) }
+    }
   }
 
   /// The displayed page's inputs to the Magic palette (nil on a New Page). RootView re-applies the palette whenever this
@@ -887,10 +997,17 @@ final class AppState {
     case .orderedLockedTabList:
       // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
-    case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
-         .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks, .suggestions:
+    case .enableNudges, .reduceHints:
+      hints?.settingsChanged()
+    case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
+         .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+         .peekLockedPageLinks, .suggestions, .automaticPageWidthFit:
       break
+    case .localProjects:
+      services.localProjects.settingChanged()
+    case .playProtectedVideoWithWebKit:
+      // WebKit routing reads its switch at each navigation (`WebKitRouting.isOn`); off, its pages go back to Chromium.
+      runtime.webKitRouting.settingChanged()
     case .prefer60FPS:
       // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
       HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
@@ -907,6 +1024,7 @@ final class AppState {
 
   /// Tells the open pages whether to drop the notifications they create (only the ones whose state changes).
   func updateNotificationMuting() {
+    guard preferences.notificationSetting != .all || notificationMuting.hasMutedPages else { return }
     // With more windows, every window's workspace counts as current.
     let shown = allWindows.compactMap(\.currentWorkspace) + [library.currentWorkspace].compactMap { $0 }
     let pages = library.workspacesArray.flatMap { workspace in
@@ -921,7 +1039,7 @@ final class AppState {
     }
     for update in notificationMuting.updates(for: pages, setting: preferences.notificationSetting) {
       guard let tab = library.tab(withID: update.tabID), let browser = runtime.browser(for: tab) else { continue }
-      Task { @MainActor in _ = try? await browser.evaluateJavaScript(WebNotificationFilter.muteScript(update.muted)) }
+      browser.setNotificationsMuted(update.muted)
     }
   }
 
@@ -937,7 +1055,8 @@ final class AppState {
   var undoChangeCount: Int { undoStack.changeCount }
 
   func undo() {
-    if let title = undoStack.undo() {
+    // What an Undo puts back isn't the person doing it again: Tips count nothing of it.
+    if let title = actions.hints.automated({ undoStack.undo() }) {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
@@ -958,6 +1077,24 @@ final class AppState {
   // MARK: Convenience used by views
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }
+
+  /// A ✓ or a menu's "Mark as done": the pages go, and Tips hear of one pointer Done however many pages it took (none
+  /// when nothing went: a locked page asks first).
+  func markDoneByPointer(_ tabs: [BrowserTab], showLockWarning: Bool = true) {
+    var done = false
+    let before = undoChangeCount
+    for tab in tabs {
+      actions.removeTab(tab, stackUndo: undoChangeCount > before, showLockWarning: showLockWarning)
+      done = done || tab.liveState.pendingDeletion
+    }
+    if done { actions.hints.signal(.doneByPointer) }
+  }
+
+  /// A click on a page's row brought another page to the front (`before`: the one that was): a pointer switch for Tips.
+  func noteSidebarClick(before: UUID?) {
+    guard let now = focusedTab?.id, now != before else { return }
+    actions.hints.pageSwitched(now, via: .pointer)
+  }
 }
 
 struct CommandBarRequest: Sendable, Equatable {
@@ -973,6 +1110,9 @@ final class SidebarUIState {
   /// while the sidebar is hidden, nil while it isn't shown at all (HTML fullscreen).
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
+  /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
+  /// has left the bar (`TitleBarPill`).
+  var addressDragTabID: UUID?
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?
   /// The folder or divider whose icon picker is open.
@@ -1002,6 +1142,12 @@ final class SidebarUIState {
   /// How many times a page has landed in each closed folder or divider row: the trigger of its bounce and glow.
   var dropInLandings: [UUID: Int] = [:]
   var hoveringCleanUp = false
+  /// Pointer is hovering the empty space above the workspace's hairline divider (reveals "Drop here to lock").
+  var hoveringLockDropArea = false
+  /// Pointer is specifically over the revealed "Drop here to lock" pill (drives its trailing tooltip without fighting Tidy/Clear).
+  var hoveringLockDropTooltip = false
+  /// Measured width of Tidy + Clear buttons on the hairline row (used to keep them outside the reveal trigger).
+  @ObservationIgnored var actionsButtonsWidth: CGFloat = 0
   var tabDrag: TabDragSession?
   var workspaceDrag: WorkspaceDragSession?
   /// An applet tile being dragged to another place.
@@ -1042,6 +1188,10 @@ struct SidebarDropFrames {
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?
+  /// The main card while a side page is dragged, and the side card while a main page is, with the split screen open
+  /// (`PaneDropTarget`): a release there sends the page across.
+  var mainCard: CGRect?
+  var sideCard: CGRect?
   /// The applets section (current workspace's column).
   var applets: CGRect?
 
@@ -1089,9 +1239,21 @@ struct SidebarDropFrames {
 enum PageScripts {
   /// Preferences › Advanced › Experimental "Hardware video on YouTube" (set from the preference by `AppServices`).
   nonisolated(unsafe) static var youTubeHardwareVideo = false
+  /// Preferences › Advanced "Notifications — From webpages": only inject the per-frame filter when muting is active
+  /// (when switched on from `.all`, `muteScript(true)` bootstraps existing open pages inline).
+  nonisolated(unsafe) static var notificationFilterNeeded = false
+
+  /// Effective hardware AV1 decode flag used for `all`: conservative (`false`) on an uncached first launch so
+  /// restored YouTube tabs on software-AV1 Macs never miss the script; `AppServices` refreshes once the probe finishes.
+  static var effectiveHardwareDecodesAV1: Bool {
+    YouTubeVideoCodec.cachedHardwareDecodesAV1 ?? false
+  }
 
   static var all: [UserScript] {
-    [WebNotificationFilter.userScript, BrokenLinkRepair.userScript] + (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo) ? [YouTubeVideoCodec.userScript] : [])
+    return (notificationFilterNeeded ? [WebNotificationFilter.userScript] : []) +
+      [BrokenLinkRepair.userScript] +
+      (YouTubeVideoCodec.applies(preferenceOn: youTubeHardwareVideo, hardwareDecodesAV1: effectiveHardwareDecodesAV1)
+       ? [YouTubeVideoCodec.userScript] : [])
   }
 }
 

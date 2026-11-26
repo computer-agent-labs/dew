@@ -151,7 +151,7 @@ public enum LegacyDumpReader {
           // Co-browsing isn't ported: shared pages become regular pages (as the local import does).
           isShared: false, locked: tab["locked"] as? Bool ?? false, lockedURL: url(tab["lockedUrl"]),
           collapseChildren: tab["collapseChildren"] as? Bool ?? false,
-          snoozeDate: number(tab["snoozeDate"]).map { Date(timeIntervalSince1970: $0) }, parentPK: nil, hasReportData: false)
+          parentPK: nil, hasReportData: false)
         for child in (tab["children"] as? [Any] ?? []).compactMap(uuid) { parentOf[child] = id }
       }
       for (child, parent) in parentOf {
@@ -211,7 +211,7 @@ public enum LegacyDumpReader {
       for (raw, isArchived) in ordered {
         // A page belongs to the first workspace listing it.
         let list = raw.tabIDs.compactMap { id -> LegacyRawTab? in claimed.insert(id).inserted ? rawTabs[id] : nil }
-        var mapping = LegacyTabMapping.map(list, now: now)
+        var mapping = LegacyTabMapping.map(list)
         // A page whose address isn't one Dew opens (dropped above, or unwrapped from a `sigmaos-history:` link) doesn't
         // come; a page under it moves up.
         let dropped = Set(mapping.tabs.filter { $0.url.flatMap { LegacyDumpReader.url($0, dewPages: true) } == nil }.map(\.id))
@@ -230,8 +230,7 @@ public enum LegacyDumpReader {
         stats.detachedChildren += mapping.detachedChildren
         stats.flattenedChildren += mapping.flattenedChildren
         stats.reorderedChildren += mapping.reorderedChildren
-        // Snoozed pages can't be the shown page (local import rule).
-        let shown: (UUID?) -> UUID? = { id in id.flatMap { id in mapping.tabs.first { $0.id == id && $0.list != .snoozed }?.id } }
+        let shown: (UUID?) -> UUID? = { id in id.flatMap { id in mapping.tabs.first { $0.id == id }?.id } }
         result.append(LegacyWorkspace(
           id: raw.id, title: raw.title, icon: raw.icon, iconURL: raw.iconURL, isPrivate: raw.isPrivate, separateCookies: raw.separateCookies,
           autoClosing: raw.autoClosing, isArchived: isArchived, archivedTimestamp: isArchived ? (raw.archivedTimestamp ?? now) : nil,

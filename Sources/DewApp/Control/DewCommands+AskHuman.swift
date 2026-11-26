@@ -64,8 +64,9 @@ extension DewCommands {
   func putToPerson(_ summary: TabSummary, message: String, allowsReply: Bool, forPrompt: Bool = false,
                    questionID: UUID = UUID(), timeout: TimeInterval) async -> AgentPresence.Answer {
     let caller = DewCaller.current ?? DewCaller(command: "ask-human", sessionID: nil, identity: nil)
-    // A page of a session's workspace becomes the one it shows, so the question is in its window.
-    if let app = delegate?.appState, let tab = app.library.tab(withID: summary.id), let ws = tab.workspace,
+    // A page of a session's workspace becomes the one it shows, so the question is in its window. Never in Agents: its
+    // main page is the person's chat; the question shows in its thread there instead.
+    if let app = delegate?.appState, let tab = app.library.tab(withID: summary.id), let ws = tab.workspace, !ws.isAgents,
        ws !== app.currentWorkspace, ws.primaryTab !== tab, !tab.displayInSideView {
       app.actions.setPrimary(tab, in: ws)
       delegate?.services?.windows.window(showing: ws)?.refreshDisplayedTabs()

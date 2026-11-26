@@ -67,6 +67,7 @@ struct HindsightPreferencesGroup: View {
           }
         }
         HindsightSkippedSitesRow(sites: settings.excludedSites.sorted()) { site in hindsight.include(site: site); revision += 1 }
+          .settingsSearchAnchor(title: "Sites it skips")
         SettingsRow("Export as Markdown", subtitle: "A file for each page, for Obsidian, Logseq or any notes folder.") {
           SettingsButton("Export", id: "hindsight.export") { hindsight.exportMarkdown() }
         }

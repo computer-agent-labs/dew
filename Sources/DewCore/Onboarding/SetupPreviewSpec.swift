@@ -46,8 +46,22 @@ public struct SetupPreviewSpec: Equatable, Sendable {
 
     public var isWorkspaces: Bool { if case .workspaces = self { return true } else { return false } }
 
-    /// Where it is in the app window (`SetupPreviewSpec.windowSize`).
-    public var rect: CGRect {
+    /// Where it is in the app window (`SetupPreviewSpec.windowSize`), with the workspace column.
+    public var rect: CGRect { rect(row: false) }
+
+    /// Where it is with the workspace row (`SetupPreviewSpec.workspaceRow`): the sidebar's parts 52 pt to the left and
+    /// as much wider (no column), 2 pt lower (the applets no longer centre on a tile), the workspaces' ring round the
+    /// title, where the row drops from.
+    /// `lineRoom`: what the Locked section's line takes above it (`SetupPreviewSpec.lineRoom(for:)`).
+    public func rect(row: Bool, lineRoom: CGFloat = 0) -> CGRect {
+      guard row else { return columnRect }
+      if isWorkspaces { return CGRect(x: 4, y: 151.5, width: 307, height: 43) }
+      let r = columnRect
+      return CGRect(x: r.minX - SetupPreviewSpec.workspaceColumnRoom, y: r.minY + 2 + lineRoom,
+                    width: r.width + SetupPreviewSpec.workspaceColumnRoom, height: r.height)
+    }
+
+    private var columnRect: CGRect {
       switch self {
       // Its top a little under the toolbar's icons, so its badge clears them.
       case .applets: return CGRect(x: 58, y: 44, width: 254, height: 99)
@@ -61,10 +75,15 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     }
 
     /// The badge's centre, on its own ring's line: the applets' on the top edge, the workspaces' hanging from the rail's
-    /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle.
-    public var badgeCenter: CGPoint {
+    /// foot (in the "+"'s place), the rest on their left edge, level with the ring's middle. With the workspace row the
+    /// sidebar reaches the window's edge, so the badges other than the applets' sit on the ring's right edge instead.
+    public var badgeCenter: CGPoint { badgeCenter(row: false) }
+
+    public func badgeCenter(row: Bool, lineRoom: CGFloat = 0) -> CGPoint {
+      let rect = rect(row: row, lineRoom: lineRoom)
       switch self {
       case .applets: return CGPoint(x: rect.midX, y: rect.minY)
+      case _ where row: return CGPoint(x: rect.maxX, y: rect.midY)
       case .workspaces: return CGPoint(x: rect.midX, y: rect.maxY + 13)
       default: return CGPoint(x: rect.minX - 8, y: rect.midY)
       }
@@ -93,6 +112,8 @@ public struct SetupPreviewSpec: Equatable, Sendable {
     public var search: String
     public var searchIcon: Icon
     public var ai: Bool
+    /// The AI step: Dew Agent's row is the lit one (while AI is on), not the search's.
+    public var aiLit = false
     public init(search: String, searchIcon: Icon, ai: Bool) {
       self.search = search
       self.searchIcon = searchIcon
@@ -130,6 +151,39 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   public var checkBadges = false
   /// Empty applet places show a "+" in their well (a free spot, waiting for a pick).
   public var dashedEmpty = false
+  /// The sidebar with the workspace row (Classic sidebar off, as a new account's app is): no workspace column, the
+  /// workspace's icon and name as its title, All workspaces and "+" in the sidebar's foot, and the Locked section as
+  /// the list has it: its pages without a lock, then its line (`WorkspaceActionsRow`). The sign-in's too.
+  public var workspaceRow = false
+  /// The workspace column's room in the sidebar (its tiles' pitch and the 8 pt after it), which the row gives the pages.
+  public static let workspaceColumnRoom: CGFloat = 52
+  /// The Locked section's line in the list (`WorkspaceActionsRow.height`) and the room above and below it
+  /// (`WorkspaceActionsRow.roomBelow`).
+  public static let lockLineHeight: CGFloat = 22
+  public static let lockLineRoomAround: CGFloat = 6
+
+  /// With the workspace row: where the Locked section's line goes in `items` (right before New Page, under the locked
+  /// pages), when there's anything else to be under it.
+  public var lockLineIndex: Int? {
+    guard workspaceRow, let index = items.firstIndex(of: .newPage),
+          items.contains(where: { if case .newPage = $0 { return false } else { return true } }) else { return nil }
+    return index
+  }
+
+  /// Whether pages are locked above the line.
+  public var locksAboveLine: Bool { (lockLineIndex ?? 0) > 0 }
+
+  /// The room the line takes in the list (at rest, "Drop here to lock" is revealed only on hover or drag).
+  public var lockLineRoom: CGFloat {
+    guard lockLineIndex != nil else { return 0 }
+    return Self.lockLineHeight + 2 * Self.lockLineRoomAround
+  }
+
+  /// What the line moves a marked part down by: a folder under it, its room; the rest are above it or not in the list.
+  public func lineRoom(for highlight: Highlight) -> CGFloat {
+    guard case .folder(let at, _) = highlight, let line = lockLineIndex, at > line else { return 0 }
+    return lockLineRoom
+  }
   /// A white veil over the new page in light (0…1), so the step's ring reads first.
   public var pageVeil: Double = 0
   public var overlay: Overlay?

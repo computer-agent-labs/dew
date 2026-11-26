@@ -47,7 +47,9 @@ protocol CommandLineExtras: AnyObject {
   // MARK: Sessions
 
   func sessionWorkspace(_ dew: DewCommands) -> Workspace?
+  func sessionThread(_ dew: DewCommands) -> AgentThread?
   func sessionThreadPages(_ dew: DewCommands) -> [BrowserTab]?
+  func sessionThreadPlacement(_ dew: DewCommands) -> DewCommands.ThreadPages?
   func sessionPage(_ dew: DewCommands, side: Bool) throws -> UUID?
   func showInSession(_ dew: DewCommands, _ tabID: UUID)
   func isOwnSessionPage(_ dew: DewCommands, _ tabID: UUID) -> Bool

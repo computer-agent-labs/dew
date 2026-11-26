@@ -542,7 +542,7 @@ extension UISuites {
         do { try await ctx.waitUntil("the picker search field owns keyboard input", timeout: 3) {
           @MainActor func isEditingSearch(_ view: NSView) -> Bool {
             if let field = view as? NavigableNSTextField,
-               field.placeholderString == "Search apps, or type an address",
+               field.placeholderString == "Search sites, or type an address",
                let editor = field.currentEditor(), editor === w.firstResponder { return true }
             return view.subviews.contains(where: isEditingSearch)
           }
@@ -561,7 +561,7 @@ extension UISuites {
       _ = ctx.capture(w, "applets-picker")
       let aURL = try ctx.unwrap(ctx.tab(d, a)?.url, "a's URL")
       @MainActor func searchField(_ view: NSView) -> NavigableNSTextField? {
-        if let field = view as? NavigableNSTextField, field.placeholderString == "Search apps, or type an address" { return field }
+        if let field = view as? NavigableNSTextField, field.placeholderString == "Search sites, or type an address" { return field }
         return view.subviews.lazy.compactMap { searchField($0) }.first
       }
       let field = (w.contentView?.superview ?? w.contentView).flatMap(searchField)

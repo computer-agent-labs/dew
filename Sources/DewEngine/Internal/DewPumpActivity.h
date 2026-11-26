@@ -14,6 +14,14 @@ extern "C" {
 #endif
 /// One clock read and a relaxed store; any thread.
 void DewPumpNoteActivity(void);
+/// Notes a short new-tab / page-load burst so full-slice CEF work continues quickly without waiting 33 ms.
+void DewPumpNoteFastLoadBurst(void);
+/// Marks a visible main-frame navigation about to start (before OnLoadingStateChange(true) arrives) so the
+/// 6 ms busy fallback covers the pre-load handoff window; automatically expires or clears once loading ends.
+void DewPumpNotePendingNavigation(void);
+/// Tracks visible actively loading browsers (`+1` when loading starts/shows, `-1` when done/hidden/closed).
+/// `fresh_load` refreshes the burst safety cap only when a new load starts, not when switching back to a slow tab.
+void DewPumpNoteBrowserLoadingDelta(int delta, int fresh_load);
 #ifdef __cplusplus
 }
 #endif

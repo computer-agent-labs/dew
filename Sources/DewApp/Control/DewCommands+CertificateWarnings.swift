@@ -1,0 +1,99 @@
+import DewCore
+import Foundation
+
+/// `dew dialog` over a certificate warning (Chrome's model): there's no card to answer, so a page
+/// showing one (or a Peek or pop-up over it) is the question. `accept` is its Continue anyway, never on a host that only
+/// allows secure connections and never through `dew mcp`'s agent tool; `dismiss` is its Go back. Both act for the
+/// failing site, so the person's grant for it is asked first, as for a click on the warning
+/// (`requireAgentAccessToCertificateWarnings`).
+extension DewCommands {
+  @MainActor struct CertificateWarning {
+    let tab: BrowserTab
+    /// The Peek or pop-up showing it over `tab`, or nil for the page's own.
+    let popup: (any BrowserHandle)?
+    let error: LoadError
+
+    var url: URL? { error.failedURL ?? (popup == nil ? tab.url : nil) }
+  }
+
+  /// The warnings an agent can reach: `page`'s, else those of the pages on screen (in a session, only its own), the
+  /// front window's first.
+  func certificateWarnings(_ app: AppState, page: TabSummary?) -> [CertificateWarning] {
+    let tabs: [BrowserTab]
+    if let page {
+      tabs = app.library.tab(withID: page.id).map { [$0] } ?? []
+    } else {
+      let shown = app.allWindows.flatMap { $0.windowVisibleTabs + $0.effects.miniWindowTabs }
+      let workspace = sessionWorkspace
+      tabs = shown.filter { workspace == nil || $0.workspace === workspace }
+    }
+    var seen = Set<UUID>()
+    return tabs.filter { seen.insert($0.id).inserted }.flatMap { tab in
+      var found = app.runtime.popupCertificateWarnings(over: tab).map { CertificateWarning(tab: tab, popup: $0.popup, error: $0.error) }
+      if let error = tab.liveState.loadState.error, ErrorPageContent.NetError.certErrors.contains(error.code) {
+        found.append(CertificateWarning(tab: tab, popup: nil, error: error))
+      }
+      return found
+    }
+  }
+
+  func noWayPast(_ warning: CertificateWarning, _ app: AppState) -> Bool {
+    if let popup = warning.popup { return app.runtime.certificateErrorHasNoWayPast(popup, url: warning.url) }
+    return app.runtime.certificateErrorHasNoWayPast(warning.tab, url: warning.url)
+  }
+
+  func warningName(_ warning: CertificateWarning, _ app: AppState) -> String {
+    let host = warning.url?.host() ?? "a site"
+    return "certificate warning on \(host)\(noWayPast(warning, app) ? " (it only allows secure connections: no way past)" : "")"
+  }
+
+  /// `dew dialog` with no card asking: the first warning in reach, listed or answered.
+  func answerCertificateWarning(_ warning: CertificateWarning, verb: String?, others: Int, _ app: AppState) async throws -> Output {
+    let name = warningName(warning, app)
+    let site = AgentSite.site(of: warning.url)
+    let data: [String: Any] = ["question": name, "kind": "certificate", "site": orNull(warning.url?.host()),
+                               "page": warning.tab.id.uuidString, "noWayPast": noWayPast(warning, app)]
+    guard let verb else {
+      let also = others > 0 ? "\nalso: \(others) more certificate warning\(others == 1 ? "" : "s")" : ""
+      return Output(name + also, data: ["question": name, "count": others + 1, "questions": [data]])
+    }
+    let accepts = ["accept", "allow", "ok", "yes"].contains(verb)
+    guard accepts || ["dismiss", "deny", "cancel", "no"].contains(verb) else {
+      throw Failure("a certificate warning takes dew dialog accept (Continue anyway) or dismiss (Go back)", code: 2)
+    }
+    if accepts, Self.forAgentTool {
+      throw Failure("only the person can go past a certificate warning (\(name)): ask them to, in Dew, or dew dialog dismiss goes back")
+    }
+    if let open = presence.question(on: warning.tab.id) {
+      throw Failure("the person has this page: \(open.label) asked them \"\(Self.clip(open.message, 40))\" and the answer isn't in yet",
+                    code: AgentExit.asking)
+    }
+    if let summary = app.tab(warning.tab.id), try await waitForPerson(summary) != nil,
+       !certificateWarnings(app, page: summary).contains(where: { $0.error == warning.error }) {
+      throw Failure("the person answered it while they had the page: \(name)")
+    }
+    try await requireAgentAccess(toSite: site)
+    // The warning is still there (the person may have answered while the agent waited).
+    guard let current = certificateWarnings(app, page: app.tab(warning.tab.id)).first(where: {
+      $0.error == warning.error && ($0.popup === warning.popup)
+    }) else { throw Failure("that warning was answered meanwhile") }
+    if accepts {
+      if noWayPast(current, app) {
+        throw Failure("this site only allows secure connections, so there's no way past its certificate warning (dew dialog dismiss goes back)")
+      }
+      if let popup = current.popup { app.runtime.continuePastCertificate(popup, url: current.url) } else {
+        app.runtime.continuePastCertificate(current.tab, url: current.url)
+      }
+      return Output("accepted: \(name)")
+    }
+    if let popup = current.popup {
+      app.runtime.leaveCertificateWarning(popup)
+    } else {
+      guard app.runtime.canGoBack(current.tab) else {
+        throw Failure("this page has nowhere to go back to: its warning stays (dew navigate loads another address)")
+      }
+      app.runtime.goBack(current.tab)
+    }
+    return Output("dismissed: \(name)")
+  }
+}

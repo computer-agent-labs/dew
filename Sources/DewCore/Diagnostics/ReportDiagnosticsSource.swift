@@ -7,6 +7,10 @@ import Foundation
 public protocol ReportDiagnosticsSource: AnyObject {
   func healthSamples(since: Date) -> [HealthSample]
   func journalEvents(since: Date) -> [JournalEvent]
+  /// Main-thread freezes the engine recorded (stacks and timings, no page content), oldest first.
+  func freezes(since: Date) -> [MainFreeze]
+  /// The freeze recorder's counts since Dew started: freezes by length, and how late input reached the main thread.
+  func freezeTotals() -> MainFreezeTotals?
   /// This run's lines from Dew's own log since `since`, redacted, the newest `limit` bytes at most.
   func logText(since: Date, limit: Int) async -> String
   /// Helpers' crash dumps (Crashpad), newest first.

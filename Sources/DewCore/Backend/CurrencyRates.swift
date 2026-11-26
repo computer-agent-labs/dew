@@ -162,7 +162,15 @@ public final class CurrencyRatesStore {
       try? await Task.sleep(for: .seconds(firstLook))
       while !Task.isCancelled {
         await self?.refreshIfDue()
-        do { try await Task.sleep(for: .seconds(check)) } catch { return }
+        guard let self else { return }
+        let wait: TimeInterval
+        if check >= 60, let fetched = self.lastFetch {
+          let remaining = Self.interval - self.now().timeIntervalSince(fetched)
+          wait = remaining > check ? min(remaining, Self.interval) : check
+        } else {
+          wait = check
+        }
+        do { try await Task.sleep(for: .seconds(wait)) } catch { return }
       }
     }
   }

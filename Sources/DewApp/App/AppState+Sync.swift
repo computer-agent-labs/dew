@@ -30,6 +30,18 @@ extension AppState {
       for tab in tabs { self.effects.closePopup(ofClosed: tab); self.effects.unload(tab) }
       self.undoStack.removeAll { _ in true }
     }
+    live.didChangeWorkspaceProfiles = { [weak self] ids in
+      guard let self else { return }
+      for id in ids {
+        if let workspace = self.library.workspace(withID: id) {
+          // As for a local profile edit: the active window leaves an applet from its old set. Other windows are
+          // checked by BrowserWindows, and an applet whose scope still matches stays open.
+          if workspace === self.library.currentWorkspace, let applet = self.library.activeApplet,
+             applet.appletScope != workspace.appletScope { self.actions.leaveApplet() }
+          self.services.windows.workspaceProfileDidChange(workspace)
+        }
+      }
+    }
     live.didApply = { [weak self] summary in self?.finishLiveSync(summary) }
     // Another Mac's Clear history: suggestions forget what they saw too (c1).
     live.onHistoryCleared = { [weak self] in self?.services.suggestions.clearLog() }
@@ -39,6 +51,15 @@ extension AppState {
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
     liveSync = live
     sync.live = live
+    connectExtensionsToLiveSync()
+  }
+
+  /// The account's extensions and defaults sync once both exist (`LiveSyncService.attachExtensions`: the extensions are
+  /// made after live sync at a launch, before it after an account switch).
+  func connectExtensionsToLiveSync() {
+    guard let live = liveSync, let extensions else { return }
+    live.attachExtensions(extensions.model)
+    live.onExtensionsJoined = { [weak extensions] in extensions?.accountExtensionsJoined() }
   }
 
   /// After the other Mac's changes: every window shows what's there now.
@@ -47,6 +68,8 @@ extension AppState {
     // Quick may have come from the other Mac with a locked page (an earlier build): it lets go, and the other
     // Mac is told (recorded).
     actions.ensureQuick().settleQuick()
+    // Agents isn't synced: put back as Dew has it, whatever came in.
+    actions.ensureAgents()
     library.republish(summary.republish)
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
@@ -58,6 +81,12 @@ extension AppState {
       runtime.sitePreferenceDidChange(host: nil)
       enginePreferences.applyDefaultContentSettings()
     }
+    let needsNotificationFilter = preferences.notificationSetting != .all
+    if PageScripts.notificationFilterNeeded != needsNotificationFilter {
+      PageScripts.notificationFilterNeeded = needsNotificationFilter
+      if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+    }
+    updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
   }

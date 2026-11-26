@@ -3,39 +3,71 @@ import DewCore
 import SwiftUI
 
 /// Invisible 0-width divider at the sidebar's trailing edge with an 8 pt hit area:
-/// hover (50 ms) shows a 3 pt `secondary@0.5` bar at 70 % + resize cursor; drag resizes live (rubber band past
-/// 350); release below 210 collapses to floating; double-click toggles the sidebar.
+/// hover (50 ms) shows a pill under the pointer, neutral, + resize cursor; dragging turns it accent, still under the
+/// pointer; drag resizes live (rubber band past 350); release below 210 collapses to floating;
+/// double-click toggles the sidebar.
 struct SidebarResizeDivider: View {
   let x: CGFloat
   let top: CGFloat
   let height: CGFloat
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var hovering = false
-  @State private var showBar = false
+  @State private var showPill = false
   @State private var dragStartWidth: CGFloat?
   @State private var hoverTask: Task<Void, Never>?
+  /// The pointer's y in the hit area, hovering or dragging: the pill is centred on it.
+  @State private var pointerY: CGFloat?
+
+  /// A pill under the pointer, a little bolder than the split handle's (`SplitHandleView`, 4×40): 6×44 with round ends,
+  /// with a soft shadow; `hoverFill` on hover, accent while dragging. Its right edge is on the page
+  /// card's edge, the middle of the 8 pt hit area, so the card covers none of it (it reaches 2 pt past the hit area onto
+  /// the sidebar); its centre is clamped so the pill (scaled up while dragging) stays inside the divider.
+  private static let pillWidth: CGFloat = 6
+  private static let pillHeight: CGFloat = 44
+  private static let dragScale: CGFloat = 1.1
+
+  /// On hover: a step well past the sidebar's colour in dark (`highlighted(.extreme)`, light grey on any dark theme);
+  /// in light a neutral grey, as `highlighted` there darkens the theme's tint into a colour near the accent's.
+  private var hoverFill: Color { .dynamic(light: .black.opacity(0.3), dark: palette.background.highlighted(.extreme)) }
 
   var body: some View {
+    let dragging = dragStartWidth != nil
+    let half = Self.pillHeight * Self.dragScale / 2
+    let y = min(max(pointerY ?? height / 2, half), max(half, height - half))
     ZStack {
-      Capsule()
-        .fill(dragStartWidth != nil ? palette.accent : Color.secondary.opacity(0.5))
-        .frame(width: 3)
-        .opacity(showBar || dragStartWidth != nil ? 0.7 : 0)
+      RoundedRectangle(cornerRadius: Self.pillWidth / 2)
+        .fill(dragging ? palette.accent : hoverFill)
+        .frame(width: Self.pillWidth, height: Self.pillHeight)
+        .shadow(color: .black.opacity(0.18), radius: 1.5, y: 0.5)
+        .background {
+          if showPill || dragging {
+            Color.clear.e2eFrame(dragging ? "sidebar.dividerPill.dragging" : "sidebar.dividerPill")
+          }
+        }
+        .scaleEffect(y: dragging ? Self.dragScale : 0.99)
+        .opacity(dragging || showPill ? 1 : 0)
+        .animationWrapper(.interactiveSpring(), value: dragging)
+        .position(x: 4 - Self.pillWidth / 2, y: y)
     }
     .frame(width: 8, height: height)
+    .e2eFrame("sidebar.divider")
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
     // Pointer action: sidebar-resize
-    .onHover { inside in
-      hoverTask?.cancel()
-      if inside {
+    .onContinuousHover(coordinateSpace: .local) { phase in
+      switch phase {
+      case .active(let location):
+        pointerY = location.y
+        guard !showPill, hoverTask == nil else { return }
         hoverTask = Task { @MainActor in
           do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-          withAppAnimation(.easeIn(duration: 0.2)) { showBar = true }
+          hoverTask = nil
+          withAppAnimation(.easeIn(duration: 0.2)) { showPill = true }
         }
-      } else {
-        withAppAnimation(.easeIn(duration: 0.1)) { showBar = false }
+      case .ended:
+        hoverTask?.cancel()
+        hoverTask = nil
+        withAppAnimation(.easeIn(duration: 0.1)) { showPill = false }
       }
     }
     .gesture(
@@ -49,11 +81,19 @@ struct SidebarResizeDivider: View {
         .onEnded { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           dragStartWidth = nil
-          app.sidebar.liveResizeWidth = nil
+          // The live width goes in the same animation, so the sidebar settles (or closes) from where it was let go,
+          // not from its width before the drag.
           withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+            app.sidebar.liveResizeWidth = nil
             app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
           }
         }
+    )
+    // While dragging the pill stays under the pointer (no hover comes during a drag): a gesture of its own, beside the
+    // resize's (an inner gesture would win over it).
+    .simultaneousGesture(
+      // Pointer action: sidebar-resize
+      DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { pointerY = $0.location.y }
     )
     // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {
@@ -141,11 +181,14 @@ struct SplitHandleView: View {
 /// frame is registered by `SplitScreenDropTargetOverlay`.
 struct SplitScreenDropTargets: View {
   var cornerRadius: CGFloat = 0
+  /// The side's target (a main page sent to the split screen), or the main card's (a side page sent to Main,
+  /// `PaneDropTarget`).
+  var toSide = true
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
-    let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
+    let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: toSide)
     ZStack {
       if LiquidGlass.isAvailable {
         PanelGlass(cornerRadius: cornerRadius)
@@ -153,9 +196,9 @@ struct SplitScreenDropTargets: View {
         VisualEffectBackground()
       }
       (hovered ? palette.accentAlt.opacity(0.3) : palette.accentAlt.opacity(0.1))
-      Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
+      Image(systemName: toSide ? "rectangle.righthalf.inset.fill.arrow.right" : "rectangle.lefthalf.inset.fill.arrow.left")
         .font(.system(size: 30, weight: .medium))
-        .foregroundStyle(hovered ? Color.accentSide : Color.secondary.opacity(0.4))
+        .foregroundStyle(hovered ? (toSide ? Color.accentSide : Color.accentMain) : Color.secondary.opacity(0.4))
         .padding(15)
     }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
@@ -178,6 +221,41 @@ struct SplitScreenDropTargetOverlay: View {
           .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.splitScreen = f }
       })
       .onDisappear { app.sidebar.dropFrames.splitScreen = nil }
+  }
+}
+
+/// A pane's card as a drop target while the split screen is open and a page of the other pane is dragged (by its title in
+/// the top bar, `DragController.beginAddressDrag`, or its row): over the main card a side page goes to Main (⇧←), over
+/// the side card a main page goes to the split screen (⇧→). The card blurs under glass, as the drop area of a closed
+/// split screen does (2026-11-25), with an arrow toward its pane. Its own view, so the drag's start and end run
+/// only this body, not the root's. Registers the drop frame for the drag engine.
+struct PaneDropTarget: View {
+  /// The side card (a main page dragged), or the main card (a side page dragged).
+  let toSide: Bool
+  let card: CGRect
+  let cornerRadius: CGFloat
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    if let tab = app.sidebar.tabDrag?.draggingTab, app.sidebar.appletDrag == nil, tab.displayInSideView != toSide,
+       DragController.otherPaneTakes(tab, app: app) {
+      FadingDropTargetHost(content: AnyView(SplitScreenDropTargets(cornerRadius: cornerRadius, toSide: toSide).environment(app).environment(palette)),
+                           cornerRadius: cornerRadius)
+        .frame(width: max(0, card.width), height: max(0, card.height))
+        .background(GeometryReader { g in
+          Color.clear.onAppear { register(g.frame(in: .global)) }
+            .onChange(of: g.frame(in: .global)) { _, f in register(f) }
+        })
+        .onDisappear { register(nil) }
+        .offset(x: card.minX, y: card.minY)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+  }
+
+  private func register(_ frame: CGRect?) {
+    if toSide { app.sidebar.dropFrames.sideCard = frame } else { app.sidebar.dropFrames.mainCard = frame }
   }
 }
 
@@ -328,7 +406,7 @@ struct ModalLayer: View {
         let open = Self.clickThrough(modal, geometry: geometry, app: app)
         if Self.isPeek(modal, app: app) {
           // Peek: the page behind it blurred and dimmed, only the page cards, not the sidebar. A click anywhere beside
-          // it closes it.
+          // it closes it. The split screen's side card has its blur in its own host, so it slides with it (`SideCardHost`).
           Color.clear
             .contentShape(Rectangle())
             // Pointer action: backdrop-click
@@ -505,7 +583,24 @@ struct PopupModalContainer: View {
       }
       PopupBrowserView(handle: handle, presenter: presenter, size: size, cornerRadius: radius)
         .frame(width: size.width, height: size.height)
+        .overlay {
+          // A certificate error: the warning over the pop-up's page, as over a page in a pane.
+          if let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+            PopupCertificateWarningView(handle: handle, error: error).id(error)
+          }
+        }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: WindowCorners.style))
+        // Saved logins and addresses under the pop-up's focused field (its page's coordinates, top-left), as over a
+        // pane's page (`PaneCard.pageOverlays`): the pop-up is a page of its own there (`PasswordsSystem+Popups`).
+        .overlay(alignment: .topLeading) {
+          if !isBehind, let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+            ZStack(alignment: .topLeading) {
+              passwords.suggestionsOverlay(tabID: page)
+              if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+            }
+            .frame(width: size.width, height: size.height)
+          }
+        }
         .overlay {
           if isBehind {
             RoundedRectangle(cornerRadius: radius, style: WindowCorners.style)
@@ -559,8 +654,8 @@ struct PeekModalContainer: View {
 
   /// The eye's spring, in SwiftUI's terms (the card's shadow and outline, the page cards behind) and Core Animation's
   /// (the Peek's page and the blur): the same spring, so they all move together.
-  static let openResponse: Double = 0.42
-  static let openDamping: Double = 0.8
+  static let openResponse: Double = PeekSpring.response
+  static let openDamping: Double = PeekSpring.dampingFraction
   static let openSpring = Animation.spring(response: openResponse, dampingFraction: openDamping)
   /// The slit it opens from: this share of the card's width, this tall.
   static let slitWidthShare: CGFloat = 0.94
@@ -571,6 +666,8 @@ struct PeekModalContainer: View {
     // Rounded like the page cards it's a sibling of (it was the old 8 pt card radius).
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     let eye = opened ? card.size : CGSize(width: card.width * Self.slitWidthShare, height: Self.slitHeight)
+    let fit = app.runtime.peekFind(for: handle)?.pageWidthFitFactor
+    let extraHeight = fit == nil ? 0 : ShellGeometry.peekButtonSize.height + ShellGeometry.peekButtonSpacing
     ZStack(alignment: .topLeading) {
       ZStack {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -580,6 +677,22 @@ struct PeekModalContainer: View {
         PeekBrowserView(handle: handle, presenter: presenter, size: card.size, cornerRadius: radius,
                         opens: AnimationPolicy.app.enabled)
           .frame(width: card.width, height: card.height)
+        // A certificate error: the warning over the Peek's page, as over a page in a pane.
+        if opened, let warning = app.runtime.popupCertificateWarning(for: handle), let error = warning.error {
+          PopupCertificateWarningView(handle: handle, error: error)
+            .id(error)
+            .frame(width: card.width, height: card.height)
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+        // Saved logins and addresses under the Peek's focused field, as over a pop-up's page (`PopupModalContainer`):
+        // its page is a page of its own there (`PasswordsSystem+Popups`).
+        if let passwords = app.passwords, let page = passwords.popupPageID(of: handle) {
+          ZStack(alignment: .topLeading) {
+            passwords.suggestionsOverlay(tabID: page)
+            if let autofill = passwords.autofill { autofill.suggestionsOverlay(tabID: page) }
+          }
+          .frame(width: card.width, height: card.height)
+        }
         Color.clear
           .frame(width: eye.width, height: eye.height)
           .panelOverlay(showOverlay: true, cornerRadius: radius)
@@ -593,7 +706,7 @@ struct PeekModalContainer: View {
           }
           .frame(width: card.width, height: card.height, alignment: .top)
           .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-          .animationWrapper(.easeInOut(duration: 0.2), value: find.isFinding)
+          .animationWrapper(FindBarView.slide, value: find.isFinding)
         }
       }
       .frame(width: card.width, height: card.height)
@@ -601,10 +714,10 @@ struct PeekModalContainer: View {
       // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
       // re-rendered them every frame on the main thread while the Peek's page loads.
       // The handle, not its id (it changes once a Peek made after its card shows gets its browser): one entrance a Peek.
-      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount) {
-        buttons
+      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount + (fit == nil ? 0 : 1)) {
+        buttons(fit: fit)
       }
-      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
+      .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + extraHeight + 2 * PeekButtonColumnView.overflow)
       .offset(x: frames.buttons.minX - PeekButtonColumnView.overflow, y: frames.buttons.minY - PeekButtonColumnView.overflow)
     }
     .animationWrapper(Self.openSpring, value: opened)
@@ -619,7 +732,7 @@ struct PeekModalContainer: View {
                                   sidebarShown: sidebarShown)
   }
 
-  private var buttons: some View {
+  private func buttons(fit: Double?) -> some View {
     VStack(spacing: ShellGeometry.peekButtonSpacing) {
       button(icon: "checkmark", title: "Close Peek", id: "peek.close", keys: closeKeys, action: close)
       if !inMiniWindow {
@@ -629,6 +742,12 @@ struct PeekModalContainer: View {
       }
       button(icon: "pip.exit", title: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
              keys: keys(.sendPopupToMiniWindow), action: popOut)
+      if let fit {
+        let title = DewToolTip.pageWidthFitTitle(fit)
+        button(icon: "arrow.left.and.right", title: title, id: "peek.widthFit",
+               keys: app.keycaps(.zoomReset), action: { _ = handle.cancelPageWidthFit() })
+          .accessibilityHint(title)
+      }
     }
   }
 
@@ -879,38 +998,11 @@ struct PeekBrowserView: NSViewRepresentable {
   }
 }
 
-/// Peek's spring in Core Animation (`PeekModalContainer.openSpring`), for what's animated on layers: the Peek's page
-/// opening, the blur shrinking with the page.
-enum PeekSpring {
-  /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
-  static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = Motion.response(PeekModalContainer.openResponse)
-    let animation = CASpringAnimation(keyPath: keyPath)
-    animation.mass = 1
-    animation.stiffness = pow(2 * .pi / response, 2)
-    animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
-    animation.fromValue = from
-    animation.toValue = to
-    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
-    return animation
-  }
-
-  /// `layer` (a view's, `size` big) scaled to `scale` about its centre: a view's layer turns about its anchor point (its
-  /// corner for AppKit's), so move the centre there, scale, move back.
-  static func transform(scale: CGSize, of layer: CALayer, size: CGSize) -> CATransform3D {
-    guard scale != CGSize(width: 1, height: 1) else { return CATransform3DIdentity }
-    let pivot = CGPoint(x: (0.5 - layer.anchorPoint.x) * size.width, y: (0.5 - layer.anchorPoint.y) * size.height)
-    var target = CATransform3DMakeTranslation(pivot.x, pivot.y, 0)
-    target = CATransform3DScale(target, scale.width, scale.height, 1)
-    return CATransform3DTranslate(target, -pivot.x, -pivot.y, 0)
-  }
-}
-
-/// The blur and dim over a page card behind a Peek, laid out on the shrunk card (`ShellGeometry.peekBlurred`) and
-/// shrinking onto it from the full card as the Peek opens: only its look is animated (from a gutter bigger), so it
-/// stays on the shrunk card whatever AppKit does to its layer. A light blur, the page still showing through: the
-/// material at `blurStrength` over the page.
+/// The blur and dim over a page card behind a Peek, laid out on the shrunk card (`ShellGeometry.peekShrunk`: the modal
+/// layer's for the main card, `ShellGeometry.peekBlurred`; the side card's host's for the side card, so it slides with
+/// it, `SideCardHost`) and shrinking onto it from the full card as the Peek opens: only its look is animated (from a
+/// gutter bigger), so it stays on the shrunk card whatever AppKit does to its layer. A light blur, the page still
+/// showing through: the material at `blurStrength` over the page.
 struct PeekBlurView: NSViewRepresentable {
   let cornerRadius: CGFloat
   let size: CGSize

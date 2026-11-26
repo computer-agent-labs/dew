@@ -50,9 +50,10 @@ struct SidebarCreateButton: View {
     .onHover { hovering = $0 }
     .accessibilityLabel(open ? "Close create menu" : "Create")
     .accessibilityValue(open ? "Expanded" : "Collapsed")
-    .accessibilityHint("New workspace, folder, page or applet")
+    .accessibilityHint("New workspace, folder, page or pinned page")
     .accessibilityIdentifier("sidebar.create")
     .e2eFrame("sidebar.create")
+    .hintAnchor(.sidebarCreateButton)
     .dewPopover(isPresented: Binding(get: { open && sidebarShown }, set: { shown in
       // Closed by AppKit (a click outside, maybe on this "×"; the sidebar going): that click doesn't open it again.
       guard !shown, menu.isOpen else { return }
@@ -95,6 +96,7 @@ struct SidebarCreateButton: View {
     DewToolTipCenter.shared.dismissAll()
     app.layout.showingSidebarCreateMenu = true
     menu.isOpen = true
+    app.actions.hints.signal(.sidebarCreateOpened)
   }
 
   private func close() {
@@ -128,6 +130,10 @@ struct SidebarCreateButton: View {
   /// acts on the active window; another window brought forward meanwhile never gets it), and only if it can run there.
   static func run(_ item: SidebarCreateMenu.Item, in app: AppState) {
     guard !app.isClosed, app.isActiveWindow, item.isEnabled(in: app) else { return }
+    // In Agents a new page is a new chat: the hub's list has New chat, never New Page (its pages are threads').
+    if item.isNewChat(in: app) {
+      return
+    }
     app.commandSystem?.env.run(item.command)
   }
 
@@ -271,8 +277,8 @@ struct SidebarCreateMenu: View {
       case .incognitoWorkspace: "New Incognito Workspace"
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
-      case .page: "New Page"
-      case .applet: "Add Applet"
+      case .page: isNewChat(in: app) ? "New Chat" : "New Page"
+      case .applet: "Add Pinned Page"
       }
     }
 
@@ -284,7 +290,11 @@ struct SidebarCreateMenu: View {
       }
     }
 
-    /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag).
+    /// The page row in Agents: it starts a chat there (`DewAgentChatController.newHubChat`).
+    @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
+
+    /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders
+    /// are its threads' (`BrowserActions.newFolder` refuses one there).
     @MainActor func isEnabled(in app: AppState) -> Bool {
       switch self {
       case .folder: app.canMakeNewFolder
@@ -335,7 +345,7 @@ struct SidebarCreateMenu: View {
 
   private func row(_ item: Item, enabled: Bool) -> some View {
     let isSelected = enabled && selected == item
-    let keys = app.commandSystem?.env.shortcuts.glyphs(for: item.command)
+    let keys = item.isNewChat(in: app) ? nil : app.commandSystem?.env.shortcuts.glyphs(for: item.command)
     return Button { if enabled { pick(item) } } label: {
       HStack(spacing: 10) {
         icon(item)
@@ -392,7 +402,12 @@ struct SidebarCreateMenu: View {
       case .incognitoWorkspace: DewImage.symbol(.incognito)
       case .workspace: Image(systemName: "plus.square.on.square")
       case .folder: Image(systemName: "folder.badge.plus")
-      case .page: Image(systemName: "plus.square")
+      case .page:
+        if item.isNewChat(in: app) {
+          DewImage.symbol(.dewAgent)
+        } else {
+          Image(systemName: "plus.square")
+        }
       case .applet: Image(systemName: "square.grid.3x2")
       }
     }

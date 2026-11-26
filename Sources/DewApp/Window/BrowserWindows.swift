@@ -43,6 +43,9 @@ final class BrowserWindows {
   private var restoring = false
   /// What every window gets once built (key handling, drags, edge reveal…): set by `AppDelegate`.
   var configureWindow: ((AppState, MainWindowController) -> Void)?
+  /// On-demand hook that constructs the first window's `MainWindowController` if cold-launch deferred it behind an
+  /// external-link mini-window.
+  var ensureFirstWindow: (@MainActor () -> Void)?
   /// The last window, once it closed with a mini-window still open (side effects still go somewhere).
   private var lastClosed: AppState?
   /// The window whose workspace is being left as it closes: its split-screen effects stay in it.
@@ -138,6 +141,7 @@ final class BrowserWindows {
   /// new private workspace.
   @discardableResult
   func openNewWindow(presentsSearch: Bool = true, private isPrivate: Bool = false) -> AppState? {
+    ensureFirstWindow?()
     guard !services.requiresSignIn, services.onboarding == nil else { return nil }
     let free = isPrivate ? nil : library.firstWorkspaceInNoWindow
     let quick = isPrivate || free != nil ? nil : freeQuick
@@ -175,10 +179,39 @@ final class BrowserWindows {
     return frame
   }
 
+  /// The windows of the last quit aren't back yet (signed out or setting up: they open once that's done).
+  var isRestoringWindows: Bool { restorePending }
+
+  /// Marks saved windows as pending restore so early `saveWindows()` calls before `restoreSavedWindows()` runs
+  /// (after Window 1 paints its first frame) never overwrite the saved multi-window list.
+  func deferSavedWindowsRestore() {
+    restorePending = true
+  }
+
+  /// Restores the saved background windows right after Window 1's first Core Animation commit (same order 2,000,001
+  /// run-loop observer pattern as `AppState.syncEngineVisibilityAfterCommit`), keeping `LaunchAfterShow` untouched.
+  func scheduleDeferredSavedWindowsRestore() {
+    guard restorePending else { return }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    guard let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001, { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, !self.quitting, !self.entries.isEmpty, self.restorePending else { return }
+        LaunchMarks.mark("windows.restoreStart")
+        self.restoreSavedWindows()
+        LaunchMarks.mark("windows.restored")
+      }
+    }) else {
+      restoreSavedWindows()
+      return
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
   /// Opens the other windows that were open at the last quit, each on its workspace and where it was (behind the first
   /// one, which shows the library's current workspace: the active window's then). A window whose workspace is gone or
   /// already shown isn't reopened.
   func restoreSavedWindows() {
+    guard !quitting, !entries.isEmpty else { return }
     guard !services.requiresSignIn, services.onboarding == nil else {
       restorePending = true
       restoreOnceSignedIn()
@@ -191,7 +224,10 @@ final class BrowserWindows {
     for entry in saved {
       guard let id = entry.workspaceID, let workspace = library.workspaces.first(where: { $0.id == id }),
             window(showing: workspace) == nil, !entries.contains(where: { $0.app.windowID == entry.id }) else { continue }
-      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false, windowID: entry.id)
+      // A launch in the background: behind the other apps' windows, not over the one in front (`orderFront` is the
+      // branch with no window of ours showing yet).
+      openWindow(showing: workspace, frame: NSRectFromString(entry.frame), makeKey: false,
+                 behindEverything: AppActivation.suppressedAtLaunch && !NSApp.isActive, windowID: entry.id)
     }
     restoring = false
     saveWindows()
@@ -265,6 +301,7 @@ final class BrowserWindows {
 
   /// Makes `app` the active window and brings its window forward.
   func bringForward(_ app: AppState) {
+    ensureFirstWindow?()
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a mini-window leaving full screen lets it be
     activate(app)
     guard let window = controller(of: app)?.window else { return }
@@ -275,6 +312,7 @@ final class BrowserWindows {
   /// The active window, brought forward; a new one on the current workspace when every browser window is closed (a
   /// mini-window's page coming back).
   func showActiveWindow() {
+    ensureFirstWindow?()
     if let active, !active.isClosed {
       bringForward(active)
     } else if !services.requiresSignIn {
@@ -361,7 +399,8 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
+            // (Dew's doing, not the person's: nothing for Tips to count.)
+            let made = services.actions.hints.automated { services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false) }
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
@@ -399,6 +438,7 @@ final class BrowserWindows {
     }
     app.closeHTMLFullscreenWindows()
     app.windowDidClose()
+    services.hints?.windowClosed(app)
     // The controller (and its window) go once AppKit is done closing it.
     let controller = entries[index].controller
     Task { @MainActor in _ = controller }
@@ -499,10 +539,13 @@ final class BrowserWindows {
     var visible: [BrowserTab] = []
     for entry in entries { visible += entry.app.windowVisibleTabs }
     visible += services.miniWindows.tabs
-    for tab in visible where runtime.browser(for: tab) == nil {
-      SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }
+    for tab in visible {
+      if runtime.browser(for: tab) == nil {
+        SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }
+      } else if tab.liveState.isDiscarded {
+        runtime.ensureBrowser(for: tab)
+      }
     }
-    for tab in visible { runtime.ensureBrowser(for: tab) }
     SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible, hidingOthers: hidingOthers) }
   }
 
@@ -528,6 +571,7 @@ final class BrowserWindows {
 
   /// Quitting: the windows open now are what the next launch reopens.
   func prepareForQuit() {
+    for entry in entries where !entry.app.isClosed { entry.controller?.flushPendingFrameSave() }
     saveWindows()
     quitting = true
   }
@@ -602,8 +646,8 @@ final class BrowserWindows {
 extension BrowserWindows: ActionEffects {
   func present(toast: ActionToast) { activeEffects.present(toast: toast) }
 
-  func registerUndo(title: String, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    activeEffects.registerUndo(title: title, stack: stack, undo: undo, cleanup: cleanup)
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    activeEffects.registerUndo(title: title, menuName: menuName, stack: stack, undo: undo, cleanup: cleanup)
   }
   var undoChangeCount: Int? { activeEffects.undoChangeCount }
   func removeLastUndo() { activeEffects.removeLastUndo() }
@@ -626,6 +670,10 @@ extension BrowserWindows: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
+  /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's
+  /// default answers (nothing reopened), and a page moved out of an Agents thread's folder keeps that thread's
+  /// sign-ins.
+  func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { activeEffects.reopenInWorkspaceProfile(tabs) }
 }
 
 extension BrowserWindows: TabRuntimeHost {
@@ -664,9 +712,6 @@ extension BrowserWindows: TabRuntimeHost {
     effects(for: tab).present(mediaCapture: mediaCapture, for: tab)
   }
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) { effects(for: tab).present(httpAuth: httpAuth, for: tab) }
-  func present(certificateError: any CertificateErrorRequest, for tab: BrowserTab?) {
-    effects(for: tab).present(certificateError: certificateError, for: tab)
-  }
   func present(fileChooser: any FileChooserRequest, for tab: BrowserTab?) { effects(for: tab).present(fileChooser: fileChooser, for: tab) }
   func present(deviceChooser: any DeviceChooserRequest, for tab: BrowserTab?) {
     effects(for: tab).present(deviceChooser: deviceChooser, for: tab)
@@ -694,5 +739,11 @@ extension BrowserWindows: TabRuntimeHost {
   func pageQuestionsEnded(of tab: BrowserTab) {
     if entries.isEmpty { activeEffects.pageQuestionsEnded(of: tab) }
     for entry in entries { entry.app.effects.pageQuestionsEnded(of: tab) }
+  }
+  func flushDisplayedTabsImmediately() {
+    guard let app = active else { return }
+    app.refreshDisplayedTabs(immediately: true)
+    app.flushShellUpdates?()
+    app.window?.contentView?.layoutSubtreeIfNeeded()
   }
 }

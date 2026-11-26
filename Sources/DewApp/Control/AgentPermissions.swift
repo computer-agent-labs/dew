@@ -58,10 +58,10 @@ final class AgentQuestion: AgentAsk {
 /// (`AgentSwitchGate`). There's one switch, so one such question at a time, whoever asks: it names the first.
 @MainActor
 final class AgentSwitchQuestion: AgentAsk {
-  static func title(_ agent: AgentIdentity) -> String { "Let \(agent.name) use Dew?" }
+  static func title(_ agent: AgentIdentity) -> String { "Let \(AgentPermissionModalView.asker(agent, startsSentence: false)) use Dew?" }
 }
 
-/// "Codex wants to give example.com a file from your Mac": a `dew cdp` client handing a page local files
+/// "Codex wants to send example.com a file": a `dew cdp` client handing a page local files
 /// (`DOM.setFileInputFiles`, a drag's drop), asked every time. Allow covers that one command; nothing is remembered,
 /// and a late answer does nothing: the card goes when its command stops waiting.
 @MainActor
@@ -81,7 +81,7 @@ final class AgentFileQuestion: AgentAsk {
     "\(count == 1 ? "a file" : "\(count) files") to \(site ?? "this page")"
   }
 
-  var title: String { "\(agent.name) wants to give \(site ?? "this page") \(files.count == 1 ? "a file" : "\(files.count) files") from your Mac" }
+  var title: String { "\(AgentPermissionModalView.asker(agent)) wants to send \(site ?? "this page") \(files.count == 1 ? "a file" : "these files")" }
 }
 
 /// Per-agent, per-site permission for `dew`. Commands that read
@@ -115,7 +115,7 @@ final class AgentPermissions {
   private(set) var questions: [AgentQuestion] = []
   /// "Let Claude Code use Dew?", while it's open.
   private(set) var switchQuestion: AgentSwitchQuestion?
-  /// "Codex wants to give example.com a file", one per command waiting.
+  /// "Codex wants to send example.com a file", one per command waiting.
   private(set) var fileQuestions: [AgentFileQuestion] = []
   /// What a command gets while the switch is off, and the quiet after a Not now.
   private(set) var gate = AgentSwitchGate()
@@ -341,8 +341,8 @@ final class AgentPermissions {
 
 /// The question as a macOS notification, for a Dew in the background: clicking it brings Dew forward, where the
 /// question is. Posted only where Dew may already notify (the real app, after the person allowed it for pages); Dew
-/// never asks macOS for this itself, and doesn't take over the notification centre's delegate, which Chromium holds
-/// for pages' notifications.
+/// never asks macOS for this itself. It carries no Chromium notification id, so the centre's delegate
+/// (`AgentNotifications`, shared with Chromium's for sites' notifications on an engine with patch 0038) keeps its click.
 enum AgentPermissionNotification {
   static func identifier(_ question: AgentAsk) -> String { "dew.agent-permission.\(question.id.uuidString)" }
 

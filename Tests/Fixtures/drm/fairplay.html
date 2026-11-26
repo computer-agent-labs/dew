@@ -1,0 +1,55 @@
+<!doctype html><html><head><meta charset="utf-8"><title>DRM FairPlay</title></head>
+<body style="background:#000;color:#ccc;font:14px system-ui">
+<video id="v" width="640" height="360" muted playsinline autoplay></video><p id="s">start</p>
+<script>
+// FairPlay, as a Dew E2E
+// fixture: EZDRM's public FairPlay demo stream (HLS, SAMPLE-AES) with its public certificate and licence server.
+// ?lic=deny sends every licence request to the fixture server's /status/403 instead: no key, so the video waits for one
+// and never plays (the lab's refused-licence control: 0 s, 0 frames on a real Mac). ?paused=1 loads it without playing
+// (a preload: the test presses play later).
+const M3U8 = 'https://fps.ezdrm.com/demo/video/ezdrm.m3u8';
+const CERT = 'https://fps.ezdrm.com/demo/video/eleisure.cer';
+const LIC = new URLSearchParams(location.search).get('lic') === 'deny' ? location.origin + '/status/403?a=' : 'https://fps.ezdrm.com/api/licenses/';
+const PAUSED = new URLSearchParams(location.search).get('paused') === '1';
+const T = window.__fp = { stage: 'start', hls: '', access: null, spc: 0, ckc: null, update: null, playing: false };
+const v = document.getElementById('v'), s = document.getElementById('s');
+const say = t => { T.stage = t; s.textContent = t; };
+T.hls = v.canPlayType('application/vnd.apple.mpegurl');
+async function modern(e) {
+  if (!v.mediaKeys) {
+    say('rmksa');
+    const cfgs = [
+      { initDataTypes: [e.initDataType], videoCapabilities: [{ contentType: 'application/vnd.apple.mpegurl', robustness: '' }],
+        distinctiveIdentifier: 'not-allowed', persistentState: 'not-allowed', sessionTypes: ['temporary'] },
+      { initDataTypes: [e.initDataType], videoCapabilities: [{ contentType: 'video/mp4', robustness: '' }] },
+    ];
+    let access;
+    try { access = await navigator.requestMediaKeySystemAccess('com.apple.fps', cfgs); T.access = 'ok'; } catch (err) { T.access = err.name; say('no-access'); return; }
+    const keys = await access.createMediaKeys();
+    const cr = await fetch(CERT);
+    if (!cr.ok) { say('cert-fetch-failed'); return; }
+    const ok = await keys.setServerCertificate(await cr.arrayBuffer());
+    if (ok === false) { say('cert-not-accepted'); return; }
+    await v.setMediaKeys(keys);
+  }
+  const session = v.mediaKeys.createSession();
+  session.addEventListener('message', async (m) => {
+    T.spc++; say('spc');
+    try {
+      const txt = new TextDecoder('utf-16le').decode(e.initData) + ' ' + new TextDecoder('utf-8').decode(e.initData);
+      const mm = txt.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
+      const asset = mm ? mm[0] : '09cc0377-6dd4-40cb-b09d-b582236e70fe';
+      const r = await fetch(LIC + asset, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: m.message });
+      T.ckc = r.status;
+      if (!r.ok) { say('licence-http-' + r.status); return; }
+      await session.update(await r.arrayBuffer()); T.update = 'ok'; say('licensed');
+    } catch (err) { T.update = err.name || 'error'; say('licence-failed'); }
+  });
+  try { await session.generateRequest(e.initDataType, e.initData); if (T.stage === 'rmksa') say('requested'); } catch (err) { say('generate-failed:' + err.name); }
+}
+v.addEventListener('encrypted', (e) => { T.initDataType = e.initDataType; modern(e).catch((err) => say('error:' + (err && err.name))); });
+v.addEventListener('playing', () => { T.playing = true; });
+if (!T.hls) say('no-native-hls');
+else if (PAUSED) { v.autoplay = false; v.preload = 'auto'; v.src = M3U8; }
+else { v.src = M3U8; v.play().catch((err) => { T.playErr = err.name; }); }
+</script></body></html>

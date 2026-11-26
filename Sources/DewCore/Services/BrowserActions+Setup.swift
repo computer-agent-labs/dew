@@ -11,6 +11,8 @@ extension BrowserActions {
   public func applySetup(_ change: SetupChange, scope: SetupScope, now: Date = Date()) -> SetupRecord {
     var record = SetupRecord(date: now)
     record.order = library.workspaces.filter(SetupScope.isIn).map(\.id)
+    // Pages made from bookmarks: put in unloaded, and never the page shown.
+    let made = Set(change.made.map { ObjectIdentifier($0.tab) })
     let shownBefore = library.activeApplet == nil ? library.currentWorkspace?.activeTab : nil
     var touched: [Workspace] = []
     func touch(_ ws: Workspace?) { if let ws, !touched.contains(ws) { touched.append(ws) } }
@@ -69,6 +71,11 @@ extension BrowserActions {
           library.insertApplet(tab, in: set.scope)
           setRecord.made.append(tab.id)
           wanted.append(tab)
+        case .bookmark(let tab):
+          guard library.applets(in: set.scope).count < BrowserLibrary.maxApplets, tab.workspace == nil, !tab.isApplet else { continue }
+          library.insertApplet(tab, in: set.scope)
+          setRecord.made.append(tab.id)
+          wanted.append(tab)
         }
       }
       for (i, tab) in wanted.enumerated() where tab.appletScope == set.scope { library.moveApplet(tab, to: i) }
@@ -88,8 +95,12 @@ extension BrowserActions {
     for target in change.workspaces {
       guard let ws = resolved[target.key] else { continue }
       touch(ws)
-      // Pages from other workspaces come over first, with their subpages.
+      // Pages from other workspaces come over first, with their subpages; copies of bookmarks go in, unloaded.
       for page in target.pages where page.workspace !== ws {
+        if page.workspace == nil, made.contains(ObjectIdentifier(page)) {
+          ws.addToTabs(page)
+          continue
+        }
         touch(page.workspace)
         moveQuietly(page, to: ws)
       }
@@ -158,20 +169,30 @@ extension BrowserActions {
       record.rulesMade.append(saved)
     }
 
-    // What setup placed, where it is now.
+    // What setup placed, where it is now (copies of bookmarks apart: Put it back takes them away, untouched).
+    var madePages: [SetupRecord.MadePage] = []
     for target in change.workspaces {
       guard let ws = resolved[target.key] else { continue }
       for page in target.pages where page.workspace === ws {
+        if made.contains(ObjectIdentifier(page)) {
+          madePages.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, locked: page.locked,
+                                 url: page.url, title: page.title, ownTitle: page.overriddenTitle))
+          continue
+        }
         record.after.append(.init(page: page.id, workspace: ws.id, folder: page.folderID, divider: page.dividerID, locked: page.locked))
       }
     }
+    if !madePages.isEmpty { record.madePages = madePages }
     record.movedPages = record.after.filter { after in record.pages.first { $0.page == after.page }?.workspace != after.workspace }.count
       + record.applets.reduce(0) { $0 + $1.fromPages.count }
 
-    // Archive the workspaces left empty.
+    // Archive the workspaces left empty. The one shown goes to another, never to a copy of a bookmark there.
     for ws in change.archive where library.workspaces.contains(ws) {
       guard ws.tabs.allSatisfy(\.isFreshNewPage) else { continue }
       if library.currentWorkspace === ws {
+        for other in library.workspaces where other !== ws && other.tabs.contains(where: { made.contains(ObjectIdentifier($0)) }) {
+          showsNoCopy(other, avoiding: made)
+        }
         if let next = resolved.values.first(where: { $0 !== ws && library.workspaces.contains($0) && !change.archive.contains($0) }) {
           goToWorkspace(next, userInitiated: false)
         } else {
@@ -193,7 +214,7 @@ extension BrowserActions {
     record.orderAfter = library.workspaces.filter(SetupScope.isIn).map(\.id)
 
     // Tidy up every workspace touched: folders together, no page naming a folder that left, a page on screen.
-    for ws in touched { settleAfterSetup(ws) }
+    for ws in touched { settleAfterSetup(ws, avoiding: made) }
     record.workspacesTouched = touched.filter { library.workspaces.contains($0) }.count
     unloadUnshownApplets()
     // The page that was on screen, wherever it went (a new workspace, say): still on screen.
@@ -213,7 +234,7 @@ extension BrowserActions {
   /// `isDue`: the setup hasn't been put back another way since (the chat's Put it back), so ⌘Z doesn't undo it twice.
   public func registerSetupUndo(_ record: SetupRecord, isDue: @escaping @MainActor () -> Bool = { true },
                                 didUndo: @escaping @MainActor () -> Void = {}) {
-    fx.registerUndo(title: "Setup", stack: false, undo: { [weak self] in
+    fx.registerUndo(title: "Setup", menuName: "Setup", stack: false, undo: { [weak self] in
       guard isDue() else { return }
       self?.undoSetup(record)
       didUndo()
@@ -303,6 +324,21 @@ extension BrowserActions {
       // Their order as before, for those there.
       let before = set.before.compactMap { id in library.applets(in: scope).first { $0.id == id } }
       for (i, tab) in before.enumerated() { library.moveApplet(tab, to: i) }
+    }
+
+    // Pages setup made from bookmarks go, while untouched: where it put them, as it left them, never opened (no
+    // grace, unlike applets), with no subpages. One the person opened, moved, renamed or locked since is theirs.
+    for made in record.madePages ?? [] {
+      guard let tab = library.tab(withID: made.page), let ws = tab.workspace, ws.id == made.workspace, tab.parent == nil,
+            tab.folderID == made.folder, tab.dividerID == made.divider, tab.locked == made.locked, tab.url == made.url,
+            tab.title == made.title, tab.overriddenTitle == made.ownTitle, tab.lastAccessed == nil,
+            !ws.tabs.contains(where: { $0.parent === tab }) else { continue }
+      if ws.primaryTab === tab { ws.primaryTab = nil }
+      if ws.secondaryTab === tab { ws.secondaryTab = nil }
+      ws.selectionRemove(tab)
+      ws.removeFromTabs(tab)
+      fx.unload(tab)
+      touch(ws)
     }
 
     // Pages still where setup put them go back.
@@ -453,8 +489,8 @@ extension BrowserActions {
   }
 
   /// After setup changed `ws`: pages naming a folder or divider that isn't there forget it, folders are put together,
-  /// and the workspace has a page to show.
-  func settleAfterSetup(_ ws: Workspace) {
+  /// and the workspace has a page to show, never one of `avoiding` (copies of bookmarks: they stay unloaded).
+  func settleAfterSetup(_ ws: Workspace, avoiding made: Set<ObjectIdentifier> = []) {
     let folders = Set(ws.folders.map(\.id))
     let dividers = Set(ws.folders.flatMap(\.dividers).map(\.id))
     for page in ws.tabs where page.parent == nil {
@@ -467,8 +503,30 @@ extension BrowserActions {
     FolderLayout.normalize(ws)
     if let primary = ws.primaryTab, primary.workspace !== ws || primary.displayInSideView { ws.primaryTab = nil }
     if let secondary = ws.secondaryTab, secondary.workspace !== ws { ws.secondaryTab = nil }
-    if ws.primaryTab == nil { ws.primaryTab = ws.primaryTabs.first { !$0.liveState.pendingDeletion } }
+    if made.isEmpty {
+      if ws.primaryTab == nil { ws.primaryTab = ws.primaryTabs.first { !$0.liveState.pendingDeletion } }
+    } else if ws === library.currentWorkspace {
+      showsNoCopy(ws, avoiding: made)
+    } else if ws.primaryTab == nil {
+      ws.primaryTab = ws.primaryTabs.first { !$0.liveState.pendingDeletion && !made.contains(ObjectIdentifier($0)) }
+    }
     if ws === library.currentWorkspace, library.activeApplet == nil, let active = ws.activeTab { fx.didActivate(active) }
+  }
+
+  /// `ws`'s page to show isn't a copy of a bookmark (`made`): the one it shows, else another page, else, when it has only
+  /// copies, a fresh New Page.
+  func showsNoCopy(_ ws: Workspace, avoiding made: Set<ObjectIdentifier>) {
+    let isCopy = { (tab: BrowserTab) in made.contains(ObjectIdentifier(tab)) }
+    if let primary = ws.primaryTab, !isCopy(primary) { return }
+    if let other = ws.primaryTabs.first(where: { !$0.liveState.pendingDeletion && !isCopy($0) }) {
+      ws.primaryTab = other
+      return
+    }
+    ws.primaryTab = nil
+    guard ws.primaryTabs.contains(where: isCopy) else { return }
+    let page = BrowserTab(url: BrowserTab.newPageURL)
+    ws.addToTabs(page)
+    ws.primaryTab = page
   }
 
   /// Where an applet setup replaces goes as a page: back where it was pinned from, while that workspace is setup's and

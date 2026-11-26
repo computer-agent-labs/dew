@@ -81,7 +81,7 @@ final class StickyCreatePageRowTests: XCTestCase {
   func testTheLockDropAreaShowsForAPageUnderTheHairlineOnly() {
     tab("a"); let l = tab("l", locked: true)
     XCTAssertFalse(kinds(rows(drag: TabDragSession(draggingTab: l))).contains("lockDrop"))
-    XCTAssertFalse(kinds(rows()).contains("lockDrop"), "only while dragging")
+    XCTAssertFalse(kinds(rows()).contains("lockDrop"), "nor without a drag once a page is locked")
   }
 
   /// A page shown in the Locked section, on the area or among the locked pages, takes the area's place: the area

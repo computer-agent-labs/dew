@@ -17,6 +17,8 @@ final class SiteSuggestionToaster {
   private var pending: Task<Void, Never>?
   /// How long the page stays in front, loaded, with no key pressed, before the toast.
   static let calm: TimeInterval = 3
+  /// Its toasts' ids start with this (Tips stay quiet while one is up: `HintSystem.busyNow`).
+  static let toastIDPrefix = "suggestion."
 
   init(app: AppState) {
     self.app = app
@@ -38,11 +40,17 @@ final class SiteSuggestionToaster {
   private func follow() {
     withObservationTracking {
       _ = app?.focusedTab?.id
-      _ = app?.focusedTab?.liveState.loadState
+      _ = app?.focusedTab?.liveState.hasCompletedLoad
+      _ = app?.focusedTab?.liveState.documentGeneration
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self, self.monitor != nil else { return }
-        schedule()
+        if self.app?.focusedTab?.liveState.hasCompletedLoad == true {
+          schedule()
+        } else {
+          pending?.cancel()
+          pending = nil
+        }
         follow()
       }
     }
@@ -74,9 +82,12 @@ final class SiteSuggestionToaster {
           tab.workspace?.isPrivate != true, app.privateProfile(of: tab) == nil, let host = tab.url?.host() else {
       return
     }
+    // Not over the tour or a tip (one teaching surface at a time): it comes at a later calm moment on this site.
+    guard app.hints?.isTeaching != true else { return }
     guard let suggestions = app.services.suggestions, let s = suggestions.toast(for: SiteMatching.site(of: host)) else { return }
     suggestions.toasted(s)
-    let id = "suggestion.\(s.id)"
+    app.hints?.otherTeachingShown()
+    let id = Self.toastIDPrefix + s.id
     // Sticky until answered, with ✕ to hide it without dropping it.
     app.toasts.post(Toast(id: id, title: s.title, text: s.detail ?? "", icon: s.icon, sticky: true, showsDismissButton: true,
                           action: Toast.Action(title: s.actionTitle, plain: true) { [weak suggestions] in suggestions?.take(s) },

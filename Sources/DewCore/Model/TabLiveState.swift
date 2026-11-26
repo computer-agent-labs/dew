@@ -47,6 +47,10 @@ public final class TabLiveState {
   /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
+  /// The engine the page's document runs in (`WebKitRouting`): the page menu offers the other one.
+  public var pageEngine: PageEngine = .chromium
+  /// WebKit routing's bar: protected video can't play in Dew (`ProtectedVideoBar`); nil when none shows.
+  public var protectedVideoBar: ProtectedVideoBar?
   public var loadState: LoadState = .notLoaded { didSet { if oldValue != loadState { updateLoadDisplay() } } }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
@@ -62,12 +66,27 @@ public final class TabLiveState {
   /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`): it doesn't change at each progress step.
   /// Stored and written only when it changes, as `displayedLoadProgress`.
   public private(set) var displaysLoading = false
+  /// Stored and written only when it changes (`updateLoadDisplay`): readers that only care about a load error
+  /// (`PaneToolbarTint`, `PaneContent`, `PageHoverCardController`, `AgentPicker`) don't re-render on every iframe
+  /// loading <-> loaded flip.
+  public private(set) var loadError: LoadError?
+  /// `loadState == .notLoaded`, stored and written only when it changes (`updateLoadDisplay`): sidebar rows and
+  /// `SidebarRowFeed` don't wake on every iframe loading <-> loaded flip.
+  public private(set) var isNotLoaded = true
+  /// The current main document has completed a load (`.loaded`), stored and written only when it changes
+  /// (`updateLoadDisplay`, reset on `documentGeneration` change or `.notLoaded`): observers like
+  /// `SiteSuggestionToaster` and `PageComebacks` aren't re-triggered by subframe loads after the main document loaded.
+  public private(set) var hasCompletedLoad = false
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
   public var slowPage: SlowPage.Record?
   /// Bumped at every main-document commit (`browserDidStartMainDocument`, same-address reloads too; never an error
   /// page), at once: Dew Agent checks that its scripts all ran on the document it chose to read.
-  public var documentGeneration = 0
+  public var documentGeneration = 0 {
+    didSet {
+      if oldValue != documentGeneration, hasCompletedLoad { hasCompletedLoad = false }
+    }
+  }
   public var canGoBack = false
   public var canGoForward = false
   public var isAudible = false
@@ -94,8 +113,18 @@ public final class TabLiveState {
   /// Freed to save memory and coming back with its last picture (`PageComebacks`), until the live page has painted.
   public var comeback: PageComeback?
   public var isEditableFocused = false
+  /// Visual display state for editable-field indicators (top bar "Currently typing" icon and page typing halo/ring).
+  /// Updates immediately after user input or on blur; script-driven focuses without recent user input settle briefly
+  /// (`TabRuntime.scriptFocusDisplayDelay`) so rapid programmatic focus/blur cycles (e.g. TodoMVC/editor workloads)
+  /// don't churn title-bar layout and AppKit drag regions.
+  public private(set) var displaysEditableFocused = false
+
+  public func setDisplayedEditableFocused(_ value: Bool) {
+    if displaysEditableFocused != value { displaysEditableFocused = value }
+  }
   public var isFullscreen = false
   public var zoomLevel: Double = 0
+  public var pageWidthFitFactor: Double?
   public var isSecure = false
   /// First navigation committed (hides the pre-paint colour overlay).
   public var startedFirstLoad = false
@@ -122,6 +151,10 @@ public final class TabLiveState {
   public var miniWindowOnScreen = false
   /// The page is shown in its own HTML fullscreen window (a video's full screen button), not in its pane.
   public var inFullscreenWindow = false
+  /// That window is the engine's own (WebKit's: `BrowserState.isInOwnFullscreenWindow`), not the shell's: the page's
+  /// view stays in its pane, holding the engine's placeholder, under the "Playing in full screen" card. Set with
+  /// `inFullscreenWindow` by the runtime.
+  public var inEngineFullscreenWindow = false
   /// That window was let go and the page was asked to leave fullscreen, which it hasn't confirmed yet: it gets no new
   /// window meanwhile (cleared when the engine reports the page out of fullscreen).
   public var fullscreenExitPending = false
@@ -130,6 +163,12 @@ public final class TabLiveState {
   public var openingFromExternalLink = false
   /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
   public var cameFromOtherApp = false
+  /// Original URL of a tab pre-created (or pre-warmed) before `MainWindowController` during a cold external-link
+  /// launch so Chromium spawns the renderer and begins loading in parallel with window construction; matched by
+  /// original URL (even across immediate redirects or workspace moves) and adopted in `openLinkFromOtherApp`.
+  @ObservationIgnored public var launchLinkOriginalURL: URL?
+  /// Whether the cold-launch external-link tab matched by `launchLinkOriginalURL` was already open in the workspace.
+  @ObservationIgnored public var launchLinkAlreadyOpen = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the
@@ -192,6 +231,10 @@ public final class TabLiveState {
   /// Dew Agent just named this page as it was locked: its row's title shimmers once. A flag on the page, not a set
   /// every row reads, so only that row redraws when it starts and ends.
   public var dewAgentNameShimmer = false
+  /// The project serving this local page (`LocalProjects`): while the page keeps a dev
+  /// template's title ("Vite + React + TS"), it reads as this name (`BrowserTab.userFacingTitle`). Nil on other pages,
+  /// and with Settings' "Show the project behind local pages" off. Never saved.
+  public var localProjectName: String?
   /// The page's language (ISO 639 code), detected after each load (nil while loading, or when the
   /// text is too short to tell). The title bar's translator icon shows when it isn't the system's.
   public var pageLanguage: String?
@@ -212,8 +255,9 @@ public final class TabLiveState {
 
   public init() {}
 
-  /// `displayedLoadProgress` and `displaysLoading` from the load and the page's main content, each written only when it
-  /// changes. Runs at each change of what they're made of (`loadState`, `mainContentLoadedAt`, `navigationPendingSince`).
+  /// `displayedLoadProgress`, `displaysLoading`, `loadError`, `isNotLoaded` and `hasCompletedLoad` from the load and the
+  /// page's main content, each written only when it changes. Runs at each change of what they're made of (`loadState`,
+  /// `mainContentLoadedAt`, `navigationPendingSince`).
   private func updateLoadDisplay() {
     let progress = PageLoadDisplay.progress(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
                                             navigationPendingSince: navigationPendingSince)
@@ -221,6 +265,15 @@ public final class TabLiveState {
     let loading = PageLoadDisplay.showsStop(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt,
                                             navigationPendingSince: navigationPendingSince)
     if loading != displaysLoading { displaysLoading = loading }
+    let error = loadState.error
+    if error != loadError { loadError = error }
+    let notLoaded = loadState == .notLoaded
+    if notLoaded != isNotLoaded { isNotLoaded = notLoaded }
+    if notLoaded {
+      if hasCompletedLoad { hasCompletedLoad = false }
+    } else if case .loaded = loadState {
+      if !hasCompletedLoad { hasCompletedLoad = true }
+    }
   }
 
   public var isLoading: Bool { loadState.isLoading }

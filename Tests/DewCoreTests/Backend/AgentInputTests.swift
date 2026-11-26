@@ -17,6 +17,18 @@ final class AgentInputTests: XCTestCase {
     var task: Task<Void, Never>?
   }
 
+  func testOnlyAnAgentsInputWhileDewIsBehindKeepsItsWindowBehind() {
+    let rows: [(byAgent: Bool, active: Bool, behind: Bool)] = [
+      (true, false, true),    // the agent's click, Dew behind: its window isn't ordered forward
+      (false, false, false),  // the person's click raises and activates as always
+      (true, true, false),    // Dew in front: nothing to keep behind
+    ]
+    for row in rows {
+      let answer = AgentInput.handling(byAgent: row.byAgent) { AgentInput.keepsWindowBehind(appIsActive: row.active) }
+      XCTAssertEqual(answer, row.behind, "\(row)")
+    }
+  }
+
   func testTheCommandAndItsEventsAreTheAgentsAndItsWaitForThePersonIsnt() async {
     XCTAssertFalse(AgentInput.isActive)
     let delivering = Gate(), waiting = Gate()

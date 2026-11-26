@@ -19,6 +19,11 @@ extension ExtensionsSystem {
 }
 
 /// Embeds a `BrowserHandle`'s view (the engine keeps Chromium in sync with the frame).
+///
+/// One page, one host at a time: the newest host given a page owns it (`ExtensionBrowserContainer.owner(of:)`), and a
+/// host still on screen for a moment after the page moved on (the right panel's content leaving as a docked popup goes
+/// back to its icon) never takes it back. Before, the leaving side view took the page back and dropped it when it was
+/// taken down, leaving the popup an empty gray card.
 struct ExtensionBrowserHost: NSViewRepresentable {
   let handle: any BrowserHandle
   var cornerRadius: CGFloat = 8
@@ -26,6 +31,10 @@ struct ExtensionBrowserHost: NSViewRepresentable {
   var roundsTopCorners = true
   /// Give the page the keyboard when it's put on screen (popups; a side panel coming back with its page doesn't).
   var focusesContent = true
+  /// Show the page here. Off: it has gone elsewhere and this host leaves it there, showing what's under it (the docked
+  /// popup's side view sliding shut with a mirror of it, `ExtensionPageMirror.showUnderPage`); turned on again,
+  /// the page comes back here at once.
+  var takesPage = true
 
   func makeNSView(context: Context) -> ExtensionBrowserContainer {
     let container = ExtensionBrowserContainer()
@@ -33,53 +42,29 @@ struct ExtensionBrowserHost: NSViewRepresentable {
     container.layer?.masksToBounds = true
     container.cornerRadius = cornerRadius
     container.roundsTopCorners = roundsTopCorners
-    attach(to: container)
+    container.takesPage = takesPage
+    if takesPage { container.take(handle, focus: focusesContent) }
     return container
   }
 
   func updateNSView(_ container: ExtensionBrowserContainer, context: Context) {
     container.cornerRadius = cornerRadius
     container.roundsTopCorners = roundsTopCorners
-    if handle.view.superview !== container { attach(to: container) }
-  }
-
-  private func attach(to container: NSView) {
     let view = handle.view
-    // Another page the container showed (a side panel's page changing with the page in front) goes.
-    container.subviews.filter { $0 !== view }.forEach { $0.removeFromSuperview() }
-    view.removeFromSuperview()
-    view.frame = container.bounds
-    view.autoresizingMask = [.width, .height]
-    container.addSubview(view)
-    handle.setVisible(true)
-    if focusesContent { handle.focusContent() }
+    let given = takesPage && !container.takesPage
+    container.takesPage = takesPage
+    guard takesPage, view.superview !== container else { return }
+    // Given the page again (the popup docked again as the panel slid shut): it comes here, whoever had it.
+    if given { return container.take(handle, focus: focusesContent) }
+    // A new page for this host (a side panel's page changing with the page in front), or its own page that no newer
+    // host has: take it.
+    if container.shown !== view || ExtensionBrowserContainer.owner(of: view).map({ $0 === container }) ?? true {
+      container.take(handle, focus: focusesContent)
+    }
   }
 
   static func dismantleNSView(_ container: ExtensionBrowserContainer, coordinator: ()) {
-    container.subviews.forEach { $0.removeFromSuperview() }
-  }
-}
-
-/// Layer-clipped (Chromium's compositor layers are rounded too), with a choice of rounded corners.
-final class ExtensionBrowserContainer: NSView {
-  var cornerRadius: CGFloat = 8 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
-  var roundsTopCorners = true { didSet { if roundsTopCorners != oldValue { needsLayout = true } } }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    needsLayout = true
-  }
-
-  override func layout() {
-    super.layout()
-    guard let layer else { return }
-    layer.cornerRadius = cornerRadius
-    layer.cornerCurve = .continuous
-    // Corners are named in the layer's own coordinates: its bottom is max Y when it renders flipped.
-    let flipped = layer.contentsAreFlipped()
-    let bottom: CACornerMask = flipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-    let top: CACornerMask = flipped ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-    layer.maskedCorners = roundsTopCorners ? bottom.union(top) : bottom
+    container.tearDown()
   }
 }
 
@@ -370,46 +355,61 @@ struct ExtensionSidePopupView: View {
   let system: ExtensionsSystem
 
   var body: some View {
-    if let session = system.popup, session.placement == .side, let handle = session.handle {
-      VStack(spacing: 0) {
-        HStack {
-          Button { system.closePopup(returnToManager: true) } label: {
-            HStack(spacing: 4) {
-              Image(systemName: "chevron.left")
-              Text("Back")
-            }
-            .font(.body)
-          }
-          .buttonStyle(.basic)
-          Spacer()
-          HStack(spacing: 6) {
-            Text(system.model.info(session.extensionID)?.name ?? "").lineLimit(2).multilineTextAlignment(.center)
-            ExtensionPopupIcon(system: system, id: session.extensionID, size: 20)
-          }
-          .font(.title2.bold())
-          Spacer()
-          Button { system.movePopup(to: .anchored) } label: {
-            Image(systemName: "rectangle.inset.topleft.filled").font(.title2).foregroundColor(.secondary)
-          }
-          .buttonStyle(.basic)
-          .dewToolTip("Back to its icon")
-          .accessibilityLabel("Back to its icon")
-          .e2eFrame("extension.side.backToIcon")
-        }
-        .padding(.vertical, 10)
-        GeometryReader { proxy in
-          ExtensionBrowserHost(handle: handle)
-            .frame(width: min(proxy.size.width, session.contentSize.width), height: min(proxy.size.height, session.contentSize.height))
-            .smoothCornerRadius(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
+    // Docked, or sliding shut after the popup went back to its icon: then as it was, the same views (nothing comes in or
+    // fades), its page host leaving the page in the popover and showing the mirror put under it
+    // (`ExtensionsSystem.leavingSide`).
+    let session = system.popup
+    let live = session?.placement == .side
+    if let session, let handle = session.handle, live || system.leavingSide?.extensionID == session.extensionID {
+      card(extensionID: session.extensionID, contentSize: live ? session.contentSize : system.leavingSide?.contentSize ?? session.contentSize,
+           live: live) {
+        ExtensionBrowserHost(handle: handle, takesPage: live).e2eFrame(live ? "extension.side.page" : "extension.side.leavingPage")
       }
-      .padding(.vertical, 15)
-      .padding(.horizontal, 20)
-      // On the side panel's glass from macOS 26: no background of its own.
-      .background { if !LiquidGlass.isAvailable { theme.background } }
-      .smoothCornerRadius(8)
+      .allowsHitTesting(live)
     }
+  }
+
+  private func card<Page: View>(extensionID: String, contentSize: CGSize, live: Bool,
+                                @ViewBuilder page: () -> Page) -> some View {
+    let page = page()
+    return VStack(spacing: 0) {
+      HStack {
+        Button { system.closePopup(returnToManager: true) } label: {
+          HStack(spacing: 4) {
+            Image(systemName: "chevron.left")
+            Text("Back")
+          }
+          .font(.body)
+        }
+        .buttonStyle(.basic)
+        Spacer()
+        HStack(spacing: 6) {
+          Text(system.model.info(extensionID)?.name ?? "").lineLimit(2).multilineTextAlignment(.center)
+          ExtensionPopupIcon(system: system, id: extensionID, size: 20)
+        }
+        .font(.title2.bold())
+        Spacer()
+        Button { system.movePopup(to: .anchored) } label: {
+          Image(systemName: "rectangle.inset.topleft.filled").font(.title2).foregroundColor(.secondary)
+        }
+        .buttonStyle(.basic)
+        .dewToolTip("Back to its icon")
+        .accessibilityLabel("Back to its icon")
+        .e2eFrame(live ? "extension.side.backToIcon" : "extension.side.leaving.backToIcon")
+      }
+      .padding(.vertical, 10)
+      GeometryReader { proxy in
+        page
+          .frame(width: min(proxy.size.width, contentSize.width), height: min(proxy.size.height, contentSize.height))
+          .smoothCornerRadius(8)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      }
+    }
+    .padding(.vertical, 15)
+    .padding(.horizontal, 20)
+    // On the side panel's glass from macOS 26: no background of its own.
+    .background { if !LiquidGlass.isAvailable { theme.background } }
+    .smoothCornerRadius(8)
   }
 }
 

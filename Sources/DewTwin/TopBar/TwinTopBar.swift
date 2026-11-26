@@ -1,0 +1,1232 @@
+import AppKit
+import DewCore
+
+/// The top bar (TopBar/TopBarView.swift, in AppKit): 48 pt, its 30 pt row centred on the cards' band below the top
+/// margin. The left segment (stoplights, sidebar toggle, Lazy Search) heads a docked sidebar on the frame, or sits on the
+/// main card's band; then the page's row; the right-hand buttons end 15 pt from the window's right edge.
+///
+/// Built so far: the left segment and the right-hand buttons with their tooltips, the page's row (back / forward, the
+/// title pill), the split screen's side row, the downloads button, and how the segments come and go: the page's row and the
+/// right-hand buttons wiped from the top, the left segment in the way its change brings or takes it (`TwinTopBarSegment`).
+@MainActor
+final class TwinTopBar: NSView {
+  private let app: AppState
+  private let lights: TwinTrafficLights
+  private let sidebarToggle: TwinTopBarButton
+  private let lazySearch: TwinTopBarButton
+  private let focusMode: TwinTopBarButton
+  private let dewAgent: TwinTopBarButton
+  private let splitScreen: TwinTopBarButton
+  /// While there are downloads: the Downloads side view's button (`DownloadsGlyph`); its hairline is the cluster's.
+  private let downloads: TwinTopBarButton
+  /// "Your buttons": the right-hand buttons in the person's order with their own among them (`TopBarRightButtons`), the
+  /// four built-ins above drawn at home there; and the sidebar's row after the toggle (`TopBarLeftSegment.row`), Lazy
+  /// Search at home there.
+  private let rightCluster: TwinButtonCluster
+  private let sidebarRow: TwinButtonCluster
+  /// The left segment's buttons, the toggle and the row (`topbar.sidebarRow`): where drops land in the sidebar's row.
+  private let sidebarProbe = TwinAnchorHost()
+  private let mainPill: TwinTitlePill
+  /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
+  /// Built lazily on first split screen so single-pane windows don't pay for a second 2,000-line title pill at launch.
+  private var sidePill: TwinTitlePill?
+  /// An extension's side panel's title in the side row (group 3's `TwinExtensionSidePanelTitle`), by extension, with its
+  /// `.transition(.opacity)`.
+  private var extensionTitle: (id: String, view: NSView, fade: TwinOpacityTransition)?
+  /// Titles taken out of the side row, to fade out in the next layout (on its curve) and then go.
+  private var leavingTitles: [(view: NSView, fade: TwinOpacityTransition)] = []
+  private var geometry: ShellGeometry?
+  private var observation: TwinObservation?
+  private var tintObservation: TwinObservation?
+  /// The buttons' tooltips (TopBarView's `dewToolTip`s).
+  private var toolTips: [TwinToolTip] = []
+  /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
+  /// segment; the left one's hover keeps a shown sidebar open. Each is an accessibility group with today's identifier
+  /// (`topbar.dragStrip.left`, `topbar.dragStrip` under the page's row, `topbar.dragStrip.right` under the right-hand
+  /// buttons), so a test or runner outside the app finds the strip it drags.
+  private let leftChrome = TopBarChromeNSView()
+  private let mainChrome = TopBarChromeNSView()
+  private let rightChrome = TopBarChromeNSView()
+  /// The window's top margin, above the cards (TopBarView's `.background(alignment: .top) { TopBarWindowChrome(…,
+  /// identifier: "topbar.dragStrip.margin") }`, main f3264594a): it drags and zooms the window wherever the segments
+  /// don't (a hidden top bar, a Peek, above a floating sidebar's panel), behind them, never over a card. No right-click
+  /// menu, as today's.
+  private let marginChrome = TopBarChromeNSView()
+  /// The left segment (its chrome, the stoplights, the sidebar toggle, Lazy Search) and the page's row with the right-hand
+  /// buttons, each one layer that comes and goes as a whole (TopBarView's transitions).
+  private let leftSegment = TwinTopBarSegment()
+  private let mainSegment = TwinTopBarSegment()
+  /// The left segment's ways (`TopBarLeftSegmentMotion.Box`): the one it came by, kept while it shows; the one it would
+  /// leave by, the last laid-out update's that showed it.
+  private var leftArrived: TwinTopBarSegment.Way?
+  private var leftLeaving: TwinTopBarSegment.Way = .moveLeading
+  /// The floating panel showed in the last layout (TopBarView's `panelWasShown`: a docked sidebar taking over from it hands off).
+  private var panelWasShown = false
+  /// The left segment's width as last laid out (its controls stay put while it leaves).
+  private var laidLeftWidth: CGFloat = 0
+
+  /// Space between a card's edge and the controls on its band (TopBarView's).
+  static let cardInset: CGFloat = 7
+  static let stoplightsInset: CGFloat = 15
+  static let cardStoplightsInset: CGFloat = 23
+
+  init(app: AppState) {
+    self.app = app
+    lights = TwinTrafficLights(app: app)
+    sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
+    lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
+    focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
+    // Today's `LayerSymbol(name:color:font: .system(size: Metrics.topBarSymbolSize))`: the ink under ImageRenderer's mask.
+    focusMode.layerSymbolFont = "system16"
+    dewAgent = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
+    splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
+    downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
+    downloads.progressFrameID = "topbar.downloads.progress"
+    mainPill = TwinTitlePill(app: app, side: false)
+    rightCluster = TwinButtonCluster(place: .topBar, app: app, home: [.focusMode: focusMode, .dewAgent: dewAgent, .downloads: downloads,
+                                                                      .splitScreen: splitScreen])
+    sidebarRow = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(marginChrome)
+    addSubview(mainSegment)
+    addSubview(leftSegment)
+    marginChrome.setAccessibilityIdentifier("topbar.dragStrip.margin")
+    for view in [leftChrome, lights, sidebarProbe, sidebarToggle, sidebarRow] as [NSView] { leftSegment.addSubview(view) }
+    for view in [mainChrome, rightChrome, mainPill, rightCluster] as [NSView] { mainSegment.addSubview(view) }
+    E2EViewFramesTwin.tag(sidebarProbe, "topbar.sidebarRow")
+    // TopBarRightButtons' `.e2eFrame("topbar.buttons")`: the right-hand cluster, exactly as wide as what it draws.
+    E2EViewFramesTwin.tag(rightCluster, "topbar.buttons")
+    // Tips point at Lazy Search's, Dew Agent's and Focus mode's buttons (TopBarView's `.hintAnchor(.lazySearchButton)`,
+    // `.dewAgentButton`, `.focusModeButton`).
+    HintAnchors.tag(lazySearch, .lazySearchButton)
+    HintAnchors.tag(dewAgent, .dewAgentButton)
+    HintAnchors.tag(focusMode, .focusModeButton)
+    sidebarRow.barProbe = sidebarProbe
+    for cluster in [rightCluster, sidebarRow] {
+      cluster.onChange = { [weak self] motion in self?.relayout(motion) }
+    }
+    rightCluster.tipsShowWhen = { [weak self] in self?.mainSegment.isLive ?? false }
+    sidebarRow.tipsShowWhen = { [weak self] in self?.leftSegment.isLive ?? false }
+    // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
+    // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
+    // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
+    mainPill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
+    leftSegment.isHidden = true
+    mainSegment.isHidden = true
+    for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
+    downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
+    leftChrome.setAccessibilityIdentifier("topbar.dragStrip.left")
+    mainChrome.setAccessibilityIdentifier("topbar.dragStrip")
+    rightChrome.setAccessibilityIdentifier("topbar.dragStrip.right")
+    leftChrome.onHover = { [weak app] inside in
+      guard let app else { return }
+      app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
+    }
+    for chrome in [leftChrome, mainChrome, rightChrome] {
+      // The right-click menu's "Customize Buttons" ("Your buttons": the bar's empty space and the sidebar's row too).
+      chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
+      chrome.setAlwaysShowTopBar = { [weak app] on in
+        guard let app else { return }
+        app.preferences.enableAutoHideTopBar = !on
+        app.layout.autoHideTopBar = !on
+      }
+    }
+    sidebarToggle.action = { [weak app] in
+      guard let app else { return }
+      let wasShowing = app.layout.showLeftPanel
+      withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      // Tips learn the sidebar was hidden by hand (TopBarView's `.signal(.sidebarHidden)`), not by focus mode.
+      if wasShowing && !app.layout.showLeftPanel && !app.focus.focusMode {
+        app.actions.hints.signal(.sidebarHidden)
+      }
+    }
+    lazySearch.action = { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .search)) }
+    focusMode.action = { [weak app] in
+      guard let app else { return }
+      let toast = withFocusModeToggle { app.focus.toggleFocusMode() }
+      if app.focus.focusMode { app.actions.hints.signal(.focusModeEntered) }
+      DispatchQueue.main.async { MainActor.assumeIsolated { app.toasts.post(toast) } }
+    }
+    dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
+    splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
+    shown = readShown()
+    tints = readTints()
+    laidFullScreen = shown.fullScreen
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = self.readShown()
+      // The bands' tints as they are now too, so this layout (full screen's glide) has them as one pass did before
+      // they had their own observation; that one then finds nothing new.
+      self.tints = self.readTints()
+      self.tintObservation?.resync()
+      self.updateRows()
+      // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
+      // stoplights away or bringing them back, the buttons after them and the page's row glide (TwinPanelHeader's too).
+      guard self.shown.fullScreen != self.laidFullScreen else { self.needsLayout = true; return }
+      self.laidFullScreen = self.shown.fullScreen
+      self.layoutMotion = AnimationPolicy.app(.fastSnap)
+      self.needsLayout = true
+      self.layoutSubtreeIfNeeded()
+      self.layoutMotion = nil
+    })
+    // The bands' tints in their own observation: a page's load phase (read for its error) flips loading <-> loaded at
+    // every load start and end, iframes' too, and each read the whole strip again; now it re-reads only the tints, and
+    // those from `tintMemo` while the page's look is the same.
+    tintObservation = TwinObservation(value: { [weak self] in self?.readTints() ?? Tints() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.tints = self.readTints()
+      self.needsLayout = true
+    })
+    split = readSplit()
+    splitObservation = TwinObservation(value: { [weak self] in self?.readSplit() ?? false }, changed: { [weak self] _ in
+      self?.resplit()
+    })
+    updateRows()
+    toolTips = [
+      TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
+        guard let app else { return [] }
+        let layout = app.layout
+        let title = layout.showLeftPanel
+          ? (!app.focus.focusMode && layout.leftPanelFloatingEnabled ? "Lock left panel" : "Hide left panel") : "Show left panel"
+        return [DewToolTip(title, shortcut: app.keycaps(.toggleLeftPanel))]
+      },
+      TwinToolTip(on: lazySearch, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
+      },
+      TwinToolTip(on: focusMode, app: app) { [weak app] in
+        guard let app else { return [] }
+        let on = app.focus.focusMode
+        return [DewToolTip("\(on ? "Leave" : "Enter") focus mode",
+                           shortcut: on ? app.keycaps(Shortcut(.escape, .command)) : app.keycaps(.focusMode))]
+      },
+      TwinToolTip(on: dewAgent, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
+      },
+      TwinToolTip(on: downloads, app: app) { [weak app] in
+        guard let app else { return [] }
+        let showing = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        return [DewToolTip(showing ? "Hide downloads" : "Show downloads")]
+      },
+      TwinToolTip(on: splitScreen, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))]
+      },
+    ]
+    // The left segment's under the floating panel or leaving: the panel's header has its own.
+    for tip in toolTips.prefix(2) { tip.showWhen = { [weak self] in self?.leftSegment.isLive ?? false } }
+    // The page row's: while their row shows (not under its wipe).
+    for tip in toolTips.dropFirst(2) { tip.showWhen = { [weak self] in self?.mainSegment.isLive ?? false } }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  /// "Your buttons" changed what a place shows: the bar laid out again at once, its buttons gliding on `motion` (the
+  /// layout's `.animationWrapper(.fastSnap, value: buttonLayout)`).
+  private func relayout(_ motion: Animation?) {
+    let was = layoutMotion
+    layoutMotion = motion.flatMap { AnimationPolicy.app($0) }
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    layoutMotion = was
+  }
+
+  override var isFlipped: Bool { true }
+
+  /// In today's order (TopBarView's declaration), not the segments' stacking (the page's row is under the left segment):
+  /// the stoplights, the sidebar toggle and Lazy Search, the left strip; the title pills, the page's strip; Focus mode,
+  /// Dew Agent, downloads and Split View; the right strip. A control's cell counts as its control (the title's text and the
+  /// fig light's system button are read through their cells: they sorted last before).
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+      if TwinAccessibility.isIn(child, leftChrome) { return 1 }
+      if TwinAccessibility.isIn(child, leftSegment) { return 0 }
+      if TwinAccessibility.isIn(child, mainChrome) { return 3 }
+      if TwinAccessibility.isIn(child, rightChrome) { return 5 }
+      if child is TwinTitlePill || TwinAccessibility.view(of: child).flatMap({ TwinTitlePill.pill(of: $0) }) != nil { return 2 }
+      return 4
+    }
+  }
+
+  // The bar keeps its frame while it's hidden (the page shows through it), so it takes no click of its own: its chromes
+  // (`TopBarChromeNSView`) take the bar's clicks, drags and double-clicks while their segment shows. (It keeps AppKit's
+  // default for the title bar's drag margins: the window's top margin still drags with the bar gone.)
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+
+  // MARK: The title-bar strip's drag (main f3264594a)
+
+  // The window's top 32 pt (the title-bar strip) was the window server's to drag, over the bar's buttons too: a click
+  // with a normal click's small wobble on Lazy Search ran it and moved the window a few points with the pointer, and a
+  // drag of the strip lost its first step to the window server's own drag threshold (`ui/title bar drag`). Today's root
+  // hosting view answers AppKit's private question for the strip (`RootHostingView.opaqueRectForWindowMoveWhenInTitlebar`:
+  // none of it is the window server's), and the top bar's empty space and the window's top margin drag and zoom the
+  // window themselves (`TopBarChromeNSView`'s `performDrag`). The twin keeps to public API: while the pointer is over
+  // anything of the bar (a control, the empty strip, the margin), the window isn't movable (`NSWindow.isMovable`), so
+  // the window server moves it from none of it and the chromes' `performDrag` does; off the bar it is again. While the
+  // sign-in card shows (`isMovableByWindowBackground`) the strip stays the window server's, as today's.
+  private var stripTracking: NSTrackingArea?
+  /// The window this bar made unmovable, to give back.
+  private weak var heldWindow: NSWindow?
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let stripTracking { removeTrackingArea(stripTracking) }
+    // Pointer action: none — whether a press here may move the window
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    stripTracking = area
+  }
+
+  // Pointer action: none — whether a press here may move the window
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    releaseWindow()
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    if newWindow !== window { releaseWindow() }
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  /// Not movable while `point` (window coordinates) is over something of the bar that takes a press (a control, a
+  /// chrome), not the hidden bar's nothing.
+  private func holdWindow(at point: NSPoint) {
+    guard let window, !window.isMovableByWindowBackground, let superview else {
+      releaseWindow()
+      return
+    }
+    if hitTest(superview.convert(point, from: nil)) != nil {
+      if window.isMovable { window.isMovable = false }
+      heldWindow = window
+    } else {
+      releaseWindow()
+    }
+  }
+
+  private func releaseWindow() {
+    guard let held = heldWindow else { return }
+    heldWindow = nil
+    if !held.isMovable { held.isMovable = true }
+  }
+
+  /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
+  /// same split screen the geometry has).
+  ///
+  /// The same geometry with no motion lays nothing out again: every root layout forced the whole bar through a layout
+  /// here, compared or not. What the bar shows changing marks it for layout itself (its observations).
+  func place(_ geometry: ShellGeometry, motion: Animation?) {
+    if motion == nil, geometry == self.geometry { return }
+    self.geometry = geometry
+    layoutMotion = motion
+    TwinLayerMotion.set(self, frame: geometry.topBar, animation: motion)
+    needsLayout = true
+    // At once, under the change's curve: SwiftUI moves the bar's insides with it on every frame.
+    layoutSubtreeIfNeeded()
+    layoutMotion = nil
+  }
+
+  /// Its layout resolves colours in its appearance (the downloads' tint, the divider, Dew Agent's): a new one lays it out
+  /// again, which a root layout's forced pass (`place`) did before.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// The curve the next layout's moves run on (the shell's change), nil otherwise.
+  private var layoutMotion: Animation?
+  /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
+  private var laidFullScreen = false
+
+  private func put(_ view: NSView, _ frame: CGRect) {
+    TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
+    // A pill lays its insides out on the same curve.
+    if let pill = view as? TwinTitlePill, layoutMotion != nil {
+      pill.layoutMotion = layoutMotion
+      pill.needsLayout = true
+      pill.layoutSubtreeIfNeeded()
+      pill.layoutMotion = nil
+    }
+  }
+
+  /// A page by identity (another one with the same fields is another one; one freed since reads as different).
+  private struct PageRef: Equatable {
+    weak var tab: BrowserTab?
+    let id: ObjectIdentifier?
+    init(_ tab: BrowserTab?) {
+      self.tab = tab
+      id = tab.map(ObjectIdentifier.init)
+    }
+    static func == (lhs: PageRef, rhs: PageRef) -> Bool {
+      guard lhs.id == rhs.id else { return false }
+      return lhs.id == nil || (lhs.tab != nil && rhs.tab != nil)
+    }
+  }
+
+  /// Everything the strip lays out from, read in its observation and compared as a whole: the same value written again
+  /// (a page's band re-measured while it runs, a load's progress) lays nothing out. `layout()` reads only this.
+  private struct Shown: Equatable {
+    var fullScreen = false
+    var focusMode = false
+    var alwaysShowTopBar = true
+    /// A Peek shows: the page's row and the right-hand buttons hide at once and take no clicks.
+    var peek = false
+    var dewAgentActive = false
+    var rewording = false
+    var showsDewAgent = false
+    var hasWorkspace = false
+    var splitShowsSide = false
+    var mainPaneTab = PageRef(nil)
+    var focusedTab = PageRef(nil)
+    var sideTab = PageRef(nil)
+    /// An extension's side panel in the side card (its title in the side row).
+    var extensionSidePanelID: String?
+    var hasDownloads = false
+    var downloadsProgress: Double?
+    /// The downloads show beside side pages (the button is a globe).
+    var downloadsGlobe = false
+    /// The downloads bar's tint (a Magic page's accent can change with the bands' ink the same).
+    var accent: NSColor = .accentMain
+    /// The page's row's least width beside the right-hand buttons (`TopBarMainSegment`'s `MainRowMinimum`, without its
+    /// card inset and spacing): the main pill's (`TitleBarPill.minimumWidth`).
+    var mainPillMinimum: CGFloat = 0
+    /// The sidebar's saved width (the row's room on the band, `TopBarLeftSegment.bandRoom`).
+    var savedSidebarWidth: CGFloat = 0
+  }
+
+  private var shown = Shown()
+
+  /// The bands' ink and colour scheme (`PaneToolbarTint`; a page's load state only as its error), read by
+  /// `tintObservation` apart from `Shown`. `layout()` reads only this and `shown`.
+  private struct Tints: Equatable {
+    var mainInk: ToolbarInk?
+    var mainScheme: ColorScheme?
+    var sideInk: ToolbarInk?
+    var sideScheme: ColorScheme?
+  }
+
+  private var tints = Tints()
+
+  /// A band's tint made from a page's look (`PaneToolbarTint(tab:palette:)`'s `toolbarAppearance` branch), and that look.
+  private struct TintMemo {
+    var appearance: ToolbarAppearance
+    var tint: PaneToolbarTint
+  }
+
+  private var mainTintMemo: TintMemo?
+  private var sideTintMemo: TintMemo?
+
+  /// The bands' tints, read (and so observed by `tintObservation`). Equal to `PaneToolbarTint.main` / `.side`.
+  private func readTints() -> Tints {
+    let palette = app.palette
+    let band = TwinMeasure.split == "band"
+    let main = Self.tint(page: band ? nil : app.displayedPrimaryTab, palette: palette, memo: &mainTintMemo) {
+      PaneToolbarTint.main(app, palette: palette)
+    }
+    let sidePage = !band && PaneToolbarTint.sideShowsPage(app) ? app.displayedSecondaryTab : nil
+    let side = Self.tint(page: sidePage, palette: palette, memo: &sideTintMemo) {
+      PaneToolbarTint.side(app, palette: palette)
+    }
+    return Tints(mainInk: main.ink, mainScheme: main.colorScheme, sideInk: side.ink, sideScheme: side.colorScheme)
+  }
+
+  /// `build()`, or the tint it last made for the same look: a page's band whose tint comes from its look
+  /// (`PaneToolbarTint(tab:palette:)`: not private, not a native page, not in a mini-window, no error, colours in) is made
+  /// from that look alone, so the same look makes the same tint, and its `ToolbarInk` (9 samples along a gradient) isn't
+  /// worked out again at each load start and end. It reads what `PaneToolbarTint(tab:palette:)` reads to get there, so the
+  /// observation is told of the same changes. Every other band (or `page` nil: none, or the frame's) is built each time.
+  private static func tint(page: BrowserTab?, palette: Palette, memo: inout TintMemo?, build: () -> PaneToolbarTint) -> PaneToolbarTint {
+    guard !palette.incognito, let page, !page.isNativePage else { return build() }
+    let live = page.liveState
+    guard live.miniWindowID == nil, live.loadState.error == nil, let appearance = live.toolbarAppearance else { return build() }
+    if let memo, memo.appearance == appearance { return memo.tint }
+    let tint = build()
+    memo = TintMemo(appearance: appearance, tint: tint)
+    return tint
+  }
+
+  /// What the strip shows, read (and so observed by `observation`).
+  private func readShown() -> Shown {
+    var s = Shown()
+    s.fullScreen = app.isFullScreen
+    s.focusMode = app.focus.focusMode
+    s.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
+    s.peek = ModalLayerTwin.peekShown(app)
+    s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
+    s.rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
+    s.showsDewAgent = s.dewAgentActive || s.rewording || app.backend?.ai.isOn(.chat) != false
+    s.hasWorkspace = app.currentWorkspace != nil
+    s.splitShowsSide = app.splitScreenShowsSideTab
+    s.mainPaneTab = PageRef(app.mainPaneTab)
+    s.focusedTab = PageRef(app.focusedTab)
+    s.sideTab = PageRef(s.splitShowsSide ? app.currentWorkspace?.secondaryTab : nil)
+    s.extensionSidePanelID = app.rightPanel.extensionSidePanelID
+    s.hasDownloads = app.downloads.hasDownloads
+    if s.hasDownloads {
+      // `DownloadsModel.glyphProgress`, written at most 4 times a second, not each download's bytes: the strip isn't read
+      // and laid out again on every engine tick (`DEW_DOWNLOADS_GLYPH_EVERY_TICK=1`: the bytes, live, as before).
+      s.downloadsProgress = DownloadsModel.glyphEveryTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress
+      s.downloadsGlobe = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
+        && app.currentWorkspace?.secondaryTabs.isEmpty == false
+    }
+    s.accent = app.palette.accent
+    if let tab = s.focusedTab.tab {
+      s.mainPillMinimum = TwinTitlePill.rowMinimum(tab: tab, app: app)
+    }
+    s.savedSidebarWidth = app.layout.savedLeftPanelWidth
+    return s
+  }
+
+  /// Split screen: the side card shows, not over the page (ShellGeometry's `sideCard != nil && !rightPanelOverlay`). Opening
+  /// or closing it changes which page the main row shows, and brings the side row. Read in its own observation
+  /// (`splitObservation`), so the rows' pages change outside the root's layout, and a divider drag's width ticks don't read
+  /// the whole strip again; and again as the root's size changes (`rootFrameObserver`), which no observation sees.
+  private var split = false
+  private var splitObservation: TwinObservation?
+  /// The root's frame changing (the window resized), observed while the bar is in it.
+  private var rootFrameObserver: NSObjectProtocol?
+
+  /// The root's own geometry, from its input at its size (`ShellGeometry.Input.twinShell`, the same function and the same
+  /// size the root lays the shell out with): the side card is clamped there to what the window leaves past the docked
+  /// sidebar and the handle, so a narrow window has no split screen in either.
+  private func readSplit() -> Bool {
+    let geometry = ShellGeometry(ShellGeometry.Input.twinShell(app, size: superview?.bounds.size ?? .zero))
+    return geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+  }
+
+  /// The split as it is now: a change sets the rows' pages (never inside the root's layout: from the observation, the
+  /// root's frame change or the bar going into the root).
+  private func resplit() {
+    let now = readSplit()
+    // What the observation compares the next change with (a resize changed it with no fire).
+    splitObservation?.resync()
+    guard now != split else { return }
+    split = now
+    updateRows()
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    rootFrameObserver.map(NotificationCenter.default.removeObserver)
+    rootFrameObserver = nil
+    if let root = superview {
+      rootFrameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: root,
+                                                                 queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.resplit() }
+      }
+    }
+    resplit()
+  }
+
+  /// Builds the side page's title pill on first split screen, outside layout (never during a layout pass).
+  private func ensureSidePill() -> TwinTitlePill {
+    if let sidePill { return sidePill }
+    let pill = TwinTitlePill(app: app, side: true)
+    pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
+    pill.isHidden = true
+    mainSegment.addSubview(pill, positioned: .above, relativeTo: mainPill)
+    sidePill = pill
+    return pill
+  }
+
+  /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
+  /// in layout (a pill taking a new page starts observing it).
+  private func updateRows() {
+    let split = self.split
+    // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
+    // pill kept drawing the last page's title and buttons.
+    let mainTab = split ? shown.mainPaneTab.tab : shown.focusedTab.tab
+    if mainPill.tab !== mainTab { mainPill.tab = mainTab }
+    let sideTab = split ? shown.sideTab.tab : nil
+    if let sideTab {
+      let pill = ensureSidePill()
+      if pill.tab !== sideTab { pill.tab = sideTab }
+    } else if let pill = sidePill, pill.tab != nil {
+      pill.tab = nil
+    }
+    // The side row: an extension's side panel's title over its side card (group 3's `TwinExtensionSidePanelTitle`).
+    // One that goes fades out in the next layout; a new one fades in there (`.transition(.opacity)`).
+    if split, sideTab == nil, let id = shown.extensionSidePanelID {
+      if extensionTitle?.id != id {
+        if let old = extensionTitle { leavingTitles.append((old.view, old.fade)) }
+        extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in
+          view.isHidden = true
+          view.clipsToBounds = true
+          view.layer?.masksToBounds = true
+          mainSegment.addSubview(view)
+          return (id, view, TwinOpacityTransition())
+        }
+      }
+    } else if let old = extensionTitle {
+      leavingTitles.append((old.view, old.fade))
+      extensionTitle = nil
+    }
+    needsLayout = true
+  }
+
+  /// The row's top in the strip (TopBarView's `rowTop`).
+  /// `DownloadsGlyph`: arrow.down.circle (a globe while the downloads show beside side pages), a progress bar under it
+  /// while downloads run, in the accent the band's ink allows.
+  private func lookDownloads(shown: Bool, ink: ToolbarInk?, look: NSAppearance?) {
+    let has = shown && self.shown.hasDownloads
+    guard has else { return }
+    // Today's `DownloadsGlyph` body runs (perf harness, UIDownloadsGlyphTests): the glyph placed from what the strip shows.
+    DownloadsModel.glyphBodies += 1
+    downloads.symbol = self.shown.downloadsGlobe ? "globe" : "arrow.down.circle"
+    downloads.ink = ink
+    downloads.progress = self.shown.downloadsProgress
+    downloads.progressTint = TwinInk.accent(self.shown.accent, on: ink, appearance: look ?? effectiveAppearance)
+  }
+
+  /// A top bar button's laid-out size (here and the floating panel's header): its whole 35 pt
+  /// (`Metrics.topBarButtonMaxWidth`) by 28, as today's `TopBarButtonStyle` frame (`maxWidth: 35`, ButtonStyles.swift:57)
+  /// takes in the top bar's stacks, which offer it more: not the glyph's own 29-33 pt (`intrinsicContentSize`, the
+  /// frame's ideal width). That is its hit area and where its glyph is centred (`ui/sidebar bottom`'s
+  /// "Lazy Search not squeezed").
+  static func buttonSize(_ button: TwinTopBarButton) -> CGSize {
+    CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
+  }
+
+  /// The sidebar toggle and Lazy Search over a sidebar `width` wide, the toggle at `x` (the top bar's left segment and the
+  /// floating panel's header both use it). Today's TopBarView.swift:214-267 below 210 pt: ViewThatFits between
+  /// `HStack(spacing: 10) { toggle; Spacer(minLength: 0); search }` (two 10 pt gaps, the spacer can go to nothing) and the
+  /// toggle alone, measured on the buttons' ideal (glyph) widths; the picked row then lays its `.frame(maxWidth: 35)`
+  /// buttons out at up to 35 pt, giving width back down to their ideal when the row is short, the shortfall shared
+  ///.
+  struct LeftRow { var toggleWidth: CGFloat; var searchWidth: CGFloat; var searchHidden: Bool; var searchX: CGFloat }
+  static let leftRowGap: CGFloat = 20
+  static func leftRow(toggle: TwinTopBarButton, search: TwinTopBarButton, x: CGFloat, width: CGFloat) -> LeftRow {
+    let full = Metrics.topBarButtonMaxWidth
+    let idealT = min(full, toggle.intrinsicContentSize.width), idealS = min(full, search.intrinsicContentSize.width)
+    let hidden = width < Metrics.sidebarMinWidth && x + idealT + leftRowGap + idealS + Metrics.appMargin > width
+    if hidden {
+      let t = max(idealT, min(full, width - Metrics.appMargin - x))
+      return LeftRow(toggleWidth: t, searchWidth: full, searchHidden: true, searchX: x + t + leftRowGap)
+    }
+    var t = full, s = full
+    var over = t + s - (width - Metrics.appMargin - leftRowGap - x)
+    if over > 0 {
+      let cutT = min(over / 2, t - idealT); t -= cutT; over -= cutT
+      let cutS = min(over, s - idealS); s -= cutS; over -= cutS
+      if over > 0 { t -= min(over, t - idealT) }
+    }
+    return LeftRow(toggleWidth: t, searchWidth: s, searchHidden: false,
+                   searchX: max(x + t + leftRowGap, width - Metrics.appMargin - s))
+  }
+
+  /// The left segment's buttons after the stoplights (TopBarLeftSegment's `buttons`, here and the floating panel's
+  /// header): the sidebar toggle at `x`, then the sidebar's row ("Your buttons", `TopBarLeftSegment.row`): over a sidebar
+  /// `width` wide at the segment's end (`HStack(spacing: 10) { toggle; Spacer(minLength: 0); row }`, the row offered all
+  /// the room after the toggle, so it folds only when short of it); on the band (`width` nil) just after the toggle,
+  /// folding as it would over the sidebar at its saved width (`bandRoom`). Left out when it has nothing to show (and
+  /// isn't being customized). Narrower than the narrowest sidebar, what has no room hides, with no "…". Returns where the
+  /// buttons end (the segment grows past `width` to keep them, `AtLeastWidthLayout`).
+  static func placeSidebarRow(toggle: TwinTopBarButton, row: TwinButtonCluster, probe: NSView, x: CGFloat, rowTop: CGFloat,
+                              width: CGFloat?, bandRoom: CGFloat, put: (NSView, CGRect) -> Void) -> CGFloat {
+    let rowHeight = Metrics.topBarRowHeight
+    let toggleSize = buttonSize(toggle)
+    put(toggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    var end = x + toggleSize.width
+    let showsRow = !row.state.items.isEmpty || row.state.editing
+    let wasOverflow = row.showsOverflow
+    row.showsOverflow = (width ?? .infinity) >= Metrics.sidebarMinWidth
+    row.isHidden = !showsRow
+    if showsRow {
+      let rowX: CGFloat, rowWidth: CGFloat
+      if let width {
+        let room = width - Metrics.appMargin - end - leftRowGap
+        rowWidth = row.fit(room: max(0, room))
+        rowX = max(end + leftRowGap, width - Metrics.appMargin - rowWidth)
+      } else {
+        rowWidth = row.fit(room: bandRoom)
+        rowX = end + 10
+      }
+      let nextFrame = CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight)
+      let sizeChanged = abs(row.frame.width - nextFrame.width) > 0.5 || abs(row.frame.height - nextFrame.height) > 0.5
+      put(row, nextFrame)
+      if sizeChanged || row.needsLayout || row.layoutMotion != nil || wasOverflow != row.showsOverflow {
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+      }
+      // On the band too it is as wide as its buttons (`AtMostWidthLayout`): the page's row follows them, its back button
+      // never alone where the hidden sidebar would end (2026-11-26).
+      end = rowX + rowWidth
+    }
+    // The whole row takes drops while customizing (left of the first: before it).
+    probe.frame = CGRect(x: x, y: rowTop, width: max(0, end - x), height: rowHeight)
+    return end
+  }
+
+  /// The sidebar's row's room on the band (`TopBarLeftSegment.bandRoom`): what it would have over the sidebar at its saved
+  /// width, after the window's buttons, the toggle and their spacing.
+  static func bandRoom(savedWidth: CGFloat, fullScreen: Bool) -> CGFloat {
+    let lights = fullScreen ? 0 : CGFloat(3) * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing + 5 + 10
+    return max(0, savedWidth - stoplightsInset - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
+  }
+
+  /// The side page's pill's least room in split screen, before the buttons after it fold (`TopBarView.sidePillReserve`).
+  static let sidePillReserve: CGFloat = 120
+
+  static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
+    geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
+  }
+
+  /// A control's appearance: its band's colour scheme (nil: the window's), set only when it changes (setting it lays
+  /// the view out again).
+  private static func look(_ view: NSView, _ appearance: NSAppearance?) {
+    if view.appearance?.name != appearance?.name { view.appearance = appearance }
+  }
+
+  /// TopBarView's `leftSegmentWay`: with a docked sidebar it slides with it (taking over from the floating panel's header,
+  /// it fades in from the card's stoplights' place); without one it's wiped with the page's row, or leaves past the
+  /// leading edge.
+  private func leftWay(_ geometry: ShellGeometry, docked: Bool) -> TwinTopBarSegment.Way {
+    let slide = -(geometry.dockedSidebarColumn.maxX + TwinSidebar.shadowReach)
+    if docked, panelWasShown {
+      return .handoff(shift: shown.fullScreen ? 0 : Self.cardStoplightsInset - Self.stoplightsInset, slide: slide)
+    }
+    if docked { return .slide(slide) }
+    return geometry.showsTopBarMainSegment
+      ? .wipe(TwinTopBarSegment.wipeRange(fullScreen: shown.fullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
+  }
+
+  /// Each segment's liveness as its tooltips last followed it (`tipsFollowSegments`).
+  private var tipsLeftLive = false
+  private var tipsMainLive = false
+
+  /// A tooltip already up goes when its segment is covered or starts leaving (its gate is only read as one opens; the
+  /// page row's buttons stay drawn under the wipe until it ends): `.onChange(of: hidden)`'s dismiss, once per change.
+  /// The dismiss reads and writes the tooltips' observable state, so it runs after the layout, not in it (port rule).
+  private func tipsFollowSegments() {
+    let left = leftSegment.isLive, main = mainSegment.isLive
+    let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
+    tipsLeftLive = left
+    tipsMainLive = main
+    guard leftWent || mainWent else { return }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        // Still gone (not back within the turn).
+        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(2).forEach { $0.dismiss() } }
+        if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(2).forEach { $0.dismiss() } }
+      }
+    }
+  }
+
+  override func layout() {
+    super.layout()
+    guard let geometry else { return }
+    let s = shown
+    let t = tints
+    let rowTop = Self.rowTop(geometry)
+    let rowHeight = Metrics.topBarRowHeight
+    let mainInk = t.mainInk
+    // `.toolbarBand(tint)`: the controls on a card's band take its colour scheme (nil: the window's), so a light page's
+    // band in the Dark theme has dark ink, as today's (drawn in the window's appearance it was white on white).
+    let mainLook = t.mainScheme?.appearance
+    let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
+
+    leftSegment.frame = bounds
+    marginChrome.isHidden = geometry.margin <= 0
+    marginChrome.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, geometry.margin))
+    mainSegment.frame = bounds
+    // A segment coming back lays its controls out at their places at once (today's inserted views start at their final
+    // layout): only the segment itself moves in. While it was gone, its layout was left as it last was.
+    let motion = layoutMotion
+    defer { layoutMotion = motion }
+    let leftArriving = geometry.showsTopBarLeftSegment && !leftSegment.isShown
+    let mainArriving = geometry.showsTopBarMainSegment && !mainSegment.isShown
+
+    // Left segment. Under the floating panel, which has its own, it keeps its width (the page's row stays put) and fades
+    // out: its controls would show through the panel's glass, and be found twice. Leaving, it keeps its last layout.
+    let showsLeft = geometry.showsTopBarLeftSegment
+    let covered = geometry.sidebarPanelShown
+    layoutMotion = leftArriving ? nil : motion
+    var rowEnd: CGFloat = 0
+    // Customized only while the segment shows and the floating panel (which has its own row) doesn't cover it: the two
+    // would register the same drop area.
+    sidebarRow.editable = showsLeft && !geometry.sidebarPanelShown
+    if showsLeft {
+      sidebarToggle.isHidden = false
+      let onFrame = sidebarVisible
+      var x = onFrame || s.fullScreen ? Self.stoplightsInset : Self.cardStoplightsInset
+      lights.isHidden = s.fullScreen
+      if !s.fullScreen {
+        let size = lights.intrinsicContentSize
+        put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+        x = lights.frame.maxX + 5 + 10
+      }
+      let segmentInk = sidebarVisible ? nil : mainInk
+      sidebarToggle.ink = segmentInk
+      sidebarRow.ink = segmentInk
+      lazySearch.ink = segmentInk
+      for view in [lights, sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
+      sidebarRow.layoutMotion = layoutMotion
+      rowEnd = Self.placeSidebarRow(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, x: x, rowTop: rowTop,
+                                    width: geometry.topBarLeftSegmentWidth,
+                                    bandRoom: Self.bandRoom(savedWidth: s.savedSidebarWidth, fullScreen: s.fullScreen), put: put)
+    }
+
+    let leftWidth = showsLeft ? max(geometry.topBarLeftSegmentWidth ?? 0, rowEnd + Metrics.appMargin) : 0
+    if showsLeft {
+      put(leftChrome, CGRect(x: 0, y: 0, width: leftWidth, height: bounds.height))
+      laidLeftWidth = leftWidth
+    }
+    // How it comes and goes: the way of the update that brings it, kept until it goes; it leaves by the last way it showed in.
+    let way = leftWay(geometry, docked: sidebarVisible)
+    if showsLeft {
+      if leftArrived == nil { leftArrived = way }
+      leftLeaving = way
+    }
+    layoutMotion = motion
+    leftSegment.show(showsLeft, way: showsLeft ? (leftArrived ?? way) : leftLeaving, width: laidLeftWidth, motion: motion)
+    if !showsLeft { leftArrived = nil }
+    // Covered by the panel fades on the change's curve only while it shows: one coming in or gone is at once covered or
+    // not (`.opacity(covered ? 0 : 1)` on a view just inserted is already there), so a handoff doesn't fade in twice.
+    // A segment leaving keeps the opacity it last showed with (today's removed view does); one gone takes it on its next
+    // arrival.
+    if showsLeft { leftSegment.setCovered(covered, motion: leftArriving ? nil : motion) }
+    panelWasShown = covered
+    // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
+    // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
+    lights.zoomActive = leftSegment.isLive
+    // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
+    leftSegment.settle()
+    mainSegment.settle()
+    // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
+    // their last layout under the wipe.
+    let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
+    mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
+    tipsFollowSegments()
+    for chrome in [leftChrome, mainChrome, rightChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
+    guard geometry.showsTopBarMainSegment else { return }
+    layoutMotion = mainArriving ? nil : motion
+    // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
+    // Behind a Peek, the page's row and the right-hand buttons hide at once and take no clicks, the band under them
+    // neither (no drag, no double-click zoom).
+    let showsMain = !s.peek
+    mainChrome.isHidden = !showsMain
+    rightChrome.isHidden = !showsMain
+    let sideInk = t.sideInk
+    let sideLook = t.sideScheme?.appearance
+    let onSide = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    let rightInk = onSide ? sideInk : mainInk
+    let rightLook = onSide ? sideLook : mainLook
+    // On the shell's curve: a button moving to a band of the other scheme fades its glyph over (`changeMotion`).
+    for button in [splitScreen, dewAgent, focusMode, downloads] {
+      button.changeMotion = layoutMotion
+      Self.look(button, rightLook)
+    }
+    Self.look(rightCluster, rightLook)
+    // LayerSymbol: its symbol (focus mode) and ink (the band it's on) move on the shell's curve.
+    focusMode.symbol = s.focusMode ? "target" : "circle.circle"
+    focusMode.setAccessibilityLabel(s.focusMode ? "Leave focus mode" : "Enter focus mode")
+    let dewAgentActive = s.dewAgentActive
+    let rewording = s.rewording
+    // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (then
+    // it pulses).
+    dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
+    dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: rightLook ?? effectiveAppearance) : nil
+    splitScreen.isEnabled = s.hasWorkspace
+    for button in [splitScreen, dewAgent, focusMode, downloads] { button.ink = rightInk }
+    rightCluster.ink = rightInk
+    lookDownloads(shown: showsMain, ink: rightInk, look: rightLook)
+    // "Your buttons" (`TopBarRightButtons`): the person's order, folded into a "…" when the row is short of room. Its room:
+    // what the page's row leaves at its least (`TopBarRowLayout`: the pill's least, the card's inset and the 30 pt before
+    // the buttons), or in split screen the side card's row less the side page's pill's least and the 30 pt between.
+    let splitRow = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    let room: CGFloat
+    if splitRow {
+      let sideWidth = max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
+      room = sideWidth - ShellGeometry.handleColumn - Self.cardInset - 15 - 30 - (s.splitShowsSide ? Self.sidePillReserve : 0)
+    } else {
+      let start = showsLeft ? leftWidth : 0
+      let minimum = mainPill.tab == nil ? 0 : (sidebarVisible ? Self.cardInset : 0) + 30 + s.mainPillMinimum
+      room = bounds.width - 15 - start - minimum
+    }
+    rightCluster.layoutMotion = layoutMotion
+    let clusterWidth = rightCluster.fit(room: max(0, room))
+    rightCluster.isHidden = !showsMain
+    var right = bounds.width - 15 - clusterWidth
+    if showsMain {
+      let nextFrame = CGRect(x: right, y: rowTop, width: clusterWidth, height: rowHeight)
+      let sizeChanged = abs(rightCluster.frame.width - nextFrame.width) > 0.5 || abs(rightCluster.frame.height - nextFrame.height) > 0.5
+      put(rightCluster, nextFrame)
+      if sizeChanged || rightCluster.needsLayout || layoutMotion != nil {
+        rightCluster.needsLayout = true
+        rightCluster.layoutSubtreeIfNeeded()
+      }
+    } else {
+      right = bounds.width - 15
+    }
+    for button in [splitScreen, dewAgent, focusMode, downloads] { button.changeMotion = nil }
+    dewAgent.pulsing = rewording
+    // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons;
+    // in split screen, to the main card's edge.
+    let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // The two chromes split the band where TopBarView's HStack does: the page's row's (`topbar.dragStrip`) up to the
+    // right-hand buttons' group, which starts at its first button, or in split screen at the main card's right edge
+    // (`sideRowWidth`); the buttons' (`topbar.dragStrip.right`) from there to the window's edge.
+    let rightStart = min(bounds.width, max(leftWidth, split ? geometry.mainCard.maxX - geometry.topBar.minX : right))
+    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, rightStart - leftWidth), height: bounds.height))
+    put(rightChrome, CGRect(x: rightStart, y: 0, width: max(0, bounds.width - rightStart), height: bounds.height))
+    // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
+    // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
+    // the title are set outside layout (`updateRows`).
+    let sideTab = split ? sidePill?.tab : nil
+    // The side row's group comes and goes on `.transition(.opacity)` under the change's curve (split screen opening or
+    // closing); under a Peek at once. Leaving, it fades where it was, with what it last showed.
+    for leaving in leavingTitles {
+      // Hidden at once or once faded; taken out of the view tree after this layout, not during it.
+      leaving.fade.show(leaving.view, false, animation: leaving.view.isHidden ? nil : layoutMotion) { [weak view = leaving.view] in
+        DispatchQueue.main.async { MainActor.assumeIsolated { view?.removeFromSuperview() } }
+      }
+    }
+    leavingTitles.removeAll()
+    let sideArriving = sidePill.map { showsMain && split && sideTab != nil && !$0.rowFade.isShown($0) } ?? false
+    if let sidePill { sidePill.rowFade.show(sidePill, showsMain && split && sideTab != nil, animation: layoutMotion) }
+    let titleArriving = extensionTitle.map { showsMain && split && !$0.fade.isShown($0.view) } ?? false
+    if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
+    if showsMain && split {
+      let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
+      let frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+      // Coming in, at its place at once (only its fade runs).
+      if sideTab == nil, let view = extensionTitle?.view {
+        Self.look(view, sideLook)
+        if titleArriving { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
+      }
+      if let sidePill {
+        // The side row's group: its frame is its clip; the pill in it lays out at least its minimum wide from the leading
+        // edge (cut at the row's height: the group's frame is the row's).
+        let pillFrame = CGRect(x: start, y: rowTop, width: max(frame.width, sidePill.minimumWidth), height: rowHeight)
+        sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
+        sidePill.ink = sideInk
+        Self.look(sidePill, sideLook)
+        if sideArriving {
+          TwinLayerMotion.set(sidePill, frame: pillFrame, animation: nil)
+          sidePill.needsLayout = true
+        } else {
+          put(sidePill, pillFrame)
+        }
+      }
+    }
+    mainPill.isHidden = !showsMain || mainPill.tab == nil
+    if showsMain {
+      let start = (showsLeft ? leftWidth : 0) + (sidebarVisible ? Self.cardInset : 0)
+      let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
+      mainPill.ink = mainInk
+      Self.look(mainPill, mainLook)
+      // Today's row frame, padding included: from the left segment's end to the right-hand buttons (`HStack(spacing: 0)`),
+      // or in split screen to the main card's edge. A pill that needs more lays out from its leading edge and the row cuts
+      // it there. Up and down, past the row by the smaller of its top and bottom padding (kept symmetric: the pill's
+      // layer may be flipped); nothing in it draws that far.
+      let rowStart = showsLeft ? leftWidth : 0
+      let rowEnd = split ? geometry.mainCard.maxX - geometry.topBar.minX : right
+      let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
+      mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
+      put(mainPill, CGRect(x: start, y: rowTop, width: max(end - start, mainPill.minimumWidth), height: rowHeight))
+    }
+  }
+}
+
+/// ModalLayer's Peek check without SwiftUI (ShellChrome.swift's `ModalLayer.peekShown`).
+@MainActor
+enum ModalLayerTwin {
+  static func peekShown(_ app: AppState) -> Bool {
+    guard case .popup(let handle, _)? = app.modals.current else { return false }
+    return app.runtime.isPeek(handle)
+  }
+}
+
+/// One of the top bar's segments as a whole (TopBarView's left segment, or its page row with the right-hand buttons): it
+/// fills the bar, lets the pointer through where it has no control, and comes and goes as one layer, in the way its change
+/// brings or takes it (`TopBarLeftSegmentMotion`, `TopBarWipe`), on the change's own curve; at once with animations off.
+@MainActor
+final class TwinTopBarSegment: NSView {
+  /// TopBarLeftSegmentMotion.Way.
+  enum Way: Equatable {
+    /// With a docked sidebar's slide, this far.
+    case slide(CGFloat)
+    /// Clipped from the top, shown down to the range's start when gone and its end when there (`TopBarWipe`).
+    case wipe(ClosedRange<CGFloat>)
+    /// Out past the leading edge, by its width.
+    case moveLeading
+    /// Taking over from the floating panel's header: fades in from `shift`; leaves with the docked sidebar's slide.
+    case handoff(shift: CGFloat, slide: CGFloat)
+  }
+
+  /// `TopBarWipe.range`: gone, where the band's edge rests without the bar (the card's margin and its 1 pt outline; 0 in
+  /// full screen); there, the whole bar (and the outline, but edge to edge).
+  static func wipeRange(fullScreen: Bool, edgeToEdge: Bool) -> ClosedRange<CGFloat> {
+    (fullScreen ? 0 : ShellGeometry.margin + 1)...(Metrics.topBarHeight + (edgeToEdge ? 0 : 1))
+  }
+
+  /// What moves: the segment's controls (the segment itself only fades, under the floating panel).
+  let content = Passthrough()
+  /// The wipe's clip: everything above `below` points from the top, reaching well past the other edges.
+  private let cut = TwinStillLayer()
+  /// The last wipe's whole bar (where a cut opens to when the segment comes back another way).
+  private var wipeWhole: CGFloat = Metrics.topBarHeight + 1
+  private(set) var isShown = false
+  /// Shown and not under the floating panel: its controls take the pointer, their tooltips and accessibility.
+  var isLive: Bool { isShown && !covered }
+  /// Each change of `isShown`: a departure ends (hides) only if nothing came after it.
+  private var generation = 0
+  private var covered = false
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    content.wantsLayer = true
+    content.autoresizingMask = [.width, .height]
+    super.addSubview(content)
+    cut.backgroundColor = NSColor.black.cgColor
+    cut.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  /// Controls go into the moving content.
+  override func addSubview(_ view: NSView) { content.addSubview(view) }
+
+  override func layout() {
+    super.layout()
+    content.frame = bounds
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    // Leaving (wiped, moved or faded away) or under the floating panel: nothing in it takes the pointer, wherever its
+    // controls still are in AppKit's frames.
+    guard !isHidden, !covered, isShown else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self || hit === content ? nil : hit
+  }
+
+  override func accessibilityChildren() -> [Any]? { isLive ? super.accessibilityChildren() : [] }
+
+  /// Shown, with a cut that no longer moves (an arrival's end left it to a wipe still running): the cut goes.
+  func settle() {
+    guard isShown, let layer = content.layer, layer.mask != nil, (cut.animationKeys() ?? []).isEmpty else { return }
+    layer.mask = nil
+  }
+
+  /// Under the floating panel: faded out on the change's curve, and nothing in it takes the pointer.
+  func setCovered(_ covered: Bool, motion: Animation?) {
+    self.covered = covered
+    guard let layer else { return }
+    TwinLayerMotion.set(layer, "opacity", to: covered ? 0 : 1, animation: motion)
+  }
+
+  /// Shows or hides it in `way` (`width`: its laid-out width, for `.moveLeading`), on `motion`.
+  func show(_ shown: Bool, way: Way, width: CGFloat, motion: Animation?) {
+    guard shown != isShown else { return }
+    isShown = shown
+    generation += 1
+    let current = generation
+    let motion = motion.flatMap { AnimationPolicy.app($0) }
+    if shown {
+      // Turned back while leaving: from where it shows now (the additive motions sum), not from the away state at once.
+      let leaving = !isHidden
+      isHidden = false
+      guard let motion else { return rest() }
+      if !leaving { apply(way, progress: 0, arriving: true, width: width, animation: nil) }
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated {
+          // The cut goes once nothing moves it (a departure's wipe still running under a shorter arrival keeps it).
+          guard let self, self.generation == current, self.isShown, (self.cut.animationKeys() ?? []).isEmpty else { return }
+          self.content.layer?.mask = nil
+        }
+      }
+      apply(way, progress: 1, arriving: true, width: width, animation: motion)
+      CATransaction.commit()
+    } else {
+      guard let motion else {
+        isHidden = true
+        return rest()
+      }
+      // Hidden when its motions end; if nothing moves (already away), at once.
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.generation == current, !self.isShown else { return }
+          self.isHidden = true
+          self.rest()
+        }
+      }
+      apply(way, progress: 0, arriving: false, width: width, animation: motion)
+      CATransaction.commit()
+    }
+  }
+
+  /// `TopBarLeftSegmentMotion.apply`: one chain for every way, `progress` 0 (away) → 1 (in place).
+  private func apply(_ way: Way, progress: CGFloat, arriving: Bool, width: CGFloat, animation: Animation?) {
+    guard let layer = content.layer else { return }
+    let away = 1 - progress
+    var shift: CGFloat = 0, widths: CGFloat = 0, alpha: CGFloat = 1, below: CGFloat?, whole: CGFloat = 0
+    switch way {
+    case .slide(let distance):
+      shift = away * distance
+    case .wipe(let range):
+      below = range.lowerBound + progress * (range.upperBound - range.lowerBound)
+      whole = range.upperBound
+      wipeWhole = range.upperBound
+    case .moveLeading:
+      widths = away
+    case .handoff(let from, let slide):
+      if arriving {
+        alpha = progress
+        shift = away * from
+      } else {
+        shift = away * slide
+      }
+    }
+    TwinLayerMotion.set(layer, "sublayerTransform.translation.x", to: shift - widths * width, animation: animation)
+    TwinLayerMotion.set(layer, "opacity", to: alpha, animation: animation)
+    if below == nil, layer.mask != nil {
+      // Another way after a wipe (left by the wipe, back with a docked sidebar's slide): the cut opens to the whole bar on
+      // the same curve (at once without one), so what was wiped away doesn't pop back on the first frame.
+      if animation == nil {
+        TwinLayerMotion.stop(cut, "bounds.size")
+        TwinLayerMotion.stop(cut, "position")
+        layer.mask = nil
+      } else {
+        TwinLayerMotion.set(cut, frame: cutRect(below: wipeWhole, in: layer), animation: animation)
+      }
+    }
+    if let below {
+      if layer.mask == nil {
+        // From where it shows now: the whole bar, the wipe's end (TopBarWipe's identity), so a departure cuts from its first frame.
+        cut.frame = cutRect(below: whole, in: layer)
+        layer.mask = cut
+      }
+      TwinLayerMotion.set(cut, frame: cutRect(below: max(0, below), in: layer), animation: animation)
+    }
+  }
+
+  /// Everything above `below` points from the top, in the content layer's own coordinates.
+  private func cutRect(below: CGFloat, in layer: CALayer) -> CGRect {
+    let reach: CGFloat = 4000
+    let height = reach + below
+    let y = layer.contentsAreFlipped() ? -reach : bounds.height - below
+    return CGRect(x: -reach, y: y, width: bounds.width + 2 * reach, height: height)
+  }
+
+  /// In place, whole, unclipped.
+  private func rest() {
+    guard let layer = content.layer else { return }
+    // Any motion still running ends here (setting a value already at its end leaves a motion of it going).
+    TwinLayerMotion.stop(layer, "sublayerTransform.translation.x")
+    TwinLayerMotion.stop(layer, "opacity")
+    TwinLayerMotion.stop(cut, "bounds.size")
+    TwinLayerMotion.stop(cut, "position")
+    TwinLayerMotion.set(layer, "sublayerTransform.translation.x", to: 0, animation: nil)
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+    layer.mask = nil
+  }
+
+  /// The segment's moving content: the pointer passes through where there's no control.
+  final class Passthrough: NSView {
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      return hit === self ? nil : hit
+    }
+  }
+}
+
+/// The floating sidebar shows over it: no tooltip of its buttons through the panel (RootView's `dewToolTipUnderPanel`).
+extension TwinTopBar: TwinToolTipUnderPanel {}
+
+/// SwiftUI's `.transition(.opacity)` for a view shown and hidden in a layout: coming in, it fades from clear where it's
+/// laid out; going, it fades out where it is, taking no clicks (its asks `leaving`), and is then hidden. At once
+/// without an animation (or with animations off).
+@MainActor
+final class TwinOpacityTransition {
+  /// Fading out: the view takes no clicks and is out of the accessibility tree.
+  private(set) var leaving = false
+  /// Each show / hide: a departure hides the view only if nothing came after it.
+  private var generation = 0
+
+  /// Shown, or on its way in (not gone, not leaving).
+  func isShown(_ view: NSView) -> Bool { !view.isHidden && !leaving }
+
+  /// Shows or hides `view` under `animation`; `gone` runs once it's hidden.
+  func show(_ view: NSView, _ on: Bool, animation: Animation?, gone: (() -> Void)? = nil) {
+    guard on != isShown(view) else { return }
+    generation += 1
+    guard let layer = view.layer else {
+      leaving = false
+      view.isHidden = !on
+      if !on { gone?() }
+      return
+    }
+    if on {
+      let wasHidden = view.isHidden
+      leaving = false
+      view.isHidden = false
+      // From clear when it comes in; from where it shows when it's turned back while leaving (the motions add).
+      if wasHidden, animation != nil { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+      return
+    }
+    guard animation != nil, view.window != nil else {
+      leaving = false
+      view.isHidden = true
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      gone?()
+      return
+    }
+    leaving = true
+    let current = generation
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak view] in
+      MainActor.assumeIsolated {
+        guard let self, let view, self.generation == current, self.leaving else { return }
+        self.leaving = false
+        view.isHidden = true
+        // Whole again for its next arrival (which fades it from clear itself).
+        if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil) }
+        gone?()
+      }
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+    CATransaction.commit()
+  }
+}
+
+extension ShellGeometry.Input {
+  /// The main window's shell input at `size` (RootView's `input(size:)`, the root's `TwinRootView.input(size:)`, line for
+  /// line): what both the root's geometry and the top bar's split screen are made from, so the two never disagree.
+  @MainActor
+  static func twinShell(_ app: AppState, size: CGSize) -> ShellGeometry.Input {
+    ShellGeometry.Input(
+      layout: app.layout,
+      windowSize: size,
+      sidebarWidth: app.sidebar.liveResizeWidth,
+      rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
+      rightPanelOverlay: app.rightPanel.showHover,
+      edgeToEdge: app.isFullScreen && app.focus.focusMode,
+      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  }
+}

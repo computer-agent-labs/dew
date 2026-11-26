@@ -180,10 +180,12 @@ class LintTests(unittest.TestCase):
     # 6. Harness depth.
 
     def test_a_harness_file_deeper_than_releases_excludes_fails(self):
-        self.assertEqual(self.findings("DewApp/Testing/Suites/Deep/A.swift", "let a = 1\n"),
-                         [(1, "DewApp/Testing/Suites/Deep/A.swift")])
-        os.remove(os.path.join(self.root, "Sources/DewApp/Testing/Suites/Deep/A.swift"))
-        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift"):
+        for deep in ("DewApp/Testing/Suites/Deep/A.swift", "DewTwin/Testing/Suites/Deep/A.swift"):
+            with self.subTest(deep=deep):
+                self.assertEqual(self.findings(deep, "let a = 1\n"), [(1, deep)])
+                os.remove(os.path.join(self.root, "Sources", deep))
+        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift",
+                    "DewTwin/Testing/A.swift", "DewTwin/Other/Deep/C.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
 

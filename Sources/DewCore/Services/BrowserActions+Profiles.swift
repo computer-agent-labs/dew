@@ -68,6 +68,14 @@ extension BrowserActions {
       if library.applets(in: targetScope).count < BrowserLibrary.maxApplets { library.insertApplet(tab, in: targetScope) }
     }
     library.removeProfile(id)
+    // Threads started on it keep their pages in Agents, now without sign-ins, as a missing profile would block browsing
+    // until replaced: their open pages leave its cookie jar at once.
+    // (`TabRuntime.ensureBrowser` makes none for them: they're unloaded, not opened again elsewhere.)
+    if library.agentThreads.contains(where: { $0.sourceProfileID == id }), let hub = library.workspaces.first(where: \.isAgents) {
+      fx.workspaceProfileDidChange(hub)
+      fx.present(toast: .init(title: "Chats from \(profile.name) can't browse", subtitle: "Their pages in Agents load nothing without its sign-ins.",
+                              icon: "person.crop.circle.badge.exclamationmark", primary: true, showsUndo: false))
+    }
     fx.deleteProfileData(profile.engineProfile)
   }
 }

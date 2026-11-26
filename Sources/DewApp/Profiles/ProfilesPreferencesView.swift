@@ -131,7 +131,7 @@ struct ProfilesPreferencesView: View {
   private func workspaceSummary(_ workspaces: [Workspace], profile: BrowserProfile) -> String {
     let applets = library.applets(in: AppletScope(profileID: profile.id)).count
     var parts = [workspaces.isEmpty ? "No workspaces" : "\(workspaces.count) \("workspace".pluralize(count: workspaces.count))"]
-    if applets > 0 { parts.append("\(applets) \("applet".pluralize(count: applets))") }
+    if applets > 0 { parts.append("\(applets) \("pinned page".pluralize(count: applets))") }
     return parts.joined(separator: " · ")
   }
 
@@ -205,7 +205,7 @@ struct ProfilesPreferencesView: View {
 
   private var separationNote: some View {
     VStack(alignment: .leading, spacing: 4) {
-      Label("Separate in each profile: cookies and sign-ins, site data, applets, and what extensions are signed in to.",
+      Label("Separate in each profile: cookies and sign-ins, site data, pinned pages, and what extensions are signed in to.",
             systemImage: "person.2.circle")
       Label("The same in every profile: history, saved passwords, and the extensions you install.",
             systemImage: "square.on.square")
@@ -243,7 +243,7 @@ struct ProfilesPreferencesView: View {
     let target = actions.profileTakingOver(from: profile.id)
     let count = library.workspaces(onProfile: profile.id).filter { !$0.isPrivate }.count
     let moves = count == 0 ? "" : "Its \(count) \("workspace".pluralize(count: count)) \(count == 1 ? "moves" : "move") to **\(target.name)**. "
-    let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its applets go there too, as many as fit. "
+    let applets = library.applets(in: .profile(profile.id)).isEmpty ? "" : "Its pinned pages go there too, as many as fit. "
     let id = profile.id
     let modals = env.modals
     let actions = self.actions

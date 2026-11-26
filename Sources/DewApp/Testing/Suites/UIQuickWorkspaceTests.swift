@@ -181,10 +181,10 @@ extension UISuites {
       ctx.expectEqual(homeWS.liveState.focusedOn, .secondary, "the keyboard on the copy")
     }
 
-    // An empty Quick counts as closed for ⌘↓ / ⌘↑ and the row's swipes (2026-11-17): they pass over it, its tile
-    // and ⌘ number stay; with pages they land on it like any workspace, without Lazy Search. Runs the commands and the
-    // swipe's own callback path, not the keys and fingers, so it needs no key window.
-    s.test("Quick: ⌘↓ / ⌘↑ and swipes pass over it while it's empty and land on it with pages, without Lazy Search",
+    // ⌘↓ / ⌘↑ and the row's swipes follow each other and stop on Quick, empty or not, like any workspace with a tile,
+    // without Lazy Search. Runs the commands and the swipe's
+    // own callback path, not the keys and fingers, so it needs no key window.
+    s.test("Quick: ⌘↓ / ⌘↑ and swipes land on it, empty or with pages, without Lazy Search",
            requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -192,21 +192,21 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       try workspaceRowOn(ctx, app)
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
-      let home = try await ctx.workspace(d, "Steps past Quick", tree: [("home", [])])
+      let home = try await ctx.workspace(d, "Steps onto Quick", tree: [("home", [])])
       await d.e2eSelectTab(id: home["home"])
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
       try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
       let steps = 2 * app.library.workspaces.count
 
-      var landed = 0
       for command in [CommandID.nextWorkspace, .previousWorkspace] {
+        var landed = 0
         for _ in 0..<steps {
           env.run(command)
           if app.currentWorkspace === quick { landed += 1 }
         }
+        ctx.expect(landed >= 1, "\(command) lands on an empty Quick (\(landed) times)")
       }
-      ctx.expectEqual(landed, 0, "⌘↓ / ⌘↑ never land on an empty Quick")
-      ctx.expect(app.library.visibleWorkspacesInThisWindow.contains(quick), "its tile stays")
+      ctx.expect(quick.tabs.isEmpty && !commands.e2eIsCommandBarOpen, "landing makes no page and opens no Lazy Search")
 
       @MainActor func swipeNeighbours() throws -> [Workspace?] {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
@@ -220,11 +220,11 @@ extension UISuites {
         if try swipeNeighbours().contains(where: { $0 === quick }) { offered += 1 }
         try await ctx.waitUntil("the swipe lets go", timeout: 3) { !row.swipe.isActive }
       }
-      ctx.expectEqual(offered, 0, "no swipe has an empty Quick beside it")
+      ctx.expect(offered >= 1, "a swipe has the empty Quick beside it, as ⌘↓ / ⌘↑ do (\(offered) neighbours)")
 
       app.actions.goToWorkspace(quick)
       env.run(.nextWorkspace)
-      ctx.expect(app.currentWorkspace !== quick, "a window on an empty Quick still steps away")
+      ctx.expect(app.currentWorkspace !== quick, "and steps away from it")
 
       let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "stepped"])), "a page in Quick")
       ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }

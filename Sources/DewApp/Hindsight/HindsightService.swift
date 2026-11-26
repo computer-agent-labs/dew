@@ -39,14 +39,15 @@ final class HindsightService: HindsightControlling {
   private(set) var recentCosts: [Cost] = []
 
   private let defaults: UserDefaults
+  private let dataDirectory: URL
 
   init(services: AppServices, defaults: UserDefaults, dataDirectory: URL, keyStore: any HindsightKeyStore) {
     self.services = services
     self.defaults = defaults
+    self.dataDirectory = dataDirectory
     preferences = HindsightPreferences(defaults: defaults)
     self.keyStore = keyStore
     databaseURL = dataDirectory.appendingPathComponent(HindsightDatabase.fileName)
-    status.lockedCopies = HindsightOpening.lockedCopies(in: dataDirectory)
     // Made before the backend starts (`AppDelegate`): history's link to the store is set now, so a synced clear that
     // arrives while the store opens waits for it.
     if isOn || FileManager.default.fileExists(atPath: databaseURL.path) { openStore() }
@@ -79,6 +80,7 @@ final class HindsightService: HindsightControlling {
   /// open); while it's off, counts toward the offer.
   func start() {
     started = true
+    status.lockedCopies = HindsightOpening.lockedCopies(in: dataDirectory)
     if isOn { startWatching() } else { startOfferClock() }
   }
 
@@ -92,38 +94,115 @@ final class HindsightService: HindsightControlling {
   /// Where the offer shows (the front window's toasts), set by the app.
   var postToast: ((Toast) -> Void)?
   var dismissToast: ((Toast.ID) -> Void)?
+  /// Tips' arbiter (`HintSystem.mayShowOtherTeaching`): the offer waits while a tour, a hint or a quiet moment (typing,
+  /// a modal, a private page, a video) has the stage, and is counted there once it shows. Nil: nobody to ask.
+  var mayOffer: (() -> Bool)?
+  var didOffer: (() -> Void)?
   private var offerTimer: Timer?
+  private var offerActiveSince: CFTimeInterval?
+  private var offerObservers: [any NSObjectProtocol] = []
+  private var offerWorkspaceObservers: [any NSObjectProtocol] = []
 
   private func startOfferClock() {
-    guard offerTimer == nil, !defaults.bool(forKey: Self.offeredKey), !AppDelegate.isAutomatedRun else { return }
-    let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.countOfferUse(60) } }
-    timer.tolerance = 10
+    guard offerObservers.isEmpty, !defaults.bool(forKey: Self.offeredKey), !AppDelegate.isAutomatedRun else { return }
+    let center = NotificationCenter.default
+    offerObservers = [
+      center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.armOfferForActiveSession() }
+      },
+      center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.flushOfferActiveSession() }
+      },
+    ]
+    let workspace = NSWorkspace.shared.notificationCenter
+    offerWorkspaceObservers = [
+      workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.flushOfferActiveSession() }
+      },
+      workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { if NSApp.isActive { self?.armOfferForActiveSession() } }
+      },
+    ]
+    if NSApp.isActive { armOfferForActiveSession() }
+  }
+
+  private func armOfferForActiveSession() {
+    if offerActiveSince != nil { flushOfferActiveSession() }
+    guard !isOn, !defaults.bool(forKey: Self.offeredKey) else { stopOfferClock(); return }
+    let used = defaults.double(forKey: Self.offerUseKey)
+    if used >= Self.offerAfter {
+      stopOfferClock()
+      showOffer()
+      return
+    }
+    offerActiveSince = CACurrentMediaTime()
+    offerTimer?.invalidate()
+    let remaining = max(1, Self.offerAfter - used)
+    let timer = Timer(timeInterval: remaining, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.flushOfferActiveSession()
+        if NSApp.isActive, !self.isOn, !self.defaults.bool(forKey: Self.offeredKey) {
+          self.armOfferForActiveSession()
+        }
+      }
+    }
+    timer.tolerance = min(30, remaining * 0.1)
     RunLoop.main.add(timer, forMode: .common)
     offerTimer = timer
   }
 
-  /// A minute in front counts toward the offer; at the hour it's shown, once.
+  private func flushOfferActiveSession() {
+    offerTimer?.invalidate()
+    offerTimer = nil
+    guard let since = offerActiveSince else { return }
+    offerActiveSince = nil
+    let elapsed = max(0, CACurrentMediaTime() - since)
+    if elapsed > 0 { recordOfferUse(elapsed) }
+  }
+
+  private func stopOfferClock() {
+    offerTimer?.invalidate()
+    offerTimer = nil
+    offerActiveSince = nil
+    offerObservers.forEach(NotificationCenter.default.removeObserver)
+    offerObservers = []
+    offerWorkspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
+    offerWorkspaceObservers = []
+  }
+
+  /// Active time in front counts toward the offer; at the hour it's shown, once.
   func countOfferUse(_ seconds: TimeInterval) {
-    guard NSApp.isActive, !isOn else { return }
+    guard NSApp.isActive else { return }
+    recordOfferUse(seconds)
+  }
+
+  private func recordOfferUse(_ seconds: TimeInterval) {
+    guard !isOn else { return }
     let used = defaults.double(forKey: Self.offerUseKey) + seconds
     defaults.set(used, forKey: Self.offerUseKey)
     guard used >= Self.offerAfter else { return }
-    offerTimer?.invalidate()
-    offerTimer = nil
-    showOffer()
+    // Not the moment (Tips' arbiter says so): asked again in a minute.
+    guard showOffer() else { return }
+    stopOfferClock()
   }
 
   /// The one-time card: what Hindsight does, Turn on or Not now. Either answer ends it for good; Settings › AI keeps
   /// the switch.
-  func showOffer() {
-    guard !isOn, !defaults.bool(forKey: Self.offeredKey), services.preferences.enableNudges else { return }
+  /// False: it is still owed, and this isn't the moment for it.
+  @discardableResult
+  func showOffer() -> Bool {
+    guard !isOn, !defaults.bool(forKey: Self.offeredKey), services.preferences.enableNudges else { return true }
+    guard mayOffer?() != false else { return false }
     defaults.set(true, forKey: Self.offeredKey)
+    didOffer?()
     let id = Self.offerToastID
     postToast?(Toast(id: id, title: "Find pages by what they said",
                      text: "Hindsight keeps the text of pages you read, on this Mac. Never private pages, passwords or mail.",
                      icon: "text.magnifyingglass", sticky: true, showsDismissButton: true,
                      action: .init(title: "Turn on", plain: true) { [weak self] in self?.turnOnFromOffer() },
                      secondaryAction: .init(title: "Not now", plain: true) { [weak self] in self?.dismissToast?(id) }))
+    return true
   }
 
   /// E2E: keeps `tab`'s page now, as if it were due, every rule applying.
@@ -146,8 +225,7 @@ final class HindsightService: HindsightControlling {
 
   /// Turns Hindsight on: makes its key and file if needed, and starts watching.
   func turnOn() {
-    offerTimer?.invalidate()
-    offerTimer = nil
+    stopOfferClock()
     defaults.set(true, forKey: Self.offeredKey)
     preferences.settings.isOn = true
     openStore()
@@ -509,9 +587,9 @@ final class HindsightService: HindsightControlling {
   }
 
   func stop() {
+    flushOfferActiveSession()
     stopWatching()
-    offerTimer?.invalidate()
-    offerTimer = nil
+    stopOfferClock()
   }
 
   /// A page moved to another address (`TabRuntime.onVisitRecorded`).

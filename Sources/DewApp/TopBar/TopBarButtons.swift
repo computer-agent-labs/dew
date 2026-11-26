@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// "Your buttons" (`ButtonLayout`): what a place's buttons show now and what they do. A built-in in its own place is
 /// drawn by the view made for it there (the top bar's `TopBarRightButtons.home`, the title pill's own), so it never
@@ -58,7 +57,7 @@ enum BarButtons {
   /// A button's name in lists, tooltips and VoiceOver: a built-in's, a command's row's, or, for one of the person's own
   /// that can't run here, its name in the library (never its id).
   static func title(_ item: ButtonLayout.Item, app: AppState) -> String {
-    ButtonOverflowList.describe(item, env: app.commandSystem?.env, library: app.library).title
+    describe(item, env: app.commandSystem?.env, library: app.library).title
   }
 
   /// The glyph a built-in shows away from its own place, as it is now: focus mode's target while on, Dew Agent filled while
@@ -104,55 +103,9 @@ enum BarButtons {
   }
 }
 
-/// A button of the layout drawn in the top bar's style away from its own place: a built-in moved here (it runs its
-/// command), one of the person's own commands, or a space.
-struct TopBarItemButton: View {
-  @Environment(\.toolbarInk) private var ink
-  @Environment(AppState.self) private var app
-  let item: ButtonLayout.Item
-
-  var body: some View {
-    switch item {
-    case .builtIn(let b):
-      Button { BarButtons.run(item, app: app) } label: {
-        if b == .focusMode {
-          // Drawn by Core Animation, as at home: its symbol and ink change inside the shell's slide (`LayerSymbol`).
-          LayerSymbol(name: app.focus.focusMode ? "target" : "circle.circle", color: ink?.icon ?? Color.secondary,
-                      font: .system(size: Metrics.topBarSymbolSize))
-        } else {
-          IconGlyph(icon: BarButtons.liveIcon(b, app: app), font: .system(size: Metrics.topBarSymbolSize), size: nil)
-        }
-      }
-      .buttonStyle(TopBarButtonStyle())
-      .dewToolTip([BarButtons.toolTip(b, app: app)])
-      .accessibilityLabel(b.title)
-      .accessibilityIdentifier("topbar.\(b.rawValue)")
-      .e2eFrame("topbar.\(b.rawValue)")
-      // Moved out of its own place (or, for Lazy Search, into the top bar): its guide anchor comes with it.
-      .uiAnchors(b.anchorID.map { [$0] } ?? [])
-    case .command(let id):
-      let env = app.commandSystem?.env
-      let row = env?.row(id)
-      let icon = BarButtons.icon(id, row: row)
-      Button { env?.run(id) } label: {
-        IconGlyph(icon: icon, font: .system(size: Metrics.topBarSymbolSize), size: icon.isIconLike ? nil : 16, imageCornerRadius: 3)
-      }
-      .buttonStyle(TopBarButtonStyle(options: row?.disabled ?? true ? [.useSystemIcon, .disabled] : [.useSystemIcon]))
-      .disabled(row?.disabled ?? true)
-      .dewToolTip([DewToolTip(BarButtons.title(item, app: app), shortcut: row.flatMap { env?.rowShortcutStrings(id, row: $0) } ?? [])])
-      .accessibilityLabel(BarButtons.title(item, app: app))
-      .accessibilityIdentifier("topbar.own.\(id.rawValue)")
-      .e2eFrame("topbar.own.\(id.rawValue)")
-    case .space:
-      ButtonSpaceSlot(width: ButtonSpaceSlot.barWidth)
-    case .unknown:
-      EmptyView()
-    }
-  }
-}
-
-/// The variants a place may be drawn as, most buttons first (`ViewThatFits` picks the first that fits): its first `keep`
-/// buttons and, when some folded, a "…" listing the rest. The last keeps none.
+/// The variants a place may be drawn as, most buttons first (the place shows the first that fits: `TopBarRightButtons`
+/// and the title pill pick it from their room, the sidebar's row by `ViewThatFits`): its first `keep` buttons and, when
+/// some folded, a "…" listing the rest. The last keeps none.
 struct ButtonFold: Identifiable {
   let shown: [ButtonLayout.Item]
   let folded: [ButtonLayout.Item]
@@ -174,50 +127,36 @@ struct ButtonFold: Identifiable {
   }
 }
 
-// MARK: - A popover in the window's light or dark
+// MARK: - The "…" lists' rows (`ButtonOverflowList`)
 
-/// A popover from the top bar (the "…" lists, the site's settings) in the window's own light or dark, not the page band's
-/// (`toolbarInk`).
-private struct InWindowAppearance: ViewModifier {
-  @Environment(Palette.self) private var palette
-
-  func body(content: Content) -> some View {
-    content
-      .environment(\.colorScheme, palette.resolvedColorScheme)
-      .environment(\.toolbarInk, nil)
-      .background(PopoverWindowAppearance(dark: palette.resolvedColorScheme == .dark))
+extension BarButtons {
+  /// The clicked list is the key window: the command runs in the window it came from (its modals show only in the
+  /// active window), so that one is key again first. Only when the list's own popover is key (not another Dew window).
+  static func giveKeyBack(_ app: AppState) {
+    guard let window = app.window, let key = NSApp.keyWindow, key.parent === window else { return }
+    window.makeKey()
   }
-}
 
-/// Sets the appearance of the popover window it's in, as it arrives and whenever it changes: light or dark, high
-/// contrast while Increase Contrast is on. Any other window is left alone.
-private struct PopoverWindowAppearance: NSViewRepresentable {
-  let dark: Bool
-
-  final class Probe: NSView {
-    var dark = false { didSet { apply() } }
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      apply()
+  /// A button's name, glyph and shortcut. One of the person's own whose command can't run here is named from the library
+  /// (`UserCommands.name`), never shown as its id. (A newer build's token has no button: it isn't drawn.)
+  static func describe(_ item: ButtonLayout.Item, env: CommandEnvironment?,
+                       library: BrowserLibrary? = nil) -> (title: String, icon: IconSpec, shortcut: [String]) {
+    if case .builtIn(let b) = item {
+      return (b.title, b.icon, env?.shortcuts.keycaps(for: b.command) ?? [])
     }
-    func apply() {
-      guard let window, String(describing: type(of: window)).contains("Popover") else { return }
-      let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-      let name: NSAppearance.Name = contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
-        : (dark ? .darkAqua : .aqua)
-      if window.appearance?.name != name { window.appearance = NSAppearance(named: name) }
+    if item.isSpace { return ("Space", .symbol("square.dashed"), []) }
+    if case .command(let id) = item, let env, let row = env.row(id) {
+      return (row.title, BarButtons.icon(id, row: row), env.rowShortcutStrings(id, row: row))
     }
+    if case .command(let id) = item, let named = UserCommands.name(of: id, in: library) {
+      return (named.title, .symbol(named.emoji), [])
+    }
+    if case .command = item { return ("A command", .symbol("command"), []) }
+    return (item.token, .symbol("command"), [])
   }
 
-  func makeNSView(context: Context) -> Probe {
-    let probe = Probe()
-    probe.dark = dark
-    return probe
+  static func isDisabled(_ item: ButtonLayout.Item, env: CommandEnvironment?) -> Bool {
+    guard case .command(let id) = item else { return false }
+    return env?.row(id)?.disabled ?? true
   }
-
-  func updateNSView(_ probe: Probe, context: Context) { probe.dark = dark }
-}
-
-extension View {
-  func inWindowAppearance() -> some View { modifier(InWindowAppearance()) }
 }

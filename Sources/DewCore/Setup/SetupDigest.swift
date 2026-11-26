@@ -102,7 +102,7 @@ public enum SetupDigest {
     if !scope.appletSets.isEmpty {
       out.append("Applets (\(BrowserLibrary.maxApplets) places a set):")
       for set in scope.appletSets {
-        let items = set.applets.compactMap { id in scope.applet(id).map { "\($0.id) \(clip($0.tab.titleForTabRow, 30)) — \($0.host)\(used($0.tab))" } }
+        let items = set.applets.compactMap { id in scope.applet(id).map { "\($0.id) \(clip($0.title, 30)) — \($0.host)\(used($0.tab))" } }
         out.append("  \(set.id) \(set.name): " + (items.isEmpty ? "none" : items.joined(separator: "; ")))
       }
       out.append("")
@@ -122,8 +122,8 @@ public enum SetupDigest {
     if page.page.locked { marks.append("locked") }
     if page.page.overriddenTitle != nil { marks.append("named by the person") }
     if page.openTwice { marks.append("open twice") }
-    let address = clip(SetupScope.address(of: page.page.url), maximumAddress)
-    return "\(page.id) \(clip(page.page.titleForTabRow, maximumTitle)) — \(address)" + (marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))")
+    let address = clip(page.address, maximumAddress)
+    return "\(page.id) \(clip(page.title, maximumTitle)) — \(address)" + (marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))")
   }
 
   /// "opened today", "opened 3 days ago": whether an applet is in use (setup keeps those).
@@ -136,8 +136,9 @@ public enum SetupDigest {
   /// The three commonest words in a group's paths ("pull, issues, actions").
   static func pathWords(_ group: SetupScope.Group, in scope: SetupScope) -> String {
     var counts: [String: Int] = [:]
+    // (Not a copy's: its path stays on the Mac.)
     for pid in group.pages {
-      guard let path = scope.page(pid)?.page.url?.path else { continue }
+      guard let entry = scope.page(pid), !entry.isCopy, let path = entry.page.url?.path else { continue }
       for word in Set(path.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)) where word.count >= 3 {
         counts[word, default: 0] += 1
       }

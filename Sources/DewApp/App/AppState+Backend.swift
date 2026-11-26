@@ -49,11 +49,12 @@ extension AppState {
     case .logOut: logOutOfDew()
     case .resetAccount: resetDewAccount()
     case .checkForUpdates: checkForUpdates()
-    // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're off
-    // would otherwise show nothing.
+    // Every tip shows again, on every Mac (`Tips`), with Tips turned back on: a reset while they're
+    // off would otherwise show nothing. What the hints learned starts over too (`HintSystem.reset`).
     case .resetNudges:
       preferences.enableNudges = true
       tips.resetAll()
+      hints?.reset()
       showToast(ToastRequest(title: "Tips will show again", icon: "lightbulb", sentiment: .positive))
     }
   }
@@ -97,6 +98,7 @@ extension AppState {
   // MARK: Account
 
   var activeDownloadCount: Int { downloads.activeEntries.count }
+  var dewAgentRunningChatCount: Int { library.dewAgentRunningThreadCount }
 
   /// The command logs out at once, unless downloads are running: Log out opens no account's data in place,
   /// which stops them, so it asks first and says so.

@@ -16,7 +16,6 @@ struct AgentPageOverlay: View {
   var labelOnEdge = false
   /// The page view's frame here, for a question's banner placed by what it points out.
   var contentFrame: CGRect = .zero
-  @Environment(Palette.self) private var palette
   @State private var bannerSize: CGSize = .zero
   /// What the person typed, by question: kept when the banner moves between its two places (by the marked spot, or at
   /// the page's top when that spot is out of view), which makes a new banner.
@@ -34,17 +33,21 @@ struct AgentPageOverlay: View {
     ZStack(alignment: .top) {
       // A question makes the page the person's: the banner alone, no "agent at work" marker beside it. A notice leaves
       // the page to the person as it is: the marker stays, the notice beside it.
-      HStack(spacing: 8) {
-        if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
-          AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
-            .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
-            .keepsAgentDrawingClear(tab.id, "marker")
-            .transition(.opacity.combined(with: .offset(y: -4)))
+      if (mark != nil && (question == nil || notice != nil) && presence.markersHidden == 0 && !labelOnEdge)
+          || (notice != nil && !labelOnEdge) {
+        HStack(spacing: 8) {
+          if let mark, question == nil || notice != nil, presence.markersHidden == 0, !labelOnEdge {
+            AgentPageMarkerLabel(tab: tab, mark: mark)
+              .e2eFrame("agent.marker.page.\(tab.id.uuidString)")
+              .keepsAgentDrawingClear(tab.id, "marker")
+              .transition(.opacity.combined(with: .offset(y: -4)))
+          }
         }
+        .padding(.top, topInset + 10)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity.combined(with: .offset(y: -4)))
       }
-      .padding(.top, topInset + 10)
-      .padding(.horizontal, 10)
-      .frame(maxWidth: .infinity, alignment: .leading)
       if let question, notice == nil {
         if let place = AgentQuestionPlace.frame(question, tab: tab.id, banner: bannerSize, contentFrame: contentFrame) {
           // By the place it marks, off a corner, with the arrow to it.
@@ -73,6 +76,17 @@ struct AgentPageOverlay: View {
   }
 }
 
+/// Reads `Palette` only while an in-page agent marker label is shown, so Magic palette changes don't re-evaluate `AgentPageOverlay`.
+private struct AgentPageMarkerLabel: View {
+  let tab: BrowserTab
+  let mark: AgentPresence.PageMark
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    AgentMarkerLabel(tab: tab, mark: mark, colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent))
+  }
+}
+
 /// The glow round each page card an agent is acting on (main and side), top bar included: drawn in the chrome layer,
 /// over the top bar, which would otherwise hide its top edge; it takes no clicks. Not while a question is open on the
 /// page or the person has it (paused): the page is theirs then. Not behind a Peek (as the labels).
@@ -85,10 +99,14 @@ struct AgentEdgeGlows: View {
   @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
+    let presence = AgentPresence.shared
     ZStack(alignment: .topLeading) {
-      if !ModalLayer.peekShown(app) {
-        glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
+      if (!presence.marks.isEmpty || MaxGlass.glowAlways), !ModalLayer.peekShown(app) {
+        Group {
+          glow(for: app.displayedPrimaryTab, card: geometry.mainCard)
+          if let side = geometry.sideCard { glow(for: app.displayedSecondaryTab, card: side, side: true) }
+        }
+        .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -171,10 +189,14 @@ struct AgentEdgeLabels: View {
   @Environment(SideCardMotion.self) private var sideMotion: SideCardMotion?
 
   var body: some View {
+    let presence = AgentPresence.shared
     ZStack(alignment: .topLeading) {
-      if !ModalLayer.peekShown(app) {
-        label(for: app.displayedPrimaryTab, card: geometry.mainCard)
-        if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
+      if (!presence.marks.isEmpty || !presence.questions.isEmpty), !ModalLayer.peekShown(app) {
+        Group {
+          label(for: app.displayedPrimaryTab, card: geometry.mainCard)
+          if let side = geometry.sideCard { label(for: app.displayedSecondaryTab, card: side, side: true) }
+        }
+        .transition(.opacity)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -300,6 +322,7 @@ struct AgentMarkerLabel: View {
 /// (`dew ask-human`'s exit 11).
 struct AgentQuestionBanner: View {
   let question: AgentPresence.Question
+  @Environment(\.colorScheme) private var colorScheme
   /// Questions VoiceOver has read out: once each, though the banner is made again when it moves.
   @MainActor static var announced = Set<UUID>()
   /// The text's width as laid out.
@@ -348,8 +371,13 @@ struct AgentQuestionBanner: View {
       }
       message
       if question.allowsReply {
+        // A native field on the agent's glass, filled as Skip is, not a web form's bordered box.
         TextField("Reply (optional)", text: $reply)
-          .textFieldStyle(.roundedBorder)
+          .textFieldStyle(.plain)
+          .font(.system(size: 13))
+          .padding(.horizontal, 9)
+          .frame(height: 28)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(colorScheme == .dark ? Color.black.opacity(0.3) : Color.white.opacity(0.75)))
           .onSubmit { press(.mainAction) }
           .onExitCommand { press(.cancelAction) }
           .accessibilityIdentifier("agent.question.reply")
@@ -389,12 +417,13 @@ struct AgentQuestionBanner: View {
 
   /// The whole message; a long one scrolls in the banner.
   @ViewBuilder private var message: some View {
+    // One semibold line on the card (who needs you is its header): the message in the body's medium weight.
     let text = Text(question.message)
-      .font(.system(size: 15, weight: .semibold))
+      .font(.system(size: 14, weight: .medium))
       .foregroundStyle(.primary)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    let font = NSFont.systemFont(ofSize: 14, weight: .medium)
     let height = AgentPointingText.height(question.message, font, width: textWidth > 0 ? textWidth : (width ?? 440) - 32,
                                           lines: 1000)
     if height > Self.messageMaxHeight {
@@ -507,19 +536,22 @@ private struct AgentBannerButton: View {
   let colour: Color
   let ink: Color
   @State private var hovering = false
+  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
-      .foregroundStyle(main ? ink : Color.primary.opacity(0.8))
+      // Skip in the label's own colour on a neutral fill, as the agents' dialogs draw their way out (climb A):
+      // over the agent's tinted glass a see-through grey read as switched off.
+      .foregroundStyle(main ? ink : Color.primary)
       .padding(.horizontal, 13)
-      .frame(height: 28)
+      .frame(height: 30)
       .background {
         if main {
           shape.fill(colour.opacity(hovering ? 1 : 0.92))
         } else {
-          shape.fill(Color.primary.opacity(hovering ? 0.12 : 0.08))
+          shape.fill(colorScheme == .dark ? Color.black.opacity(hovering ? 0.4 : 0.3) : Color.white.opacity(hovering ? 0.9 : 0.75))
         }
       }
       .contentShape(shape)

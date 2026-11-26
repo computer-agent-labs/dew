@@ -191,7 +191,8 @@ final class SideSectionPlacementTests: XCTestCase {
   func testTheSideSectionStartsAtItsLabel() {
     tab("a"); tab("s", side: true)
     let built = SidebarRowsBuilder.rows(for: ws, drag: nil)
-    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: built), 4, "Main's label, the hairline, New Main Page, a, then the Side label")
+    XCTAssertEqual(SidebarRowsBuilder.sideSectionStart(in: built), 4,
+                   "Main's label, the hairline, New Main Page, a, then the Side label")
   }
 
   func testWithoutADragTheSideSectionIsItsLabelItsNewPageRowAndItsPages() {

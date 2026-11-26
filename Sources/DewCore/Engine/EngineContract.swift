@@ -67,21 +67,35 @@ public enum ProfileKind: Hashable, Sendable {
 public struct BrowserConfig: Sendable {
   public var initialURL: URL?
   public var profile: ProfileKind
-  /// Painted behind page content before first paint / for transparent pages.
-  public var backgroundColor: RGBA
   /// Create the underlying browser hidden (background tab restore).
   public var startsHidden: Bool
   /// Make the engine's browser in the turn after the first commit that shows its view (at the latest 0.25 s after the ask), not
-  /// at once: the handle (its view, the background colour, `load`) is there at once, the page from then. For a page whose
+  /// at once: the handle (its view, `load`) is there at once, the page from then. For a page whose
   /// first frame should not wait on making a browser (Peek: its card opens a turn sooner).
   public var createsAfterCommit: Bool
-  public init(initialURL: URL?, profile: ProfileKind = .shared, backgroundColor: RGBA = RGBA(r: 1, g: 1, b: 1), startsHidden: Bool = false,
-              createsAfterCommit: Bool = false) {
+  /// Which engine makes the page (`RoutingEngine`): Chromium, or a WebKit page (WebKit routing). Engines that aren't a
+  /// `RoutingEngine` make every page themselves.
+  public var engine: PageEngine
+  /// Hold off creating the Chromium browser until the caller invokes `load(_:)` (after wiring `delegate`), so the first
+  /// navigation goes straight to the target URL without an intermediate `about:blank` load or pre-delegate callbacks.
+  public var deferCreationUntilLoad: Bool
+  /// Preferred initial viewport size (points) for the new browser before its view is attached to a pane, avoiding an
+  /// immediate 1280x800 -> pane-size resize and relayout on attach. `.zero` lets the engine pick its default.
+  public var initialSize: CGSize
+  /// When true and `initialURL == nil`, create the browser with an empty URL (`chrome://ignore/` in CEF) so zero
+  /// initial `about:blank` navigation commits and the first `load(_:)` becomes history entry #0 (`canGoBack == false`).
+  public var emptySpare: Bool
+  public init(initialURL: URL?, profile: ProfileKind = .shared, startsHidden: Bool = false,
+              createsAfterCommit: Bool = false, engine: PageEngine = .chromium, deferCreationUntilLoad: Bool = false,
+              initialSize: CGSize = .zero, emptySpare: Bool = false) {
     self.initialURL = initialURL
     self.profile = profile
-    self.backgroundColor = backgroundColor
     self.startsHidden = startsHidden
     self.createsAfterCommit = createsAfterCommit
+    self.engine = engine
+    self.deferCreationUntilLoad = deferCreationUntilLoad
+    self.initialSize = initialSize
+    self.emptySpare = emptySpare
   }
 }
 
@@ -135,6 +149,10 @@ public struct BrowserAddresses: Equatable, Sendable {
 public struct BrowserState: Equatable, Sendable {
   public var url: URL?
   public var title: String = ""
+  /// The page URL that was current when the engine last delivered `title` (nil until a title arrives for the current
+  /// document). Lets consumers ignore a previous route's title when a title change and a `pushState` URL change are
+  /// coalesced into one notification.
+  public var titleURL: URL?
   public var isLoading: Bool = false
   /// 0...1 load progress.
   public var progress: Double = 0
@@ -145,6 +163,10 @@ public struct BrowserState: Equatable, Sendable {
   public var isMuted: Bool = false
   /// HTML fullscreen (element.requestFullscreen).
   public var isFullscreen: Bool = false
+  /// The engine shows the page's fullscreen in a window of its own (WebKit's, in its own Space): the shell presents no
+  /// window for it, and the page counts as shown there. Still true while that window takes the page back (`isFullscreen`
+  /// is false by then). Told with `.fullscreen`.
+  public var isInOwnFullscreenWindow: Bool = false
   /// `<meta name="theme-color">` if present.
   public var themeColor: RGBA?
   /// Sampled color of the top rows of the rendered page ("Magic" theme input); nil when the strip isn't uniform.
@@ -180,6 +202,7 @@ public struct BrowserState: Equatable, Sendable {
   public var pageBackgroundIsDefault: Bool = false
   /// Chromium zoom level (0 == 100%, each step ≈ 20%).
   public var zoomLevel: Double = 0
+  public var pageWidthFitFactor: Double?
   public var isCrashed: Bool = false
   /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
   /// kept.
@@ -215,6 +238,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingScreen: Bool = false
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
+  /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its colour shows) until it has, so an
+  /// engine switch keeps the old page on screen until then. Told with `.content`. Chromium pages draw with their commit.
+  public var awaitsFirstDraw: Bool = false
   /// Preferred content size reported by the page when auto-resize is on (extension action popups opened with
   /// `openAction(.hosted)`, clamped by Chromium to 25×25…800×600), or the size of an extension's popup window
   /// (`chrome.windows.create` / `update` width and height, without Chrome's title bar); nil otherwise.
@@ -281,6 +307,20 @@ public enum OpenDisposition: Sendable, Equatable {
   case saveToDisk         // ⌥-click / download attribute
   case offTheRecord
   case other
+
+  /// Where a link clicked with `modifiers` (or the middle button) opens, as Chromium decides it on a Mac
+  /// (`DispositionFromClick`): ⌘ or the middle button a page behind (⇧ too: in front), ⇧ alone the other pane, ⌘⌥
+  /// Chromium 158's split view (`.newWindow`; Dew shows it in Peek, `TabRuntime.opensInPeek`). Nil: the page itself (a
+  /// plain click; ⌥ alone, Chromium's download; ⌃, a right-click on a Mac). For an engine that leaves modifier clicks
+  /// to the app (WebKit).
+  public static func forLinkClick(modifiers: NSEvent.ModifierFlags, middleButton: Bool) -> OpenDisposition? {
+    let shift = modifiers.contains(.shift)
+    if middleButton || modifiers.contains(.command) {
+      if !middleButton, !shift, modifiers.contains(.option) { return .newWindow }
+      return shift ? .newForegroundTab : .newBackgroundTab
+    }
+    return shift ? .newWindow : nil
+  }
 }
 
 public struct PopupFeatures: Sendable, Equatable {
@@ -430,8 +470,14 @@ public struct NavigationRequest: Sendable, Equatable {
   public var isRedirect: Bool
   /// Chromium page transition core type name ("link", "typed", "reload", "form_submit", "auto_bookmark", …).
   public var transition: String
-  public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String) {
+  /// The request's method, uppercase ("GET", "POST", "HEAD", "PUT"…), and whether it carries a body: only a main-frame
+  /// GET without a body may be loaded again in another engine by its URL (`EngineRouter`, WebKit routing).
+  public var method: String
+  public var hasBody: Bool
+  public init(url: URL, isMainFrame: Bool, userGesture: Bool, isRedirect: Bool, transition: String, method: String = "GET",
+              hasBody: Bool = false) {
     self.url = url; self.isMainFrame = isMainFrame; self.userGesture = userGesture; self.isRedirect = isRedirect; self.transition = transition
+    self.method = method; self.hasBody = hasBody
   }
 }
 
@@ -455,6 +501,14 @@ public enum NavigationPolicy: Sendable, Equatable {
   var url: URL? { get }
   var errorCode: Int { get }
   var errorDescription: String { get }
+  /// False for a host that only allows secure connections (HSTS, as Chrome does): no way past the error, and a
+  /// `respond(proceed: true)` is a no.
+  var canProceed: Bool { get }
+  /// The server's certificate (DER), when the engine gives it: Continue anyway lets through only the one its warning
+  /// showed.
+  var certificate: Data? { get }
+  /// No: the load fails and its error is the warning (`TabRuntime.answerCertificateQuestion`, which answers every one at
+  /// once, with no card). Yes: the site loads, its certificate let through for this run.
   func respond(proceed: Bool)
 }
 
@@ -613,11 +667,32 @@ public enum ActivationReason: Sendable, Equatable {
   case other(String)
 }
 
+/// What one page can do beyond the contract's basics. A Chromium page has what its engine has (`BrowserEngine
+/// .canDiscardPages` …); a WebKit page has none of these and says so (its calls answer false or throw).
+public struct PageCapabilities: Sendable, Equatable {
+  public var canDiscard: Bool
+  public var canKeepPopupsInPage: Bool
+  public var canReadPageContent: Bool
+  /// DevTools protocol calls (`devToolsMethod`, `dew` page input and screenshots).
+  public var hasDevTools: Bool
+  public init(canDiscard: Bool, canKeepPopupsInPage: Bool, canReadPageContent: Bool, hasDevTools: Bool) {
+    self.canDiscard = canDiscard; self.canKeepPopupsInPage = canKeepPopupsInPage; self.canReadPageContent = canReadPageContent
+    self.hasDevTools = hasDevTools
+  }
+  /// As far as the page goes: the engine's flags decide.
+  public static let engine = PageCapabilities(canDiscard: true, canKeepPopupsInPage: true, canReadPageContent: true, hasDevTools: true)
+  public static let none = PageCapabilities(canDiscard: false, canKeepPopupsInPage: false, canReadPageContent: false, hasDevTools: false)
+}
+
 // MARK: Browser handle
 
 @MainActor public protocol BrowserHandle: AnyObject {
   var id: BrowserID { get }
   var profile: ProfileKind { get }
+  /// The engine the page runs in (a default: Chromium).
+  var pageEngine: PageEngine { get }
+  /// What the page can do beyond the basics (a default: as its engine).
+  var capabilities: PageCapabilities { get }
   /// The view to embed in the UI. Stable for the handle's lifetime; the engine owns its subviews.
   /// Size it with autoresizing/constraints; the engine keeps Chromium in sync with its frame.
   var view: NSView { get }
@@ -648,11 +723,16 @@ public enum ActivationReason: Sendable, Equatable {
   /// Makes this browser the "current" one (Chrome last-active browser → extension `tabs.query({active, lastFocusedWindow})`,
   /// focus eligibility). Exactly one browser per profile should be active; call on every tab switch.
   func activate()
-  /// Give keyboard focus to the page.
+  /// Give keyboard focus to the page: an explicit ask (the user's Focus Page and the like).
   func focusContent()
+  /// The automatic ask (`responder`: the window's first responder at the ask, as the hand-over after an engine switch
+  /// or the displayed page's focus): a page not shown yet takes the keyboard when it shows only if it's still there.
+  func focusContent(unlessMovedFrom responder: NSResponder?)
   /// While true, mouse-move/hover events are not delivered to the page (the floating sidebar's panel, modals over content).
   func setIgnoresMouseMoves(_ ignore: Bool)
   func exitFullscreen()
+  /// The engine's own fullscreen window while the page is in it (`BrowserState.isInOwnFullscreenWindow`), else nil.
+  var ownFullscreenWindow: NSWindow? { get }
 
   /// Find in page, as Chrome's find bar does: a new search (`findNext` false) starts on its first match, a step
   /// (`findNext` true) goes to the next (`forward`) or previous match, a step with another text is a new search, and a
@@ -661,10 +741,19 @@ public enum ActivationReason: Sendable, Equatable {
   func stopFinding(clearSelection: Bool)
 
   func setZoomLevel(_ level: Double)
+  var supportsPageWidthFit: Bool { get }
+  var canFitPageWidth: Bool { get }
+  func setAutomaticPageWidthFit(_ enabled: Bool)
+  func fitPageWidth()
+  func cancelPageWidthFit() -> Bool
   /// Hosted extension popups: the page lays out between these sizes and reports the size it wants in
   /// `state.preferredContentSize` (a page wider than `maximum` scrolls).
   func setAutoResize(minimum: CGSize, maximum: CGSize)
   func setAudioMuted(_ muted: Bool)
+  /// Preferences › Advanced "Notifications — From webpages" (`WebNotificationMuting`): while muted, the page's current
+  /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
+  /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
+  func setNotificationsMuted(_ muted: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
@@ -676,6 +765,9 @@ public enum ActivationReason: Sendable, Equatable {
   func evaluateJavaScript(_ script: String) async throws -> String?
   /// Same, optionally with transient user activation (required by e.g. requestPictureInPicture, fullscreen, clipboard).
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String?
+  /// Reads up to 4000 characters of visible page text for Translator language detection without attaching a DevTools
+  /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
+  func sampleLanguageText() async -> String?
 
   /// Runs `script` in the page's main world of each frame whose URL `match` accepts (cross-site frames too), sent to
   /// each such frame alone: the main frame's scripts never see what goes to another frame. Fire and forget; how many
@@ -729,6 +821,15 @@ public enum ActivationReason: Sendable, Equatable {
   func close(force: Bool)
 }
 
+public extension BrowserHandle {
+  func sampleLanguageText() async -> String? {
+    guard let json = try? await evaluateJavaScript(PageTextScript.pageText),
+          let data = json.data(using: .utf8),
+          let decoded = try? JSONDecoder().decode(String.self, from: data) else { return nil }
+    return decoded
+  }
+}
+
 /// A page's DevTools session for a client outside Dew (`BrowserHandle.openDevToolsSession`).
 @MainActor public protocol PageDevToolsSession: AnyObject {
   var sessionID: String { get }
@@ -755,6 +856,13 @@ public enum ActivationReason: Sendable, Equatable {
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision
   /// A child browser created by the page (window.open / target=_blank). The app decides where it lives.
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures)
+  /// A link clicked with a modifier (⌘, ⇧, ⌘⌥, the middle button) that the engine offers the app rather than opening
+  /// a child itself, after `willOpen` allowed it: WebKit asks it as a navigation of the page; Chromium opens it by its
+  /// address (`OnOpenURLFromTab`). It has no `window.opener`, so the app may open it as a new page of its own would
+  /// open, where `disposition` says, in the engine routing picks for `url`. True: the app opened it (or dropped it);
+  /// false: the engine goes on as before (WebKit: the click navigates the page itself; Chromium: it opens the link as
+  /// the page's child).
+  func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool
 
   /// Every main-frame and sub-frame navigation before it starts (locked tabs, external schemes, per-site prefs).
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy
@@ -804,6 +912,13 @@ public enum ActivationReason: Sendable, Equatable {
   /// Message posted by Dew-injected page scripts: `window.dew.postMessage(name, body)`.
   /// Main-world messages are spoofable by pages — treat `body` as untrusted input.
   func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool)
+  /// When false, the engine may skip bridging simple non-redirect http(s) subframe requests to `decidePolicyFor`.
+  /// Defaults to true so test probes and external delegates observe every subframe navigation.
+  var wantsSubframeNavigationPolicy: Bool { get }
+}
+
+public extension BrowserHandleDelegate {
+  var wantsSubframeNavigationPolicy: Bool { true }
 }
 
 public enum OpenDecision: Sendable { case allow, handled, block }
@@ -1104,6 +1219,13 @@ public enum BrowserColorScheme: Sendable {
   case system, light, dark
 }
 
+/// The outcome of clearing website data. Older engines can clear cookies even when some storage cannot be cleared.
+public enum WebsiteDataClearResult: Equatable, Sendable {
+  case cleared, partial, failed
+
+  public var cookiesCleared: Bool { self != .failed }
+}
+
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
@@ -1121,7 +1243,13 @@ public enum BrowserColorScheme: Sendable {
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle
   /// Scripts injected into every browser created after the call (and into new documents of existing ones).
   func setUserScripts(_ scripts: [UserScript])
-  func clearBrowsingData(profile: ProfileKind, since: Date?) async
+  func clearWebsiteData(profile: ProfileKind) async -> WebsiteDataClearResult
+  /// Whether `host` only allows secure connections in `profile` (HSTS: the engine's preload list and what sites asked
+  /// for there; a private profile, or one the engine hasn't loaded, gets the preload list only). False when the engine
+  /// can't say.
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool
+  /// Clears the profile's cookie jar, including cookies of sites with no open page, and flushes the change to disk.
+  func clearCookies(profile: ProfileKind) async -> Bool
   /// Import cookies (SigmaOS / other browsers) into a profile.
   func setCookies(_ cookies: [HTTPCookie], profile: ProfileKind) async -> Int
   /// Stores engine-neutral cookies in a profile with every attribute the engine keeps and returns how many were
@@ -1131,11 +1259,14 @@ public enum BrowserColorScheme: Sendable {
   /// Every cookie in a profile's store, expired ones excluded (engine → model, docs/cookies.md). CEF reports partitioned
   /// (CHIPS) cookies without their partition key.
   func allCookies(profile: ProfileKind) async -> [CookieRecord]
+  /// Lists stored website data on demand, including sites with no open page.
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory
   /// Writes a profile's pending cookie changes to disk.
   func flushCookies(profile: ProfileKind) async
-  /// Deletes the stored data of some sites (registrable domains) in a profile: their cookies, and the storage
-  /// (local storage, IndexedDB, cache storage, service workers) of their http(s) origins with and without "www.".
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async
+  /// Deletes cookies and site storage for the selected site keys in one profile.
+  /// Engines without storage-aware filtering can report partial coverage.
+  @discardableResult
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult
   /// Per-origin content setting (camera, mic, geolocation, notifications, autoplay, popups, ads…). Camera / microphone
   /// also go to the origins of that site (host with or without "www.") a prompt was answered for in the profile (http,
   /// another port): the app's settings for a site reach its prompts' answers.
@@ -1169,6 +1300,9 @@ public enum BrowserColorScheme: Sendable {
   /// Corners of the engine's own video Picture-in-Picture window (the app matches its pages' corners). Applies to PiP
   /// windows opened afterwards.
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool)
+  /// Protected playback's failure watch in Chromium's pages (WebKit routing's funnel):
+  /// off, the media observer installs none of its EME hooks. Pages made from then on get it. Default: nothing.
+  func setProtectedPlaybackWatch(_ on: Bool)
   /// While `window`'s shell slides, its pages' hidden engine windows don't follow every frame of the slide; released,
   /// they move once (`DewBrowser.setGhostMovesHeld`). An engine without such windows does nothing.
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow)
@@ -1180,4 +1314,21 @@ public enum BrowserColorScheme: Sendable {
   func openProfiles(ofAccount account: String)
   /// Close all browsers, flush cookies/storage, tear down Chromium. Called on quit.
   func shutdown() async
+  /// Starts the engine's external message pump if deferred at launch (idempotent; no-op for mock engines).
+  func startMessagePump()
+  /// Runs a brief bounded turn of the engine's external message pump during cold launch so newly created browsers
+  /// dispatch renderer spawn and initial navigation before main-window setup blocks the main thread.
+  func pumpLaunchWork()
+  /// Same as `pumpLaunchWork()` with an explicit millisecond budget.
+  func pumpLaunchWork(budgetMs: Double)
+  /// Pumps Chromium's UI thread for up to `budgetMs` until the open account's async profile context has initialized
+  /// so cold-launch early browser creation executes immediately instead of queuing behind shell initialization.
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool
+}
+
+public extension BrowserEngine {
+  func startMessagePump() {}
+  func pumpLaunchWork() {}
+  func pumpLaunchWork(budgetMs: Double) { pumpLaunchWork() }
+  @discardableResult func pumpUntilAccountProfileReady(budgetMs: Double) -> Bool { true }
 }

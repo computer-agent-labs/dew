@@ -1,22 +1,22 @@
 import AppKit
 import SwiftUI
-import Synchronization
 
-/// The member card (Welcome's right side, and Settings › Account's left; 2026-11-18 and 2026-11-19; in
-/// Settings, Arc-style, 2026-11-19): a ticket with its four corners notched, tinted Dew's peach in light and carbon in
-/// dark. The person's name leads, big, at the top-left; their pixel mascot sits large under it, cut off by the card's
-/// right edge, with its pet name in a retro dialogue box on its lower left; a rubber stamp of when they joined, and the
-/// app icon they picked. It tilts toward the pointer anywhere over the area it's given (Welcome's right-hand side; in
-/// Settings, the card itself), the edge nearest the pointer coming forward, and settles flat when the pointer leaves
-/// (not under Reduce Motion or with animations off). The tint is translucent over the window's own glass, with a fine
-/// grain, a flat stronger tint with Reduce Transparency. The shadow falls downward only, like the page rows': the
-/// emboss's contact shadow and one soft deeper one under the card, moving away from the pointer and growing as it
-/// lifts.
+/// The member card (Welcome's right side, and Settings › Account's left; 2026-11-18, its layout 2026-11-23): a
+/// ticket with its four corners notched, tinted Dew's peach in light and carbon in dark. A window leads at the top,
+/// always the same size, in one of two shapes, the 8-bit arch or the ticket, over one of eight pixel landscapes, with
+/// the person's pixel mascot in it; its pet name is a sticker stuck askew on the window's bottom-left corner. Their
+/// name sits under the window; a rubber stamp of when they joined, and the app icon they picked. The mascot, landscape
+/// and shape come from their user id (`MemberMascot.look(for:)`). It tilts toward the pointer anywhere over the area
+/// it's given (Welcome's right-hand side; in Settings, the card itself), the edge nearest the pointer coming forward,
+/// and settles flat when the pointer leaves (not under Reduce Motion or with animations off). The tint is translucent
+/// over the window's own glass, with a fine grain, a flat stronger tint with Reduce Transparency. The shadow falls
+/// downward only, like the page rows': the emboss's contact shadow and one soft deeper one under the card, moving away
+/// from the pointer and growing as it lifts.
 public struct MemberCard: View {
   let name: String
   var memberSince: Date?
-  /// The mascot's key (`MemberMascot`).
-  var mascot = MemberMascot.fallback
+  /// Its mascot, landscape and window shape (`MemberMascot.look(for:)`).
+  var look = MemberMascot.look(for: nil)
   /// Snapshots only: the card held tilted toward this point (−1…1 from the area's centre, y down), lifted.
   var fixedTilt: CGPoint?
   /// Whether it tilts toward the pointer (snapshots hold it still, wherever the Mac's pointer is).
@@ -37,11 +37,11 @@ public struct MemberCard: View {
   @State private var pointer = CGPoint.zero
   @State private var lifted = false
 
-  public init(name: String, memberSince: Date? = nil, mascot: String = MemberMascot.fallback, fixedTilt: CGPoint? = nil,
+  public init(name: String, memberSince: Date? = nil, look: MemberLook = MemberMascot.look(for: nil), fixedTilt: CGPoint? = nil,
               followsPointer: Bool = true, idPrefix: String = "setup", logo: AnyView? = nil, still: Bool = false) {
     self.name = name
     self.memberSince = memberSince
-    self.mascot = mascot
+    self.look = look
     self.fixedTilt = fixedTilt
     self.followsPointer = followsPointer
     self.idPrefix = idPrefix
@@ -56,10 +56,10 @@ public struct MemberCard: View {
     return profile?.email.split(separator: "@").first.map(String.init) ?? "friend"
   }
 
-  /// The ink of the name and the Dew mark in light (the setup's ink).
-  private static let lightInk = Color(red: 21 / 255, green: 23 / 255, blue: 30 / 255)
+  /// The ink of the name and the Dew mark in light (the setup's ink: zero's dark value).
+  private static let lightInk = BrandColor.zero.color(dark: true)
 
-  public static let size = CGSize(width: 256, height: 404)
+  public static let size = CGSize(width: 256, height: 424)
   /// The notches' radius.
   static let notch: CGFloat = 15
   /// The most the card turns, either way, about each axis.
@@ -136,26 +136,39 @@ public struct MemberCard: View {
         shape.fill(Swatch.peachCarbon.opacity(dark ? Self.frostTint.dark : Self.frostTint.light))
         FrostGrain(dark: dark)
       }
-      MemberCardLayout(art: MemberMascotArt.geometry(mascot)) {
-        Text(verbatim: name)
-          .font(DewFont.display(MemberCardLayout.nameSize, weight: .heavy))
-          .tracking(-0.8)
-          .foregroundStyle(ink)
-          .multilineTextAlignment(.leading)
-          .lineLimit(2)
-          .minimumScaleFactor(0.6)
-          .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
-        // Pixel art, scaled without smoothing; the card's edge cuts its right side (and the raccoon's tail) off.
-        DewImage.mascot(mascot)
-          .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
-          .accessibilityLabel(Text(verbatim: MemberMascot.accessibilityLabel(mascot)))
-          .modifier(CardID(id: still ? nil : "\(idPrefix).mascot.\(mascot)"))
-        MemberPetBox(name: MemberMascot.name(mascot))
+      // The window, then the name under it, then the pet name stuck on the window's corner.
+      MemberWindowView(look: look, dark: dark, idPrefix: idPrefix, still: still)
+        .padding(.leading, Self.window.minX).padding(.top, Self.window.minY)
+      let nameLayout = Self.nameLayout(name)
+      VStack(alignment: .leading, spacing: Self.nameLineGap(nameLayout.size)) {
+        ForEach(Array(nameLayout.lines.enumerated()), id: \.offset) { _, line in
+          Text(verbatim: line)
+            .font(DewFont.display(nameLayout.size, weight: .heavy))
+            .tracking(Self.nameTracking)
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
+        }
       }
+      .foregroundStyle(ink)
+      .frame(width: Self.window.width, alignment: .leading)
+      .accessibilityElement(children: .combine)
+      .modifier(CardID(id: still ? nil : "\(idPrefix).memberName"))
+        .padding(.leading, 20).padding(.top, Self.nameTop + Self.oneLineDrop(nameLayout))
+      MemberPetBox(name: MemberMascot.name(look.mascot))
+        .fixedSize()
+        // A sticker: a hard printed edge in its own ink straight under it, and stuck on askew.
+        .shadow(color: MemberPetBox.ink, radius: 0, x: 0, y: 1.5)
+        .rotationEffect(.degrees(-8))
+        .padding(.leading, 12).padding(.top, Self.window.maxY - Self.stickerRise)
       if let memberSince {
         MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
-                                                : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255))
-          .padding(.leading, 20).padding(.bottom, 22)
+                                                : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255),
+                    opacity: dark ? 1 : 0.88,
+                    // In light the small label takes a deeper orange: the mandarin read about 2.3:1 on peach, this
+                    // about 3.5:1. "NOV 2026" keeps the mandarin.
+                    labelInk: dark ? nil : Color(red: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255))
+          // 23.5 pt in: the tilted stamp's outer ring then starts on the window's and the name's left edge.
+          .padding(.leading, 23.5).padding(.bottom, 22)
           .frame(width: Self.size.width, height: Self.size.height, alignment: .bottomLeading)
       }
       HStack(spacing: 6) {
@@ -189,16 +202,16 @@ public struct MemberCard: View {
       .allowsHitTesting(false)
   }
 
-  /// The card as a PNG for sharing or saving (Arc's share and download): `still`, at 2x (512 × 808 px), its notches
+  /// The card as a PNG for sharing or saving (Arc's share and download): `still`, at 2x (512 × 848 px), its notches
   /// transparent.
-  @MainActor public static func png(name: String, memberSince: Date?, mascot: String, dark: Bool, logo: AnyView?) -> Data? {
-    let renderer = ImageRenderer(content: MemberCard(name: name, memberSince: memberSince, mascot: mascot, logo: logo, still: true)
+  @MainActor public static func png(name: String, memberSince: Date?, look: MemberLook, dark: Bool, logo: AnyView?) -> Data? {
+    let renderer = ImageRenderer(content: MemberCard(name: name, memberSince: memberSince, look: look, logo: logo, still: true)
       .environment(\.colorScheme, dark ? .dark : .light))
     renderer.scale = 2
     renderer.isOpaque = false
     guard let image = renderer.cgImage else { return nil }
     let rep = NSBitmapImageRep(cgImage: image)
-    // 144 dpi: pasted or opened, it shows at the card's own 256 × 404 pt, not twice that.
+    // 144 dpi: pasted or opened, it shows at the card's own 256 × 424 pt, not twice that.
     rep.size = size
     return rep.representation(using: .png, properties: [:])
   }
@@ -250,102 +263,155 @@ extension MemberCard {
   }
 }
 
-/// Where a mascot's art actually is in its square canvas (fractions of the side, y down): its lowest opaque row, and
-/// each row's leftmost opaque pixel, read once from its pixels at 128 px (unsmoothed) and kept.
-enum MemberMascotArt {
-  struct Geometry: Sendable, Equatable {
-    var bottom: CGFloat
-    /// Per row, top to bottom: where its art starts (1 for an empty row).
-    var lefts: [CGFloat]
+extension MemberCard {
+  /// The window: at (20, 20), 216 × 194 pt, the same on every card (its size never changes).
+  static let window = CGRect(x: 20, y: 20, width: 216, height: 194)
+  /// The mascot's square in the window: 0.88 of its height, centred 6 pt to the right and sitting 6 pt into its bottom
+  /// edge, so its feet are cut by the window as if standing behind its sill.
+  static let mascotSide = (window.height * 0.88).rounded()
+  /// How far the pet-name sticker's top sits above the window's bottom edge: it straddles the edge.
+  static let stickerRise: CGFloat = 20
+  static let nameSize: CGFloat = 42
+  static let nameTracking: CGFloat = -0.8
 
-    /// Where the art starts across the rows from `top` to `bottom` (fractions): the leftmost of them.
-    func left(from top: CGFloat, to bottom: CGFloat) -> CGFloat {
-      guard !lefts.isEmpty else { return 0 }
-      let n = CGFloat(lefts.count)
-      let first = min(lefts.count - 1, max(0, Int((top * n).rounded(.down))))
-      let last = min(lefts.count - 1, max(first, Int((bottom * n).rounded(.up)) - 1))
-      return lefts[first...last].min() ?? 0
+  /// The name's lines and its one size: whole on one line at 42 pt when it fits the window's width, else broken at the
+  /// space that keeps the longer line shortest. Both lines take one size, shrunk only as far as the longer one needs
+  /// (never under 0.6x), so a long name keeps one size and stays inside the window's right edge. One
+  /// long word breaks at a ".", "_" or "-", else anywhere (below). A name whose longer line is still too wide at 0.6x
+  /// (a very long surname) is cut off with "…": no third line.
+  static func nameLayout(_ name: String) -> (lines: [String], size: CGFloat) {
+    DewFont.registerBundledFonts()
+    let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize)
+    func width(_ text: String) -> CGFloat {
+      guard let font else { return CGFloat(text.count) * nameSize * 0.62 }
+      return (text as NSString).size(withAttributes: [.font: font, .kern: nameTracking]).width
     }
+    func fit(_ widest: CGFloat) -> CGFloat {
+      max((nameSize * 0.6).rounded(), min(nameSize, (nameSize * window.width / max(widest, 1)).rounded(.down)))
+    }
+    if width(name) <= window.width { return ([name], nameSize) }
+    let words = name.split(separator: " ").map(String.init)
+    let widest = { (lines: [String]) in lines.map(width).max() ?? 0 }
+    var splits = (1..<max(words.count, 1)).map { [words[..<$0].joined(separator: " "), words[$0...].joined(separator: " ")] }
+    if words.count == 1 {
+      // One word (an email's name part, "john.appleseed.2024"): whole while it fits at the floor size, else two lines
+      // at the ".", "_" or "-" that keeps the longer line shortest, or anywhere when no such break fits at the floor
+      // ("j.montgomeryfitzgerald"), as the old two-line wrap did (it cut off with "…").
+      if width(name) * 0.6 <= window.width { return ([name], fit(width(name))) }
+      let characters = Array(name)
+      let cut = { (at: Int) in [String(characters[..<at]), String(characters[at...])] }
+      let marks = characters.indices.dropLast().filter { ".-_".contains(characters[$0]) }.map { cut($0 + 1) }
+      let fitting = marks.filter { widest($0) * 0.6 <= window.width }
+      splits = fitting.isEmpty ? (1..<characters.count).map(cut) : fitting
+    }
+    let best = splits.min { widest($0) < widest($1) } ?? [name]
+    return (best, fit(widest(best)))
   }
-  static let whole = Geometry(bottom: 1, lefts: [0])
-  private static let cache = Mutex<[String: Geometry]>([:])
 
-  static func geometry(_ key: String) -> Geometry {
-    if let known = cache.withLock({ $0[key] }) { return known }
-    let found = measure(key) ?? whole
-    cache.withLock { $0[key] = found }
-    return found
-  }
+  /// The gap between the name's two lines: baselines 1.05x the size apart, tight as a heavy display face wants.
+  static func nameLineGap(_ size: CGFloat) -> CGFloat { (1.05 * size - nameLine * size / nameSize).rounded() }
 
-  private static func measure(_ key: String) -> Geometry? {
-    let n = 128
-    guard let image = Bundle.dewCore.image(forResource: MemberMascot.assetName(key)),
-          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: n, pixelsHigh: n, bitsPerSample: 8, samplesPerPixel: 4,
-                                     hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: n * 4, bitsPerPixel: 32),
-          let context = NSGraphicsContext(bitmapImageRep: rep), let data = rep.bitmapData else { return nil }
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = context
-    // Pixel art: no smoothing, so no soft fringe past its real edges.
-    context.imageInterpolation = .none
-    image.draw(in: NSRect(x: 0, y: 0, width: n, height: n))
-    NSGraphicsContext.restoreGraphicsState()
-    func opaque(_ x: Int, _ y: Int) -> Bool { data[(y * n + x) * 4 + 3] > 40 }
-    guard let bottom = (0..<n).reversed().first(where: { y in (0..<n).contains { opaque($0, y) } }) else { return nil }
-    let lefts = (0..<n).map { y in CGFloat((0..<n).first { opaque($0, y) } ?? n) / CGFloat(n) }
-    return Geometry(bottom: CGFloat(bottom + 1) / CGFloat(n), lefts: lefts)
-  }
-}
-
-/// The member card's name, mascot and pet-name box: the name at (20, 22) in a 46 pt line box, up
-/// to 220 pt wide; the mascot 236 pt square at (62, 72), running past the card's right edge; the box just left of the
-/// mascot's feet, its bottom on theirs. A second line of name shrinks the mascot by what it adds (its bottom-right corner
-/// stays put, clear of the stamp).
-struct MemberCardLayout: Layout {
-  var art = MemberMascotArt.whole
-  static let nameSize: CGFloat = 48
-  static let nameWidth: CGFloat = 220
-  static let mascotSide: CGFloat = 236
-
-  /// One line of the name, the brand font Heavy's own (ascender to descender, about 54 pt at 48).
+  /// One line of the name, the brand font Heavy's own (ascender to descender, about 48 pt at 42).
   private static let nameLine: CGFloat = {
     DewFont.registerBundledFonts()
-    guard let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize) else { return 54 }
+    guard let font = NSFont(name: DewFont.brandPostScriptName(for: .heavy), size: nameSize) else { return 48 }
     return ceil(font.ascender - font.descender + font.leading)
   }()
 
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    MemberCard.size
+  /// The name's top: its first line centred on the mock's 40 pt line from y 242, as CSS lays a line out.
+  static var nameTop: CGFloat { 242 + (40 - nameLine) / 2 }
+
+  /// A one-line name drops by half a second line, so it sits as far from the window above as from the stamp below,
+  /// as a two-line name does (one-line cards left twice the gap over the stamp).
+  static func oneLineDrop(_ layout: (lines: [String], size: CGFloat)) -> CGFloat {
+    layout.lines.count == 1 ? (1.05 * layout.size / 2).rounded() : 0
+  }
+}
+
+/// The member card's window: the look's landscape, its mascot standing in it, cut to the look's shape, with a
+/// faint inner rim in dark so its edge and notches hold against the carbon, also round a black sky.
+private struct MemberWindowView: View {
+  let look: MemberLook
+  let dark: Bool
+  let idPrefix: String
+  let still: Bool
+
+  var body: some View {
+    let frame = MemberCard.window, side = MemberCard.mascotSide
+    let shape = MemberWindowShape(window: look.window)
+    ZStack(alignment: .topLeading) {
+      // Pixel art on a 2 pt grid, drawn without smoothing.
+      DewImage.landscape(look.landscape)
+        .resizable().interpolation(.none)
+        .frame(width: frame.width, height: frame.height)
+        .accessibilityHidden(true)
+        .modifier(CardID(id: still ? nil : "\(idPrefix).landscape.\(look.landscape.rawValue)"))
+      DewImage.mascot(look.mascot)
+        .resizable().interpolation(.none).aspectRatio(contentMode: .fit)
+        .frame(width: side, height: side)
+        .accessibilityLabel(Text(verbatim: MemberMascot.accessibilityLabel(look.mascot)))
+        .modifier(CardID(id: still ? nil : "\(idPrefix).mascot.\(look.mascot)"))
+        .padding(.leading, (frame.width - side) / 2 + 6).padding(.top, frame.height - side + 6)
+    }
+    .frame(width: frame.width, height: frame.height, alignment: .topLeading)
+    .clipShape(shape)
+    // A 1 pt rim inside the edge in dark (a 2 pt stroke, half of it cut away by the shape).
+    .overlay { if dark { shape.stroke(Color.white.opacity(0.14), lineWidth: 2).clipShape(shape) } }
+    .modifier(CardID(id: still ? nil : "\(idPrefix).window.\(look.window.rawValue)"))
+  }
+}
+
+/// The window with its pet-name sticker on its corner, as on the card, for the snapshots' sheet of every mascot.
+public struct MemberWindowSample: View {
+  let look: MemberLook
+  @Environment(\.colorScheme) private var colorScheme
+
+  public init(look: MemberLook) { self.look = look }
+
+  public var body: some View {
+    ZStack(alignment: .topLeading) {
+      MemberWindowView(look: look, dark: colorScheme == .dark, idPrefix: "", still: true)
+      MemberPetBox(name: MemberMascot.name(look.mascot))
+        .fixedSize()
+        .shadow(color: MemberPetBox.ink, radius: 0, x: 0, y: 1.5)
+        .rotationEffect(.degrees(-8))
+        .padding(.leading, 12 - MemberCard.window.minX).padding(.top, MemberCard.window.height - MemberCard.stickerRise)
+    }
+    .frame(width: MemberCard.window.width, height: MemberCard.window.height + 24, alignment: .topLeading)
+  }
+}
+
+/// The window's outline: the ticket (notched corners, as the card's own) or the arch, a half circle across the top
+/// built from 8 pt steps like 8-bit art, then straight sides down to a flat bottom.
+struct MemberWindowShape: Shape {
+  var window: MemberWindow
+
+  func path(in rect: CGRect) -> Path {
+    switch window {
+    case .ticket: return TicketShape(notch: 16).path(in: rect)
+    case .arch: return Self.arch(in: rect, step: 8)
+    }
   }
 
-  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-    guard subviews.count == 3 else { return }
-    let line = Self.nameLine
-    // Room for two lines, so a name too long for them scales down (`minimumScaleFactor`) rather than spilling.
-    let name = subviews[0].sizeThatFits(ProposedViewSize(width: Self.nameWidth, height: line * 2))
-    // Centred on the mock's 46 pt line, as CSS lays a line out.
-    let nameTop = 22 + (46 - line) / 2
-    // Anything past one line: two lines, also when scaled down to fit (a long word can make them shorter than two).
-    let extra = max(0, name.height - line - 1)
-    func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: bounds.minX + x, y: bounds.minY + y) }
-    subviews[0].place(at: at(20, nameTop), anchor: .topLeading, proposal: ProposedViewSize(width: Self.nameWidth, height: name.height))
-    // A second line takes its height off the mascot, from its top-left: its bottom and the part the card's edge cuts
-    // stay where they are, clear of the stamp.
-    let side = Self.mascotSide - extra
-    // The pet name beside the mascot: its box's bottom on the art's own bottom, 8 pt left of the art across
-    // the box's whole height. Art that reaches too far left for the box (a wide raccoon) moves right as much as it
-    // needs, up to 48 pt, more of it cut by the card's edge; the box never goes past the name's 20 pt edge.
-    let place = Self.place(art: art, side: side, extra: extra, box: subviews[2].sizeThatFits(.unspecified))
-    subviews[1].place(at: at(place.mascot.x, place.mascot.y), anchor: .topLeading, proposal: ProposedViewSize(width: side, height: side))
-    subviews[2].place(at: at(place.box.x, place.box.y), anchor: .topLeading, proposal: .unspecified)
-  }
-
-  /// Where the mascot (its square's top-left) and the pet-name box (its top-left) go, in the card's points.
-  static func place(art: MemberMascotArt.Geometry, side: CGFloat, extra: CGFloat, box: CGSize) -> (mascot: CGPoint, box: CGPoint) {
-    let feet = 72 + extra + side * art.bottom
-    let artLeft = side * art.left(from: (side * art.bottom - box.height) / side, to: art.bottom)
-    let shift = min(48, max(0, 20 + box.width + 8 - (62 + extra + artLeft)))
-    let mascot = CGPoint(x: 62 + extra + shift, y: 72 + extra)
-    return (mascot, CGPoint(x: max(20, mascot.x + artLeft - 8 - box.width), y: feet - box.height))
+  /// Each 8 pt row of the half circle is as wide as the circle at the row's lower edge, rounded out to whole steps.
+  static func arch(in rect: CGRect, step: CGFloat) -> Path {
+    let radius = rect.width / 2
+    var rows: [(inset: CGFloat, top: CGFloat, bottom: CGFloat)] = []
+    var top: CGFloat = 0
+    while top < radius {
+      let bottom = min(radius, top + step)
+      let half = min(radius, (max(0, radius * radius - (radius - bottom) * (radius - bottom)).squareRoot() / step).rounded(.up) * step)
+      rows.append((radius - half, top, bottom))
+      top += step
+    }
+    var points = [CGPoint(x: 0, y: rect.height), CGPoint(x: 0, y: radius)]
+    for row in rows.reversed() { points += [CGPoint(x: row.inset, y: row.bottom), CGPoint(x: row.inset, y: row.top)] }
+    for row in rows { points += [CGPoint(x: rect.width - row.inset, y: row.top), CGPoint(x: rect.width - row.inset, y: row.bottom)] }
+    points += [CGPoint(x: rect.width, y: radius), CGPoint(x: rect.width, y: rect.height)]
+    var path = Path()
+    path.addLines(points.map { CGPoint(x: rect.minX + $0.x, y: rect.minY + $0.y) })
+    path.closeSubpath()
+    return path
   }
 }
 
@@ -454,11 +520,15 @@ private struct FrostGrain: View {
 private struct MemberStamp: View {
   let date: Date
   let ink: Color
+  /// Ink strength: full in dark, where the small "MEMBER SINCE" read weak on carbon at 0.88.
+  var opacity: Double = 0.88
+  /// The "MEMBER SINCE" line's ink, when it differs from the date's.
+  var labelInk: Color?
 
   var body: some View {
     let box = RoundedRectangle(cornerRadius: 7, style: .continuous)
     VStack(alignment: .leading, spacing: 2) {
-      Text(verbatim: "MEMBER SINCE").font(.system(size: 8.5, weight: .bold)).tracking(1.4)
+      Text(verbatim: "MEMBER SINCE").font(.system(size: 8.5, weight: .bold)).tracking(1.4).foregroundStyle(labelInk ?? ink)
       Text(verbatim: date.formatted(.dateTime.month(.abbreviated).year()).uppercased())
         .font(DewFont.display(17, weight: .bold)).tracking(0.6)
     }
@@ -466,7 +536,7 @@ private struct MemberStamp: View {
     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 6)
     .overlay { box.strokeBorder(ink, lineWidth: 2) }
     .overlay { RoundedRectangle(cornerRadius: 9.5, style: .continuous).strokeBorder(ink, lineWidth: 0.75).padding(-2.75) }
-    .opacity(0.88)
+    .opacity(opacity)
     .rotationEffect(.degrees(-7))
     .accessibilityElement(children: .combine)
   }

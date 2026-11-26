@@ -20,7 +20,7 @@ final class EdgeRevealController {
   unowned let app: AppState
   weak var window: NSWindow?
   private var monitor: Any?
-  private var restTask: Task<Void, Never>?
+  private var restWork: DispatchWorkItem?
   private var maxTask: Task<Void, Never>?
   private var hideTask: Task<Void, Never>?
   private var topRevealTask: Task<Void, Never>?
@@ -81,28 +81,41 @@ final class EdgeRevealController {
     guard let window, window.isKeyWindow, !app.sidebar.isDragging else { return }
     guard event.window === window else { return }
     let p = event.locationInWindow
+    if event.type == .mouseMoved { lastMove = p }
+    let needsSidebar = layout.leftPanelFloatingEnabled || revealedByHover || restWork != nil || maxTask != nil
+    let needsTopBar = app.isFullScreen || layout.topBarFloating || layout.shiftTopBar
+    guard needsSidebar || needsTopBar else { return }
     let size = window.frame.size
-    if event.type == .mouseExited {
-      if restTask != nil || maxTask != nil || revealedByHover, let now = livePointer(in: window) ?? lastMove {
-        handleSidebar(x: now.x, yFromTop: size.height - now.y, size: size)
+    if needsSidebar {
+      if event.type == .mouseExited {
+        if restWork != nil || maxTask != nil || revealedByHover, let now = livePointer(in: window) ?? lastMove {
+          handleSidebar(x: now.x, yFromTop: size.height - now.y, size: size)
+        }
+      } else {
+        handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
       }
-    } else {
-      lastMove = p
-      handleSidebar(x: p.x, yFromTop: size.height - p.y, size: size)
     }
-    handleTopBar(yFromTop: size.height - p.y, size: size)
+    if needsTopBar { handleTopBar(yFromTop: size.height - p.y, size: size) }
   }
 
   // MARK: Sidebar
 
   // Pointer action: sidebar-edge
   private func handleSidebar(x: CGFloat, yFromTop: CGFloat, size: CGSize) {
-    guard layout.leftPanelFloatingEnabled else { cancelSidebarTimers(); return }
+    guard layout.leftPanelFloatingEnabled else {
+      revealedByHover = false
+      cancelSidebarTimers()
+      return
+    }
     let inside = yFromTop >= 0 && yFromTop <= size.height
     if !layout.showLeftPanel {
       if x <= 1 && x >= -200 && inside {
-        restTask?.cancel()
-        restTask = delayed(.milliseconds(50)) { [weak self] in self?.reveal() }
+        restWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+          MainActor.assumeIsolated { self?.reveal() }
+        }
+        restWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50), execute: work)
         if maxTask == nil { maxTask = delayed(.milliseconds(500)) { [weak self] in self?.reveal() } }
       } else {
         cancelSidebarTimers()
@@ -142,7 +155,7 @@ final class EdgeRevealController {
   }
 
   private func cancelSidebarTimers() {
-    restTask?.cancel(); restTask = nil
+    restWork?.cancel(); restWork = nil
     maxTask?.cancel(); maxTask = nil
   }
 
@@ -264,6 +277,7 @@ final class EdgeRevealController {
 
   // Pointer action: top-bar-edge
   private func handleTopBar(yFromTop: CGFloat, size: CGSize) {
+    guard app.isFullScreen || layout.topBarFloating || layout.shiftTopBar else { return }
     let hasNotch = (window?.screen?.safeAreaInsets.top ?? 0) > 0
     handleMenuBarShift(yFromTop: yFromTop, hasNotch: hasNotch)
     guard layout.topBarFloating else { return }
@@ -304,9 +318,11 @@ final class EdgeRevealController {
 }
 
 extension AppState {
-  /// Pages under the revealed floating sidebar's panel or a modal don't get hover events (old `_ignoresMouseMoveEvents`).
+  /// Pages under the revealed floating sidebar's panel, a modal or the pointer on a Tips card don't get hover events
+  /// (old `_ignoresMouseMoveEvents`).
   func updateMouseShield() {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
+      || pointerOnHintCard
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
       runtime.browser(for: tab)?.setIgnoresMouseMoves(covered)
     }

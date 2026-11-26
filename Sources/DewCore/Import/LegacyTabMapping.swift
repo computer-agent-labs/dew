@@ -13,7 +13,6 @@ struct LegacyRawTab: Sendable, Equatable {
   var locked = false
   var lockedURL: String?
   var collapseChildren = false
-  var snoozeDate: Date?
   /// `ZTAB.ZPARENT` (a `Z_PK`, possibly of a tab in another workspace or of a skipped tab).
   var parentPK: Int64?
   /// `ZTAB.ZREPORTDATA IS NOT NULL` (false when the column does not exist in an older SigmaOS store).
@@ -52,15 +51,14 @@ enum LegacyTabMapping {
   ///    SigmaOS (`BrowserTab.parent`).
   /// 2. `sigmaos-history://…?urls=…&current=N` becomes `urls[N]` (the page it was showing); the
   ///    per-entry form `?url=…` becomes that URL. A wrapper with no URL is skipped.
-  /// 3. Each tab is put in one of the four lists (`LegacyTabList`, relative to `now`); expired snooze
-  ///    dates are cleared.
+  /// 3. Each tab is put in one of the lists (`LegacyTabList`). A snoozed tab is an ordinary one.
   /// 4. A parent link is kept only when the parent was imported, is in the same workspace and in the
-  ///    same list; otherwise the child is detached, as SigmaOS did when snoozing. Cycles are broken.
+  ///    same list; otherwise the child is detached. Cycles are broken.
   /// 5. Depth is at most 1: a grandchild is re-attached to its root ancestor, like `makeSubtab`
   ///    re-parents the children of a new subtab.
   /// 6. Children are placed contiguously after their parent, in their original relative order;
   ///    roots keep their original relative order.
-  static func map(_ rawTabs: [LegacyRawTab], now: Date) -> Output {
+  static func map(_ rawTabs: [LegacyRawTab]) -> Output {
     var output = Output()
 
     // 1–3: filter and clean.
@@ -89,8 +87,7 @@ enum LegacyTabMapping {
         case .unresolvable: raw.lockedURL = nil
         }
       }
-      if let snoozeDate = raw.snoozeDate, snoozeDate <= now { raw.snoozeDate = nil }
-      listByPK[raw.pk] = list(isShared: raw.isShared, snoozeDate: raw.snoozeDate, displayInSideView: raw.displayInSideView, now: now)
+      listByPK[raw.pk] = list(isShared: raw.isShared, displayInSideView: raw.displayInSideView)
       kept.append(raw)
     }
 
@@ -167,7 +164,6 @@ enum LegacyTabMapping {
         locked: raw.locked,
         lockedURL: raw.lockedURL,
         collapseChildren: raw.collapseChildren,
-        snoozeDate: raw.snoozeDate,
         parentID: rootParentOf[pk].flatMap { rawByPK[$0]?.id },
         list: list
       )
@@ -201,10 +197,9 @@ enum LegacyTabMapping {
     return .unresolvable
   }
 
-  /// List membership with the precedence shared > snoozed > side > primary.
-  static func list(isShared: Bool, snoozeDate: Date?, displayInSideView: Bool, now: Date) -> LegacyTabList {
+  /// List membership with the precedence shared > side > primary.
+  static func list(isShared: Bool, displayInSideView: Bool) -> LegacyTabList {
     if isShared { return .shared }
-    if let snoozeDate, snoozeDate > now { return .snoozed }
     if displayInSideView { return .side }
     return .primary
   }

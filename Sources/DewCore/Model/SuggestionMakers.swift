@@ -75,7 +75,7 @@ public final class LinkRuleSuggestions: SuggestionMaker {
       let times = log.times(signal, at: date)
       // A rule that already sends this host's links somewhere: the host is in its text, or its text in the host
       // ("google.com" covers docs.google.com).
-      guard times >= 3, let ws = library.workspaces.first(where: { $0.id == id }), !ws.isPrivate, !ws.isSpecial,
+      guard times >= 3, let ws = library.workspaces.first(where: { $0.id == id }), !ws.isPrivate, !ws.isBuiltIn,
             !library.linkRules.contains(where: { $0.comparedText.contains(host) || host.contains($0.comparedText) }) else { continue }
       let title = ws.displayTitle
       out.append((times, Suggestion(id: "\(Self.kind)|\(host)|\(id.uuidString)", kind: Self.kind, title: "Open \(host) links in \(title)?",

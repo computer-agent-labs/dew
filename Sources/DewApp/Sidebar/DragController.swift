@@ -37,12 +37,15 @@ final class DragController {
 
   func beginTabDrag(_ tab: BrowserTab) {
     guard !app.sidebar.isDragging, let window, tab.workspace != nil else { return }
+    // A thread's chat stays first in its folder, in Agents: it isn't picked up.
+    if tab.dewPage == .agentThread, tab.workspace?.isAgents == true { return }
     notePickUp(inList: tabList?.rowIndex(ofTab: tab.id) != nil)
     let session = attachTabDrag(tab)
     app.layout.isDraggingSidebarItem = true
     // Open the split-screen drop target in hover mode for main tabs (restored at the end). Not for a page of another
     // workspace (dragged out of a hovered one's list): the split screen on screen is the current workspace's.
-    if !tab.displayInSideView && !app.rightPanel.showing && tab.workspace === app.currentWorkspace {
+    // (Not in Agents: its split screen is the page beside a thread's chat, which a click opens.)
+    if !tab.displayInSideView && !app.rightPanel.showing && tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true {
       app.rightPanel.showHover = true
       app.rightPanel.showing = true
       session.openedSplitScreenForDrag = true
@@ -52,10 +55,37 @@ final class DragController {
     if let event = NSApp.currentEvent, event.type == .leftMouseDragged { handleDragged(event) }
   }
 
+  /// A page picked up by its title in the top bar (`PageAddressHandleNSView`): the same drag as from
+  /// its row. The other pane takes it (`registryHit`): the side page goes to Main on the main card, the main page to the
+  /// split screen on the side card, or on the drop area that comes in on the right while the split screen is closed
+  /// (`beginTabDrag`). Nothing in the list was picked up: no pick-up band or lock wait there. Returns whether the drag
+  /// started. `from`: where the title is (window, top-left): the page's row comes off it (`liftOff`), and the title leaves
+  /// the bar meanwhile (`TitleBarPill`), so the bar's title turns into the row the pointer carries.
+  @discardableResult
+  func beginAddressDrag(_ tab: BrowserTab, from title: CGRect? = nil) -> Bool {
+    guard Self.addressCarries(tab, app: app) else { return false }
+    if app.sidebar.tabDrag?.draggingTab === tab { return true }
+    // Before the drag tracks its first event.
+    app.sidebar.addressDragTabID = tab.id
+    beginTabDrag(tab)
+    guard app.sidebar.tabDrag?.draggingTab === tab else {
+      app.sidebar.addressDragTabID = nil
+      return false
+    }
+    pickUpBand = nil
+    lockArmsAbove = nil
+    if let title, let window, let content = window.contentView {
+      let inWindow = NSRect(x: title.minX, y: content.bounds.height - title.maxY, width: title.width, height: title.height)
+      panel?.liftOff(from: window.convertToScreen(inWindow))
+    }
+    return true
+  }
+
   /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
   /// (no workspace tile, split screen, applets or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
-    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace,
+    // A thread's folder in Agents isn't moved by hand: the sections follow the threads.
+    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true,
           let session = TabDragSession(draggingFolder: folder) else { return }
     beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol,
                                              open: !folder.isCollapsed))
@@ -214,7 +244,11 @@ final class DragController {
   /// does: a slot in the list, or one lit target with no slot; over no target, neither (the page back
   /// in its place) and a release does nothing.
   private func trackTabDrag(_ session: TabDragSession, at point: CGPoint, outside: Bool, otherTargets: Bool) {
-    if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
+    // A page carried by its title never goes out to a mini-window: the bar runs along the window's top, and a short drag
+    // up from it, as a window's title is dragged, leaves the window. Out there it's over no target, and a release does
+    // nothing (a floating sidebar parked past the window's edge stays out of reach too).
+    let outsideWindow = outside && app.sidebar.addressDragTabID == nil
+    if session.isOutsideWindow != outsideWindow { session.isOutsideWindow = outsideWindow }
     guard !outside else {
       session.leaveTargets()
       if session.keptEmpty != nil { session.keptEmpty = nil }
@@ -245,6 +279,7 @@ final class DragController {
       if band.contains(point.y), pickUpHolds(), !edgeScroll.isScrolling, listTakesIt, let tabList, tabList.isInRowsColumn(point),
          let i = tabList.rowIndex(ofDragged: session), let row = tabList.row(at: i), let frame = tabList.rowRectInWindow(i) {
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        session.clearAttach()
         let indent = row.isInFolder ? FolderMetrics.indent : 0
         if session.updateHorizontal(fractionX: max(0, Double((point.x - frame.minX - indent) / max(1, frame.width - indent)))) {
           performHaptic()
@@ -256,7 +291,20 @@ final class DragController {
     }
     // A folder or divider only moves in Main.
     let groupDrag = session.movesGroup
-    if listTakesIt, let hit = tabListHit(point) {
+    if listTakesIt, app.currentWorkspace?.isAgents == true, let hit = tabListHit(point) {
+      // Agents: a page lands only among its own thread's pages, under its chat; no drop merges
+      // threads, moves a chat, or reorders the sections (`AgentHub.accepts`). Not as a subpage there.
+      if !groupDrag, case .tab(let tab, _) = hit.row.kind,
+         AgentHub.accepts(session, over: tab, above: hit.fractionY < 0.5, library: app.library) {
+        if session.hoveredTarget != nil { session.hoveredTarget = nil }
+        haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
+        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+      } else {
+        session.leaveTargets()
+      }
+    } else if listTakesIt, let hit = tabListHit(point) {
+      // Attaching only over a page's row (`attachHolds`).
+      if case .tab = hit.row.kind {} else { session.clearAttach() }
       switch hit.row.kind {
       case .emptyDropArea where groupDrag:
         session.leaveTargets()
@@ -268,6 +316,9 @@ final class DragController {
         session.leaveTargets()
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
+      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, haptic: &haptic):
+        // A side page over the middle of a main page's row: that row lit, the list as it was.
+        break
       case .tab(let tab, _):
         // The page's own row, shown in its target's slot (the Locked section's end, which took "Drop here to lock"'s
         // place, or under a New Page button): still that target, lit.
@@ -322,6 +373,9 @@ final class DragController {
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
+      case .newChat, .hubHeader:
+        // Agents' own rows (handled above): no target.
+        session.leaveTargets()
       }
     } else if otherTargets, let target = registryHit(point), acceptsDrop(of: session.draggingTab, on: target) {
       haptic = session.enter(target)
@@ -330,6 +384,39 @@ final class DragController {
     }
     if haptic { performHaptic() }
     highlightTile(session.hoveredTarget)
+  }
+
+  /// A page held over the middle of a main page's row would attach to it (`TabDragSession.updateAttach`); anywhere else
+  /// it's no longer attaching. True while it's over such a middle (the slot stays as it was). Held but not yet attaching,
+  /// the pointer is tracked again once the hold is up, so a still pointer pairs too.
+  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, haptic: inout Bool) -> Bool {
+    // The list scrolling under the page (held on its edge): rows pass under it, none to pair with. Nor on the empty Side
+    // section's label, which stands for Main's end (`keptEmpty`): no row is under the pointer there.
+    if edgeScroll.isScrolling || session.keptEmpty != nil {
+      if session.attachTarget != nil { haptic = true }
+      session.clearAttach()
+      return false
+    }
+    let actions = app.actions
+    let held = session.updateAttach(over: tab, fractionY: fractionY) { actions.canAttach($0, to: $1) }
+    if held.changed { haptic = true }
+    if held.holding, !held.attaching { retrack(session, after: held.waitLeft) }
+    // No slot yet (it came from another target): the row's halves give it one first, then it's held there.
+    if held.holding, !held.attaching, session.draggedPosition == nil { return false }
+    return held.holding
+  }
+
+  /// Tracks the pointer again when the hold over a row's middle is up (`TabDragSession.attachDwell`): the last one asked
+  /// for runs, the ones before it do nothing.
+  private func retrack(_ session: TabDragSession, after wait: TimeInterval) {
+    attachRetrack += 1
+    let ask = attachRetrack
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait + 0.01) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.attachRetrack == ask, self.app.sidebar.tabDrag === session, let last = self.lastDragPoint else { return }
+        self.track(at: last.point, outside: last.outside)
+      }
+    }
   }
 
   /// An applet tile: over the applets it moves between places; off them it's being unpinned
@@ -479,6 +566,8 @@ final class DragController {
 
   /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
   private var lastDragPoint: (point: CGPoint, outside: Bool)?
+  /// The latest track asked for when a hold over a row's middle is up (`retrack(_:after:)`).
+  private var attachRetrack = 0
   private var edgeScroll = DragEdgeScroll.Tracker()
   /// The part of the list scrolling under the page held on its edge, and how fast (`DragEdgeScroll`).
   private var edgeScrollVelocity: (part: Int, velocity: CGFloat)?
@@ -566,7 +655,12 @@ final class DragController {
 
   /// A workspace tile across the private browsing boundary is no target for the page (`BrowserActions.canMove`).
   private func acceptsDrop(of tab: BrowserTab, on target: SidebarDropTarget) -> Bool {
-    guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else { return true }
+    guard case .workspace(let id) = target, let workspace = app.library.workspace(withID: id) else {
+      // From Agents, only out to another workspace: its split screen and applets take no page by drag.
+      return tab.workspace?.isAgents != true
+    }
+    // Agents holds threads' pages: another workspace's page isn't dropped into it.
+    if workspace.isAgents { return false }
     return app.actions.canMove(tab, to: workspace)
   }
 
@@ -594,20 +688,29 @@ final class DragController {
   /// (`StickySectionHeader`).
   private func tabListHit(_ point: CGPoint) -> ListHit? {
     guard let window, let tabList, let content = window.contentView else { return nil }
+    // Check Main's stuck "Drop here to lock" / hairline BEFORE edge-scroll clamping and shifted scroll-view bounds,
+    // because `container.main.scroll` shifts down while the stuck drop box is expanded.
+    let rawWindowPoint = NSPoint(x: point.x, y: content.bounds.height - point.y)
+    if let mainTable = tabList.table, let stuckRow = tabList.stuckLabelHit(at: rawWindowPoint, in: mainTable) {
+      let localX = mainTable.convert(rawWindowPoint, from: nil).x - mainTable.bounds.minX
+      return ListHit(row: stuckRow, fractionY: 0.5, localX: localX, width: mainTable.bounds.width)
+    }
     // Past the list's edge in a scroll zone, or on the Side section's label: on the rows there (`dragHitY`).
     let windowPoint = NSPoint(x: point.x, y: content.bounds.height - tabList.dragHitY(point.y, zone: edgeScroll.currentZone))
     for table in tabList.tables {
       guard let scroll = table.enclosingScrollView, !scroll.isHidden else { continue }
       var local = table.convert(windowPoint, from: nil)
-      let inScroll = scroll.convert(windowPoint, from: nil)
-      // Over the rows, not the room the scroll view leaves beside them for a selected page's shadow.
-      guard scroll.bounds.contains(inScroll), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
+      // Route against the stationary part frame (not the shifted scroll frame) so Main's lock-drop shift never steals Side.
+      guard tabList.containsPart(of: table, at: windowPoint), local.x >= table.bounds.minX, local.x < table.bounds.maxX else { continue }
       // A section's label stuck on the part's top edge is the top of its section too: the top edge of the first row
       // wholly under it (the rows under the label are hidden, and the one it cuts would put the slot half under it).
       var underHeader = false
       // (The title stuck alone over locked pages too: the slot shows right above the locked page under it, and a release
       // there locks the page. Taken as the title in its place, New Page far down the list, the list jumped to it.)
       if let labelBottom = tabList.stuckLabelBottom(in: table), local.y < labelBottom {
+        if let stuckRow = tabList.stuckLabelHit(at: windowPoint, in: table) {
+          return ListHit(row: stuckRow, fractionY: 0.5, localX: local.x - table.bounds.minX, width: table.bounds.width)
+        }
         let cut = table.row(at: NSPoint(x: local.x, y: labelBottom + 0.5))
         let whole = cut >= 0 && table.rect(ofRow: cut).minY < labelBottom - 0.5 && cut + 1 < table.numberOfRows ? cut + 1 : cut
         local.y = whole >= 0 ? table.rect(ofRow: whole).minY + 0.5 : labelBottom + 0.5
@@ -668,7 +771,31 @@ final class DragController {
     if let (id, _) = frames.workspace(at: point), id != source?.id, app.library.workspace(withID: id) != nil {
       return .workspace(id)
     }
+    // The other pane's card, with the split screen open (picked up by its title or its row): the main card sends a side
+    // page to Main (⇧←), the side card a main page to the split screen (⇧→). Last, so the floating sidebar's tiles, "+"
+    // and applets over a card stay theirs.
+    if let tab = app.sidebar.tabDrag?.draggingTab, Self.otherPaneTakes(tab, app: app) {
+      if tab.displayInSideView, let f = frames.mainCard, f.contains(point) { return .splitScreen(toSide: false) }
+      if !tab.displayInSideView, let f = frames.sideCard, f.contains(point) { return .splitScreen(toSide: true) }
+    }
     return nil
+  }
+
+  /// Whether the other pane's card takes `tab` dragged over it (`PaneDropTarget`): a page of the current workspace
+  /// (not Agents'; not a folder or divider, which only moves in the list), with the split screen open on a page or its
+  /// home (not Dew Agent, Downloads or an extension's panel, which a drop would replace; not the drop area of a closed one,
+  /// `showHover`).
+  static func otherPaneTakes(_ tab: BrowserTab, app: AppState) -> Bool {
+    tab.workspace === app.currentWorkspace && tab.workspace?.isAgents != true && app.sidebar.tabDrag?.movesGroup != true
+      && app.rightPanel.showing && !app.rightPanel.showHover && [.sideWebView, .home].contains(app.rightPanel.sideViewType)
+  }
+
+  /// Whether a page's title in the top bar carries it (`beginAddressDrag`): the page a pane of the current workspace
+  /// shows, not in Agents (its split screen is the page beside a thread's chat). The main page with the split screen
+  /// closed too: the drop area comes in on the right.
+  static func addressCarries(_ tab: BrowserTab, app: AppState) -> Bool {
+    guard let workspace = app.currentWorkspace, tab.workspace === workspace, !workspace.isAgents else { return false }
+    return tab.displayInSideView ? app.splitScreenShowsSideTab && workspace.secondaryTab === tab : workspace.primaryTab === tab
   }
 
   // MARK: Drop
@@ -722,7 +849,8 @@ final class DragController {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
           }
         case nil:
-          if session.draggedPosition != nil { TabDropResolver.dropOnList(session, actions: actions) }
+          // (A lit main page's row takes a side page even with no slot in the list: `TabDragSession.attachTarget`.)
+          if session.draggedPosition != nil || session.pairOnDrop != nil { TabDropResolver.dropOnList(session, actions: actions) }
         }
       }
     } else if let session = app.sidebar.workspaceDrag {
@@ -812,6 +940,7 @@ final class DragController {
       }
     }
     highlightTile(nil)
+    if app.sidebar.addressDragTabID != nil { app.sidebar.addressDragTabID = nil }
     detachTabDrag()
     if app.sidebar.workspaceDrag != nil { app.sidebar.workspaceDrag = nil }
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
@@ -998,6 +1127,38 @@ class DragPreviewPanelBase: NSPanel {
     self.cursorOffsetFromTop = cursorOffsetFromTop
     if frame.size != size { setContentSize(size) }
     scaler.frame = mover.bounds
+    mover.layer?.removeAnimation(forKey: Self.liftOffKey)
+  }
+
+  private static let liftOffKey = "liftOff"
+
+  /// The preview comes off `rect` (on screen): it starts there, its card's middle on `rect`'s, half see-through, and
+  /// glides to the pointer in a moment (the side page's address turning into its row as it's pulled off the top bar,
+  /// `DragController.beginAddressDrag`). The panel grows evenly round the pointer to hold the way (the preview stays
+  /// centred in it), for the rest of this drag. Not with Reduce Motion or animations off: the preview is at the pointer.
+  final func liftOff(from rect: CGRect) {
+    guard !Motion.reduceMotion, Motion.animationsAllowed, isVisible, let layer = mover.layer else { return }
+    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
+    let dx = rect.midX - cursor.x, dy = rect.midY - cursor.y
+    guard abs(dx) > 0.5 || abs(dy) > 0.5 else { return }
+    let margin = ceil(max(abs(dx), abs(dy))) + 2
+    cursorOffsetFromTop += margin
+    setContentSize(NSSize(width: frame.width + 2 * margin, height: frame.height + 2 * margin))
+    scaler.frame = mover.bounds
+    follow(cursor)
+    let duration = Motion.duration(0.24)
+    let ease = CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.25, 1)
+    let move = CABasicAnimation(keyPath: "transform")
+    move.fromValue = CATransform3DMakeTranslation(dx, dy, 0)
+    move.toValue = CATransform3DIdentity
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0.4
+    fade.toValue = 1
+    let group = CAAnimationGroup()
+    group.animations = [move, fade]
+    group.duration = duration  // motion: Motion.duration above
+    group.timingFunction = ease
+    layer.add(group, forKey: Self.liftOffKey)
   }
 
   /// Swallowed by a closed folder (the drop-in, `FolderDropIn`): the preview shrinks into the folder's icon (`target`,

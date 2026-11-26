@@ -3,7 +3,7 @@ import Foundation
 import IOKit.ps
 import os
 
-/// Keeps the samples and the journal: the last 24 hours in memory, and in `<profile>/Diagnostics/flight.jsonl`, one JSON
+/// Keeps the samples, the journal and the main-thread freezes (`MainFreeze`): the last 24 hours in memory, and in `<profile>/Diagnostics/flight.jsonl`, one JSON
 /// object a line. What's new is appended every 5 minutes and at quit (a crash loses at most 5 minutes, and a write is a
 /// few KB, not the whole day); the file is rewritten with only the last 24 hours once a launch, and when a run has
 /// appended 4 MB. It also keeps when this account's data was open (`spans`): Crashpad's dumps and this run's log are the
@@ -20,6 +20,8 @@ public final class FlightRecorder {
 
   public let journal: FlightJournal
   public private(set) var samples: [HealthSample] = []
+  /// Main-thread freezes the engine recorded, oldest first (at most 6 an hour: the engine's limit).
+  public private(set) var freezes: [MainFreeze] = []
   public let file: URL?
   /// Earlier times this account's data was open (from the file), within the last 24 hours; the current one is
   /// `openedAt` until now.
@@ -33,6 +35,7 @@ public final class FlightRecorder {
   private var lastWrite: Date
   private var savedSamplesUpTo: Date = .distantPast
   private var savedEventsUpTo: Date = .distantPast
+  private var savedFreezesUpTo: Date = .distantPast
   private var appended = 0
   /// Another account's data opened (or Dew is quitting): a load still reading the file off the main thread doesn't
   /// merge it into the shared journal or rewrite the file when it comes back (`apply`).
@@ -55,13 +58,14 @@ public final class FlightRecorder {
     self.openedBySwitch = openedBySwitch
   }
 
-  /// One line of the file: a sample, an event, or a span of this account's data being open (`[start, until]`; the last
+  /// One line of the file: a sample, an event, a main-thread freeze (`f`), or a span of this account's data being open (`[start, until]`; the last
   /// line for a start wins). `closed`: the span ended there (Dew quit, or another account's data opened). An unclosed
   /// one ended in a crash or a force-quit, up to `writeEvery` after its last line, so it reaches that far. `sw`: it
   /// opened in place of another account's data (its first `switchGrace` seconds aren't this account's).
   struct Line: Codable, Sendable {
     var s: HealthSample?
     var e: JournalEvent?
+    var f: MainFreeze?
     var span: [Double]?
     var closed: Bool?
     var sw: Bool?
@@ -86,6 +90,7 @@ public final class FlightRecorder {
   struct Parsed: Sendable {
     var samples: [HealthSample] = []
     var events: [JournalEvent] = []
+    var freezes: [MainFreeze] = []
     var spanEnds: [Double: SpanEnd] = [:]
   }
   struct SpanEnd: Sendable { var end: Double; var closed: Bool; var bySwitch: Bool }
@@ -97,6 +102,7 @@ public final class FlightRecorder {
       guard let item = try? decoder.decode(Line.self, from: Data(line)) else { continue }
       if let s = item.s, s.time >= since { out.samples.append(s) }
       if let e = item.e, e.time >= since { out.events.append(e) }
+      if let f = item.f, f.time >= since { out.freezes.append(f) }
       if let span = item.span, span.count == 2 {
         let known = out.spanEnds[span[0]]
         out.spanEnds[span[0]] = SpanEnd(end: max(known?.end ?? 0, span[1]), closed: (known?.closed ?? false) || item.closed == true,
@@ -105,6 +111,7 @@ public final class FlightRecorder {
     }
     out.samples.sort { $0.time < $1.time }
     out.events.sort { $0.time < $1.time }
+    out.freezes.sort { $0.time < $1.time }
     return out
   }
 
@@ -139,6 +146,9 @@ public final class FlightRecorder {
     guard let parsed else { return }
     let firstNow = samples.first?.time ?? .distantFuture
     samples = parsed.samples.filter { $0.time < firstNow } + samples
+    let firstFreeze = freezes.first?.time ?? .distantFuture
+    freezes = parsed.freezes.filter { $0.time < firstFreeze } + freezes
+    savedFreezesUpTo = max(savedFreezesUpTo, parsed.freezes.last?.time ?? .distantPast)
     journal.restore(parsed.events)
     spans = parsed.spanEnds.map { start, info in
       // Unclosed: the run ended in a crash or a force-quit, at most `writeEvery` after its last line (a few seconds on).
@@ -189,6 +199,15 @@ public final class FlightRecorder {
 
   public func samples(since: Date) -> [HealthSample] { samples.filter { $0.time >= since } }
 
+  /// A freeze the engine recorded: kept with the samples, written with the next write.
+  public func add(_ freeze: MainFreeze) {
+    freezes.append(freeze)
+    let since = clock().addingTimeInterval(-Self.kept)
+    if let first = freezes.firstIndex(where: { $0.time >= since }), first > 0 { freezes.removeFirst(first) }
+  }
+
+  public func freezes(since: Date) -> [MainFreeze] { freezes.filter { $0.time >= since } }
+
   /// Appends what's new off the main thread (or rewrites the file, past `compactAfter`).
   public func save() { write(sync: false, closing: false) }
 
@@ -206,11 +225,13 @@ public final class FlightRecorder {
     // On the main thread only what's new is picked (a few samples); encoding and writing are the writer queue's.
     let newSamples = samples.filter { $0.time > savedSamplesUpTo }
     let newEvents = journal.events().filter { $0.time > savedEventsUpTo }
+    let newFreezes = freezes.filter { $0.time > savedFreezesUpTo }
     savedSamplesUpTo = newSamples.last?.time ?? savedSamplesUpTo
     savedEventsUpTo = newEvents.map(\.time).max() ?? savedEventsUpTo
-    let lines = newSamples.map { Line(s: $0) } + newEvents.map { Line(e: $0) } + [currentSpan()]
+    savedFreezesUpTo = newFreezes.map(\.time).max() ?? savedFreezesUpTo
+    let lines = newSamples.map { Line(s: $0) } + newEvents.map { Line(e: $0) } + newFreezes.map { Line(f: $0) } + [currentSpan()]
     // About a kilobyte a line: counted ahead, so the compaction check needn't wait for the encoder.
-    appended += lines.count * 1_000
+    appended += lines.count * 1_000 + newFreezes.count * 8_000  // a freeze's stacks: several kilobytes
     let work = {
       guard let data = Self.encode(lines) else { return }
       Self.append(data, to: file)
@@ -231,10 +252,13 @@ public final class FlightRecorder {
     let events = journal.events(since: since)
     savedSamplesUpTo = samples.last?.time ?? savedSamplesUpTo
     savedEventsUpTo = events.map(\.time).max() ?? savedEventsUpTo
+    let keptFreezes = freezes.filter { $0.time >= since }
+    savedFreezesUpTo = keptFreezes.map(\.time).max() ?? savedFreezesUpTo
     // Earlier spans as loaded (their ends already reach as far as they can): closed, so they aren't extended again.
     let earlier = spans.map { Line(span: [$0.start.timeIntervalSince1970, $0.end.timeIntervalSince1970], closed: true) }
     let start = ContinuousClock.now
-    let lines = samples.filter { $0.time >= since }.map { Line(s: $0) } + events.map { Line(e: $0) } + earlier + [currentSpan()]
+    let lines = samples.filter { $0.time >= since }.map { Line(s: $0) } + events.map { Line(e: $0) } + keptFreezes.map { Line(f: $0) }
+      + earlier + [currentSpan()]
     appended = 0
     let work = {
       guard let data = Self.encode(lines) else { return }

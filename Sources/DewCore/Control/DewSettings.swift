@@ -76,6 +76,12 @@ public enum DewSettings {
     ("dew", .preferDew), ("dew-except-focus", .preferWebsiteInFocusMode), ("website", .preferWebsite),
   ]
 
+  /// The "Preview in the mini-window first" choices (`LinkPreviewMode`), by the picker's words: Always, Links without a
+  /// rule, Never.
+  nonisolated static let linkPreviewNames: [(String, LinkPreviewMode)] = [
+    ("always", .always), ("without-rule", .withoutRule), ("never", .never),
+  ]
+
   public static let all: [DewSetting] = [
     // General
     // Without it, "dark mode" finds only Change color scheme, a command the person runs, so Dew Agent tells them to run it
@@ -130,8 +136,17 @@ public enum DewSettings {
     .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
-    .bool("peek-applet-links", section: "Websites", title: "Peek links from applets", .peekAppletLinks),
+    .bool("peek-applet-links", section: "Websites", title: "Peek links from pinned pages", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
+    .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
+          keywords: "localhost dev server folder project port"),
+    // Pages & Links
+    // Here so Dew Agent's Help can change it, not guess Set waypoints… and say it can't change the preview.
+    DewSetting("link-preview", section: "Pages & Links", title: "Preview in the mini-window first",
+               kind: .choice(linkPreviewNames.map(\.0)),
+               keywords: "links from other apps mini-window miniwindow preview open straight directly skip external",
+               get: { env in linkPreviewNames.first { $0.1 == env.context.linkPreviewMode }?.0 ?? "always" },
+               set: { env, value in env.context.linkPreviewMode = linkPreviewNames.first { $0.0 == value }?.1 ?? .always }),
     // Search
     DewSetting("search-engine", section: "Search", title: "Search engine (a name, or a URL with %s)",
                kind: .text,
@@ -171,6 +186,8 @@ public enum DewSettings {
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
+    .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
+          .playProtectedVideoWithWebKit),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches
@@ -234,7 +251,8 @@ public enum DewSettings {
     case showOnly = "show-only"
   }
 
-  /// The settings Dew Agent may change with a card: General's look and behaviour, Websites' previews and peeks, the search
+  /// The settings Dew Agent may change with a card: General's look and behaviour, Websites' previews and peeks, whether links
+  /// from other apps preview in the mini-window first (not a security switch), the search
   /// engine, the translation language, Shortcuts' mapping, conflicts and modifiers, and Advanced's
   /// performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
   /// sync or anything else a page's injected text would want changed.
@@ -243,7 +261,7 @@ public enum DewSettings {
   public static let helpCardKeys: Set<String> = [
     "theme", "animations", "always-show-top-bar", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
     "locked-pages-first", "downloads-folder",
-    "preview-links", "peek-applet-links", "peek-locked-page-links",
+    "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
@@ -288,10 +306,10 @@ public enum DewSettings {
   }
 
   /// Whether live sync carries the setting to the person's other Macs: the theme, notifications from pages, the
-  /// translation language and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
+  /// translation language, the mini-window preview (the library's record, `LiveSyncRecords.libraryRecord`) and the preference switches that aren't the Mac's own (`LiveSyncRecords.preferencesRecord`),
   /// and the keyboard and search settings but for the override key (`CommandSettings.accountSettings`).
   public static func syncs(_ key: String) -> Bool {
-    if ["theme", "notifications", "translation-language", "tidy-instructions"].contains(key) { return true }
+    if ["theme", "notifications", "translation-language", "tidy-instructions", "link-preview"].contains(key) { return true }
     if key == "override-modifier" { return false }
     if ["search-engine", "shortcut-mapping", "shortcut-conflicts"].contains(key) { return true }
     guard let setting = setting(key) else { return false }

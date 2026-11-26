@@ -97,15 +97,62 @@ final class CommandRegistryTests: XCTestCase {
     }
   }
 
-  func testRemappableOrderMatchesOldRules() {
+  func testRemappableOrderIncludesAllEditableCommands() {
     let remappable = Set(CommandRegistry.standard.remappableOrder)
-    XCTAssertTrue(remappable.contains(.doneMainPage))
-    XCTAssertTrue(remappable.contains(.renameMainPage))
-    XCTAssertFalse(remappable.contains(.newPage), "old id nil")
+    for id: CommandID in [
+      .doneMainPage, .renameMainPage, .newPage, .newPageInSide, .newFolder, .newPrivateWindow, .toggleLockPage,
+      .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive, .nextPageInActive, .previousPageInActive,
+      .toggleFocus, .goToWorkspace(0), .goToPage(0), .goToPage(8), .goToApplet(0),
+      .moveWorkspaceUp, .moveWorkspaceDown, .windowFullscreen, .zoomTextIn, .zoomTextOut,
+      .closePeek, .keepPopupAsPage,
+    ] {
+      XCTAssertTrue(remappable.contains(id), "\(id.rawValue) is remappable")
+    }
     XCTAssertFalse(remappable.contains(.resetAccount), "old id nil")
-    XCTAssertFalse(remappable.contains(.goToWorkspace(0)), "no command-bar row")
-    XCTAssertFalse(remappable.contains(.goToApplet(0)), "no command-bar row")
     XCTAssertFalse(remappable.contains(.smoothScrollDown), "documentation row")
+  }
+
+  func testShortcutSettingsCommandsIncludeShortcutOnlyWithoutClutteringPalette() {
+    let paletteIDs = Set(env.paletteCommands().map(\.id))
+    let settingsIDs = Set(env.shortcutSettingsCommands().map(\.id))
+    for id: CommandID in [
+      .goToWorkspace(0), .goToPage(0), .goToApplet(0), .windowFullscreen, .zoomTextIn, .closePeek, .keepPopupAsPage,
+      .newPageInSide, .toggleLockPage, .doneActivePage, .editActivePageLink, .goBackInActive, .goForwardInActive,
+      .nextPageInActive, .previousPageInActive,
+    ] {
+      XCTAssertFalse(paletteIDs.contains(id), "\(id.rawValue) stays out of ⌘K palette")
+      XCTAssertTrue(settingsIDs.contains(id), "\(id.rawValue) appears in Settings › Shortcuts")
+      XCTAssertNotNil(env.commandTitle(for: id), "\(id.rawValue) has a readable title")
+    }
+    XCTAssertTrue(paletteIDs.contains(.newPrivateWindow))
+  }
+
+  func testNewPrivateWindowGoToPageAndToggleLockPage() {
+    env.run(.newPrivateWindow, keyboardShortcut: true)
+    XCTAssertEqual(context.log.last, "openNewPrivateWindow")
+
+    // Go to page 2 (index 1) and Go to last page (index 8, Chrome's ⌘9).
+    let mainTabs = context.tabs.filter { $0.workspaceID == context.currentWorkspaceID && !$0.isInSideView }
+    XCTAssertGreaterThanOrEqual(mainTabs.count, 3)
+    env.run(.goToPage(1), keyboardShortcut: true)
+    XCTAssertEqual(context.primaryTabID, mainTabs[1].id)
+    env.run(.goToPage(8), keyboardShortcut: true)
+    XCTAssertEqual(context.primaryTabID, mainTabs.last?.id, "index 8 jumps to the last page in the active pane")
+
+    // Toggle lock page locks then unlocks; in Quick it is refused.
+    context.primaryTabID = context.tabs[0].id
+    context.tabs[0].isLocked = false
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertTrue(context.tabs[0].isLocked)
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isLocked)
+    let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                 isSpecial: true, tabCount: 1, isQuick: true)
+    context.workspaces.append(quick)
+    context.tabs[0].workspaceID = quick.id
+    context.currentWorkspaceID = quick.id
+    env.run(.toggleLockPage, keyboardShortcut: true)
+    XCTAssertFalse(context.tabs[0].isLocked, "Quick pages cannot be locked")
   }
 
   func testCategoriesAndSectionTitles() {
@@ -515,28 +562,39 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!
-    XCTAssertEqual(file.items.map(\.title), ["New Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
+    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
     XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
-    XCTAssertEqual(file.items[1].shortcut, Shortcut("w", [.command, .shift]))
+    XCTAssertNil(file.items[1].shortcut, "Modern keeps ⇧⌘N for New Private Workspace")
+    XCTAssertEqual(file.items[2].shortcut, Shortcut("w", [.command, .shift]))
+    env.setMappingMode(.traditional)
+    let classicFile = env.menuBarModel().menus.first { $0.title == "File" }!
+    XCTAssertEqual(classicFile.items[0].shortcut, Shortcut("n", .command))
+    XCTAssertEqual(classicFile.items[1].shortcut, Shortcut("n", [.command, .shift]))
+    XCTAssertEqual(classicFile.items[2].shortcut, Shortcut("w", [.command, .shift]))
   }
 
-  /// The standard items' keys follow remaps too (sweep, 2026-11-18): Edit › Find takes Find in page's keys, and Find
-  /// Next / Previous and Hide Dew / Hide Others give way to a key the person gave a command. They kept ⌘F / ⌘G / ⌘H, which
-  /// won over the person's command while a page's field was typed in (the menu is asked first there).
+  /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide
+  /// Dew / Hide Others, Undo and the paste items give way to a key the person gave a command. Otherwise ⌘F / ⌘G / ⌘H
+  /// would win over the person's command while a page's field is typed in (the menu is asked first there).
   func testStandardMenuKeysFollowRemaps() {
     func item(_ id: String) -> MenuBarModel.Item? { env.menuBarModel().menus.flatMap(\.items).first { $0.id == id } }
     XCTAssertEqual(item("find")?.shortcut, Shortcut("f", .command))
     XCTAssertEqual(item("hide")?.shortcut, Shortcut("h", .command))
     XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
-    XCTAssertEqual(env.menuBarModel().systemKeys, ["findNext": Shortcut("g", .command), "findPrevious": Shortcut("g", [.command, .shift])])
+    XCTAssertEqual(item("pasteWithoutFormatting")?.shortcut, Shortcut("v", [.command, .shift]))
+    XCTAssertEqual(item("pasteAndMatchStyle")?.shortcut, Shortcut("v", [.command, .option, .shift]))
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["undo": Shortcut("z", .command), "findNext": Shortcut("g", .command),
+                                                   "findPrevious": Shortcut("g", [.command, .shift])], "Undo's ⌘Z is Dew's undo's too")
     let before = env.menuBarModel()
 
     env.shortcuts.setShortcuts([Shortcut("f", [.command, .shift])], for: .findText)
-    env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command)], for: .printPage)
+    env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command), Shortcut("z", .command),
+                                Shortcut("v", [.command, .shift])], for: .printPage)
     XCTAssertEqual(item("find")?.shortcut, Shortcut("f", [.command, .shift]), "Find on Find in page's own keys")
     XCTAssertNil(item("hide")?.shortcut, "⌘H is Print's now")
+    XCTAssertNil(item("pasteWithoutFormatting")?.shortcut, "⇧⌘V is Print's now")
     XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))
-    XCTAssertEqual(env.menuBarModel().systemKeys, ["findPrevious": Shortcut("g", [.command, .shift])], "⌘G is Print's now")
+    XCTAssertEqual(env.menuBarModel().systemKeys, ["findPrevious": Shortcut("g", [.command, .shift])], "⌘G and ⌘Z are Print's now")
     XCTAssertFalse(before.canPatch(to: env.menuBarModel()), "the menu is built again with the new keys")
 
     env.shortcuts.resetAll()
@@ -549,7 +607,12 @@ final class CommandRegistryTests: XCTestCase {
   /// out with no page; command-bar rows for the same three.
   func testViewMenuZoomItemsRunTheZoomCommands() {
     let view = { self.env.menuBarModel().menus.first { $0.title == "View" }! }
-    XCTAssertEqual(view().items.map(\.title), ["Actual Size", "Zoom In", "Zoom Out", "", "Enter Full Screen"])
+    XCTAssertEqual(view().items.map(\.title), ["Actual Size", "Zoom In", "Zoom Out", "Fit Page Width", "", "Enter Full Screen"])
+    XCTAssertFalse(env.isMenuCommandEnabled(.fitPageWidth))
+    context.pageWidthFitAvailable = true
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
+    env.performMenuCommand(.fitPageWidth, keyEvent: nil)
+    XCTAssertEqual(context.log.last, "fitPageWidth")
     let ids: [CommandID] = [.zoomReset, .zoomIn, .zoomOut]
     XCTAssertEqual(view().items.prefix(3).map(\.kind), ids.map { .command($0) })
     XCTAssertEqual(view().items.prefix(3).map(\.shortcut), [Shortcut("0", .command), Shortcut("=", .command), Shortcut("-", .command)])
@@ -561,14 +624,25 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("m", [.command, .option])], for: .zoomOut)
     XCTAssertEqual(view().items[2].shortcut, Shortcut("m", [.command, .option]), "a rebind shows in the menu")
 
-    let rows = env.paletteCommands()
+    let rows = env.commandBarCommands()
+    XCTAssertEqual(rows.first { $0.id == .fitPageWidth }?.row.disabled, false)
     XCTAssertEqual(ids.map { id in rows.first { $0.id == id }?.row.title }, ["Actual size", "Zoom in", "Zoom out"])
     XCTAssertEqual(rows.first { $0.id == .zoomOut }?.shortcutStrings, ["command", "option", "m"])
 
     context.popupModalTabID = context.tabs[1].id
     for id in ids { XCTAssertFalse(env.isMenuCommandEnabled(id), "a popup's mapping has no zoom: not the page under it") }
     XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
+    XCTAssertFalse(env.isMenuCommandEnabled(.fitPageWidth))
+    context.popupModalIsPeek = true
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
+    env.performMenuCommand(.fitPageWidth, keyEvent: nil)
+    XCTAssertEqual(context.log.last, "fitPageWidth")
+    context.popupModalIsPeek = false
     context.popupModalTabID = nil
+
+    context.secondaryTabID = context.tabs[1].id
+    context.focusedArea = .secondary
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
 
     // Print follows the page it prints (the active one): a mini-window's with no page in the main window.
     context.primaryTabID = nil
@@ -577,6 +651,7 @@ final class CommandRegistryTests: XCTestCase {
     context.miniWindowTabID = context.tabs[1].id
     XCTAssertTrue(env.isMenuCommandEnabled(.printPage))
     XCTAssertTrue(env.isMenuCommandEnabled(.zoomOut))
+    XCTAssertTrue(env.isMenuCommandEnabled(.fitPageWidth))
     context.miniWindowTabID = nil
     XCTAssertFalse(env.isMenuCommandEnabled(.printPage))
     for id in ids {

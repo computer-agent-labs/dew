@@ -5,12 +5,15 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   case google
   case chatGPT, perplexity
   case duckDuckGo, ecosia, bing
+  /// Brave Search. Kept by its template, as a custom engine is (`braveTemplate`), so a Mac on an older Dew that syncs
+  /// this choice reads it as a working custom engine rather than an unknown name.
+  case brave
   case youtube, googleImages, googleMaps, wikipedia, amazon, twitter, gmail
   case exa
   case custom(String)
 
   public static var allCases: [SearchEngine] {
-    [.google, .chatGPT, .perplexity, .duckDuckGo, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa, .custom("")]
+    [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa, .custom("")]
   }
 
   public init(rawValue: String) {
@@ -29,6 +32,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case "gmail": self = .gmail
     case "perplexity": self = .perplexity
     case "exa": self = .exa
+    case Self.braveTemplate: self = .brave
     default: self = .custom(rawValue)
     }
   }
@@ -49,6 +53,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "twitter"
     case .gmail: return "gmail"
     case .exa: return "exa"
+    case .brave: return Self.braveTemplate
     // Saved before `%s` was read (as `…q=%s[searchTerms]`): searched for "%s" and the words. Kept as `%s`.
     case .custom(let template): return template.replacingOccurrences(of: Self.placeholder + Self.legacyPlaceholder, with: Self.placeholder)
     }
@@ -58,6 +63,12 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   public static let placeholder = "%s"
   /// What custom engines were saved with before, and the built-in templates still are: read wherever `%s` is.
   public static let legacyPlaceholder = "[searchTerms]"
+
+  /// Brave Search's address (Chromium's own entry for it, `prepopulated_engines.json`), which is also its saved value.
+  static let braveTemplate = "https://search.brave.com/search?q=[searchTerms]"
+
+  /// The engines setup offers, two to a row (Brave Search instead of Ecosia, which stays in Settings).
+  public static let setupChoices: [SearchEngine] = [.google, .chatGPT, .perplexity, .duckDuckGo, .brave, .bing]
 
   public init(from decoder: any Decoder) throws {
     self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
@@ -71,7 +82,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   /// Engines offered in "Change search engine".
   public var usableAsDefault: Bool {
     switch self {
-    case .google, .chatGPT, .perplexity, .duckDuckGo, .ecosia, .bing, .custom: return true
+    case .google, .chatGPT, .perplexity, .duckDuckGo, .brave, .ecosia, .bing, .custom: return true
     default: return false
     }
   }
@@ -92,6 +103,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     switch self {
     case .googleImages: return "Google Images"
     case .googleMaps: return "Google Maps"
+    case .brave: return "Brave Search"
     case .custom: return URL(string: searchURLTemplate)?.websiteName?.capitalizingFirstLetter() ?? "Custom"
     default: return rawValue.capitalizingFirstLetter()
     }
@@ -102,8 +114,10 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
   public var searchURLTemplate: String {
     switch self {
     case .google: return "https://www.google.com/search?q=[searchTerms]"
-    case .chatGPT: return "https://chatgpt.com/?hints=search&q=[searchTerms]"
-    case .perplexity: return "https://www.perplexity.ai/search?q=[searchTerms]"
+    // ChatGPT: as OpenAI's own ChatGPT search extension sends it (1.11, 2026): the question asked at once, with search.
+    case .chatGPT: return "https://chatgpt.com/?q=[searchTerms]&hints=search"
+    // Perplexity: a new search straight away (`/search?q=` now only redirects here, 2026-11-19).
+    case .perplexity: return "https://www.perplexity.ai/search/new?q=[searchTerms]"
     case .duckDuckGo: return "https://duckduckgo.com/?q=[searchTerms]"
     case .ecosia: return "https://www.ecosia.org/search?q=[searchTerms]"
     case .bing: return "https://www.bing.com/search?q=[searchTerms]"
@@ -115,6 +129,7 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     case .twitter: return "https://twitter.com/search?q=[searchTerms]"
     case .gmail: return "https://mail.google.com/mail/u/1/#search/[searchTerms]"
     case .exa: return "https://www.exa.ai/search?q=[searchTerms]"
+    case .brave: return Self.braveTemplate
     case .custom: return rawValue.replacingOccurrences(of: Self.placeholder, with: Self.legacyPlaceholder)
     }
   }

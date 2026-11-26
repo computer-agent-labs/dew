@@ -22,7 +22,7 @@ struct FolderCardSlice: View {
     let dark = colorScheme == .dark
     let open: CGFloat = -8
     shape
-      .fill(palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0))
+      .fill(edges.tinted ? palette.frameHighlight.opacity(0.6) : .clear)
       .overlay {
         if edges.tinted {
           shape.stroke(Color.black.opacity(dark ? 0.55 : 0.13), lineWidth: 3)
@@ -232,7 +232,8 @@ struct FolderRowView: View {
   private var dragged: TabDragSession? { app.sidebar.tabDrag.flatMap { $0.draggedFolder === folder ? $0 : nil } }
 
   var body: some View {
-    Button { app.actions.toggleCollapse(folder) } label: {
+    // A thread's folder in Agents opens its chat; its caret opens and closes it.
+    Button { if !app.actions.openHubFolder(folder) { app.actions.toggleCollapse(folder) } else { app.refreshDisplayedTabs() } } label: {
       // Pointer action: folder-drag
       label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
         if !isRenaming { app.dragController.beginFolderDrag(folder) }
@@ -307,6 +308,9 @@ struct FolderRowView: View {
           .tabActionStyle(.icon, hovering: $hoveringCaret)
           .animationWrapper(.interactiveSpring(), value: folder.isCollapsed)
           .frame(width: Metrics.leftIconWidth)
+          // In Agents the row opens the thread's chat: the caret alone opens and closes the folder (elsewhere the row's
+          // click does, and this gesture is off).
+          .highPriorityGesture(TapGesture().onEnded { app.actions.toggleCollapse(folder) }, including: isThreadFolder ? .all : .subviews)
           .e2eFrame("folderRow.caret.\(folder.id.uuidString)")
         FolderItemIcon(icon: folder.icon, fallback: PageFolder.defaultSymbol, size: Metrics.faviconSize + 2,
                        tint: palette.accent, open: !folder.isCollapsed)
@@ -339,8 +343,10 @@ struct FolderRowView: View {
 
   private var title: some View {
     let count = folder.isCollapsed ? FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app) : 0
+    // A thread's folder in Agents: "Dew Agent · " quiet before its words.
+    let agentName = isThreadFolder ? app.library.agentThread(folder: folder.id)?.agentName : nil
     return HStack(spacing: 5) {
-      Text(folder.displayName)
+      threadTitleText(folder.displayName, agentName: agentName)
         .font(.body.weight(.semibold))
         // A step under the workspace title (15 pt semibold), still over its pages.
         .opacity(0.85)
@@ -353,6 +359,9 @@ struct FolderRowView: View {
       if folder.isCollapsed { FolderCountLabel(count: count, onDivider: false).layoutPriority(1) }
     }
   }
+
+  /// A thread's folder in Agents (`AgentThread.folderID`).
+  private var isThreadFolder: Bool { folder.workspace?.isAgents == true && app.library.agentThread(folder: folder.id) != nil }
 
   @ViewBuilder
   private var actions: some View {
@@ -715,7 +724,7 @@ struct FolderPageMenuItems: View {
       }
       // Folders in other workspaces too (Arc: "move it to a Folder in any space"); not across the private boundary.
       let elsewhere = app.library.visibleWorkspaces.filter {
-        $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+        $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
       }
       MoveToFolderMenu(folders: FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }, asDividerTitle: "As a New Divider",
                        here: workspace, elsewhere: elsewhere,
@@ -732,7 +741,9 @@ struct FolderPageMenuItems: View {
   /// A new folder (a divider when they're all in one folder) holding the pages, its name ready to type.
   private func group(_ roots: [BrowserTab]) {
     switch app.actions.group(roots) {
-    case .folder(let folder)?: app.sidebar.renamingFolderItemID = folder.id
+    case .folder(let folder)?:
+      app.sidebar.renamingFolderItemID = folder.id
+      app.actions.hints.signal(.folderMade)
     case .divider(let divider)?: app.sidebar.renamingFolderItemID = divider.id
     case nil: break
     }
@@ -836,3 +847,11 @@ struct FolderIconPicker: View {
 
 // MARK: - Right-click on the list's empty space
 
+
+/// A thread's name as a `Text` (`AgentThreadTitle` draws it in AppKit): the agent's name and " · " in `prefixColor`, its
+/// words in the colour the view gives the text, so the words read first.
+private func threadTitleText(_ name: String, agentName: String?, prefixColor: Color = .secondary) -> Text {
+  let shown = AgentThreadTitle.shown(name, agentName: agentName)
+  guard let agentName, let parts = AgentThreadTitle.parts(shown, agentName: agentName) else { return Text(verbatim: shown) }
+  return Text("\(Text(verbatim: parts.prefix).foregroundColor(prefixColor))\(Text(verbatim: parts.words))")
+}

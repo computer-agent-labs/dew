@@ -56,7 +56,7 @@ final class SetupTests: XCTestCase {
 
   // MARK: What setup sees
 
-  func testTheScopeLeavesOutPrivateQuickAndSharedWorkspacesAndGroupsASitesLoosePages() {
+  func testTheScopeLeavesOutPrivateQuickAndSharedWorkspacesGroupsASitesLoosePagesAndReadsShelvesButUnsorted() {
     let secret = Fixture.workspace("Secret", in: library)
     secret.isPrivate = true
     page("hidden", "https://bank.example/account", in: secret)
@@ -81,6 +81,147 @@ final class SetupTests: XCTestCase {
     XCTAssertEqual(s.groups[0].pages.count, 3, "www. is the same site; a locked page isn't in a group")
     XCTAssertTrue(s.knownHosts.contains("mail.google.com"))
     XCTAssertFalse(s.knownHosts.contains("bank.example"), "a private workspace's sites aren't known to setup")
+    XCTAssertTrue(s.bookmarks.isEmpty && s.bookmarkFolders.isEmpty)
+
+    // Bookmarks: every shelf but Unsorted, depth first, http(s) without a sign-in; their sites are the person's.
+    library.saveToUnsorted(url: URL(string: "https://later.example/read")!, title: "Read later")
+    let work = Fixture.shelf("Work", [("Sprint board", "https://linear.app/acme/board"), ("  ", "https://notion.so/acme/Plan-123?pvs=4"),
+                                      ("Bad", "javascript:alert(1)"), ("Login", "https://user:pw@intranet.example/")], in: library)
+    Fixture.shelf("Design https://figma.com/files/team/123", [("Specs https://figma.com/file/abc?node=1", "https://figma.com/file/abc")],
+                  parent: work.id, in: library)
+    Fixture.shelf("Mail", [("Inbox", "https://mail.google.com")], source: nil, in: library)
+    let b = scope()
+    XCTAssertEqual(b.bookmarkFolders.map(\.id), ["bf1", "bf2", "bf3"])
+    XCTAssertEqual(b.bookmarkFolders.map(\.pathText), ["Work", "Work › Design figma.com", "Mail"], "an address in a name: its site")
+    XCTAssertEqual(b.bookmarks.map(\.id), ["b1", "b2", "b3", "b4"])
+    XCTAssertEqual(b.bookmarks.map(\.title), ["Sprint board", "notion.so", "Specs figma.com", "Inbox"],
+                   "a blank title is its site; Unsorted, javascript: and a sign-in in the address aren't read")
+    XCTAssertEqual(b.bookmarkFolder("bf1")?.total, 3)
+    XCTAssertEqual(b.bookmark("b4")?.openAs, id(mail, in: b), "open already, and where")
+    XCTAssertTrue(b.knownHosts.isSuperset(of: ["linear.app", "notion.so", "figma.com"]))
+    XCTAssertEqual(b.bookmarksOnShelves, 4)
+    XCTAssertEqual(SetupScope.readableBookmarkCount(library), 4)
+    XCTAssertTrue(SetupScope(library: library, readsBookmarks: false).bookmarks.isEmpty)
+  }
+
+  // MARK: Bookmarks in a plan
+
+  func testABookmarkIsCopiedOnceNeverWhenOpenAndAtMost200ASetup() {
+    page("Inbox", "https://mail.google.com/mail", in: w1)
+    let reading = Fixture.shelf("Reading", [("Essay", "https://essays.example/1"), ("Essay again", "https://essays.example/1/"),
+                                            ("Inbox", "https://mail.google.com/mail"), ("Notes", "https://notes.example/a")], in: library)
+    let s = scope()
+    // Refused: one placed twice, an id the setup never read.
+    let twice = problems(#"{"workspaces": [{"ws": "w1", "items": ["b1"]}, {"ws": "w2", "items": ["b1"]}]}"#, s)
+    XCTAssertTrue(twice.contains("b1 is placed twice"), twice)
+    XCTAssertTrue(problems(#"{"workspaces": [{"ws": "w1", "items": ["b77"]}]}"#, s).contains("b77 isn't a bookmark of this setup"))
+    XCTAssertTrue(problems(#"{"workspaces": [{"ws": "w1", "items": [{"folder": "bf9"}]}]}"#, s).contains("bf9 isn't a shelf"))
+
+    // A folder's bookmarks: b4 named on its own wins; b2 is b1's address, b3 is open: left out with a note.
+    guard let copied = change(#"{"workspaces": [{"ws": "w2", "items": ["bf1", "b4"]}]}"#, s) else { return }
+    let copies = copied.workspaces[0].pages
+    XCTAssertEqual(copies.map { $0.url?.absoluteString }, ["https://essays.example/1", "https://notes.example/a"])
+    XCTAssertEqual(copied.made.map(\.ref), ["b1", "b4"])
+    XCTAssertTrue(copies.allSatisfy { $0.workspace == nil }, "made on Apply, not before")
+    XCTAssertTrue(copied.notes.contains("b2 has the address of another bookmark in the plan: added once."), "\(copied.notes)")
+    XCTAssertTrue(copied.notes.contains("b3 is open already: left out."), "\(copied.notes)")
+    XCTAssertEqual([copied.newPages, copied.movedPages], [2, 0], "counted apart from moves")
+    XCTAssertTrue(copied.headline.contains("2 pages from your bookmarks"), copied.headline)
+
+    // A folder from a bookmark folder too small for one: its pages, loose.
+    guard let small = change(#"{"workspaces": [{"ws": "w2", "items": [{"folder": "bf1"}]}]}"#, s) else { return }
+    XCTAssertTrue(small.notes.contains { $0.hasPrefix("Folder Reading had 2 pages") }, "\(small.notes)")
+    XCTAssertEqual(small.workspaces[0].entries.count, 2)
+
+    // Over 200 copies, a bookmark applet counted too: refused, after the folder's are known.
+    let big = Fixture.shelf("Big", (0..<200).map { ("Page \($0)", "https://big.example/\($0)") }, in: library)
+    let s2 = scope()
+    let bigID = s2.bookmarkFolders.first { $0.item.id == big.id }!.id
+    let notes = s2.bookmarks.first { $0.host == "notes.example" }!.id
+    XCTAssertNotNil(change(#"{"workspaces": [{"ws": "w2", "items": ["\#(bigID)"]}]}"#, s2), "200 is allowed")
+    let over = problems(#"{"workspaces": [{"ws": "w2", "items": ["\#(bigID)"]}], "applets": [{"set": "s1", "items": ["\#(notes)"]}]}"#, s2)
+    XCTAssertTrue(over.contains("adds 201 bookmarks"), over)
+    _ = reading
+  }
+
+  func testACopyTakesItsWorkspacesProfileAndIsCheckedAgainstShelvesBeforeApply() throws {
+    let work = BrowserProfile(name: "Work", color: .blue)
+    library.addProfile(work)
+    w2.profileID = work.id
+    let jira = page("JIRA-1", "https://corp.atlassian.net/browse/JIRA-1", in: w2)
+    let shelf = Fixture.shelf("Reading", [("Essay", "https://essays.example/1"), ("Notes", "https://notes.example/a")], in: library)
+    let s = scope()
+    // A bookmark listed first doesn't decide a new workspace's profile: its open page does; with none, the plan's profile.
+    guard let mixed = change(#"""
+      {"workspaces": [{"new": "n1", "title": "Mixed", "items": ["b1", "\#(id(jira, in: s))"]},
+                      {"new": "n2", "title": "Only bookmarks", "profile": "Work", "items": ["b2"]}]}
+      """#, s) else { return }
+    guard case .new(_, let n1)? = mixed.workspaces.first(where: { $0.key == "n1" })?.target,
+          case .new(_, let n2)? = mixed.workspaces.first(where: { $0.key == "n2" })?.target else { return XCTFail("two new workspaces") }
+    XCTAssertEqual(n1, work.id, "the open page's profile, though a copy comes first")
+    XCTAssertEqual(n2, work.id, "no open page: the structure's profile")
+
+    // Checked again before Apply: the same bookmarks give the same fingerprint (new tabs aside); an edit on the same site
+    // changes it, and a bookmark gone from Shelves is left out with a note.
+    let plan = SetupPlan.parse(#"{"workspaces": [{"ws": "w1", "items": ["b1", "b2"]}]}"#)!
+    guard case .success(let first) = SetupPlanCheck.check(plan, scope: s, library: library),
+          case .success(let again) = SetupPlanCheck.check(plan, scope: s, library: library) else { return XCTFail("refused") }
+    XCTAssertEqual(first.fingerprint, again.fingerprint)
+    var edited = try XCTUnwrap(library.shelfChildren(of: shelf.id).first)
+    edited.url = URL(string: "https://essays.example/2")!
+    library.addShelfItems([edited])
+    guard case .success(let moved) = SetupPlanCheck.check(plan, scope: s, library: library) else { return XCTFail("refused") }
+    XCTAssertNotEqual(moved.fingerprint, first.fingerprint, "the same site, another page: the preview shows it again")
+    XCTAssertEqual(moved.made.first?.tab.url?.absoluteString, "https://essays.example/2", "copied as it is now")
+    _ = library.removeShelfItems([edited.id])
+    guard case .success(let gone) = SetupPlanCheck.check(plan, scope: s, library: library) else { return XCTFail("refused") }
+    XCTAssertEqual(gone.made.map(\.ref), ["b2"])
+    XCTAssertTrue(gone.notes.contains("b1 is no longer on Shelves: left out."), "\(gone.notes)")
+  }
+
+  func testApplyCopiesBookmarksUnloadedAndPutItBackTakesAwayOnlyUntouchedOnes() throws {
+    let standup = page("Standup", "https://docs.example/standup", in: w1)
+    library.currentWorkspace = w1
+    w1.primaryTab = standup
+    Fixture.shelf("Travel", (1...4).map { ("Trip \($0)", "https://trip.example/\($0)") }
+                  + [("Board", "https://linear.app/board"), ("Cal", "https://cal.example/")], in: library)
+    Fixture.shelf("Reading", [("Essay", "https://essays.example/1")], in: library)
+    let shelvesBefore = library.shelfItems
+    let s = scope()
+    guard let change = change(#"""
+      {"workspaces": [{"ws": "w1", "locked": ["b5"], "items": [{"folder": "bf1", "title": "Lisbon"}, "b6"]},
+                      {"new": "n1", "title": "Reading", "items": ["b7"]}]}
+      """#, s) else { return }
+    let preview = SetupPreview(change, scope: s)
+    XCTAssertEqual(preview.after.first { $0.id == "w1" }?.fromBookmarks, 6)
+    XCTAssertEqual(preview.after.first { $0.id == "w1" }?.folders.first?.badge, .new, "a folder from a bookmark folder is New")
+    XCTAssertEqual(preview.after.first { $0.id == "n1" }?.badge, .new)
+
+    let record = actions.applySetup(change, scope: s)
+    let copies = change.made.map(\.tab)
+    XCTAssertEqual(copies.count, 7)
+    XCTAssertEqual(shown(w1), ["🔒Board", "[Lisbon]", "Trip 1", "Trip 2", "Trip 3", "Trip 4", "Cal", "Standup"])
+    let reading = try XCTUnwrap(library.workspaces.first { $0.title == "Reading" })
+    XCTAssertEqual(shown(reading), ["Essay"])
+    XCTAssertTrue(copies.allSatisfy { $0.lastAccessed == nil && !effects.activated.contains($0) }, "unloaded: none shown")
+    XCTAssertTrue(w1.primaryTab === standup, "the page shown stays")
+    XCTAssertFalse(reading.primaryTab.map { copies.contains($0) } ?? false, "a workspace of copies shows none of them")
+    XCTAssertEqual(library.shelfItems, shelvesBefore, "Shelves as they were")
+    XCTAssertEqual(record.madePages?.count, 7)
+    XCTAssertEqual(record.movedPages, 0)
+
+    // One opened at once (as clicking it does), one renamed: theirs. The rest go, and so do the folder and workspace left empty.
+    actions.setPrimary(copies[1], in: w1)
+    copies[2].overriddenTitle = "My trip"
+    actions.undoSetup(record)
+    XCTAssertEqual(Set(w1.tabs.filter { copies.contains($0) }), [copies[1], copies[2]], "opened or renamed since: kept")
+    XCTAssertTrue(w1.tabs.contains(standup))
+    XCTAssertFalse(library.workspaces.contains(reading), "setup's workspace, left empty, goes")
+    XCTAssertEqual(library.shelfItems, shelvesBefore)
+
+    // An older record (no copies in it) still reads.
+    let old = try JSONDecoder().decode(SetupRecord.self, from: JSONEncoder().encode(SetupRecord(date: Date())))
+    XCTAssertNil(old.madePages)
   }
 
   // MARK: Checking the plan

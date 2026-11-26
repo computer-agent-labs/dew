@@ -82,7 +82,7 @@ FILES = {
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
         "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
         "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
-        "MaxGlassClearGlassListTests", "MotionCoverageTests")},
+        "MaxGlassClearGlassListTests", "MaxGlassClearGlassListTwinTests", "MotionCoverageTests")},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
     "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
     "Sources/DewApp/Resources/Help/split-view.md": "# Split view\n",

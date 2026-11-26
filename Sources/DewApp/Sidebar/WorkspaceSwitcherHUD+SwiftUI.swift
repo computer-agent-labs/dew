@@ -28,6 +28,8 @@ struct WorkspaceSwitcherHUD: View {
                   .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
               }
               .buttonStyle(BouncyButtonStyle.workspace)
+              // Named for VoiceOver as the sidebar's tiles are (Dew's own draw a glyph, not an emoji to read).
+              .accessibilityLabel(ws.displayTitle)
               .dewPointerStyle(.link)
               .dewToolTip(ws.displayTitle, shortcut: index < 9 ? app.keycaps(.goToWorkspace(index)) : [], side: .trailing)
             }
@@ -45,6 +47,7 @@ struct WorkspaceSwitcherHUD: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    .allowsHitTesting(visible)
     .animationWrapper(.interactiveSpring(response: 0.2), value: visible)
   }
 }

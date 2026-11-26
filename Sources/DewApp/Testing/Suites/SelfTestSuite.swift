@@ -243,38 +243,45 @@ final class SelfTestSuites: E2ESuiteProvider {
           let expected = E2ECapture.Pixel(r: Int(sc.redComponent * 255), g: Int(sc.greenComponent * 255), b: Int(sc.blueComponent * 255))
           ctx.expect(p.map { $0.close(to: expected, tolerance: 40) } ?? false, "\(name) square pixel", "got \(p?.description ?? "nil") want \(expected)")
         }
-        // The screen sampler, in the capture helper where it can capture (`E2ECaptureHelper`): the same pixels as the
-        // capture above, in its kept image, its mean colour and its thumbnail.
+        // The screen sampler, on its own connection (`E2EWindowConnection`) and on the app's main connection (its fallback):
+        // the same pixels as the capture above, in its kept image, its mean colour and its thumbnail.
         let whole = NSRect(origin: .zero, size: w.frame.size)
-        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: whole, keepsImages: true, grid: 4, thumbnails: true), "screen sampler")
-        let helperUp = E2ECaptureHelper.client() != nil
-        ctx.log("screen sampler: captures \(sampler.inHelper ? "in the capture helper" : "in the app")")
-        if helperUp { ctx.expect(sampler.inHelper, "the screen sampler captures in the capture helper") }
-        _ = await ctx.poll(timeout: 3) { sampler.snapshot.count >= 3 }
-        let samples = sampler.stop()
-        // The first sample with an image: of the helper's two loops, the one that finishes first keeps it, which needn't be
-        // the earliest capture.
-        let first = try ctx.unwrap(samples.first { $0.image != nil }, "the sampler kept a capture")
-        let kept = first.image!
-        ctx.expect(samples.allSatisfy { $0.cells.count == 4 * 4 * 3 && $0.thumb != nil }, "every sample has its cells and thumbnail")
-        for (v, (_, name)) in zip(views, colors) {
-          let inApp = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: img)
-          let sampled = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: kept)
-          ctx.expect(inApp != nil && sampled.map { $0.close(to: inApp!, tolerance: 2) } == true,
-                     "\(name) square: the sampler's pixel is the in-app capture's", "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
-        }
-        let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
-        ctx.expect(mean.distance(to: first) < 0.5, "the sample's mean colour is its kept image's", "\(mean) vs \(first)")
-        // The helper captures only this app's windows: another process's window (the Dock's, the menu bar's) is refused,
-        // and the helper stays up for the app's own.
-        if let client = E2ECaptureHelper.client() {
-          let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-          let other = windows.first { ($0[kCGWindowOwnerPID as String] as? Int).map { $0 != Int(getpid()) } ?? false }
-          let otherID = try ctx.unwrap(other?[kCGWindowNumber as String] as? Int, "an on-screen window of another process")
-          let answer = client.start(windowID: UInt32(otherID), region: CGRect(x: 0, y: 0, width: 64, height: 64), keepsImages: false,
-                                    grid: 0, thumbnails: false, notesRefusal: false, onSample: { _ in })
-          ctx.expect(answer == .refused, "the capture helper refuses another process's window", "\(answer)")
-          ctx.expect(E2ECaptureHelper.client() != nil, "the capture helper is still up after a refusal")
+        for method in [E2EScreenSampler.Method.connection, .app] {
+          let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: whole, keepsImages: true, grid: 4, thumbnails: true, method: method),
+                                       "screen sampler (\(method))")
+          ctx.log("screen sampler asked for \(method): captures \(sampler.method)")
+          ctx.expect(sampler.method == method, method == .connection ? "the screen sampler captures on its own connection"
+                     : "the screen sampler captures on the app's main connection when asked", "\(sampler.method)")
+          _ = await ctx.poll(timeout: 3) { sampler.snapshot.count >= 3 }
+          let samples = sampler.stop()
+          // The first sample with an image (the first capture keeps one).
+          let first = try ctx.unwrap(samples.first { $0.image != nil }, "the sampler kept a capture (\(method))")
+          let kept = first.image!
+          // One pixel a point (nominal resolution), cut to the sampled region: the whole window here.
+          ctx.expect(abs(kept.width - Int(whole.width)) <= 1 && abs(kept.height - Int(whole.height)) <= 1,
+                     "\(method): the kept image is the region's size in points",
+                     "\(kept.width)×\(kept.height) against \(Int(whole.width))×\(Int(whole.height)) pt")
+          ctx.expect(samples.allSatisfy { $0.cells.count == 4 * 4 * 3 && $0.thumb != nil }, "\(method): every sample has its cells and thumbnail")
+          for (v, (_, name)) in zip(views, colors) {
+            let inApp = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: img)
+            let sampled = E2ECapture.pixel(in: v, at: NSPoint(x: 80, y: 80), image: kept)
+            ctx.expect(inApp != nil && sampled.map { $0.close(to: inApp!, tolerance: 2) } == true,
+                       "\(method), \(name) square: the sampler's pixel is the in-app capture's",
+                       "sampler \(sampled?.description ?? "nil"), in app \(inApp?.description ?? "nil")")
+          }
+          let mean = try ctx.unwrap(E2EScreenSampler.mean(of: kept, part: whole, of: whole, at: 0), "mean of the kept image")
+          ctx.expect(mean.distance(to: first) < 0.5, "\(method): the sample's mean colour is its kept image's", "\(mean) vs \(first)")
+          // A part of the window: the green square alone, cut from the window's image where it is.
+          let square = views[1].convert(views[1].bounds.insetBy(dx: 20, dy: 20), to: nil)
+          let part = try ctx.unwrap(E2EScreenSampler(window: w, rect: square, keepsImages: true, method: method), "a sampler of the green square")
+          _ = await ctx.poll(timeout: 3) { part.snapshot.count >= 2 }
+          let partSamples = part.stop()
+          let green = try ctx.unwrap(E2ECapture.pixel(in: views[1], at: NSPoint(x: 80, y: 80), image: img), "the green square's pixel")
+          let partMean = partSamples.last
+          ctx.expect(partMean.map { abs($0.r - Double(green.r)) <= 3 && abs($0.g - Double(green.g)) <= 3 && abs($0.b - Double(green.b)) <= 3 } == true,
+                     "\(method): a sampler of the green square sees only green", "\(partMean?.description ?? "no sample") against \(green)")
+          ctx.expect(partSamples.first { $0.image != nil }.map { abs($0.image!.width - Int(square.width)) <= 1 } == true,
+                     "\(method): its kept image is the square's width", "\(partSamples.first { $0.image != nil }?.image?.width ?? 0) against \(Int(square.width)) pt")
         }
       }
 

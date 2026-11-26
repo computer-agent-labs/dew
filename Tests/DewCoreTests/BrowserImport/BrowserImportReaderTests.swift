@@ -109,6 +109,26 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertNil(ImportBrowser.firefox.safeStorageService)
   }
 
+  /// Only channels whose data folder and Keychain item Dew actually reads match `forBundleIdentifier`: Chrome/Brave/Edge/
+  /// Orion separate beta/canary/nightly/RC channels stay out, while Firefox and Zen share `profiles.ini` across theirs.
+  func testBundleIdentifiersMatchOnlySupportedChannels() {
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.google.Chrome"), .chrome)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.dev"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.google.Chrome.canary"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.brave.Browser"), .brave)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.brave.Browser.nightly"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac"), .edge)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Beta"))
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.microsoft.edgemac.Dev"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS"), .orion)
+    XCTAssertNil(ImportBrowser.forBundleIdentifier("com.kagi.kagimacOS.RC"))
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.firefoxdeveloperedition"), .firefox)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("org.mozilla.nightly"), .firefox)
+    XCTAssertEqual(ImportBrowser.forBundleIdentifier("app.zen-browser.zen.twilight"), .zen)
+  }
+
   func testEdgeCookiesFromItsOwnDirectory() throws {
     try fixture.makeChrome(root: "Library/Application Support/Microsoft Edge")
     try assertChromiumCookies(browser: .edge)
@@ -1004,8 +1024,21 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(payload.history.map(\.url), ["https://openai.com/", "https://chatgpt.com/"])
   }
 
+  /// Setup's line under a browser before its count is in says only what that browser brings (it said "Tabs, bookmarks
+  /// and passwords" for every Chromium, Atlas included).
+  func testBroughtLineFollowsSupportedTypes() {
+    let lines: [(ImportBrowser, String)] = [
+      (.chrome, "Tabs, bookmarks and passwords"),
+      (.safari, "Tabs, bookmarks and history"),
+      (.firefox, "Tabs, bookmarks and history"),
+      (.orion, "Tabs, bookmarks and history"),
+      (.atlas, "Tabs, bookmarks and history"),
+    ]
+    for (browser, line) in lines { XCTAssertEqual(browser.broughtLine, line, "\(browser)") }
+  }
+
   /// macOS 27 guards Chrome, Brave, Edge and Firefox (their folder's Authorize panel, else Files & Folders) and no
-  /// other browser: every kind needs it first, then the Keychain for cookies and passwords. Safari needs its folders
+  /// other browser: every kind needs it first, then the Keychain for cookies and passwords (and Dia's tabs). Safari needs its folders
   /// (Full Disk Access); Arc and Zen nothing but the Keychain (Arc). Before 27, none is guarded.
   func testPermissionsPerBrowserAndKind() {
     let saved = ImportBrowser.macOSProtectsBrowserData
@@ -1018,6 +1051,8 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(ImportBrowser.firefox.permissions(for: .cookies), [.browserData], "Firefox cookies aren't encrypted")
     XCTAssertEqual(ImportBrowser.arc.permissions(for: .session), [])
     XCTAssertEqual(ImportBrowser.arc.permissions(for: .passwords), [.keychain])
+    XCTAssertEqual(ImportBrowser.dia.permissions(for: [.session, .bookmarks]), [.keychain], "Dia's tabs are encrypted with its Safe Storage key")
+    XCTAssertEqual(ImportBrowser.dia.permissions(for: [.bookmarks, .history]), [])
     XCTAssertEqual(ImportBrowser.zen.permissions(for: [.session, .cookies]), [])
     XCTAssertEqual(ImportBrowser.atlas.permissions(for: [.session, .history]), [])
     XCTAssertEqual(ImportBrowser.ardia.permissions(for: [.session, .history, .cookies]), [.keychain], "only cookies need a prompt; its folder isn't guarded")
@@ -1056,6 +1091,10 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(scan.counts[.passwords], 4)
     XCTAssertEqual(scan.counts[.cookies], 6, "sites with cookies, counted without the Keychain")
     XCTAssertEqual(scan.counts[.extensions], 1)
+    // What comes over's rows: the windows as the workspaces they'd become (a closed window and tab left out), the
+    // pinned tab locked.
+    XCTAssertEqual(scan.windows?.count, 2, "two open windows")
+    XCTAssertEqual(scan.windows?.flatMap(\.tabs).filter(\.locked).map(\.url.host), ["pinned.example.com"])
     XCTAssertFalse(scan.blocked)
   }
 

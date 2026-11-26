@@ -9,6 +9,7 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, didUpdateFavicon image: NSImage?) {}
   func browser(_ browser: any BrowserHandle, willOpen url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision { .allow }
   func browser(_ browser: any BrowserHandle, didOpenChild child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {}
+  func browser(_ browser: any BrowserHandle, opensLinkInNewPage url: URL, disposition: OpenDisposition) -> Bool { false }
   func browser(_ browser: any BrowserHandle, decidePolicyFor request: NavigationRequest) -> NavigationPolicy { .allow }
   func browserDidRequestClose(_ browser: any BrowserHandle) {}
   func browserDidClose(_ browser: any BrowserHandle) {}
@@ -50,15 +51,20 @@ public extension BrowserEngineDelegate {
 
 // Cookie conversion layer (docs/cookies.md): engines without a native path fall back to `HTTPCookie`s.
 public extension BrowserEngine {
+  func requiresSecureConnections(host: String, profile: ProfileKind) async -> Bool { false }
   func importCookies(_ cookies: [CookieRecord], profile: ProfileKind) async -> Int {
     await setCookies(cookies.compactMap(\.httpCookie), profile: profile)
   }
   func allCookies(profile: ProfileKind) async -> [CookieRecord] { [] }
+  func websiteDataInventory(profile: ProfileKind) async -> WebsiteDataInventory {
+    WebsiteDataInventory(records: WebsiteDataCatalog.records(from: await allCookies(profile: profile)))
+  }
   func flushCookies(profile: ProfileKind) async {}
-  func deleteWebsiteData(sites: [String], profile: ProfileKind) async {}
+  func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
+  func setProtectedPlaybackWatch(_ on: Bool) {}
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
@@ -135,6 +141,13 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserHandle {
   func exitPictureInPicture() {}
+  /// A page that's shown when asked: the same as `focusContent()`.
+  func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
+  /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).
+  var pageEngine: PageEngine { .chromium }
+  var ownFullscreenWindow: NSWindow? { nil }
+  /// What the page can do (`PageCapabilities`): a Chromium page as its engine.
+  var capabilities: PageCapabilities { .engine }
 
   var addresses: BrowserAddresses {
     let state = state
@@ -147,6 +160,11 @@ public extension BrowserHandle {
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
   func setUserAgentOverride(_ userAgent: String?, completion: @escaping @MainActor () -> Void) { completion() }
+  var supportsPageWidthFit: Bool { false }
+  var canFitPageWidth: Bool { false }
+  func setAutomaticPageWidthFit(_ enabled: Bool) {}
+  func fitPageWidth() {}
+  func cancelPageWidthFit() -> Bool { false }
   func setAutoResize(minimum: CGSize, maximum: CGSize) {}
   func discard() -> Bool { false }
   func reloadIfDiscarded() {}
@@ -154,4 +172,7 @@ public extension BrowserHandle {
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
   func retryFailedLoad() {}
+  func setNotificationsMuted(_ muted: Bool) {
+    Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
+  }
 }

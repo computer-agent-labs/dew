@@ -260,16 +260,19 @@ struct ExtensionIconImage: View {
 }
 
 /// Vertical "⋯" menu (old overflow `Menu`): overflow extensions, divider, Workspace Settings.
+/// Uses `DewLazyMenuButton` so closed overflow menus never query `actionAppearance` or encode/decode/resize extension
+/// icons during page loads, while every click builds fresh live badges and icons on demand.
 struct ExtensionOverflowMenu: View {
   let system: ExtensionsSystem
   let workspaceID: UUID
   let extensions: [ExtensionInfo]
   let visible: Bool
 
-  private var menuItems: [DewMenuItem] {
+  private func buildMenuItems() -> [DewMenuItem] {
     var items: [DewMenuItem] = extensions.map { info in
       // The page's action state, as on the pinned buttons: the icon the extension set, its badge text after the name.
-      let action = system.actionAppearance(info.id, in: workspaceID)
+      // Read without subscribing (`observe: false`) so closed overflow menus never register observation buckets.
+      let action = system.actionAppearance(info.id, in: workspaceID, observe: false)
       let badge = action?.badgeText.trimmingCharacters(in: .whitespaces) ?? ""
       return .button(badge.isEmpty ? info.name : "\(info.name) (\(badge))",
                      image: (action?.icon ?? system.icon(info.id))?.resized(to: 17)) { system.togglePopup(info.id) }
@@ -280,17 +283,11 @@ struct ExtensionOverflowMenu: View {
   }
 
   var body: some View {
-    let items = menuItems
-    Menu {
-      DewMenuContent(items)
-    } label: {
+    DewLazyMenuButton(items: buildMenuItems) {
       Image(systemName: "ellipsis").rotationEffect(.degrees(-90)).padding(6)
     }
-    .menuStyle(.button)
-    .menuIndicator(.hidden)
     .buttonStyle(.tabIcon)
     .fixedSize()
-    .opensMenu(items)
     .accessibilityLabel("More extensions")
     .opacity(visible ? 1 : 0)
     .animationWrapper(.slowSmooth, value: visible)

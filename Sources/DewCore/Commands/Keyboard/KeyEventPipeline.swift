@@ -165,8 +165,9 @@ public final class KeyEventPipeline {
     // again: a native field, a modal, a popup or a mini-window can have come up while ⌥ was held, or the sidebar gone.
     if flags == .option, !keyboard.appletBadgePlaces.isEmpty, env.appletShortcutsAllowed(snapshot),
        let place = keyboard.appletBadgePlaces.first(where: { place in
-         let character = env.shortcuts.appMapping[.goToApplet(place)]?.first?.key.character
-         return character != nil && (character == keys.label || character == keys.digit)
+         guard let shortcut = env.shortcuts.appMapping[.goToApplet(place)]?.first,
+               shortcut.modifiers == .option else { return false }
+         return shortcut.key.character == keys.label || shortcut.key.character == keys.digit
        }) {
       env.run(.goToApplet(place), keyboardShortcut: true, eventCharacters: event.characters)
       return consumed(event)
@@ -183,11 +184,13 @@ public final class KeyEventPipeline {
       if flags.isEmpty, env.escapeClosesTransientPanel?() == true { return consumed(event) }
       // Only from the window the modal shows in (the main window's Help stays when Esc is pressed in a mini-window).
       if let modal = env.modals.modal, !modal.isPopup, env.modals.showingInMiniWindowTabID == snapshot.miniWindowTabID {
+        // Settings' Esc clears its search first: a held Esc doesn't go on to close it.
+        if event.isARepeat, case .accountPreferences = modal { return consumed(event) }
         env.modals.clickOut(keyboardShortcut: true)
         return consumed(event)
       }
       // Esc in a Peek's find field closes the find bar (the field's own Esc), not the Peek.
-      if context.popupModalIsPeek, context.peekIsFinding, case .textField(isCommandBar: false, _) = snapshot.responder {
+      if context.popupModalIsPeek, context.peekIsFinding, snapshot.responder == .findField {
         return .passThrough
       }
       // Esc closes a Peek, but first leaves a field of its page being typed in (below).
@@ -241,14 +244,7 @@ public final class KeyEventPipeline {
       return context.focusedArea == target ? .passThrough : consumed(event)
     }
 
-    // 11. ⌘; toggles focus main ↔ split (works regardless of the page, unless websites are preferred; under "Always the
-    // website" the page gets it first, then the second pass runs it).
-    if isToggleFocusKey(event, keyCharacter: keyCharacter), env.currentShortcutMode != .preferWebsite {
-      env.run(.toggleFocus, keyboardShortcut: true)
-      return consumed(event)
-    }
-
-    // 12. ⌘A selects all pages in multi-select mode. ⌘A alone: ⇧⌘A is a shortcut's (the Workspaces sheet).
+    // 11. ⌘A selects all pages in multi-select mode. ⌘A alone: ⇧⌘A is a shortcut's (the Workspaces sheet).
     if env.strictMappingState(snapshot) == .app, flags == .command, keyCharacter == "a" {
       guard context.isSelectMode else { return .passThrough }
       env.run(.selectAllPages, keyboardShortcut: true)
@@ -279,6 +275,32 @@ public final class KeyEventPipeline {
     return .passThrough
   }
 
+  // MARK: - Key down (the find bar's field)
+
+  /// A key-down the find bar's field has (`KeyboardFocusSnapshot.Responder.findField`), after `handleKeyDown` passed it
+  /// on: a ⌘ shortcut of Dew's runs, as one a page's field passed on (⌘W, ⌘T, ⌘L, ⌘1…), as Chrome's find bar
+  /// do. Not the field's own keys: what it moves and deletes with (⌘←, ⌘⌫) and the Edit menu's (⌘A, ⌘C, ⌘V, ⌘X, ⌘Z),
+  /// which AppKit gives it after. Keys without ⌘ are typed. Returns whether Dew ran a shortcut (true: the field and the
+  /// menus don't get the key).
+  public func handleFindFieldKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> Bool {
+    guard snapshot.responder == .findField, event.relevantModifiers.contains(.command),
+          !Self.fieldEditingKeyCodes.contains(event.keyCode) else { return false }
+    // A field being typed in: only ⌘ shortcuts, and ⌘Z stays the field's (`secondPassMatch`).
+    var typing = snapshot
+    typing.editableFocused = true
+    guard let match = secondPassMatch(event, snapshot: typing), !Self.fieldEditMenuShortcuts.contains(match.shortcut) else { return false }
+    return handleUnconsumedKeyDown(event, snapshot: typing)
+  }
+
+  /// Keys a text field moves or deletes with, ⌘ held too (⌘← to the line's start, ⌘⌫ to delete to it): the field's.
+  /// ←, →, ↓, ↑, ⌫, ⌦, Home, End, Page Up, Page Down.
+  static let fieldEditingKeyCodes: Set<UInt16> = KeyCode.arrows.union([51, 117, 115, 119, 116, 121])
+
+  /// The Edit menu's keys for a field: its selecting, pasteboard, undo and paste-as-plain-text keys.
+  private static let fieldEditMenuShortcuts: Set<Shortcut> = editMenuShortcuts.union([
+    Shortcut("v", [.command, .shift]), Shortcut("v", [.command, .option, .shift]),
+  ])
+
   // MARK: - Key down (post-dispatch, engine)
 
   /// The page didn't consume the key: run layer-behind / ⌘ shortcuts. Returns whether the app handled it.
@@ -290,14 +312,6 @@ public final class KeyEventPipeline {
   }
 
   private func secondPass(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
-    // "Always the website": ⌘; the page passed on (step 11 gave it the page first).
-    if env.settings.settings.shortcutPreference == .preferWebsite, env.strictMappingState(snapshot, overPageTyping: true) == .app,
-       isToggleFocusKey(event, keyCharacter: shortcutCharacters(event).label) {
-      if matchesBlockedPress(event) { processShortcutOnKeyUp = nil }
-      storedBlockedPress = nil
-      env.run(.toggleFocus, keyboardShortcut: true)
-      return consumed(event)
-    }
     guard let match = secondPassMatch(event, snapshot: snapshot) else { return .passThrough }
     // The page passed on it and Dew runs it: no toast for a quick second press. A slow page answering the first press
     // after the second one's key-up: the toast just shown for it is taken back.
@@ -309,7 +323,9 @@ public final class KeyEventPipeline {
       env.settings.settings.pageKeptShortcutToastKeys.removeAll { $0 == shown.key }
       lastPageKeptToast = nil
     }
-    env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters)
+    // A classic alias is a key, but not the one "the Dew way" teaches (`HintVia.classicKey`).
+    env.run(match.id, keyboardShortcut: true, eventCharacters: event.characters,
+            via: env.classicAliasCommand(for: match.shortcut) == nil ? .key : .classicKey)
     env.classicShortcutNudgeIfNeeded(for: match.shortcut)
     return consumed(event)
   }
@@ -324,7 +340,11 @@ public final class KeyEventPipeline {
     // A mini-window asking something ("Open subpage?", a page's question): the page under the question keeps its keys
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
     if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }
-    let flags = event.relevantModifiers
+    // Strip `.function` when fn is the override modifier (macOS sets fn on arrow / Page Up / Page Down events, and
+    // `matchingModifiers(overrideFlag: .function)` leaves it off those shortcuts), or the override flag when held.
+    let flags = env.overrideFlag == .function || keyboard.overrideMode
+      ? event.relevantModifiers.subtracting(env.overrideFlag)
+      : event.relevantModifiers
     // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut may run after the page (the field rule
     // below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for a key typed
     // with ⇧). So no shortcut does, and the walk over every shortcut is skipped: it ran for each key typed into a page,
@@ -333,7 +353,6 @@ public final class KeyEventPipeline {
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
-    let preferDew = env.currentShortcutMode == .preferDew
     // "Always the website": every shortcut with ⌥ or ⌃ the page passed on too, as Chromium runs any browser shortcut the
     // page didn't consume. Not single keys (⇧ or none): Chrome has none, and Blink reports a key-down it didn't cancel
     // as unhandled even when it acts on the key later (Space scrolls on keypress), so D or Space would run in both.
@@ -342,15 +361,18 @@ public final class KeyEventPipeline {
     for tier in matchTiers(event, keys: shortcutCharacters(event)) {
       for pair in pairs {
         let shortcut = pair.shortcut
-        // A page ignoring ⌘Z doesn't trigger Dew undo while the website is preferred, nor while a field is being
-        // edited: there ⌘Z is the Edit menu's (undo typing), like ⌘C / ⌘V.
-        guard (preferDew && !snapshot.editableFocused) || keyboard.overrideMode || shortcut != Shortcut("z", .command) else { continue }
+        // ⌘Z the page passed on is Dew's undo, also under "Always the website" (whose page had it first); not while a
+        // field is being edited (there it undoes typing, like ⌘C / ⌘V are the field's), nor in Focus mode while the
+        // website is preferred (`commandZMayUndo`).
+        guard shortcut != Shortcut("z", .command) || keyboard.overrideMode
+                || (!snapshot.editableFocused && env.commandZMayUndo(snapshot)) else { continue }
         let shortcutFlags = shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
         // Typing in a field: Chromium reports a typed character's key-down as unhandled (WebKit counted it as handled),
         // so without this `>` typed into a page's field ran ⇧> "Make subpage". Only ⌘ shortcuts, or override mode. Dew's
         // own rule, also under "Always the website": Chrome offers that key-down to the browser too, but has no Mac
         // shortcut on a letter or an ⌥ letter for it to run. Checked before the layer-behind test: it is the cheap one,
         // and for every key typed into a page's field it ends the pair.
+        guard !shortcut.isSingleKey || env.settings.settings.enableSingleKeyShortcuts else { continue }
         guard shortcutFlags.contains(.command) || !snapshot.editableFocused || keyboard.overrideMode else { continue }
         guard shortcutFlags.contains(.command) || env.isLayerBehind(pair.id) || shortcut.layerBehind || shortcut.reserved
                 || (everyKey && !shortcut.isSingleKey) else { continue }
@@ -368,14 +390,6 @@ public final class KeyEventPipeline {
     return matchTiers(event, keys: keys).contains { tier in
       shortcuts.contains { tier.matches($0, shortcutFlags: $0.matchingModifiers(overrideFlag: env.overrideFlag), eventFlags: eventFlags) }
     }
-  }
-
-  /// ⌘; (step 11). Where no key prints ";" (French, Spanish, German…), the key macOS gives ⌘; (`commandKeyCode`), as for
-  /// the mapping's ⌘ shortcuts.
-  private func isToggleFocusKey(_ event: KeyEvent, keyCharacter: Character?) -> Bool {
-    let flags = event.relevantModifiers
-    guard flags.contains(.command) else { return false }
-    return keyCharacter == ";" || translator.commandCharacter(forKeyCode: event.keyCode, modifiers: .command) == ";"
   }
 
   // MARK: - Main dispatch (step 14)
@@ -427,7 +441,8 @@ public final class KeyEventPipeline {
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
         if event.isARepeat, pair.id == .showAllWorkspaces { return consumed(event) }
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
+        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters,
+                via: env.classicAliasCommand(for: shortcut) == nil ? .key : .classicKey)
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
       }
@@ -691,6 +706,7 @@ public final class KeyEventPipeline {
     guard !event.isARepeat else { return .consume }
     QuitMarks.mark("quit.keyDown")
     // Quit protection off quits at once, unless downloads are running: the card says they'll stop (as Log out's does).
+    // Dew Agent working doesn't hold it: its chats come back with Continue.
     if env.modals.modal == .quitting || (env.settings.settings.blockAccidentalQuitProtection && context.activeDownloadCount == 0) {
       quit()
       return consumed(event)

@@ -16,9 +16,10 @@ enum NewPageLook {
     return NewPageBackdrop.pick(on: pinnedDate ?? date ?? Date()).look(dark: dark)
   }
 
-  /// DevTools: `--ui-date=YYYY-MM-DD` pins the day the new page's gradient is picked for (it changes by day), so two
-  /// builds' pictures taken either side of midnight show the same one. Nil: today.
-  static let pinnedDate: Date? = {
+  /// DevTools: `--ui-date=YYYY-MM-DD` pins the day the new page's background is picked for (it changes by day), so two
+  /// builds' pictures taken either side of midnight show the same one; the `dither-look` probe sets it to show each in
+  /// turn. Nil: today.
+  @MainActor static var pinnedDate: Date? = {
     guard let day = TestLaunch.value("ui-date") else { return nil }
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd"

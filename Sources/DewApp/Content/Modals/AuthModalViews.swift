@@ -73,26 +73,3 @@ struct ExternalProtocolModalView: View {
   }
 }
 
-/// Certificate error (old ERR_CERT_* interstitial copy, shared with `ErrorPageContent.certificateDescription`):
-/// Go back / Continue anyway.
-struct CertificateModalView: View {
-  let request: any CertificateErrorRequest
-  let onDismiss: () -> Void
-
-  private func respond(proceed: Bool) {
-    request.respond(proceed: proceed)
-    onDismiss()
-  }
-
-  private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Go back", role: .cancelAction) { respond(proceed: false) },
-     ContentModalButton(title: "Continue anyway", role: .mildDanger) { respond(proceed: true) }]
-  }
-
-  var body: some View {
-    ContentModalCard(title: "This connection is not private", icon: .icon("✋"),
-                     text: ErrorPageContent.certificateDescription(host: request.url?.host()), buttons: buttons)
-      .modalKeyHandling(buttons)
-      .accessibilityIdentifier("modal.certificate")
-  }
-}

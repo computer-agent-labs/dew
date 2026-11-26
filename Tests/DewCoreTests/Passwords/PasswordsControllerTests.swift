@@ -98,6 +98,25 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertNil(controller.suggestions[tab])
   }
 
+  func testIndependentSitesDoNotShareSavedLogins() throws {
+    let first = SavedCredential(host: "first.wordpress.com", username: "alice")
+    let second = SavedCredential(host: "second.wordpress.com", username: "bob")
+    let controller = makeController([(first, "test password"), (second, "another test password")])
+    pageURL = try XCTUnwrap(URL(string: "https://first.wordpress.com"))
+    focus(controller, origin: "https://second.wordpress.com", main: false)
+    XCTAssertNil(controller.suggestions[tab], "each site's frame gets only its own site's logins")
+
+    focus(controller, origin: "https://first.wordpress.com")
+    XCTAssertEqual(controller.suggestions[tab]?.credentials, [first])
+    XCTAssertTrue(controller.canFill(tabID: tab, credential: first))
+    XCTAssertFalse(controller.canFill(tabID: tab, credential: second))
+    let scriptCount = scripts.count
+    XCTAssertThrowsError(try controller.fill(tabID: tab, credential: second)) {
+      XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite)
+    }
+    XCTAssertEqual(scripts.count, scriptCount)
+  }
+
   func testSubFrameOffsetsComeFromTheMainFrameOnly() {
     let controller = makeController()
     focus(controller, token: "subframe0001", origin: "https://login.github.com", main: false)
@@ -287,6 +306,35 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertTrue(controller.isPromptOrphaned(byClosing: tab, host: "github.com", username: "u"), "the page it was shown for closing takes it")
   }
 
+  // A site's sign-in pop-up is a page of its own (`PasswordsSystem+Popups`) that closes once its login is submitted:
+  // its unanswered save goes to the page that opened it, which asks.
+  func testAClosingPageHandsItsUnansweredSaveToTheOneThatAsks() {
+    let controller = makeController([])
+    let opener = UUID()
+    let body = #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#
+    send(controller, body)
+    controller.promptDidShow(for: tab)
+    XCTAssertEqual(controller.tabDidClose(tab, handingSaveTo: opener), .init(host: "github.com", username: "u", password: "p", isUpdate: false))
+    XCTAssertNil(controller.pendingSaves[tab])
+    XCTAssertEqual(controller.pendingSaves[opener]?.username, "u", "the opener has it to ask")
+    XCTAssertTrue(controller.isPromptOrphaned(byClosing: opener, host: "github.com", username: "u"), "a prompt shown for it now goes with the opener")
+
+    // Declined in the pop-up stays declined; the opener's own pending save isn't replaced; nothing pending hands nothing.
+    let popup = UUID(), other = UUID()
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    controller.dismissSave(tabID: popup)
+    controller.handle(name: PasswordsPageScript.messageName, body: body, origin: URL(string: "https://github.com"), isMainFrame: true, tabID: popup)
+    XCTAssertNil(controller.tabDidClose(popup, handingSaveTo: opener), "the opener keeps the save it has")
+    XCTAssertEqual(controller.pendingSaves[opener]?.username, "u")
+    XCTAssertNil(controller.pendingSaves[popup])
+    controller.dismissSave(tabID: opener)
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"w","password":"x"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: opener)
+    XCTAssertNil(controller.pendingSaves[opener], "a login declined in the pop-up isn't asked again over its opener")
+    XCTAssertNil(controller.tabDidClose(other, handingSaveTo: opener))
+  }
+
   func testTwoStepLoginsUseTheRememberedUsername() {
     let controller = makeController([])
     var now = Date(timeIntervalSince1970: 1000)
@@ -299,6 +347,12 @@ final class PasswordsControllerTests: XCTestCase {
     now = now.addingTimeInterval(601)
     send(controller, #"{"type":"submit","token":"\#(token)","username":"","password":"pw2"}"#)
     XCTAssertNil(controller.pendingSaves[tab], "stale usernames aren't used")
+
+    let separateSites = makeController([])
+    send(separateSites, #"{"type":"username","token":"\#(token)","username":"fixture-user"}"#, origin: "https://first.wordpress.com")
+    send(separateSites, #"{"type":"submit","token":"\#(token)","username":"","password":"fixture-password"}"#,
+         origin: "https://second.wordpress.com")
+    XCTAssertNil(separateSites.pendingSaves[tab], "a two-step username belongs only to its password site")
   }
 
   func testBlurHidesUnlessThePointerIsOnTheList() async throws {

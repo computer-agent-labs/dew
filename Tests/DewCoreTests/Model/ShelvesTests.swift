@@ -650,15 +650,22 @@ final class ShelvesTests: XCTestCase {
   }
 
   func testShortcutsSavePageOnCommandSPageFirstAndBAsASingleKey() {
-    for mapping in [DefaultShortcuts.modern, DefaultShortcuts.traditional] {
-      let save = mapping[.savePage] ?? []
-      XCTAssertTrue(save.contains(Shortcut("b")))
-      let commandS = save.first { $0 == Shortcut("s", .command) }
-      XCTAssertEqual(commandS?.layerBehind, true, "the page has ⌘S first")
-      XCTAssertTrue((mapping[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
-      XCTAssertEqual(mapping[.showShelves], [Shortcut("b", .option)], "⌥B shows Shelves, beside b and ⇧B")
-      XCTAssertTrue((mapping[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "⌘D stays Done")
-    }
+    let modern = DefaultShortcuts.modern
+    let modernSave = modern[.savePage] ?? []
+    XCTAssertTrue(modernSave.contains(Shortcut("b")))
+    XCTAssertEqual(modernSave.first { $0 == Shortcut("s", .command) }?.layerBehind, true, "Modern: the page has ⌘S first")
+    XCTAssertTrue((modern[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
+    XCTAssertEqual(modern[.showShelves], [Shortcut("b", .option)], "Modern: ⌥B shows Shelves, beside b and ⇧B")
+    XCTAssertTrue((modern[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "Modern: ⌘D stays Done")
+
+    let traditional = DefaultShortcuts.traditional
+    let classicSave = traditional[.savePage] ?? []
+    XCTAssertEqual(classicSave.first { $0 == Shortcut("d", .command) }?.layerBehind, true, "Traditional: ⌘D bookmarks (page first)")
+    XCTAssertTrue(classicSave.contains(Shortcut("b")))
+    XCTAssertTrue((traditional[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
+    XCTAssertEqual(traditional[.showShelves], [Shortcut("b", [.command, .shift]), Shortcut("b", .option)], "Traditional: ⇧⌘B and ⌥B show Shelves")
+    XCTAssertEqual(traditional[.toggleLeftPanel], [Shortcut("s", .command)], "Traditional: ⌘S toggles the sidebar")
+    XCTAssertFalse((traditional[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "Traditional: ⌘D no longer closes the page")
   }
 
   func testBookmarkFindsSavePage() {

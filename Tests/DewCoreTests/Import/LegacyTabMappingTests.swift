@@ -2,7 +2,6 @@ import XCTest
 @testable import DewCore
 
 final class LegacyTabMappingTests: XCTestCase {
-  let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
   func testHistoryRestoreURLForms() {
     typealias Mapping = LegacyTabMapping
@@ -28,11 +27,9 @@ final class LegacyTabMappingTests: XCTestCase {
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: nil, hasReportData: false))
     XCTAssertFalse(LegacyTabMapping.isFreshNewPage(url: "https://dew.example/newpage", hasReportData: false))
 
-    let future = now.addingTimeInterval(1)
-    XCTAssertEqual(LegacyTabMapping.list(isShared: true, snoozeDate: future, displayInSideView: true, now: now), .shared)
-    XCTAssertEqual(LegacyTabMapping.list(isShared: false, snoozeDate: future, displayInSideView: true, now: now), .snoozed)
-    XCTAssertEqual(LegacyTabMapping.list(isShared: false, snoozeDate: now, displayInSideView: true, now: now), .side)
-    XCTAssertEqual(LegacyTabMapping.list(isShared: false, snoozeDate: nil, displayInSideView: false, now: now), .primary)
+    XCTAssertEqual(LegacyTabMapping.list(isShared: true, displayInSideView: true), .shared)
+    XCTAssertEqual(LegacyTabMapping.list(isShared: false, displayInSideView: true), .side)
+    XCTAssertEqual(LegacyTabMapping.list(isShared: false, displayInSideView: false), .primary)
   }
 
   func testSelfParentAndMissingParentAreDetached() {
@@ -41,7 +38,7 @@ final class LegacyTabMappingTests: XCTestCase {
       LegacyRawTab(pk: 2, id: legacyTestUUID(2), url: "https://b.example/", parentPK: 99),
       LegacyRawTab(pk: 3, id: legacyTestUUID(3), url: "https://c.example/", parentPK: 2),
     ]
-    let output = LegacyTabMapping.map(raws, now: now)
+    let output = LegacyTabMapping.map(raws)
     XCTAssertEqual(output.tabs.map(\.parentID), [nil, nil, legacyTestUUID(2)])
     XCTAssertEqual(output.detachedChildren, 2)
     XCTAssertEqual(output.reorderedChildren, 0)
@@ -51,7 +48,7 @@ final class LegacyTabMappingTests: XCTestCase {
     let raws = (1...5).map { index in
       LegacyRawTab(pk: Int64(index), id: legacyTestUUID(index), url: "https://\(index).example/", parentPK: index == 1 ? nil : Int64(index - 1))
     }
-    let output = LegacyTabMapping.map(raws, now: now)
+    let output = LegacyTabMapping.map(raws)
     XCTAssertEqual(output.tabs.map(\.parentID), [nil] + Array(repeating: legacyTestUUID(1), count: 4))
     XCTAssertEqual(output.flattenedChildren, 3)
     assertLegacyTabInvariants(LegacyWorkspace(id: legacyTestUUID(100), tabs: output.tabs))

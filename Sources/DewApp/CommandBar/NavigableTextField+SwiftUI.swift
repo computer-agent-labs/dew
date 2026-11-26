@@ -43,6 +43,9 @@ struct NavigableTextField: NSViewRepresentable {
   /// ⌘Z while nothing is typed and the field has nothing of its own to undo (the Workspaces sheet: the app's undo, of
   /// the page just moved there). Otherwise ⌘Z stays the field's own.
   var onUndoWhenEmpty: (() -> Void)?
+  /// ⌘C while nothing is selected in the field (only the caret): true when it copied something of its own (Lazy Search:
+  /// the answer over the bar). Otherwise ⌘C stays the field's own.
+  var onCopyWhenNothingSelected: (() -> Bool)?
   /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (Lazy
   /// Search: Site Search, commands only, scopes, Search ↔ Ask; `LazySearchModel.handleTab`).
   var onTab: ((_ backward: Bool) -> Bool)?
@@ -81,6 +84,7 @@ struct NavigableTextField: NSViewRepresentable {
     field.isHidden = !isShown
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
+    field.copyWhenNothingSelected = onCopyWhenNothingSelected
     context.coordinator.field = field
     if isCommandBar, isShown { CommandBarFieldRegistry.field = field }
     return field
@@ -119,6 +123,7 @@ struct NavigableTextField: NSViewRepresentable {
     }
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
+    field.copyWhenNothingSelected = onCopyWhenNothingSelected
     field.applyInsertionColor()
     if field.placeholderString != placeholder { field.placeholderString = placeholder }
 
@@ -146,6 +151,7 @@ struct NavigableTextField: NSViewRepresentable {
   final class Coordinator: NSObject, NSTextFieldDelegate {
     var parent: NavigableTextField
     weak var field: NavigableNSTextField?
+    /// What was typed at the last edit (the field's text less a completion shown after it).
     var lastEditedText: String
     var lastRenderedText: String
     var lastTextRevision = 0
@@ -252,6 +258,13 @@ struct NavigableTextField: NSViewRepresentable {
 
     func textUpdated() {
       guard let field else { return }
+      // Typed up to the completion's last letter (the key replaced its selected remainder with that letter): it's all
+      // typed now, nothing of it completed. Read as the completion still, the last letter wasn't the bar's text
+      // ("notion.s" searched while the field showed "notion.so"), and the suggestions for that older text, a moment
+      // later, took the letter out of the field again or selected it as a completion ("notion.so" and "notion.com").
+      if let suggestion = currentSuggestion, field.stringValue == suggestion, currentPrefix != suggestion, caretIsAtEnd {
+        currentPrefix = suggestion
+      }
       defer {
         let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
         if newText != parent.text {
@@ -267,17 +280,17 @@ struct NavigableTextField: NSViewRepresentable {
             lastRenderedText = kept
           }
         }
-        lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
-        lastEditedText = field.stringValue
+        // What's typed, less a completion shown after it: a key typed over the completion's selected remainder is
+        // typing, not deleting, though the field gets shorter ("notion.so" with "so" selected, then "c": no completion
+        // for "notion.c" until the next key).
+        let typed = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
+        lastActionIsInsert = typed.count > lastEditedText.count || currentSuggestion != nil
+        lastEditedText = typed
       }
       // Completion waits for the composed text.
       guard !isComposing else { return }
       let value = field.stringValue
-      guard value.hasPrefix(currentPrefix) else {
-        updatePrefix(value)
-        textUpdated()
-        return
-      }
+      if !value.hasPrefix(currentPrefix) { updatePrefix(value) }
       // A suggestion the text has left (typed in front of it, or past what it completes) goes before any early return:
       // the Go to row, the highlighted Search row and the ghost text read it ("goo", Home, "mail." opened google.com).
       if let suggestion = currentSuggestion, value != suggestion, value.isEmpty || !caretIsAtEnd || !suggestion.hasPrefix(value) {
@@ -307,6 +320,15 @@ struct NavigableTextField: NSViewRepresentable {
       candidateSuggestions = candidateSuggestions.filter { $0.hasPrefix(prefix) }
     }
 
+    /// The inline completion the field shows (written in, its remainder selected) becomes what's typed: the bar searches
+    /// it and the caret goes to its end. False when the field shows none.
+    private func acceptCompletion() -> Bool {
+      guard let suggestion = currentSuggestion, field?.stringValue == suggestion, currentPrefix != suggestion else { return false }
+      parent.text = suggestion
+      resetAndUpdateText(clearAutocomplete: false)
+      return true
+    }
+
     func controlTextDidEndEditing(_ obj: Notification) {}
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -329,9 +351,11 @@ struct NavigableTextField: NSViewRepresentable {
         NSCursor.setHiddenUntilMouseMoves(true)
       case #selector(NSResponder.moveRight(_:)):
         if let move = options.horizontalMove, move(true) { NSCursor.setHiddenUntilMouseMoves(true); return true }
-        guard let suggestion = currentSuggestion, field?.stringValue == suggestion else { return false }
-        parent.text = suggestion
-        resetAndUpdateText(clearAutocomplete: false)
+        guard acceptCompletion() else { return false }
+      case #selector(NSResponder.moveToEndOfLine(_:)), #selector(NSResponder.moveToRightEndOfLine(_:)),
+           #selector(NSResponder.moveToEndOfParagraph(_:)), #selector(NSResponder.moveToEndOfDocument(_:)):
+        // ⌘→ over a completion takes it, as → does; otherwise the caret goes to the end as usual.
+        guard acceptCompletion() else { return false }
       case #selector(NSResponder.complete(_:)), #selector(NSResponder.cancelOperation(_:)):
         parent.cancel()
       case #selector(NSResponder.insertNewline(_:)):
@@ -352,6 +376,9 @@ struct NavigableTextField: NSViewRepresentable {
         if parent.onTab?(false) == true { return true }
         if let replace = parent.replaceSearchText {
           replace()
+        } else if acceptCompletion() {
+          // An inline completion with nothing grey after it (Go to's own address): Tab takes it, as → does. Moving the
+          // caret to its end only left the bar searching what was typed, and the next suggestions put that back.
         } else if textView.selectedRange().length > 0, let field {
           textView.selectedRange = NSRange(location: Self.length(field.stringValue), length: 0)
         } else {
@@ -376,6 +403,11 @@ struct NavigableTextField: NSViewRepresentable {
         }
         if currentSuggestion != nil { currentSuggestion = nil }
         if parent.text.isEmpty { parent.onEmptyDelete?() }
+        return false
+      case #selector(NSResponder.deleteForward(_:)), #selector(NSResponder.deleteWordForward(_:)),
+           #selector(NSResponder.deleteToEndOfLine(_:)), #selector(NSResponder.deleteToEndOfParagraph(_:)):
+        // fn-⌫ over a completion's selected remainder takes it away, as ⌫ does: it came straight back.
+        if currentSuggestion != nil { currentSuggestion = nil }
         return false
       default:
         // ⌥⏎ / ⌘⏎ also choose.

@@ -38,7 +38,12 @@ struct ExtensionsSideSlot: View {
 
   var body: some View {
     if let extensions = app.extensions {
-      if showsPopup && extensions.sidePopupExtensionID != nil { extensions.sidePopupView() } else { extensions.managerView() }
+      // The popup docked, or just gone back to its icon while the panel slides shut (`ExtensionsSystem.leavingSide`).
+      if showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil) {
+        extensions.sidePopupView()
+      } else {
+        extensions.managerView()
+      }
     } else {
       VStack(spacing: 8) {
         Image(systemName: "puzzlepiece.extension.fill").font(.largeTitle).foregroundStyle(.secondary)

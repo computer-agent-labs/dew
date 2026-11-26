@@ -25,8 +25,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     self.appTarget = appTarget
   }
 
-  /// Installs the menu and keeps it in sync with remaps.
+  /// Installs the menu and keeps it in sync with remaps (idempotent).
   func install() {
+    guard built == nil else { return }
     NSApp.mainMenu = build()
     observeRevision()
   }
@@ -121,10 +122,56 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     }
   }
 
-  /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed).
+  /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed). Undo
+  /// takes the title of what it does here.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(editUndo(_:)) {
+      let undo = editUndo()
+      item.title = undo.title
+      return undo.isEnabled
+    }
     guard item.action == #selector(runCommand(_:)), let raw = item.representedObject as? String else { return true }
     return env.isMenuCommandEnabled(CommandID(rawValue: raw))
+  }
+
+  // MARK: Edit ▸ Undo
+
+  /// Set while `KeyboardMonitor` offers a key the page passed on to the menu: the menu runs it as the key, not a click,
+  /// and Undo leaves Dew's undo to the second pass that came first (`commandZReachesDewUndo`).
+  static var offeringKeyEquivalent = false
+
+  /// ⌘Z itself: AppKit asking the menu for that key equivalent (the current event stays the last one taken from the queue,
+  /// so another key pressed before the menu was clicked doesn't count).
+  private static func isCommandZ(_ event: NSEvent) -> Bool {
+    event.type == .keyDown && event.modifierFlags.intersection(.deviceIndependentFlagsMask).intersection([.command, .shift, .option, .control]) == .command
+      && event.charactersIgnoringModifiers?.lowercased() == "z"
+  }
+
+  /// What Undo does where the keyboard is now (`EditUndo.resolve`).
+  private func editUndo() -> EditUndo {
+    let snapshot = env.focusSnapshot
+    let byKey = Self.offeringKeyEquivalent || NSApp.currentEvent.map(Self.isCommandZ) == true
+    var fieldUndoTitle: String?
+    // Dew's own fields (the command bar, Rename, Settings) and the find bar's: their typing, while there is any to undo.
+    if snapshot.responder.isNativeField, let manager = NSApp.keyWindow?.firstResponder?.undoManager, manager.canUndo {
+      fieldUndoTitle = manager.undoMenuItemTitle
+    }
+    return EditUndo.resolve(snapshot: snapshot, fieldUndoTitle: fieldUndoTitle, dewTitle: (env.context as? AppState)?.undoStack.menuTitle,
+                            byKey: byKey,
+                            keyReachesDewUndo: env.commandZReachesDewUndo(snapshot, pagePassedOnIt: Self.offeringKeyEquivalent))
+  }
+
+  @objc private func editUndo(_ sender: NSMenuItem) {
+    switch editUndo() {
+    case .responder:
+      // The field's or page's own `undo:`, down the responder chain from the key window's first responder.
+      NSApp.sendAction(Selector(("undo:")), to: nil, from: sender)
+    case .dew:
+      let event = NSApp.currentEvent
+      env.performMenuCommand(.undoLastAction, keyEvent: event?.type == .keyDown ? event.map(KeyEvent.init) : nil)
+    case .none:
+      break
+    }
   }
 
   @objc private func runCommand(_ sender: NSMenuItem) {
@@ -136,20 +183,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
 
   // MARK: System groups
 
-  /// A shortcut's modifiers as a key equivalent's.
-  private static func mask(_ modifiers: ShortcutModifiers) -> NSEvent.ModifierFlags {
-    var mask: NSEvent.ModifierFlags = []
-    if modifiers.contains(.command) { mask.insert(.command) }
-    if modifiers.contains(.shift) { mask.insert(.shift) }
-    if modifiers.contains(.option) { mask.insert(.option) }
-    if modifiers.contains(.control) { mask.insert(.control) }
-    if modifiers.contains(.function) { mask.insert(.function) }
-    return mask
-  }
-
   private func addSystem(_ name: String, entry: MenuBarModel.Item, to menu: NSMenu) {
     func item(_ title: String, _ action: Selector?, _ key: String = "", _ mask: NSEvent.ModifierFlags = [.command], target: AnyObject? = nil) {
-      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+      let i = menu.addItem(withTitle: title, action: action, keyEquivalent: MenuBarModel.keyEquivalent(key, shift: mask.contains(.shift)))
       if !key.isEmpty { i.keyEquivalentModifierMask = mask }
       i.target = target
     }
@@ -157,8 +193,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
     func keyed(_ title: String, _ action: Selector?, _ shortcut: Shortcut?, in menu: NSMenu, target: AnyObject? = nil) -> NSMenuItem {
       let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
       if let shortcut, !shortcut.isFake {
-        i.keyEquivalent = String(shortcut.key.character).lowercased()
-        i.keyEquivalentModifierMask = Self.mask(shortcut.modifiers)
+        (i.keyEquivalent, i.keyEquivalentModifierMask) = shortcut.menuKeyEquivalent
       }
       i.target = target
       return i
@@ -167,7 +202,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
       let sub = NSMenu(title: title)
       for (t, action, key, mask) in items {
-        let i = sub.addItem(withTitle: t, action: action, keyEquivalent: key)
+        let i = sub.addItem(withTitle: t, action: action, keyEquivalent: MenuBarModel.keyEquivalent(key, shift: mask.contains(.shift)))
         if !key.isEmpty { i.keyEquivalentModifierMask = mask }
       }
       parent.submenu = sub
@@ -192,7 +227,9 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       // ⌘Q is the pipeline's (hold / double-tap); a real key equivalent would bypass it.
       item(entry.title, #selector(NSApplication.terminate(_:)))
     case "undoRedo":
-      item("Undo", Selector(("undo:")), "z")
+      // One Undo: typing in a field, else Dew's last step ("Undo Mark as Done"), greyed out with neither (`EditUndo`).
+      let undo = keyed("Undo", #selector(editUndo(_:)), systemKeys["undo"], in: menu, target: self)
+      undo.allowsAutomaticKeyEquivalentLocalization = false
       item("Redo", Selector(("redo:")), "z", [.command, .shift])
     case "pasteboard":
       item("Cut", #selector(NSText.cut(_:)), "x")

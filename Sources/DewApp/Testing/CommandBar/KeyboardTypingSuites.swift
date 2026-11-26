@@ -415,6 +415,88 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: plain)
     }
 
+    // Single keys on a page, as a timing tool presses them: single-key shortcuts on, two pages
+    // opened with the dew tool, `dew focus` and `dew go` to the second, then a plain D (Mark as done) and a plain Z (undo)
+    // posted at the HID level, as the probe posts them. D closes the page with one "Marked as done" toast that has
+    // Undo, as `dew --json ui state` reports it; Z brings the page back and the toast goes. Nothing clicks the page first:
+    // the keyboard is where `dew go` left it. Physical test Macs only (real key events need the posting right).
+    s.test("single keys: D on a page marks it done with one Undo toast, Z brings it back (after dew go)",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let (d, w, foreground) = try await ctx.commandTrackShell()
+      guard foreground else { try ctx.skip("needs Dew in front: the keys are real key events") }
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let saved = system.env.settings.settings
+      defer { system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
+      // The rig's setup: Modern's single keys, or single-key shortcuts on under Traditional.
+      let (dewArgs, _) = try await UISuites().dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> UISuites.DewResult { await dewArgs(args) }
+      if system.env.shortcuts.mappingMode != .modern && !system.env.settings.settings.enableSingleKeyShortcuts {
+        let set = await dew("settings", "set", "single-key-shortcuts", "true")
+        ctx.expect(set.status == 0, "dew settings set single-key-shortcuts true", set.stderr)
+      }
+      @MainActor func json(_ args: String...) async -> JSONValue { JSONValue.parse(Data(await dewArgs(args).stdout.utf8)) }
+      @MainActor func toastTitles() async -> [String]? { await json("ui", "state")["toasts"].array?.compactMap(\.string) }
+      @MainActor func listed(_ id: String) async -> Bool { (await json("tabs")).array?.contains { $0["id"].string == id } ?? false }
+      @MainActor func keys() async -> String {
+        let snapshot = system.resolver.snapshot(for: NSApp.keyWindow)
+        let focus = await json("ui", "state")["focus"]
+        return "key window \(NSApp.keyWindow.map { String(describing: type(of: $0)) } ?? "nil") (main \(NSApp.keyWindow === w)), "
+          + "first responder \(NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), "
+          + "snapshot \(snapshot.window) \(snapshot.responder) editable \(snapshot.editableFocused), focused area \(app.focusedArea), "
+          + "ui state focus \(focus["kind"].string ?? "-")/\(focus["area"].string ?? "-")/\(focus["view"].string ?? "-")"
+      }
+      /// A key press as a timing tool's probe posts it: at the HID level, to whatever has the keyboard.
+      @MainActor func hidPress(_ keyCode: CGKeyCode) async {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for down in [true, false] {
+          CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down)?.post(tap: .cghidEventTap)
+          await ctx.sleep(0.04)
+        }
+      }
+
+      _ = await dew("focus")
+      var ids: [String] = []
+      for n in ["single-d-1", "single-d-2"] {
+        let url = try ctx.fixture("/tab", ["n": n]).absoluteString
+        let opened = await dew("open", url)
+        ids.append(try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "page \(n)'s id (\(opened.stderr))"))
+      }
+      let (first, second) = (ids[0], ids[1])
+      ctx.onCleanup { await d.e2eCloseTab(id: second); await d.e2eCloseTab(id: first) }
+      let secondTab = try ctx.unwrap(UUID(uuidString: second).flatMap(app.findTab), "the second page")
+      let went = await dew("go", second)
+      ctx.expect(went.status == 0, "dew go", went.stderr)
+      try await ctx.waitUntil("the second page displayed", timeout: 10) { ctx.isDisplayed(d, w, second) }
+      try await ctx.waitUntil("no toast before the key", timeout: 6) { await toastTitles() == [] }
+      try await ctx.env.ensureForeground(w)
+      let before = await keys()
+      ctx.log("before D: \(before)")
+
+      try await ctx.step("D: the page is marked done, with one Undo toast") {
+        let lastCommand = system.env.lastExecutedCommandID
+        let pressed = e2eNowNs()
+        await hidPress(2)   // kVK_ANSI_D
+        let closed = await ctx.poll(timeout: 3) { secondTab.liveState.pendingDeletion || !(app.currentWorkspace?.tabs.contains(secondTab) ?? false) }
+        let titles = await toastTitles()
+        let after = await keys()
+        ctx.log("after D (\((e2eNowNs() - pressed) / 1_000_000) ms): \(after); last command \(system.env.lastExecutedCommandID?.rawValue ?? "nil") (was \(lastCommand?.rawValue ?? "nil")); toasts \(titles ?? [])")
+        ctx.expect(closed, "D marked the page done")
+        let stillListed = await listed(second)
+        ctx.log("dew tabs lists it after D: \(stillListed)")
+        ctx.expectEqual(titles, [BrowserActions.markedAsDoneTitle], "one toast in ui state: \"Marked as done\"")
+        ctx.expect(app.toasts.visibleToasts.contains { $0.title == BrowserActions.markedAsDoneTitle && $0.action?.title == "Undo" },
+                   "with Undo", "\(app.toasts.visibleToasts.map { "\($0.title) [\($0.action?.title ?? "-")]" })")
+      }
+
+      try await ctx.step("Z: the page comes back and the toast goes") {
+        await hidPress(6)   // kVK_ANSI_Z
+        try await ctx.waitUntil("dew tabs lists the page again", timeout: 3) { await listed(second) }
+        try await ctx.waitUntil("no toast left in ui state", timeout: 6) { await toastTitles() == [] }
+      }
+    }
+
     s.test("classic shortcuts: Chrome's reserved ones run before the page, also while typing; the others go to the page first",
            timeout: 90, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -1054,7 +1136,7 @@ extension CommandTrackSuites {
       // request becomes the 100 ms wait (`refreshDisplayedTabs`), as for any switch that close to the last. Today's shows
       // the page j went to under the bar until that wait ends, then the New Page, with the bar and what was typed in it
       // kept. The twin settles a reused New Page in the bar's first commit only when its refresh is due next turn
-      // (`AppState.twinFreshNewPageBehind`): it must wait here too. The reuse step above covers
+      // (`AppState.twinFreshNewPageBehind`, 504a3aa45): it must wait here too. The reuse step above covers
       // ⌘T after the quiet interval. The first-commit check isn't made here: this bar's first commit has j's page under
       // it on purpose (the twin's record says the page is behind), so only its record is logged, whichever case of
       // `CommandBarFirstCommit` it is (the strict check of the steps above isn't applied).

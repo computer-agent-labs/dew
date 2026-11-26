@@ -88,9 +88,10 @@ struct ViewCardsModalView: View {
         switch action {
         case .copy:
           system.copyNumber(card)
-        case .fillPrimary, .fillSecondary:
+        case .fillPrimary, .fillSecondary, .fillPopup:
           guard let passwords = system.passwords else { return }
-          let tabID = action == .fillPrimary ? passwords.context.primaryTabID : passwords.context.secondaryTabID
+          let tabID = action == .fillPopup ? passwords.credentialsFillPage
+            : action == .fillPrimary ? passwords.context.primaryTabID : passwords.context.secondaryTabID
           guard let tabID else { return }
           system.fill(card, tabID: tabID)
         }

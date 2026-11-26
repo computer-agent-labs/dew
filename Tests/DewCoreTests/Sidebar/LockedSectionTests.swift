@@ -41,9 +41,10 @@ final class LockedSectionTests: XCTestCase {
   /// The list as it shows: "[F]" a folder, "🔒[F]" a locked one, "-D(b c)" a divider with its pages, "a" a page,
   /// "🔒a" a locked one, "──" the hairline, "+" a New Page button, "+side" the Side section's.
   /// "──side" the Side section's line, "#main" / "#side" the sections' labels.
-  /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.)
-  private func shown(drag: TabDragSession? = nil) -> [String] {
-    SidebarRowsBuilder.rows(for: ws, drag: drag).filter { row in
+  /// (In a drag, without what every drag brings: the labels, "Drop here to lock", the empty Side section's drop area.
+  /// Without one, "Drop here to lock" only with `lockArea`: it shows while nothing is locked.)
+  private func shown(drag: TabDragSession? = nil, lockArea: Bool = false) -> [String] {
+    SidebarRowsBuilder.rows(for: ws, drag: drag, revealLockDropArea: lockArea).filter { row in
       guard drag != nil else { return true }
       switch row.kind {
       case .header, .lockDropArea, .emptyDropArea(.side): return false
@@ -61,6 +62,8 @@ final class LockedSectionTests: XCTestCase {
       case .header(let s): return "#\(s.rawValue)"
       case .emptyDropArea(let s): return "drop.\(s.rawValue)"
       case .folderDropArea(let f): return "drop[\(f.name)]"
+      case .newChat: return "+chat"
+      case .hubHeader(let s, _): return "#\(s.rawValue)"
       }
     }
   }
@@ -85,6 +88,11 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["#main", "──", "+", "a", "#side", "+side", "s"])
     XCTAssertFalse(LockedSection.isShown(in: ws))
     XCTAssertEqual(LockedSection.boundaryIndex(in: ws), 0)
+    // "Drop here to lock" is hidden at rest (zero empty gap) and revealed on hover until a page is locked.
+    XCTAssertFalse(shown().contains("drop.lock"), "at rest: no empty lock drop row")
+    XCTAssertEqual(shown(lockArea: true), ["#main", "drop.lock", "──", "+", "a", "#side", "+side", "s"])
+    actions.toggleLock(named("a"))
+    XCTAssertFalse(shown(lockArea: true).contains("drop.lock"), "a page locked: the section shows it instead")
   }
 
   /// The Side section has its own line: its locked pages above it, the others under its button.

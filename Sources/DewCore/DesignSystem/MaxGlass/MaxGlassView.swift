@@ -257,6 +257,7 @@ final class MaxGlassView: NSView {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.removeObserver(self, name: name, object: window)
       }
+      NotificationCenter.default.removeObserver(self, name: MaxGlassWallpaperView.picturesDidChange, object: window)
     }
   }
 
@@ -275,9 +276,13 @@ final class MaxGlassView: NSView {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
       }
+      NotificationCenter.default.addObserver(self, selector: #selector(windowPicturesChanged),
+                                             name: MaxGlassWallpaperView.picturesDidChange, object: window)
     }
     keyStateChanged()
   }
+
+  @objc private func windowPicturesChanged() { matchWindowOpacity() }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
   /// not): its host calls it as the window's backing changes, after the window's opacity has changed.

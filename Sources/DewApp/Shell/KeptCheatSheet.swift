@@ -24,11 +24,30 @@ enum RightPanelOpen {
 ///   worked out again at each showing, as a new sheet's were (`CheatSheetModel.showings`).
 /// - Drawn with the side card's environment: the palette, the colour scheme and the animation policy are passed in as
 ///   `ModalBackdrop` does, the rest is the window's.
+struct KeptCheatSheetRoot: View {
+  let commands: CommandSystem
+  let model: CheatSheetModel
+  let palette: Palette?
+  let colorScheme: ColorScheme
+  let animationPolicy: AnimationPolicy
+  let ready: Bool
+
+  var body: some View {
+    if ready {
+      CommandCheatSheetView(env: commands.env, kept: model)
+        .environment(\.commandImageCache, commands.imageCache)
+        .environment(palette)
+        .environment(\.colorScheme, colorScheme)
+        .environment(\.animationPolicy, animationPolicy)
+    }
+  }
+}
+
 @MainActor
 final class KeptCheatSheet {
   let commands: CommandSystem
   let model = CheatSheetModel()
-  let host = NSHostingView(rootView: AnyView(EmptyView()))
+  let host: NSHostingView<KeptCheatSheetRoot>
   private var inputs: Inputs?
 
   private struct Inputs: Equatable {
@@ -39,6 +58,8 @@ final class KeptCheatSheet {
 
   init(commands: CommandSystem) {
     self.commands = commands
+    host = NSHostingView(rootView: KeptCheatSheetRoot(commands: commands, model: model, palette: nil,
+                                                      colorScheme: .light, animationPolicy: .app, ready: false))
     host.sizingOptions = []
     host.safeAreaRegions = []
     host.autoresizingMask = [.width, .height]
@@ -50,10 +71,8 @@ final class KeptCheatSheet {
     let inputs = Inputs(palette: palette.map(ObjectIdentifier.init), colorScheme: colorScheme, animationPolicy: animationPolicy)
     guard inputs != self.inputs else { return }
     self.inputs = inputs
-    host.rootView = AnyView(commands.cheatSheetView(kept: model)
-      .environment(palette)
-      .environment(\.colorScheme, colorScheme)
-      .environment(\.animationPolicy, animationPolicy))
+    host.rootView = KeptCheatSheetRoot(commands: commands, model: model, palette: palette,
+                                       colorScheme: colorScheme, animationPolicy: animationPolicy, ready: true)
   }
 
   /// This window's kept sheet for `commands` (a new one the first time, or for another command system).
@@ -119,7 +138,7 @@ final class KeptCheatSheetSlotView: NSView {
     sheet.host.isHidden = parked
     sheet.host.setAccessibilityHidden(parked)
     autoresizesSubviews = !parked
-    if !parked { sheet.model.shown() }
+    if !parked { sheet.model.shown(env: sheet.commands.env) }
     sheet.host.frame = bounds
     addSubview(sheet.host)
   }
@@ -165,7 +184,7 @@ final class KeptCheatSheetSlotView: NSView {
         startsOver = false
         sheet.model.reset()
       }
-      sheet.model.shown()
+      sheet.model.shown(env: sheet.commands.env)
     }
   }
 

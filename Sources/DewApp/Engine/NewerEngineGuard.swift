@@ -1,7 +1,6 @@
 import AppKit
 import DewCore
 import DewEngine
-import Sparkle
 
 /// Keeps an older Dew from opening data a newer Dew's engine has upgraded (`EngineDataMarker`): an old build reopened
 /// from an old disk image or a copy in Downloads after an engine update, or a re-shipped older engine.
@@ -59,7 +58,9 @@ enum NewerEngineGuard {
     let rootName = rootPath.hasPrefix(dataRoot + "/") ? String(rootPath.dropFirst(dataRoot.count + 1)) : rootPath
     return CookieKeyChoice.decide(markerData: EngineDataMarker.read(in: options.resolvedUserDataDirectory),
                                   engineRoot: rootName) {
-      CookieKeyChoice.scan(engineRoot: engineRoot)
+      // Ensure CEF (and PartitionAlloc as default malloc zone) is loaded before opening Chromium SQLite DBs.
+      _ = DewEngineBootstrap.chromiumVersion
+      return CookieKeyChoice.scan(engineRoot: engineRoot)
     }
   }
 
@@ -69,7 +70,8 @@ enum NewerEngineGuard {
   /// the file's).
   /// When that write fails, or the file is there but can't be read, the engine doesn't start, or it could upgrade the
   /// data with no marker saying so: Dew says so and quits (never returns then).
-  static func markBeforeStart(_ options: LaunchOptions, cookieKey: String?, cookieKeyRoot: String?) {
+  static func markBeforeStart(_ options: LaunchOptions, cookieKey: String?, cookieKeyRoot: String?,
+                              onFatalFailure: (@MainActor () -> Void)? = nil) {
     guard applies(options) else { return }
     let root = options.resolvedUserDataDirectory
     let major = DewEngineBootstrap.chromiumMajorVersion
@@ -80,6 +82,7 @@ enum NewerEngineGuard {
                                   cookieKey: cookieKey,
                                   cookieKeyRoot: cookieKey == nil ? nil : cookieKeyRoot)
     guard case let .failed(reason) = marker.markBeforeStart(in: root) else { return }
+    onFatalFailure?()
     NSLog("Dew: couldn't raise %@ in %@ to Chromium %ld (%@): not starting the engine. The way out: free space, or "
             + "make the folder and the file readable and writable, then open Dew again",
           EngineDataMarker.fileName, root.path, major, reason)
@@ -156,7 +159,7 @@ enum NewerEngineGuard {
     let answer = alert.runModal()
     if answer == .alertFirstButtonReturn {
       switch offer {
-      case .update: LatestDewUpdate.run()
+      case .update: AppUpdater.runLatestUpdateAndExit()
       case .download(let url): openOutsideDew(url)
       case .none: break
       }
@@ -181,39 +184,5 @@ enum NewerEngineGuard {
     DispatchQueue.main.asyncAfter(deadline: .now() + 15) { exit(0) }
     NSApp.run()
     exit(0)
-  }
-}
-
-/// Update Dew from the newer-engine alert: Sparkle's standard update window, with no engine and no Dew window. Sparkle
-/// only moves to a higher build, which is the newer Dew the data needs. Installing relaunches into it; any other end
-/// of the check (up to date, Remind me later, an error) quits.
-@MainActor
-private final class LatestDewUpdate: NSObject, SPUUpdaterDelegate {
-  private static var current: LatestDewUpdate?
-  private var controller: SPUStandardUpdaterController?
-
-  static func run() -> Never {
-    let update = LatestDewUpdate()
-    current = update
-    let controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: update, userDriverDelegate: nil)
-    update.controller = controller
-    do {
-      try controller.updater.start()
-    } catch {
-      NSLog("Dew: updater didn't start: %@", String(describing: error))
-      exit(0)
-    }
-    controller.updater.checkForUpdates()
-    NSApp.run()
-    exit(0)
-  }
-
-  /// The feed Dew's own updater reads (`AppUpdater`): the nightly one when Nightly updates is on, since nightly builds
-  /// get a newer Chromium first and are the likeliest to have written the data this build refuses.
-  func feedURLString(for updater: SPUUpdater) -> String? { NightlyUpdates.feedURL() }
-
-  /// Through `terminate`, not `exit`: an update Sparkle was told to install on quit installs then.
-  func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-    Task { @MainActor in NSApp.terminate(nil) }
   }
 }

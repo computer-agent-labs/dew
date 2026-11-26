@@ -1,0 +1,140 @@
+import Foundation
+
+/// Agents' threads in the library (`AgentThread`, the Agents workspace). Every change goes
+/// through these, so each is logged (`ModelChangeLog.touchAgentThread`) and written with the next flush, in the same
+/// batch as its tab. Local to this Mac in Part 1: never synced.
+extension BrowserLibrary {
+  public func agentThread(_ id: UUID) -> AgentThread? { agentThreads.first { $0.id == id } }
+
+  /// The thread whose tab (its chat in the hub) is `tabID`.
+  public func agentThread(tab tabID: UUID) -> AgentThread? { agentThreads.first { $0.tabID == tabID } }
+
+  /// The thread whose folder in the hub is `folderID`.
+  public func agentThread(folder folderID: UUID) -> AgentThread? { agentThreads.first { $0.folderID == folderID } }
+
+  /// The thread `page` belongs to in the hub: its chat's tab, or a page of its folder (a subpage by its page; one shown
+  /// beside the chat as the side page keeps its folder, `BrowserTab.folderID`). Nil for any page outside the hub, and for
+  /// a hub page in no thread's folder.
+  public func agentThread(owning page: BrowserTab) -> AgentThread? {
+    guard page.workspace?.isAgents == true else { return nil }
+    let root = page.parent ?? page
+    if let thread = agentThread(tab: root.id) { return thread }
+    guard let folderID = root.folderID, page.workspace?.folder(withID: folderID) != nil else { return nil }
+    return agentThread(folder: folderID)
+  }
+
+  /// The Chromium profile a page of a thread's folder in the hub uses: the profile of the workspace the thread was
+  /// started from, Personal's included, whatever the hub's own is. Private handling wins: a source workspace that's
+  /// incognito now gives each page an off-the-record
+  /// context of its own, as its own pages get. A source profile that's gone (deleted since) gives one too, so no other
+  /// account's sign-ins are used for it (`agentThreadProfileIsMissing`: Dew Agent says so and opens nothing there). Nil for
+  /// a page in no thread's folder: the hub's own.
+  public func agentThreadProfile(forPage tabID: UUID) -> ProfileKind? {
+    guard let page = tab(withID: tabID), let thread = agentThread(owning: page) else { return nil }
+    if let source = thread.sourceWorkspaceID.flatMap(workspace(withID:)), source.isPrivate {
+      return .incognito(id: tabID.uuidString, parent: source.privateParentID)
+    }
+    if agentThreadProfileIsMissing(thread) { return .incognito(id: tabID.uuidString, parent: nil) }
+    return BrowserProfile.engineProfile(for: thread.sourceProfileID)
+  }
+
+  /// A page of a thread in the hub whose source workspace is incognito now: it browses off the record
+  /// (`agentThreadProfile`), so it counts as private where pages cross between workspaces (`BrowserActions.canMove`).
+  public func agentThreadSourceIsPrivate(_ page: BrowserTab) -> Bool {
+    guard let thread = agentThread(owning: page), page.dewPage != .agentThread else { return false }
+    return thread.sourceWorkspaceID.flatMap(workspace(withID:))?.isPrivate == true
+  }
+
+  /// Agents holds a page that's off the record now (`agentThreadSourceIsPrivate`): Dew Agent lists none of Agents then.
+  public var agentsHoldOffTheRecordPages: Bool {
+    workspaces.first(where: \.isAgents)?.tabs.contains(where: agentThreadSourceIsPrivate) == true
+  }
+
+  /// A page of a thread whose sign-ins are gone (`agentThreadProfileIsMissing`): it loads nothing, existing or new, until
+  /// they're replaced or the person starts a new thread. The one check every browser is made under
+  /// (`TabRuntime.ensureBrowser`, Magic Previews).
+  public func agentThreadBrowsingBlocked(forPage tabID: UUID) -> Bool {
+    guard let page = tab(withID: tabID), let thread = agentThread(owning: page), page.dewPage != .agentThread else { return false }
+    return agentThreadProfileIsMissing(thread)
+  }
+
+  /// The thread's source profile isn't there any more (deleted): its folder's pages have no sign-ins to use until it's
+  /// replaced.
+  public func agentThreadProfileIsMissing(_ thread: AgentThread) -> Bool {
+    guard let id = thread.sourceProfileID, id != BrowserProfile.personalID else { return false }
+    return profile(withID: id) == nil
+  }
+
+  /// A page of Agents changed folder (`BrowserTab.folderID`): checked against its new thread's sign-ins once the turn is
+  /// over (Move to Folder, a drop, a folder-edge move, an Undo).
+  func agentPageRefiled(_ page: BrowserTab) {
+    if refiledAgentPages.isEmpty {
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated { self?.settleRefiledAgentPages() }
+      }
+    }
+    if !refiledAgentPages.contains(where: { $0 === page }) { refiledAgentPages.append(page) }
+  }
+
+  /// The pages refiled so far, to their sign-ins now (tests call it rather than wait for the turn to end).
+  public func settleRefiledAgentPages() {
+    let pages = refiledAgentPages.filter { $0.workspace?.isAgents == true }
+    refiledAgentPages = []
+    guard !pages.isEmpty else { return }
+    onAgentPagesRefiled?(pages)
+  }
+
+  /// Threads running now, and waiting on the person: the hub's tile is lit while the first is above zero, and shows ✋
+  /// while the second is (`Workspace.isGrayedOut`, `agentsNeedYou`).
+  public var workingAgentThreadCount: Int { agentThreads.filter(\.isWorking).count }
+  /// Dew Agent's threads with a run going (working, or a card waiting on the person): what a quit or Restart now stops.
+  public var dewAgentRunningThreadCount: Int { agentThreads.filter { $0.kind == .dewAgent && ($0.isWorking || $0.needsYou) }.count }
+  public var needsYouAgentThreadCount: Int { agentThreads.filter(\.needsYou).count }
+
+  /// Keeps a new thread (once: an id already here is left as it is).
+  public func addAgentThread(_ thread: AgentThread) {
+    guard agentThread(thread.id) == nil else { return }
+    agentThreads.append(thread)
+    changeLog.touchAgentThread(thread.id)
+  }
+
+  /// Changes a thread; recorded only when something changed.
+  public func updateAgentThread(_ id: UUID, _ change: (inout AgentThread) -> Void) {
+    guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
+    var thread = agentThreads[i]
+    change(&thread)
+    guard thread != agentThreads[i] else { return }
+    let archived = agentThreads[i].archivedAt == nil && thread.archivedAt != nil
+    agentThreads[i] = thread
+    changeLog.touchAgentThread(id)
+    if archived { onAgentThreadsLeft?([id]) }
+  }
+
+  public func removeAgentThread(_ id: UUID) {
+    guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
+    agentThreads.remove(at: i)
+    changeLog.touchAgentThread(id)
+    onAgentThreadsLeft?([id])
+  }
+
+  /// The threads as saved, without recording changes (session restore), oldest first. Repeated ids keep the first.
+  public func restoreAgentThreads(_ restored: [AgentThread]) {
+    var seen = Set<UUID>()
+    agentThreads = restored.filter { seen.insert($0.id).inserted }.sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+  }
+
+  /// After a load: no run outlives the process that ran it (tasks and continuations are never saved, so a relaunch
+  /// never resumes an interrupted local Dew Agent run or revives its old Allow buttons). A thread
+  /// saved working or waiting on the person is idle now, its run and request gone, so no old reply can answer them.
+  /// Recorded, so the rows say so too. The ones saved working or waiting are kept in `interruptedAtLoad` as they were.
+  public func settleInterruptedAgentThreads() {
+    interruptedAtLoad += agentThreads.filter { $0.state != .idle }
+    for thread in agentThreads where thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil {
+      updateAgentThread(thread.id) {
+        $0.state = .idle
+        $0.runID = nil
+        $0.pendingRequest = nil
+      }
+    }
+  }
+}

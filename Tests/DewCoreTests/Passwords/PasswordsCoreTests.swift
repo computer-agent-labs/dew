@@ -123,6 +123,14 @@ final class SiteMatchingTests: XCTestCase {
     XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com").map(\.username), ["octo", "zed", "amy"])
     XCTAssertEqual(SiteMatching.credentials(all, forPageHost: "github.com", typedUsername: "Ze").map(\.username), ["zed", "octo", "amy"])
   }
+
+  func testPasswordSitesUseRegistryRulesAndFallBackToExactHosts() {
+    XCTAssertTrue(SiteMatching.samePasswordSite("login.example.co.uk", "example.co.uk"))
+    XCTAssertTrue(SiteMatching.samePasswordSite("login.www.ck", "www.ck"), "public suffix exception")
+    XCTAssertFalse(SiteMatching.samePasswordSite("alpha.town.ck", "beta.town.ck"), "wildcard public suffix")
+    XCTAssertFalse(SiteMatching.samePasswordSite("alpha.example.invalid", "beta.example.invalid"), "unknown suffix")
+    XCTAssertTrue(SiteMatching.samePasswordSite("alpha.example.invalid", "alpha.example.invalid."), "exact host")
+  }
 }
 
 final class PasswordStoreEditTests: XCTestCase {

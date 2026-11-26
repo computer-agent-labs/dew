@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Hover in a window over a browser window while a view in it holds the browser window's first responder. Browser
 /// windows take mouse moves (`EdgeReveal`), and AppKit sends them to the first responder in that
@@ -22,7 +21,7 @@ extension UISuites {
       let popover = NSPopover()
       popover.behavior = .applicationDefined
       popover.animates = false
-      popover.contentViewController = NSHostingController(rootView: HoverGuardTestPopover())
+      popover.contentViewController = HoverGuardTest.makeController()
       // Over the page, away from the window's bottom-left corner, so the popover's window is well off the browser
       // window's origin (the misplaced hover's offset).
       popover.show(relativeTo: NSRect(x: content.bounds.midX, y: content.bounds.midY, width: 1, height: 1), of: content,
@@ -33,7 +32,7 @@ extension UISuites {
         (w.firstResponder as? NSView)?.window === pw
       }
       let lit = { E2EViewFrames.ids(prefix: "hoverGuardTest.lit.", in: pw) }
-      for row in 0..<HoverGuardTestPopover.rows {
+      for row in 0..<HoverGuardTest.rows {
         let frame = try ctx.unwrap(E2EViewFrames.frame("hoverGuardTest.row.\(row)", in: pw), "row \(row)")
         await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: pw)
         try await ctx.waitUntil("the pointer on row \(row) lights it alone, lit: \(lit())", timeout: 2) {
@@ -83,31 +82,9 @@ extension UISuites {
   }
 }
 
-/// E2E only: an AppKit popover's content with a search field that takes the keyboard and rows that light on hover.
-private struct HoverGuardTestPopover: View {
+/// E2E only: the hover guard test's popover content (a search field that takes the keyboard, rows that light on hover;
+/// `hoverGuardTest.row.<n>`, `hoverGuardTest.lit.<n>`). Today's is SwiftUI (UIPopoverHoverTests+SwiftUI.swift), the
+/// twin's AppKit (UIPopoverHoverTests+Twin.swift).
+enum HoverGuardTest {
   static let rows = 5
-  @State private var query = ""
-  @State private var lit: Int?
-  @FocusState private var fieldFocused: Bool
-
-  var body: some View {
-    VStack(spacing: 2) {
-      TextField("Search", text: $query)
-        .textFieldStyle(.roundedBorder)
-        .focused($fieldFocused)
-      ForEach(0..<Self.rows, id: \.self) { row in
-        Text("Row \(row)")
-          .frame(maxWidth: .infinity, minHeight: 32)
-          .background(lit == row ? Color.primary.opacity(0.1) : .clear)
-          .contentShape(Rectangle())
-          // Pointer action: none — test-only hover look
-          .onHover { inside in if inside { lit = row } else if lit == row { lit = nil } }
-          .e2eFrame("hoverGuardTest.row.\(row)")
-          .background { if lit == row { Color.clear.e2eFrame("hoverGuardTest.lit.\(row)") } }
-      }
-    }
-    .padding(8)
-    .frame(width: 260)
-    .onAppear { DispatchQueue.main.async { fieldFocused = true } }
-  }
 }

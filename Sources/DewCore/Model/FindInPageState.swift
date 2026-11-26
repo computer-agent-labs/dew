@@ -14,7 +14,7 @@ public protocol FindInPageState: AnyObject {
 
 extension TabLiveState: FindInPageState {}
 
-/// A Peek's find in page (⌘F over a Peek; `TabRuntime.peekFind(for:)`): for as long as it is a Peek.
+/// A Peek's find in page (⌘F over a Peek; `TabRuntime.peekFind(for:)`) and its page width fit: for as long as it is a Peek.
 @MainActor
 @Observable
 public final class PeekFindState: FindInPageState {
@@ -23,5 +23,6 @@ public final class PeekFindState: FindInPageState {
   public var isFinding = false
   public var findOpensBackward = false
   public var findFocusRequests = 0
+  public var pageWidthFitFactor: Double?
   public init() {}
 }

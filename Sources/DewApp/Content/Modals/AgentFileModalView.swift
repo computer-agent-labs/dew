@@ -1,7 +1,7 @@
 import DewCore
 import SwiftUI
 
-/// "Codex wants to give example.com a file from your Mac" (`AgentFileQuestion`): a `dew cdp` client handing a page local
+/// "Codex wants to send example.com a file" (`AgentFileQuestion`): a `dew cdp` client handing a page local
 /// files (Playwright's `setInputFiles`). Names each file and its folder; Allow covers that one command. No button answers
 /// Return: the question comes up on its own, maybe while the person is typing. Esc is Don't allow.
 struct AgentFileModalView: View {
@@ -11,25 +11,39 @@ struct AgentFileModalView: View {
   /// The most files named; the rest are counted.
   static let shown = 4
 
-  /// "report.pdf in ~/Documents" a line, then "and 3 more", then what Allow covers.
-  static func text(_ question: AgentFileQuestion) -> String {
-    var lines = question.files.prefix(shown).map { path -> String in
+  /// "report.pdf in ~/Documents" a line, then "and 3 more" (`dew`'s refusals and the tests read it whole). The button
+  /// says the rest ("Send 1 file").
+  static func text(_ question: AgentFileQuestion) -> String { list(question) }
+
+  /// The files, up to four, then how many more; their folder said once when they share one ("From ~/Desktop/Shots").
+  static func listed(_ question: AgentFileQuestion) -> AgentDialogList {
+    let folder: (String) -> String = { ((($0 as NSString).deletingLastPathComponent) as NSString).abbreviatingWithTildeInPath }
+    let folders = Set(question.files.map(folder))
+    let shared = folders.count == 1 && question.files.count > 1 ? folders.first.flatMap { $0.isEmpty ? nil : $0 } : nil
+    let items = question.files.prefix(shown).map { path -> String in
       let name = (path as NSString).lastPathComponent
-      let folder = ((path as NSString).deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
-      return folder.isEmpty ? name : "\(name) in \(folder)"
+      return shared != nil || folder(path).isEmpty ? name : "\(name) in \(folder(path))"
     }
-    if question.files.count > shown { lines.append("and \(question.files.count - shown) more") }
-    return lines.joined(separator: "\n") + "\n\nAllow covers this time only."
+    return AgentDialogList(heading: shared.map { "From \($0)" }, items: items,
+                           more: question.files.count > shown ? "and \(question.files.count - shown) more" : nil)
+  }
+
+  /// The list as text, for `dew`'s refusals and the tests.
+  static func list(_ question: AgentFileQuestion) -> String {
+    let listed = listed(question)
+    return ([listed.heading].compactMap { $0 } + listed.items + [listed.more].compactMap { $0 }).joined(separator: "\n")
   }
 
   private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Allow", role: .mainAction, shortcutEnabled: false) { answer(true) },
+    // The button says what it does.
+    [ContentModalButton(title: question.files.count == 1 ? "Send 1 file" : "Send \(question.files.count) files", role: .mainAction,
+                        shortcutEnabled: false) { answer(true) },
      ContentModalButton(title: "Don't allow", role: .cancelAction) { answer(false) }]
   }
 
   var body: some View {
-    ContentModalCard(title: question.title, icon: .icon("doc.fill"), text: Self.text(question), buttons: buttons)
-      .modalKeyHandling(buttons)
+    AgentDialogCard(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
+                    title: question.title, list: Self.listed(question), buttons: buttons)
       .accessibilityIdentifier("modal.agentFiles")
   }
 }

@@ -250,7 +250,6 @@ static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
                                           profileKind:kind
                                             profileID:profileID
                                        requestContext:[self requestContextForKind:kind profileID:profileID]
-                                      backgroundColor:NSColor.whiteColor
                                                active:NO
                                              internal:YES];
   [self registerBrowser:page];

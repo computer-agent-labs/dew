@@ -129,7 +129,7 @@ extension UISuites {
         return (list.rows[i].id, table, row, table.rect(ofRow: row))
       }
       let before = try ctx.unwrap(buttonRow(), "New Page row")
-      ctx.expectEqual(list.rows.first?.debugID, "actions", "the hairline first")
+      ctx.expectEqual(list.rows.prefix(1).map(\.debugID), ["actions"], "the hairline first at rest (no empty lock drop row)")
       ctx.expectEqual(before.row, 1, "then the New Page button")
 
       env.run(.newPage, keyboardShortcut: true)   // ⌘T
@@ -350,8 +350,10 @@ extension UISuites {
         if abs(shown.position.y - layer.position.y) > 0.5 { offPlace.append(shown.position.y - layer.position.y) }
         if shown.opacity < 0.99 || layer.animation(forKey: "dew.fade") != nil { fadedIn = true }
       }
-      let views = table.subviews.filter { $0 is NSTableRowView && !$0.isHidden && $0.frame.intersects(rect.insetBy(dx: 0, dy: 2)) }
-      overlapping = max(overlapping, views.count)
+      let probe = rect.insetBy(dx: 0, dy: 2)
+      let views = table.subviews.filter { $0 is NSTableRowView && !$0.isHidden && $0.frame.intersects(probe) }
+      let ghosts = (table.layer?.sublayers ?? []).filter { $0.animation(forKey: "dew.fadeOut") != nil && $0.frame.intersects(probe) }
+      overlapping = max(overlapping, views.count + ghosts.count)
       try? await Task.sleep(nanoseconds: 4_000_000)
     }
     return (offPlace, overlapping, fadedIn)

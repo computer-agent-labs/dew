@@ -1,42 +1,101 @@
+import AppKit
 import DewCore
 import SwiftUI
 
-/// New page / empty workspace background: today's soft gradient (`NewPageBackdrop`), its light look or its dark partner
-/// by the theme (the Mac's appearance under Magic and System). It fills the card up to its top edge, under the toolbar
-/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the gradient are one piece. Feeds
+/// New page / empty workspace background: today's dithered picture (`NewPageBackdrop`), its light look or its dark
+/// partner by the theme (the Mac's appearance under Magic and System). It fills the card up to its top edge, under the toolbar
+/// band, which leaves it showing (`PaneToolbarTint.overBackdrop`), so the top bar and the background are one piece. Feeds
 /// its colours into `Palette` (magic theme) while visible.
 struct NewPageBackgroundView: View {
+  /// Under frosted glass (`NewPageFrost`): a Dew Agent chat's tab, where the picture's dots fought the words over them.
+  var frosted = false
   @Environment(AppState.self) private var app
+  /// Updated via `.NSCalendarDayChanged` and system wake (instead of polling every minute via `TimelineView(.everyMinute)`)
+  /// so a New Page left open past midnight, sleep, DST, or timezone changes advances with zero idle timers or wakeups.
+  @State private var day = Calendar.current.startOfDay(for: Date())
 
   var body: some View {
-    // Checked every minute, so a background left on screen past midnight moves on to the next day's gradient.
-    TimelineView(.everyMinute) { timeline in
-      let look = Self.look(app.palette, on: timeline.date)
-      NewPageBackdropView(look: look)
-        .onAppear {
-          app.palette.apply(wallpaper: look.wallpaperColors)
-          app.palette.showsWallpaper = true
-        }
-        .onChange(of: look) { _, look in app.palette.apply(wallpaper: look.wallpaperColors) }
-    }
-    .ignoresSafeArea()
-    .onDisappear { app.palette.showsWallpaper = false }
-    .accessibilityIdentifier("content.newPageBackground")
-    .e2eFrame("content.newPageBackground")
+    let look = Self.look(app.palette, on: day)
+    NewPageBackdropView(look: look)
+      .modifier(NewPageFrost(isOn: frosted))
+      .onAppear {
+        refreshDay()
+        app.palette.apply(wallpaper: Self.look(app.palette, on: day).wallpaperColors)
+      }
+      .onChange(of: look) { _, look in app.palette.apply(wallpaper: look.wallpaperColors) }
+      .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
+      .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in refreshDay() }
+      .ignoresSafeArea()
+      // Paired on the same view, and counted: another background going away leaves this one's wallpaper on.
+      .onAppear { app.palette.backdropAppeared() }
+      .onDisappear { app.palette.backdropDisappeared() }
+      .accessibilityIdentifier("content.newPageBackground")
+      .e2eFrame("content.newPageBackground")
   }
 
-  /// Today's gradient in the window's appearance: the Light or Dark theme's, else the Mac's.
+  private func refreshDay() {
+    guard NewPageLook.pinnedDate == nil else { return }
+    let today = Calendar.current.startOfDay(for: Date())
+    if day != today { day = today }
+  }
+
+  /// Today's look (its picture, else its gradient) in the window's appearance: the Light or Dark theme's, else the Mac's.
   @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look { NewPageLook.look(palette, on: date) }
 
 }
 
-/// Draws a `NewPageBackdrop.Look` at any size: the CSS gradient, sampled densely so it mixes in sRGB like CSS.
+/// Frosted glass over the new page's picture, for a page of words on it (a Dew Agent chat's tab): the picture blurred to
+/// its soft colours, so no dots sit behind the letters, under a veil toward the window's appearance, so the words keep
+/// their contrast. It stays one piece with the top bar: the band is clear over it, and its ink (worked out from the
+/// picture's top, `PaneToolbarTint`) still reads while the picture's light or dark matches the window's, as it does for
+/// Light, Dark, System and Magic (a Custom picture of the other lightness may want the veil taken from the picture
+/// instead). A layer blur over a still picture, not a live backdrop of what's behind the window.
+struct NewPageFrost: ViewModifier {
+  let isOn: Bool
+  @Environment(\.colorScheme) private var colorScheme
+
+  /// How far the blur spreads, in points: the dither's dots and the picture's small shapes gone, its large light kept.
+  static let blurRadius: CGFloat = 28
+  /// How much of the veil (black in dark, white in light) lies over the blurred picture.
+  static func veilOpacity(dark: Bool) -> Double { dark ? 0.5 : 0.55 }
+
+  func body(content: Content) -> some View {
+    if isOn {
+      let dark = colorScheme == .dark
+      content
+        // Opaque: the edges keep the picture's colour instead of fading to clear.
+        .blur(radius: Self.blurRadius, opaque: true)
+        .overlay { (dark ? Color.black : Color.white).opacity(Self.veilOpacity(dark: dark)) }
+        .clipped()
+    } else {
+      content
+    }
+  }
+}
+
+/// Draws a `NewPageBackdrop.Look` at any size: its dithered picture, filling the space (aspect fill, centred) and scaled
+/// without smoothing so its dots stay crisp; else the CSS gradient, sampled densely so it mixes in sRGB like CSS.
 struct NewPageBackdropView: View {
   let look: NewPageBackdrop.Look
 
   var body: some View {
-    let gradient = Self.gradient(look)
-    Canvas { context, size in
+    if let picture = look.picture {
+      GeometryReader { geo in
+        Image(decorative: picture.image, scale: 1)
+          .resizable()
+          .interpolation(.none)
+          .aspectRatio(contentMode: .fill)
+          .frame(width: geo.size.width, height: geo.size.height)
+          .clipped()
+      }
+    } else {
+      gradientCanvas
+    }
+  }
+
+  private var gradientCanvas: some View {
+    let gradient = Self.cachedGradient(look)
+    return Canvas { context, size in
       switch look.shape {
       case .linear(let degrees):
         let (ray, length) = NewPageBackdrop.Look.ray(degrees: degrees, in: size)
@@ -56,6 +115,17 @@ struct NewPageBackdropView: View {
         squashed.fill(Path(cover), with: .radialGradient(gradient, center: .zero, startRadius: 0, endRadius: rx))
       }
     }
+  }
+
+  @MainActor private static var gradientCache: [(look: NewPageBackdrop.Look, gradient: Gradient)] = []
+
+  /// Cached 33-stop gradient for `look` (avoids re-sampling stops on every resize or body update).
+  @MainActor static func cachedGradient(_ look: NewPageBackdrop.Look) -> Gradient {
+    if let hit = gradientCache.first(where: { $0.look == look }) { return hit.gradient }
+    let built = gradient(look)
+    if gradientCache.count >= 8 { gradientCache.removeFirst() }
+    gradientCache.append((look, built))
+    return built
   }
 
   /// 33 samples of the gradient over its ray; past the end the last colour carries on.

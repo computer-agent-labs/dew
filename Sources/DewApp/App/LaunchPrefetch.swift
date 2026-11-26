@@ -45,51 +45,116 @@ enum LaunchPrefetch {
     var database: AppDatabase?
     var rows: LibraryRows?
     var defaultBrowser: DefaultBrowserApp?
+    var onboardingState: OnboardingStateStore.State?
+    var suggestionMemory: SuggestionMemory?
+    var extensionSettings: ExtensionSettings?
+    var hasExtensionSettings = false
+    var unpackedRecord: UnpackedExtensionsRecord?
   }
 
   private struct Pending {
+    let dataDirectory: URL
     let databaseURL: URL
-    let work: DispatchWorkItem
+    let libraryWork: DispatchWorkItem
+    let auxiliaryWork: DispatchWorkItem
+    let browserWork: DispatchWorkItem?
     let results: Results
   }
 
   @MainActor private static var pending: Pending?
-  /// The work was waited for (a `DispatchWorkItem` can be waited for once only).
-  @MainActor private static var finished = false
+  /// Each work item can be waited for once only.
+  @MainActor private static var libraryFinished = false
+  @MainActor private static var auxiliaryFinished = false
+  @MainActor private static var browserFinished = false
   @MainActor private static var libraryTaken = false
+  @MainActor private static var auxiliaryCollected = false
   @MainActor private static var browserTaken = false
   /// The process's default malloc zone's name when the work started (nil: not started at this launch).
   @MainActor private(set) static var defaultZoneAtStart: String?
+
+  /// Seeds the already-read `onboarding.json` state from `main.swift` so neither `LaunchPrefetch` nor `AppServices`
+  /// reads `onboarding.json` from disk a second or third time during cold launch.
+  @MainActor static func seedOnboardingState(_ state: OnboardingStateStore.State, for dataDirectory: URL) {
+    cachedOnboardingState = (dataDirectory.standardizedFileURL, state)
+  }
 
   /// The work's start for `EngineWiring.makeEngine`'s `afterFrameworkLoad`. Nil (the launch reads in place, serially): an
   /// engine-harness launch, which has no library, or a launch that doesn't own the profile's lock (`ProfileLock`
   /// unavailable). Without the lock only CefInitialize's own check (exit 24) stops a second copy, after the framework's
   /// load: the database's migrations must not have run in it by then, as in a serial launch.
-  @MainActor static func starter(for options: LaunchOptions, ownsProfile: Bool) -> (@MainActor () -> Void)? {
+  @MainActor static func starter(for options: LaunchOptions, ownsProfile: Bool,
+                                 skipDefaultBrowser: Bool? = nil) -> (@MainActor () -> Void)? {
     if options.engineHarness || !ownsProfile { return nil }
     let dataDirectory = options.dataDirectory
-    return { start(dataDirectory: dataDirectory) }
+    let skipBrowser = skipDefaultBrowser
+      ?? (AppDelegate.isAutomatedRun || DevLaunch.skipsOnboarding()
+          || (onboardingState(for: dataDirectory)?.completed
+              ?? OnboardingStateStore(userDataDirectory: dataDirectory).load().completed))
+    return { start(dataDirectory: dataDirectory, skipDefaultBrowser: skipBrowser) }
   }
 
   /// Starts the work on a background queue (once; not with `DEW_LAUNCH_SERIAL=1`). Only after the engine's framework is
   /// loaded (see above).
-  @MainActor static func start(dataDirectory: URL) {
+  @MainActor static func start(dataDirectory: URL, skipDefaultBrowser: Bool = false) {
     guard !isSerial, pending == nil else { return }
     defaultZoneAtStart = defaultZoneName()
     let databaseURL = AppServices.databaseURL(in: dataDirectory)
     let results = Results()
+    let alreadyHasOnboarding = onboardingState(for: dataDirectory) != nil
     // `@Sendable`: not isolated to the main actor (whose runtime check would stop the app on this queue).
-    let work = DispatchWorkItem(qos: .userInitiated) { @Sendable in
+    // Bundled onboarding/recap fonts register lazily on first use (DewFont.display/pixel) and post-show so CoreText
+    // never stalls `takeLibrary`.
+    let libraryWork = DispatchWorkItem(qos: .userInitiated) { @Sendable in
       if let database = try? AppDatabase.open(at: databaseURL) {
         results.database = database
         results.rows = try? SessionStore.readLibraryRows(from: database)
       }
-      results.defaultBrowser = DefaultBrowserApp.current()
-      _ = DewFont.registerBundledFonts()
+      if !alreadyHasOnboarding {
+        results.onboardingState = OnboardingStateStore(userDataDirectory: dataDirectory).load()
+      }
     }
-    pending = Pending(databaseURL: databaseURL, work: work, results: results)
-    DispatchQueue.global(qos: .userInitiated).async(execute: work)
+    // Load auxiliary JSON stores in a separate parallel work item so `takeLibrary` unblocks immediately once SQLite
+    // finishes instead of waiting on `suggestions.json` / `extensions.json` / `UnpackedExtensions` / `machineID`.
+    let auxiliaryWork = DispatchWorkItem(qos: .userInitiated) { @Sendable in
+      results.suggestionMemory = Suggestions.loadMemory(from: dataDirectory.appendingPathComponent("suggestions.json"))
+      results.extensionSettings = JSONFileExtensionSettingsPersistence(url: dataDirectory.appendingPathComponent("extensions.json")).load()
+      results.hasExtensionSettings = true
+      results.unpackedRecord = UnpackedExtensionsStore(directory: dataDirectory.appendingPathComponent("UnpackedExtensions", isDirectory: true)).load()
+      _ = DewBackendConfig.machineID()
+    }
+    let browserWork: DispatchWorkItem?
+    if skipDefaultBrowser {
+      browserWork = nil
+      browserFinished = true
+      browserTaken = true
+    } else {
+      browserWork = DispatchWorkItem(qos: .utility) { @Sendable in
+        results.defaultBrowser = DefaultBrowserApp.current()
+      }
+    }
+    pending = Pending(dataDirectory: dataDirectory, databaseURL: databaseURL, libraryWork: libraryWork,
+                      auxiliaryWork: auxiliaryWork, browserWork: browserWork, results: results)
+    DispatchQueue.global(qos: .userInitiated).async(execute: libraryWork)
+    DispatchQueue.global(qos: .userInitiated).async(execute: auxiliaryWork)
+    if let browserWork { DispatchQueue.global(qos: .utility).async(execute: browserWork) }
+    // Probe hardware AV1 decode on its own background queue only when not yet cached for this exact hardware+OS
+    // pair, avoiding unnecessary `dlopen(VideoToolbox)` framework mapping (~3-8 MB) on every launch.
+    if YouTubeVideoCodec.cachedHardwareDecodesAV1 == nil {
+      YouTubeVideoCodec.warmHardwareAV1Decode()
+    }
+    // Warm wallpaper store plist, Aerial manifest JSON, and ImageIO codecs off-main while CefInitialize runs so
+    // `MaxGlassWallpaper.prewarm` hits warm caches instead of spending ~35 ms synchronously on the main thread.
+    if #available(macOS 26, *) {
+      DispatchQueue.global(qos: .userInitiated).async {
+        MaxGlassDesktop.prefetchForLaunch()
+      }
+    }
   }
+
+  @MainActor private static var cachedOnboardingState: (directory: URL, state: OnboardingStateStore.State)?
+  @MainActor private static var cachedSuggestionMemory: (directory: URL, memory: SuggestionMemory)?
+  @MainActor private static var cachedExtensionSettings: (directory: URL, settings: ExtensionSettings?)?
+  @MainActor private static var cachedUnpackedRecord: (directory: URL, record: UnpackedExtensionsRecord)?
 
   /// The database opened early and the library's rows read from it, if they were for `databaseURL`; once. Nil: nothing
   /// started, already taken, another file, or the open failed (the caller opens and reads in place). `rows` nil: the read
@@ -97,11 +162,19 @@ enum LaunchPrefetch {
   @MainActor static func takeLibrary(for databaseURL: URL) -> (database: AppDatabase, rows: LibraryRows?)? {
     guard let pending, !libraryTaken else { return nil }
     libraryTaken = true
-    waitForWork(pending)
+    if !libraryFinished {
+      pending.libraryWork.wait()
+      libraryFinished = true
+    }
     let results = pending.results
+    let dir = pending.dataDirectory.standardizedFileURL
+    if let state = results.onboardingState {
+      cachedOnboardingState = (dir, state)
+    }
     defer {
       results.database = nil
       results.rows = nil
+      results.onboardingState = nil
       releaseIfTaken()
     }
     guard pending.databaseURL.standardizedFileURL == databaseURL.standardizedFileURL else {
@@ -112,20 +185,90 @@ enum LaunchPrefetch {
     return (database, results.rows)
   }
 
+  /// Waits once for the parallel auxiliary JSON prefetch (`suggestions.json`, `extensions.json`, `UnpackedExtensions`)
+  /// and moves its results into the main-actor caches before releasing the work item.
+  @MainActor private static func collectAuxiliaryIfNeeded() {
+    guard let pending, !auxiliaryCollected else { return }
+    auxiliaryCollected = true
+    if !auxiliaryFinished {
+      pending.auxiliaryWork.wait()
+      auxiliaryFinished = true
+    }
+    let results = pending.results
+    let dir = pending.dataDirectory.standardizedFileURL
+    if let memory = results.suggestionMemory {
+      cachedSuggestionMemory = (dir, memory)
+    }
+    if results.hasExtensionSettings {
+      cachedExtensionSettings = (dir, results.extensionSettings)
+    }
+    if let unpacked = results.unpackedRecord {
+      cachedUnpackedRecord = (dir, unpacked)
+    }
+    results.suggestionMemory = nil
+    results.extensionSettings = nil
+    results.unpackedRecord = nil
+    releaseIfTaken()
+  }
+
+  /// Pre-loaded `onboarding.json` state for `dataDirectory`, if prefetched at launch (avoids repeated disk reads).
+  @MainActor static func onboardingState(for dataDirectory: URL) -> OnboardingStateStore.State? {
+    guard let cached = cachedOnboardingState, cached.directory == dataDirectory.standardizedFileURL else { return nil }
+    return cached.state
+  }
+
+  /// Drops cached `onboarding.json` state once setup changes or switches accounts so future opens read fresh disk state.
+  @MainActor static func clearOnboardingState() {
+    cachedOnboardingState = nil
+  }
+
+  /// Consumes pre-loaded `suggestions.json` memory for `dataDirectory` once at launch.
+  @MainActor static func takeSuggestionMemory(for dataDirectory: URL) -> SuggestionMemory? {
+    collectAuxiliaryIfNeeded()
+    guard let cached = cachedSuggestionMemory, cached.directory == dataDirectory.standardizedFileURL else { return nil }
+    cachedSuggestionMemory = nil
+    return cached.memory
+  }
+
+  /// Peeks pre-loaded `extensions.json` settings for `dataDirectory` (used by early launch script selection).
+  @MainActor static func peekExtensionSettings(for dataDirectory: URL) -> (loaded: Bool, settings: ExtensionSettings?) {
+    collectAuxiliaryIfNeeded()
+    guard let cached = cachedExtensionSettings, cached.directory == dataDirectory.standardizedFileURL else { return (false, nil) }
+    return (true, cached.settings)
+  }
+
+  /// Consumes pre-loaded `extensions.json` settings for `dataDirectory` once when `ExtensionsSystem` initializes.
+  @MainActor static func takeExtensionSettings(for dataDirectory: URL) -> (loaded: Bool, settings: ExtensionSettings?) {
+    collectAuxiliaryIfNeeded()
+    guard let cached = cachedExtensionSettings, cached.directory == dataDirectory.standardizedFileURL else { return (false, nil) }
+    cachedExtensionSettings = nil
+    return (true, cached.settings)
+  }
+
+  /// Consumes pre-loaded `UnpackedExtensions/record.json` once when `ExtensionsSystem` initializes.
+  @MainActor static func takeUnpackedRecord(for dataDirectory: URL) -> UnpackedExtensionsRecord? {
+    collectAuxiliaryIfNeeded()
+    guard let cached = cachedUnpackedRecord, cached.directory == dataDirectory.standardizedFileURL else { return nil }
+    cachedUnpackedRecord = nil
+    return cached.record
+  }
+
   /// The default browser looked up early; once (nil: nothing started or already taken).
   @MainActor static func takeDefaultBrowser() -> DefaultBrowserApp? {
-    guard let pending, !browserTaken else { return nil }
+    guard let pending, !browserTaken, let browserWork = pending.browserWork else { return nil }
     browserTaken = true
-    waitForWork(pending)
+    if !browserFinished {
+      browserWork.wait()
+      browserFinished = true
+    }
     defer { releaseIfTaken() }
     return pending.results.defaultBrowser
   }
 
-  /// Waits for the work the first time either result is taken; it has finished for the second.
-  @MainActor private static func waitForWork(_ pending: Pending) {
-    guard !finished else { return }
-    pending.work.wait()
-    finished = true
+  /// True once CEF's PartitionAlloc malloc zone is installed as the default zone (always true before `main()` when the
+  /// main executable links CEF via `-needed_framework`).
+  nonisolated static var isPartitionAllocActive: Bool {
+    defaultZoneName()?.localizedCaseInsensitiveContains("PartitionAlloc") == true
   }
 
   /// The process's default malloc zone's name: the first registered zone, which `malloc` and `malloc_default_zone()` use.
@@ -138,8 +281,8 @@ enum LaunchPrefetch {
     return String(cString: name)
   }
 
-  /// Both taken: nothing is kept.
+  /// All work items taken: nothing is kept.
   @MainActor private static func releaseIfTaken() {
-    if libraryTaken, browserTaken { pending = nil }
+    if libraryTaken, auxiliaryCollected, browserTaken { pending = nil }
   }
 }

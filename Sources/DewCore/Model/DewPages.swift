@@ -7,6 +7,10 @@ public enum DewPage: String, CaseIterable, Sendable {
   case unpackedExtensions = "unpacked-extensions"
   /// The licences of what ships with Dew, and the currency rates' sources (`Acknowledgements`).
   case acknowledgements
+  /// An agent's thread in the Agents workspace (`dew://agent-thread/<id>`): its chat, drawn in
+  /// the pane where a page would be. The id in its path is the thread's (`AgentThread`): how the tab finds its chat again
+  /// after a relaunch.
+  case agentThread = "agent-thread"
   /// Find the Raccoon (`RaccoonGame`), the offline game the "No internet!" card opens: the whole page area in Main.
   case findTheRaccoon = "find-the-raccoon"
 
@@ -16,8 +20,20 @@ public enum DewPage: String, CaseIterable, Sendable {
     switch self {
     case .unpackedExtensions: return "From folders on your Mac"
     case .acknowledgements: return "Acknowledgements"
+    case .agentThread: return "Dew Agent"
     case .findTheRaccoon: return "Find the Raccoon"
     }
+  }
+
+  /// A thread's tab address (`dew://agent-thread/<id>`).
+  public static func agentThreadURL(_ id: UUID) -> URL {
+    URL(string: "\(BrowserTab.internalScheme)://\(DewPage.agentThread.rawValue)/\(id.uuidString)")!
+  }
+
+  /// The thread a tab's address names, nil for any other address (or one with no readable id).
+  public static func agentThreadID(_ url: URL?) -> UUID? {
+    guard page(url) == .agentThread, let url else { return nil }
+    return UUID(uuidString: url.lastPathComponent)
   }
 
   /// The page `url` is (`dew://unpacked-extensions`, or SigmaOS's `sigma://` spelling); nil for any other address.

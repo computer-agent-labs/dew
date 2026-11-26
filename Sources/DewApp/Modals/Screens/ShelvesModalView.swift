@@ -283,9 +283,9 @@ private struct ShelfCardView: View {
           .accessibilityLabel("Rename \(page.displayTitle)")
           Button {
             if isUnsorted {
-              env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", subtitle: page.displayTitle)
+              env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", menuName: "Clear from Unsorted", subtitle: page.displayTitle)
             } else {
-              env.context.removeFromShelves([page.id], toastTitle: "Removed from \(shelfTitle)", subtitle: page.displayTitle)
+              env.context.removeFromShelves([page.id], toastTitle: "Removed from \(shelfTitle)", menuName: "Remove from Shelf", subtitle: page.displayTitle)
             }
           } label: {
             Image(systemName: isUnsorted ? "checkmark" : "xmark").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
@@ -352,12 +352,12 @@ private struct ShelfCardView: View {
           let faded = (env.context.shelfLibrary?.unsortedPages ?? []).filter { ShelfAging(addedAt: $0.addedAt, now: now) == .faded }
           Button("Clear faded (\(faded.count))") {
             env.context.removeFromShelves(faded.map(\.id), toastTitle: "Cleared \(faded.count) faded \("page".pluralize(count: faded.count))",
-                                          subtitle: nil)
+                                          menuName: "Clear Faded Pages", subtitle: nil)
           }
           .disabled(faded.isEmpty)
           Button("Clear all") {
             let ids = env.context.shelfLibrary?.unsortedPages.map(\.id) ?? []
-            env.context.removeFromShelves(ids, toastTitle: "Cleared Unsorted", subtitle: nil)
+            env.context.removeFromShelves(ids, toastTitle: "Cleared Unsorted", menuName: "Clear Unsorted", subtitle: nil)
           }
           .disabled(count == 0)
         } else {
@@ -368,7 +368,7 @@ private struct ShelfCardView: View {
           Button("Change icon") { pickingIcon = true }
           Divider()
           Button("Delete shelf") {
-            env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
+            env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", menuName: "Delete Shelf", subtitle: title)
           }
         }
         Divider()

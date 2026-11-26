@@ -41,7 +41,18 @@ extension AppState: CommandContext {
   /// Tabs of the open workspaces, then of archived ones (the Archived Workspaces modal reads them through
   /// `tabs(inWorkspace:)`; Lazy Search only offers tabs of visible workspaces).
   var tabs: [TabSummary] {
-    (library.allTabs + library.archivedWorkspaces.flatMap(\.tabs)).map(summary(of:))
+    var total = 0
+    for ws in library.workspaces { total += ws.tabs.count }
+    for ws in library.archivedWorkspaces { total += ws.tabs.count }
+    var out: [TabSummary] = []
+    out.reserveCapacity(total)
+    for ws in library.workspaces {
+      for tab in ws.tabs { out.append(summary(of: tab, includeHistoryEntryID: false)) }
+    }
+    for ws in library.archivedWorkspaces {
+      for tab in ws.tabs { out.append(summary(of: tab, includeHistoryEntryID: false)) }
+    }
+    return out
   }
 
   var recentlyClosedTabs: [TabSummary] {
@@ -63,6 +74,17 @@ extension AppState: CommandContext {
   func tabs(inWorkspace workspaceID: UUID) -> [TabSummary] {
     guard let workspace = library.workspace(withID: workspaceID) else { return [] }
     return workspace.tabs.filter { !$0.liveState.pendingDeletion }.map(summary(of:))
+  }
+
+  func visiblePageIDs(inWorkspace workspaceID: UUID, side: Bool) -> [UUID] {
+    guard let workspace = library.workspace(withID: workspaceID) else { return [] }
+    let list: [BrowserTab]
+    if side {
+      list = workspace.secondaryTabs
+    } else {
+      list = workspace.folders.isEmpty ? workspace.primaryTabs : FolderLayout.shownOrder(of: workspace, keeping: workspace.primaryTab)
+    }
+    return list.filter { !$0.liveState.pendingDeletion && $0.parent?.collapseChildren != true }.map(\.id)
   }
 
   func tabFlags(inWorkspace workspaceID: UUID) -> [TabFlags] {
@@ -97,6 +119,11 @@ extension AppState: CommandContext {
   var focusedArea: FocusArea {
     if let window, window.isKeyWindow, let responder = window.firstResponder {
       if let area = webArea(containing: responder) { return area }
+      // The find bar's field: its page's area, as a page's own field has (⌘W from a side page's bar is done with it).
+      if let tabID = FindFieldRegistry.tabID(editingIn: responder) {
+        if tabID == displayedPrimaryTab?.id { return .primary }
+        if tabID == displayedSecondaryTab?.id { return .secondary }
+      }
       // The real engine moves focus into the page asynchronously: right after `setKeyboardFocus` the window is still
       // first responder, so a just-requested web area counts as focused for a moment.
       if responder === window, let pending = pendingKeyboardFocus, pending.until > Date() { return pending.area }
@@ -157,13 +184,20 @@ extension AppState: CommandContext {
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
-    if options.switchToTab { refreshDisplayedTabs() }
+    if options.switchToTab, ws === currentWorkspace { refreshDisplayedTabs(immediately: true) }
     return tab.id
   }
 
   func navigate(tabID: UUID, to url: URL) {
     guard let tab = findTab(tabID) else { return }
-    runtime.navigate(tab, to: url)
+    let hadBrowser = runtime.browser(for: tab) != nil
+    let isDisplayed = displayedPrimaryTab === tab || displayedSecondaryTab === tab
+    runtime.navigate(tab, to: url, startsHidden: isDisplayed ? false : nil)
+    if !hadBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,
+       !requiresSignIn, onboarding == nil, presentationHold == nil {
+      attachPrimaryBrowserImmediately?(tab)
+      runtime.activate(tab)
+    }
   }
 
   @discardableResult
@@ -217,6 +251,8 @@ extension AppState: CommandContext {
       return
     }
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
+    // A Done command run by its key that took a page: one signal per gesture (the first page of a selection).
+    if source == .keyboardShortcut, userInitiated, !stackUndo, tab.liveState.pendingDeletion { actions.hints.signal(.doneByKey) }
   }
 
   func reopenClosedTab(_ tabID: UUID) -> Bool {
@@ -300,7 +336,9 @@ extension AppState: CommandContext {
     // Folders in Quick too (Organize makes them there); not in Shared with me.
     guard let ws = currentWorkspace else { return }
     switch actions.newFolder(in: ws) {
-    case .folder(let folder)?: sidebar.renamingFolderItemID = folder.id
+    case .folder(let folder)?:
+      sidebar.renamingFolderItemID = folder.id
+      actions.hints.signal(.folderMade)
     case .divider(let divider)?: sidebar.renamingFolderItemID = divider.id
     case nil: break
     }
@@ -328,12 +366,23 @@ extension AppState: CommandContext {
   func startFind(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
-    tab.liveState.isFinding = true
+    FindBarView.setShown(true, for: tab.liveState)
     tab.liveState.findFocusRequests += 1
   }
 
+  private func zoomBrowser(_ id: UUID) -> (any BrowserHandle)? {
+    if id == popupModalTabID { return shownPeek }
+    return runtime.browser(forTabID: id)
+  }
+
+  func canFitPageWidth(_ tabID: UUID) -> Bool { zoomBrowser(tabID)?.canFitPageWidth == true }
+  func fitPageWidth(_ tabID: UUID) { zoomBrowser(tabID)?.fitPageWidth() }
+
   func zoom(_ tabID: UUID, _ action: ZoomAction) {
-    guard let tab = findTab(tabID), let browser = runtime.browser(for: tab) else { return }
+    guard let browser = zoomBrowser(tabID) else { return }
+    if action == .reset, browser.cancelPageWidthFit() { return }
+    // A Peek has only its temporary fit to undo: its zoom level is its site's, shared with that site's tabs.
+    if tabID == popupModalTabID { return }
     // Page zoom ±10 % within 50–300 % (Chromium level = log(factor) / log(1.2)); "text zoom" has no Chromium
     // equivalent and maps to page zoom.
     let factor = pow(1.2, browser.state.zoomLevel)
@@ -345,7 +394,8 @@ extension AppState: CommandContext {
     }
     browser.setZoomLevel(log(newFactor) / log(1.2))
     // ⌘+ / ⌘− on this Mac: suggestions may offer it for the person's other Macs (c2).
-    if action != .reset, let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
+    if action != .reset, let tab = findTab(tabID) ?? runtime.anyTab(withID: tabID),
+       let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
@@ -461,6 +511,8 @@ extension AppState: CommandContext {
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
+    // The cheat sheet came up (the same command hides it again: that isn't opening it).
+    if kind == .cheatSheet, rightPanel.isShowingOrOpening, rightPanel.sideViewType == .cheatSheet { actions.hints.signal(.cheatSheetOpened) }
   }
 
   func setFocusMode(_ on: Bool) {
@@ -479,14 +531,14 @@ extension AppState: CommandContext {
       ws.liveState.focusedOn = .primary
       runtime.activate(tab)
       pendingKeyboardFocus = (.primary, Date().addingTimeInterval(0.5))
-      browser.focusContent()
+      if !runtime.defersFocus(of: tab, explicit: true, in: window) { browser.focusContent() }
     case .secondary:
       if let tab = ws.secondaryTab, splitScreenShowsSideTab, focusGame(of: tab, area: .secondary, in: ws) { return true }
       guard let tab = ws.secondaryTab, splitScreenShowsSideTab, let browser = runtime.browser(for: tab) else { return false }
       ws.liveState.focusedOn = .secondary
       runtime.activate(tab)
       pendingKeyboardFocus = (.secondary, Date().addingTimeInterval(0.5))
-      browser.focusContent()
+      if !runtime.defersFocus(of: tab, explicit: true, in: window) { browser.focusContent() }
     case .app:
       pendingKeyboardFocus = nil
       ws.liveState.focusedOn = .app
@@ -544,6 +596,7 @@ extension AppState: CommandContext {
       if raided.fromTop[index] { fromTop.insert(id) }
       if have[index] { gone.insert(id) }
     }
+    ensureOverlayLayer?(.raccoon)
     raccoonLayer?.update(raid: out, fromEdge: fromEdge, fromTop: fromTop, taken: gone, indexes: indexes)
   }
 
@@ -551,6 +604,7 @@ extension AppState: CommandContext {
   /// works over the sidebar too, and its raccoons may come out for the rows (`RaccoonLayerView.begin`).
   func raccoonGameBegan(_ game: BrowserTab, pages: [UUID], sprites: RaccoonSprites?) {
     guard let web = RaccoonGameWebView.game(for: game.id) else { return }
+    ensureOverlayLayer?(.raccoon)
     raccoonLayer?.begin(game: web, pages: pages, sprites: sprites)
   }
 
@@ -597,6 +651,8 @@ extension AppState: CommandContext {
       key.toggleFullScreen(nil)
     } else if let video = services.windows?.open.flatMap(\.htmlFullscreenWindows).first(where: { $0.window === key }) {
       video.end()
+    } else if let tab = runtime.tab(inOwnFullscreenWindow: key) {
+      runtime.browser(for: tab)?.exitFullscreen()  // the engine's own video window (WebKit's)
     } else if services.windows?.open.contains(where: { $0.window === key }) == true || Self.canGoFullScreen(key) {
       key.toggleFullScreen(nil)
     }
@@ -611,6 +667,7 @@ extension AppState: CommandContext {
   }
 
   func openNewWindow() { services.windows.openNewWindow() }
+  func openNewPrivateWindow() { services.windows.openNewWindow(private: true) }
 
   /// Close Window (⇧⌘W, File › Close Window) closes the window in front, where it otherwise went to the browser window
   /// behind (with only one browser window, Dew quit). A mini-window closes as its close light does (quietly, its page
@@ -745,6 +802,11 @@ extension AppState: CommandContext {
     get { preferences.notificationSetting }
     set {
       preferences.notificationSetting = newValue
+      let needsFilter = newValue != .all
+      if PageScripts.notificationFilterNeeded != needsFilter {
+        PageScripts.notificationFilterNeeded = needsFilter
+        if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+      }
       enginePreferences.applyDefaultContentSettings()
       updateNotificationMuting()
     }
@@ -777,7 +839,10 @@ extension AppState: CommandContext {
     get { library.linkPreviewMode }
     set { library.linkPreviewMode = newValue }
   }
-  func saveLinkRule(_ rule: LinkRule) { library.saveLinkRule(rule) }
+  func saveLinkRule(_ rule: LinkRule) {
+    library.saveLinkRule(rule)
+    actions.hints.signal(.linkRuleSaved)
+  }
   func updateLinkRule(_ rule: LinkRule) { library.updateLinkRule(rule) }
   func removeLinkRule(id: UUID) { library.removeLinkRule(id: id) }
   var tweakLibrary: BrowserLibrary? { library }
@@ -815,10 +880,10 @@ extension AppState: CommandContext {
     }
   }
 
-  func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
+  func removeFromShelves(_ ids: [String], toastTitle: String, menuName: String, subtitle: String?, restored: @escaping @MainActor () -> Void) {
     let removed = library.removeShelfItems(ids)
     guard !removed.isEmpty else { return }
-    effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+    effects.registerUndo(title: toastTitle, menuName: menuName, stack: false, undo: { [weak self] in
       self?.library.restoreRemovedShelfItems(removed)
       restored()
     }, cleanup: nil)
@@ -828,7 +893,7 @@ extension AppState: CommandContext {
     let move = library.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
     guard move.removedCopies > 0 else { return }
     let title = "Moved to \(placeName)"
-    effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
+    effects.registerUndo(title: title, menuName: "Move to Shelf", stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
     effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
                                        icon: "books.vertical", showsUndo: true))
   }
@@ -916,7 +981,9 @@ extension AppState: CommandContext {
   /// A command modal presented from the key mini-window shows here: this window comes forward with the keyboard, so the
   /// bar takes the typing instead of the mini-window's page. Never activates Dew from another app.
   func bringWindowForwardFromMiniWindow() {
-    guard NSApp.isActive, let window, !window.isKeyWindow else { return }
+    guard NSApp.isActive else { return }
+    if window == nil { services.windows.showActiveWindow() }
+    guard let window, !window.isKeyWindow else { return }
     window.makeKeyAndOrderFront(nil)
   }
 
@@ -929,24 +996,43 @@ extension AppState: CommandContext {
 
   var profiles: [BrowserProfile] { library.profiles }
 
-  /// Preferences › Websites › Data: the sites with cookies in a profile (`profileID` nil: Personal, the shared one).
-  /// Private pages list nothing (each page's context goes away with the page).
-  func websiteDataRecords(profileID: UUID?) async -> [WebsiteDataRecord] {
-    guard let profile = websiteDataProfile(profileID) else { return [] }
-    return WebsiteDataCatalog.records(from: await engine.allCookies(profile: profile))
+  /// Preferences › Websites › Data for a persistent profile (nil is Personal).
+  func websiteDataInventory(profileID: UUID?) async -> WebsiteDataInventory {
+    guard let profile = websiteDataProfile(profileID) else { return WebsiteDataInventory() }
+    return await engine.websiteDataInventory(profile: profile)
   }
 
   /// "Clear data (N websites)": those sites' cookies and storage; "Clear data (all websites)": the whole profile.
   /// The person's own act, so live sync sends the sites it empties marked `cleared`: the server takes them, however many
   /// (`LiveSyncService.websiteDataCleared`), and they go from the account's other Macs too.
-  func clearWebsiteData(domains: [String]?, profileID: UUID?) async {
-    guard let profile = websiteDataProfile(profileID) else { return }
+  @discardableResult
+  func clearWebsiteData(domains: [String]?, profileID: UUID?) async -> WebsiteDataClearResult {
+    guard let profile = library.profile(withID: profileID) else { return .failed }
+    let result: WebsiteDataClearResult
     if let domains {
-      await engine.deleteWebsiteData(sites: domains, profile: profile)
+      result = await engine.deleteWebsiteData(sites: domains, profile: profile.engineProfile)
     } else {
-      await engine.clearBrowsingData(profile: profile, since: nil)
+      result = await engine.clearWebsiteData(profile: profile.engineProfile)
     }
-    if let browserProfile = library.profile(withID: profileID) { liveSync?.websiteDataCleared(profile: browserProfile, sites: domains) }
+    if result.cookiesCleared { liveSync?.websiteDataCleared(profile: profile, sites: domains) }
+    return result
+  }
+
+  /// The command clears cookies throughout the open account, leaving other website storage in place.
+  func clearAllCookies() {
+    Task { @MainActor in
+      var allCleared = true
+      for profile in library.profiles {
+        guard await engine.clearCookies(profile: profile.engineProfile) else {
+          allCleared = false
+          continue
+        }
+        liveSync?.websiteDataCleared(profile: profile, sites: nil)
+      }
+      effects.present(toast: allCleared
+        ? ActionToast(title: "Cookies cleared", icon: "checkmark.circle.fill", sentiment: .positive)
+        : ActionToast(title: "Couldn't clear all cookies", icon: "exclamationmark.triangle.fill", sentiment: .negative))
+    }
   }
 
   /// The Chromium profile of a known profile (nil: Personal's, the shared one).
@@ -972,7 +1058,7 @@ extension AppState: CommandContext {
       guard let removed = try? await history.remove(urls: urls), !removed.isEmpty else { return }
       let toastTitle = pages == 1 ? "Removed from history" : "Removed \(pages) pages from history"
       // ⌘Z or the toast's Undo, also once History is closed.
-      effects.registerUndo(title: toastTitle, stack: false, undo: { [weak self] in
+      effects.registerUndo(title: toastTitle, menuName: "Remove from History", stack: false, undo: { [weak self] in
         // Back in History's list at once, as the removal left it at once (waiting for the database first made Undo start
         // a quarter second late); the database catches up behind it.
         restored()
@@ -1035,6 +1121,17 @@ extension AppState: CommandContext {
 
   func overrideModeDidChange(_ on: Bool) { focus.overrideMode = on }
 
+  // MARK: Tips
+
+  /// Help › Restart walkthrough (setup's end starts the first one itself: `OnboardingSystem.finish`).
+  func startWalkthrough() {
+    let pendingCohort = (NSApp.delegate as? AppDelegate)?.onboarding?.consumePendingWalkthroughCohort()
+    hints?.restartTour(cohort: pendingCohort)
+  }
+  func endWalkthrough() { hints?.tourSkip() }
+  func hideTip() { hints?.hideTip() }
+  var isShowingTip: Bool { hints?.isShowingTip ?? false }
+
   /// The main window's; a mini-window's questions hold only its own keys (`isMiniWindowPrompting`).
   var isShowingUIModal: Bool { modals.current != nil }
 
@@ -1067,7 +1164,7 @@ extension AppState: CommandContext {
   func startFindInPeek() {
     guard let peek = shownPeek, let find = runtime.peekFind(for: peek) else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    find.isFinding = true
+    FindBarView.setShown(true, for: find)
     find.findFocusRequests += 1
   }
 
@@ -1171,23 +1268,33 @@ extension AppState: CommandContext {
     return WorkspaceSummary(id: ws.id, title: ws.displayTitle, icon: iconName, iconURL: ws.iconURL, isSpecial: ws.isSpecial,
                             isPrivate: ws.isPrivate, hasOwnProfile: ws.hasOwnDataStore, closesWhenEmpty: ws.closesWhenEmpty,
                             archivedAt: ws.archivedTimestamp, tabCount: ws.tabs.count, lastAccessed: ws.liveState.lastAccessed,
-                            profileID: ws.profileID, isQuick: ws.isQuick)
+                            profileID: ws.profileID, isQuick: ws.isQuick, isAgents: ws.isAgents)
   }
 
   private func summary(of tab: BrowserTab) -> TabSummary {
-    let entry = historyIndex.entryID(for: tab.url)
+    summary(of: tab, includeHistoryEntryID: true)
+  }
+
+  private func summary(of tab: BrowserTab, includeHistoryEntryID: Bool) -> TabSummary {
+    let entry = includeHistoryEntryID ? historyIndex.entryID(for: tab.url) : nil
+    let children = tab.childTabs
+    let childIDs = children.isEmpty ? [] : children.map(\.id)
+    let browser = runtime.browser(for: tab)
+    let isPrivate = tab.isPrivatePage || browser?.profile.isIncognito == true
     var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
-                      parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
+                      parentID: tab.parent?.id, childIDs: childIDs, isLocked: tab.locked, lockedURL: tab.lockedURL,
                       canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
                       isAudioMuted: tab.liveState.isMuted, lastAccessed: tab.lastAccessed, isFreshNewPage: tab.isFreshNewPage,
                       isPendingDeletion: tab.liveState.pendingDeletion, timeDeleted: tab.liveState.timeDeleted,
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
-                      isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+                      isPrivate: isPrivate, privateWorkspaceID: tab.privateWorkspaceID)
     snapshot.pageName = tab.pageName
-    snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
-    snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
+    if let state = browser?.state {
+      snapshot.isCapturingCamera = state.isCapturingCamera
+      snapshot.isCapturingMicrophone = state.isCapturingMicrophone
+    }
     return snapshot
   }
 }

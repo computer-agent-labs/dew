@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// Dew's own list for a control's menu, in place of AppKit's: in Dew's popover under the control (`dewPopover`: our
-/// glass bubble with its tip, as every Dew popover), filled with the theme's background, with rows like the sidebar's
+/// glass bubble with its tip, as every Dew popover), filled solid with the theme's background (the list was
+/// see-through; it opens over a card's text, which read through the frame's glass fill), with rows like the sidebar's
 /// create menu (`SidebarCreateMenu`). Rows come from `DewMenuItem`s (`DewMenuListRows`): an action each, a divider as a
 /// hairline, a section's or submenu's items under its title.
 ///
@@ -123,7 +124,9 @@ public struct DewMenuList: View {
       }
       .onChange(of: keyed) { _, row in if let row { proxy.scrollTo(row) } }
     }
-    .popoverFill(palette?.background ?? .staticBackground)
+    // Solid, not the frame's glass fill (`popoverFill`): its rows lie over a card's words and buttons.
+    .background((palette?.background ?? .staticBackground).padding(-60))
+    .dewPopoverFilled()
     .background(DewMenuListWindowMark(hidden: hiddenFromAgents).allowsHitTesting(false))
     // The keyboard: the popover's window takes it as it shows (on the next turn, as the create menu's does).
     .focusable()
