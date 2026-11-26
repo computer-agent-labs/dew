@@ -33,14 +33,15 @@ struct SignInIntroScope<Content: View>: View {
   }
 }
 
-/// The card's shadow in the intro (`GlassPanelShadow`, as the mock's `GlassShadow`), coming in with its glass.
+/// The card's shadow in the intro (`GlassPanelShadow`, as the mock's `GlassShadow`), coming in with its glass. Frozen
+/// (`.intro`): the intro renders as it did when the floating panels' shadow went downward only (design rule X8).
 private struct SignInIntroShadow: View {
   let model: SignInIntroModel
   let size: CGSize
   let cornerRadius: CGFloat
 
   var body: some View {
-    GlassPanelShadow(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+    GlassPanelShadow(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), recipe: .intro)
       .frame(width: size.width, height: size.height)
       .opacity(model.reveal.frame.glass)
       .frame(maxWidth: .infinity, maxHeight: .infinity)

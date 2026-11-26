@@ -4,9 +4,10 @@ import XCTest
 @testable import DewCore
 
 /// Off-screen renders (SwiftUI `ImageRenderer`) of the page cards' levitation shadow (`CardLevitationShadow`) for cards
-/// with the window's 8 pt margin around them: quiet, below a card more than above it, outside every card only (two cards
-/// side by side as in split screen), faded out before the window's edge, none edge to edge, and the stretched slice
-/// drawing what blurring the whole card would.
+/// with the window's 8 pt margin around them: quiet, below a card more than above it, the lift alone with no contact
+/// line round it (design rule G2), outside every card only (two cards side by side as in split screen), faded out before
+/// the window's edge, none edge to edge, and the stretched slice drawing what blurring the whole card would. And the
+/// floating panels' shadow (`OuterShadowSlice`): downward only (design rule G9), the intro's kept as it was.
 ///
 /// Set `DEW_RENDER_DIR` (xcodebuild: `TEST_RUNNER_DEW_RENDER_DIR=/tmp`) to also write the renders as PNGs into
 /// `<dir>/card-levitation/`.
@@ -29,7 +30,30 @@ final class CardLevitationShadowRenderTests: XCTestCase {
     // Lit from above: the card seems lifted off the frame, its shadow falling below it.
     XCTAssertGreaterThan(below, right * 1.3)
     XCTAssertGreaterThan(right, above)
-    XCTAssertGreaterThan(above, 0.01, "a faint contact edge above the card too")
+  }
+
+  /// No contact line round the card (design rule G2): the shadow is the soft lift alone, the
+  /// card's shape blurred and moved down, with nothing sharper at its edge.
+  func testTheShadowIsTheLiftAloneWithNoContactLine() throws {
+    let reach = CardLevitationShadow.reach
+    let card = CGRect(origin: CGPoint(x: reach, y: reach), size: cardSize)
+    let size = CGSize(width: cardSize.width + 2 * reach, height: cardSize.height + 2 * reach)
+    let lift = CardLevitationShadow.lift
+    for scheme in [ColorScheme.light, .dark] {
+      let drawn = try render([.init(rect: card, cornerRadius: cornerRadius)], size: size, scheme)
+      let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+      let liftAlone = try render(view: shape.fill(Color.black.opacity(scheme == .dark ? lift.darkOpacity : lift.lightOpacity))
+        .blur(radius: lift.blur)
+        .offset(y: lift.y)
+        .frame(width: card.width, height: card.height)
+        .maskedOutside(reach: reach) { shape }
+        .padding(reach), size: size)
+      var worst = 0.0
+      for y in 0..<drawn.height {
+        for x in 0..<drawn.width { worst = max(worst, abs(drawn.alpha(x: x, y: y) - liftAlone.alpha(x: x, y: y))) }
+      }
+      XCTAssertLessThanOrEqual(worst, 2.0 / 255, "\(scheme): differs from the lift alone by \(worst * 255) / 255")
+    }
   }
 
   /// Split screen: two page cards with the 8 pt gutter between them, the page clipped a touch sharper than the outline.
@@ -126,29 +150,25 @@ final class CardLevitationShadowRenderTests: XCTestCase {
   }
 
   /// `OuterShadowSlice` (9-slice pre-rendered shadow with cutout baked in) matches live `.shadow().maskedOutside()`
-  /// for both the floating sidebar and glass panel shadow specs to within rounding.
+  /// for the floating sidebar's and glass panels' shadow and the intro's to within rounding.
   func testOuterShadowSliceMatchesLiveShadow() throws {
     let cases: [(name: String, spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize)] = [
-      ("floating-light", .init(primaryOpacity: 0.14, primaryRadius: 18, primaryY: 4, secondaryOpacity: 0.08, secondaryRadius: 2, secondaryY: 1, reach: 48), 11, CGSize(width: 240, height: 320)),
-      ("floating-dark", .init(primaryOpacity: 0.35, primaryRadius: 18, primaryY: 4, secondaryOpacity: 0.30, secondaryRadius: 2, secondaryY: 1, reach: 48), 11, CGSize(width: 240, height: 320)),
-      ("panel-light", .init(primaryOpacity: 0.11, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.07, secondaryRadius: 1.5, secondaryY: 0.5, reach: 40), 13, CGSize(width: 320, height: 220)),
-      ("panel-dark", .init(primaryOpacity: 0.32, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.30, secondaryRadius: 1.5, secondaryY: 0.5, reach: 40), 13, CGSize(width: 320, height: 220)),
+      ("floating-light", .floatingPanel(dark: false, reach: 48), 11, CGSize(width: 240, height: 320)),
+      ("floating-dark", .floatingPanel(dark: true, reach: 48), 11, CGSize(width: 240, height: 320)),
+      ("panel-light", .floatingPanel(dark: false, reach: 40), 13, CGSize(width: 320, height: 220)),
+      ("panel-dark", .floatingPanel(dark: true, reach: 40), 13, CGSize(width: 320, height: 220)),
+      ("intro-light", .introPanel(dark: false, reach: 40), 13, CGSize(width: 320, height: 220)),
+      ("intro-dark", .introPanel(dark: true, reach: 40), 13, CGSize(width: 320, height: 220)),
     ]
     for item in cases {
       let reach = item.spec.reach
-      let extent = OuterShadowSlice.cornerExtent(spec: item.spec, cornerRadius: item.radius)
-      let cap = reach + extent
-      let slice = try XCTUnwrap(OuterShadowSlice.slice(spec: item.spec, cornerRadius: item.radius, style: .continuous, scale: 2), item.name)
+      let sliced = try renderSlice(item.spec, radius: item.radius, size: item.size)
       let totalSize = CGSize(width: item.size.width + 2 * reach, height: item.size.height + 2 * reach)
-      let sliced = try render(
-        view: Image(decorative: slice, scale: 2)
-          .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
-          .frame(width: totalSize.width, height: totalSize.height),
-        size: totalSize)
       let shape = RoundedRectangle(cornerRadius: item.radius, style: .continuous)
       let live = try render(
         view: shape.fill(Color.black)
-          .shadow(color: .black.opacity(item.spec.primaryOpacity), radius: item.spec.primaryRadius, y: item.spec.primaryY)
+          .shadow(color: .black.opacity(item.spec.primaryOpacity), radius: item.spec.primaryRadius, x: item.spec.primaryX,
+                  y: item.spec.primaryY)
           .shadow(color: .black.opacity(item.spec.secondaryOpacity), radius: item.spec.secondaryRadius, y: item.spec.secondaryY)
           .maskedOutside(reach: reach) { shape.fill(Color.black) }
           .frame(width: item.size.width, height: item.size.height)
@@ -160,6 +180,42 @@ final class CardLevitationShadowRenderTests: XCTestCase {
       }
       XCTAssertLessThanOrEqual(worst, 2.5 / 255, "\(item.name): largest difference \(worst * 255) / 255")
     }
+  }
+
+  /// A floating panel's shadow falls under it and a little right (design rule G9): none above it,
+  /// never all round, no contact line. The intro's is the old all-round one: the downward one is far fainter above.
+  func testTheFloatingPanelShadowFallsBelowOnly() throws {
+    let size = CGSize(width: 320, height: 220), radius: CGFloat = 13, reach: CGFloat = 40
+    let panel = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
+    for dark in [false, true] {
+      let image = try renderSlice(.floatingPanel(dark: dark, reach: reach), radius: radius, size: size)
+      let old = try renderSlice(.introPanel(dark: dark, reach: reach), radius: radius, size: size)
+      func alpha(_ image: RenderedImage, _ x: CGFloat, _ y: CGFloat) -> Double { image.pixel(at: CGPoint(x: x, y: y)).alpha }
+      let above = alpha(image, panel.midX, panel.minY - 0.5), oldAbove = alpha(old, panel.midX, panel.minY - 0.5)
+      let below = alpha(image, panel.midX, panel.maxY + 0.5)
+      let left = alpha(image, panel.minX - 0.5, panel.midY), right = alpha(image, panel.maxX + 0.5, panel.midY)
+      let label = dark ? "dark" : "light"
+      XCTAssertLessThanOrEqual(above, dark ? 0.04 : 0.015, "\(label): shadow above the panel")
+      XCTAssertLessThan(above * 3, oldAbove, "\(label): above \(above) against the old all-round \(oldAbove)")
+      XCTAssertGreaterThan(below, above * 6, "\(label): falls under the panel")
+      XCTAssertGreaterThan(right, left, "\(label): a little right")
+      XCTAssertGreaterThan(below, right, "\(label): under more than beside")
+      // No contact line: going up from the top edge the shadow fades as one soft tail, with no sharper step at the edge
+      // than further out (the old one's contact shadow doubled its first half point).
+      let step = above - alpha(image, panel.midX, panel.minY - 2.5)
+      XCTAssertLessThanOrEqual(step, max(0.004, above * 0.6), "\(label): a line along the top edge")
+    }
+  }
+
+  /// The intro's card keeps the shadow it had before the floating panels' went downward only (design rule X8): a guard on
+  /// the frozen numbers, which nothing else may use.
+  func testTheIntroPanelShadowIsFrozen() {
+    XCTAssertEqual(OuterShadowSlice.Spec.introPanel(dark: false, reach: 40),
+                   .init(primaryOpacity: 0.11, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.07, secondaryRadius: 1.5,
+                         secondaryY: 0.5, reach: 40))
+    XCTAssertEqual(OuterShadowSlice.Spec.introPanel(dark: true, reach: 40),
+                   .init(primaryOpacity: 0.32, primaryRadius: 16, primaryY: 3, secondaryOpacity: 0.3, secondaryRadius: 1.5,
+                         secondaryY: 0.5, reach: 40))
   }
 
   /// Native Core Animation `CardLevitationShadowCanvasView` draws the exact same shadow orientation and cutout mask
@@ -230,6 +286,19 @@ final class CardLevitationShadowRenderTests: XCTestCase {
       try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
     }
     return try XCTUnwrap(RenderedImage(image, scale: 2))
+  }
+
+  /// `spec`'s slice stretched to a `size` shape with `spec.reach` round it, as `GlassPanelShadow` draws it.
+  private func renderSlice(_ spec: OuterShadowSlice.Spec, radius: CGFloat, size: CGSize) throws -> RenderedImage {
+    let reach = spec.reach
+    let cap = reach + OuterShadowSlice.cornerExtent(spec: spec, cornerRadius: radius)
+    let slice = try XCTUnwrap(OuterShadowSlice.slice(spec: spec, cornerRadius: radius, style: .continuous, scale: 2))
+    let totalSize = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
+    return try render(
+      view: Image(decorative: slice, scale: 2)
+        .resizable(capInsets: EdgeInsets(top: cap, leading: cap, bottom: cap, trailing: cap), resizingMode: .stretch)
+        .frame(width: totalSize.width, height: totalSize.height),
+      size: totalSize)
   }
 
   private func maxAlpha(_ image: RenderedImage) -> Double {
