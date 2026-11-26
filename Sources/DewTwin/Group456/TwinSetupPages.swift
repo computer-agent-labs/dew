@@ -1703,7 +1703,8 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
     addSubview(label)
     for color in [TwinSetupColors.fig, BrandColor.raspberry.nsColor(dark: false), BrandColor.mandarin.nsColor(dark: false)] {
       let stroke = TwinSetupLayers.quiet(TwinStillShapeLayer())
-      stroke.fillColor = color.cgColor
+      // Display P3: blended unclamped, as SwiftUI's layers are (`NSColor.composable`).
+      stroke.fillColor = NSColor.composable(color.cgColor)
       layer?.addSublayer(stroke)
       strokes.append(stroke)
     }

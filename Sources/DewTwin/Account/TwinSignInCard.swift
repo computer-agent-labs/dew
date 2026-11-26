@@ -885,7 +885,8 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
     // The catalog's fig, raspberry and mandarin, their light values in both appearances (main 30e89c16f).
     for color in [BrandColor.fig.nsColor(dark: false), BrandColor.raspberry.nsColor(dark: false), BrandColor.mandarin.nsColor(dark: false)] {
       let s = TwinStillShapeLayer()
-      s.fillColor = color.cgColor
+      // Display P3: blended unclamped, as SwiftUI's layers are (`NSColor.composable`).
+      s.fillColor = NSColor.composable(color.cgColor)
       layer?.addSublayer(s)
       strokes.append(s)
     }
