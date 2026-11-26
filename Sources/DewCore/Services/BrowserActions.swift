@@ -54,6 +54,9 @@ public final class BrowserActions {
   /// One close's Undo runs once: from the Undo stack, or for its page picked from Recent Pages.
   @MainActor
   private final class ClosedPageStep { var done = false }
+  /// Incremented each time `sweepPracticePages` / `putAwayPlayground` runs so practice-only close Undos from an ended
+  /// tour run never resurrect practice pages into a surviving regular workspace.
+  @ObservationIgnored internal var practiceSweepGeneration = 0
   /// How many closes' Undos found their page back already (picked from Recent Pages since) and did nothing, and how
   /// many did their work or refused it: Reopen closed page (⇧⌘T) passes over a step only of the first kind.
   @ObservationIgnored public private(set) var closeUndosPassedOver = 0
@@ -661,6 +664,9 @@ public final class BrowserActions {
     }
     if !url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { noteNavigation(in: workspace) }
     hints.signal(.pageOpened)
+    if workspace.isSharedWithMe, !newTab.isPlaygroundPractice, !newTab.isFreshNewPage {
+      hints.signal(.sharedPageArrived)
+    }
     if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix), !displayInSideView, !workspace.isPrivate, !workspace.isBuiltIn {
       hints.signal(.newPageOpened)
     }
@@ -804,9 +810,9 @@ public final class BrowserActions {
     for child in removedChildren { fx.unload(child) }
     fx.unload(tab)
     noteClosed([tab] + removedChildren)
-    // Tips: the pages that went (the tour's Done step is a practice page marked done, by the person).
+    // Tips: the pages that went (the tour's Done step credits any page marked done in the stage workspace).
     if userInitiated {
-      for page in [tab] + removedChildren { hints.pageDone(page.id) }
+      for page in [tab] + removedChildren { hints.pageDone(page.id, workspaceID: workspace.id) }
       // Quick tip: closing an active short-lived web page in a regular workspace (`wasActive` skips sweeping away
       // background rows via ✓, `!stackUndo` skips subsequent tabs in a multi-select bulk Done, and Clear passes
       // `userInitiated: false`).
@@ -824,6 +830,7 @@ public final class BrowserActions {
     guard canUndo else { return false }
     let removed = removedChildren
     let step = ClosedPageStep()
+    let sweepGen = practiceSweepGeneration
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
       // Back already (picked from Recent Pages, `restoreClosedPage`): this step has nothing left to undo, also when
@@ -832,8 +839,40 @@ public final class BrowserActions {
       self.closeUndosRun += 1
       // The tour's Playground was put away since: its pages don't come back, and neither does it.
       if workspace.isPlayground, !self.library.contains(workspace) { return }
+      // Ephemeral practice pages staged in a regular workspace never resurrect after a sweep; a mixed close still
+      // restores every genuine page (detaching from any swept practice parent).
+      let swept = self.practiceSweepGeneration != sweepGen
+      if swept, tab.isPlaygroundPractice {
+        let genuine = removed.filter { !$0.isPlaygroundPractice }
+        guard !genuine.isEmpty else { step.done = true; return }
+        guard self.canRestore(genuine, into: workspace) else {
+          return self.refuseUndoAcrossBoundary(into: workspace)
+        }
+        step.done = true
+        if !self.library.contains(workspace) {
+          self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
+        } else if workspace.archivedTimestamp != nil {
+          self.unarchiveWorkspace(workspace)
+        }
+        var previous: BrowserTab?
+        for child in genuine {
+          child.parent = nil
+          child.liveState.pendingDeletion = false
+          if let previous {
+            workspace.place(child, after: previous)
+          } else {
+            workspace.put(child, at: spot)
+          }
+          previous = child
+        }
+        self.noteReopened(genuine)
+        if let first = genuine.first { self.goToTab(first) }
+        return
+      }
+      let restoreChildren = swept ? children.filter { !$0.isPlaygroundPractice } : children
+      let restoreRemoved = swept ? removed.filter { !$0.isPlaygroundPractice } : removed
       // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
-      guard self.canRestore([tab] + children, into: workspace) else {
+      guard self.canRestore([tab] + restoreChildren, into: workspace) else {
         return self.refuseUndoAcrossBoundary(into: workspace)
       }
       step.done = true
@@ -849,20 +888,26 @@ public final class BrowserActions {
       // that page's subpages (or where that page was), not as a subpage across two workspaces or sections, or two levels
       // deep.
       if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
-          || parent.displayInSideView != tab.displayInSideView {
+          || parent.displayInSideView != tab.displayInSideView || (swept && parent.isPlaygroundPractice) {
         tab.parent = nil
       }
       // Back by its neighbours, not its old index: pages opened, moved or closed since without an Undo step of their
       // own (⌘T, a link, Reopen closed page out of order) moved what that index points at.
-      TabRemovalUseCase.restoreSubtree(children, removed: removed, and: tab, in: workspace, at: spot)
+      TabRemovalUseCase.restoreSubtree(restoreChildren, removed: restoreRemoved, and: tab, in: workspace, at: spot)
       // (A detached subpage marked as done since stays done, and in Recent Pages.)
-      self.noteReopened([tab] + children.filter { !$0.liveState.pendingDeletion })
+      self.noteReopened([tab] + restoreChildren.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
     fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stackUndo, undo: undo, cleanup: nil)
     let restore = ClosedPageRestore(allowed: { [weak self, weak workspace] in
       guard let self, let workspace else { return false }
-      return !step.done && self.canRestore([tab] + children, into: workspace)
+      let swept = self.practiceSweepGeneration != sweepGen
+      if swept, tab.isPlaygroundPractice {
+        let genuine = removed.filter { !$0.isPlaygroundPractice }
+        return !step.done && !genuine.isEmpty && self.canRestore(genuine, into: workspace)
+      }
+      let restoreChildren = swept ? children.filter { !$0.isPlaygroundPractice } : children
+      return !step.done && self.canRestore([tab] + restoreChildren, into: workspace)
     }, undo: undo)
     for page in [tab] + removed { closedPageRestores[page.id] = restore }
     if userInitiated {
@@ -958,15 +1003,14 @@ public final class BrowserActions {
   /// private workspace keeps its shared-profile browser (cookies, storage) there. Moves and copies between workspaces of
   /// the same kind are unchanged.
   ///
-  /// The tour's practice pages stay in the Playground (a move, a drag, a copy): out of it one would be synced and kept
-  /// for good.
+  /// Ephemeral tour practice pages never move to another workspace (a move, drag, or copy).
   public func canMove(_ tab: BrowserTab, to workspace: Workspace) -> Bool {
     // A thread's chat stays in Agents (its pages may leave).
     // A page of a thread whose source workspace is incognito now browses off the record: private when it leaves
     // Agents too. Within Agents (a refile, an Undo) it stays as it is.
     (tab.isPrivatePage || (!workspace.isAgents && library.agentThreadSourceIsPrivate(tab))) == workspace.isPrivate
       && (tab.dewPage != .agentThread || workspace.isAgents)
-      && (!tab.isPlaygroundPractice || workspace.isPlayground)
+      && !tab.isPlaygroundPractice
   }
 
   /// Pages that just turned private (their workspace incognito): Dew Agent is off there. A report still
@@ -1463,6 +1507,9 @@ public final class BrowserActions {
     let membership = tab.membership
     source.removeFromTabs(tab)
     target.addToTabs(tab)
+    if target.isSharedWithMe, !tab.isPlaygroundPractice, !tab.isFreshNewPage {
+      hints.signal(.sharedPageArrived)
+    }
     if parent != nil { tab.parent = nil }
     for child in children {
       if !moved.contains(child) { child.parent = nil; continue }
@@ -1662,6 +1709,7 @@ public final class BrowserActions {
     if switched, userInitiated {
       if workspace.isQuick { hints.signal(.quickOpened) }
       if workspace.isAgents { hints.signal(.agentsHubOpened) }
+      if workspace.isSharedWithMe { hints.signal(.sharedWithMeOpened) }
       hints.signal(.workspaceSwitched)
     }
     if workspace.primaryTab == nil && workspace.secondaryTab == nil, let first = workspace.primaryTabs.first {

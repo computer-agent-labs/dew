@@ -177,7 +177,10 @@ extension Commands {
 
       CommandDefinition(.showHelp, fixedRow: {
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)
-      }) { inv in inv.modals.present(.help, keyboardShortcut: inv.keyboardShortcut) },
+      }) { inv in
+        inv.modals.present(.help, keyboardShortcut: inv.keyboardShortcut)
+        inv.env.hints.signal(.helpOpened)
+      },
 
       // Only in a build with notes to show, as the app menu's What's New is.
       CommandDefinition(.showWhatsNew, row: { env in

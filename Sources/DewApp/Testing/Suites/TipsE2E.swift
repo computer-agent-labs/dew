@@ -117,7 +117,7 @@ import DewCore
   static func cardWords(_ parts: [HintTextPart]) -> String {
     parts.map { part -> String in
       switch part {
-      case .text(let s): s
+      case .text(let s), .emphasis(let s): s
       case .keys(let k): "[" + k.joined() + "]"
       case .icon(let i): "{" + i + "}"
       }

@@ -70,7 +70,13 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Widths", tree: [("a", [])])
       try await ctx.env.ensureForeground(w)
       let sidebarLayout = E2ESidebarLayout(app.layout)
-      ctx.onCleanup { sidebarLayout.restore(app.layout) }
+      // Dew's own buttons: the row is the sidebar button, Ask Dew and Lazy Search.
+      let buttons = app.preferences.buttonLayout
+      app.preferences.buttonLayout = .standard
+      ctx.onCleanup {
+        sidebarLayout.restore(app.layout)
+        app.preferences.buttonLayout = buttons
+      }
       @MainActor func frame(_ id: String) -> NSRect? { E2EViewFrames.frame(id, in: w) }
       for width in [LayoutState.minLeftPanelWidth, 240, Metrics.sidebarDefaultWidth] {
         app.layout.leftPanelWidth = width
@@ -82,6 +88,12 @@ extension UISuites {
         ctx.expect(search.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
                    "Lazy Search ends at \(search.maxX)")
         ctx.expect(abs(search.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: Lazy Search not squeezed", "\(search.width) pt")
+        // The sidebar button and Ask Dew (by Lazy Search) whole too.
+        let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "the sidebar button")
+        ctx.expect(abs(toggle.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: the sidebar button not squeezed", "\(toggle.width) pt")
+        let dewAgent = try ctx.unwrap(frame("topbar.dewAgent"), "\(Int(width)) pt: Ask Dew in the row")
+        ctx.expect(abs(dewAgent.width - Metrics.topBarButtonMaxWidth) < 0.5 && dewAgent.maxX <= search.minX + 0.5,
+                   "\(Int(width)) pt: Ask Dew whole, before Lazy Search", "\(dewAgent)")
       }
     }
 
@@ -212,7 +224,7 @@ extension UISuites {
         let shown = try ctx.unwrap(E2EViewFrames.frame("sidebar.updateReady", in: w), "update card showing \(words)")
         ctx.expect(shown == card, "\(words): the card keeps its frame", "\(shown) vs \(card)")
         let slot = try ctx.unwrap(E2EViewFrames.frame(control, in: w), "\(words)'s control")
-        ctx.expect(slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
+        ctx.expect(slot.width == UpdateReadyCard.buttonSize && slot.maxX <= card.maxX, "\(words): the control sits in the button's place",
                    "\(slot)")
         let others = ["sidebar.updateReady.spinner", "sidebar.updateReady.tryAgain", "sidebar.updateReady.restart",
                       "sidebar.updateReady.upToDate"].filter { $0 != control }
