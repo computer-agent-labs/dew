@@ -85,10 +85,12 @@ extension UISuites {
       ctx.onCleanup { app.rightPanel.width = width }
       @MainActor func narrowSide() async throws -> NSRect {
         app.rightPanel.width = RightPanelState.minWidth
+        // The pane, not the page: a page blocked in alert() keeps its size until it's answered (`keepPageSize`).
+        let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
         try await ctx.waitUntil("the side pane is at its narrowest", timeout: 4) {
-          side.view.convert(side.view.bounds, to: nil).width <= RightPanelState.minWidth
+          container.currentPageSize.width <= RightPanelState.minWidth
         }
-        let pane = side.view.convert(side.view.bounds, to: nil)
+        let pane = container.convert(container.bounds, to: nil)
         // Given time to lay the card out again; the expects say what's wrong if it never fits.
         try? await ctx.waitUntil("the card fits the pane", timeout: 3) {
           UIAnchors.frame("contentModal.card", in: w).map { pane.insetBy(dx: -0.5, dy: -0.5).contains($0) } ?? false
@@ -175,12 +177,21 @@ extension UISuites {
       // The side page's widths while its pane moves, sampled every few milliseconds: one layout each way, at the grow's
       // start and at the give-back's end. A page resized on the way (in steps) held the window's frames until it had
       // drawn, and just after its alert it's busy: the give-back showed its start, one frame and its end.
-      final class Widths { var seen: [CGFloat] = [] }
+      final class Widths { var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = [] }
+      // Where the page shows in the window, as drawn (the AppKit app moves its panes with Core Animation).
+      @MainActor func shownInWindow() -> CGRect {
+        guard let layer = side.view.layer, let root = w.contentView?.superview?.layer ?? w.contentView?.layer else { return .null }
+        let shown = layer.presentation() ?? layer
+        return shown.convert(shown.bounds, to: root.presentation() ?? root)
+      }
       @MainActor func sampleWidths(for seconds: Double) -> (Widths, Task<Void, Never>) {
         let widths = Widths()
         let start = CACurrentMediaTime()
         let task = Task { @MainActor in
           while CACurrentMediaTime() - start < seconds {
+            let shown = shownInWindow()
+            widths.minXs.append(shown.minX)
+            widths.maxXs.append(shown.maxX)
             let w = side.view.frame.width
             // Over a point: a spring that stops a fraction short of its end is fitted there by the settle pass, then
             // once more when the layout lands on the end (the shared hold's, not this motion's).
@@ -191,33 +202,66 @@ extension UISuites {
         return (widths, task)
       }
 
-      try await ctx.step("an alert grows it to fit, the page laid out once each way; closed, the person's width is back") {
+      // A page blocked in alert() can't lay out until it's answered, and then laid out
+      // first at the size it was given meanwhile (the grown pane's, the whole give-back long). It keeps its size while the
+      // card is up and the pane moves back, the pane past it filled with the colour its view shows where it hasn't drawn.
+      try await ctx.step("an alert grows it to fit, the page kept at its size and the pane past it filled; answered, it lays out at no other width; closed, the person's width is back") {
         // From a page that has fitted its narrowest pane (its settle pass), not one still on its way there.
         let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
         try await ctx.waitUntil("the side page fits its pane", timeout: 4) {
           abs(side.view.frame.width - container.currentPageSize.width) < 0.5
         }
+        let narrow = side.view.frame.width
+        // The page's own widths from the moment alert() returns: each one it lays out at (ResizeObserver: a frame's layout).
+        let before = try await ctx.js(side, """
+          (function () {
+            window.__widths = [];
+            new ResizeObserver(function () { if (window.__answered) __widths.push(innerWidth) }).observe(document.documentElement);
+            setTimeout(function () { alert('Hello from the side page'); window.__answered = 1; __widths.push(innerWidth) }, 0);
+            return innerWidth;
+          })()
+          """).double ?? 0
         let (grow, growing) = sampleWidths(for: 1.2)
-        _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello from the side page') }, 0), 1)")
         try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
         let need = Metrics.modalWidthSkinny + 2 * PopupCardMetrics.margin
-        try await ctx.waitUntil("the panel grows for the card", timeout: 4) { pane().width >= need - 0.5 }
+        try await ctx.waitUntil("the panel grows for the card", timeout: 4) { container.currentPageSize.width >= need - 0.5 }
         await growing.value
-        ctx.expect(grow.seen.count == 2, "the side page resized once as it grew", "\(grow.seen)")
-        ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "grown, the side page fits its pane exactly",
-                   "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
+        ctx.expect(grow.seen.count == 1, "the side page kept its size as the pane grew", "\(grow.seen)")
+        // The page keeps still: a page moving beside the fill was redrawn at each place and showed a line.
+        // Within 1.5 pt: the pane's width and place land in separate passes, and the AppKit app's two Core Animation motions
+        // don't cancel exactly, so a still page wobbles up to about a point at the end of a slide (measured 0.17–1.0 pt); a
+        // page moving with its pane moved the whole grow (141 pt).
+        let stillWithin: CGFloat = 1.5
+        @MainActor func still(_ xs: [CGFloat]) -> Bool { (xs.max() ?? 0) - (xs.min() ?? 0) <= stillWithin }
+        ctx.expect(still(grow.minXs) && still(grow.maxXs), "the side page stayed where it was on screen as the pane grew",
+                   "left \(grow.minXs.min() ?? 0)…\(grow.minXs.max() ?? 0), right \(grow.maxXs.min() ?? 0)…\(grow.maxXs.max() ?? 0)")
+        ctx.expect(abs(side.view.frame.width - narrow) < 0.5, "the side page is at its narrow width", "\(side.view.frame.width), was \(narrow)")
+        let fill = container.layer?.backgroundColor
+        let pageColour = side.view.layer?.backgroundColor ?? side.state.pageBackgroundColor?.nsColor.cgColor
+        ctx.expect(fill != nil && pageColour != nil && fill == pageColour, "the pane past the page shows the page's own fill",
+                   "fill \(String(describing: fill)), page \(String(describing: pageColour))")
         let card = try ctx.unwrap(UIAnchors.frame("contentModal.card", in: w), "the alert's card")
+        let paneFrame = container.convert(container.bounds, to: nil)
         ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "the card at its own width", "\(card.width)")
-        ctx.expect(pane().insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the pane", "card \(card), pane \(pane())")
+        ctx.expect(paneFrame.insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the pane", "card \(card), pane \(paneFrame)")
         ctx.expectEqual(app.rightPanel.savedWidth, RightPanelState.minWidth, "the person's width is kept, not the grown one")
         ctx.capture(w, "grow-alert-side")
         let (back, givingBack) = sampleWidths(for: 1.2)
         app.cards.dismissAllInWindow()
         try await ctx.waitUntil("closed, the person's width is back", timeout: 4) { !alertUp() && atPersonsWidth() }
         await givingBack.value
-        ctx.expect(back.seen.count == 2, "the side page resized once, at the end of the give-back", "\(back.seen)")
+        ctx.expect(back.seen.count == 1, "the side page kept its size as the pane gave back", "\(back.seen)")
+        ctx.expect(still(back.minXs) && still(back.maxXs), "the side page stayed where it was on screen as the pane gave back",
+                   "left \(back.minXs.min() ?? 0)…\(back.minXs.max() ?? 0), right \(back.maxXs.min() ?? 0)…\(back.maxXs.max() ?? 0)")
         ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "given back, the side page fits its pane exactly",
                    "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
+        ctx.expect(container.layer?.backgroundColor == nil, "given back, the pane's fill is gone", "\(String(describing: container.layer?.backgroundColor))")
+        try await Task.sleep(for: .milliseconds(300))
+        let widths = try await ctx.js(side, "JSON.stringify(window.__widths)").string ?? "?"
+        let laidOut = (try? JSONDecoder().decode([Double].self, from: Data(widths.utf8))) ?? []
+        // Its own width: within the settle pass's sub-point refit (a pixel either way), not the grown pane's.
+        ctx.expect(!laidOut.isEmpty && laidOut.allSatisfy { abs($0 - before) <= 1.5 }, "answered, the page laid out at its own width only",
+                   "\(widths), its width \(before)")
       }
 
       try await ctx.step("a pop-up asking for 500 pt grows it to that, with the margins; closed, the person's width is back") {
