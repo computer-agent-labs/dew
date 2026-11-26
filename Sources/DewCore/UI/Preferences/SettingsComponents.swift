@@ -254,8 +254,22 @@ extension View {
 }
 
 /// A switch row. `id` names it for E2E (`preferences.toggle.<id>`; the title when nil). `disabled` greys the switch and
-/// shows `disabledValue`; `note` is a small grey label after the title (why it's disabled).
+/// shows `disabledValue`; `note` is a small grey label after the title (why it's disabled). `button`: a `SettingsButton`
+/// before the switch, 12 pt from it (Auto mode's Configure, which opens its sheet).
 public struct SettingsToggle: View {
+  /// A button before the switch: its title, its E2E id (`preferences.button.<id>`) and what it does.
+  public struct SideButton {
+    let title: String
+    let id: String
+    let action: () -> Void
+
+    public init(_ title: String, id: String, action: @escaping () -> Void) {
+      self.title = title
+      self.id = id
+      self.action = action
+    }
+  }
+
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.isEnabled) private var isEnabled
   private let title: String
@@ -267,11 +281,13 @@ public struct SettingsToggle: View {
   /// The switch's whole accessibility and E2E id, in place of `preferences.toggle.<id>` (a switch outside Settings:
   /// Dew Agent's site card).
   private let testID: String?
+  private let button: SideButton?
   @Binding private var isOn: Bool
 
   public init(_ title: String, subtitle: String? = nil, id: String? = nil, disabled: Bool = false, disabledValue: Bool = false,
-              note: String? = nil, testID: String? = nil, isOn: Binding<Bool>) {
+              note: String? = nil, testID: String? = nil, button: SideButton? = nil, isOn: Binding<Bool>) {
     self.title = title
+    self.button = button
     self.subtitle = subtitle
     self.id = id
     self.testID = testID
@@ -284,6 +300,7 @@ public struct SettingsToggle: View {
   public var body: some View {
     let accent = CommandTheme(palette).accent
     SettingsRow(title, subtitle: note.map { [subtitle, $0].compactMap { $0 }.joined(separator: " ") } ?? subtitle) {
+      if let button { SettingsButton(button.title, id: button.id, action: button.action) }
       Toggle(isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 })) {}
         .toggleStyle(.switch)
         .controlSize(.small)

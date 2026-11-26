@@ -151,6 +151,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     "Password manager": "passwords: out of Dew Agent's reach",
     "Auto mode": "what Dew Agent does without asking: the person's",
     "Let auto mode allow sign-ins": "which sign-ins Dew Agent may allow without asking: the person's (sealed, DewAgentSignInSettings)",
+    "DewAgentPreferencesView.swift: AISettingsSheets.AutoMode.sitesTitle": "which sites auto mode decides: the person's",
     "Let Dew Agent coordinate my agents": "agents' access: the person's",
     "MCP server for all agents": "agents' access: the person's",
     "Hindsight": "what Hindsight keeps of the pages read: the person's; off deletes what it kept",
@@ -294,12 +295,16 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
     let page = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
     for id in ["settings.ai", "settings.notifications", "settings.third-party-cookies", "settings.command-line", "sidebar.cleanUp",
-               "tabRow.done.\(page)", "preferences.category.Account", "preferences.category.Passwords & AutoFill"] {
+               "tabRow.done.\(page)", "preferences.category.Account", "preferences.category.Passwords & AutoFill",
+               // Settings › AI's rows, the ones whose button opens a sheet and the switch in Auto mode's sheet.
+               "preferences.find.auto-mode", "preferences.find.auto-sites", "preferences.find.auto-sign-ins",
+               "preferences.find.dew-agent-folders"] {
       XCTAssertNotNil(UIAnchors.describe(id), "\(id) is an anchor")
       XCTAssertFalse(UIAnchors.isPointable(id), id)
     }
     XCTAssertTrue(UIAnchors.isPointable("preferences.category.Shortcuts"))
     XCTAssertTrue(UIAnchors.isPointable("settings.theme"))
+    XCTAssertTrue(UIAnchors.isPointable("settings.tidy-instructions"), "How Tidy sorts: Help may change it, so agents may point at its row")
     let listed = Set(UIAnchors.pointableCatalogue.map(\.id))
     XCTAssertFalse(listed.contains("sidebar.cleanUp") || listed.contains("tabRow.done.<page>") || listed.contains("settings.ai"), "not listed either")
     XCTAssertFalse(UIAnchors.closest("settings.a").contains("settings.ai"), "nor offered for a typo")
@@ -332,6 +337,20 @@ final class UIAnchorCatalogueTests: XCTestCase {
       guard let shows = UIAnchors.whereIs(entry.id.replacingOccurrences(of: "<", with: "").replacingOccurrences(of: ">", with: "")).shows,
             let word = shows.split(separator: " ").dropFirst(3).first else { continue }
       XCTAssertTrue(PreferencesCategory.allCases.contains { $0.name.lowercased().hasPrefix(String(word)) }, "\(entry.id): \(shows)")
+    }
+  }
+
+  /// A control in a sheet over Settings stands on the page row that opens the sheet (`openedFrom`): the row Settings'
+  /// search marks for it, which guides can point at too.
+  func testAControlInASettingsSheetStandsOnTheRowThatOpensIt() {
+    XCTAssertEqual(UIAnchors.openedFrom["preferences.find.auto-sign-ins"], "preferences.find.auto-mode", "the sign-ins switch, Auto mode's row")
+    XCTAssertEqual(UIAnchors.openedFrom["preferences.find.auto-sites"], "preferences.find.auto-mode", "the sites switch, Auto mode's row")
+    let rows = SettingsSearch.entries()
+    for (control, row) in UIAnchors.openedFrom {
+      XCTAssertNotNil(UIAnchors.describe(control), "\(control) is an anchor")
+      XCTAssertNotNil(UIAnchors.describe(row), "\(row) is an anchor")
+      XCTAssertNil(UIAnchors.openedFrom[row], "\(row) is on the page, not in a sheet")
+      XCTAssertEqual(rows.first { $0.anchor == control }?.revealedBy, row, "Settings' search marks \(row) for \(control)")
     }
   }
 }

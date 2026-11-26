@@ -115,16 +115,21 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent asks only when it can't tell you meant it. Payments always ask.",
                         revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+    // In Auto mode's sheet: while the sheet is closed the jump lands on Auto mode's row, whose Configure opens it.
+    SettingsSearchEntry(anchor: "preferences.find.auto-sites", label: AISettingsSheets.AutoMode.sitesTitle, tab: .dewAgent,
+                        group: AIFeature.Group.dewAgent.rawValue, subtitle: AISettingsSheets.AutoMode.sitesSubtitle,
+                        keywords: "site card website access", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Only where you asked Dew to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask.",
-                        keywords: "login sign in", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+                        keywords: "login sign in password touch id", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Let Dew Agent coordinate my agents", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent messages your agents for you without asking each time. Dew checks each message first.",
                         revealedBy: "preferences.find.ai-\(AIFeature.agents.rawValue)"),
     SettingsSearchEntry(anchor: "preferences.find.dew-agent-folders", label: "Folders", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
-                        keywords: "files documents", revealedBy: "preferences.find.ai-\(AIFeature.files.rawValue)"),
+                        subtitle: AISettingsSheets.Folders.subtitle, keywords: "files documents",
+                        revealedBy: "preferences.find.ai-\(AIFeature.files.rawValue)"),
     SettingsSearchEntry(anchor: "preferences.find.never-translate", label: "Never offer to translate", tab: .dewAgent,
                         group: AIFeature.Group.reading.rawValue, keywords: "language", revealedBy: "settings.\(AIFeature.rewrite.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.hindsight", label: "Hindsight", tab: .dewAgent, group: "Hindsight",
@@ -184,8 +189,10 @@ public enum SettingsSearch {
     "Dew Agent isn't available in this build.", "Website settings aren't in this build.", "The password manager isn't in this build.",
     "Your account isn't available in this build.", "No tweaks yet.", "Saved ", "Looking for agents…", "No AI agents found",
     "Dew isn't your default browser", "Paused", "On this Mac", "Can't reach its key", "Locked pages", "Daily allowance",
-    // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card).
+    // Part of a row or page that is searched (Hindsight's kinds, Site Search's and Waypoints' own pages, the Sync card,
+    // Auto mode's sheet, whose row is searched).
     "Also keep ", "Add", "Find", "Each website", "Other links open in", "Sync",
+    "Steps you asked for in the chat", "Payments, sign-ups and closing an account", "Your files, commands and agents",
   ]
 
   /// Every entry, tabs and rows, in tab order then page order: the order ties are broken in.

@@ -101,7 +101,11 @@ extension AppDelegate {
     // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
     DewAgentSignInSettings.store = app.machineDefaults
     DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sign-ins"), purpose: "dewAgentAutoSignIns"))
-    confirmAutoModeChangedOutside(app: app, backend: backend)
+    // Auto mode deciding sites: the Mac's setting too, with its own token.
+    DewAgentSiteSettings.store = app.machineDefaults
+    DewAgentSiteSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sites"), purpose: "dewAgentAutoSites"))
+    // Only a build with Dew Agent asks about its auto mode.
+    if AppExtras.isPresent { confirmAutoModeChangedOutside(app: app, backend: backend) }
     if let accountData = app.accountData {
       backend.account.accountData = accountData
       // A session for another account, or Log out: the app opens that account's data (or none) in place.

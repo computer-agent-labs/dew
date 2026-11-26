@@ -291,7 +291,8 @@ final class GuidePlayer {
       if hidden.topBar { app.layout.guideHoldsTopBar = true }
       if hidden.sidebar { app.layout.guideHoldsSidebar = true }
     }
-    let found = id.flatMap(locate)
+    // A control in a closed sheet over Settings: the row whose button opens it (`UIAnchors.openedFrom`).
+    let found = id.flatMap { locate($0) ?? UIAnchors.openedFrom[$0].flatMap(locate) }
     // Lazy Search's panel, while it's open, is part of where the card may go.
     let panel = app.commandSystem?.currentLazySearchModel != nil ? locate("commandBar.panel")?.screen : nil
     if let found {

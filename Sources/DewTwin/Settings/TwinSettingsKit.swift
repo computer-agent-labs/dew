@@ -70,6 +70,18 @@ enum TwinSettings {
     /// the strip under the row (`installProblem`) with what happens meanwhile and Try again.
     var warning = false
     var installProblem: InstallProblem?
+    /// A button before the control, 12 pt from it (`SettingsToggle`'s `button`: Auto mode's Configure).
+    var sideButton: SideButton?
+    /// The subtitle on one line, cut at its end (`.lineLimit(1)`: How Tidy sorts' text), and its accessibility id.
+    var subtitleOneLine = false
+    var subtitleID: String?
+  }
+
+  /// `SettingsToggle.SideButton`: its title, its id (`preferences.button.<id>`) and what it does.
+  struct SideButton {
+    var title: String
+    var id: String
+    var action: () -> Void
   }
 
   /// `SettingsInstallProblem`'s inputs: what happens meanwhile, whether a retry runs (a spinner and "Installing…" in
@@ -110,7 +122,7 @@ enum TwinSettings {
     case .spinner: kind = "spinner"
     }
     let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)|\(r.buttonValueID ?? "")|\(r.warning)|\(r.installProblem.map { "\($0.id):\($0.isRetrying):\($0.meanwhile)" } ?? "")|\(r.sideButton.map { "\($0.title):\($0.id)" } ?? "")|\(r.subtitleOneLine)|\(r.subtitleID ?? "")"
   }
 }
 
@@ -466,6 +478,10 @@ final class TwinSettingsRowView: NSView {
     case .none, .link, .spinner:
       break
     }
+    if let side, let button = newRow.sideButton {
+      let changed = self.changed
+      side.action = { button.action(); changed() }
+    }
     // A live hand-made row hands back the view it made; one that made another takes its place.
     if let make = newRow.custom {
       let made = make(max(1, bounds.width - newRow.indent)).view
@@ -497,6 +513,8 @@ final class TwinSettingsRowView: NSView {
   /// A default's extension that didn't install: its strip under the row's text and control (`SettingsDefaultPicker`).
   private var strip: TwinSettingsInstallStrip?
   private var control: NSView?
+  /// `sideButton`'s button, before the control.
+  private var side: TwinStandardButton?
   private var custom: NSView?
   private let chevron = TwinStillLayer()
   private let value = TwinLabel(labelWithString: "")
@@ -517,6 +535,12 @@ final class TwinSettingsRowView: NSView {
     subtitle.isSelectable = false
     subtitle.stringValue = row.subtitle ?? ""
     subtitle.isHidden = (row.subtitle ?? "").isEmpty
+    if row.subtitleOneLine {
+      subtitle.maximumNumberOfLines = 1
+      subtitle.lineBreakMode = .byTruncatingTail
+      subtitle.cell?.truncatesLastVisibleLine = true
+    }
+    if let id = row.subtitleID { TwinAccessibility.setIdentifier(id, on: subtitle) }
     addSubview(subtitle)
     if row.warning, let text = row.subtitle { subtitle.attributedStringValue = TwinSettingsInstallStrip.warning(text) }
     if let problem = row.installProblem {
@@ -612,6 +636,11 @@ final class TwinSettingsRowView: NSView {
       addSubview(control)
       if let id = row.controlAccessibilityID { TwinAccessibility.setIdentifier(id, on: control) }
       if let id = row.controlFrameID { E2EViewFramesTwin.tag(control, id) }
+    }
+    if let button = row.sideButton {
+      let side = TwinSettingsButton.make(app: app, title: button.title, id: button.id) { button.action(); changed() }
+      addSubview(side)
+      self.side = side
     }
     if let frameID = row.frameID { E2EViewFramesTwin.tag(self, frameID) }
     if let anchor = E2EViewFramesTwin.settingAnchor(forRowTitle: row.title) { E2EViewFramesTwin.anchor(self, anchor) }
@@ -732,14 +761,22 @@ final class TwinSettingsRowView: NSView {
       end = (control is NSPopUpButton ? end - slotWidth : end - controlSize.width) - 12
       if case .button = row.control, value.superview === self { end -= value.intrinsicContentSize.width - 4 + 12 }
     }
+    if let side { end -= TwinSettingsButton.size(side).width + 12 }
     return end
+  }
+
+  /// The subtitle's size at a text width: one line for `subtitleOneLine` (as wide as the text has room for).
+  private func subtitleSize(_ textWidth: CGFloat) -> CGSize {
+    guard row.subtitleOneLine else { return subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)) }
+    let font = subtitle.font ?? TwinSettings.subtitleFont
+    return CGSize(width: textWidth + 4, height: ceil(font.ascender - font.descender + font.leading))
   }
 
   /// The row's own part (its text and control), above a strip.
   private func topHeight(width: CGFloat) -> CGFloat {
     let textWidth = max(0, textEnd(width: width) - 14 - row.indent - spacerGap)
     var h = ceil(title.intrinsicContentSize.height)
-    if !subtitle.isHidden { h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height) }
+    if !subtitle.isHidden { h += 3 + ceil(subtitleSize(textWidth).height) }
     // A picker taller than the text sets the row's height (`settingsRowPadding`: 10 pt above and below the HStack).
     if control is NSPopUpButton { h = max(h, controlSize.height) }
     return max(40, h + 20)
@@ -785,12 +822,17 @@ final class TwinSettingsRowView: NSView {
         end -= 12
       }
     }
+    if let side {
+      let s = TwinSettingsButton.size(side)
+      TwinSettingsButton.place(side, at: CGPoint(x: end - s.width, y: snapCentre((rowHeight - s.height) / 2)))
+      end = side.frame.minX - 12
+    }
     title.textColor = .labelColor
     if !row.warning { subtitle.textColor = TwinSettings.secondaryText }
     let ts = title.intrinsicContentSize
     let lead = 14 + row.indent
     let textWidth = max(0, end - lead - spacerGap)
-    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
+    let ss = subtitle.isHidden ? .zero : subtitleSize(textWidth)
     let block = ts.height + (subtitle.isHidden ? 0 : 3 + ss.height)
     let top = snapCentre((rowHeight - block) / 2)
     title.frame = CGRect(x: lead - 2, y: top, width: min(ts.width, textWidth + 4), height: ts.height)

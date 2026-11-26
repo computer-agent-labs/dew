@@ -175,6 +175,15 @@ extension UIAnchors {
     "theme-colors": "Settings › General › Theme › Personal, in the picker Personal opens",
   ]
 
+  /// Controls in a sheet over Settings, and the row on the page whose button opens that sheet (Auto mode's Configure).
+  /// While the sheet is closed, a guide's step on the control points at that row, as Set waypoints… stands for the
+  /// waypoints; the person opens the sheet, and the step moves to the control. Being shown (`shown(<anchor>)`) is still
+  /// the control's own.
+  public static let openedFrom: [String: String] = [
+    "preferences.find.auto-sites": "preferences.find.auto-mode",
+    "preferences.find.auto-sign-ins": "preferences.find.auto-mode",
+  ]
+
   public static var catalogue: [Entry] { shellAnchors + settingAnchors }
 
   /// What `id` is, if guides may point at it.

@@ -277,6 +277,9 @@ extension UISuites {
       }
     }
 
+    // Settings › AI's rows and sheets: the AI settings' tests.
+    s.addTests(at: "settings.ai")
+
     // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
     // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
     // engine with Chromium patch 0027 and asks for a restart without it, as the switch did.
@@ -781,5 +784,23 @@ private extension E2EContext {
     let close = try await visibleControl("preferences.close", in: w, "close button")
     await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
     try await waitUntil("Preferences closed", timeout: 2) { env.modals.modal == nil }
+  }
+}
+
+/// Settings' sheets, for specs in other suites too (Settings › AI's rows: `E2EContext.showEveryAIRow`, in `Private/`).
+extension E2EContext {
+  /// Clicks a Settings row's button that opens a sheet over Settings (`preferences.button.<button>`, scrolled into view on
+  /// `page`) and waits for the sheet (`preferences.sheet.<sheet>`).
+  func openSettingsSheet(_ button: String, sheet: String, on page: String, in w: NSWindow) async throws {
+    let f = try await visibleControl("preferences.button.\(button)", in: w, "\(button) button", scrollingIn: "preferences.\(page).list")
+    await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+    try await waitUntil("the \(sheet) sheet is up", timeout: 3) { E2EViewFrames.frame("preferences.sheet.\(sheet)", in: w) != nil }
+  }
+
+  /// Closes the sheet over Settings with its ✕ and waits for it to go.
+  func closeSettingsSheet(_ sheet: String, in w: NSWindow) async throws {
+    let close = try await visibleControl("preferences.sheet.close", in: w, "the sheet's ✕")
+    await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
+    try await waitUntil("the \(sheet) sheet closed", timeout: 3) { E2EViewFrames.frame("preferences.sheet.\(sheet)", in: w) == nil }
   }
 }
