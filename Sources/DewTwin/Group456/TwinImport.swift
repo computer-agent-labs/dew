@@ -624,6 +624,9 @@ final class TwinMigrateBrowserView: NSView, TwinSetupKeyboardScope {
       secondary = button
       if !had { TwinSetupTransition.insert(button, animation: animation) }
     } else {
+      // A focused quiet button going (Stop import as the import ends): its place is read while it's still in the footer,
+      // so the focus goes on to the stop there now (Done), not to none.
+      if let old { TwinSetupKeyboardLoop.focusLeaves(old, follow: true) }
       secondary = nil
     }
     if let old {
@@ -1109,6 +1112,7 @@ final class TwinImportProfilesPart: TwinSetupBox {
       let (row, on) = pair
       let item = TwinImportProfileRow(name: row.name, on: on, last: index == state.rows.count - 1) { send(.toggleProfile(row.id)) }
       E2EViewFramesTwin.tag(item, "import.profile.\(row.name)")
+      item.focusKey = "import.profile#\(row.id)"  // by id: two profiles can share a name
       return item
     }
     super.init(frame: .zero)
