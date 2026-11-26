@@ -668,7 +668,7 @@ struct MigrateBrowserView: View {
           Image(systemName: "chevron.right")
             .font(.system(size: 10, weight: .bold))
         }
-        .foregroundStyle(SetupColors.accent)
+        .foregroundStyle(Color.accentMain)
       }
       .padding(.leading, 12)
       .padding(.trailing, 16)

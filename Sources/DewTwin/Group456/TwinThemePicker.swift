@@ -432,7 +432,7 @@ final class TwinThemePickerView: NSView {
     let dark = ColorMath.isDark(effectiveAppearance)
     let theme = shown.theme
     // The main dot's accent, or the ink when it's near grey.
-    let ink = theme.accent(dark: dark).map { NSColor.theme($0) } ?? NSColor.labelColor.opacity(0.75)
+    let ink = theme.accent(dark: dark).map { NSColor.theme(dark ? $0 : Palette.readableOnLight($0)) } ?? NSColor.labelColor.opacity(0.75)
     wave.accent = ink
     knob.accent = ink
     for view in [appearanceSwitch, canvas, presets, wave, knob] as [NSView] { view.needsLayout = true }

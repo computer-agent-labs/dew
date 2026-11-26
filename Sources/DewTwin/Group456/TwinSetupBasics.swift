@@ -556,7 +556,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
     default: value = name ?? "Extension"
     }
     let off = current == ExtensionDefaults.off
-    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : TwinSetupColors.accent,
+    return .init(detail: "", toggle: nil, symbol: off ? "key.slash" : "key", symbolColor: off ? .secondaryLabelColor : .accentMain,
                  value: value)
   }
 

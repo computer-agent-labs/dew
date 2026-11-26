@@ -1483,7 +1483,9 @@ final class TwinSetupCalloutButton: TwinSetupButton {
     super.layout()
     let appearance = effectiveAppearance
     switch kind {
-    case .link, .tinted: label.textColor = TwinSetupColors.accent
+    // A link reads in the app's accent (deeper on light, readable), not the card's brand mandarin.
+    case .link: label.textColor = .accentMain
+    case .tinted: label.textColor = .labelColor   // (as the SwiftUI callout's: primary on its grey fill)
     case .filled: label.textColor = TwinSetupColors.onAccent
     case .quiet: label.textColor = .secondaryLabelColor
     }
@@ -1613,7 +1615,7 @@ final class TwinSetupTextButton: TwinSetupButton {
   private let label: NSTextField
 
   init(title: String, action: @escaping () -> Void) {
-    label = TwinSetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: TwinSetupColors.accent)
+    label = TwinSetupText.line(title, font: .systemFont(ofSize: 12, weight: .semibold), color: .accentMain)
     super.init(press: .plain, action: action)
     addSubview(label)
     setAccessibilityLabel(title)
@@ -1626,7 +1628,7 @@ final class TwinSetupTextButton: TwinSetupButton {
 
   override func layout() {
     super.layout()
-    label.textColor = TwinSetupColors.accent
+    label.textColor = .accentMain
     TwinSetupText.place(label, x: 0, y: 0, width: bounds.width, height: bounds.height)
   }
 }

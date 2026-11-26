@@ -199,7 +199,7 @@ private struct SetupPasswordsRow: View {
                     chevron: true, action: { open.toggle() }) {
       // The rows' one icon style: an outline symbol whose colour follows the setting.
       Image(systemName: current == ExtensionDefaults.off ? "key.slash" : "key").font(.system(size: 17, weight: .medium))
-        .foregroundStyle(current == ExtensionDefaults.off ? Color.secondary : SetupColors.accent)
+        .foregroundStyle(current == ExtensionDefaults.off ? Color.secondary : Color.accentMain)
     }
     .dewPopover(isPresented: $open, arrowEdge: .bottom) {
       SetupGlassMenu(id: "setup.passwordsMenu", choices: choices(provider, current: current)) { pick in
