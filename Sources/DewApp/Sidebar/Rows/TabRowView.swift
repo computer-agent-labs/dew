@@ -98,9 +98,9 @@ struct TabRowView: View {
     return hovered || !app.preferences.lockedSectionEnabled || !LockedSection.contains(tab)
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
-  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
-  private var showsDone: Bool { (hovered || app.hints?.tourDoneRow == tab.id) && !tab.locked && !isRenaming }
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the page row the tour's
+  /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
+  private var showsDone: Bool { (hovered || app.hints?.showsDoneForRow(tab.id) == true) && !tab.locked && !isRenaming }
   /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
   private var previewsDone: Bool { hoveringDone && showsDone }
 
