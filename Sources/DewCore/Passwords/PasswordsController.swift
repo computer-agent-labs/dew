@@ -8,8 +8,9 @@ import Observation
 ///
 /// Security rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine):
 /// - nothing happens unless Dew is the default password manager (`isActive`);
-/// - logins are saved for the host of the frame that submitted them (never a host named by the page), and only asked
-///   about while the store can save (`PasswordStore.canSave`: an account owns the open data);
+/// - logins are saved for the host of the frame that submitted them, or an update for the host of the saved login it
+///   updates (never a host named by the page), and only asked about while the store can save (`PasswordStore.canSave`:
+///   an account owns the open data) and none of the site's saved logins already has them (`pendingSave`);
 /// - suggestions / fills only for http(s) frames of the same site as the tab's main frame, with logins of that site;
 ///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
 ///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password).
@@ -227,15 +228,44 @@ public final class PasswordsController {
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
-      guard !username.isEmpty, declined[tabID]?.contains(SavedCredential(host: frameHost, username: username).id) != true else { return true }
-      let existing = try? store.password(host: frameHost, username: username)
-      if existing == password { return true }
-      let pending = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
-      if pendingSaves[tabID] == pending { return true }
+      guard !username.isEmpty, let pending = pendingSave(frameHost: frameHost, username: username, password: password),
+            declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
+            pendingSaves[tabID] != pending else { return true }
       pendingSaves[tabID] = pending
       onPendingSave(tabID, pending)
     }
     return true
+  }
+
+  /// What a login sent from `frameHost` asks, or nil when nothing (also when the store won't say: a refused read, where
+  /// a save would likely fail too).
+  /// - The frame's host's own login with this username decides when there is one: it's the one Dew lists first and fills
+  ///   there. The same password asks nothing; another offers to update it, whatever the site's other hosts hold (a stale
+  ///   copy there would otherwise keep being filled).
+  /// - Otherwise the site's logins decide, the ones Dew suggests and fills there (`credentials(forPageHost:)`, any host
+  ///   of the site), so a login saved for `example.com` and sent from `login.example.com` is already saved: nil when one
+  ///   has this username (case and surrounding spaces aside) and this password; a changed password updates the one with
+  ///   this exact username, under its host; else it's a new login, saved for the frame's host.
+  private func pendingSave(frameHost: String, username: String, password: String) -> PendingSave? {
+    func saved(_ credential: SavedCredential) throws -> String? {
+      try store.password(host: credential.host, username: credential.username)
+    }
+    do {
+      if let own = try saved(SavedCredential(host: frameHost, username: username)) {
+        return own == password ? nil : PendingSave(host: frameHost, username: username, password: password, isUpdate: true)
+      }
+      let key = Self.usernameKey(username)
+      var update: SavedCredential?
+      for credential in credentials(forPageHost: frameHost) where credential.host != frameHost || credential.username != username {
+        guard Self.usernameKey(credential.username) == key, let saved = try saved(credential) else { continue }
+        if saved == password { return nil }
+        if update == nil, credential.username == username { update = credential }
+      }
+      if let update { return PendingSave(host: update.host, username: username, password: password, isUpdate: true) }
+      return PendingSave(host: frameHost, username: username, password: password, isUpdate: false)
+    } catch {
+      return nil
+    }
   }
 
   // MARK: Suggestions
@@ -465,6 +495,12 @@ public final class PasswordsController {
     pendingSaves[successor] = pending
     if wasPrompted { promptedSave = (successor, pending.host, pending.username) }
     return pending
+  }
+
+  /// A username as the "already saved?" check compares it: sites take an email in any case, and an imported login can
+  /// keep spaces the page's field trims.
+  nonisolated static func usernameKey(_ username: String) -> String {
+    username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 
   static func originString(_ url: URL) -> String? {

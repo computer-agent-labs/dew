@@ -257,6 +257,22 @@ final class PasswordsControllerTests: XCTestCase {
 
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#)
     XCTAssertTrue(prompts.isEmpty, "already saved")
+    // The login Dew suggests and fills on any host of the site, sent from another one of its hosts, or with the username
+    // in another case (an email the page or the person typed in capitals).
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"hunter2"}"#, origin: "https://login.github.com")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"Octo","password":"hunter2"}"#)
+    XCTAssertTrue(prompts.isEmpty, "already saved for the site")
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"other-pass"}"#, origin: "https://login.github.com")
+    XCTAssertEqual(prompts.last, .init(host: "github.com", username: "octo", password: "other-pass", isUpdate: true),
+                   "a changed password updates the site's saved login, not a new one for the frame's host")
+    // A copy on another host already has the password typed here, but the frame's host's own login (the one Dew fills
+    // here) is stale: it's offered the update.
+    try controller.store.save(host: "login.github.com", username: "octo", password: "fresh", label: "")
+    controller.storeDidChange()
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"fresh"}"#)
+    XCTAssertEqual(prompts.last, .init(host: "github.com", username: "octo", password: "fresh", isUpdate: true))
+    try controller.store.delete(host: "login.github.com", username: "octo")
+    controller.storeDidChange()
     send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"new-pass"}"#)
     XCTAssertEqual(prompts.last, .init(host: "github.com", username: "octo", password: "new-pass", isUpdate: true))
     send(controller, #"{"type":"submit","token":"\#(token)","username":"amy","password":"pw"}"#, origin: "https://gist.github.com", main: false)
@@ -269,6 +285,14 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(try controller.store.password(host: "gist.github.com", username: "amy2"), "pw2")
     XCTAssertNil(try controller.store.password(host: "gist.github.com", username: "amy"))
     XCTAssertGreaterThan(controller.revision, revision)
+
+    // An update declined from another host of the site isn't offered again there.
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"newer-pass"}"#, origin: "https://login.github.com")
+    XCTAssertEqual(prompts.last?.host, "github.com")
+    let asked = prompts.count
+    controller.dismissSave(tabID: tab)
+    send(controller, #"{"type":"submit","token":"\#(token)","username":"octo","password":"newer-pass"}"#, origin: "https://login.github.com")
+    XCTAssertEqual(prompts.count, asked)
   }
 
   func testUpdatingFromThePromptKeepsTheLabelAndOtherLogins() throws {
@@ -323,6 +347,11 @@ final class PasswordsControllerTests: XCTestCase {
     XCTAssertEqual(prompts, 0)
     XCTAssertNil(controller.pendingSaves[tab])
     store.saves = true
+    store.failing = true
+    controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
+                      origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
+    XCTAssertEqual(prompts, 0, "a store that won't say whether the login is saved (a refused read) asks nothing")
+    store.failing = false
     controller.handle(name: PasswordsPageScript.messageName, body: #"{"type":"submit","token":"\#(token)","username":"u","password":"p"}"#,
                       origin: URL(string: "https://github.com"), isMainFrame: true, tabID: tab)
     XCTAssertEqual(prompts, 1)
@@ -447,7 +476,10 @@ private final class FlakyPasswordStore: PasswordStore, @unchecked Sendable {
     if failing { throw PasswordStoreError.keychain(-25308) }
     return [SavedCredential(host: "github.com", username: "octo")]
   }
-  func password(host: String, username: String) throws -> String? { nil }
+  func password(host: String, username: String) throws -> String? {
+    if failing { throw PasswordStoreError.keychain(-25308) }
+    return nil
+  }
   func save(host: String, username: String, password: String, label: String) throws {}
   func delete(host: String, username: String) throws {}
 }
