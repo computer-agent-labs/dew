@@ -411,7 +411,8 @@ final class TwinTitlePill: NSView {
     if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
     let hit = super.hitTest(point)
     // A mini-window's title (its favicon and words) takes its press as the pill: the pill's first click and its drag
-    // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb keeps its own.
+    // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb takes no press of
+    // its own (`TwinBreadcrumb.hitTest`): today's title click area lies over it.
     if miniWindow, let hit, hit !== self, hit.isDescendant(of: titleGroup), !hit.isDescendant(of: breadcrumb) { return self }
     return hit
   }
@@ -2117,6 +2118,7 @@ final class TwinPillIconButton: NSView {
     setAccessibilityRole(.button)
     symbolChanged()
     TwinPointer.button(self)
+    addGestureRecognizer(TwinTitlebarClickClaim(target: nil, action: nil))
   }
 
   @available(*, unavailable)
@@ -2125,6 +2127,11 @@ final class TwinPillIconButton: NSView {
   override var isFlipped: Bool { true }
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && !fade.leaving }
   override func hitTest(_ point: NSPoint) -> NSView? { fade.leaving ? nil : super.hitTest(point) }
+  /// A button, not the title bar under it (as `TwinTopBarButton` and the project chip): the first click into a window that
+  /// isn't key runs it, as today's `TitleBarIconButton` (a SwiftUI `Button`) does. Its press is its own
+  /// (`TwinTitlebarClickClaim`): without that, the title bar's double-click recognizer kept that first press from it.
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   private func symbolChanged() {
     // The symbol's name as SwiftUI speaks it ("Link", not AppKit's "link").

@@ -385,6 +385,63 @@ extension UISuites {
       ctx.expect(followed(), "the top bar hidden: a drag on the window's top margin moves it with the pointer, 40 pt each way", moved())
     }
 
+    // The top bar's buttons act on the click that brings their window forward (back and forward don't: the test above).
+    // When that click only brought the window forward, the tour's Lazy Search step, with Dew behind, never opened Lazy
+    // Search. Posted clicks with another window key, so it runs behind as well as in front.
+    s.test("title bar first click: with another window key, one click on Lazy Search or the pill's Copy link runs it; one on the workspace breadcrumb does nothing in the main window",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let ids = try await ctx.workspace(d, "Title bar first click", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, ids["t"])
+      _ = try await ctx.readyBrowser(d, w, ids["t"])
+      let tabID = try ctx.unwrap(ids["t"], "tab id")
+      let sidebar = app.layout.showLeftPanel
+      ctx.onCleanup { if app.layout.showLeftPanel != sidebar { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) } }
+      let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      ctx.onCleanup { other.orderOut(nil) }
+
+      /// Another window key, then one posted click at `point`: `acted` comes true.
+      @MainActor func firstClick(_ what: String, at point: NSPoint, acted: @MainActor () -> Bool) async throws {
+        other.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("\(what): the main window isn't key", timeout: 3) { !w.isKeyWindow }
+        let hit = w.contentView?.superview?.hitTest(point).map { "\(type(of: $0))".prefix(40) } ?? "-"
+        await E2EInput.click(at: point, in: w)
+        let ran = await ctx.poll(timeout: 3) { acted() }
+        ctx.log("\(what) at \(point) (\(hit)): ran \(ran), sidebar \(app.layout.showLeftPanel), command bar \(commands.e2eIsCommandBarOpen)")
+        ctx.expect(ran, "\(what): the first click runs it", String(hit))
+      }
+      @MainActor func middle(_ rect: NSRect) -> NSPoint { NSPoint(x: rect.midX, y: rect.midY) }
+
+      let search = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.lazySearch", in: w), "Lazy Search")
+      try await firstClick("Lazy Search", at: middle(search)) { commands.e2eIsCommandBarOpen }
+      E2ECommandDriver.system?.env.modals.dismiss()
+      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { !commands.e2eIsCommandBarOpen }
+
+      let link = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.button.link", in: w), "the pill's Copy link")
+      try await firstClick("the pill's Copy link", at: middle(link)) { app.toasts.toasts.contains { $0.title == "Copied link" } }
+
+      // The sidebar hidden: the workspace leads the title, its "/" just before the favicon (5 pt apart). The title's click
+      // area lies over it (a click there edits the address), and in the main window that takes no first click, as the
+      // title doesn't: the click only brings the window forward.
+      if app.layout.showLeftPanel { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+      try await ctx.waitUntil("the sidebar hidden", timeout: 3) { !app.layout.showLeftPanel }
+      await ctx.sleep(0.8)
+      let title = try ctx.unwrap(E2EViewFrames.visibleFrame("topbar.title.\(tabID)", in: w), "the page's title")
+      let crumb = NSPoint(x: title.minX - 9, y: title.midY)
+      other.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the main window isn't key", timeout: 3) { !w.isKeyWindow }
+      let hit = w.contentView?.superview?.hitTest(crumb).map { "\(type(of: $0))".prefix(40) } ?? "-"
+      await E2EInput.click(at: crumb, in: w)
+      await ctx.sleep(1)
+      ctx.log("the workspace breadcrumb at \(crumb) (\(hit)): sidebar \(app.layout.showLeftPanel), command bar \(commands.e2eIsCommandBarOpen)")
+      ctx.expect(!app.layout.showLeftPanel && !commands.e2eIsCommandBarOpen, "the workspace breadcrumb takes no first click in the main window",
+                 String(hit))
+      if commands.e2eIsCommandBarOpen { E2ECommandDriver.system?.env.modals.dismiss() }
+    }
+
     // The same for a mini-window's header: its title-bar strip was the window server's to drag (`MiniWindowHostingView`).
     s.test("title bar drag: a click with a small wobble on a mini-window header button (⌄, back) or the title runs it and leaves the window where it is; the header's empty strip and the title still drag it (the title an inactive one's too), the strip zooms it",
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
