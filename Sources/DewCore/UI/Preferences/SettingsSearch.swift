@@ -115,7 +115,7 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Only where you asked Dew to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask.",
-                        keywords: "login passwords", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+                        keywords: "login sign in", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Let Dew Agent coordinate my agents", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent messages your agents for you without asking each time. Dew checks each message first.",
