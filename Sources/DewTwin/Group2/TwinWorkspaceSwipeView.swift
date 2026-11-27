@@ -610,7 +610,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     init() {}
 
     @MainActor init(_ app: AppState, _ ws: Workspace) {
-      title = TitlePreview.Info(ws)
+      title = TitlePreview.Info(app, ws)
       actions = ActionsPreview.Info(app, ws)
       tabs = ws.tabs.map(\.id)
       showsApplets = app.actions.showsApplets(in: ws)
@@ -934,13 +934,19 @@ final class TwinWorkspaceColumnPreview: NSView {
     struct Info: Equatable {
       var icon: WorkspaceIcon?
       var loaded: NSImage?
+      var specialGlyph: SpecialWorkspaceGlyph?
+      var specialGlyphInk = NSColor.clear
+      var specialGrayedOut = false
       var title = ""
       var isPrivate = false
       var incognitoIcon = false
       init() {}
-      @MainActor init(_ ws: Workspace) {
+      @MainActor init(_ app: AppState, _ ws: Workspace) {
         icon = ws.workspaceIcon
         loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
+        specialGlyph = SpecialWorkspaceGlyph.glyph(for: ws)
+        specialGlyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent)
+        specialGrayedOut = ws.isGrayedOut && !ws.agentsNeedYou
         title = ws.displayTitle
         isPrivate = ws.isPrivate
         incognitoIcon = ws.icon == Workspace.incognitoIcon
@@ -953,6 +959,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       needsLayout = true
     }
     private let icon = TwinStillLayer()
+    private var specialSpringGlyph: TwinSpringGlyph?
     private let hat = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
 
@@ -979,18 +986,43 @@ final class TwinWorkspaceColumnPreview: NSView {
       let ws = info
       guard let workspaceIcon = ws.icon else { return }
       let appearance = effectiveAppearance
+      let dark = ColorMath.isDark(appearance)
       let scale = window?.backingScaleFactor ?? 2
       let box = Metrics.workspaceTitleIconSize
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
-        let w = max(box, drawn.frame.width)
-        drawn.apply(to: icon)
-        icon.contentsScale = scale
-        var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
-        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
-        icon.frame = place
+      if let specialGlyph = ws.specialGlyph {
+        TwinSymbols.clear(icon)
+        icon.contents = nil
+        let spring: TwinSpringGlyph
+        if let specialSpringGlyph {
+          spring = specialSpringGlyph
+        } else {
+          spring = TwinSpringGlyph()
+          icon.addSublayer(spring.layer)
+          specialSpringGlyph = spring
+        }
+        spring.layer.isHidden = false
+        let side = box + 4
+        icon.frame = CGRect(x: column.midX - side / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        spring.show(specialGlyph, open: false, frame: icon.bounds, color: ws.specialGlyphInk, appearance: appearance,
+                    scale: scale, host: self)
+        spring.layer.opacity = ws.specialGrayedOut
+          ? Float(TwinWorkspaceIcon.grayedOpacity(emphasized: true, light: !dark)) : 1
+      } else {
+        if let specialSpringGlyph {
+          specialSpringGlyph.stop()
+          specialSpringGlyph.layer.isHidden = true
+        }
+        if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                              maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+          let w = max(box, drawn.frame.width)
+          drawn.apply(to: icon)
+          icon.contentsScale = scale
+          var place = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
+          // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+          if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+          icon.frame = place
+        }
       }
       var x = column.maxX + TwinWorkspaceRowTitle.nameGap
       hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)

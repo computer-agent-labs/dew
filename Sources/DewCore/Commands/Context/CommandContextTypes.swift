@@ -149,7 +149,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
     let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
       .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString)) }
-    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "Shared with me 📬"
+    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "\(Workspace.sharedWithMeTitle) 📬"
     return own + [(shared, .sharedWithMe)]
   }
 

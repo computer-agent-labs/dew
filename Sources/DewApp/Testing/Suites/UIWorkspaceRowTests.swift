@@ -754,7 +754,7 @@ extension UISuites {
 
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
-    s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (no Shared with me, no +: they're in the bottom bar), the current one's row scrolls into view",
+    s.test("workspace row grid: many workspaces fill balanced rows 12 pt in from every side (built-in workspaces sit in the carved well, + stays in the bottom bar), the current one's row scrolls into view",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -775,14 +775,14 @@ extension UISuites {
       let plan = WorkspaceRowSlots.plan(app, width: row.rowFrame.width)
       ctx.log("grid plan: \(plan.rows) rows of \(plan.allRows), \(plan.columns) across, width \(row.rowFrame.width)")
       ctx.expect(!plan.isLine && plan.rows == 3 && plan.scrolls, "three rows of workspaces in view, more below")
-      ctx.expectEqual(row.rowFrame.height, plan.height, "the row is as tall as its rows")
+      ctx.expectEqual(row.rowFrame.height, plan.height + WorkspaceRowSlots.footerHeight(app), "the row is as tall as its rows plus its built-in footer")
       row.iconClicked()
       try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
       await ctx.sleep(0.5)
       _ = ctx.capture(w, "workspace-row-grid")
       var frames = app.sidebar.dropFrames
       let flow = plan.cells.compactMap { frames.visibleWorkspaceFrame($0.id) }
-      // The "+" moved out of the row (2026-11-14), then Shared with me (2026-11-16): the bottom bar's.
+      // Regular workspaces scroll in the grid above; built-in workspaces sit in the pinned carved well below.
       let special = WorkspaceRowSlots.special(app)
       ctx.expect(special.allSatisfy { ws in !plan.cells.contains { $0.id == ws.id } }, "no special workspace in the row")
       ctx.expect(Set(flow.map { Int($0.minY.rounded()) }).count >= 3, "at least three rows of workspaces in view")
@@ -795,31 +795,36 @@ extension UISuites {
       ctx.expect(edges.allSatisfy { abs($0 - WorkspaceGridPlan.edge) < 0.5 }, "the tiles 12 pt in from the sides and the top", "\(edges)")
       let rowTops = Set(flow.map { Int($0.minY.rounded()) }).sorted()
       ctx.expect(zip(rowTops, rowTops.dropFirst()).allSatisfy { $1 - $0 == Int(WorkspaceGridPlan.rowPitch) }, "rows 18 pt apart", "\(rowTops)")
-      // Dew's own between All workspaces and "+" in the bottom bar, in their order.
-      // Quick is always there, the first of them, on the left.
-      ctx.expect(special.first?.isQuick == true, "Quick is the bar's first workspace")
+      // Dew's built-in workspaces sit inside the switcher's column-locked carved well below the user rows,
+      // while the bottom bar keeps only All workspaces and "+".
+      ctx.expect(special.first?.isQuick == true, "Junk drawer is the first built-in workspace")
       let all = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "All workspaces")
       let create = try ctx.unwrap(E2EViewFrames.frame("sidebar.create", in: w), "the \"+\"")
-      var previousMaxX = all.maxX
-      for ws in special {
-        let button = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.\(ws.id.uuidString)", in: w), ws.displayTitle)
-        ctx.log("bottom bar: \(ws.displayTitle) \(button)")
-        ctx.expect(previousMaxX <= button.minX && button.maxX <= create.minX, "\(ws.displayTitle) between All workspaces and +, in order")
-        ctx.expect(abs(all.midY - button.midY) < 0.5 && abs(create.midY - button.midY) < 0.5, "one line")
-        ctx.expect(frames.bottomBarWorkspaces[ws.id] != nil, "\(ws.displayTitle) takes dropped pages")
-        // Its tile matches the row's, centred in its cell.
-        let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.tile.\(ws.id.uuidString)", in: w), "its tile")
+      ctx.expect(all.maxX < create.minX, "All workspaces and + stay in the bottom bar")
+      let contentHeight = try ctx.unwrap(w.contentView, "content view").bounds.height
+      func toTopLeft(_ rect: CGRect) -> CGRect {
+        CGRect(x: rect.minX, y: contentHeight - rect.maxY, width: rect.width, height: rect.height)
+      }
+      let well = toTopLeft(try ctx.unwrap(E2EViewFrames.frame("workspaceRow.specialWell", in: w), "built-in carved well"))
+      let flowMaxY = flow.map(\.maxY).max() ?? 0
+      ctx.expect(well.minY >= flowMaxY - 0.5, "carved well sits below the scrolling user rows", "well=\(well) flowMaxY=\(flowMaxY)")
+      var previousMaxX = well.minX
+      for (idx, ws) in special.enumerated() {
+        ctx.expect(E2EViewFrames.frame("sidebar.bottomWorkspace.\(ws.id.uuidString)", in: w) == nil,
+                   "\(ws.displayTitle) is no longer in the bottom bar")
+        let tile = toTopLeft(try ctx.unwrap(E2EViewFrames.frame("workspaceRow.special.\(ws.id.uuidString)", in: w), ws.displayTitle))
+        ctx.log("carved well: \(ws.displayTitle) \(tile) well=\(well)")
+        ctx.expect(previousMaxX <= tile.minX + 0.5 && tile.maxX <= well.maxX + 0.5, "\(ws.displayTitle) inside the carved well, in order")
+        if idx < flow.count {
+          ctx.expect(abs(tile.midX - flow[idx].midX) < 0.5,
+                     "\(ws.displayTitle) aligns with grid column \(idx)", "tile.midX=\(tile.midX) flow.midX=\(flow[idx].midX)")
+        }
+        ctx.expect(frames.workspaces[ws.id] != nil && !frames.scrollingWorkspaceIDs.contains(ws.id),
+                   "\(ws.displayTitle) takes dropped pages in the pinned footer")
         let rowTile = try ctx.unwrap(flow.first, "a tile in the row")
         ctx.expect(abs(tile.width - rowTile.width) < 0.5 && abs(tile.height - rowTile.height) < 0.5,
                    "\(ws.displayTitle)'s tile is the row's tiles' size", "\(tile.size) vs \(rowTile.size)")
-        // The 35 pt cell leaves 3.5 pt on each side of the 28 pt tile: whole pixels on a Retina screen, but a 1x one
-        // (a test Mac's) puts the tile on a whole point, 3 on one side and 4 on the other. Within half a pixel, then.
-        let scale = w.backingScaleFactor
-        let offCentre = (x: tile.midX - button.midX, y: tile.midY - button.midY)
-        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCentre) off centre at \(scale)x")
-        ctx.expect(abs(offCentre.x) <= 0.5 / scale + 0.01 && abs(offCentre.y) <= 0.5 / scale + 0.01,
-                   "centred in its cell (within half a pixel)", "\(offCentre) at \(scale)x")
-        previousMaxX = button.maxX
+        previousMaxX = tile.maxX
       }
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
       let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "a last workspace")
@@ -838,11 +843,15 @@ extension UISuites {
       _ = ctx.capture(w, "workspace-row-grid-scrolled")
       row.iconClicked()
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
-      // The setting set to what it already is resets the drop frames; Shared with me doesn't move, so it keeps its own.
-      if let shared = WorkspaceRowSlots.special(app).first {
+      // Reapplying the setting preserves built-in workspace drop targets once the switcher opens again.
+      if let firstSpecial = WorkspaceRowSlots.special(app).first {
         app.workspaceRowSettingChanged()
+        row.iconClicked()
+        try await ctx.waitUntil("the row reopens", timeout: 4) { row.isInteractive }
         await ctx.sleep(0.3)
-        ctx.expect(app.sidebar.dropFrames.bottomBarWorkspaces[shared.id] != nil, "Shared with me still takes dropped pages after the setting is reapplied")
+        ctx.expect(app.sidebar.dropFrames.workspaces[firstSpecial.id] != nil, "built-in workspace still takes dropped pages after the setting is reapplied")
+        row.iconClicked()
+        try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
       }
     }
 
@@ -895,7 +904,14 @@ extension UISuites {
       let second = regular[1]
       let tile = try ctx.unwrap(rowTile(d, second.id.uuidString), "the second tile")
       await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
-      try await ctx.waitUntil("the hovered tile's tooltip shows", timeout: 3) { tips() == [second.displayTitle] }
+      do {
+        try await ctx.waitUntil("the hovered tile's tooltip shows", timeout: 3) { tips() == [second.displayTitle] }
+      } catch {
+        let allTips = NSApp.windows.compactMap { $0 as? DewToolTipWindow }.map { "vis=\($0.isVisible) a=\($0.alphaValue) rows=\($0.rows.map(\.title))" }
+        let gate = DewToolTipCenter.shared.gate(w, .base)
+        ctx.log("tooltip diag: hoveredTile=\(String(describing: row.hoveredTile)) second=\(second.id) tips=\(tips()) allTips=\(allTips) gate=\(gate) active=\(NSApp.isActive) mouse=\(w.mouseLocationOutsideOfEventStream) refusal=\(DewToolTipCenter.shared.lastRefusal) tile=\(tile) rowFrame=\(row.rowFrame) settled=\(row.isSettledIdle)")
+        throw error
+      }
       ctx.expectEqual(row.hoveredTile, second.id, "the row knows the tile the pointer is on")
 
       // The rows scroll under the still pointer (two fingers, or a switch to a workspace further down): the tile leaves

@@ -296,7 +296,7 @@ extension UISuites {
       try await site.openWaypoints(w)
 
       let fallback = try await site.popUp("preferences.picker.Preferred workspace", in: w, "Other links open in")
-      ctx.expect(fallback.titleOfSelectedItem?.hasPrefix("Shared with me") == true, "links that match no waypoint: Shared with me, not Agents",
+      ctx.expect(fallback.titleOfSelectedItem?.hasPrefix(Workspace.sharedWithMeTitle) == true, "links that match no waypoint: External links, not Agent hub",
                  fallback.titleOfSelectedItem)
       let preview = try await site.popUp("preferences.picker.waypoints.previewMode", in: w, "the sheet's mini-window row")
       ctx.expectEqual(preview.titleOfSelectedItem, LinkPreviewMode.always.title, "every link previews, as set")
@@ -336,8 +336,8 @@ extension UISuites {
 
       let new = try await site.popUp("preferences.linkRules.new.workspace", in: w, "the new waypoint's workspace menu")
       let offered = site.titles(of: new)
-      ctx.expect(!offered.contains(agentsTitle), "a new waypoint isn't offered Agents", "\(offered)")
-      ctx.expect(offered.contains { $0.hasPrefix("Shared with me") }, "Shared with me still is", "\(offered)")
+      ctx.expect(!offered.contains(agentsTitle), "a new waypoint isn't offered Agent hub", "\(offered)")
+      ctx.expect(offered.contains { $0.hasPrefix(Workspace.sharedWithMeTitle) }, "External links still is", "\(offered)")
       let old = try await site.popUp("preferences.linkRules.workspace.\(AirTraffic.site)", in: w, "the saved rule's workspace menu")
       ctx.expectEqual(old.titleOfSelectedItem, agentsTitle, "the rule from before shows Agents")
       _ = ctx.capture(w, "waypoints-no-agents")
@@ -347,13 +347,13 @@ extension UISuites {
       try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }
       await E2EInput.press("a", modifiers: .command, in: w)
       await E2EInput.type("\(AirTraffic.site)/moved", in: w)
-      let shared = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix("Shared with me") }, "Shared with me in the rule's menu")
+      let shared = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix(Workspace.sharedWithMeTitle) }, "External links in the rule's menu")
       try site.pick(shared, in: old)
-      try await ctx.waitUntil("the rule went to Shared with me", timeout: 3) {
+      try await ctx.waitUntil("the rule went to External links", timeout: 3) {
         app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == Workspace.sharedWithMeWorkspaceId }
       }
       await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("its typed text was kept, still in Shared with me", timeout: 3) {
+      try await ctx.waitUntil("its typed text was kept, still in External links", timeout: 3) {
         app.library.linkRules.contains { $0.text == "\(AirTraffic.site)/moved" && $0.workspaceID == Workspace.sharedWithMeWorkspaceId }
       }
       ctx.expect(!app.library.linkRules.contains { $0.text.hasPrefix(AirTraffic.site) && $0.workspaceID == agents.id }, "nothing went back to Agents",

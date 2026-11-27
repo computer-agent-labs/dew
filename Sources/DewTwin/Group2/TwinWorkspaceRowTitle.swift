@@ -29,6 +29,8 @@ final class TwinWorkspaceRowTitle: NSView {
   private let tourLit = CAShapeLayer()
   private let name = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
+  /// Dew's built-in workspace glyph (`SpecialWorkspaceGlyph`), drawn in the title to match the switcher tile.
+  private var specialSpringGlyph: TwinSpringGlyph?
   /// The downward chevron in the icon's place while the closed title is hovered (`showsChevron`).
   private let chevron = TwinStillLayer()
   private var drawnChevron: (appearance: NSAppearance.Name, scale: CGFloat)?
@@ -40,6 +42,7 @@ final class TwinWorkspaceRowTitle: NSView {
   private let nameMark = Mark()
   private let hat = TwinStillLayer()
   private let dot = TwinStillLayer()
+  private let hand = TwinStillLayer()
   private let bubble = Bubble()
   private let more = MoreButton()
   /// The workspaces button's frame for the E2E suites (`workspaceRow.toggle`): drawn nothing, never hit.
@@ -84,7 +87,7 @@ final class TwinWorkspaceRowTitle: NSView {
     tourLit.isHidden = true
     layer?.addSublayer(tourLit)
     addSubview(bubble)
-    for l in [icon, chevron, hat, dot] {
+    for l in [icon, chevron, hat, dot, hand] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(l)
     }
@@ -94,6 +97,8 @@ final class TwinWorkspaceRowTitle: NSView {
     hat.zPosition = 5
     dot.zPosition = 6
     dot.cornerRadius = 2.5
+    hand.zPosition = 6
+    hand.isHidden = true
     name.lineBreakMode = .byTruncatingTail
     name.maximumNumberOfLines = 1
     name.isSelectable = false
@@ -185,6 +190,13 @@ final class TwinWorkspaceRowTitle: NSView {
     /// The Agents workspace: Dew's own, its name, icon and profile not the person's to change (`editWorkspace` refuses
     /// them), so its settings never show.
     var isAgents = false
+    var isQuick = false
+    var isSharedWithMe = false
+    var specialGlyph: SpecialWorkspaceGlyph?
+    var specialGlyphInk = NSColor.clear
+    var specialGrayedOut = false
+    /// Another visible workspace has an agent waiting on the person (its tile's ✋ is hidden in the closed row).
+    var othersAgentsNeedYou = false
     /// Another visible workspace has something unread (its tile's dot is hidden in the closed row).
     var othersUnread = false
     var bubbleRaised = false
@@ -232,6 +244,12 @@ final class TwinWorkspaceRowTitle: NSView {
     shown.loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute
     shown.isAgents = ws.isAgents
+    shown.isQuick = ws.isQuick
+    shown.isSharedWithMe = ws.isSharedWithMe
+    shown.specialGlyph = SpecialWorkspaceGlyph.glyph(for: ws)
+    shown.specialGlyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: palette.accent)
+    shown.specialGrayedOut = ws.isGrayedOut && !ws.agentsNeedYou
+    shown.othersAgentsNeedYou = app.library.visibleWorkspaces.contains { $0 !== ws && $0.agentsNeedYou }
     shown.othersUnread = app.library.visibleWorkspaces.contains { $0 !== ws && $0.showBadge }
     return shown
   }
@@ -264,9 +282,18 @@ final class TwinWorkspaceRowTitle: NSView {
     settings.update(anchor: self, workspace: ws, sidebarShown: shown.sidebarShown)
     if wasOpen, !app.layout.showingLeftPanelPopover { closedAt = Date() }
     if row.glyphAnchor !== bubble { row.glyphAnchor = bubble }
+    if !shown.rowVisible {
+      if shown.isQuick { HintAnchors.tag(iconMark, .quickButton) }
+      else if shown.isAgents { HintAnchors.tag(iconMark, .agentsHubButton) }
+      else if shown.isSharedWithMe { HintAnchors.tag(iconMark, .sharedWithMeButton) }
+      else { HintAnchors.untag(iconMark) }
+    } else {
+      HintAnchors.untag(iconMark)
+    }
     let label = shown.rowVisible ? "Hide workspaces" : "\(shown.title), show workspaces"
     if accessibilityLabel() != label { setAccessibilityLabel(label) }
-    let help = shown.othersUnread ? "Another workspace has something new." : ""
+    let help = shown.othersAgentsNeedYou ? "An agent needs you in another workspace."
+      : shown.othersUnread ? "Another workspace has something new." : ""
     if accessibilityHelp() != help { setAccessibilityHelp(help) }
   }
 
@@ -355,30 +382,60 @@ final class TwinWorkspaceRowTitle: NSView {
     switcherMark.frame = switcherFrame
     // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
     let box = Metrics.workspaceTitleIconSize
-    if let workspaceIcon = shown.icon {
-      let key = IconKey(icon: workspaceIcon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
-      if drawnIcon?.key != key,
-         let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                            maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
-        drawnIcon = (key, drawn)
-        drawn.apply(to: icon)
-        icon.contentsScale = scale
-      }
-    }
-    let drawn = drawnIcon?.drawn
     let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
     var glyph = CGRect(x: column.midX - box / 2, y: (bounds.height - box) / 2, width: box, height: box)
-    if let drawn {
-      // The glyph's box, centred in the column (a wider glyph takes its own width).
-      let w = max(box, drawn.frame.width)
-      glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
-      var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
-      // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
-      if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+    if let specialGlyph = shown.specialGlyph {
+      if drawnIcon != nil || icon.contents != nil {
+        TwinSymbols.clear(icon)
+        icon.contents = nil
+        drawnIcon = nil
+      }
+      let spring: TwinSpringGlyph
+      if let specialSpringGlyph {
+        spring = specialSpringGlyph
+      } else {
+        spring = TwinSpringGlyph()
+        icon.addSublayer(spring.layer)
+        specialSpringGlyph = spring
+      }
+      spring.layer.isHidden = false
+      let side = box + 4
+      let place = CGRect(x: column.midX - side / 2, y: (bounds.height - side) / 2, width: side, height: side)
       iconUnsnapped = place
       Self.place(icon, onWindowPixels(place))
+      spring.show(specialGlyph, open: false, frame: icon.bounds, color: shown.specialGlyphInk, appearance: appearance,
+                  scale: scale, host: self)
+      spring.layer.opacity = shown.specialGrayedOut
+        ? Float(TwinWorkspaceIcon.grayedOpacity(emphasized: true, light: !dark)) : 1
+      icon.isHidden = false
+    } else {
+      if let specialSpringGlyph {
+        specialSpringGlyph.stop()
+        specialSpringGlyph.layer.isHidden = true
+      }
+      if let workspaceIcon = shown.icon {
+        let key = IconKey(icon: workspaceIcon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
+        if drawnIcon?.key != key,
+           let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                              maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
+          drawnIcon = (key, drawn)
+          drawn.apply(to: icon)
+          icon.contentsScale = scale
+        }
+      }
+      let drawn = drawnIcon?.drawn
+      if let drawn {
+        // The glyph's box, centred in the column (a wider glyph takes its own width).
+        let w = max(box, drawn.frame.width)
+        glyph = CGRect(x: column.midX - w / 2, y: (bounds.height - box) / 2, width: w, height: box)
+        var place = drawn.frame.offsetBy(dx: glyph.minX + (w - box) / 2, dy: glyph.minY)
+        // A symbol: its own frame centred in the column (`SidebarIconView(ignoreSizeForIcons:)`).
+        if let x = drawn.ownWidthMinX(centredOn: column.midX) { place.origin.x = x }
+        iconUnsnapped = place
+        Self.place(icon, onWindowPixels(place))
+      }
+      icon.isHidden = drawn == nil
     }
-    icon.isHidden = drawn == nil
     // Hovering the closed title (not during a drag or while editing) swaps the icon in place with a downward chevron
     // (`showsChevron`, main 472ce392a): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
@@ -417,17 +474,26 @@ final class TwinWorkspaceRowTitle: NSView {
     bubble.update(fill: shown.background, glassOpacity: dark ? shown.glassOpacityDark : shown.glassOpacityLight,
                   dark: dark, raised: raised, animated: AnimationPolicy.app.enabled,
                   reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    // The dot when another workspace has something new and the row is closed: 5 pt, the accent, 4 right and 3 up from the
-    // glyph's top-right corner.
-    dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
-    dot.backgroundColor = shown.accent.cgColor(in: appearance)
-    // Its corner is the icon's frame's: an SF Symbol's is `WorkspaceIconGlyph`'s `.frame(maxWidth: box + 6)` (the whole
-    // 24 pt the 25 pt column offers it), not the glyph's own width (the dot sat 2 px left of today's).
+    // When the row is closed, surface an agent waiting on the person (✋) over the icon's top-trailing corner, taking
+    // precedence over the 5 pt unread dot (matching `WorkspaceRowTitleView`).
     var dotRight = glyph.maxX
     if case .symbolOrEmoji(let name)? = shown.icon, case .symbol = SidebarGlyph.resolve(name) {
       dotRight = column.midX + (box + 6) / 2
     }
-    dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
+    if shown.othersAgentsNeedYou && !shown.rowVisible,
+       let badge = TwinAgentsNeedYouBadge.image(size: 11, accent: shown.accent, ring: shown.background, appearance: appearance, scale: scale) {
+      dot.isHidden = true
+      hand.isHidden = false
+      hand.contents = badge.image
+      hand.contentsScale = scale
+      hand.frame = onWindowPixels(CGRect(x: dotRight - (badge.size.width - 3) + 4 - 1.5, y: glyph.minY - 3 - 1.5,
+                                         width: badge.size.width, height: badge.size.height))
+    } else {
+      hand.isHidden = true
+      dot.isHidden = !(shown.othersUnread && !shown.rowVisible)
+      dot.backgroundColor = shown.accent.cgColor(in: appearance)
+      dot.frame = onWindowPixels(CGRect(x: dotRight - 5 + 4, y: glyph.minY - 3, width: 5, height: 5))
+    }
     // Incognito with an icon of its own: the hat and glasses after the icon (14 pt, primary at 80 %), 3 pt closer to the name.
     var x = column.maxX + Self.nameGap
     hat.isHidden = !(shown.isPrivate && !shown.incognitoIcon)

@@ -3,8 +3,8 @@ import DewCore
 import QuartzCore
 
 /// The workspace row on screen (Sidebar/WorkspaceRow/WorkspaceRowView.swift's `WorkspaceRowView`, in AppKit throughout):
-/// an AppKit view laid over the sidebar under the title, its tiles (`TwinWorkspaceRowTile`) in a native container (the
-/// workspaces, which scroll past three rows; Shared with me is the sidebar's bottom bar's, `TwinSidebarBottomWorkspaceButton`),
+/// an AppKit view laid over the sidebar under the title, its tiles (`TwinWorkspaceRowTile`) in a native container (regular
+/// workspaces scroll past three rows; Dew's built-in workspaces sit in the pinned carved well below, `TwinWorkspaceRowSpecialFooter`),
 /// placed by `WorkspaceGridPlan` (one line, or balanced rows, 12 pt in from every side, 18 pt apart); everything that
 /// moves moved by Core Animation. Nothing is laid out again while it moves: the container sits at its final frame under a
 /// mask.
@@ -54,17 +54,21 @@ final class TwinWorkspaceRowView: NSView {
   private let content = Flipped()
   private let scroll = TwinWorkspaceRowScrollView()
   private var regularHost: TwinWorkspaceRowStrip?
+  /// Pinned built-in footer below `scroll` (column-locked carved well for Junk drawer, Agent hub, External links).
+  private var footerHost: TwinWorkspaceRowSpecialFooter?
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
   private var edgeScrollStep: CGFloat = 0
   private var colorObservation: TwinObservation?
-  /// The workspaces the plan places (the regular ones in the row's order, a dragged tile at its place), kept from their
-  /// observation: the plan is worked out from these and the row's width, so `layout()` reads no app state.
+  /// The workspaces the plan places (the regular ones in the row's order, a dragged tile at its place), plus built-in
+  /// ids, kept from their observation: `layout()` reads no app state.
   private struct PlanIDs: Equatable {
     var regular: [UUID] = []
+    var special: [UUID] = []
     init() {}
     @MainActor init(_ app: AppState) {
       regular = WorkspaceRowSlots.regular(app).map(\.id)
+      special = WorkspaceRowSlots.special(app).map(\.id)
     }
   }
   private var planIDs = PlanIDs()
@@ -155,6 +159,10 @@ final class TwinWorkspaceRowView: NSView {
     let regular = TwinWorkspaceRowStrip(app: app, controller: controller)
     scroll.documentView = regular
     regularHost = regular
+    let footer = TwinWorkspaceRowSpecialFooter(app: app, controller: controller)
+    footer.isHidden = true
+    content.addSubview(footer)
+    footerHost = footer
     planIDs = PlanIDs(app)
     planObservation = TwinObservation(value: { [weak self] in self?.app.map { PlanIDs($0) } ?? PlanIDs() }, changed: { [weak self] _ in
       guard let self, let app = self.app else { return }
@@ -186,6 +194,7 @@ final class TwinWorkspaceRowView: NSView {
     colorObservation?.cancel()
     planObservation?.cancel()
     regularHost?.stop()
+    footerHost?.stop()
   }
 
   private func syncColors() {
@@ -308,11 +317,16 @@ final class TwinWorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    // All the workspaces' rows, the plan's rows of them in view.
+    // All the user workspaces' rows, the plan's rows of them in view; pinned built-in footer sits directly below `scroll`.
     let width = max(1, b.width)
-    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    let footerH: CGFloat = planIDs.special.isEmpty ? 0 : WorkspaceRowSlots.specialFooterHeight
+    let scrollH = max(0, min(b.height - footerH, plan.height))
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: scrollH)
     regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
     regularHost?.rowWidth = b.width
+    footerHost?.frame = CGRect(x: 0, y: scrollH, width: width, height: footerH)
+    footerHost?.isHidden = footerH <= 0
+    footerHost?.rowWidth = b.width
     materialHost.frame = b
     material.frame = b
     materialShadow.frame = material.bounds
@@ -344,6 +358,7 @@ final class TwinWorkspaceRowView: NSView {
   /// Every tile's glyph back onto the window's pixels (the row moved or scrolled under tiles that kept their frames).
   private func resnapTiles() {
     for tile in regularHost?.subviews ?? [] { (tile as? TwinWorkspaceRowTileBase)?.resnap() }
+    footerHost?.resnapTiles()
   }
 
   @objc private func clipScrolled() {
@@ -491,11 +506,15 @@ final class TwinWorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    // The "+" and Shared with me aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
-    // `TwinSidebarBottomWorkspaceButton`): their frames are left alone.
+    // Register user workspaces (scrolling) and built-in workspaces in the pinned footer (always in view).
     for placed in plan.cells {
       frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
       frames.scrollingWorkspaceIDs.insert(placed.id)
+    }
+    if let footerHost, !footerHost.isHidden {
+      for (id, rect) in WorkspaceRowSlots.footerCellFrames(app, width: bounds.width) {
+        frames.workspaces[id] = toWindow(rect, from: footerHost)
+      }
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -518,6 +537,10 @@ final class TwinWorkspaceRowView: NSView {
   /// it's in view (`WorkspaceRowController.hoveredTile`).
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
+    if let app, let footerHost, !footerHost.isHidden, footerHost.frame.contains(point) {
+      let local = CGPoint(x: point.x - footerHost.frame.minX, y: point.y - footerHost.frame.minY)
+      return WorkspaceRowSlots.footerCellFrames(app, width: bounds.width).first { $0.1.contains(local) }?.0
+    }
     let plan = plan
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)

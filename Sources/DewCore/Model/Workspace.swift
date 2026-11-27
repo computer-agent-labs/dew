@@ -7,19 +7,21 @@ import Observation
 @Observable
 public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated static let sharedWithMeWorkspaceId = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
-  /// Quick: one inbox, the same id on every Mac. A new id, not SigmaOS's
+  /// External links' name, the same on every Mac (formerly "Shared with me"; 2026-11-27).
+  public nonisolated static let sharedWithMeTitle = "External links"
+  /// Junk drawer (formerly Quick, renamed 2026-11-27): one inbox, the same id on every Mac. A new id, not SigmaOS's
   /// (`EA18D4ED…`), which SigmaOS left on an ordinary workspace when it took Quick out.
   public nonisolated static let quickWorkspaceId = UUID(uuidString: "B26731CF-5384-4C99-8ECB-2DCA3EB04A01")!
-  /// Quick's name and icon, the same on every Mac.
-  public nonisolated static let quickTitle = "Quick"
+  /// Junk drawer's name and icon, the same on every Mac.
+  public nonisolated static let quickTitle = "Junk drawer"
   public nonisolated static let quickIcon = "⚡️"
-  /// The Agents workspace, the hub: Dew's own, always there, where
-  /// agents' threads live, between Quick and Shared with me. The same id on every Mac, though it stays on this one in
-  /// Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
+  /// The Agent hub workspace (2026-11-17; renamed 2026-11-27): Dew's own,
+  /// always there, where agents' threads live, between Junk drawer and External links. The same id on every Mac, though
+  /// it stays on this one in Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
   public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
   /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
   /// special icons come.
-  public nonisolated static let agentsTitle = "Agents"
+  public nonisolated static let agentsTitle = "Agent hub"
   public nonisolated static let agentsIcon = "dew.sparkle"
   /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like "Shared with me", so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
@@ -343,10 +345,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isQuick: Bool { id == Workspace.quickWorkspaceId }
   /// The Agents workspace (the hub).
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
-  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Quick, Agents and Shared with me.
+  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer, Agent hub and External links.
   public var isSpecial: Bool { isSharedWithMe || isQuick || isAgents }
-  /// Where it goes among the workspaces: the person's (0), then Dew's own, left to right in the sidebar's bottom bar
-  /// between All workspaces and "+": Quick (1), Agents (2), Shared with me (3).
+  /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the switcher's carved well:
+  /// Junk drawer (1), Agent hub (2), External links (3).
   public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : isSharedWithMe ? 3 : 0 }
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
   /// One of Dew's own ("Shared with me", Quick, Agents, the tour's Playground): not the person's to archive, delete or

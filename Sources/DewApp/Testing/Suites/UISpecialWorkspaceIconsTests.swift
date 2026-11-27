@@ -6,14 +6,14 @@ import DewCore
 /// every glyph, picked and backup, in the real sidebar, at rest and hovered, in Light and Dark.
 extension UISuites {
   func addSpecialWorkspaceIconTests(_ s: E2ESuite) {
-    s.test("special workspace icons: Quick, Agents and Shared with me draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
+    s.test("special workspace icons: Junk drawer, Agent hub and External links draw their glyphs in the switcher carved well; the picked glyphs and their backups at rest and hovered, Light and Dark",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let choice = SpecialWorkspaceGlyphChoice.shared
       let (quickWas, agentsWas) = (choice.quick, choice.agents)
       let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
-      // With the workspace row on, Dew's own sit in the sidebar's bottom bar, beside the All workspaces box.
+      // With the workspace row on, Dew's built-in workspaces sit in the switcher's pinned carved well.
       let rowWasOn = app.preferences.enableWorkspaceRow
       app.preferences.enableWorkspaceRow = true
       app.workspaceRowSettingChanged()
@@ -21,6 +21,7 @@ extension UISuites {
       // Shared with me holds a page.
       let page = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
       ctx.onCleanup {
+        app.workspaceRow.dismiss()
         choice.quick = quickWas
         choice.agents = agentsWas
         if let page { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
@@ -31,8 +32,13 @@ extension UISuites {
       }
 
       @MainActor func tile(_ ws: Workspace) async throws -> NSRect {
-        let id = "sidebar.bottomWorkspace.\(ws.id.uuidString)"
-        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the bottom bar", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
+        if !app.workspaceRow.isInteractive {
+          app.commandSystem?.env.modals.dismiss()
+          app.workspaceRow.pinOpen()
+          try await ctx.waitUntil("workspace row open", timeout: 5) { app.workspaceRow.isInteractive }
+        }
+        let id = "workspaceRow.special.\(ws.id.uuidString)"
+        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the switcher", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
         return try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(ws.displayTitle)'s tile")
       }
       /// A tile at rest (the pointer away), then hovered once its parts are out.
@@ -86,6 +92,7 @@ extension UISuites {
       var quickPage: BrowserTab?
       let thread = AgentThread(title: "Icon states", sourceWorkspaceID: nil, sourceProfileID: nil, surface: .hub)
       ctx.onCleanup {
+        app.workspaceRow.dismiss()
         choice.quick = quickWas
         choice.agents = agentsWas
         app.library.removeAgentThread(thread.id)
@@ -107,8 +114,13 @@ extension UISuites {
       await goHome()
 
       @MainActor func shoot(_ ws: Workspace, _ name: String) async throws {
-        let id = "sidebar.bottomWorkspace.\(ws.id.uuidString)"
-        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the bottom bar", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
+        if !app.workspaceRow.isInteractive {
+          app.commandSystem?.env.modals.dismiss()
+          app.workspaceRow.pinOpen()
+          try await ctx.waitUntil("workspace row open", timeout: 5) { app.workspaceRow.isInteractive }
+        }
+        let id = "workspaceRow.special.\(ws.id.uuidString)"
+        try await ctx.waitUntil("\(ws.displayTitle)'s tile shows in the switcher", timeout: 5) { E2EViewFrames.frame(id, in: w) != nil }
         let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(ws.displayTitle)'s tile")
         await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.maxY + 220), in: w)
         await ctx.sleep(0.8)

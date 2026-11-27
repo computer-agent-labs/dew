@@ -52,7 +52,7 @@ final class WorkspaceOverviewTests: XCTestCase {
   /// Quick has a card like any other, empty or not; an empty Shared with me and an archived
   /// workspace don't.
   func testEveryShownWorkspaceHasACardQuickTooButHiddenOnesDont() {
-    let shared = Fixture.sharedWithMe(in: library)
+    let shared = Fixture.workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
     let quick = library.ensureQuick()
     let archived = Workspace(title: "Old")
     library.addToArchivedWorkspaces(archived)
@@ -60,8 +60,8 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle],
                    "not an empty Shared with me, or an archived workspace")
     Fixture.tab("https://shared.example", in: shared)
-    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle, "Shared with me"],
-                   "Shared with me shown once it has a page, after Quick")
+    XCTAssertEqual(WorkspaceOverview.workspaces(in: library).map(\.displayTitle), ["Home", "Work", Workspace.quickTitle, Workspace.sharedWithMeTitle],
+                   "External links shown once it has a page, after Junk drawer")
     XCTAssertTrue(WorkspaceOverview.workspaces(in: library).last === shared)
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home).map(\.isCurrent), [true, false, false, false])
   }
@@ -156,7 +156,7 @@ final class WorkspaceOverviewTests: XCTestCase {
     let incognito = Fixture.workspace("Hat", in: library)
     incognito.isPrivate = true
     let secret = tab("secret", in: incognito)
-    let shared = Fixture.sharedWithMe(in: library)
+    let shared = Fixture.workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
     let fromShared = tab("shared", in: shared)
     let archived = Workspace(title: "Old")
     library.addToArchivedWorkspaces(archived)

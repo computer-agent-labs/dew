@@ -423,69 +423,6 @@ enum SidebarCornerButton {
   static let radius: CGFloat = WorkspaceRowSlots.cellRadius * scale
 }
 
-/// A special workspace (Quick on the left, then Shared with me) in the sidebar's bottom bar with the workspace
-/// row on, between All workspaces and the "+" (out of the row): the row's tile at the row's size, in a
-/// cell the corner buttons' size. A click goes to it, a page dropped on it moves there, and it has the tiles' menu; it
-/// isn't dragged (the special workspaces keep their place).
-struct SidebarBottomWorkspaceButton: View {
-  let workspace: Workspace
-  @Environment(AppState.self) private var app
-  @State private var hovering = false
-
-  var body: some View {
-    let liveFrames = app.sidebar.dropFramesLive
-    Button {
-      app.pickWorkspace(workspace)
-    } label: {
-      // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
-      // corner buttons' cell so the bar keeps one line.
-      WorkspaceRowIcon(workspace: workspace, isSelected: workspace === app.currentWorkspace, isHovered: hovering,
-                       isDropTarget: workspace.liveState.isTabDropTarget, isDragPlaceholder: false)
-        .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
-        .e2eFrame("sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
-        .frame(width: SidebarCornerButton.cell, height: SidebarCornerButton.cell)
-        // The whole cell takes the click (its chip is clear at rest), as the buttons beside it.
-        .contentShape(Rectangle())
-    }
-    // Pressed as a tile in the row is.
-    .buttonStyle(WorkspaceRowPressStyle())
-    .dewPointerStyle(.link)
-    // Pointer action: none — the hover look
-    .onHover { hovering = $0 }
-    .dewToolTip([tooltip], side: .above)
-    // Pointer action: workspace-menu
-    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .accessibilityLabel(accessibilityLabel)
-    .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
-    .hintAnchor(.quickButton, when: workspace.isQuick)
-    .hintAnchor(.agentsHubButton, when: workspace.isAgents)
-    .hintAnchor(.sharedWithMeButton, when: workspace.isSharedWithMe)
-    .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
-    .background(GeometryReader { g in
-      Color.clear
-        .onAppear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = g.frame(in: .global) }
-        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
-          if let f { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
-        }
-    })
-    .onDisappear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil }
-  }
-
-  private var tooltip: DewToolTip {
-    let number = WorkspaceRowSlots.numbers(app)[workspace.id]
-    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
-  }
-
-  /// Its name, and what its tile's mark says: Agents' ✋ (an agent waits on the person) or its working state, else unread.
-  private var accessibilityLabel: String {
-    var parts = [workspace.displayTitle]
-    if workspace.agentsNeedYou { parts.append("an agent needs you") }
-    if workspace.isAgents, !workspace.isGrayedOut { parts.append("working") }
-    if workspace.showBadge, !workspace.agentsNeedYou { parts.append("unread") }
-    return parts.joined(separator: ", ")
-  }
-}
-
 /// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
 /// on the frame's hover chip under the pointer and while the sheet is up.
 struct AllWorkspacesButton: View {
@@ -720,16 +657,12 @@ struct SidebarDragOverlay: View {
 }
 
 /// Bottom controls for workspace-row mode, isolated so `WorkspaceRowSlots.special(app)` doesn't invalidate `SidebarView`.
+/// The sidebar's bottom bar with the workspace row on: All workspaces on the left and the "+" create menu on the right.
+/// Dew's built-in workspaces (Junk drawer, Agent hub, External links) sit inside the workspace switcher's carved well.
 private struct WorkspaceRowBottomBar: View {
-  @Environment(AppState.self) private var app
-
   var body: some View {
     HStack(spacing: 0) {
       AllWorkspacesButton(compact: true)
-      Spacer(minLength: 0)
-      HStack(spacing: 4) {
-        ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
-      }
       Spacer(minLength: 0)
       SidebarCreateButton()
     }

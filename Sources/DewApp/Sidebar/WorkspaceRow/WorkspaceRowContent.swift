@@ -13,6 +13,7 @@ struct WorkspaceRowStrip: View {
       let plan = WorkspaceRowSlots.plan(app, width: width)
       let byID = WorkspaceRowSlots.byID(app)
       let numbers = WorkspaceRowSlots.numbers(app)
+      let specialIDs = WorkspaceRowSlots.special(app).map(\.id)
       ZStack(alignment: .topLeading) {
         ForEach(Array(plan.cells.enumerated()), id: \.element.id) { index, cell in
           if let workspace = byID[cell.id] {
@@ -27,6 +28,89 @@ struct WorkspaceRowStrip: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .accessibilityHidden(!controller.isInteractive)
       .onChange(of: plan, initial: true) { _, _ in controller.planChanged() }
+      .onChange(of: specialIDs) { _, _ in controller.planChanged() }
+    }
+  }
+}
+
+/// Recessed carved glass well matching `FolderCardSlice`'s inner shadow and bottom rim light,
+/// tuned lighter in Light mode so it reads as a soft inset tray inside Liquid Glass.
+struct DewCarvedWell: View {
+  var cornerRadius: CGFloat = WorkspaceRowSlots.specialWellRadius
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let dark = colorScheme == .dark
+    shape
+      .fill(palette.frameHighlight.opacity(dark ? 0.55 : 0.40))
+      .overlay {
+        shape.stroke(Color.black.opacity(dark ? 0.54 : 0.08), lineWidth: 3)
+          .blur(radius: 1.6)
+          .offset(x: 0.6, y: 1.1)
+          .mask(shape)
+        shape.strokeBorder(
+          LinearGradient(colors: [.white.opacity(0), .white.opacity(dark ? 0.09 : 0.60)],
+                         startPoint: .center, endPoint: .bottom),
+          lineWidth: 0.75)
+      }
+      .allowsHitTesting(false)
+  }
+}
+
+/// Pinned footer inside `WorkspaceRowView.content` (below `scroll`, clipped by the drip mask, never faded by scroll)
+/// holding Dew's built-in workspaces (Junk drawer, Agent hub, and External links when non-empty) inside a
+/// column-locked carved well that hugs only the filled columns.
+struct WorkspaceRowSpecialFooter: View {
+  let controller: WorkspaceRowController
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    if controller.isVisible {
+      let width = controller.rowFrame.width
+      let footerH = WorkspaceRowSlots.footerHeight(app)
+      let byID = WorkspaceRowSlots.byID(app)
+      let numbers = WorkspaceRowSlots.numbers(app)
+      let cells = WorkspaceRowSlots.footerCellFrames(app, width: width)
+      let well = WorkspaceRowSlots.footerWellFrame(app, width: width)
+      let regularCount = WorkspaceRowSlots.regular(app).count
+      ZStack(alignment: .topLeading) {
+        if let well {
+          DewCarvedWell()
+            .frame(width: well.width, height: well.height)
+            .e2eFrame("workspaceRow.specialWell")
+            .offset(x: well.minX, y: well.minY)
+        }
+        ForEach(Array(cells.enumerated()), id: \.element.0) { idx, entry in
+          if let ws = byID[entry.0] {
+            let rect = entry.1
+            WorkspaceRowTile(controller: controller, workspace: ws, slot: regularCount + idx,
+                             number: numbers[ws.id], isPinnedFooter: true)
+              .frame(width: rect.width, height: rect.height)
+              .e2eFrame("workspaceRow.special.\(ws.id.uuidString)")
+              .offset(x: rect.minX, y: rect.minY)
+          }
+        }
+      }
+      .frame(width: max(1, width), height: max(0, footerH), alignment: .topLeading)
+      .accessibilityHidden(!controller.isInteractive)
+    }
+  }
+}
+
+/// Shared monochrome glyph for built-in workspaces in `WorkspaceRowTitleView` and `WorkspaceTitlePreview`
+/// so the top title and swipe preview match the tile glyph.
+struct WorkspaceSpecialTitleGlyph: View {
+  let workspace: Workspace
+  @Environment(Palette.self) private var palette
+
+  var body: some View {
+    if let glyph = SpecialWorkspaceGlyph.glyph(for: workspace) {
+      SpringGlyph(design: glyph.design, open: false, size: Metrics.workspaceTitleIconSize + 4)
+        .id(glyph)
+        .specialWorkspaceGlyphLook(workspace, accent: palette.accent)
+        .grayedOutWorkspaceIcon(workspace.isGrayedOut && !workspace.agentsNeedYou, emphasized: true)
     }
   }
 }
@@ -39,13 +123,15 @@ struct WorkspaceRowTile: View {
   /// Its place in the row's order.
   let slot: Int
   let number: Int?
+  /// True for Dew's built-in tiles in the pinned footer (always wholly in view).
+  var isPinnedFooter = false
   @Environment(AppState.self) private var app
 
   var body: some View {
     let drag = app.sidebar.workspaceDrag
     // Numbers and tooltips only on a row that's open and still (no drag, no menu).
     let showsNumber = controller.isSettledIdle && app.sidebar.showWorkspaceNumbers
-      && controller.fullyVisibleSlots.contains(slot)
+      && (isPinnedFooter || controller.fullyVisibleSlots.contains(slot))
     Button {
       guard controller.isInteractive else { return }
       controller.picked(workspace)
@@ -73,11 +159,14 @@ struct WorkspaceRowTile: View {
         .contentShape(Rectangle())
         // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
-          guard controller.isInteractive else { return }
+          guard controller.isInteractive, !workspace.isSpecial else { return }
           app.dragController.beginWorkspaceDrag(workspace)
         })
     }
     .hintAnchor(.homeWorkspaceTile, of: workspace.id)
+    .hintAnchor(.quickButton, when: workspace.isQuick && controller.isInteractive)
+    .hintAnchor(.agentsHubButton, when: workspace.isAgents && controller.isInteractive)
+    .hintAnchor(.sharedWithMeButton, when: workspace.isSharedWithMe && controller.isInteractive)
     .buttonStyle(WorkspaceRowPressStyle())
     .dewPointerStyle(.link)
     // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.
@@ -98,7 +187,9 @@ struct WorkspaceRowTile: View {
 
   private var accessibilityLabel: String {
     var parts = [workspace.displayTitle]
-    if workspace.showBadge { parts.append("unread") }
+    if workspace.agentsNeedYou { parts.append("an agent needs you") }
+    if workspace.isAgents, !workspace.isGrayedOut { parts.append("working") }
+    if workspace.showBadge, !workspace.agentsNeedYou { parts.append("unread") }
     if workspace.isPrivate { parts.append("incognito") }
     if workspace !== app.currentWorkspace && app.isShownInAnotherWindow(workspace) { parts.append("in another window") }
     return parts.joined(separator: ", ")

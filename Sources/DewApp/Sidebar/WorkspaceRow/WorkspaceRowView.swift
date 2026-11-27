@@ -53,6 +53,9 @@ final class WorkspaceRowView: NSView {
   private let content = FlippedView()
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: NSHostingView<AnyView>?
+  /// Pinned built-in footer below `scroll` (column-locked carved well for Junk drawer, Agent hub, External links).
+  /// Sibling of `scroll` inside `content` so `maskLayer` clips it during drip while `scroll`'s `fadeMask` never dims it.
+  private var footerHost: NSHostingView<AnyView>?
   private var colors = Colors()
   private var restEnvironment: ((AnyView) -> AnyView)?
   private var lastRestBackgroundKey: RestBackgroundKey?
@@ -151,14 +154,19 @@ final class WorkspaceRowView: NSView {
     }
   }
 
-  /// Lazily mounts `WorkspaceRowStrip` only when the row actually opens, avoiding 20+ hidden SwiftUI tile views on launch
-  /// and while the row stays closed.
+  /// Lazily mounts `WorkspaceRowStrip` and `WorkspaceRowSpecialFooter` only when the row actually opens, avoiding 20+
+  /// hidden SwiftUI tile views on launch and while the row stays closed.
   private func ensureContentInstalled() {
     guard regularHost == nil, let controller, let env = restEnvironment else { return }
     let regular = NSHostingView(rootView: env(AnyView(WorkspaceRowStrip(controller: controller))))
     regular.sizingOptions = []
     scroll.documentView = regular
     regularHost = regular
+    let footer = NSHostingView(rootView: env(AnyView(WorkspaceRowSpecialFooter(controller: controller))))
+    footer.sizingOptions = []
+    footer.isHidden = true
+    content.addSubview(footer)
+    footerHost = footer
     needsLayout = true
   }
 
@@ -292,10 +300,14 @@ final class WorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    // All the workspaces' rows, the plan's rows of them in view.
+    // All the user workspaces' rows, the plan's rows of them in view; pinned built-in footer sits directly below `scroll`.
     let width = max(1, b.width)
-    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    let footerH = controller.map { WorkspaceRowSlots.footerHeight($0.app) } ?? 0
+    let scrollH = max(0, min(b.height - footerH, plan.height))
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: scrollH)
     regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
+    footerHost?.frame = CGRect(x: 0, y: scrollH, width: width, height: footerH)
+    footerHost?.isHidden = footerH <= 0
     materialHost.frame = b
     material.frame = b
     materialShadow.frame = material.bounds
@@ -467,11 +479,15 @@ final class WorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    // The "+" and Shared with me aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
-    // `SidebarBottomWorkspaceButton`): their frames are left alone.
+    // Register user workspaces (scrolling) and built-in workspaces in the pinned footer (always in view).
     for placed in plan.cells {
       frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
       frames.scrollingWorkspaceIDs.insert(placed.id)
+    }
+    if let footerHost, !footerHost.isHidden {
+      for (id, rect) in WorkspaceRowSlots.footerCellFrames(app, width: bounds.width) {
+        frames.workspaces[id] = toWindow(rect, from: footerHost)
+      }
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -491,9 +507,13 @@ final class WorkspaceRowView: NSView {
   }
 
   /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now: a scrolling one only where
-  /// it's in view (`WorkspaceRowController.hoveredTile`).
+  /// it's in view (`WorkspaceRowController.hoveredTile`), plus any built-in tile in the pinned footer.
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
+    if let app = controller?.app, let footerHost, !footerHost.isHidden, footerHost.frame.contains(point) {
+      let local = CGPoint(x: point.x - footerHost.frame.minX, y: point.y - footerHost.frame.minY)
+      return WorkspaceRowSlots.footerCellFrames(app, width: bounds.width).first { $0.1.contains(local) }?.0
+    }
     let plan = plan
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
