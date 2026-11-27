@@ -254,7 +254,10 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// DevTools protocol answers by method (callers that read a page's DevTools, the cookie port's check); a method
   /// without one throws as an engine without DevTools.
   public var devToolsAnswers: [String: String] = [:]
+  /// A controlled reply to the cookie port's DevTools read.
+  public var getAllCookiesReply: (@MainActor () async throws -> String)?
   public func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    if method == "Network.getAllCookies", let getAllCookiesReply { return try await getAllCookiesReply() }
     guard let answer = devToolsAnswers[method] else { throw DevToolsUnavailable() }
     return answer
   }
@@ -582,9 +585,12 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     userAgentOverride = userAgent
     completion()
   }
+  /// A controlled reply to the engine switch's draw check.
+  public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
+    if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile
@@ -668,10 +674,21 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   /// `window.close()` from the page.
   public func simulateWindowClose() { delegate?.browserDidRequestClose(self) }
   /// The main-frame load of `url` failed with `code` (a certificate warning's deny, `ERR_CERT_*`).
-  public func simulateLoadError(code: Int, url: URL) {
+  /// `stillLoading`: the error comes while the failed load still loads, as Chromium's does (it commits its error page,
+  /// then stops loading).
+  public func simulateLoadError(code: Int, url: URL, stillLoading: Bool = false) {
     state.lastError = LoadError(code: code, description: MockPage.errorName(code), failedURL: url)
     state.loadFailureCount += 1
-    state.isLoading = false
+    state.isLoading = stillLoading
+    notify([.loading, .content])
+  }
+  /// A main-frame navigation to `url` began and nothing has committed yet: the last load's error goes, as WebKit's
+  /// `didStartProvisionalNavigation` clears it (a certificate warning's page then stays under it until a page commits).
+  public func simulateNavigationStart(to url: URL) {
+    state.lastError = nil
+    state.isLoading = true
+    state.navigationPendingSince = Date()
+    state.pendingNavigationURL = url
     notify([.loading, .content])
   }
   /// A one-page app's route (`history.pushState`): the address changes, no navigation, no new page.

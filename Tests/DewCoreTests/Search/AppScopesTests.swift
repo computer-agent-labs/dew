@@ -313,7 +313,6 @@ final class AppScopesTests: XCTestCase {
   /// below a matching Channel, and placeholder "Slack" titles on channel URLs are ignored.
   func testSlackTabEntryPrefixMatchingAndChannelOverApp() {
     let context = PreviewCommandContext.sample()
-    let work = context.workspaces[0]
     let slackApplet = applet(context, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
     // A higher-scored App DM and a lower-scored Channel both matching "north roadmap", plus an unloaded "Slack" title.
     context.history.append(entry("https://app.slack.com/client/T01NORTH/D09APP", "Roadmap (App) - Northwind - Slack", score: 900))
@@ -347,7 +346,7 @@ final class AppScopesTests: XCTestCase {
 
     // Also works when Slack is the front ordinary tab (capped below leadThreshold so Search is row 0).
     let frontContext = PreviewCommandContext.sample()
-    let frontSlack = TabSummary(workspaceID: work.id, title: "general (Channel) - Northwind - Slack",
+    let frontSlack = TabSummary(workspaceID: frontContext.workspaces[0].id, title: "general (Channel) - Northwind - Slack",
                                 url: URL(string: "https://app.slack.com/client/T01NORTH/C01GEN"), lastAccessed: Date())
     frontContext.tabs.append(frontSlack)
     frontContext.primaryTabID = frontSlack.id

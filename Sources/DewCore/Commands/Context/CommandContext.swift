@@ -256,6 +256,8 @@ public protocol CommandContext: AnyObject {
   /// An incognito workspace is current: its window keeps its own dark look, so the theme isn't changed from it (the
   /// picker shows `ThemePickerView.incognitoMessage`; `colorScheme` and `customTheme` take no writes). Default: false.
   var themeLockedByIncognito: Bool { get }
+  /// The account has Classic sidebar's switch (`Preferences.classicSidebarShown`; default: it has).
+  var showsClassicSidebar: Bool { get }
   var notificationSetting: WebNotificationSetting { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
@@ -518,6 +520,7 @@ public extension CommandContext {
   func showThemePicker() {}
 
   var themeLockedByIncognito: Bool { false }
+  var showsClassicSidebar: Bool { true }
 }
 
 public extension CommandContext {

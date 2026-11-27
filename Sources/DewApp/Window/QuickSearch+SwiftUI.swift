@@ -25,6 +25,16 @@ private struct QuickSearchPanelView: View {
   let maxHeight: CGFloat
   let resized: @MainActor (CGSize) -> Void
   let closed: @MainActor () -> Void
+  /// The bar's height and the panel's, for the room the bar's shadow has below it: the panel is `shadowRoom` taller than
+  /// the bar, less what the screen cuts off (a short screen, a tall list).
+  @State private var barHeight: CGFloat = 0
+  @State private var panelHeight: CGFloat = 0
+
+  /// The room past the bar before the panel ends: on the right the corner inset; below, whatever the panel left.
+  private var shadowRoom: ShadowFade {
+    let below = barHeight > 0 && panelHeight > 0 ? panelHeight - QuickSearchPanel.cornerInset - barHeight : nil
+    return ShadowFade(bottom: below.map { max(0, $0) }, trailing: QuickSearchPanel.cornerInset)
+  }
 
   var body: some View {
     let modals = system.env.modals
@@ -40,12 +50,21 @@ private struct QuickSearchPanelView: View {
           .background {
             GeometryReader { proxy in
               Color.clear
-                .onAppear { resized(proxy.size) }
-                .onChange(of: proxy.size) { _, size in resized(size) }
+                .onAppear {
+                  barHeight = proxy.size.height
+                  resized(proxy.size)
+                }
+                .onChange(of: proxy.size) { _, size in
+                  barHeight = size.height
+                  resized(size)
+                }
             }
           }
           .compositingGroup()
           .glassPanelShadow()
+          // At the screen's corner: its shadow fades out within the room the panel leaves on the right (the corner inset)
+          // and below (`shadowRoom`, less on a short screen); above it there is none.
+          .environment(\.panelShadowRoom, shadowRoom)
           .padding(.top, QuickSearchPanel.cornerInset)
           .padding(.trailing, QuickSearchPanel.cornerInset)
           .padding(.leading, QuickSearchPanel.shadowRoom)
@@ -53,6 +72,7 @@ private struct QuickSearchPanelView: View {
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
     .ignoresSafeArea()

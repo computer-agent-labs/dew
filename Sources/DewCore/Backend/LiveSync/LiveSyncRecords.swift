@@ -446,7 +446,7 @@ public enum LiveSyncRecords {
       "notTranslated": .array(p.languagesWithTranslationDisabled.map(LiveValue.string)),
       "buttons": buttonsValue(p.buttonLayout),
     ]
-    for key in syncedSwitches { out[key.rawValue] = .bool(p.bool(key)) }
+    for key in syncedSwitches { out[key.rawValue] = .bool(p.syncedBool(key)) }
     return out
   }
 

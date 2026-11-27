@@ -188,6 +188,38 @@ final class LocalProjectTests: XCTestCase {
 
   /// Privacy: a folder in Documents (or Desktop, Downloads, iCloud Drive) isn't touched until the person lets Dew read it,
   /// so macOS's "access files in your Documents folder" never comes up by itself. Git isn't run there either.
+  /// A card's first read of a guarded folder ends when its address's look settles, whatever it found: only a folder read
+  /// or refused opens its card again, and nothing is left to open a card later.
+  func testAGuardedFirstReadEndsWhenItsLookSettles() {
+    let folder = URL(fileURLWithPath: "\(NSHomeDirectory())/Documents/shop")
+    let tab = UUID()
+    func found(guarded: String?) -> LocalProjectState {
+      .found(LocalProjectFound(project: LocalProject(folder: folder, name: "shop"), tool: "vite", command: nil,
+                               allInterfaces: false, changed: nil, guardedPlace: guarded, manual: false))
+    }
+    var reads = GuardedFirstReads()
+    reads.begin(folder: folder.path, tab: tab, address: "localhost:5173")
+    XCTAssertNil(reads.settled(address: "localhost:3000", state: found(guarded: nil)), "another address")
+    XCTAssertTrue(reads.isAsking(folder.path), "its read goes on")
+    let reopen = reads.settled(address: "localhost:5173", state: found(guarded: nil))
+    XCTAssertEqual(reopen?.tab, tab, "read: its card opens again")
+    XCTAssertFalse(reads.isAsking(folder.path))
+
+    // The server stopped during the prompt, the process table didn't answer, or a look that still found it unread: the
+    // read is over, with no card to open.
+    let remembered = RememberedProject(folder: folder.path, name: "shop", tool: "vite", command: nil, seen: Date())
+    for state in [LocalProjectState.notRunning(remembered), nil, found(guarded: "Documents")] {
+      reads.begin(folder: folder.path, tab: tab, address: "localhost:5173")
+      XCTAssertNil(reads.settled(address: "localhost:5173", state: state), "\(String(describing: state))")
+      XCTAssertFalse(reads.isAsking(folder.path), "\(String(describing: state)): over")
+    }
+
+    // One that never settles goes after a while.
+    reads.begin(folder: folder.path, tab: tab, address: "localhost:5173", at: Date().addingTimeInterval(-GuardedFirstReads.expireAfter - 1))
+    XCTAssertEqual(reads.expire(), [folder.path])
+    XCTAssertFalse(reads.isAsking(folder.path))
+  }
+
   func testGuardedFoldersAreNotTouchedUntilAllowed() {
     let home = NSHomeDirectory()
     XCTAssertEqual(GuardedFolders.place(of: URL(fileURLWithPath: "\(home)/Documents/site")), "Documents")

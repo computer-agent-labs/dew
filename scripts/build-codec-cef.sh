@@ -88,8 +88,12 @@ MODE=(); (( OFFICIAL )) && MODE=(--official)
 # Patches may stack (a later one edits lines an earlier one added), so whether one is "already applied" can't be told
 # patch by patch. engine-source-state.py replays the list in order on a temp copy of the files as they were before
 # Dew's patches and says how many of them the tree's files hold exactly (--applied-count); the rest go on in order,
-# and the tree must then hold the whole list (--patches-only).
-if K=$(python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --applied-count "${PATCH_FILES[@]}"); then
+# and the tree must then hold the whole list (--patches-only). It exits 1 when the files match no point of the list,
+# 2 when the list itself is broken (a patch doesn't replay) or has a form the check refuses.
+K=$(python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --applied-count "${PATCH_FILES[@]}") && COUNTED=0 || COUNTED=$?
+WHY="the tree's patched files aren't at any point of the patch list"
+(( COUNTED == 2 )) && WHY="the patch list doesn't replay, or has a form the check refuses"
+if (( COUNTED == 0 )); then
   (( K )) && echo "already applied: the first $K of ${#PATCH_FILES} patches"
   for p in "${(@)PATCH_FILES[K+1,-1]}"; do
     (cd "$SRC" && git apply -p1 "$p") && echo "applied ${p:t}"
@@ -97,10 +101,10 @@ if K=$(python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --applied-count "${
   python3 "$ROOT/scripts/engine-source-state.py" "$SRC" --patches-only "${MODE[@]}" "${PATCH_FILES[@]}" ||
     { echo "patch does not apply: the tree doesn't hold the patch list once the rest went on (see above)" >&2; exit 3; }
 elif (( OFFICIAL )); then
-  echo "patch does not apply: the tree's patched files aren't at any point of the patch list (see above)" >&2; exit 3
+  echo "patch does not apply: $WHY (see above)" >&2; exit 3
 else
   # A dev tree with other changes in the patched files: each patch as before stacking was allowed, with a warning.
-  echo "WARNING: the tree's patched files aren't at any point of the patch list; applying each patch that applies" >&2
+  echo "WARNING: $WHY (see above); applying each patch that applies" >&2
   for p in "${PATCH_FILES[@]}"; do
     if (cd "$SRC" && git apply --check -p1 "$p" 2>/dev/null); then
       (cd "$SRC" && git apply -p1 "$p") && echo "applied ${p:t}"

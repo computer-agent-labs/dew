@@ -210,7 +210,26 @@ extension UISuites {
         try await ctx.waitUntil("\(look): Settings closed again", timeout: 5) { commands.env.modals.modal == nil }
       }
     }
+
+    // The create menu on macOS 27: its fill cut upside down, the tip at the top and the body a tip's
+    // length low, over the glass's right way up (two outlines). The AppKit app laid the cut out by its layers' flips up to
+    // the window, before the window had them all, and stayed so once its retries ran out on a busy Mac.
+    s.test("popover glass: a bubble's content is cut its own way up before its window has its layers") { ctx in
+      guard let cut = PopoverGlassProbe.shortChainCut() else { try ctx.skip("SwiftUI cuts the content itself") }
+      ctx.expect(cut.tipAtBottom, "the bubble above its anchor has its tip at the bottom")
+      ctx.expect(cut.bodyTop, "the cut covers the body's top")
+      ctx.expect(!cut.besideTipAtBottom, "the cut leaves the room beside the bottom tip out")
+    }
   }
+}
+
+/// A bubble's content cut, read before any window has its layers (`PopoverGlassProbe.shortChainCut`).
+struct PopoverShortChainCut {
+  let tipAtBottom: Bool
+  /// Just inside the body's top edge, a quarter of the way along.
+  let bodyTop: Bool
+  /// Half a tip's length above the bottom edge, a quarter of the way along: beside the tip, outside the bubble.
+  let besideTipAtBottom: Bool
 }
 
 /// The stand-in spot's popover: which one shows.
@@ -248,7 +267,14 @@ enum PopoverGlassProbe {
     content.addSubview(under, positioned: .above, relativeTo: nil)
     await ctx.sleep(0.6)
     ctx.log("\(name): popover \(type(of: popover)) frame \(NSStringFromRect(popover.frame)) opaque \(popover.isOpaque) key \(popover.isKeyWindow) role \(popover.accessibilityRole()?.rawValue ?? "-")")
-    _ = ctx.capture(popover, "popover-\(name)")
+    // Every Dew popover's content sits on a fill (its own `popoverFill`, else `dewPopover`'s frost): a window capture,
+    // which leaves the glass's backdrop out, is filled all over its middle (alpha 166 light, 217 dark). The AppKit app's
+    // settings menu and folder icon picker had none, and showed bare glass (alpha 0 between their rows).
+    if let shot = ctx.capture(popover, "popover-\(name)"), let alpha = minimumAlpha(inMiddleOf: shot) {
+      ctx.expect(alpha >= 100, "\(name): the content is on a fill (least alpha in its middle \(alpha))")
+    } else {
+      ctx.log("\(name): no capture of the popover, so its fill wasn't checked")
+    }
     _ = ctx.capture(w, "popover-\(name)-window")
     // The popover over the window, as WindowServer composes the two (a capture of one window alone doesn't hold what's
     // behind it): only when the run asks (`DEW_E2E_POPOVER_COMPOSITE=1`). The composite leaves out our popover's shadow
@@ -263,6 +289,21 @@ enum PopoverGlassProbe {
       ctx.log("\(name): composite \(both.width)×\(both.height), popover \(NSStringFromRect(popover.frame)), window \(NSStringFromRect(w.frame))")
     }
     under.removeFromSuperview()
+  }
+
+  /// The least alpha in the middle half of `image` each way, nil when it can't be read.
+  static func minimumAlpha(inMiddleOf image: CGImage) -> Int? {
+    let w = image.width, h = image.height
+    guard w > 3, h > 3, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    guard let data = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    var least = 255
+    for y in (h / 4)..<(3 * h / 4) {
+      for x in (w / 4)..<(3 * w / 4) { least = min(least, Int(data[(y * w + x) * 4 + 3])) }
+    }
+    return least
   }
 
   /// The popover window showing over `w` (AppKit's or ours: both have "Popover" in their class's name).

@@ -45,6 +45,10 @@
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+// Browser → main frame [ticket, query, scale, viewport width, height, actual width, fitted, previous fitted CSS width].
+// Main frame → browser [ticket, query, status, client width, content width, scale, width-query change, observing, CSS width].
+// Query 0 stops the ticket (browser), or asks for a recheck or reports pagehide (renderer, distinguished by observing).
+#define DEW_MSG_PAGE_WIDTH_FIT "dew.pageWidthFit"
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
 /// leaving out `gutterLeft` / `gutterRight` device pixels (a classic scrollbar); `scale` = device pixels per point. Nil

@@ -33,7 +33,12 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   }
 
   private func observeRevision() {
-    withObservationTracking { _ = env.shortcuts.revision } onChange: { [weak self] in
+    // The keys a menu shows also hang on the single-key switch and "When shortcuts clash" (`ShortcutStore.hintShortcut`).
+    withObservationTracking {
+      _ = env.shortcuts.revision
+      _ = env.settings.settings.shortcutPreference
+      _ = env.settings.settings.enableSingleKeyShortcuts
+    } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }

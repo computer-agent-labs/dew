@@ -94,6 +94,8 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
   Google, not every Google search.
 - One row per page: an open page and its history are one row; a closed page with an open page's title is dropped, and
   so is a second open page of the same workspace with the same title.
+- An open page is one in an open workspace, hidden ones included ("– already open in …"). A page only in an archived
+  workspace is closed here: its history row says Go and opens a new page, with no Jump or Duplicate.
 - Commands that can't run here aren't offered while typing (⌘K lists them).
 - Words split on anything that isn't a letter or digit: "(543) David" matches "543" and "david".
 - A page's words are its title's and its site's, not its path's. So once what's typed reaches into a site's path

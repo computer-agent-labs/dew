@@ -126,6 +126,9 @@ struct ExtensionAnchoredPopupLayer: View {
         }
         .frame(width: windowSize.width, height: windowSize.height)
         ExtensionPopoverCard(system: system, session: session, handle: handle, layout: layout)
+          // Near the window's sides and bottom (`margin` at the tallest) its shadow fades out within the room left there.
+          .environment(\.panelShadowRoom, ShadowFade(leading: layout.card.minX, bottom: windowSize.height - layout.card.maxY,
+                                                      trailing: windowSize.width - layout.card.maxX))
           .offset(x: layout.card.minX, y: layout.card.minY)
       }
       .frame(width: windowSize.width, height: windowSize.height, alignment: .topLeading)
