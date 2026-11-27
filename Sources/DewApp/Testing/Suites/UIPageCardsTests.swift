@@ -177,7 +177,16 @@ extension UISuites {
       // The side page's widths while its pane moves, sampled every few milliseconds: one layout each way, at the grow's
       // start and at the give-back's end. A page resized on the way (in steps) held the window's frames until it had
       // drawn, and just after its alert it's busy: the give-back showed its start, one frame and its end.
-      final class Widths { var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = [] }
+      final class Widths { var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = []; var shadow: [Float] = [] }
+      // The side card's shadow as drawn, where a `SideCardShadowView` hosts it (-1 without one: the app's shadow
+      // doesn't fall on the main card). Found once, by its class's name; walking the window's views every sample kept
+      // the main thread from going idle, and the panel's grow waits for that.
+      func findShadow(_ v: NSView) -> NSView? { String(describing: type(of: v)) == "SideCardShadowView" ? v : v.subviews.lazy.compactMap(findShadow).first }
+      let shadowLayer = (w.contentView?.superview ?? w.contentView).flatMap(findShadow)?.layer
+      @MainActor func sideShadowOpacity() -> Float {
+        guard let layer = shadowLayer else { return -1 }
+        return (layer.presentation() ?? layer).opacity
+      }
       // Where the page shows in the window, as drawn (the AppKit app moves its panes with Core Animation).
       @MainActor func shownInWindow() -> CGRect {
         guard let layer = side.view.layer, let root = w.contentView?.superview?.layer ?? w.contentView?.layer else { return .null }
@@ -190,6 +199,7 @@ extension UISuites {
         let task = Task { @MainActor in
           while CACurrentMediaTime() - start < seconds {
             let shown = shownInWindow()
+            widths.shadow.append(sideShadowOpacity())
             widths.minXs.append(shown.minX)
             widths.maxXs.append(shown.maxX)
             let w = side.view.frame.width
@@ -233,6 +243,12 @@ extension UISuites {
         // page moving with its pane moved the whole grow (141 pt).
         let stillWithin: CGFloat = 1.5
         @MainActor func still(_ xs: [CGFloat]) -> Bool { (xs.max() ?? 0) - (xs.min() ?? 0) <= stillWithin }
+        // In a recording the side card's shadow, set where the card would rest, lay over the main card as a
+        // grey line until the divider got there. It waits out the move now and is back once the card has landed.
+        if grow.shadow.contains(where: { $0 >= 0 }) {
+          ctx.expect((grow.shadow.min() ?? 1) < 0.05, "the side card's shadow is hidden while the pane grows", "\(grow.shadow.min() ?? -1)")
+          ctx.expect(sideShadowOpacity() == 1, "the side card's shadow is back once it has landed", "\(sideShadowOpacity())")
+        }
         ctx.expect(still(grow.minXs) && still(grow.maxXs), "the side page stayed where it was on screen as the pane grew",
                    "left \(grow.minXs.min() ?? 0)…\(grow.minXs.max() ?? 0), right \(grow.maxXs.min() ?? 0)…\(grow.maxXs.max() ?? 0)")
         ctx.expect(abs(side.view.frame.width - narrow) < 0.5, "the side page is at its narrow width", "\(side.view.frame.width), was \(narrow)")
