@@ -992,6 +992,8 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         pendingEl = null;
       };
       let nativeMediaHook = false, restoreFallbackPlay = null;
+      let connectHandOn = false, createSessionHandOn = false, inConnect = false, inCreateSession = false;
+      let connectTo = null, createSessionTo = null;
       const restore = () => {
         cleanupDeferred();
         for (const t of immediateEvents) { try { apply(remove, doc, [t, onImmediateMedia, true]); } catch (e) {} }
@@ -1001,12 +1003,14 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           const an = win.AudioNode && win.AudioNode.prototype;
           if (an && origConnect && an.connect === keeperConnect) {
             def(an, 'connect', { configurable: true, writable: true, value: origConnect });
+            connectHandOn = true;
           }
         } catch (e) {}
         try {
           const mk = win.MediaKeys && win.MediaKeys.prototype;
           if (mk && origCreateSession && mk.createSession === keeperCreateSession) {
             def(mk, 'createSession', { configurable: true, writable: true, value: origCreateSession });
+            createSessionHandOn = true;
           }
         } catch (e) {}
         try {
@@ -1024,6 +1028,16 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         try {
           const cb = call(3, triggerEl || null, nativeMediaHook);
           if (typeof cb === 'function') onArmedMedia = cb;
+        } catch (e) {}
+        // What the full observer put over the originals, taken now: a keeper kept by the page hands on to it, not to
+        // whatever the page puts on the prototype later.
+        try {
+          const f = connectHandOn && win.AudioNode && win.AudioNode.prototype.connect;
+          if (typeof f === 'function' && f !== origConnect && f !== keeperConnect) connectTo = f;
+        } catch (e) {}
+        try {
+          const f = createSessionHandOn && win.MediaKeys && win.MediaKeys.prototype.createSession;
+          if (typeof f === 'function' && f !== origCreateSession && f !== keeperCreateSession) createSessionTo = f;
         } catch (e) {}
       };
       const wireDeferredVisibility = () => {
@@ -1111,6 +1125,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           if (typeof rf === 'function') restoreFallbackPlay = rf;
         } catch (e) {}
       }
+      // A keeper hands a call on to the full observer's wrapper taken when arming put the original back, and never
+      // back into itself. When the page had wrapped the keeper instead (its wrapper calls the keeper as its original,
+      // and the observer then wraps the page's wrapper), the keeper calls the original directly, so the page's wrapper
+      // runs once per call.
       try {
         const an = win.AudioNode && win.AudioNode.prototype;
         if (an && typeof an.connect === 'function') {
@@ -1118,8 +1136,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           keeperConnect = new Proxy(origConnect, {
             apply(target, self, args) {
               arm(null);
-              const fn = win.AudioNode && win.AudioNode.prototype.connect;
-              return apply(typeof fn === 'function' && fn !== origConnect && fn !== keeperConnect ? fn : target, self, args);
+              const fn = connectTo;
+              if (!fn || inConnect) return apply(target, self, args);
+              inConnect = true;
+              try { return apply(fn, self, args); } finally { inConnect = false; }
             }
           });
           def(an, 'connect', { configurable: true, writable: true, value: keeperConnect });
@@ -1132,8 +1152,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           keeperCreateSession = new Proxy(origCreateSession, {
             apply(target, self, args) {
               arm(null);
-              const fn = win.MediaKeys && win.MediaKeys.prototype.createSession;
-              return apply(typeof fn === 'function' && fn !== origCreateSession && fn !== keeperCreateSession ? fn : target, self, args);
+              const fn = createSessionTo;
+              if (!fn || inCreateSession) return apply(target, self, args);
+              inCreateSession = true;
+              try { return apply(fn, self, args); } finally { inCreateSession = false; }
             }
           });
           def(mk, 'createSession', { configurable: true, writable: true, value: keeperCreateSession });
@@ -1157,6 +1179,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           });
         }
       } catch (e) {}
+      // The helper arms through this when the protected playback watch reaches the document after it started
+      // ("dew.drmwatch": every page the engine didn't make, e.g. an extension's chrome.tabs.create, and live pages when
+      // the watch is turned on): the keeper's functions go back before the full observer wraps them.
+      try { call(9, () => arm(null)); } catch (e) {}
     } catch (e) {}
   }
 
@@ -3936,6 +3962,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (pending_media != pending_media_.end() && pending_media->second->IsSame(context)) {
       pending_media_.erase(pending_media);
     }
+    auto keeper_arm = frame ? keeper_arms_.find(frame->GetIdentifier().ToString()) : keeper_arms_.end();
+    if (keeper_arm != keeper_arms_.end() && keeper_arm->second.context->IsSame(context)) {
+      keeper_arms_.erase(keeper_arm);
+    }
     auto pending_color = frame ? pending_colors_.find(frame->GetIdentifier().ToString()) : pending_colors_.end();
     if (pending_color != pending_colors_.end() && pending_color->second->IsSame(context)) {
       pending_colors_.erase(pending_color);
@@ -4283,11 +4313,26 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
           auto pit = pending_media_.find(fkey);
           if (pit != pending_media_.end()) {
             CefRefPtr<CefV8Context> ctx = pit->second;
-            pending_media_.erase(pit);
-            if (ctx && ctx->IsValid() && ctx->Enter()) {
-              InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
-                                       /*native_media_hook=*/false, /*drm_watch=*/true);
-              ctx->Exit();
+            // The document's media keeper is waiting with its functions in place (AudioNode.connect,
+            // MediaKeys.createSession, navigator.mediaSession): it arms itself, restoring them first, and its
+            // `armMedia` installs the full observer with the watch just set. The full observer installed over the
+            // keeper's functions wrapped them as the page's own, and the two called each other without end on the
+            // page's first Web Audio connect (Cloudflare Turnstile's check in Dashlane's chrome.tabs.create tab).
+            auto ait = keeper_arms_.find(fkey);
+            if (ait != keeper_arms_.end() && ait->second.context->IsSame(ctx)) {
+              CefRefPtr<CefV8Value> arm = ait->second.arm;
+              keeper_arms_.erase(ait);
+              if (ctx->IsValid() && ctx->Enter()) {
+                arm->ExecuteFunction(nullptr, {});
+                ctx->Exit();
+              }
+            } else {
+              pending_media_.erase(pit);
+              if (ctx && ctx->IsValid() && ctx->Enter()) {
+                InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
+                                         /*native_media_hook=*/false, /*drm_watch=*/true);
+                ctx->Exit();
+              }
             }
           }
         }
@@ -4816,6 +4861,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                              PendingFields held_fields) {
     if (flags & kBootMediaKeeper) {
       pending_media_[key] = context;
+      keeper_arms_.erase(key);  // the new document's keeper registers its own
     }
     if (flags & kBootColorDefer) {
       pending_colors_[key] = context;
@@ -4829,6 +4875,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     auto fallbackShared = [&]() {
       if (shared_flags & kBootMediaKeeper) {
         pending_media_.erase(key);
+        keeper_arms_.erase(key);
         InstallFullMediaObserver(context, key, nullptr, bridge, /*from_keeper=*/false);
       }
       if (shared_flags & kBootFieldsKeeper) {
@@ -4879,6 +4926,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                 return CefV8Value::CreateNull();
               }
               pending_media_.erase(it);
+              keeper_arms_.erase(key);
               CefRefPtr<CefV8Value> trigger_el =
                   (args.size() > 1 && args[1] && !args[1]->IsNull() && !args[1]->IsUndefined()) ? args[1] : nullptr;
               const bool native_hook = args.size() > 2 && args[2] && args[2]->IsBool() && args[2]->GetBoolValue();
@@ -4927,6 +4975,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                 }
               }
               return CefV8Value::CreateNull();
+            }
+            case 9: {  // keeperArm: the media keeper's arm, for a protected playback watch that comes after it
+              auto it = pending_media_.find(key);
+              if (it != pending_media_.end() && current && it->second->IsSame(current) && args.size() > 1 && args[1] &&
+                  args[1]->IsFunction()) {
+                keeper_arms_[key] = {current, args[1]};
+              }
+              return CefV8Value::CreateUndefined();
             }
             default:
               return CefV8Value::CreateUndefined();
@@ -4990,6 +5046,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, MediaControl> media_controls_;
   std::map<std::string, WidthFitControl> width_fits_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_media_;
+  // Per frame with a media keeper still waiting (pending_media_), the keeper's own arm (kFrameBootstrap's `call(9)`):
+  // it restores the functions the keeper wrapped, then installs the full observer through `armMedia`.
+  struct KeeperArm {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> arm;
+  };
+  std::map<std::string, KeeperArm> keeper_arms_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
   std::map<std::string, PendingFields> pending_fields_;
   std::map<std::string, CefRefPtr<CefV8Context>> context_created_;

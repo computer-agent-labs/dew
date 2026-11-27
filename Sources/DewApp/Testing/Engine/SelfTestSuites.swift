@@ -1869,6 +1869,19 @@ extension SelfTestRunner {
               sampler.problems.isEmpty ? "samples=\(sampler.samples), foreign window never visible with alpha>0 / mouse-enabled / key" : sampler.problems.prefix(6).joined(separator: "; "))
         let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
         check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
+        // A page the engine didn't make has no creation-time protected playback watch: its documents start with the
+        // media keeper, and the watch reaches them afterwards ("dew.drmwatch", at frame attach or when it's turned on).
+        // Web Audio and EME must still work: the full observer wrapped over the keeper called it back without end
+        // (Cloudflare Turnstile failed with 600010 in Dashlane's security-check tab, 27 Nov). The probes wait for the
+        // watch to reach the page (its requestMediaKeySystemAccess wrapper goes in).
+        _ = await eval(u, "(() => { window.__dewRmksa = navigator.requestMediaKeySystemAccess; return 1; })()")
+        harness.engine.setProtectedPlaybackWatch(true)
+        let watched = await evalWait(u, "typeof window.__dewRmksa === 'function' && navigator.requestMediaKeySystemAccess !== window.__dewRmksa", equals: "true", timeout: 4)
+        let webAudio = await eval(u, "(async () => { try { const ac = new OfflineAudioContext(1, 441, 44100); const o = ac.createOscillator(); o.connect(ac.destination); o.start(0); await ac.startRendering(); return 'ok'; } catch (e) { return String(e); } })()")
+        let eme = await eval(u, "(async () => { try { const a = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{ initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs=\"vp8\"' }] }]); const keys = await a.createMediaKeys(); keys.createSession(); return 'ok'; } catch (e) { return String(e); } })()")
+        harness.engine.setProtectedPlaybackWatch(false)
+        check("tabs-create-media-after-drm-watch", watched == "true" && webAudio == "\"ok\"" && eme == "\"ok\"",
+              "watched=\(watched ?? "nil") webAudio=\(webAudio ?? "nil") eme=\(eme ?? "nil")")
       } else {
         sampler.stop()
         check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
