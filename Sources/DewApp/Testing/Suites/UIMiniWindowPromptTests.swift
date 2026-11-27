@@ -365,6 +365,43 @@ extension UISuites {
       ctx.expectEqual(app.modals.all.count, mainQuestions, "nothing moved to the main window")
       ctx.checkTree(d, "after Done")
     }
+
+    // The close light puts the page back in its workspace unseen; its corner card mustn't wait over
+    // whatever page the main window shows. Back with its page shown, it follows the page there.
+    s.test("mini-window: the close light answers its page's corner card as a click beside; back with its page shown, the card follows it",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      var asked: [ModalPresenter.Modal] = []
+      ctx.onCleanup {
+        guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
+        for modal in asked { app.modals.remove(id: modal.id) }
+      }
+      @MainActor func chooser(in questions: ModalPresenter, for tab: BrowserTab) -> (StandInChooser, ModalPresenter.Modal) {
+        let chooser = StandInChooser()
+        let modal = ModalPresenter.Modal.deviceChooser(chooser)
+        questions.present(modal, for: tab.id)
+        asked.append(modal)
+        return (chooser, modal)
+      }
+
+      let (app, quiet, _) = try await ctx.externalMiniWindow(d, "/nav/a.html")
+      let quietQuestions = try ctx.unwrap(app.effects.miniWindows.modals(for: quiet.id), "the mini-window's questions")
+      let (quietChooser, quietModal) = chooser(in: quietQuestions, for: quiet)
+      ctx.expect(quietQuestions.isInCorner(quietModal), "a corner card in the mini-window")
+      app.effects.closeMiniWindow(quiet)
+      try await ctx.waitUntil("the close light closes it", timeout: 5) { d.e2eMiniWindow(tabID: quiet.id.uuidString) == nil }
+      ctx.expect(!app.modals.owns(quietModal.id), "its card isn't at the main window's top right")
+      ctx.expectEqual(quietChooser.answers, ["dismiss"], "answered as a click beside it, as a page left behind is")
+
+      let (_, shown, _) = try await ctx.externalMiniWindow(d, "/nav/b.html")
+      let shownQuestions = try ctx.unwrap(app.effects.miniWindows.modals(for: shown.id), "the second mini-window's questions")
+      let (shownChooser, shownModal) = chooser(in: shownQuestions, for: shown)
+      app.effects.returnFromMiniWindow(shown)
+      try await ctx.waitUntil("its page back in the main window", timeout: 5) { d.e2eMiniWindow(tabID: shown.id.uuidString) == nil }
+      ctx.expect(app.modals.isInCorner(shownModal), "its card followed it to the main window's top right")
+      ctx.expect(shownChooser.answers.isEmpty, "unanswered", "\(shownChooser.answers)")
+      app.modals.remove(id: shownModal.id)
+    }
   }
 }
 
