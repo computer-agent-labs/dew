@@ -45,6 +45,12 @@ enum HintAnchors {
   }
 
   static func key(_ id: HintAnchorID) -> String { id.rawValue }
+
+  /// Dew Agent's chat shows in `window`'s side panel.
+  private static func dewAgentPanelShown(in window: NSWindow) -> Bool {
+    guard let app = (NSApp.delegate as? AppDelegate)?.services?.windows.open.first(where: { $0.window === window }) else { return false }
+    return app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .assistant
+  }
   /// The tag of one of several like controls: the ✓ of this page's row, this workspace's tile.
   static func key(_ id: HintAnchorID, of item: UUID) -> String { "\(id.rawValue).\(item.uuidString)" }
 
@@ -73,6 +79,9 @@ enum HintAnchors {
   /// window's content. Nil when it isn't in that window, is hidden, scrolled out of its list, or past the window's left
   /// edge (a hidden sidebar stays mounted there): a hint waits for its control, it never brings it into view.
   static func visibleFrame(_ id: HintAnchorID, in window: NSWindow) -> NSRect? {
+    // Dew Agent's panel closed slides out past the window's right edge on Core Animation, its views left where they were:
+    // its controls are in sight only while it shows (the card rang the empty page where its prompt had been).
+    if id == .dewAgentSetupPrompt || id == .dewAgentNewChat, !dewAgentPanelShown(in: window) { return nil }
     let key: String
     switch id {
     case .activePageRow, .playgroundPageRow, .folderTarget:
@@ -82,7 +91,7 @@ enum HintAnchors {
       key = Self.key(id, of: item)
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .sharedWithMeButton,
-         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt:
+         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat:
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring

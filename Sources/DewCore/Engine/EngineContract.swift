@@ -351,10 +351,18 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
   /// it never adds to the site's count of turned-down asks (Chromium blocks a site's asks of a kind for 7 days after
   /// three), so the site still asks the person later.
   func dismissUnseen()
+  /// Set by whoever shows the question: called when the engine closed it before it was answered (the asking frame went
+  /// away or navigated; Chromium's `OnDismissPermissionPrompt`). Answering it does nothing then; it's taken down.
+  var onClose: (@MainActor () -> Void)? { get set }
 }
 
 public extension PermissionRequest {
   var canAllowOnce: Bool { false }
+  /// An engine that never closes its questions by itself (WebKit's, a test's own).
+  var onClose: (@MainActor () -> Void)? {
+    get { nil }
+    set {}
+  }
   /// No count to keep apart (WebKit, mocks): a plain dismissal.
   func dismissUnseen() { respond(.dismiss, remember: false) }
 }

@@ -692,7 +692,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// (`MiniWindowRegistry.bringForward`). A page still loading takes it once it shows here; not under a question.
   func focusPage() {
     guard !isPrompting, let tab, let browser = app.runtime.browser(for: tab), let window, !(window.firstResponder is NSTextView) else { return }
-    browser.focusContent()
+    app.runtime.focusPage(browser, in: window)
   }
 
   /// While a question shows, the page under the scrim gets no hover effects and gives up the keyboard (the main
@@ -703,7 +703,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     if showing {
       if let responder = window.firstResponder as? NSView, responder.isDescendant(of: browser.view) { window.makeFirstResponder(nil) }
     } else if window.isKeyWindow, !(window.firstResponder is NSTextView) {
-      browser.focusContent()
+      app.runtime.focusPage(browser, in: window)
     }
   }
 
@@ -732,6 +732,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// this window's questions); the pop-up itself follows the page: to the main window when it shows the page there,
   /// else it stays open with the page, unseen, and shows again when the page does (`AppEffects.unseenPopup(of:)`).
   private func settlePagePrompts() {
+    // Closing instead: a running job's page's held kind goes back to the needs-you list unanswered.
+    if promptsHandOff == nil { app.services.needsYou.windowClosing(modals) }
     for modal in modals.take() {
       if let promptsHandOff {
         if case .confirmation = modal { continue }

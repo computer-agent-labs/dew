@@ -238,8 +238,8 @@ struct MiniWindowRootView: View {
         }
       }
       .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
-      .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [app, tab] rects in
-        MainActor.assumeIsolated { app.services.needsYou.cardFrames[.miniWindow(tab.id)] = rects }
+      .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [app, tab] frames in
+        MainActor.assumeIsolated { app.services.needsYou.cardFrames[.miniWindow(tab.id)] = frames.visible }
       }
       // Mission Control is open: the whole window lightly blurred under the overlay's card.
       .overlay { MissionControlBlurLayer { window.missionControlBlur } }

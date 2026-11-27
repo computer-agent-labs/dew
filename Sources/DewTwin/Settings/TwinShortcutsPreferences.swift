@@ -29,7 +29,7 @@ final class TwinShortcutsPage: NSView {
   private var filterConflicts = false
   /// The command whose row the pointer is on (`ShortcutRemapRow.hovered`): one row's own hover, kept here so the row made
   /// again for a change (the page makes its rows again when the shortcuts or the recording change) keeps it, as today's
-  /// row keeps its `@State`. Only that row's exit clears it.
+  /// row keeps its `@State`. Set from where the pointer is (`hoverFromPointer`) on a row's enter or exit and on a scroll.
   private var hoveredCommand: CommandID?
   private let recordingPopover = TwinRecordingPopover()
 
@@ -49,6 +49,10 @@ final class TwinShortcutsPage: NSView {
     scroll.scrollerStyle = .overlay
     scroll.documentView = column
     addSubview(scroll)
+    // A scroll moves rows under a still pointer: their enter and exit come late, out of order or not at all.
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(hoverFromPointer), name: NSView.boundsDidChangeNotification,
+                                           object: scroll.contentView)
     fade.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
@@ -239,8 +243,25 @@ final class TwinShortcutsPage: NSView {
 
   func isHovered(_ id: CommandID) -> Bool { hoveredCommand == id }
 
-  func setHovered(_ id: CommandID, _ on: Bool) {
-    if on { hoveredCommand = id } else if hoveredCommand == id { hoveredCommand = nil }
+  /// The hover is the row under the pointer now, or none: a row's enter and exit and each scroll ask, so an enter or exit
+  /// that comes late or out of order in a scroll (the next row's enter before the last one's exit) can't leave a row lit
+  /// or dark wrongly. The row it moves off redraws too. Rows made again and not yet laid out (a rebuild shortens the list
+  /// and the clip view moves) keep the hover as it was, and it asks once more after that layout.
+  @objc func hoverFromPointer() { hoverUnderPointer(retry: true) }
+
+  private func hoverUnderPointer(retry: Bool) {
+    guard let window else { return }
+    guard !remapRows.contains(where: { $0.bounds.isEmpty }) else {
+      if retry { DispatchQueue.main.async { [weak self] in self?.hoverUnderPointer(retry: false) } }
+      return
+    }
+    let point = window.mouseLocationOutsideOfEventStream
+    let inList = scroll.contentView.bounds.contains(scroll.contentView.convert(point, from: nil))
+    let next = inList ? remapRows.first { $0.window === window && $0.bounds.contains($0.convert(point, from: nil)) }?.command.id : nil
+    guard next != hoveredCommand else { return }
+    let old = hoveredCommand
+    hoveredCommand = next
+    for row in remapRows where row.command.id == old || row.command.id == next { row.hoverChanged() }
   }
 
   private func recordingAnchor() -> NSView? {
@@ -342,10 +363,10 @@ final class TwinPrefSectionLabel: NSView {
 }
 
 /// `PrefSearchField`: a magnifier and a plain 13 pt field, 8 pt in on the left, 5 on the right, 8 above and below, on
-/// the theme's background a step lighter, r5; a clear button (✕ circle) at the end while there's text.
+/// the primary at 7 % (no theme tint: the theme's background a step lighter read as a peach or blue slab on Settings'
+/// glass under Magic), r5; a clear button (✕ circle) at the end while there's text.
 @MainActor
 final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
-  private let app: AppState
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let clear = TwinBasicButton(symbol: "xmark.circle.fill")
@@ -405,11 +426,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     textChanged()
   }
 
-  /// The field's background, read while in a window (layout reads only this).
-  private let colorFeed = TwinPaletteFeed()
-
   init(app: AppState, placeholder: String) {
-    self.app = app
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 5
@@ -441,9 +458,10 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var fittingSize: NSSize { NSSize(width: 200, height: compact ? compactHeight : ceil(field.intrinsicContentSize.height) + 16) }
 
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    colorFeed.follow(self, app: app)
+  /// The fill and the magnifier are resolved in layout: a new appearance lays them out again.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   func controlTextDidChange(_ obj: Notification) { textChanged() }
@@ -461,7 +479,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
       layoutCompact(appearance: appearance, scale: scale)
       return
     }
-    layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
       g.apply(to: glass)
@@ -710,10 +728,11 @@ final class TwinBasicButton: NSView {
 /// "Revert to Default" (when changed) and a remove ✕ before each key; a clash's warning sign before the name (medium when
 /// changed or clashing). Right-click: Duplicate.
 ///
-/// As today's (main 8b56fc882): its hover is its own (`TwinShortcutsPage.hoveredCommand`, set and cleared by this row's
-/// pointer only) and redraws this row only; while it records it stays active whatever the pointer does, so its buttons
-/// don't come and go and move the keys the popover hangs from; its title keeps to one line, cut off in a crowded row
-/// and shown whole in a tooltip on hover (`dewToolTipReveal`), so hover never changes the row's height.
+/// As today's (main 8b56fc882): one row's hover at a time (`TwinShortcutsPage.hoveredCommand`, the row under the pointer on
+/// a row's enter or exit and on a scroll), redrawing the row it leaves and the row it reaches; while it records it stays
+/// active whatever the pointer does, so its buttons don't come and go and move the keys the popover hangs from; its title
+/// keeps to one line, cut off in a crowded row and shown whole in a tooltip on hover (`dewToolTipReveal`), so hover never
+/// changes the row's height.
 @MainActor
 final class TwinShortcutRemapRow: NSView {
   private weak var page: TwinShortcutsPage?
@@ -841,17 +860,16 @@ final class TwinShortcutRemapRow: NSView {
 
   fileprivate func isConflicting(_ shortcut: Shortcut?) -> Bool { shortcut.map(sharedKeys.contains) ?? false }
 
-  private func setHovered(_ on: Bool) {
-    guard let page, page.isHovered(command.id) != on else { return }
-    let was = active
-    page.setHovered(command.id, on)
+  /// The page moved its hover onto or off this row.
+  func hoverChanged() {
+    guard let page else { return }
+    let on = page.isHovered(command.id)
     if on, titleTip == nil {
       titleTip = TwinToolTip.reveal(on: title, app: page.app, text: { [command] in command.row.title }, font: { [weak title] in title?.font })
     }
     if on, clashTip == nil, let clash, let clashLine {
       clashTip = TwinToolTip.reveal(on: clash, app: page.app, text: { clashLine }, font: { TwinSettings.subtitleFont })
     }
-    guard active != was else { return }
     needsLayout = true
     for box in boxes { box.needsLayout = true }
   }
@@ -916,9 +934,9 @@ final class TwinShortcutRemapRow: NSView {
   }
 
   // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { setHovered(true) }
+  override func mouseEntered(with event: NSEvent) { page?.hoverFromPointer() }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { setHovered(false) }
+  override func mouseExited(with event: NSEvent) { page?.hoverFromPointer() }
 
   // Pointer action: shortcut-row-menu
   override func menu(for event: NSEvent) -> NSMenu? {
@@ -954,7 +972,7 @@ final class TwinShortcutRemapRow: NSView {
       self.row = row
       self.shortcut = shortcut
       keycaps = shortcut.map { store.keycaps(for: $0) } ?? []
-      offReason = shortcut.flatMap { store.offReason($0) }
+      offReason = shortcut.flatMap { store.offReason($0, for: row.command.id) }
       self.accent = accent
       self.palette = palette
       super.init(frame: .zero)
@@ -1124,7 +1142,8 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       show(popover, tries: tries + 1)
       return
     }
-    popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+    // `arrowEdge: .top`: above the keys, its tip down at them (`.maxY` is the bottom of a flipped anchor: it hung below).
+    popover.show(relativeTo: anchor.bounds, of: anchor, side: .top)
   }
 
   private func close() {

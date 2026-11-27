@@ -129,6 +129,14 @@ extension UISuites {
       _ = try await ctx.js(page, "document.documentElement.style.overflowX = 'auto'")
 
       try await ctx.waitUntil("unlocking the root lets the page fit automatically", timeout: 8) { page.state.pageWidthFitFactor != nil }
+      ctx.expectEqual(try await ctx.js(page, """
+        Object.getOwnPropertyNames(window).filter(name => name.startsWith('__dewPageWidth')).length
+        """).double, 0, "fitting does not expose page-width globals in the page's JavaScript world")
+      ctx.expectEqual(DewEngineBootstrap.diagnostics(page)["devToolsPersistent"] as? Bool, false,
+                      "fitting does not make the page's DevTools session persistent")
+      try await ctx.waitUntil("the fixture's JavaScript checks release DevTools while the page is fitted", timeout: 5) {
+        DewEngineBootstrap.diagnostics(page)["devToolsAttached"] as? Bool == false
+      }
       try await ctx.waitForJS(page, "\(pan) === 0 && devicePixelRatio < \(normalScale)")
       let edges = try await ctx.js(page, """
         (() => {
@@ -173,12 +181,15 @@ extension UISuites {
       }
       try await ctx.waitForJS(page, "devicePixelRatio === \(normalScale)")
       ctx.expectEqual(page.state.pageWidthFitFactor, nil, "fit from the prior document is gone")
+      ctx.expectEqual(DewEngineBootstrap.diagnostics(page)["pageWidthFitObserving"] as? Bool, false,
+                      "the new, clean document has no active width observer")
 
       let viewport = try ctx.unwrap(try await ctx.js(page, "document.scrollingElement.clientWidth").double, "fixture viewport")
       let frame = w.frame
       let shrink: CGFloat = 120
       let breakpoint = (viewport + (viewport - Double(shrink)) / 0.95) / 2
       ctx.onCleanup { w.setFrame(frame, display: true) }
+      app.setBoolPreference(.automaticPageWidthFit, false)
       _ = try await ctx.js(page, """
         (() => {
           document.documentElement.style.cssText = 'margin:0;overflow-x:auto';
@@ -198,10 +209,20 @@ extension UISuites {
         })()
         """)
       try await ctx.waitForJS(page, "\(pan) === 70 && devicePixelRatio === \(normalScale)")
+      app.setBoolPreference(.automaticPageWidthFit, true)
       await ctx.sleep(4)
       ctx.expectEqual(page.state.pageWidthFitFactor, nil, "large overflow is left at Actual Size")
+      _ = try await ctx.js(page, """
+        (() => {
+          const spinner = document.body.appendChild(document.createElement('div'));
+          requestAnimationFrame(function tick(time) {
+            spinner.style.transform = 'rotate(' + time + 'deg)';
+            requestAnimationFrame(tick);
+          });
+        })()
+        """)
       _ = try await ctx.js(page, "document.querySelector('#responsive-edge').style.setProperty('--wide', '\(viewport + 20)px')")
-      try await ctx.waitUntil("late overflow that shrinks into the fit band is fitted", timeout: 5) {
+      try await ctx.waitUntil("late overflow that shrinks into the fit band during animation is fitted", timeout: 5) {
         page.state.pageWidthFitFactor != nil
       }
       let wideFit = page.state.pageWidthFitFactor
@@ -212,6 +233,45 @@ extension UISuites {
         return narrowFit < wideFit
       }
       try await ctx.waitForJS(page, "innerWidth < \(breakpoint) && \(pan) === 0 && devicePixelRatio < \(normalScale)")
+
+      w.setFrame(frame, display: true)
+      let fluidURL = try ctx.fixture("/nav/b.html", ["fit": "fluid-breakpoint"])
+      app.setBoolPreference(.automaticPageWidthFit, false)
+      page.load(fluidURL)
+      try await ctx.waitUntil("the next document is ready at Actual Size", timeout: 5) {
+        page.state.documentURL == fluidURL && page.canFitPageWidth
+      }
+      try await ctx.waitForJS(page, "devicePixelRatio === \(normalScale) && \(pan) === 0")
+      let pane = try ctx.unwrap(try await ctx.js(page, "innerWidth").double, "actual pane width")
+      _ = try await ctx.js(page, """
+        (() => {
+          document.body.style.margin = '0';
+          document.body.innerHTML = '<div id="fluid-edge"></div>';
+          document.head.insertAdjacentHTML('beforeend', `
+            <style>
+              #fluid-edge { position: absolute; left: 0; width: \(pane + 20)px; height: 16px }
+              @media (width < \(pane - 10)px) { #fluid-edge { width: 100% } }
+            </style>
+          `);
+          const idle = window.requestIdleCallback;
+          window.requestIdleCallback = function(callback, options) {
+            if (callback.name !== 'sample') return idle.call(window, callback, options);
+            window.requestIdleCallback = idle;
+            // The first stable reading arrives after the browser's one-second deadline.
+            return setTimeout(() => {
+              window.__fitIdleDidFire = true;
+              idle.call(window, callback, options);
+            }, 1300);
+          };
+          return true;
+        })()
+        """)
+      app.setBoolPreference(.automaticPageWidthFit, true)
+      try await ctx.waitForJS(page, "window.__fitIdleDidFire === true")
+      try await ctx.waitUntil("the late first sample lets the stable fixed layout fit", timeout: 5) { page.state.pageWidthFitFactor != nil }
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: frame.width - 40, height: frame.height), display: true)
+      try await ctx.waitUntil("the fluid layout drops its fit", timeout: 5) { page.state.pageWidthFitFactor == nil }
+      try await ctx.waitForJS(page, "innerWidth < \(pane - 10) && \(pan) === 0 && devicePixelRatio === \(normalScale)")
     }
 
     // Chromium drops a site's question when its document goes: the card goes with it.

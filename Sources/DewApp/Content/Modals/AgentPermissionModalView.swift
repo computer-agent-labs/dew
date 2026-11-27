@@ -87,10 +87,11 @@ struct AgentPermissionModalView: View {
   /// Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
   @ViewBuilder private var scope: some View {
     if question.allowsLastingAnswers && question.allowsEverySite {
+      // The person's alone, wherever it's drawn (a needs-you card's included: H).
       AgentDialogDropdown(title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
-        AgentDialogDropdown.item("This site", checked: !wide) { everySite = false },
-        AgentDialogDropdown.item("Every site", checked: wide) { everySite = true },
-      ])
+        AgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = false } },
+        AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = true } },
+      ], personOnly: Self.onlyYou)
     }
   }
 
@@ -195,11 +196,16 @@ struct AgentDialogDropdown: View {
   /// What VoiceOver calls it, before its value.
   let label: String
   let items: [DewMenuItem]
+  /// Another agent's input can't open it (`AgentInput.refuse`, with these words).
+  var personOnly: String?
   @State private var open = false
   @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
-    Button { open.toggle() } label: {
+    Button {
+      if let personOnly, AgentInput.refuse(personOnly) { return }
+      open.toggle()
+    } label: {
       HStack(spacing: 6) {
         // Short words ("This site", "Every site"), never cut: the title names the site whole (2026-11-22).
         Text(verbatim: title).font(.system(size: 13, weight: .medium)).lineLimit(1)

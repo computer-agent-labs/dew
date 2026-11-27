@@ -98,6 +98,25 @@ public enum NeedsYouPlacement {
       .map { $0.minY - gap }.min() ?? column.maxY
     return max(0, min(bottom, column.maxY) - column.minY)
   }
+
+  /// What of each card's frame takes clicks: its part inside the column's `viewport` (what the scroll view shows), none
+  /// for a card scrolled out of it (a click below the clamped stack reaches the page).
+  public static func visible(_ frames: [CGRect], in viewport: CGRect) -> [CGRect] {
+    frames.map { $0.intersection(viewport) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+  }
+
+  /// The cards whose place changed between two orders of a column (top first): new ones, and ones another card moved
+  /// (one came up above, the list reordered). Their answers wait the double-click guard again.
+  public static func moved<ID: Hashable>(from old: [ID], to new: [ID]) -> [ID] {
+    new.enumerated().filter { index, id in old.firstIndex(of: id) != index }.map(\.element)
+  }
+
+  /// A card's top-left corner moved on screen without its place in the column changing (a resize slides the column
+  /// sideways, a card above it grew or went, the column scrolled): its answers wait the guard again. Either axis counts;
+  /// less than a point is layout rounding, not a move.
+  public static func shifted(from old: CGPoint, to new: CGPoint) -> Bool {
+    abs(new.x - old.x) >= 1 || abs(new.y - old.y) >= 1
+  }
 }
 
 /// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's

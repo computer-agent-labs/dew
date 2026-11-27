@@ -50,8 +50,9 @@ final class AgentStatusItem: NSObject {
     popover.behavior = .transient
     let controller = NSViewController()
     let panel = TwinAgentsPanel()
-    // `AgentsPanel().dewPopoverFallbackFill()`: the frame's frost behind it, in our glass's popover.
-    controller.view = ((NSApp.delegate as? AppDelegate)?.appState).map { DewPopoverFallbackFill(panel, app: $0) } ?? panel
+    // `AgentsPanel().dewPopoverFallbackFill()`: the frame's frost behind it, in our glass's popover. No theme: today's
+    // hosting view has no `Palette`, so the window's background colour at the plain glass fill, not the app's theme.
+    controller.view = DewPopoverFallbackFill(panel, app: nil)
     controller.preferredContentSize = panel.fittingSize
     panel.sized = { [weak controller, weak popover] size in
       controller?.preferredContentSize = size

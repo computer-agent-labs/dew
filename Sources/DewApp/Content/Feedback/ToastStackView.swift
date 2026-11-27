@@ -244,11 +244,13 @@ struct ToastCardBackground: View {
 
 /// Main action pill: accent title + arrow, or key caps when `shortcutHint` is set ("Undo ⌘Z"), or the title alone
 /// (`plain`). A toast's second action: its title alone in the secondary colour.
-private struct ToastActionPill: View {
+struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
   /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
   var testID: String? = nil
+  /// The main action's ink when not the accent as it is (a needs-you card's Go to it, made to read on its glass, design rule C10).
+  var ink: Color? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -266,7 +268,7 @@ private struct ToastActionPill: View {
           ContentKeyCapRow(keys: action.shortcutHint, size: 18, style: .text)
         }
       }
-      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(palette.accent))
+      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(ink ?? palette.accent))
       // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
       .contentShape(Rectangle())
     }

@@ -222,7 +222,8 @@ struct LazySearchPassageRow: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
     .background {
-      if highlighted { HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius) }
+      // The highlighted row is Lazy Search's raised key, as every other row of it; the action keeps its accent.
+      if highlighted { LazySearchHighlight() }
     }
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
@@ -382,7 +383,6 @@ extension LazySearchAnswerRow: Equatable {
 /// Out of the list, so ⏎ and the arrows stay with the top rows; a click on it, or ⌘C in the field with nothing
 /// selected, copies it and the bar closes (`LazySearchModel.copyAnswerAboveBar`).
 struct LazySearchAnswerAboveBar: View {
-  @Environment(\.colorScheme) private var colorScheme
   /// The room over the bar in its window (`CommandModalLayer`): an open credit scrolls rather than leaving it.
   @Environment(\.lazySearchRoomAboveBar) private var roomAboveBar
   let model: LazySearchModel
@@ -408,10 +408,9 @@ struct LazySearchAnswerAboveBar: View {
       .padding(.vertical, 2)
       // Its keys' right edge on the bar's chips' (4.5 pt further right).
       .padding(.trailing, 4)
-      // The bar's own glass and, in light mode, its near-opaque fill under it, so it reads as one of its rows; its own
+      // The bar's own glass (no solid fill under it in light, as the bar), so it reads as one of its rows; its own
       // shadow, as the bar draws its own (`GlassPanelShadow`).
       .background(PanelGlass(rimInset: 1, reportsFrame: false))
-      .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
       .clipShape(shape)
       .panelOverlay(showOverlay: true, cornerRadius: 14)
       .background {
@@ -647,16 +646,52 @@ struct ShelfPathChip: View {
   }
 }
 
-/// The highlighted row's pill: barely there, one neutral value in every state (black 6 % light, white 9 % dark; the old surface was the loudest thing on the card). Only an active modifier tints it.
+/// The highlighted row's pill: a raised glass key (`LazySearchRaisedRow`). Only an active modifier tints it.
 struct LazySearchHighlight: View {
   @Environment(\.colorScheme) private var colorScheme
   var tint: Color?
   var body: some View {
     // Held ⌥ / ⇧ (or locked): the row is what Enter opens in place or beside, so it takes the selected page row's glass,
     // tinted with the modifier and embossed (2026-11-11).
-    RoundedRectangle(cornerRadius: 8, style: .continuous)
-      .fill(tint.map { $0.opacity(colorScheme == .dark ? 0.26 : 0.18) } ?? (colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)))
-      .embossed(tint != nil, cornerRadius: 8)
+    if let tint {
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(tint.opacity(colorScheme == .dark ? 0.26 : 0.18))
+        .embossed(cornerRadius: 8)
+    } else {
+      // The highlighted row is a raised glass key (glass only, then the landing page's key edge, "7",
+      // in light and dark): glass a step lighter than the panel, so it stands off it, with the page rows' emboss and a
+      // key's bottom under it (`KeyEdge`: its 1.5 pt side and pressed foot).
+      LazySearchRaisedRow()
+    }
+  }
+}
+
+/// Lazy Search's highlighted row: glass a step up from the panel it sits on. The contrast work's step (cards at 0.8 over
+/// a 0.65 frame, `EmbossedCardBackground`) is a step off the window's frame, and this panel already is that step: at
+/// it the row measured the panel's own brightness. So light fills the theme's tint at 0.92 (232 on a 223 panel; the glass
+/// caps how light it goes) and dark lifts the tint 10 levels (53 on 45, where at the panel's own it sank to 37).
+private struct LazySearchRaisedRow: View {
+  // Optional: Lazy Search is also drawn where no palette is set (a launch with a real profile trapped on a required one).
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    Group {
+      // The panel's own rule (`PanelGlass`): live glass from macOS 26, also in full screen, where the frame turns solid.
+      if let palette, LiquidGlass.isAvailable {
+        FrameGlass(fill: dark && !palette.incognito ? palette.background.lighten(by: 10, invertInDarkMode: false) : palette.background,
+                   shape: shape,
+                   fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : dark ? nil : 0.92)
+      } else {
+        shape.fill(Color.white.opacity(dark ? 0.08 : 0.6))
+      }
+    }
+    .keyEdge(cornerRadius: 8)
+    // Light: full white, a shade off the theme's warm face, so the top rim shows; the page rows' 55 % reads as nothing
+    // on a neutral face. Dark keeps theirs.
+    .embossed(cornerRadius: 8, peak: dark ? nil : 1)
   }
 }
 

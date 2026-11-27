@@ -106,6 +106,29 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 600, height: 400)),
                    CGRect(x: 600 - 12 - 350, y: 42, width: 350, height: 376))
     XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 300, height: 400)).width, 276)
+    // Opened past the room there is (G): clicks land only on what the column shows; a card scrolled out takes none, so
+    // a click below the clamped stack reaches the page.
+    let viewport = CGRect(x: 1030, y: 56, width: 350, height: 300)
+    let cards = [CGRect(x: 1030, y: 56, width: 350, height: 120), CGRect(x: 1030, y: 184, width: 350, height: 120),
+                 CGRect(x: 1030, y: 312, width: 350, height: 120), CGRect(x: 1030, y: 440, width: 350, height: 120)]
+    XCTAssertEqual(NeedsYouPlacement.visible(cards, in: viewport),
+                   [cards[0], cards[1], CGRect(x: 1030, y: 312, width: 350, height: 44)])
+  }
+
+  func testNeedsYouCardsMovedUnderThePointerWaitTheirGuardAgain() {
+    // A card's answers wait the double-click interval after it came up or moved, not only after it first did.
+    // A new one on top moves the rest down: every card restarts.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b"], to: ["c", "a", "b"]), ["c", "a", "b"])
+    // One gone from below: the ones above stay put and keep their guard's end.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["a", "b"]), [])
+    // Reordered: the two that swapped restart.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["b", "a", "c"]), ["b", "a"])
+    // Shown somewhere new (another window's column, from nothing): all of them.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: [], to: ["a", "b"]), ["a", "b"])
+    // Moved in place, on either axis (a resize slides the column sideways, a card above grew); not by layout rounding.
+    XCTAssertTrue(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 990, y: 56)))
+    XCTAssertTrue(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 1030, y: 90)))
+    XCTAssertFalse(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 1030.4, y: 56.3)))
   }
 
   func testToastDepthAtRest() {

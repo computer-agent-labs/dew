@@ -492,6 +492,8 @@ struct TabRowView: View {
       }
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
+    // A key's bottom under the emboss, as Lazy Search's highlighted row (2026-11-25); pressed, flat with it.
+    .keyEdge(pill.isEmbossed && !pressed, cornerRadius: Metrics.tabRowCornerRadius)
     .embossed(pill.isEmbossed && !pressed)
   }
 

@@ -27,11 +27,24 @@ final class LocalProjects {
   /// (or refused) since. The page's project button opens it and takes the request (`tookReopen`).
   struct Reopen: Equatable {
     var tab: UUID
+    /// What was asked about: the card opens again only while the page still shows that address and that folder.
+    var address: String
+    var folder: String
     var id = UUID()
   }
   private(set) var reopenCard: Reopen?
+  /// Guarded folders whose first read has taken long enough that macOS is likely asking (`askingAfter`): the card says
+  /// so. A read that's over at once (macOS allowed the place before, a relisted folder) shows nothing.
+  private(set) var askingShown: Set<String> = []
 
   @ObservationIgnored let memory: LocalPortMemory
+  /// The dev servers Dew runs for these projects.
+  @ObservationIgnored let servers: DevServers
+  /// What Start would run, by address, read when a remembered project isn't running (nil: no Start, Open in Terminal).
+  private(set) var startPlans: [String: DevServerPlan] = [:]
+  @ObservationIgnored private var planTasks: [String: Task<Void, Never>] = [:]
+  /// Errors on watched projects' pages.
+  @ObservationIgnored let errors: LocalPageErrorWatch
   @ObservationIgnored private let table: ListeningTable
   @ObservationIgnored private let files: ProjectFiles
   @ObservationIgnored private let preferences: Preferences
@@ -44,7 +57,12 @@ final class LocalProjects {
   @ObservationIgnored private var lastLook: [String: Date] = [:]
   @ObservationIgnored private var otherPagesTask: Task<Void, Never>?
   /// Guarded folders read for the first time from a card, by folder: the page whose card asked.
-  @ObservationIgnored private var asking: [String: UUID] = [:]
+  /// Guarded folders being read for the first time from a card, until their address's look settles (`GuardedFirstReads`).
+  @ObservationIgnored private var firstReads = GuardedFirstReads()
+  /// A read longer than this is taken for macOS asking.
+  static let askingAfter: Duration = .milliseconds(400)
+  /// A reopen waiting this long is dropped: the person has moved on.
+  static let reopenFor: TimeInterval = 5
   @ObservationIgnored private var activeObserver: NSObjectProtocol?
   /// The refused page's port checks made (`ErrorPageView`), counted for tests: none with the switch off.
   @ObservationIgnored var portChecks = 0
@@ -61,6 +79,8 @@ final class LocalProjects {
   init(defaults: UserDefaults, preferences: Preferences, library: BrowserLibrary, runtime: TabRuntime,
        table: ListeningTable = SystemListeningTable(), files: ProjectFiles = DiskProjectFiles()) {
     memory = LocalPortMemory(defaults: defaults)
+    servers = DevServers(defaults: defaults, preferences: preferences)
+    errors = LocalPageErrorWatch(defaults: defaults, runtime: runtime, library: library)
     self.preferences = preferences
     self.library = library
     self.runtime = runtime
@@ -74,6 +94,7 @@ final class LocalProjects {
   func install() {
     guard !installed, let runtime else { return }
     installed = true
+    servers.adoptKept()
     let loaded = runtime.onDocumentLoaded
     runtime.onDocumentLoaded = { [weak self] id in
       loaded?(id)
@@ -99,6 +120,14 @@ final class LocalProjects {
     return memory.project(for: address)
   }
 
+  /// A refused local page's card, as `ErrorPageView` draws it in place of Dew's usual one (its server isn't running):
+  /// its title and text, and the project's command and folder; nil for any other failure, or with the switch off.
+  func refusedCard(_ error: LoadError, pageURL: URL?) -> LocalProjectCopy.Refused? {
+    let url = error.failedURL ?? pageURL
+    guard error.code == ErrorPageContent.NetError.connectionRefused, isOn, let address = LocalAddress(url) else { return nil }
+    return LocalProjectCopy.refused(address, remembered: remembered(for: url))
+  }
+
   // MARK: Looking
 
   private func documentLoaded(_ id: UUID) {
@@ -109,10 +138,12 @@ final class LocalProjects {
   private func pageLoaded(_ tab: BrowserTab) {
     guard isOn, let address = LocalAddress(tab.url) else {
       if tab.liveState.localProjectName != nil { tab.liveState.localProjectName = nil }
+      errors.stop(tab.id)
       return
     }
     // The name it had for this address straight away; a look then confirms it.
     name(tab, from: states[address.key])
+    errors.update(tab, state: states[address.key])
     look(address)
   }
 
@@ -147,6 +178,7 @@ final class LocalProjects {
       self.lookStarted[key] = nil
       // Nil: the process table couldn't be read in time (a busy Mac); what's shown stays.
       guard let state = found else {
+        self.firstReadsSettled(key, nil)
         if self.states[key] == .looking { self.states[key] = nil }
         return
       }
@@ -170,14 +202,16 @@ final class LocalProjects {
     guard isOn else { return }
     if states[address.key] != state { states[address.key] = state }
     // A guarded folder's first read is done (macOS was answered): the card it closed opens again.
-    if case .found(let found) = state, found.guardedPlace == nil, let tab = asking.removeValue(forKey: found.project.folder.path) {
-      reopenWhenActive(tab)
-    }
+    firstReadsSettled(address.key, state)
+    if case .notRunning(let remembered) = state { prepareStart(address, remembered) } else { dropPlan(address.key) }
     if case .found(let found) = state {
       memory.remember(RememberedProject(folder: found.project.folder.path, name: found.project.name, tool: found.tool,
                                         command: found.command, manual: found.manual, seen: Date()), for: address)
     }
-    for tab in library.allTabs where LocalAddress(tab.url)?.key == address.key { name(tab, from: state) }
+    for tab in library.allTabs where LocalAddress(tab.url)?.key == address.key {
+      name(tab, from: state)
+      errors.update(tab, state: state)
+    }
   }
 
   private func name(_ tab: BrowserTab, from state: State?) {
@@ -187,25 +221,152 @@ final class LocalProjects {
     if tab.liveState.localProjectName != name { tab.liveState.localProjectName = name }
   }
 
+  // MARK: Starting it
+
+  /// The server Dew runs for the page's project, by what's known of the page now or, while it's being looked at again,
+  /// by the project remembered for its address.
+  func serverRun(for url: URL?) -> DevServers.Run? {
+    guard isOn, let address = LocalAddress(url) else { return nil }
+    if let run = servers.run(for: states[address.key]) { return run }
+    return servers.run(for: memory.project(for: address)?.folderURL)
+  }
+
+  /// What Start runs for the page's project while it isn't running.
+  func startPlan(for url: URL?) -> DevServerPlan? {
+    guard isOn, let address = LocalAddress(url) else { return nil }
+    return startPlans[address.key]
+  }
+
+  /// A remembered project isn't running: its folder is read again (off the main thread) for its script. A folder macOS
+  /// guards is read only when the person let Dew read it, so Start never shows for one Dew hasn't read.
+  private func prepareStart(_ address: LocalAddress, _ remembered: RememberedProject) {
+    let key = address.key
+    // Read each time it's found not running (a pull may have changed the script); one read at a time.
+    if planTasks[key] != nil { return }
+    let files = files
+    let mayRead = memory.mayRead(remembered.folderURL)
+    let port: Int? = address.isLoopback || address.host.hasSuffix(".localhost") ? address.port : nil
+    planTasks[key] = Task { [weak self] in
+      let plan = await Self.queue.run { DevServerPlan.make(remembered, port: port, files: files, mayRead: mayRead) }
+      guard let self, !Task.isCancelled, self.isOn else { return }
+      self.planTasks[key] = nil
+      guard case .notRunning(let now)? = self.states[key], now.folder == remembered.folder else { return }
+      if self.startPlans[key] != plan { self.startPlans[key] = plan }
+    }
+  }
+
+  private func dropPlan(_ key: String) {
+    planTasks.removeValue(forKey: key)?.cancel()
+    if startPlans[key] != nil { startPlans[key] = nil }
+  }
+
+  /// Run pressed on what the person saw (`shown`): the project's files are read again, and only if they still say the
+  /// same (the script, its hooks, the `.npmrc` settings) does it start; otherwise the new plan is shown to agree to.
+  /// The page's log drawer opens.
+  func start(_ shown: DevServerPlan, from tab: BrowserTab?, toasts: ToastCenter) {
+    let key = tab.flatMap { LocalAddress($0.url)?.key }
+    Task {
+      guard let now = await reread(shown) else {
+        toasts.post(Toast(title: "Couldn't start \(shown.name)", text: "Its dev script is gone.", icon: "exclamationmark.triangle", iconColorRole: .accent))
+        return
+      }
+      guard now.agreement == shown.agreement else {
+        if let key, case .notRunning? = states[key] { startPlans[key] = now }
+        toasts.post(Toast(title: "\(shown.name)'s dev script changed", text: "Check what it runs now, then Run.", icon: "exclamationmark.triangle", iconColorRole: .accent))
+        return
+      }
+      servers.memory.agree(now.agreement, in: now.folder.path)
+      if let tab { servers.drawers.insert(tab.id) }
+      if let problem = await servers.start(now) {
+        toasts.post(Toast(title: "Couldn't start \(now.name)", text: problem, icon: "exclamationmark.triangle", iconColorRole: .accent))
+      }
+    }
+  }
+
+  /// Restart (or Start again): the project's script is read again; when it no longer says what the person agreed to,
+  /// the server stops and its page offers Start, which shows what runs now.
+  func restart(_ folder: URL, toasts: ToastCenter) {
+    guard let run = servers.run(for: folder) else { return }
+    let shown = DevServerPlan(folder: run.folder, root: run.root, name: run.name, command: run.command, port: run.port)
+    Task {
+      let now = await reread(shown)
+      guard let now, servers.memory.hasAgreed(now.agreement, in: now.folder.path) else {
+        await servers.stop(folder)
+        toasts.post(Toast(title: "\(run.name)'s dev script changed", text: "Start it again to see what it runs now.", icon: "exclamationmark.triangle", iconColorRole: .accent))
+        return
+      }
+      if let problem = await servers.restart(folder, as: now) {
+        toasts.post(Toast(title: "Couldn't start \(run.name)", text: problem, icon: "exclamationmark.triangle", iconColorRole: .accent))
+      }
+    }
+  }
+
+  /// `plan`'s folder read again, off the main thread.
+  private func reread(_ plan: DevServerPlan) async -> DevServerPlan? {
+    let (files, mayRead, folder, port) = (files, memory.mayRead(plan.folder), plan.folder, plan.port)
+    var now = await Self.queue.run { DevServerPlan.make(folder: folder, port: port, files: files, mayRead: mayRead) }
+    now?.lastServedBy = plan.lastServedBy
+    return now
+  }
+
+  // MARK: Errors
+
+  /// The card's "Watch for errors": this project's open pages are watched (or not) from now on.
+  func watchErrors(_ folder: URL, _ on: Bool) {
+    let tabs = library.allTabs.filter { LocalAddress($0.url) != nil }
+    errors.setWatched(folder, on, tabs: tabs) { [weak self] tab in
+      LocalAddress(tab.url).flatMap { self?.states[$0.key] }
+    }
+  }
+
   // MARK: The card
 
   /// The card's page asks for it again; Dew may still be behind macOS's prompt: then once it's active again.
-  private func reopenWhenActive(_ tab: UUID) {
+  /// `address`'s look settled (nil: no answer): its first reads are over, whatever it found; a folder read or refused opens
+  /// its card again.
+  private func firstReadsSettled(_ address: String, _ state: State?) {
+    guard !firstReads.asked.isEmpty else { return }
+    let reopen = firstReads.settled(address: address, state: state)
+    let shown = askingShown.filter { firstReads.isAsking($0) }
+    if shown != askingShown { askingShown = shown }
+    if let reopen { reopenWhenActive(Reopen(tab: reopen.tab, address: address, folder: reopen.folder)) }
+  }
+
+  /// Only soon after the read: coming back to Dew much later doesn't open a card the person has left.
+  private func reopenWhenActive(_ request: Reopen) {
     if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
     activeObserver = nil
     if NSApp.isActive {
-      reopenCard = Reopen(tab: tab)
+      ask(request)
       return
     }
+    let read = Date()
     activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                             queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
         if let observer = self.activeObserver { NotificationCenter.default.removeObserver(observer) }
         self.activeObserver = nil
-        self.reopenCard = Reopen(tab: tab)
+        if Date().timeIntervalSince(read) < Self.reopenFor { self.ask(request) }
       }
     }
+  }
+
+  /// The request stands for `reopenFor`, then goes (no button took it: the page moved on).
+  private func ask(_ request: Reopen) {
+    reopenCard = request
+    let id = request.id
+    Task { [weak self] in
+      try? await Task.sleep(for: .seconds(Self.reopenFor))
+      guard let self, self.reopenCard?.id == id else { return }
+      self.reopenCard = nil
+    }
+  }
+
+  /// Whether `request` is for `tab` as it is now: the same page, still at the address and folder that were asked about.
+  func reopens(_ request: Reopen, for tab: BrowserTab) -> Bool {
+    request.tab == tab.id && LocalAddress(tab.url)?.key == request.address
+      && found(for: tab.url)?.project.folder.path == request.folder
   }
 
   /// The project button opened its card again (or it was open): the request is done.
@@ -217,8 +378,19 @@ final class LocalProjects {
     guard isOn, let address = LocalAddress(url) else { return }
     // Editors and terminals installed since the last card.
     ProjectApps.refresh()
-    if let found = found(for: url), found.guardedPlace != nil, memory.firstOpen(found.project.folder), let tab {
-      asking[found.project.folder.path] = tab
+    if let found = found(for: url), found.guardedPlace != nil, memory.firstOpen(found.project.folder) {
+      let path = found.project.folder.path
+      firstReads.begin(folder: path, tab: tab, address: address.key)
+      Task { [weak self] in
+        try? await Task.sleep(for: Self.askingAfter)
+        guard let self, self.firstReads.isAsking(path) else { return }
+        self.askingShown.insert(path)
+        // A look that never settles (stuck): the entry goes, and the line with it.
+        try? await Task.sleep(for: .seconds(GuardedFirstReads.expireAfter))
+        guard self.firstReads.isAsking(path) else { return }
+        self.firstReads.expire()
+        self.askingShown = self.askingShown.filter { self.firstReads.isAsking($0) }
+      }
     }
     look(address, force: true)
     guard let found = found(for: url) else { return }
@@ -297,12 +469,21 @@ final class LocalProjects {
     lastLook = [:]
     states = [:]
     otherPages = [:]
-    asking = [:]
+    firstReads = GuardedFirstReads()
+    askingShown = []
     reopenCard = nil
+    planTasks.values.forEach { $0.cancel() }
+    planTasks = [:]
+    startPlans = [:]
     if isOn {
       for tab in library.allTabs where tab.isLoaded { pageLoaded(tab) }
     } else {
       memory.clear()
+      servers.memory.forgetAgreements()
+      // The dev servers Dew started stop: off, nothing would show them or stop them.
+      let servers = servers
+      Task { await servers.stopAll() }
+      errors.turnOff()
       changedCounts.clear()
       for tab in library.allTabs where tab.liveState.localProjectName != nil { tab.liveState.localProjectName = nil }
     }

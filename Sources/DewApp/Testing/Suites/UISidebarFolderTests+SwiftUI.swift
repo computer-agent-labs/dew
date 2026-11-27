@@ -32,3 +32,13 @@ extension UISuites {
     return inkSize(image, area: CGRect(origin: .zero, size: canvas), scale: repScale, background: background)
   }
 }
+
+// Today's side of UINowPlayingTests' opening check (the AppKit app's is UINowPlayingTests+Twin.swift), here with the
+// sidebar's other SwiftUI-only test helpers: the grown player card's title row is a SwiftUI view with no layer of its own
+// to read. The motion's captured frames show it.
+extension UISuites {
+  static let nowPlayingTitleSampled = false
+
+  @MainActor
+  static func nowPlayingTitleShown(in window: NSWindow) -> (offFromTop: CGFloat, opacity: CGFloat, overRow: CGFloat, showing: CGFloat)? { nil }
+}

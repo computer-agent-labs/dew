@@ -343,6 +343,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case peekAppletLinks, peekLockedPageLinks
   /// Settings › Pages and Links "Show the project behind local pages" (`LocalProjects`).
   case localProjects
+  /// Settings › Pages and Links "Keep dev servers running when Dew quits" (`DevServers`).
+  case localProjectsKeepServers
   /// Preferences › Settings › AI "Allow agents": the `dew` tool's socket (`DewControlServer`).
   case allowCommandLineControl
   /// Settings › General "Suggestions" (`Suggestions`): Dew offers a change when the person repeats something.

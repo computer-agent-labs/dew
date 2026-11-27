@@ -272,10 +272,11 @@ enum TwinSymbolOutlines {
     !(abs(weight.rawValue - NSFont.Weight.regular.rawValue) < 0.001 && [11, 13, 17].contains(pointSize))
   }
 
-  /// Whether the table holds a dark drawing of `name` (a `<name>:dark` line): on macOS 27 SwiftUI draws five
-  /// symbols differently under the dark colour scheme, the ink aside (face.smiling, circle.lefthalf.filled, pianokeys,
-  /// wand.and.stars, wand.and.stars.inverse: a filled face with its features cut out, the other half filled, the keys the
-  /// other way round, the wand's stars swapped). The other lines are the light drawing.
+  /// Whether the table holds a dark drawing of `name` (a `<name>:dark` line): on macOS 27 SwiftUI draws a few
+  /// symbols differently under the dark colour scheme, the ink aside (`drawnDifferentlyInDark`: face.smiling,
+  /// circle.lefthalf.filled, pianokeys, wand.and.stars, wand.and.stars.inverse: a filled face with its features cut out,
+  /// the other half filled, the keys the other way round, the wand's stars swapped; eyes, wand.and.rays). The other
+  /// lines are the light drawing.
   static func hasDark(_ name: String) -> Bool {
     if let known = darkNames[name] { return known }
     let found = weightNames.contains { lines[Substring("\(name):dark\t\($0)")] != nil }
@@ -287,9 +288,9 @@ enum TwinSymbolOutlines {
   /// The symbols SwiftUI (and AppKit's symbol image) draw differently in dark, on macOS 26 and 27 alike (every
   /// table name at 5 weights, ImageRenderer and NSImage, light against dark). In dark, one the table holds only in its light
   /// drawing (26: circle.lefthalf.filled and pianokeys as shapes) isn't placed from it: the twin draws AppKit's bitmap, which
-  /// follows the appearance.
+  /// follows the appearance. eyes and wand.and.rays: the same scan over the names the tables gained on 26 Nov.
   static let drawnDifferentlyInDark: Set<String> = ["face.smiling", "circle.lefthalf.filled", "pianokeys", "wand.and.stars",
-                                                     "wand.and.stars.inverse"]
+                                                     "wand.and.stars.inverse", "eyes", "wand.and.rays"]
   private static let weightNames = ["ultralight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
 
   private struct PlacedKey: Hashable {

@@ -3,21 +3,44 @@ import XCTest
 
 @MainActor
 final class PageWidthFitTests: XCTestCase {
-  @MainActor private final class Page {
+  @MainActor private final class CountingScheduler: ShellScheduler {
     let clock = ManualScheduler()
+    private(set) var scheduled = 0
+
+    func schedule(after delay: Duration, _ action: @escaping @MainActor () -> Void) -> ScheduledWork {
+      scheduled += 1
+      return clock.schedule(after: delay, action)
+    }
+  }
+
+  @MainActor private final class Page {
+    let scheduler = CountingScheduler()
+    var clock: ManualScheduler { scheduler.clock }
     var dragging = false
     var writes: [Double] = []
     var replies: [@MainActor (PageWidthFit.Reading) -> Void] = []
     var observing = false
     var scale: Double? = 2
     var expectedScales: [Double?] = []
-    lazy var fit = PageWidthFit(scheduler: clock, dragging: { [unowned self] in dragging },
+    var checkedWidths: [PageWidthFit.WidthQueryCheck?] = []
+    var baselineScales: [Double?] = []
+    lazy var fit = PageWidthFit(scheduler: scheduler, dragging: { [unowned self] in dragging },
+                                now: { [unowned self] in clock.now },
                                 screenScale: { [unowned self] in scale },
-                                measure: { [unowned self] expected, _, reply in
+                                measure: { [unowned self] expected, _, widthQueries, fitted, reply in
+                                  guard let reply else { baselineScales.append(expected); return }
                                   expectedScales.append(expected)
-                                  replies.append(reply)
+                                  checkedWidths.append(widthQueries)
+                                  replies.append { [unowned self] reading in
+                                    switch reading {
+                                    case .measured(let measurement): observing = fitted || measurement.overflows
+                                    case .locked: observing = true
+                                    case .unavailable, .timedOut: break
+                                    }
+                                    reply(reading)
+                                  }
                                 },
-                                observeLayout: { [unowned self] in observing = $0 },
+                                stopObservingLayout: { [unowned self] in observing = false },
                                 apply: { [unowned self] in writes.append($0); return true }, changed: {})
 
     init(automatic: Bool = true) {
@@ -27,8 +50,9 @@ final class PageWidthFitTests: XCTestCase {
     }
 
     func settle() { clock.advance(by: .milliseconds(160)) }
-    func read(_ viewport: Int, _ content: Int) {
-      replies.removeFirst()(.measured(.init(viewport: viewport, content: content, deviceScale: 2)))
+    func read(_ viewport: Int, _ content: Int, cssViewport: Int? = nil, widthQueryChanges: Bool = false) {
+      replies.removeFirst()(.measured(.init(viewport: viewport, content: content, deviceScale: 2,
+                                           cssViewport: cssViewport, actualSizeChangesWidthQuery: widthQueryChanges)))
     }
   }
 
@@ -51,10 +75,17 @@ final class PageWidthFitTests: XCTestCase {
     page.read(1052, 1054)
     XCTAssertEqual(page.writes, [1000.0 / 1040, 0.95, 1])
     XCTAssertNil(page.fit.fittedFactor)
+    XCTAssertEqual(page.baselineScales, [2], "the observer returns to Actual Size after failed trials")
 
     page.clock.runAll()
     XCTAssertTrue(page.replies.isEmpty)
     XCTAssertEqual(page.writes.count, 3)
+
+    page.fit.layoutChanged()
+    page.settle()
+    page.read(1000, 1020)
+    page.read(1020, 1020)
+    XCTAssertEqual(page.fit.fittedFactor, 1000.0 / 1020)
   }
 
   func testHoldsFitWhileDraggingAndMovesDirectlyToTheSettledFit() {
@@ -72,7 +103,8 @@ final class PageWidthFitTests: XCTestCase {
     XCTAssertEqual(page.writes, [factor])
 
     page.dragging = true
-    page.fit.viewportChanged(width: 1020, height: 700)
+    for width in 1001...1020 { page.fit.viewportChanged(width: width, height: 700) }
+    XCTAssertEqual(page.clock.pendingCount, 0, "there is no timer during live resize")
     page.clock.advance(by: .seconds(1))
     XCTAssertTrue(page.replies.isEmpty)
     XCTAssertEqual(page.writes, [factor])
@@ -96,6 +128,26 @@ final class PageWidthFitTests: XCTestCase {
     XCTAssertNil(page.fit.fittedFactor)
   }
 
+  func testKeyboardPanelResizeKeepsOnePendingSettleAndReadsAfterTheLastFrame() {
+    let page = Page()
+    page.settle()
+    page.read(1000, 1040)
+    page.read(1040, 1040)
+    let before = page.scheduler.scheduled
+
+    for width in 1001...1040 {
+      page.fit.viewportChanged(width: width, height: 700)
+      page.clock.advance(by: .milliseconds(8))
+      if width == 1016 { XCTAssertEqual(page.scheduler.scheduled - before, 1) }
+      XCTAssertTrue(page.replies.isEmpty)
+    }
+    page.clock.advance(by: .milliseconds(151))
+    XCTAssertTrue(page.replies.isEmpty)
+    page.clock.advance(by: .milliseconds(1))
+    XCTAssertEqual(page.replies.count, 1)
+    XCTAssertLessThan(page.scheduler.scheduled - before, 5)
+  }
+
   func testAReadingSkippedWhileLockedRetriesWhenThePageUnlocks() {
     let page = Page()
     page.settle()
@@ -114,6 +166,59 @@ final class PageWidthFitTests: XCTestCase {
     page.read(1040, 1040)
     XCTAssertEqual(page.writes, [1010.0 / 1040])
     XCTAssertEqual(page.fit.fittedFactor, 1010.0 / 1040)
+  }
+
+  func testShrinkingAcrossAnActualSizeBreakpointDropsTheFit() {
+    for (pane, fittedViewport, fittedContent) in [(980, 1000, 1020), (960, 979, 979)] {
+      let page = Page()
+      page.settle()
+      page.read(1000, 1020)
+      page.read(1020, 1020, cssViewport: 1021)
+      let factor = 1000.0 / 1020
+      XCTAssertEqual(page.fit.fittedFactor, factor)
+
+      // A 990 px query changes either from the previous fit to the new fit (960 px pane)
+      // or from the current fit to Actual Size (980 px pane).
+      page.fit.viewportChanged(width: pane, height: 700)
+      page.settle()
+      XCTAssertEqual(page.checkedWidths.last.flatMap { $0 }?.actualSize, pane)
+      XCTAssertEqual(page.checkedWidths.last.flatMap { $0 }?.previousFitted, 1021)
+      page.read(fittedViewport, fittedContent, widthQueryChanges: true)
+      XCTAssertEqual(page.writes, [factor, 1])
+      if pane == 960 {
+        page.clock.advance(by: .seconds(1))
+        page.replies.first?(.timedOut)
+        XCTAssertTrue(page.baselineScales.isEmpty)
+        XCTAssertEqual(page.writes, [factor, 1], "keep Actual Size while its reply is still eligible")
+        page.clock.advance(by: .milliseconds(300))
+      }
+      page.read(pane, pane)
+      XCTAssertNil(page.fit.fittedFactor)
+      page.clock.runAll()
+      XCTAssertTrue(page.replies.isEmpty)
+    }
+  }
+
+  func testAnInconclusiveActualSizeTrialRestoresFitWithoutReprobingTheSamePane() {
+    for result in [PageWidthFit.Reading.locked, .unavailable] {
+      let page = Page()
+      page.settle()
+      page.read(1000, 1020)
+      page.read(1020, 1020)
+      let factor = 1000.0 / 1020
+      page.fit.viewportChanged(width: 980, height: 700)
+      page.settle()
+      page.read(1000, 1020, widthQueryChanges: true)
+      page.replies.removeFirst()(result)
+      XCTAssertEqual(page.writes, [factor, 1, factor])
+      XCTAssertEqual(page.baselineScales, [2 * factor])
+
+      page.fit.layoutChanged()
+      page.settle()
+      XCTAssertNil(page.checkedWidths.last.flatMap { $0 })
+      page.read(1000, 1000)
+      XCTAssertEqual(page.writes, [factor, 1, factor])
+    }
   }
 
   func testStaleRepliesAndActualSizeStopOnlyAutomaticFitUntilAnotherDocument() {
@@ -221,17 +326,48 @@ final class PageWidthFitTests: XCTestCase {
     XCTAssertEqual(page.writes, [1520.0 / 1546, 0.95])
   }
 
-  func testAnUnavailableFirstReadingAndAnOverCapReadingRecoverOnLayoutChange() {
+  func testAStallUsesOneLateReplyThenStopsUntilARealTrigger() {
+    let page = Page()
+    page.settle()
+    page.clock.advance(by: .seconds(1))
+    page.replies.first?(.timedOut)
+    page.clock.advance(by: .milliseconds(300))
+    page.read(1000, 1020)
+    XCTAssertEqual(page.writes, [1000.0 / 1020])
+
+    // The verification is slow too. Its late reply may update the observer but cannot refit.
+    page.clock.advance(by: .seconds(1))
+    page.replies.first?(.timedOut)
+    XCTAssertEqual(page.writes, [1000.0 / 1020, 1])
+    XCTAssertEqual(page.baselineScales, [2])
+    page.clock.advance(by: .milliseconds(300))
+    page.read(1020, 1020)
+    page.clock.advance(by: .seconds(10))
+    XCTAssertNil(page.fit.fittedFactor)
+    XCTAssertTrue(page.replies.isEmpty)
+    XCTAssertEqual(page.expectedScales.count, 2, "neither late reply starts another sampling cycle")
+
+    page.fit.viewportChanged(width: 1001, height: 700)
+    page.settle()
+    page.read(1001, 1020)
+    page.clock.advance(by: .seconds(1))
+    page.replies.first?(.timedOut)
+    page.clock.advance(by: .milliseconds(300))
+    page.read(1020, 1020)
+    XCTAssertEqual(page.fit.fittedFactor, 1001.0 / 1020, "a resize gives the new decision its own grace period")
+  }
+
+  func testAnUnavailableSampleWaitsForARealLayoutChange() {
     let page = Page()
     page.settle()
     page.replies.removeFirst()(.unavailable)
     page.clock.advance(by: .seconds(10))
-    XCTAssertTrue(page.observing)
     XCTAssertTrue(page.replies.isEmpty, "there is no polling while the document is unmeasurable")
 
     page.fit.layoutChanged()
     page.settle()
     page.read(1000, 1070)
+    XCTAssertTrue(page.observing)
     page.clock.advance(by: .seconds(10))
     XCTAssertTrue(page.replies.isEmpty)
     XCTAssertTrue(page.writes.isEmpty, "overflow is still over the cap")

@@ -237,6 +237,12 @@ struct HintCardSurface: View {
   let shape: HintCardShape
   var backdrop: NSImage?
   var stage: HintStage = .shown
+  /// Design rule G7's card outline (1 pt primary 5 %) on light glass (a needs-you card over a white page); dark glass has
+  /// `HintEmboss`'s white hairline and the solid fallback its own stroke, so neither gets a second line. Off: every tip.
+  var outline = false
+  /// The glass's tint in light mode, when not the app's (a needs-you card over any page: measured over a busy page,
+  /// the app's 65 % missed, so its tint is the dark mode's 85 %). Nil: the app's, as every tip.
+  var lightFillOpacity: Double? = nil
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -248,7 +254,7 @@ struct HintCardSurface: View {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
           FrameGlass(fill: palette.background, shape: shape,
-                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : colorScheme == .dark ? nil : lightFillOpacity)
         }
         // No fade: glass and tint appear whole on frame 0.
         .opacity(stage == .hidden ? 0 : 1)
@@ -256,6 +262,11 @@ struct HintCardSurface: View {
         Color.clear
           .modifier(HintEmboss(shape: shape))
           .modifier(HintAppears(stage: stage))
+        if outline, colorScheme != .dark {
+          shape.stroke(Color.primary.opacity(0.05), lineWidth: 2)
+            .clipShape(shape)
+            .modifier(HintAppears(stage: stage))
+        }
       } else {
         shape.fill(palette.background)
           .overlay {
@@ -367,6 +378,9 @@ struct HintBodyText: View {
   /// The key caps' fill, when not the accent (a tour step's colour).
   var keyFill: Color?
   var size: CGFloat = 13
+  /// At most this many lines, the rest cut at the end (a needs-you card's body); for words alone (no key caps or
+  /// icons), drawn at the flow's own line height. Nil: as many as it takes, nothing cut, as every tip.
+  var lineLimit: Int? = nil
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -461,14 +475,47 @@ struct HintBodyText: View {
     return false
   }
 
+  /// The parts as one run of words, when they're nothing else (`lineLimit`'s drawing).
+  private var wordsOnly: [(String, Bool)]? {
+    var words: [(String, Bool)] = []
+    for part in parts {
+      switch part {
+      case .text(let text): words.append((text, false))
+      case .emphasis(let text): words.append((text, true))
+      case .keys, .icon: return nil
+      }
+    }
+    return words
+  }
+
+  /// 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
+  private var lineHeight: CGFloat { (size * 1.42 * 2).rounded() / 2 }
+
   var body: some View {
     let font = Font.system(size: size)
     let emphasisFont = Font.system(size: size, weight: .semibold)
     let emphasisInk = (keyFill ?? palette.accent).readable(on: palette.background, minimum: contrast == .increased ? 7 : Contrast.text)
+    if let lineLimit, let words = wordsOnly {
+      // The flow's line height as the text's line spacing: the same lines, cut after `lineLimit`.
+      let natural = NSFont.systemFont(ofSize: size)
+      let spacing = max(0, lineHeight - ceil(natural.ascender - natural.descender + natural.leading))
+      words.reduce(Text(verbatim: "")) { text, word in
+        text + Text(verbatim: word.0).font(word.1 ? emphasisFont : font).foregroundColor(word.1 ? emphasisInk : ink)
+      }
+      .lineSpacing(spacing)
+      .lineLimit(lineLimit)
+      .multilineTextAlignment(alignment == .center ? .center : .leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .frame(maxWidth: .infinity, alignment: Alignment(horizontal: alignment, vertical: .center))
+    } else {
+      flow(font: font, emphasisFont: emphasisFont, emphasisInk: emphasisInk)
+    }
+  }
+
+  private func flow(font: Font, emphasisFont: Font, emphasisInk: Color) -> some View {
     let space = (size * 0.25).rounded()
-    // 18.5 pt lines on 13 pt words (20 was airy over five lines); a line with key caps still clears.
     // Only balance centred copy (e.g. finale); left-aligned cards and toasts fill their full text column naturally.
-    HintFlow(alignment: alignment, spacing: space, lineHeight: (size * 1.42 * 2).rounded() / 2, balanced: alignment == .center) {
+    return HintFlow(alignment: alignment, spacing: space, lineHeight: lineHeight, balanced: alignment == .center) {
       ForEach(Array(runs.enumerated()), id: \.offset) { _, run in
         HStack(spacing: 0) {
           ForEach(Array(run.enumerated()), id: \.offset) { _, piece in

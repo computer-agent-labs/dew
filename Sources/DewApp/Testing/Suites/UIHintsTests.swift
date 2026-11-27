@@ -517,6 +517,33 @@ extension UISuites {
 
     // Saving a page brings Shelves in the sidebar footer right then; coming back to Dew and opening a new page brings
     // "Search from any app" in the sidebar footer, and using it once retires it.
+    s.test("tips: zz shots, the floating tip card and a notification toast in light and dark (the needs-you cards' references)",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      // Ref 1, a real floating tip card as the hint presenter shows it; Ref 2, a real toast; both
+      // from the build the needs-you captures come from (`ref-tip-<light|dark>`, `ref-toast-<light|dark>`).
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, keepOverview: true)
+      let saved = app.preferences.colorScheme
+      ctx.onCleanup { app.colorScheme = saved }
+      bringOverviewCard(hints)
+      try await wait(ctx, hints, "the card on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.2)
+        let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
+        ctx.capture(panel, "ref-tip-\(scheme.rawValue)")
+      }
+      hints.startOverForTests()
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        app.showToast(ToastRequest(title: "Link copied", subtitle: "Paste it anywhere to share this page.", icon: "link"))
+        await ctx.sleep(1.2)
+        ctx.capture(w, "ref-toast-\(scheme.rawValue)")
+        for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+        await ctx.sleep(0.6)
+      }
+    }
+
     s.test("tips: Shelves and Search from any app show in the sidebar footer right then, and doing them retires each",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -1212,8 +1239,47 @@ extension UISuites {
         ctx.expectEqual(hints.tourCard?.stepCount, totalDots, "of \(totalDots)")
         ctx.expectEqual(hints.tourCard?.anchor, .workspaceRow, "rings your workspaces up top")
         let spoken = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-        ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "leads with your workspaces and names Quick", spoken)
+        let expectsDropDown = app.workspaceRow.isOn
         try await wait(ctx, hints, "Workspaces card on screen") { onCard(w, "tour.card.skip") != nil }
+        if expectsDropDown {
+          // Beat 1: switcher starts closed, workspace header shows hover highlight + downward chevron and is circled first.
+          ctx.expect(spoken.contains("Click your workspace name to see them all"), "Beat 1 asks to click the workspace name", spoken)
+          ctx.expect(!app.workspaceRow.isVisible, "Beat 1 starts with workspace switcher closed")
+          ctx.expectEqual(hints.tourWorkspaceTitleCue(inWindow: w.windowNumber), .hoverChevron, "Beat 1 highlights workspace header with downward chevron")
+          try await ctx.waitUntil("Beat 1 renders downward chevron on closed title", timeout: 3) {
+            E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+          }
+          // Clicking the workspace name opens the switcher, clears the chevron, and advances cleanly to Beat 2 circling the row.
+          app.workspaceRow.iconClicked()
+          try await wait(ctx, hints, "Beat 2 opens workspace row and updates card copy", timeout: 4) {
+            app.workspaceRow.isInteractive
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == true
+              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
+          }
+          let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+          ctx.expect(beat2.contains("Quick"), "Beat 2 introduces Quick scratchpad", beat2)
+          // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
+          // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
+          app.workspaceRow.dismiss()
+          try await wait(ctx, hints, "closing workspace row restores Beat 1 header cue", timeout: 4) {
+            !app.workspaceRow.isVisible
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == false
+              && hints.tourWorkspaceTitleCue(inWindow: w.windowNumber) == .hoverChevron
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+          }
+          app.workspaceRow.iconClicked()
+          try await wait(ctx, hints, "reopening workspace row restores Beat 2", timeout: 4) {
+            app.workspaceRow.isInteractive
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == true
+          }
+        } else {
+          ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "column mode names workspaces and Quick", spoken)
+        }
 
         // An automated switch does not count as hopping.
         let quick = app.actions.ensureQuick()
@@ -2088,6 +2154,19 @@ extension UISuites {
           }
         case .workspaces where way == .own:
           if app.currentWorkspace?.isQuick != true {
+            if app.workspaceRow.isOn && !app.workspaceRow.isVisible
+                && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
+              await filmCard(ctx, film, app, hints, w, next: "click workspace name to open row")
+              try await filmPress(ctx, film, app, hints, w, "click-workspaceName", moments: [0.15, 0.5, 1.0]) {
+                if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
+                  film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
+                  await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+                } else {
+                  app.workspaceRow.iconClicked()
+                }
+              }
+              _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
+            }
             await filmCard(ctx, film, app, hints, w, next: "Quick's key (Q)")
             try await filmPress(ctx, film, app, hints, w, "key-goToQuick", moments: [0.15, 0.5, 1.0]) {
               env.run(.goToQuick, keyboardShortcut: true)
@@ -2105,6 +2184,12 @@ extension UISuites {
             try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back, film: film.video) }
           }
         case .workspaces:
+          if app.workspaceRow.isOn && !app.workspaceRow.isVisible
+              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
+            await filmCard(ctx, film, app, hints, w, next: "Show me (open workspace row)")
+            try await showMe("showMe-openRow", moments: [0.15, 0.5, 1.0, 1.6])
+            _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
+          }
           await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then back while away" : "Show me")
           if hopKeyDuringShowMe {
             try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video) }
@@ -2321,6 +2406,114 @@ extension UISuites {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
       }
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
+    }
+
+    // A tip told someone on Traditional shortcuts to press ⇧→. Traditional's "Always the website" keeps a key with
+    // no ⌘ / ⌥ / ⌃ for the page while it has the keyboard, so the cards and tips name the click or drag instead
+    // (`ShortcutStore.isOffOverPages`), VoiceOver's words too; a ⌘ key the command has stays. Modern is unchanged.
+    s.test("tips: under Always the website the cards and tips name no key a page keeps, and Modern's keep theirs",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let ai = try ctx.unwrap(app.backend?.ai, "AI controls")
+      let saved = env.settings.settings, wasOn = ai.enabled, chatWasOn = ai.isSwitchedOn(.chat)
+      _ = try await ctx.workspace(d, "Tips keys home", tree: [("mine", [])])
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        env.settings.settings = saved
+        env.shortcuts.rebuild()
+        ai.enabled = wasOn
+        ai.set(.chat, on: chatWasOn)
+        app.rightPanel.showing = false
+      }
+      ai.enabled = true
+      ai.set(.chat, on: true)
+      let number = w.windowNumber
+      @MainActor func card(_ hint: HintID) throws -> (said: String, keys: [String]) {
+        let model = try ctx.unwrap(hints.cardModel(hint, token: 1, window: number), "\(hint)'s card")
+        return (HintText.spoken(model.bodyParts), model.keys)
+      }
+      @MainActor func compact(_ hint: HintID, _ command: CommandID? = nil) -> [String]? {
+        guard let definition = HintCatalogue.definition(hint) else { return nil }
+        return hints.words(definition.copy, command: command ?? definition.command, hint: hint)?.keys
+      }
+      @MainActor func tourCard(_ step: TourStep) async throws -> (said: String, keys: [String])? {
+        await jumpTo(ctx, hints, step)
+        guard hints.tourStep == step else { ctx.log("no \(step.rawValue) step in this window"); return nil }
+        try await wait(ctx, hints, "the \(step.rawValue) card is up") { hints.tourCard?.step == step && hints.tourCard?.hidden == false }
+        let model = try ctx.unwrap(hints.tourCard, "\(step.rawValue)'s card")
+        return (HintText.spoken(model.bodyParts), model.keys)
+      }
+
+      // A key shown is never one the page keeps: no single key (⇧ or none) under "Always the website".
+      func single(_ keys: [String]) -> Bool { !keys.isEmpty && !keys.contains { ["command", "option", "control"].contains($0) } }
+      // Traditional with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
+      for (mode, preference) in [(ShortcutMappingMode.traditional, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
+                                 (.modern, CommandSettings.defaultShortcutPreference(for: .modern))] {
+        let website = preference == .preferWebsite
+        let label = "\(mode.title), \(preference)"
+        try await ctx.step(label) {
+          env.setMappingMode(mode)
+          env.settings.settings.shortcutPreference = preference
+          env.settings.settings.enableSingleKeyShortcuts = true
+          var shown: [(String, said: String?, keys: [String])] = []
+
+          env.run(.restartWalkthrough)
+          try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+          // (Two things at once is a dormant step the tour passes over, its tip teaching it: its card as a UI scenario
+          // shows it, below.)
+          for step in [TourStep.lazySearch, .done, .workspaces, .askDew] {
+            if let card = try await tourCard(step) { shown.append(("tour \(step.rawValue)", card.said, card.keys)) }
+          }
+          hints.send(.tourSkip)
+          try await wait(ctx, hints, "the tour is over") { !hints.isTourRunning }
+          let split = hints.tourModel(.split, cohort: .fresh, resumed: false, hidden: false, window: number)
+          shown.append(("tour \(TourStep.split.rawValue)", HintText.spoken(split.bodyParts), split.keys))
+          for hint in [HintID.focus, .quick, .overview, .findPage, .markDone, .split, .tidy] {
+            let tip = try card(hint)
+            shown.append(("\(hint)", tip.said, tip.keys))
+          }
+          for (name, keys) in [("cheatSheet", compact(.cheatSheet)), ("shortcut L", compact(.shortcut, .copyLinkMainPage)),
+                               ("shelves", compact(.shelves)), ("\(HintID.askDew)", compact(.askDew)),
+                               ("\(HintID.tourSkipped)", compact(.tourSkipped)), ("\(HintID.recentPages)", compact(.recentPages))] {
+            if let keys { shown.append((name, nil, keys)) }
+          }
+
+          if website {
+            for (name, said, keys) in shown {
+              ctx.expect(!single(keys), "\(label) \(name): no key a page keeps", keys.joined(separator: " "))
+              if keys.isEmpty, let said { ctx.expect(!said.contains("Press"), "\(label) \(name): names the click, not a key", said) }
+            }
+          }
+          @MainActor func keys(_ name: String) -> [String]? { shown.first { $0.0 == name }?.keys }
+          @MainActor func said(_ name: String) -> String { shown.first { $0.0 == name }?.said ?? "" }
+          switch (mode, website) {
+          case (.traditional, _):
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Traditional: Lazy Search's ⌘T (new page)")
+            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Traditional: Two things at once names a key that works over a page")
+          case (.modern, true):
+            ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), [], "Modern, Always the website: ⇧→ stays the page's, so no key")
+            ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
+            ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
+            ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
+            ctx.expect(said("\(HintID.quick)").hasSuffix("Click Quick below."), "Quick names its button", said("\(HintID.quick)"))
+            ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
+            ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
+            ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")
+            ctx.expectEqual(keys("\(HintID.askDew)"), [], "the Ask Dew tip: A stays the page's")
+            ctx.expectEqual(compact(.cheatSheet), nil, "the cheat sheet's tip shows only with a key")
+            ctx.expectEqual(compact(.shortcut, .copyLinkMainPage), nil, "Faster with a shortcut shows only with a key")
+          default:
+            ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), ["shift", "arrow.right"], "Modern: ⇧→")
+            ctx.expect(said("tour \(TourStep.split.rawValue)").contains("Press shift arrow.right"), "VoiceOver says the key", said("tour \(TourStep.split.rawValue)"))
+            ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), ["a"], "Modern: A")
+            ctx.expectEqual(keys("\(HintID.focus)"), ["f"], "Modern: F")
+            ctx.expectEqual(keys("\(HintID.markDone)"), ["d"], "Modern: Mark done's D")
+            ctx.expectEqual(compact(.cheatSheet), ["c"], "Modern: the cheat sheet's C")
+          }
+        }
+      }
     }
 
     s.test("tips-gallery: every tip captured in light and dark", timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in

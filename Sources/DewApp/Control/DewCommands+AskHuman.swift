@@ -24,6 +24,7 @@ extension DewCommands {
     // Where on the page: brought into view and shown, with an arrow from the banner, until the person answers.
     let questionID = UUID()
     if let target = args[option: "point"] {
+      try refuseUnderErrorCard(summary)
       try await requireAgentAccess(to: summary)
       let spec = AgentPresence.Pointing(style: .box, text: nil, agent: Self.author(caller), colour: caller.colour, rect: nil, innerWidth: 1,
                                         fromQuestion: true)

@@ -23,13 +23,38 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
   private lazy var widthFit = PageWidthFit(
-    dragging: { [weak self] in self?.view.inLiveResize == true || NSEvent.pressedMouseButtons != 0 },
+    dragging: { [weak self] in self?.core.pageWidthFitGeometryInMotion == true || NSEvent.pressedMouseButtons != 0 },
     screenScale: { [weak self] in self?.view.window.map { Double($0.backingScaleFactor) } },
-    measure: { [weak self] scale, size, reply in
-      guard let self else { reply(.unavailable); return }
-      self.measurePageWidth(expectedScale: scale, size: size, reply: reply)
+    measure: { [weak self] scale, size, widthQueries, fitted, reply in
+      guard let self else { reply?(.unavailable); return }
+      let completion: ((DewPageWidthFitReading, Int32, Int32, Int32, Double, Bool) -> Void)?
+      if let reply {
+        completion = { status, viewport, content, cssWidth, scale, changes in
+          switch status {
+          case .measured:
+            reply(.measured(.init(viewport: Int(viewport), content: Int(content), deviceScale: scale,
+                                  cssViewport: Int(cssWidth), actualSizeChangesWidthQuery: changes)))
+          case .locked:
+            reply(.locked)
+          case .timedOut:
+            reply(.timedOut)
+          default:
+            reply(.unavailable)
+          }
+        }
+      } else {
+        completion = nil
+      }
+      self.core.samplePageWidthFit(size: NSSize(width: size.width, height: size.height), expectedScale: scale ?? 0,
+                                   actualWidth: Int32(widthQueries?.actualSize ?? 0),
+                                   previousFittedWidth: Int32(widthQueries?.previousFitted ?? 0),
+                                   fitted: fitted, completion: completion)
     },
-    observeLayout: { [weak self] enabled in self?.observePageWidthLayout(enabled) },
+    stopObservingLayout: { [weak self] in self?.core.stopPageWidthFitObservation() },
+    resizeWaitChanged: { [weak self] waiting in
+      guard let self else { return }
+      self.engine?.waitForPageWidthFitResizeEnd(self, waiting: waiting)
+    },
     apply: { [weak self] factor in self?.core.setPageWidthFitFactor(factor) ?? false },
     changed: { [weak self] in
       guard let self else { return }
@@ -228,170 +253,23 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     updatePageWidthFitAvailability()
   }
 
+  private var pageWidthFitMainLoadFinished = false
+
   private func updatePageWidthFitAvailability() {
     let scheme = core.documentURL?.scheme?.lowercased()
     if core.isFullscreen || core.contentMIMEType == "application/pdf" || abs(core.zoomLevel) > 0.0001
       || core.isCrashed || core.isDiscarded || core.errorCode != 0 || (scheme != "http" && scheme != "https") {
       widthFit.setAvailability(.suspended)
     } else {
-      widthFit.setAvailability(core.pageWidthFitVisible && core.pendingNavigationURL == nil ? .ready : .hidden)
+      // Subsequent iframe loads must not tear the observer down or disable the manual command.
+      if !core.isLoading { pageWidthFitMainLoadFinished = true }
+      widthFit.setAvailability(core.pageWidthFitVisible && pageWidthFitMainLoadFinished && core.pendingNavigationURL == nil
+                               ? .ready : .hidden)
     }
   }
 
   func pageWidthFitResizeInputEnded() {
     if core.supportsPageWidthFit { widthFit.resizeInputEnded() }
-  }
-
-  private static let samplePageWidth = """
-    () => {
-      if (document.hidden || document.readyState === 'loading' || document.fullscreenElement ||
-          !['text/html', 'application/xhtml+xml'].includes(document.contentType) ||
-          window.visualViewport?.scale !== 1) return null;
-      const root = document.scrollingElement;
-      if (!root || root.clientWidth < 1) return null;
-      const htmlOverflow = getComputedStyle(document.documentElement).overflowX;
-      const overflow = htmlOverflow === 'visible' && document.body ? getComputedStyle(document.body).overflowX : htmlOverflow;
-      return { viewport: root.clientWidth, content: root.scrollWidth, deviceScale: devicePixelRatio,
-               width: innerWidth, height: innerHeight, locked: overflow === 'hidden' || overflow === 'clip' };
-    }
-    """
-
-  private func measurePageWidth(expectedScale: Double?, size: (width: Double, height: Double),
-                                reply: @escaping @MainActor (PageWidthFit.Reading) -> Void) {
-    // Wait for both resize and zoom to reach the renderer. A reading from an old viewport can
-    // still have the right DPR, and a reading with an older DPR cannot verify a new fit.
-    let expected = expectedScale.map { String($0) } ?? "null"
-    let script = """
-      new Promise(resolve => {
-        const sample = \(Self.samplePageWidth);
-        const layout = window.__dewPageWidthLayout;
-        let frame, timeout;
-        const finish = result => {
-          cancelAnimationFrame(frame);
-          clearTimeout(timeout);
-          resolve(result);
-        };
-        const measure = (remaining) => {
-          const reading = sample();
-          if (!reading) {
-            layout?.record(null);
-            return finish(null);
-          }
-          const expected = \(expected);
-          if (Math.abs(reading.width - \(size.width)) > 2 || Math.abs(reading.height - \(size.height)) > 2 ||
-              (expected !== null && Math.abs(expected - reading.deviceScale) > 0.003)) {
-            if (remaining > 0) frame = requestAnimationFrame(() => measure(remaining - 1));
-            else finish(null);
-            return;
-          }
-          layout?.record(reading);
-          finish(reading.locked ? 'locked' : reading);
-        };
-        timeout = setTimeout(() => finish(null), 300);
-        frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => measure(6)); });
-      })
-      """
-    core.evaluateJavaScript(script, userGesture: false) { json, _ in
-      if json == #""locked""# {
-        reply(.locked)
-      } else if let json, let reading = try? JSONDecoder().decode(PageWidthFit.Measurement.self, from: Data(json.utf8)) {
-        reply(.measured(reading))
-      } else {
-        reply(.unavailable)
-      }
-    }
-  }
-
-  private var widthLayoutObservation: AnyObject?
-  private var widthLayoutTicket: UUID?
-
-  private func observePageWidthLayout(_ enabled: Bool) {
-    guard enabled else { stopObservingPageWidthLayout(); return }
-    guard widthLayoutTicket == nil else { return }
-    let binding = "__dewPageWidthChanged"
-    let ticket = UUID()
-    widthLayoutTicket = ticket
-    widthLayoutObservation = observeDevToolsEvents { [weak self] method, params in
-      guard method == "Runtime.bindingCalled", params["name"] as? String == binding,
-            params["payload"] as? String == ticket.uuidString, self?.widthLayoutTicket == ticket else { return }
-      self?.widthFit.layoutChanged()
-    }
-    core.executeDevToolsMethod("Runtime.addBinding", paramsJSON: #"{"name":"__dewPageWidthChanged"}"#) { [weak self] _, error in
-      guard let self, self.widthLayoutTicket == ticket else { return }
-      guard error == nil else { self.stopObservingPageWidthLayout(); return }
-
-      // ResizeObserver covers root/body box changes. Mutations and resource loads also cover overflow-only
-      // changes (e.g. an absolutely positioned ad), which do not resize either observed box.
-      let script = """
-        (() => {
-          const send = window.\(binding);
-          if (typeof send !== 'function') return false;
-          window.__dewPageWidthLayout?.stop();
-          const sample = \(Self.samplePageWidth);
-          const recent = new Map();
-          let last, timer;
-          const record = reading => {
-            if (!reading) { last = undefined; return false; }
-            const key = `${reading.width}/${reading.height}/${reading.deviceScale}`;
-            const state = reading.locked ? 'locked' : reading.content - reading.viewport;
-            const previous = recent.get(key) ?? (last?.scale === reading.deviceScale ? last.state : state);
-            const changed = !last || previous !== state;
-            last = { state, scale: reading.deviceScale };
-            // Remember the pre-fit layout across the ratio/floor trials. A zoom change on its
-            // own does not trigger another decision, even if the trial rolled back.
-            recent.delete(key);
-            recent.set(key, state);
-            if (recent.size > 4) recent.delete(recent.keys().next().value);
-            return changed;
-          };
-          const schedule = () => {
-            if (timer !== undefined || document.hidden) return;
-            timer = setTimeout(() => {
-              timer = undefined;
-              if (record(sample())) send('\(ticket.uuidString)');
-            }, 80);
-          };
-          const sizes = new ResizeObserver(schedule);
-          const mutations = new MutationObserver(schedule);
-          const events = ['load', 'resize', 'readystatechange', 'visibilitychange'];
-          const stop = () => {
-            sizes.disconnect();
-            mutations.disconnect();
-            clearTimeout(timer);
-            for (const event of events) removeEventListener(event, schedule, true);
-            removeEventListener('pagehide', stop);
-            delete window.__dewPageWidthLayout;
-          };
-          window.__dewPageWidthLayout = { ticket: '\(ticket.uuidString)', record, stop };
-          if (document.documentElement) sizes.observe(document.documentElement);
-          if (document.body) sizes.observe(document.body);
-          mutations.observe(document, {
-            subtree: true, childList: true, characterData: true, attributes: true,
-            attributeFilter: ['class', 'style', 'hidden', 'width', 'open']
-          });
-          for (const event of events) addEventListener(event, schedule, true);
-          addEventListener('pagehide', stop, { once: true });
-          schedule();
-          return true;
-        })()
-        """
-      self.core.evaluateJavaScript(script, userGesture: false) { [weak self] json, _ in
-        guard let self, self.widthLayoutTicket == ticket, json != "true" else { return }
-        self.stopObservingPageWidthLayout()
-      }
-    }
-  }
-
-  private func stopObservingPageWidthLayout() {
-    guard let ticket = widthLayoutTicket else { return }
-    widthLayoutTicket = nil
-    widthLayoutObservation = nil
-    core.evaluateJavaScript("""
-      (() => {
-        const layout = window.__dewPageWidthLayout;
-        if (layout?.ticket === '\(ticket.uuidString)') layout.stop();
-      })()
-      """, userGesture: false) { _, _ in }
   }
 
   func setAutoResize(minimum: CGSize, maximum: CGSize) { core.enableAutoResizeMin(minimum, max: maximum) }
@@ -522,9 +400,9 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func browserDidStartMainDocument(_ browser: DewBrowser) {
     if core.supportsPageWidthFit {
-      stopObservingPageWidthLayout()
+      pageWidthFitMainLoadFinished = false
+      widthFit.setAvailability(.hidden)
       widthFit.documentChanged()
-      updatePageWidthFitAvailability()
     }
     for question in fileAccessQuestions.allObjects { question.pageDidCommit(core.documentURL) }
     delegate?.browserDidStartMainDocument(self)
@@ -532,6 +410,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func browserPageWidthFitViewportChanged(_ browser: DewBrowser) {
     if core.supportsPageWidthFit { updatePageWidthFitViewport() }
+  }
+
+  func browserPageWidthFitRendererLayoutChanged(_ browser: DewBrowser) {
+    widthFit.layoutChanged()
+  }
+
+  func browserPageWidthFitMotionEnded(_ browser: DewBrowser) {
+    pageWidthFitResizeInputEnded()
   }
 
   func browser(_ browser: DewBrowser, didEndPageWidthFitForManualZoom manualZoom: Bool) {
@@ -555,9 +441,6 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     if fields.contains(.loading), showsCertificateWarning { changed.formUnion([.url, .title]) }
     if core.supportsPageWidthFit, !changed.isDisjoint(with: [.url, .navigation, .content, .loading, .fullscreen, .crash, .zoom]) {
       updatePageWidthFitAvailability()
-      // Commit can precede creation of the renderer context. If observer setup missed
-      // that context, the end of the load is another chance to attach and read it.
-      if fields.contains(.loading), !core.isLoading, widthLayoutTicket == nil { widthFit.layoutChanged() }
     }
     delegate?.browserDidUpdateState(self, changed: changed)
   }
@@ -624,7 +507,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browserDidRequestClose(_ browser: DewBrowser) { delegate?.browserDidRequestClose(self) }
 
   func browserDidClose(_ browser: DewBrowser) {
-    stopObservingPageWidthLayout()
+    if core.supportsPageWidthFit { widthFit.setAvailability(.hidden) }
     delegate?.browserDidClose(self)
     engine?.handleClosed(self)
   }

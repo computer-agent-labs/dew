@@ -7,9 +7,23 @@ struct HintIconView: View {
   let name: String
   var size: CGFloat = 12.5
   let color: Color
+  /// A page's own icon in full colour (its favicon) in the glyph's place, as a page row draws it (design rule I3); nil: the glyph.
+  var image: NSImage? = nil
+
+  /// `name` for the Dew mark (`DewMarkGlyph`): a page whose favicon isn't at hand, never a globe (design rule I3).
+  static let dewMark = "dew.mark"
 
   var body: some View {
-    if name == "dew.tidyBroom" {
+    if let image {
+      Image(nsImage: image)
+        .resizable()
+        .interpolation(.high)
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size + 2, height: size + 2)
+        .clipShape(RoundedRectangle(cornerRadius: Metrics.faviconCornerRadius, style: .continuous))
+    } else if name == Self.dewMark {
+      DewMarkGlyph(size: size + 2)
+    } else if name == "dew.tidyBroom" {
       DewImage.symbol(.tidyBroom)
         .resizable()
         .renderingMode(.template)
@@ -34,59 +48,135 @@ struct HintIconView: View {
 }
 
 /// Unified Update-Style Strip interior shared by sidebar footer tips, anchored next-to-button tips,
-/// beside-Lazy-Search row tips, and Mini Window tips.
+/// beside-Lazy-Search row tips, and Mini Window tips; and the needs-you cards at a window's top right, which
+/// pass a ✕ for the check (`trailing`), a page's favicon for the glyph, and their answers (`below`).
 struct HintA2StripBody: View {
-  let model: HintCardModel
+  /// What sits at the title line's trailing end.
+  enum Trailing {
+    /// The tip's embossed check circle (`gotIt`), "Got it" to VoiceOver (design rules K11, X4).
+    case gotIt
+    /// The toast's dismiss (design rule X10: `multiply` 13 semibold in the secondary colour, no plate), running `gotIt`: a card that
+    /// is closed, not "got". `id` is its accessibility and E2E id.
+    case close(label: String, id: String)
+  }
+
+  let icon: String
+  var iconImage: NSImage? = nil
+  let title: String
+  let bodyParts: [HintTextPart]
   let ink: HintInk
   var mastered: Bool = false
   var gotIt: () -> Void = {}
+  var trailing: Trailing = .gotIt
+  /// The body's most lines (nil: as many as it takes, as a tip's).
+  var bodyLineLimit: Int? = nil
+  /// What goes under the body (a needs-you card's answers), at the strip's width.
+  var below: AnyView? = nil
+  /// The title's most lines: one, as every tip's; nil for a page's question, which names its site whole (a long host
+  /// can't hide its end).
+  var titleLineLimit: Int? = 1
+  /// The title's E2E frame id, where a test reads it.
+  var titleID: String? = nil
   @State private var hoveringGotIt = false
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+
+  init(model: HintCardModel, ink: HintInk, mastered: Bool = false, gotIt: @escaping () -> Void = {}) {
+    self.init(icon: model.icon, title: model.title, bodyParts: model.bodyParts, ink: ink, mastered: mastered, gotIt: gotIt)
+  }
+
+  init(icon: String, iconImage: NSImage? = nil, title: String, bodyParts: [HintTextPart], ink: HintInk, mastered: Bool = false,
+       gotIt: @escaping () -> Void = {}, trailing: Trailing = .gotIt, bodyLineLimit: Int? = nil, below: AnyView? = nil,
+       titleLineLimit: Int? = 1, titleID: String? = nil) {
+    self.icon = icon
+    self.iconImage = iconImage
+    self.title = title
+    self.bodyParts = bodyParts
+    self.ink = ink
+    self.mastered = mastered
+    self.gotIt = gotIt
+    self.trailing = trailing
+    self.bodyLineLimit = bodyLineLimit
+    self.below = below
+    self.titleLineLimit = titleLineLimit
+    self.titleID = titleID
+  }
 
   var body: some View {
     let dark = colorScheme == .dark
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 6) {
-        HintIconView(name: model.icon, size: 12, color: ink.discInk)
-        Text(verbatim: model.title)
+        HintIconView(name: icon, size: 12, color: ink.discInk, image: iconImage)
+        Text(verbatim: title)
           .font(DewFont.display(13.5, weight: .bold))
           .foregroundStyle(ink.title)
-          .lineLimit(1)
+          .lineLimit(titleLineLimit)
+          .fixedSize(horizontal: false, vertical: titleLineLimit == nil)
+          .modifier(OptionalE2EFrame(id: titleID))
         Spacer(minLength: 4)
-        Button(action: gotIt) {
-          // Mirrors UpdateReadyCard's embossed accent-tinted glass circle; fills solidly on mastery celebration.
-          Image(systemName: "checkmark")
-            .font(.system(size: 10.5, weight: .bold))
-            .foregroundStyle(mastered ? ink.mainLabel : ink.discInk)
-            .frame(width: 22, height: 22)
-            .background {
-              if mastered {
-                Circle().fill(ink.mainFill)
-              } else {
-                ZStack {
-                  Circle().fill(Color.white.opacity(dark ? (hoveringGotIt ? 0.10 : 0.06) : (hoveringGotIt ? 0.56 : 0.42)))
-                  Circle().fill(palette.accent.opacity(hoveringGotIt ? 0.34 : 0.22))
+        switch trailing {
+        case .gotIt:
+          Button(action: gotIt) {
+            // Mirrors UpdateReadyCard's embossed accent-tinted glass circle; fills solidly on mastery celebration.
+            Image(systemName: "checkmark")
+              .font(.system(size: 10.5, weight: .bold))
+              .foregroundStyle(mastered ? ink.mainLabel : ink.discInk)
+              .frame(width: 22, height: 22)
+              .background {
+                if mastered {
+                  Circle().fill(ink.mainFill)
+                } else {
+                  ZStack {
+                    Circle().fill(Color.white.opacity(dark ? (hoveringGotIt ? 0.10 : 0.06) : (hoveringGotIt ? 0.56 : 0.42)))
+                    Circle().fill(palette.accent.opacity(hoveringGotIt ? 0.34 : 0.22))
+                  }
+                  .embossed(cornerRadius: 11)
                 }
-                .embossed(cornerRadius: 11)
               }
-            }
-            .scaleEffect(hoveringGotIt ? 1.05 : 1)
-            .animation(.easeOut(duration: Motion.duration(0.12)), value: hoveringGotIt)
+              .scaleEffect(hoveringGotIt ? 1.05 : 1)
+              .animation(.easeOut(duration: Motion.duration(0.12)), value: hoveringGotIt)
+          }
+          .buttonStyle(.dewPlain)
+          // Pointer action: none — a tip card's checkmark lights under the pointer, with the hand (`HintPointer`)
+          .onHover {
+            hoveringGotIt = $0
+            HintPointer.button($0)
+          }
+          .onChange(of: hoveringGotIt) { _, now in if HintChecks.enabled { HintChecks.buttonHover["main"] = now } }
+          .accessibilityLabel("Got it")
+          .accessibilityIdentifier("hint.card.gotIt")
+          .e2eFrame("hint.card.gotIt")
+        case .close(let label, let id):
+          // The toast's own dismiss (design rules K9, X10), on the title's line: no plate, the secondary colour.
+          Button(action: gotIt) {
+            Image(systemName: "multiply")
+              .font(.system(size: 13, weight: .semibold))
+              .foregroundStyle(Color.secondary.opacity(0.9))
+              // The check's height, so the title line sits as a tip's does.
+              .frame(width: 22, height: 22)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.dewPlain)
+          .accessibilityLabel(label)
+          .accessibilityIdentifier(id)
+          .e2eFrame(id)
         }
-        .buttonStyle(.dewPlain)
-        // Pointer action: none — a tip card's checkmark lights under the pointer, with the hand (`HintPointer`)
-        .onHover {
-          hoveringGotIt = $0
-          HintPointer.button($0)
-        }
-        .onChange(of: hoveringGotIt) { _, now in if HintChecks.enabled { HintChecks.buttonHover["main"] = now } }
-        .accessibilityLabel("Got it")
-        .accessibilityIdentifier("hint.card.gotIt")
-        .e2eFrame("hint.card.gotIt")
       }
-      HintBodyText(parts: model.bodyParts, ink: ink.body, size: 12)
+      // A card with nothing to say past its title (a device chooser's) draws no empty line; every tip has a body.
+      if !bodyParts.isEmpty {
+        HintBodyText(parts: bodyParts, ink: ink.body, size: 12, lineLimit: bodyLineLimit)
+      }
+      if let below { below }
     }
+  }
+}
+
+/// `e2eFrame` where an id is given (a needs-you card's title), nothing otherwise (every tip).
+private struct OptionalE2EFrame: ViewModifier {
+  let id: String?
+
+  func body(content: Content) -> some View {
+    if let id { content.e2eFrame(id) } else { content }
   }
 }
 
