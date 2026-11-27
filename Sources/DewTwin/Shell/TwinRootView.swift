@@ -165,6 +165,7 @@ final class TwinRootView: NSView {
     missionControlBlur.frame = bounds
     addSubview(missionControlBlur)
     addSubview(shellModals)
+    app.shellModalLayer = shellModals
     // The toast layer above the not-key dim, as today's (its layer sits beside the root, over everything in it); in the
     // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim, as before.
     if toastLayer != nil {
