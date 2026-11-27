@@ -11,7 +11,10 @@
 // and (with --port-file) writes the same JSON to that file.
 //
 // Dynamic routes (all no-store):
-//   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL}
+//   /__config.js                 window.FIXTURE = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL,
+//                                badCertOrigin}
+//   badCertOrigin                https://localhost:<port>, the alt pages over TLS with a self-signed certificate made at
+//                                start (openssl): a certificate warning with no internet. Empty when openssl fails.
 //   /gate?key=K                  an empty script, held while gate K is closed (default: open)
 //   /__gate?key=K&state=closed|open   closes / opens gate K (opening answers every request it held)
 //   /__comeback?state=up|down    starts / stops the "comeback" server (comebackOrigin, down at first): the same pages
@@ -54,6 +57,9 @@
 //   /stress/iframes?n=N&cross=1  page with N iframes (alternating cross-origin when cross=1)
 //   /mock-api/…, /mock-files/…  mock Dew backend (scripts/mock-dew/index.mjs documents its routes)
 import http from 'node:http';
+import https from 'node:https';
+import os from 'node:os';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -86,7 +92,7 @@ const reports = new Map();
 const hits = new Map();
 const requestLog = new Map();
 const hanging = new Set();
-let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '';
+let origin = '', altOrigin = '', refusedOrigin = '', comebackOrigin = '', badCertOrigin = '';
 let comebackPort = 0, comeback = null;
 const gates = new Map();  // key → requests held while the gate is closed
 
@@ -263,7 +269,8 @@ async function route(req, res, url, isAlt) {
   if (!isAlt && (p.startsWith('/mock-api/') || p.startsWith('/mock-files/'))) return dewMock(req, res, url);
 
   if (p === '/__config.js') {
-    const cfg = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', servedFrom: isAlt ? 'alt' : 'primary'};
+    const cfg = {origin, altOrigin, refusedOrigin, comebackOrigin, invalidHostURL: 'http://dew-e2e-does-not-exist.invalid/', badCertOrigin,
+                 servedFrom: isAlt ? 'alt' : 'primary'};
     return send(res, 200, `window.FIXTURE = ${JSON.stringify(cfg)};\n`, {'Content-Type': 'text/javascript; charset=utf-8'});
   }
   if (p === '/__health') return send(res, 200, 'ok', {'Content-Type': 'text/plain'});
@@ -548,16 +555,52 @@ const port = await listen(primary, clampInt(args.port, 0, 0, 65535));
 const altPort = await listen(alt, clampInt(args['alt-port'], 0, 0, 65535));
 const refusedPort = await reservedClosedPort();
 comebackPort = await reservedClosedPort();
+const badCert = await startBadCertServer();
 origin = `http://${host}:${port}`;
 altOrigin = `http://${host}:${altPort}`;
 refusedOrigin = `http://${host}:${refusedPort}`;
 comebackOrigin = `http://${host}:${comebackPort}`;
-const info = {ready: true, url: origin, altURL: altOrigin, refusedURL: refusedOrigin, port, altPort, root, pid: process.pid};
+badCertOrigin = badCert ? `https://localhost:${badCert.port}` : '';
+const info = {ready: true, url: origin, altURL: altOrigin, refusedURL: refusedOrigin, badCertURL: badCertOrigin, port, altPort, root,
+              pid: process.pid};
 if (args['port-file']) fs.writeFileSync(args['port-file'], JSON.stringify(info) + '\n');
 process.stdout.write(JSON.stringify(info) + '\n');
 
+// The alt pages over TLS with a certificate no one trusts (self-signed, for localhost and 127.0.0.1, made now with
+// openssl): a certificate error that needs no internet. On 127.0.0.1 and ::1 alike (localhost may be either), never
+// beyond this Mac. Null when openssl or the listen fails.
+async function startBadCertServer() {
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dew-fixture-cert-'));
+    const conf = path.join(dir, 'cert.cnf'), key = path.join(dir, 'key.pem'), cert = path.join(dir, 'cert.pem');
+    fs.writeFileSync(conf, [
+      '[req]', 'distinguished_name = dn', 'x509_extensions = ext', 'prompt = no',
+      '[dn]', 'CN = localhost',
+      '[ext]', 'subjectAltName = DNS:localhost, IP:127.0.0.1, IP:::1', 'basicConstraints = CA:FALSE',
+      'keyUsage = digitalSignature, keyEncipherment', 'extendedKeyUsage = serverAuth', '',
+    ].join('\n'));
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-config', conf,
+                             '-keyout', key, '-out', cert], {stdio: 'ignore'});
+    const options = {key: fs.readFileSync(key), cert: fs.readFileSync(cert)};
+    fs.rmSync(dir, {recursive: true, force: true});
+    const v4 = https.createServer(options, handler(true));
+    const port = await listen(v4, 0);
+    const servers = [v4];
+    try {
+      const v6 = https.createServer(options, handler(true));
+      await new Promise((resolve, reject) => { v6.once('error', reject); v6.listen(port, '::1', resolve); });
+      servers.push(v6);
+    } catch (e) { log(`bad-certificate server: no ::1 (${e.message})`); }
+    return {port, servers};
+  } catch (e) {
+    log(`bad-certificate server not started: ${e.message}`);
+    return null;
+  }
+}
+
 function shutdown() {
   for (const r of hanging) r.destroy();
+  for (const s of badCert?.servers ?? []) { s.closeAllConnections?.(); s.close(); }
   comeback?.closeAllConnections?.();
   comeback?.close();
   primary.close(); alt.close();

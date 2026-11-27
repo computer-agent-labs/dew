@@ -13,6 +13,7 @@ extension DewCommands {
     let window = try DewOutputWindow(args)
     let format: DewPageText.Format = html ? .html : markdown ? .markdown : .text
     let page = try tab(args[option: "tab"])
+    if let warning = try readErrorCard(page) { return warning }
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     let selector = args[option: "selector"] ?? args.positionals.first

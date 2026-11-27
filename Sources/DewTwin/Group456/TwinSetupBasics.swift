@@ -868,8 +868,11 @@ final class TwinSetupGlassMenuPresenter: NSObject, NSPopoverDelegate {
       self?.pending = pick
       self?.popover?.close()
     }
+    menu.frame = CGRect(origin: .zero, size: menu.fittingSize)
+    // On the frame's frost in the window's theme (Setup shows in the main window), as today's `dewPopover` gives content
+    // with no fill of its own (`DewPopoverFallbackFill`).
     let controller = NSViewController()
-    controller.view = menu
+    controller.view = DewPopoverFallbackFill(menu, app: (NSApp.delegate as? AppDelegate)?.appState)
     let popover = DewPopover()
     popover.behavior = .transient
     popover.contentViewController = controller

@@ -608,7 +608,8 @@ extension UISuites {
         for question in permissions.questions { permissions.dismissed(question) }
         store.removeAll(agentKey: key)
       }
-      let url = URL(string: "https://self-signed.badssl.com/")!
+      // The fixture's own (self-signed, on this Mac): badssl.com resets connections from the test Macs.
+      let url = ctx.fixtures?.badCertOrigin ?? URL(string: "https://self-signed.badssl.com/")!
       let site = try ctx.unwrap(AgentSite.site(of: url), "the site")
       store.removeAll(agentKey: key)
 
@@ -617,8 +618,18 @@ extension UISuites {
       let tab = try ctx.unwrap(UUID(uuidString: tree["page"]).flatMap { app.library.tab(withID: $0) }, "the page")
       try await ctx.waitUntil("the first load's warning", timeout: 30) { tab.liveState.loadState.error != nil }
       guard let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
-        try ctx.envBlocked("self-signed.badssl.com unreachable: \(tab.liveState.loadState.error?.description ?? "?")")
+        try ctx.envBlocked("\(url.host() ?? "?") unreachable: \(tab.liveState.loadState.error?.description ?? "?")")
       }
+      // Agents get the warning, never the page under it: a read is the warning, asking nothing (none of the site's
+      // content is in it), with Edit Link's way out (a first load has nothing to go back to); a script is refused before
+      // anything is asked.
+      let read = await shell.run(["text", "--tab", tab.id.uuidString])
+      ctx.expect(read.status == 0 && read.stdout.contains("This connection isn't private") && read.stdout.contains("dew navigate"),
+                 "dew text: the warning, with Edit Link's way out", "exit \(read.status): \(read.stdout) \(read.stderr)")
+      let script = await shell.run(["js", "--tab", tab.id.uuidString, "document.title"])
+      ctx.expect(script.status != 0 && script.stderr.contains("certificate warning for \(url.host() ?? "?")"),
+                 "dew js: refused", "exit \(script.status): \(script.stdout) \(script.stderr)")
+      ctx.expect(!permissions.hasOpenQuestion, "neither asked the person anything")
       // `dew dialog accept` (its Continue anyway) asks for the failing site first: turned down, refused, the warning stays.
       let accepting = Task { @MainActor () -> (status: Int32, stderr: String) in
         let result = await shell.run(["dialog", "accept", "--tab", tab.id.uuidString])

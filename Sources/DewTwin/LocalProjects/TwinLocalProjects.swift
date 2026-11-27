@@ -16,12 +16,17 @@ final class TwinLocalProjectChip: NSView {
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   /// What it shows, as the pill last read it.
-  var label: LocalProjectButton? { didSet { if label != oldValue { applyLabel() } } }
+  var label: LocalProjectChipLabel? { didSet { if label != oldValue { applyLabel() } } }
+  /// A watched page's errors (slice 3): a red "2 errors" after the label.
+  var errors = 0 { didSet { if errors != oldValue { applyErrors() } } }
 
   private let plate = CALayer()
   private let mark = NSImageView()
   private let words = TwinLabel(labelWithString: "")
   private let dot = CALayer()
+  /// A server Dew runs for it (slice 2): green while it runs, red once it ended with an error, before the mark.
+  private let serverDot = TwinChipServerDot()
+  private let badge = TwinErrorsBadge()
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
@@ -49,6 +54,10 @@ final class TwinLocalProjectChip: NSView {
     dot.cornerRadius = 3
     dot.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(dot)
+    serverDot.isHidden = true
+    addSubview(serverDot)
+    badge.isHidden = true
+    addSubview(badge)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityIdentifier("topbar.localProject")
@@ -63,7 +72,7 @@ final class TwinLocalProjectChip: NSView {
 
   /// Today's `.onChange(of: app.localProjects.reopenCard)`: this page's card opens again unless it's open.
   private func reopenIfAsked() {
-    guard let request = app.localProjects.reopenCard, let tab, request.tab == tab.id, window != nil else { return }
+    guard let request = app.localProjects.reopenCard, let tab, app.localProjects.reopens(request, for: tab), window != nil else { return }
     app.localProjects.tookReopen()
     if !cardShown { toggleCard() }
   }
@@ -83,10 +92,21 @@ final class TwinLocalProjectChip: NSView {
   /// so a click while it fades out opens it again rather than closing a card that's already going.
   private var cardShown: Bool { card != nil }
 
+  private func applyErrors() {
+    badge.isHidden = errors == 0
+    badge.text = LocalProjectButtonMetrics.errorsText(errors)
+    applyAccessibility()
+    needsLayout = true
+  }
+
+  private func applyAccessibility() {
+    setAccessibilityLabel(label.map { LocalProjectButtonMetrics.accessibility($0, errors: errors) })
+  }
+
   private func applyLabel() {
     words.stringValue = label?.text ?? ""
     words.isHidden = label?.text == nil
-    setAccessibilityLabel(label?.accessibility)
+    applyAccessibility()
     if label == nil { closeCard() }
     needsLayout = true
   }
@@ -101,6 +121,7 @@ final class TwinLocalProjectChip: NSView {
     let open = cardShown
     // The slot is the pill's (30 pt); the plate 22 pt, centred; its width the label's less the 4 pt the pill adds.
     let width = max(0, bounds.width - 4)
+    let badgeWidth = LocalProjectButtonMetrics.badgeWidth(errors)
     let plateFrame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - LocalProjectButtonMetrics.height) / 2,
                             width: width, height: LocalProjectButtonMetrics.height)
     let fill = open ? accent.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(hovering ? 0.08 : 0.05)
@@ -110,15 +131,22 @@ final class TwinLocalProjectChip: NSView {
     let inkColor: NSColor = (open || hovering) ? TwinInk.accent(accent, on: ink, appearance: appearance, opacity: 0.9)
       : (ink?.strong == true ? NSColor.labelColor : .secondaryLabelColor)
     let config = NSImage.SymbolConfiguration(pointSize: LocalProjectButtonMetrics.markSize(label.mark), weight: .semibold)
+    // (`label.mark` is the button's mark; `label.server`'s dot is drawn by `serverDot`.)
     mark.image = NSImage(systemSymbolName: label.mark.rawValue, accessibilityDescription: nil)?.withSymbolConfiguration(config)
     mark.contentTintColor = inkColor
     var x = plateFrame.minX + LocalProjectButtonMetrics.horizontalPadding
+    serverDot.isHidden = label.server == nil
+    if let server = label.server {
+      serverDot.mark = server
+      serverDot.frame = CGRect(x: x, y: plateFrame.midY - 3, width: 6, height: 6)
+      x += LocalProjectButtonMetrics.dotRoom
+    }
     mark.frame = CGRect(x: x, y: plateFrame.minY, width: LocalProjectButtonMetrics.markRoom, height: plateFrame.height)
     x += LocalProjectButtonMetrics.markRoom
     if label.text != nil {
       x += LocalProjectButtonMetrics.spacing
       words.textColor = inkColor
-      let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - x
+      let room = plateFrame.maxX - LocalProjectButtonMetrics.horizontalPadding - (label.dot ? LocalProjectButtonMetrics.dotRoom : 0) - badgeWidth - x
       let size = words.intrinsicContentSize
       words.frame = CGRect(x: x - TwinTitlePill.textInset, y: plateFrame.midY - ceil(size.height) / 2,
                            width: max(0, min(room, ceil(size.width))) + 2 * TwinTitlePill.textInset, height: ceil(size.height))
@@ -128,6 +156,10 @@ final class TwinLocalProjectChip: NSView {
     if label.dot {
       dot.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 3, width: 6, height: 6)
       dot.backgroundColor = accent.cgColor(in: appearance)
+      x += LocalProjectButtonMetrics.dotRoom
+    }
+    if errors > 0 {
+      badge.frame = CGRect(x: x + LocalProjectButtonMetrics.spacing, y: plateFrame.midY - 8, width: badgeWidth - LocalProjectButtonMetrics.spacing, height: 16)
     }
     // Pressed in to 0.96 about its middle (`PressShrinkButtonStyle(scale: 0.96)`).
     let k: CGFloat = pressed ? 0.96 : 1
@@ -188,6 +220,62 @@ final class TwinLocalProjectChip: NSView {
   }
 }
 
+/// A watched page's errors on the button (slice 3): white 11 pt semibold on red at 85 %, a capsule 16 pt tall, 5 pt
+/// across (`topbar.localProject.errors`).
+@MainActor
+final class TwinErrorsBadge: NSView {
+  private let words = TwinLabel(labelWithString: "")
+  var text = "" { didSet { words.stringValue = text; needsLayout = true } }
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    words.font = LocalProjectButtonMetrics.badgeFont
+    words.textColor = .white
+    words.alignment = .center
+    addSubview(words)
+    setAccessibilityIdentifier("topbar.localProject.errors")
+    E2EViewFramesTwin.tag(self, "topbar.localProject.errors")
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() {
+    super.layout()
+    layer?.cornerRadius = bounds.height / 2
+    layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.85).cgColor(in: effectiveAppearance)
+    let size = words.intrinsicContentSize
+    words.frame = CGRect(x: 0, y: (bounds.height - ceil(size.height)) / 2, width: bounds.width, height: ceil(size.height))
+  }
+}
+
+/// The server dot before the chip's mark (`LocalProjectChip`'s `Circle`), its own view for its E2E frame
+/// (`topbar.localProject.running` / `.failed`).
+@MainActor
+final class TwinChipServerDot: NSView {
+  var mark: LocalProjectChipLabel.ServerMark = .running {
+    didSet {
+      guard mark != oldValue || !tagged else { return }
+      tagged = true
+      let id = mark == .running ? "topbar.localProject.running" : "topbar.localProject.failed"
+      E2EViewFramesTwin.untag(self)
+      E2EViewFramesTwin.tag(self, id)
+      setAccessibilityIdentifier(id)
+      needsLayout = true
+    }
+  }
+  private var tagged = false
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.cornerRadius = 3
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override func layout() {
+    super.layout()
+    layer?.backgroundColor = (mark == .running ? NSColor.systemGreen : NSColor.systemRed).cgColor(in: effectiveAppearance)
+  }
+}
+
 /// The project's card (`LocalProjectCard`): where it's served from, the folder in the person's editor, Finder or
 /// terminal, its other local pages, its repository and site, the command that starts it, and Open on your phone; while
 /// it isn't running, the project remembered for the address; for a page Dew can't place, why.
@@ -230,18 +318,50 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     var url: URL?
     var state: LocalProjectState?
     var others: [LocalProjects.OtherPage]
+    /// What Start runs while it isn't running, and the server Dew runs for it (slice 2).
+    var plan: DevServerPlan?
+    var runID: UUID?
+    var phase: DevServers.Phase?
+    /// macOS is likely asking about its guarded folder (`LocalProjects.askingShown`): the card says so.
+    var asking = false
+    /// The project's errors watch and this page's errors (slice 3), as their rows show them: a repeat's count and time
+    /// update its row in place (`TwinPageErrorRow`), so a page throwing in a loop doesn't rebuild the card.
+    var watched = false
+    var errors: [LocalPageError] = []
   }
 
   private func read() -> Read {
     let state = app.localProjects.state(for: tab.url)?.state
     var others: [LocalProjects.OtherPage] = []
     if case .found(let found)? = state { others = app.localProjects.otherPages[found.project.folder.path] ?? [] }
-    return Read(url: tab.url, state: state, others: others)
+    let run = app.localProjects.servers.run(for: state)
+    var asking = false
+    var watched = false
+    if case .found(let found)? = state {
+      asking = app.localProjects.askingShown.contains(found.project.folder.path)
+      watched = app.localProjects.errors.list.watches(found.project.folder)
+    }
+    return Read(url: tab.url, state: state, others: others, plan: app.localProjects.startPlan(for: tab.url), runID: run?.id,
+                phase: run?.phase, asking: asking, watched: watched,
+                errors: (app.localProjects.errors.errors[tab.id] ?? []).map(Self.asShown))
   }
 
+  /// An error as its row is built from: repeated or not, not how often or when last.
+  private static func asShown(_ error: LocalPageError) -> LocalPageError {
+    var shown = error
+    shown.repeats = min(shown.repeats, 2)
+    shown.time = .distantPast
+    return shown
+  }
+
+  /// Start's agreement shows (the first Start of something not agreed to).
+  private var asking = false
+  /// The page's errors' list, when it shows (kept scrolled across rebuilds).
+  private weak var errorsScroll: NSScrollView?
+
   func present(from anchor: NSView, closed: @escaping () -> Void) -> DewPopover {
-    let controller = NSViewController()
-    controller.view = self
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(self, app: app)
     let popover = DewPopover()
     popover.behavior = staysWhileDewIsBehind ? .semitransient : .transient
     popover.contentViewController = controller
@@ -281,6 +401,9 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       close()
       return
     }
+    // A new error or Clear rebuilds it: the list stays where it was scrolled.
+    let errorsOffset = errorsScroll?.contentView.bounds.origin
+    errorsScroll = nil
     subviews.forEach { $0.removeFromSuperview() }
     y = Self.inset
     let read = read()
@@ -302,6 +425,10 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     popover?.contentSize = frame.size
     // Tagged after the clear above, which takes its E2E probe (a subview) with the old rows.
     E2EViewFramesTwin.tag(self, "localProject.card")
+    if let errorsOffset, let scroll = errorsScroll {
+      scroll.contentView.scroll(to: errorsOffset)
+      scroll.reflectScrolledClipView(scroll.contentView)
+    }
   }
 
   private var contentWidth: CGFloat { Self.width - 2 * Self.inset }
@@ -317,6 +444,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     let h: CGFloat
     if let label = view as? NSTextField {
       h = ceil(label.sizeThatFits(NSSize(width: w, height: .greatestFiniteMagnitude)).height)
+    } else if let row = view as? TwinWatchErrorsRow {
+      h = row.height(width: w)
     } else {
       h = view.fittingSize.height
     }
@@ -420,8 +549,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       }
       buttons([linked, unlink], top: 3)
     }
-    if let place = found.guardedPlace {
-      // Opening the card reads the folder: macOS's prompt for it is up now.
+    if let place = found.guardedPlace, app.localProjects.askingShown.contains(project.folder.path) {
+      // Opening the card reads the folder, and it's taking a moment: macOS's prompt for it is up now.
       let asking = text("macOS is asking before Dew reads \(place).", size: 12, color: .secondaryLabelColor)
       asking.setAccessibilityIdentifier("localProject.asking")
       self.place(asking, top: 10)
@@ -435,6 +564,15 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       }], top: 6)
     }
     actions(project.folder)
+    if let run = app.localProjects.servers.run(for: project.folder) {
+      let controls = TwinDevServerControls(app: app, run: run, tab: tab, starting: false, close: close)
+      y += 10
+      controls.fit(width: contentWidth)
+      controls.frame.origin = CGPoint(x: Self.inset, y: y)
+      addSubview(controls)
+      y += controls.height
+    }
+    if found.guardedPlace == nil { errorsSection(project) }
     if !others.isEmpty {
       section("Pages from this project")
       for page in others {
@@ -540,6 +678,37 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     let body = text(words.text, size: 12, color: .secondaryLabelColor)
     body.setAccessibilityIdentifier("localProject.notRunning")
     place(body, top: 6)
+    if let run = app.localProjects.servers.run(for: remembered?.folderURL) {
+      // Dew started it and it isn't listening yet, or it ended.
+      let controls = TwinDevServerControls(app: app, run: run, tab: tab, starting: true, close: close)
+      y += 12
+      controls.fit(width: contentWidth)
+      controls.frame.origin = CGPoint(x: Self.inset, y: y)
+      addSubview(controls)
+      y += controls.height
+      return
+    }
+    if let plan = app.localProjects.startPlan(for: tab.url) {
+      // Its own script, in its folder (never the remembered command): Start in place of Open in Terminal.
+      var items: [NSView] = [TwinProjectCardButton(title: "Start", id: "localProject.notRunning.start") { [weak self] in self?.start(plan) }]
+      if let command = words.command {
+        items.append(TwinProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
+      }
+      buttons(items, top: 12)
+      if asking {
+        let agreement = TwinDevServerAgreement(app: app, plan: plan, keeps: app.localProjects.servers.keepsOnQuit,
+                                               run: { [weak self] in self?.run(plan) }, cancel: { [weak self] in
+          self?.asking = false
+          self?.rebuild()
+        })
+        y += 8
+        agreement.fit(width: contentWidth)
+        agreement.frame.origin = CGPoint(x: Self.inset, y: y)
+        addSubview(agreement)
+        y += agreement.height
+      }
+      return
+    }
     guard let folder = words.folder else { return }
     var items: [NSView] = []
     if let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) {
@@ -553,6 +722,77 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       items.append(TwinProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { [weak self] in self?.copy(command) })
     }
     buttons(items, top: 12)
+  }
+
+  /// Start: runs at once what the person agreed to before, else shows what runs and asks (`DevServerStartButton`).
+  private func start(_ plan: DevServerPlan) {
+    if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) {
+      run(plan)
+    } else {
+      asking = true
+      rebuild()
+    }
+  }
+
+  private func run(_ plan: DevServerPlan) {
+    asking = false
+    app.localProjects.start(plan, from: tab, toasts: app.toasts)
+    rebuild()
+  }
+
+  // MARK: Errors
+
+  /// "Watch for errors" (off until the person turns it on), then the page's errors, newest first
+  /// (`LocalPageErrorsSection`).
+  private func errorsSection(_ project: LocalProject) {
+    let watched = app.localProjects.errors.list.watches(project.folder)
+    let toggle = TwinWatchErrorsRow(on: watched) { [weak self] on in self?.app.localProjects.watchErrors(project.folder, on) }
+    place(toggle, top: 12)
+    guard watched else { return }
+    let errors = app.localProjects.errors.errors[tab.id] ?? []
+    if errors.isEmpty {
+      let none = text("No errors on this page since it loaded.", size: 11.5, color: .secondaryLabelColor)
+      none.setAccessibilityIdentifier("localProject.errors.none")
+      E2EViewFramesTwin.tag(none, "localProject.errors.none")
+      place(none, top: 6)
+      return
+    }
+    let head = TwinFlippedView()
+    let count = text(LocalProjectButtonMetrics.errorsText(errors.count), size: 11, weight: .semibold, color: .tertiaryLabelColor, lines: 1)
+    let clear = TwinCardLinkButton(title: "Clear") { [weak self] in
+      guard let self else { return }
+      self.app.localProjects.errors.clear(self.tab)
+    }
+    clear.setAccessibilityIdentifier("localProject.errors.clear")
+    E2EViewFramesTwin.tag(clear, "localProject.errors.clear")
+    let cs = clear.fittingSize
+    count.frame = CGRect(x: 0, y: 0, width: contentWidth / 2, height: 16)
+    clear.frame = CGRect(x: contentWidth - ceil(cs.width), y: 0, width: ceil(cs.width), height: 16)
+    head.addSubview(count)
+    head.addSubview(clear)
+    head.frame = CGRect(x: Self.inset, y: y + 10, width: contentWidth, height: 16)
+    addSubview(head)
+    y += 26
+    // Newest first; past three rows, a list 220 pt at most that scrolls.
+    let list = TwinFlippedView()
+    var listY: CGFloat = 0
+    for (index, error) in errors.reversed().enumerated() {
+      if index > 0 { listY += 6 }
+      let row = TwinPageErrorRow(app: app, error: error, tab: tab, project: project, width: contentWidth, close: close)
+      row.frame.origin = CGPoint(x: 0, y: listY)
+      list.addSubview(row)
+      listY += row.frame.height
+    }
+    list.frame = CGRect(x: 0, y: 0, width: contentWidth, height: listY)
+    let shown = errors.count < 3 ? listY : min(220, listY)
+    let scroller = NSScrollView(frame: CGRect(x: Self.inset, y: y + 6, width: contentWidth, height: shown))
+    errorsScroll = scroller
+    scroller.documentView = list
+    scroller.drawsBackground = false
+    scroller.hasVerticalScroller = listY > shown
+    scroller.autohidesScrollers = true
+    addSubview(scroller)
+    y += 6 + shown
   }
 
   // MARK: Can't tell
@@ -784,14 +1024,29 @@ final class TwinBranchChip: NSView {
 @MainActor
 final class TwinCardLinkButton: NSView {
   private let words = TwinLabel(labelWithString: "")
+  /// A `Label`'s symbol before the words (Copy for an agent's).
+  private var icon: NSImageView?
   private let action: () -> Void
-  init(title: String, action: @escaping () -> Void) {
+  /// Monospaced (a file and line).
+  var mono = false { didSet { words.font = mono ? .monospacedSystemFont(ofSize: 11.5, weight: .regular) : .systemFont(ofSize: 11.5) } }
+  /// Cut at its head rather than its tail when it doesn't fit (a file's `:line:col` stays).
+  var cutsHead = false { didSet { words.lineBreakMode = cutsHead ? .byTruncatingHead : .byTruncatingTail } }
+  /// Its tooltip, kept while it shows.
+  var tip: TwinToolTip?
+  init(title: String, symbol: String? = nil, color: NSColor = .linkColor, action: @escaping () -> Void) {
     self.action = action
     super.init(frame: .zero)
     words.stringValue = title
     words.font = .systemFont(ofSize: 11.5)
-    words.textColor = .linkColor
+    words.textColor = color
     addSubview(words)
+    if let symbol {
+      let image = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 11.5, weight: .regular)) ?? NSImage())
+      image.contentTintColor = color
+      addSubview(image)
+      icon = image
+    }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
@@ -799,8 +1054,17 @@ final class TwinCardLinkButton: NSView {
   }
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
-  override var fittingSize: NSSize { words.intrinsicContentSize }
-  override func layout() { super.layout(); words.frame = bounds }
+  private static let iconRoom: CGFloat = 18
+  override var fittingSize: NSSize {
+    let size = words.intrinsicContentSize
+    return NSSize(width: size.width + (icon == nil ? 0 : Self.iconRoom), height: size.height)
+  }
+  override func layout() {
+    super.layout()
+    let room = icon == nil ? 0 : Self.iconRoom
+    icon?.frame = CGRect(x: 0, y: (bounds.height - 15) / 2, width: 15, height: 15)
+    words.frame = CGRect(x: room, y: 0, width: max(0, bounds.width - room), height: bounds.height)
+  }
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
   override func accessibilityPerformPress() -> Bool { action(); return true }
@@ -863,5 +1127,154 @@ final class TwinHairline: NSView {
   override func layout() {
     super.layout()
     layer?.backgroundColor = NSColor.separatorColor.cgColor(in: effectiveAppearance)
+  }
+}
+
+
+/// "Watch for errors" with its subtitle and a small switch at the row's end (`Toggle` with `.switch`;
+/// `localProject.watchErrors`).
+@MainActor
+final class TwinWatchErrorsRow: NSView {
+  private let title = TwinLabel(labelWithString: "Watch for errors")
+  private let subtitle = TwinWrapLabel(wrappingLabelWithString: "Counts what this project's pages throw. Stays on this Mac.")
+  private let toggle = NSSwitch()
+  private let changed: (Bool) -> Void
+
+  init(on: Bool, changed: @escaping (Bool) -> Void) {
+    self.changed = changed
+    super.init(frame: .zero)
+    title.font = .systemFont(ofSize: 12.5, weight: .medium)
+    subtitle.font = .systemFont(ofSize: 11)
+    subtitle.textColor = .secondaryLabelColor
+    toggle.controlSize = .small
+    toggle.state = on ? .on : .off
+    toggle.target = self
+    toggle.action = #selector(flipped)
+    toggle.setAccessibilityLabel("Watch for errors")
+    for view in [title, subtitle, toggle] as [NSView] { addSubview(view) }
+    setAccessibilityIdentifier("localProject.watchErrors")
+    E2EViewFramesTwin.tag(self, "localProject.watchErrors")
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+  /// Its title over its subtitle, which wraps beside the switch (two lines in the card).
+  func height(width: CGFloat) -> CGFloat {
+    let ts = toggle.fittingSize
+    let textWidth = max(0, width - ts.width - 8)
+    let sh = ceil(subtitle.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
+    return max(ts.height, 1 + ceil(title.intrinsicContentSize.height) + 1 + sh)
+  }
+
+  @objc private func flipped() { changed(toggle.state == .on) }
+
+  override func layout() {
+    super.layout()
+    let ts = toggle.fittingSize
+    toggle.frame = CGRect(x: bounds.width - ts.width, y: (bounds.height - ts.height) / 2, width: ts.width, height: ts.height)
+    let textWidth = max(0, toggle.frame.minX - 8)
+    let t = title.intrinsicContentSize
+    title.frame = CGRect(x: -TwinTitlePill.textInset, y: 1, width: textWidth, height: ceil(t.height))
+    let sh = ceil(subtitle.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
+    subtitle.frame = CGRect(x: 0, y: title.frame.maxY + 1, width: textWidth, height: sh)
+  }
+}
+
+/// One of the card's errors (`LocalPageErrorRow`): the red mark, the message (12 pt, 3 lines at most) and ×N for
+/// repeats; under it where it is in the project (`src/App.tsx:42:7`, opening the editor at the line) or the served
+/// script, and Copy for an agent; on red at 6 %, 8 pt corners, 8 pt in.
+@MainActor
+final class TwinPageErrorRow: NSView {
+  private var repeatsObservation: TwinObservation?
+
+  init(app: AppState, error: LocalPageError, tab: BrowserTab, project: LocalProject, width: CGFloat, close: @escaping () -> Void) {
+    super.init(frame: CGRect(x: 0, y: 0, width: width, height: 0))
+    wantsLayer = true
+    layer?.cornerRadius = 8
+    layer?.cornerCurve = .continuous
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityIdentifier("localProject.error")
+    let inner = width - 16
+    let mark = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.octagon.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(.init(pointSize: 10.5, weight: .regular)) ?? NSImage())
+    mark.contentTintColor = .systemRed
+    let repeats = error.repeats > 1 ? TwinLabel(labelWithString: "×\(error.repeats)") : nil
+    repeats?.font = .systemFont(ofSize: 10.5, weight: .semibold)
+    repeats?.textColor = .secondaryLabelColor
+    let message = TwinWrapLabel(wrappingLabelWithString: error.message)
+    message.font = .systemFont(ofSize: 12)
+    message.maximumNumberOfLines = 3
+    message.cell?.truncatesLastVisibleLine = true
+    message.isSelectable = true
+    // Room for ×N up to three digits, so a growing count doesn't move the message.
+    let repeatsWidth = repeats.map { label in
+      ceil(("×999" as NSString).size(withAttributes: [.font: label.font as Any]).width) + 6
+    } ?? 0
+    let messageRoom = inner - 18 - repeatsWidth
+    let fit = message.sizeThatFits(NSSize(width: messageRoom, height: .greatestFiniteMagnitude))
+    let mh = ceil(fit.height)
+    mark.frame = CGRect(x: 8, y: 8 + 2, width: 12, height: 12)
+    // As wide as its words, ×N after them (today's HStack).
+    message.frame = CGRect(x: 8 + 18, y: 8, width: min(messageRoom, ceil(fit.width)), height: mh)
+    addSubview(mark)
+    addSubview(message)
+    if let repeats {
+      repeats.frame = CGRect(x: message.frame.maxX + 6, y: 9, width: repeatsWidth - 6, height: 14)
+      addSubview(repeats)
+      // A repeat updates the count here, not the card.
+      let id = error.id
+      repeatsObservation = TwinObservation(value: { [weak app] in
+        app?.localProjects.errors.errors[tab.id]?.first { $0.id == id }?.repeats ?? 0
+      }, changed: { [weak repeats, weak app] _ in
+        guard let count = app?.localProjects.errors.errors[tab.id]?.first(where: { $0.id == id })?.repeats, count > 1 else { return }
+        repeats?.stringValue = "×\(count)"
+      })
+    }
+    var y = 8 + mh + 4
+    let copy = TwinCardLinkButton(title: "Copy for an agent", symbol: "doc.on.doc", color: .secondaryLabelColor) {
+      // As it is now: its count may have grown since the row was made.
+      let current = app.localProjects.errors.errors[tab.id]?.first { $0.id == error.id } ?? error
+      let text = LocalPageErrors.handoff(current, page: tab.url, project: project)
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+      app.toasts.post(Toast(title: "Copied for an agent", text: "Paste it to your agent.",
+                            icon: "doc.on.doc", iconColorRole: .accent))
+    }
+    copy.setAccessibilityIdentifier("localProject.error.copyForAgent")
+    E2EViewFramesTwin.tag(copy, "localProject.error.copyForAgent")
+    let cs = copy.fittingSize
+    copy.frame = CGRect(x: width - 8 - ceil(cs.width), y: y, width: ceil(cs.width), height: 16)
+    addSubview(copy)
+    if let file = error.file {
+      let place = LocalPageErrors.relative(file, to: project.root ?? project.folder) + (error.fileLine.map { ":\($0)" } ?? "")
+        + (error.fileColumn.map { ":\($0)" } ?? "")
+      let open = TwinCardLinkButton(title: place) {
+        ProjectApps.open(file, line: error.fileLine ?? 1, column: error.fileColumn, defaults: app.services.machineDefaults)
+        close()
+      }
+      open.mono = true
+      // Cut at its head, so the line and column stay (today's `.truncationMode(.head)`), and its tooltip.
+      open.cutsHead = true
+      open.tip = TwinToolTip(on: open, app: app) { [DewToolTip("Open in your editor at this line")] }
+      open.setAccessibilityIdentifier("localProject.error.open")
+      open.frame = CGRect(x: 8, y: y, width: max(0, copy.frame.minX - 16), height: 16)
+      addSubview(open)
+    } else if let script = error.script {
+      let served = TwinLabel(labelWithString: script.lastPathComponent + (error.line.map { ":\($0)" } ?? ""))
+      served.font = .monospacedSystemFont(ofSize: 11.5, weight: .regular)
+      served.textColor = .secondaryLabelColor
+      served.frame = CGRect(x: 8, y: y, width: max(0, copy.frame.minX - 16), height: 16)
+      addSubview(served)
+    }
+    y += 16 + 8
+    frame.size.height = y
+  }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+  override var isFlipped: Bool { true }
+  override func layout() {
+    super.layout()
+    layer?.backgroundColor = NSColor.systemRed.withAlphaComponent(0.06).cgColor(in: effectiveAppearance)
   }
 }

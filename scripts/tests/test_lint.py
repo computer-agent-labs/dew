@@ -3,6 +3,7 @@
 Run: python3 -m unittest discover -s scripts/tests
 """
 import contextlib
+import gzip
 import importlib.util
 import io
 import os
@@ -236,6 +237,82 @@ class LintTests(unittest.TestCase):
         # Listing it twice covers both.
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+
+    # 9. SF Symbols on the twin's outline tables' name list.
+
+    def symbols_checkout(self, catalog, listed):
+        self.write("tools/twin-symbols/names.py", (SCRIPT.parent.parent / "tools/twin-symbols/names.py").read_text())
+        with gzip.open(os.path.join(self.root, "tools/twin-symbols/sf-symbols-26.txt.gz"), "wt") as f:
+            f.write("\n".join(catalog) + "\n")
+        self.write("Sources/DewApp/Testing/Suites/PixelSymbolsNames.swift",
+                   'let all = """\n    ' + " ".join(listed) + '\n    """\n')
+
+    def test_an_sf_symbol_off_the_tables_name_list_fails(self):
+        self.symbols_checkout(["bell", "suitcase", "tray", "xmark.rectangle"], ["bell", "tray"])
+        # Not drawn (a query item's name, a key): fine.
+        self.write("Sources/DewApp/A.swift", 'let a = ["language": "bell", "id": "tray"]\nlet c = "suitcase"\n')
+        self.assertEqual(lint.twin_symbols(self.root), [])
+        # A symbol main starts drawing that the tables never considered, at a call site or anywhere when dotted.
+        self.write("Sources/DewTwin/B.swift", 'let b = Image(systemName: "bell")\n'
+                   'let c = Label("Pack", systemImage: "suitcase")\nlet d = MenuItem(title: "Separate", image: x)\n'
+                   'let e = ["xmark.rectangle"]\n')
+        problems = lint.twin_symbols(self.root)
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn('Sources/DewTwin/B.swift:2: the SF Symbol "suitcase"', problems[0])
+        self.assertIn('Sources/DewTwin/B.swift:4: the SF Symbol "xmark.rectangle"', problems[1])
+        self.assertIn("Adding it to the list without remaking the tables is fine", problems[0])
+        # On the list (whether or not the tables carry a line for it): fine.
+        self.symbols_checkout(["bell", "suitcase", "tray", "xmark.rectangle"], ["bell", "suitcase", "tray", "xmark.rectangle"])
+        self.assertEqual(lint.twin_symbols(self.root), [])
+
+    def test_words_that_are_sf_symbols_pass_where_nothing_draws_them(self):
+        words = ["pause", "italic", "power", "return", "left", "bonjour", "play", "stop", "flag", "message"]
+        self.symbols_checkout(words + ["pause.fill", "play.fill", "bell.fill"], ["pause.fill", "play.fill", "bell.fill"])
+        self.write("Sources/DewApp/A.swift", "\n".join([
+            'let events = ["pause", "italic", "power"]',                       # event names
+            'case "\\r", "return": key = .enter',                              # key names
+            'if keys == ["left", "return"] { move() }',
+            'let json: [String: Any] = ["stop": true, "message": text]',       # JSON fields
+            'let body = ["flag": "bonjour", "mode": "power"]',
+            'send(event: "pause", id: "play")',
+            'Image(systemName: on ? "pause.fill" : "play.fill").help("pause")',  # a call site's next call
+            'control(playing ? "pause.fill" : "play.fill", id: "play")',
+            'let zen = ["bell": "bell.fill", "flag": "play.fill"]',            # a dictionary's keys
+            '// Image(systemName: "power") once drew it',                     # comments
+            'let x = 1 /* systemImage: "italic" */',
+            'let script = """',                                                # a multi-line string's text
+            '  Image(systemName: "stop")',
+            '  """',
+        ]) + "\n")
+        self.assertEqual(lint.twin_symbols(self.root), [])
+        # The same words where they're drawn fail: a call site, a ternary there, a list or dictionary beside a drawn
+        # one, a symbol property's return, an interpolated name's branches.
+        self.write("Sources/DewApp/B.swift", "\n".join([
+            'Image(systemName: "power")',
+            'Label("Pause", systemImage: running ? "pause" : "italic")',
+            'let catalog = ["bell.fill", "bonjour"]',
+            'let icons = ["Stop it": "stop", "Ring": "bell.fill"]',
+            'var symbol: String {',
+            '  switch self { case .a: return "flag" }',
+            '}',
+            'Image(systemName: "message\\(on ? ".fill" : "")")',
+        ]) + "\n")
+        problems = lint.twin_symbols(self.root)
+        self.assertEqual(sorted(p.split('"')[1] for p in problems),
+                         ["bonjour", "flag", "italic", "message", "pause", "power", "stop"], problems)
+
+    def test_a_missing_catalog_or_list_is_one_line(self):
+        self.symbols_checkout(["bell"], ["bell"])
+        os.remove(os.path.join(self.root, "tools/twin-symbols/sf-symbols-26.txt.gz"))
+        problems = lint.twin_symbols(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("sf-symbols-26.txt.gz is missing", problems[0])
+
+    def test_a_run_time_name_off_the_list_says_where_it_comes_from(self):
+        self.symbols_checkout(["bell", "a.circle.fill"], ["bell"])
+        problems = lint.twin_symbols(self.root)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn('(built at run time, names.py): the SF Symbol "a.circle.fill"', problems[0])
 
     def test_this_checkout_is_over_the_floors(self):
         _, _, _, problems, files, marks = lint.lint(lint.REPO)

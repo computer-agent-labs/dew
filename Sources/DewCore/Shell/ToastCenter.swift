@@ -40,7 +40,7 @@ public struct Toast: Identifiable, Sendable {
   public var iconColorRole: IconColorRole
   /// Sticky toasts survive auto-dismiss (e.g. an in-progress download).
   public var sticky: Bool
-  /// Shows the ✕ button. Any toast with a dismiss button lengthens the auto-dismiss delay to 3.5 s.
+  /// Shows the ✕ button. Any toast with a dismiss button lengthens the auto-dismiss delay to 2.5 s.
   public var showsDismissButton: Bool
   public var action: Action?
   /// A quieter second action after `action`, its title alone in the secondary colour ("Stop" after "Try Again"). It
@@ -100,7 +100,7 @@ public struct Toast: Identifiable, Sendable {
 /// - The UI shows the last `visibleLimit` (5) toasts (`visibleToasts`); older ones stay in `toasts`
 ///   so a sticky toast pushed out of view
 ///   reappears once newer ones clear.
-/// - Non-sticky toasts auto-dismiss 2.5 s (3.5 s if any toast has a dismiss button) after the LAST
+/// - Non-sticky toasts auto-dismiss 1.5 s (2.5 s if any toast has a dismiss button) after the LAST
 ///   add/remove. Hovering the stack pauses auto-dismiss; un-hovering restarts the full delay.
 /// - Hovering for 0.4 s reveals the "Clear all" capsule (`showsClearAll`).
 ///
@@ -113,8 +113,8 @@ public struct Toast: Identifiable, Sendable {
 @Observable
 public final class ToastCenter {
   public static let visibleLimit = 5
-  public static let dismissDelay: Duration = .milliseconds(2500)
-  public static let dismissDelayWithDismissButton: Duration = .milliseconds(3500)
+  public static let dismissDelay: Duration = .milliseconds(1500)
+  public static let dismissDelayWithDismissButton: Duration = .milliseconds(2500)
   public static let clearAllRevealDelay: Duration = .milliseconds(400)
 
   @ObservationIgnored private let scheduler: any ShellScheduler

@@ -58,6 +58,7 @@ constexpr char kMsgShown[] = "dew.shown";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
+constexpr char kMsgPageWidthFit[] = "dew.pageWidthFit";
 
 // Visible text sample (capped at 4000 chars) matching DewAgentRewriteScripts.pageText for Translator language detection
 // without attaching a DevTools session / V8 Inspector to the renderer process.
@@ -90,6 +91,218 @@ const char kLangSampleScript[] = R"JS((function(){
     return null;
   }
 })())JS";
+
+// Created on the first idle sample after load, never at document start. The native callback lives
+// in this closure only. A clean Actual Size reading releases the closure with no observers.
+const char kPageWidthFit[] = R"JS(
+(report => {
+  'use strict';
+  // Shift accessible media-query thresholds to compare the previous fit, current fit and
+  // Actual Size. Opaque stylesheets, container queries and script-only layouts provide no
+  // breakpoint signal here.
+  const widthQueryChanges = (previous, viewport, actual) => {
+    const offsets = [viewport - previous, viewport - actual].filter(offset => offset !== 0);
+    if (!offsets.length) return false;
+    const length = /[-+]?(?:\d*\.)?\d+(?:[a-z]+)?/.source;
+    const operator = /\s*(?::|<=?|>=?|=)\s*/.source;
+    const feature = new RegExp('\\(\\s*(?:(?:min-|max-)?width' + operator + length +
+      '|' + length + operator + 'width(?:' + operator + length + ')?)\\s*\\)', 'gi');
+    const value = new RegExp(length, 'gi');
+    const checked = new Set();
+    const changes = text => {
+      if (!text || checked.has(text)) return false;
+      checked.add(text);
+      return offsets.some(offset => {
+        const moved = text.replace(feature, part => part.replace(value, size =>
+          'calc(' + (Number(size) === 0 ? '0px' : size) + ' + ' + offset + 'px)'));
+        return moved !== text && matchMedia(text).matches !== matchMedia(moved).matches;
+      });
+    };
+    const rulesChange = rules => Array.from(rules).some(rule =>
+      (rule instanceof CSSMediaRule && changes(rule.media.mediaText)) ||
+      (rule instanceof CSSImportRule && sheetChanges(rule.styleSheet)) ||
+      (rule.cssRules && rulesChange(rule.cssRules)));
+    const sheetChanges = sheet => {
+      if (!sheet || sheet.disabled) return false;
+      if (sheet.media.mediaText && !matchMedia(sheet.media.mediaText).matches) return changes(sheet.media.mediaText);
+      if (changes(sheet.media.mediaText)) return true;
+      try { return rulesChange(sheet.cssRules); }
+      catch (error) {
+        if (error.name !== 'SecurityError') throw error;
+        return false;
+      }
+    };
+    return Array.from(document.styleSheets).some(sheetChanges) || document.adoptedStyleSheets.some(sheetChanges);
+  };
+  const doc = document;
+  let sizes, changes, idle, frame, quiet, tall, lastChange, lastReading, samplePending;
+  let lastTallCheck = -Infinity;
+  let observedChildren = [];
+  const sameViewport = reading => innerWidth === reading.width && innerHeight === reading.height &&
+    devicePixelRatio === reading.scale;
+  const geometry = () => {
+    if (doc !== document || doc.hidden || doc.readyState !== 'complete' || doc.fullscreenElement ||
+        !['text/html', 'application/xhtml+xml'].includes(doc.contentType) || visualViewport?.scale !== 1) return null;
+    return {width: innerWidth, height: innerHeight, scale: devicePixelRatio};
+  };
+  const read = (viewport, fitted) => {
+    const root = doc.scrollingElement;
+    if (!root || root.clientWidth < 1) return null;
+    const client = root.clientWidth, content = root.scrollWidth;
+    let locked = false;
+    if (content > client || fitted) {
+      const html = getComputedStyle(doc.documentElement).overflowX;
+      const overflow = html === 'visible' && doc.body ? getComputedStyle(doc.body).overflowX : html;
+      locked = overflow === 'hidden' || overflow === 'clip';
+    }
+    return {...viewport, client, content, locked};
+  };
+  const cancel = () => {
+    if (idle !== undefined) cancelIdleCallback(idle);
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    clearTimeout(quiet);
+    clearTimeout(tall);
+    idle = frame = quiet = tall = undefined;
+    samplePending = false;
+  };
+  const stop = () => {
+    cancel();
+    sizes?.disconnect();
+    changes?.disconnect();
+    sizes = changes = undefined;
+    observedChildren = [];
+    lastReading = undefined;
+    window.removeEventListener('pagehide', pageHidden);
+  };
+  const pageHidden = () => {
+    stop();
+    report(0, 0, 0, 0, 0, false, false, 0);
+  };
+  const recheck = () => {
+    quiet = undefined;
+    if (!lastReading || samplePending || !sameViewport(lastReading)) return;
+    const remaining = 120 - (performance.now() - lastChange);
+    if (remaining > 0) {
+      quiet = setTimeout(recheck, remaining);
+      return;
+    }
+    if (idle !== undefined) return;
+    idle = requestIdleCallback(() => {
+      idle = undefined;
+      if (!lastReading || !sameViewport(lastReading) || !geometry()) return;
+      const reading = read(lastReading, true);
+      if (reading && (reading.content - reading.client !== lastReading.content - lastReading.client ||
+          reading.locked !== lastReading.locked)) {
+        lastReading = reading;
+        report(0, 0, 0, 0, 0, false, true, 0);
+      }
+    }, {timeout: 300});
+  };
+  const layoutChanged = () => {
+    // Pane motion and our own zoom changes are already handled by the browser.
+    if (!lastReading || samplePending || !sameViewport(lastReading)) return;
+    lastChange = performance.now();
+    if (quiet === undefined) quiet = setTimeout(recheck, 120);
+  };
+  // A box that only grows taller (a feed) can still carry a deeper child that grows wider, such as
+  // an auto-width image. Throttle that check to at most one every 2 s, never per frame; a growth while
+  // the timer waits is covered by it.
+  const grewTaller = () => {
+    if (tall !== undefined) return;
+    tall = setTimeout(() => {
+      tall = undefined;
+      lastTallCheck = performance.now();
+      layoutChanged();
+    }, Math.max(0, 2000 - (performance.now() - lastTallCheck)));
+  };
+  const observeChildren = () => {
+    const next = [];
+    // An out-of-flow ad can change scrollWidth without changing either root box. Watch a bounded
+    // set of body children on already overflowing pages, without traversing the feed.
+    for (let child = doc.body?.firstElementChild; child && next.length < 16; child = child.nextElementSibling) {
+      next.push(child);
+      if (!observedChildren.includes(child)) sizes.observe(child, {box: 'border-box'});
+    }
+    for (const child of observedChildren) if (!next.includes(child)) sizes.unobserve(child);
+    observedChildren = next;
+  };
+  const observe = () => {
+    if (sizes) return;
+    const boxes = new WeakMap();
+    sizes = new ResizeObserver(entries => {
+      let widthChanged = false, heightChanged = false;
+      for (const {target, borderBoxSize, contentRect} of entries) {
+        // Physical sizes of both boxes: padding or a border can move either one alone (a padded child
+        // widens its border box; a padded fixed-width body narrows its content box). A logical inline size
+        // is the height in vertical writing modes; the mode is read once, when the box is first seen.
+        const seen = boxes.get(target);
+        const vertical = seen ? seen.vertical : !getComputedStyle(target).writingMode.startsWith('horizontal');
+        const border = borderBoxSize?.[0];
+        const box = {vertical, width: contentRect.width, height: contentRect.height,
+                     borderWidth: border ? (vertical ? border.blockSize : border.inlineSize) : contentRect.width,
+                     borderHeight: border ? (vertical ? border.inlineSize : border.blockSize) : contentRect.height};
+        if (seen && (seen.width !== box.width || seen.borderWidth !== box.borderWidth)) widthChanged = true;
+        else if (seen && (seen.height !== box.height || seen.borderHeight !== box.borderHeight)) heightChanged = true;
+        boxes.set(target, box);
+      }
+      if (widthChanged) layoutChanged();
+      else if (heightChanged) grewTaller();
+    });
+    sizes.observe(doc.documentElement);
+    if (doc.body) sizes.observe(doc.body);
+    observeChildren();
+    // Track scroll-lock changes on the root and direct body inserts only. No subtree observer.
+    changes = new MutationObserver(records => {
+      if (records.some(record => record.type === 'childList')) observeChildren();
+      layoutChanged();
+    });
+    const attributes = {attributes: true, attributeFilter: ['class', 'style', 'hidden']};
+    changes.observe(doc.documentElement, attributes);
+    if (doc.body) changes.observe(doc.body, {...attributes, childList: true});
+  };
+
+  return (query, expectedScale, width, height, actualWidth, fitted, previousWidth) => {
+    if (!query) { stop(); return; }
+    cancel();
+    window.addEventListener('pagehide', pageHidden, {once: true});
+    samplePending = true;
+    const expires = performance.now() + 300;
+    const schedule = () => { idle = requestIdleCallback(sample, {timeout: 300}); };
+    const sample = () => {
+      idle = undefined;
+      const viewport = geometry();
+      if (viewport && (Math.abs(viewport.width - width) > 2 || Math.abs(viewport.height - height) > 2 ||
+          (expectedScale && Math.abs(viewport.scale - expectedScale) > 0.003)) && performance.now() < expires) {
+        frame = requestAnimationFrame(() => { frame = undefined; schedule(); });
+        return;
+      }
+      samplePending = false;
+      const matched = viewport && Math.abs(viewport.width - width) <= 2 && Math.abs(viewport.height - height) <= 2 &&
+        (!expectedScale || Math.abs(viewport.scale - expectedScale) <= 0.003);
+      const reading = matched ? read(viewport, fitted) : null;
+      if (!reading) {
+        if (!sizes) stop();
+        report(query, 0, 0, 0, 0, false, Boolean(sizes), 0);
+        return;
+      }
+      const keep = fitted || reading.content > reading.client;
+      if (keep) {
+        lastReading = reading;
+        observe();
+      } else {
+        stop();
+      }
+      let responsive = false;
+      if (!reading.locked && actualWidth > 0 && previousWidth > 0) {
+        try { responsive = widthQueryChanges(previousWidth, reading.width, actualWidth); }
+        catch (_) { /* An unreadable query does not invalidate the width sample. */ }
+      }
+      report(query, reading.locked ? 1 : 2, reading.client, reading.content, reading.scale, responsive, keep, reading.width);
+    };
+    schedule();
+  };
+})
+)JS";
 
 // Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
 // of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
@@ -3696,6 +3909,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it != print_holds_.end() && it->second.context->IsSame(context)) {
       print_holds_.erase(it);
     }
+    auto width_fit = frame ? width_fits_.find(frame->GetIdentifier().ToString()) : width_fits_.end();
+    if (width_fit != width_fits_.end() && width_fit->second.context->IsSame(context)) {
+      width_fits_.erase(width_fit);
+    }
     auto gate = frame ? passkey_gates_.find(frame->GetIdentifier().ToString()) : passkey_gates_.end();
     if (gate != passkey_gates_.end() && gate->second->IsSame(context)) {
       passkey_gates_.erase(gate);
@@ -4131,6 +4348,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       frame->SendProcessMessage(PID_BROWSER, reply);
       return true;
     }
+    if (name == kMsgPageWidthFit && source_process == PID_BROWSER) {
+      HandleWidthFit(frame, message->GetArgumentList());
+      return true;
+    }
     if (name == kMsgLangSample && frame) {
       const int query = message->GetArgumentList()->GetInt(0);
       bool ok = false;
@@ -4159,6 +4380,110 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
  private:
+  struct WidthFitControl {
+    int ticket;
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> action;
+  };
+
+  static void SendWidthFit(CefRefPtr<CefFrame> frame, int ticket, int query, int status = 0,
+                           int viewport = 0, int content = 0, double scale = 0, bool responsive = false,
+                           bool observing = false, int cssWidth = 0) {
+    if (!frame->IsValid()) {
+      return;
+    }
+    auto message = CefProcessMessage::Create(kMsgPageWidthFit);
+    auto args = message->GetArgumentList();
+    args->SetInt(0, ticket);
+    args->SetInt(1, query);
+    args->SetInt(2, status);
+    args->SetInt(3, viewport);
+    args->SetInt(4, content);
+    args->SetDouble(5, scale);
+    args->SetBool(6, responsive);
+    args->SetBool(7, observing);
+    args->SetInt(8, cssWidth);
+    frame->SendProcessMessage(PID_BROWSER, message);
+  }
+
+  void StopWidthFit(std::map<std::string, WidthFitControl>::iterator it) {
+    const WidthFitControl control = it->second;
+    width_fits_.erase(it);
+    if (control.context->IsValid() && control.context->Enter()) {
+      control.action->ExecuteFunction(nullptr, {CefV8Value::CreateInt(0)});
+      control.context->Exit();
+    }
+  }
+
+  void HandleWidthFit(CefRefPtr<CefFrame> frame, CefRefPtr<CefListValue> args) {
+    if (!frame || !frame->IsValid() || !frame->IsMain() || !args || args->GetSize() < 2) {
+      return;
+    }
+    const int ticket = args->GetInt(0);
+    const int query = args->GetInt(1);
+    const std::string key = frame->GetIdentifier().ToString();
+    auto it = width_fits_.find(key);
+    if (!query) {
+      if (it != width_fits_.end() && it->second.ticket == ticket) {
+        StopWidthFit(it);
+      }
+      return;
+    }
+    if (args->GetSize() != 8) {
+      return;
+    }
+    CefRefPtr<CefV8Context> context = frame->GetV8Context();
+    if (!context || !context->IsValid()) {
+      SendWidthFit(frame, ticket, query);
+      return;
+    }
+    if (it != width_fits_.end() && (it->second.ticket != ticket || !it->second.context->IsSame(context))) {
+      StopWidthFit(it);
+      it = width_fits_.end();
+    }
+    if (!context->Enter()) {
+      SendWidthFit(frame, ticket, query);
+      return;
+    }
+    if (it == width_fits_.end()) {
+      CefRefPtr<CefV8Value> factory;
+      CefRefPtr<CefV8Exception> exception;
+      if (context->Eval(kPageWidthFit, "", 1, factory, exception) && factory && factory->IsFunction()) {
+        auto report = CefV8Value::CreateFunction("reportWidth", new PrintHoldNative(
+            [this, frame, key, ticket](const CefV8ValueList& values) -> CefRefPtr<CefV8Value> {
+              auto live = width_fits_.find(key);
+              if (live == width_fits_.end() || live->second.ticket != ticket || values.size() != 8) {
+                return nullptr;
+              }
+              SendWidthFit(frame, ticket, values[0]->GetIntValue(), values[1]->GetIntValue(),
+                           values[2]->GetIntValue(), values[3]->GetIntValue(), values[4]->GetDoubleValue(),
+                           values[5]->GetBoolValue(), values[6]->GetBoolValue(), values[7]->GetIntValue());
+              if (!values[6]->GetBoolValue()) {
+                width_fits_.erase(live);  // clean page or pagehide: no observer or pending task
+              }
+              return nullptr;
+            }));
+        auto action = factory->ExecuteFunction(nullptr, {report});
+        if (action && action->IsFunction()) {
+          it = width_fits_.emplace(key, WidthFitControl{ticket, context, action}).first;
+        }
+      }
+    }
+    bool started = false;
+    if (it != width_fits_.end()) {
+      const auto action = it->second.action;
+      started = action->ExecuteFunction(nullptr, {
+          CefV8Value::CreateInt(query), CefV8Value::CreateDouble(args->GetDouble(2)),
+          CefV8Value::CreateDouble(args->GetDouble(3)), CefV8Value::CreateDouble(args->GetDouble(4)),
+          CefV8Value::CreateInt(args->GetInt(5)), CefV8Value::CreateBool(args->GetBool(6)),
+          CefV8Value::CreateInt(args->GetInt(7))}) != nullptr;
+    }
+    context->Exit();
+    if (!started) {
+      SendWidthFit(frame, ticket, query);
+    }
+  }
+
   std::shared_ptr<const std::vector<UserScript>> SharedScripts(int version, CefRefPtr<CefListValue> list) {
     if (version >= 0 && version == cached_scripts_version_ && cached_scripts_) {
       return cached_scripts_;
@@ -4661,6 +4986,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     CefRefPtr<CefV8Value> act;
   };
   std::map<std::string, MediaControl> media_controls_;
+  std::map<std::string, WidthFitControl> width_fits_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_media_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
   std::map<std::string, PendingFields> pending_fields_;
