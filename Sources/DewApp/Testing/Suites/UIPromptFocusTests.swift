@@ -100,7 +100,8 @@ extension UISuites {
       _ = try await ctx.js(browser, "(document.body.innerHTML = '<input id=\"f\">', document.getElementById('f').focus(), true)")
       @MainActor func pageHasKeyboard() -> Bool { w.firstResponder.map { app.webArea(containing: $0) != nil } ?? false }
       for (label, pageHadIt) in [("the page had it", true), ("the window had it", false)] {
-        if pageHadIt { browser.focusContent() } else { w.makeFirstResponder(nil) }
+        // The window holding it: as a surface of Dew's keeping it there (the page would take it back, `KeyboardHome`).
+        if pageHadIt { browser.focusContent() } else { KeyboardHome.shared.keepOnWindow(w, by: try ctx.unwrap(w.contentView, "the content view")) }
         await ctx.sleep(0.2)
         let answer = pageHadIt ? "one" : "two"
         _ = try await ctx.js(browser, """

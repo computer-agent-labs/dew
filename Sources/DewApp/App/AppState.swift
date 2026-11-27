@@ -995,7 +995,7 @@ final class AppState {
   /// and ended here ~150 ms after the popup had taken the keyboard focus — the page took it back, and typing into the
   /// popup's field (a password manager's search) ran Dew single-key shortcuts on the page instead. Switching pages
   /// with the popup still docked focuses the new page, as before.
-  private func focusDisplayedPage() {
+  func focusDisplayedPage() {
     focusWhenKey = false
     guard !requiresSignIn, onboarding == nil, !isAnyModalShowing, !buttonEditing.isEditing,
           sidebar.renamingTabID == nil, sidebar.renamingFolderItemID == nil,

@@ -174,6 +174,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    // The keyboard goes back to the page whenever nothing has it (design rule M12); started once, for every Dew window.
+    KeyboardHome.shared.install()
     LaunchMarks.mark("controller.windowSet")
     restoreFrame(saved, alreadySized: !contentFirst, expectedFrame: initialFrame)
     launchFrame = (saved, window.frame)
