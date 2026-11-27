@@ -644,10 +644,18 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
     }
     const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
     CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
-    if (CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before)) {
+    CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before);
+    if (zeroed) {
       context->SetWebsiteSetting(site, CefString(), type, zeroed);
     }
     prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+    // The design rests on Chrome counting inside `Continue` (CEF runs the callback at once once it's attached). If an
+    // engine update ever posts it instead, the count would land after the put-back: say so in the log.
+    CefRefPtr<CefValue> after = context->GetWebsiteSetting(site, CefString(), type);
+    CefRefPtr<CefValue> expected = zeroed ? zeroed : before;
+    if ((!after && !expected) || (after && expected && after->IsEqual(expected))) {
+      Log("uncounted dismiss: Chrome did not count in the task (prompt %llu)", (unsigned long long)request.promptId);
+    }
     // nullptr: the site had no record; setting none removes the one this dismissal made.
     context->SetWebsiteSetting(site, CefString(), type, before);
   }));
