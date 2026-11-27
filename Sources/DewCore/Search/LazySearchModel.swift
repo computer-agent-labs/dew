@@ -443,7 +443,18 @@ public final class LazySearchModel {
   /// Inline-completion candidates: ranked domains, then the search engine's suggestions (disabled under filters).
   public var autoCompleteSuggestions: [String] {
     // Site Search and Ask take what's typed as it is: no site to complete.
-    filterValue?.hasSeparateStructure == true || siteSearch != nil ? [] : snapshot.domains + searchSuggestions
+    if filterValue?.hasSeparateStructure == true || siteSearch != nil { return [] }
+    // A keyword Tab opens, typed exactly ("ft", "slack", "agents"), completes to a site only: the engine's suggestion
+    // ("ftx") would be the Search row's query and its grey text, and take Tab and ⏎ from the keyword.
+    // Any other text ("f", "ftx", "ft c") keeps them.
+    return typedIsKeyword ? snapshot.domains : snapshot.domains + searchSuggestions
+  }
+
+  /// What's typed is exactly a keyword Tab opens (`mode(forKeyword:)`, under `keywordMode`'s guards).
+  private var typedIsKeyword: Bool {
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    guard filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return false }
+    return mode(forKeyword: typed) != nil
   }
 
   public var placeholder: String {
@@ -1386,6 +1397,9 @@ public final class LazySearchModel {
       self.searchSuggestions = suggestions
     }
   }
+
+  /// Tests: the engine's suggestions for the current text have arrived (or none were asked for).
+  func suggestionsArrived() async { await suggestionsTask?.value }
 
   /// Whether Hindsight keeps page text (History searches it, or offers it when a search finds nothing).
   public var keepsPageText: Bool { env.context.hindsight?.preferences.settings.isOn == true }

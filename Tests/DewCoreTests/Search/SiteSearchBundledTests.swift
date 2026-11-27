@@ -12,10 +12,10 @@ final class SiteSearchBundledTests: XCTestCase {
     env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
   }
 
-  private func makeModel() -> LazySearchModel {
+  private func makeModel(suggestions: any SearchSuggestionsFetching = NoSuggestionsClient()) -> LazySearchModel {
     let request = LazySearchRequest()
     env.modals.present(.lazySearch(request))
-    return LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+    return LazySearchModel(env: env, request: request, suggestionsClient: suggestions)
   }
 
   /// Every entry of the file is used: none is dropped for a bad keyword or address, so a mistake in it fails here.
@@ -118,7 +118,7 @@ final class SiteSearchBundledTests: XCTestCase {
     let learned = SiteSearch.learned(from: [HistoryEntry(url: URL(string: "https://docs.alpha.example/search?q=a")!, lastVisitTitle: "A", visitScore: 500)])
     XCTAssertEqual(learned.first?.category, SiteSearch.learnedCategory)
     XCTAssertTrue(LazySearchModel.isListedSite(.site(try! XCTUnwrap(learned.first))))
-    XCTAssertFalse(SiteSearchPreferencesView.builtInGroups(matching: "").contains { $0.sites.contains { $0.category == SiteSearch.learnedCategory } })
+    XCTAssertFalse(SiteSearch.settingsGroups(matching: "").contains { $0.sites.contains { $0.category == SiteSearch.learnedCategory } })
   }
 
   /// A shipped site's name that's a short word ("the", "best") adds no row; its keyword still does.
@@ -134,15 +134,15 @@ final class SiteSearchBundledTests: XCTestCase {
 
   /// Settings groups the built-in keywords and finds one by name or keyword.
   func testSettingsGroupsAndFindsThem() {
-    let all = SiteSearchPreferencesView.builtInGroups(matching: "")
+    let all = SiteSearch.settingsGroups(matching: "")
     XCTAssertEqual(all.first?.title, "Popular")
     XCTAssertTrue(all.contains { $0.title == "Search engines" })
     XCTAssertEqual(all.reduce(0) { $0 + $1.sites.count }, SiteSearch.builtIn.count, "each once")
-    let bing = SiteSearchPreferencesView.builtInGroups(matching: "Bin")
+    let bing = SiteSearch.settingsGroups(matching: "Bin")
     XCTAssertTrue(bing.first { $0.title == "Search engines" }?.sites.contains { $0.name == "Bing" } == true, "found by name")
     XCTAssertTrue(bing.allSatisfy { $0.sites.allSatisfy { $0.name.lowercased().contains("bin") || $0.keyword.contains("bin") } })
-    XCTAssertEqual(SiteSearchPreferencesView.builtInGroups(matching: "ddg").first?.sites.first?.name, "DuckDuckGo", "and by keyword")
-    XCTAssertTrue(SiteSearchPreferencesView.builtInGroups(matching: "zzqx").isEmpty)
+    XCTAssertEqual(SiteSearch.settingsGroups(matching: "ddg").first?.sites.first?.name, "DuckDuckGo", "and by keyword")
+    XCTAssertTrue(SiteSearch.settingsGroups(matching: "zzqx").isEmpty)
   }
 
   /// About 250 popular sites with their own search ship with Dew, in Settings' groups.
@@ -166,12 +166,31 @@ final class SiteSearchBundledTests: XCTestCase {
 
   /// A shipped keyword with nothing to complete: Tab searches its site. With a grey completion from a row without a
   /// search, Tab completes it instead ("ft" isn't the Financial Times while ftp.example.org completes).
-  func testAShippedKeywordGivesWayToCompletion() {
+  func testAShippedKeywordGivesWayToCompletion() async {
     let plain = makeModel()
     plain.searchText = "ebay"
     XCTAssertTrue(plain.ghostText.completion.isEmpty)
     XCTAssertTrue(plain.handleTab())
     XCTAssertEqual(plain.siteSearch?.name, "eBay")
+
+    // The engine's suggestion for a keyword typed exactly ("ft" → "ftx") isn't an address: the field completes nothing,
+    // so the Search row searches "ft" and Tab opens the keyword's search. Any other text ("f", "ftx") keeps it.
+    for (typed, suggestion, kept) in [("ft", "ftx", false), ("f", "ftx", true), ("ftx", "ftx news", true)] {
+      let suggested = makeModel(suggestions: FixedSuggestions(["f": ["ftx"], "ft": ["ftx"], "ftx": ["ftx news"]]))
+      suggested.suggestionsDebounce = 0
+      suggested.searchText = typed
+      await suggested.suggestionsArrived()
+      XCTAssertEqual(suggested.searchSuggestions, [suggestion], typed)
+      XCTAssertEqual(suggested.autoCompleteSuggestions.contains(suggestion), kept, typed)
+      guard !kept else { continue }
+      // What the field takes: the first candidate starting with what's typed.
+      suggested.setAutocompleteSuggestion(suggested.autoCompleteSuggestions.first { $0.hasPrefix(typed) && $0 != typed })
+      XCTAssertNil(suggested.currentAutocompleteSuggestion)
+      XCTAssertTrue(suggested.ghostText.completion.isEmpty)
+      XCTAssertEqual(suggested.flatOptions.first { $0.id == "Search|query" }?.action, .search(query: "ft"))
+      XCTAssertTrue(suggested.handleTab())
+      XCTAssertEqual(suggested.siteSearch?.name, "Financial Times")
+    }
 
     context.history.append(HistoryEntry(url: URL(string: "https://ftp.example.org/files")!, lastVisitTitle: "Files", visitScore: 900, lastVisit: Date()))
     let completing = makeModel()
@@ -208,4 +227,11 @@ final class SiteSearchBundledTests: XCTestCase {
     XCTAssertTrue(whole.handleTab())
     XCTAssertEqual(whole.siteSearch?.name, "eBay")
   }
+}
+
+/// The engine's suggestions, fixed per query.
+struct FixedSuggestions: SearchSuggestionsFetching {
+  let answers: [String: [String]]
+  init(_ answers: [String: [String]]) { self.answers = answers }
+  func suggestions(for query: String) async throws -> [String] { answers[query] ?? [] }
 }
