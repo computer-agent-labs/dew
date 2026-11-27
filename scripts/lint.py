@@ -53,7 +53,17 @@
    time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
    new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
    without remaking the tables. Checked for the checkout's own tools.
-10. No label ends in "…". A button, menu item, picker choice,
+10. No harness function body declares a type (`struct`, `enum`, `class`, `actor`) under Sources/DewApp/Testing or
+   Sources/DewTwin/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
+   (Swift's emit-module job), and that job skips function bodies only when they declare no type, so one local
+   `final class Flag` kept a whole 3,000-line suite function, closures and all, in every build. Hoisting the suites'
+   102 local types took a one-line edit's emit-module, in today's app and the twin, from 50–110 s to 19–38 s (a test Mac,
+   2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
+   `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
+11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
+   `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
+   as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
+12. No label ends in "…". A button, menu item, picker choice,
     command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
     `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
     it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
@@ -151,6 +161,68 @@ HARNESS_ROOT = "DewApp/Testing/"
 # The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
 HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
 HARNESS_DEPTH = 2
+# 10. Local types in the harness: a type declaration, and a declaration that opens a type's scope (members inside it
+# aren't in a body). `class var`, `class func`, `class override func` and the like are members, not types.
+NOT_A_TYPE = r"(?!(?:var|let|func|subscript|init|override|required|convenience|final|dynamic|nonisolated)\b)"
+DECL_PREFIX = r"(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package|final|open|indirect|nonisolated|static)\s+)*"
+LOCAL_TYPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor)\s+" + NOT_A_TYPE + r"([A-Z_]\w*)")
+TYPE_SCOPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor|extension|protocol)\s+" + NOT_A_TYPE + r"[\w.]")
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def harness_local_types(rel, lines):
+    """Types declared inside a function, closure or accessor body in a harness file: (rel, line, code, why)."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    found = []
+    scopes = []  # (indent, opens a type's scope) of the code lines still open above
+    in_string = in_comment = False
+    for i, line in enumerate(lines):
+        if in_string:
+            in_string = line.count('"""') % 2 == 0
+            continue
+        if in_comment:
+            in_comment = "*/" not in line
+            continue
+        code = line.strip(WHITESPACES)
+        if code.startswith("/*"):
+            in_comment = "*/" not in code[2:]
+            continue
+        # Compiler directives (`#if`, `#endif`); a raw string's `#"""` is code, and opens the string below.
+        if not code or code.startswith("//") or re.match(r"#[A-Za-z]", code):
+            continue
+        ind = indent_of(line)
+        while scopes and scopes[-1][0] >= ind:
+            scopes.pop()
+        m = LOCAL_TYPE.match(line)
+        if m and scopes and not scopes[-1][1]:
+            found.append((rel, i + 1, code, f"a type declared inside a function body (`{m.group(2)}`): put it at file "
+                          "scope as `private`. Swift's emit-module skips a body only when it declares no type, so this "
+                          "body is type-checked in every build"))
+        scopes.append((ind, bool(TYPE_SCOPE.match(line))))
+        if code_of(line).count('"""') % 2 == 1:
+            in_string = True
+    return found
+
+# 11. The harness's view of the app.
+HARNESS_IMPORT = ["#if DEW_HARNESS_BUNDLE", "@testable import Dew", "#endif"]
+OTHER_IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s")
+
+def harness_import(rel, lines):
+    """A harness file without the guarded `@testable import Dew` above its other imports."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    first = next((i for i, line in enumerate(lines) if OTHER_IMPORT.match(line) and line.strip() != HARNESS_IMPORT[1]), len(lines))
+    head = [line.strip() for line in lines[:first]]
+    if any(head[i:i + 3] == HARNESS_IMPORT for i in range(len(head))):
+        return []
+    return [(rel, first + 1 if first < len(lines) else 1, lines[first].strip() if first < len(lines) else rel,
+             "a harness file sees the app through `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above "
+             "its other imports: Debug compiles the harness as a module of its own (DewHarness)")]
+
 # 7. Labels: a literal right after one of these is the control's own title.
 LABEL_START = re.compile("|".join([
     r'\b(Button|Label|Menu|TextField|SecureField|Toggle|Picker|SettingsButton|DewChoice)\(\s*"',
@@ -385,6 +457,8 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += panel_keys(rel, lines)
         findings += test_switches(rel, lines)
         findings += harness_depth(rel)
+        findings += harness_local_types(rel, lines)
+        findings += harness_import(rel, lines)
         findings += label_dots(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
@@ -450,6 +524,7 @@ def main(argv=None):
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
+                                                 "no type declared in a harness function body, harness files import the app guarded, "
                                                  "no label ending in an ellipsis).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)

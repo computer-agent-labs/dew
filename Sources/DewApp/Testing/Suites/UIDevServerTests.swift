@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class StopTimes { var stopping: TimeInterval?; var returned: TimeInterval? }
 
 /// Dev servers Dew runs, against a real `npm run dev`: a project folder made for
 /// the test whose dev script is a small Node server that starts a child of its own (as watchers do). The refused page
@@ -108,7 +113,10 @@ extension UISuites {
 
       // The first Start shows the command and asks.
       ctx.expect(!servers.memory.hasAgreed(plan.agreement, in: real.path), "not agreed yet")
-      await E2EInput.click(at: NSPoint(x: start.midX, y: start.midY), in: w)
+      // It fades in.
+      try await ctx.expectMotion(w, "pixel/local-projects/refused/agreement", of: "devServer.agreement", "the agreement's appearing", fade: .appears) {
+        await E2EInput.click(at: NSPoint(x: start.midX, y: start.midY), in: w)
+      }
       let runButton = try await settled("devServer.agreement.run", "Run")
       ctx.expect(servers.run(for: real) == nil, "nothing runs before the person agrees")
       ctx.expect(E2EViewFrames.frame("devServer.agreement.script", in: w) != nil, "the agreement shows the script's own text")
@@ -227,7 +235,6 @@ extension UISuites {
       let npm2 = try ctx.unwrap(servers.run(for: real)?.pid, "npm's pid again")
       let stop = try await ctx.visibleControl("devServer.drawer.stop", in: w, "Stop")
       // Its timings, to tell a lost click (never `.stopping`) from a process Stop missed (stop() returned, one left).
-      final class StopTimes { var stopping: TimeInterval?; var returned: TimeInterval? }
       func seconds(_ value: TimeInterval?) -> String {
         guard let value else { return "never" }
         return String(format: "%.2f s", value)

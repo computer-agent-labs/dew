@@ -247,9 +247,9 @@ public enum HintCatalogue {
       id: .quick, priority: 4, style: .card, anchor: .quickButton, on: [.quickLookupDone],
       trigger: .all([.count(.quickLookupDone, atLeast: 2, within: .session), .flag(.regularWorkspace)]),
       mastery: [.quickOpened], masteryCommands: [.goToQuick], command: .goToQuick,
-      copy: HintCopy(icon: "bolt", title: "Quick lookups",
-                     body: "A scratchpad for one-off checks so your workspaces stay tidy. Press {keys} for **Quick**.",
-                     bodyWithoutKey: "A scratchpad for one-off checks so your workspaces stay tidy. **Click Quick** below.")),
+      copy: HintCopy(icon: "bolt", title: Workspace.quickTitle,
+                     body: "A place for loose pages so your workspaces stay tidy. Press {keys} for **\(Workspace.quickTitle)**.",
+                     bodyWithoutKey: "A place for loose pages so your workspaces stay tidy. **Click \(Workspace.quickTitle)** below.")),
     // The page list no longer fits the sidebar: a folder when one site has three loose pages or more.
     HintDefinition(
       id: .folder, priority: 4, style: .card, anchor: .folderTarget, on: [.pageOpened],
@@ -279,7 +279,7 @@ public enum HintCatalogue {
       trigger: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
       mastery: [.agentsHubOpened], byUse: 90 * 60,
       netNeeds: .all([.flag(.hasConnectedAgent), .flag(.regularWorkspace)]),
-      copy: HintCopy(icon: "terminal", title: "Open the Agents hub",
+      copy: HintCopy(icon: "terminal", title: "Open \(Workspace.agentsTitle)",
                      body: "Run Claude Code, Codex, and Dew Agent threads with their own pages right here. Click below to open it.")),
     // Inside Agents hub A: anchored beside + New chat.
     HintDefinition(
@@ -416,12 +416,12 @@ public enum HintCatalogue {
       mastery: [.quickOpened, .agentsHubOpened, .sharedWithMeOpened], byUse: 60 * 60,
       netNeeds: .flag(.regularWorkspace), repeatsStep: .workspaces,
       copy: HintCopy(icon: "rectangle.3.group", title: "Your workspaces vs Dew’s",
-                     body: "Quick, Agents, and Shared with me live below. Click your workspace name up top to see all your workspaces.")),
-    // Shared with me: appears the first time a shared page or routed external link unhides the tile.
+                     body: "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) live below. Click your workspace name up top to see yours.")),
+    // External links: appears the first time a shared page or routed external link unhides the tile.
     HintDefinition(
       id: .sharedWithMe, priority: 4, style: .card, anchor: .sharedWithMeButton, on: [.sharedPageArrived],
       mastery: [.sharedWithMeOpened],
-      copy: HintCopy(icon: "tray.and.arrow.down", title: "Shared with me",
+      copy: HintCopy(icon: "tray.and.arrow.down", title: Workspace.sharedWithMeTitle,
                      body: "Links sent or routed here appear in this workspace. It hides again once it’s empty.")),
     // Split screen: flipping back and forth between two pages (beats Recent Pages at priority 4 > 3).
     HintDefinition(
@@ -511,8 +511,8 @@ public enum HintCatalogue {
   /// Column-mode adaptation for `.workspace` tip copy (leads with Quick/Agents/Shared with me since the card points below).
   public static func workspaceTipBody(row: Bool) -> String {
     row
-      ? "Quick, Agents, and Shared with me live below. Click your workspace name up top to see all your workspaces."
-      : "Quick, Agents, and Shared with me here come with Dew. Your own workspaces live in the sidebar."
+      ? "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) live below. Click your workspace name up top to see yours."
+      : "\(Workspace.quickTitle), \(Workspace.agentsTitle), and \(Workspace.sharedWithMeTitle) here come with Dew. Your own workspaces live in the sidebar."
   }
 }
 
@@ -601,13 +601,33 @@ public struct TourCopy: Sendable, Equatable {
 public enum TourScript {
   /// What the practice page the first step asks for is called (its title, and what the card says to type).
   public static let practicePage = "Page two"
-  /// Pill shown over Lazy Search while `.workspaces` hops into an empty Quick that will return on Esc.
-  public static let quickEmptyPill = "This is Quick, Dew's scratchpad. Esc takes you back."
-  /// Pill shown over Lazy Search while `.workspaces` hops into Quick when Esc will stay in Quick (pages already there).
-  public static let quickOccupiedPill = "This is Quick, Dew's scratchpad. Esc closes search."
+  /// Pill shown over Lazy Search while `.workspaces` hops into an empty Junk drawer that will return on Esc.
+  public static let quickEmptyPill = "This is \(Workspace.quickTitle), for loose pages. Esc takes you back."
+  /// Pill shown over Lazy Search while `.workspaces` hops into Junk drawer when Esc will stay there (pages already there).
+  public static let quickOccupiedPill = "This is \(Workspace.quickTitle), for loose pages. Esc closes search."
   /// A step's words at their longest: more than a hint's (`HintCatalogue.bodyLimit`), since a step says what the thing
   /// is for before what to do.
   public static let bodyLimit = 150
+
+  /// The steps whose controls are in the sidebar: the sidebar's parts, Done, Workspaces (both halves: Quick below and
+  /// the way back), and the workspace row and Two things at once. Lazy Search's 🔍 moves to the top bar with the sidebar
+  /// closed; Dew Agent's steps and the last card point at nothing in it.
+  public static func needsSidebar(_ step: TourStep) -> Bool {
+    switch step {
+    case .sidebar, .done, .workspaceRow, .workspaces, .split: true
+    case .lazySearch, .askDew, .dewAgentSetup, .finale: false
+    }
+  }
+
+  /// `step`'s card with the sidebar closed, or only peeking out at the window's edge: its title
+  /// stays, and it rings the top bar's sidebar button and asks for the sidebar back. Its main button opens it
+  /// (`TourCardModel.needsSidebar`). A step done by key meanwhile still counts.
+  public static func openSidebar(_ step: TourCopy) -> TourCopy {
+    let ask = "Open the sidebar to go on."
+    return TourCopy(subtitle: step.subtitle, title: step.title, body: "\(ask) Press {keys}, or click its button.",
+                    bodyWithoutKey: "\(ask) Click its button.", bodyWithoutControl: ask,
+                    command: .toggleLeftPanel, anchor: .sidebarToggle)
+  }
 
   /// `dewAgent`: Ask Dew is on (Settings › AI); off, the tour has no Dew Agent step and its last card doesn't name it.
   /// `row`: the workspaces are a row that opens from the workspace's name (Classic sidebar off), not a column.
@@ -668,18 +688,18 @@ public enum TourScript {
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
-      let awayTitle = awayInQuick ? "Quick" : "Workspaces"
+      let awayTitle = awayInQuick ? Workspace.quickTitle : "Workspaces"
       let away: String
       let awayWithoutKey: String
       if awayInQuick {
-        away = "This is Quick, Dew's scratchpad (Agents and Shared with me live down here too). Click your workspace up top or press {keys2} to go back."
-        awayWithoutKey = "This is Quick, Dew's scratchpad (Agents and Shared with me live down here too). Click your workspace up top to go back."
+        away = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too). Click your workspace up top or press {keys2} to go back."
+        awayWithoutKey = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too). Click your workspace up top to go back."
       } else {
         let whereOwn = row ? "up here" : "in the sidebar"
-        away = "That's another workspace \(whereOwn), while Quick and Agents live below. Click your starting workspace or press {keys2} to go back."
-        awayWithoutKey = "That's another workspace \(whereOwn), while Quick and Agents live below. Click your starting workspace to go back."
+        away = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace or press {keys2} to go back."
+        awayWithoutKey = "That's another workspace \(whereOwn), while \(Workspace.quickTitle) and \(Workspace.agentsTitle) live below. Click your starting workspace to go back."
       }
-      let demo = "This is Quick, Dew's scratchpad (Agents and Shared with me live down here too)."
+      let demo = "This is \(Workspace.quickTitle), for loose pages (\(Workspace.agentsTitle) and \(Workspace.sharedWithMeTitle) live down here too)."
       if row && !rowOpen {
         let openBody = cohort == .imported
           ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."
@@ -693,17 +713,16 @@ public enum TourScript {
         : "Your workspaces live here ({more} edits)."
       if quickInOtherWindow {
         let fallback = otherLocalWorkspace
-          ? "Quick and Agents below come with Dew. Switch workspaces or click Next."
-          : "Quick and Agents below come with Dew. Click Next."
+          ? "\(Workspace.quickTitle) and \(Workspace.agentsTitle) below come with Dew. Switch workspaces or click Next."
+          : "\(Workspace.quickTitle) and \(Workspace.agentsTitle) below come with Dew. Click Next."
         let text = "\(own) \(fallback)"
         return TourCopy(subtitle: "", title: awayTitle, body: text, bodyWithoutKey: text,
                         bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                         command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
-      let scratchpad = row ? "for a scratchpad." : "for Dew's scratchpad."
       return TourCopy(subtitle: "", title: awayTitle,
-                      body: "\(own) Press {keys} or click Quick below \(scratchpad)",
-                      bodyWithoutKey: "\(own) Click Quick below \(scratchpad)",
+                      body: "\(own) Press {keys} or click \(Workspace.quickTitle) below for loose pages.",
+                      bodyWithoutKey: "\(own) Click \(Workspace.quickTitle) below for loose pages.",
                       bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                       command: .goToQuick, command2: .previousWorkspace, anchor: .workspaceRow)
     case .split:

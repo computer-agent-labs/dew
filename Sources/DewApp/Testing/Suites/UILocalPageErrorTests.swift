@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Gaps { var worst = 0.0; var on = true }
 
 /// Errors on watched local pages, against a real server: a project whose page's
 /// script throws, with an inline source map pointing at the project's `src/App.tsx`. Nothing is counted until the card's
@@ -140,7 +145,6 @@ extension UISuites {
 
       // What keeping Runtime on costs a page: 20,000 console.log calls, watched and not.
       // The page's own timing, and Dew's main thread meanwhile (each watched console event reaches it and is parsed).
-      final class Gaps { var worst = 0.0; var on = true }
       @MainActor func bench(_ watched: Bool) async throws -> (page: Double, gap: Double) {
         app.localProjects.watchErrors(real, watched)
         let gaps = Gaps()

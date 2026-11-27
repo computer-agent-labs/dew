@@ -163,7 +163,7 @@ final class CommandSystem {
       self?.shelvesRewarm.schedule(after: 0.3) { [weak self] in self?.prewarmShelves() }
     }
 #if DEW_E2E
-    registerE2EDriverIfNeeded()
+    Harness.hooks?.registerCommandDriver(self)
 #endif
   }
 

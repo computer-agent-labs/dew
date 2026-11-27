@@ -256,7 +256,9 @@ public enum LiveSyncRecords {
     let archived = !library.workspaces.contains(ws)
     return [
       "incognito": .bool(false),
-      "title": LiveValue(ws.title),
+      // Quick keeps its legacy wire title ("Quick") so Macs on older builds don't ping-pong it against the local name
+      // ("Junk drawer", `Workspace.quickTitle`).
+      "title": LiveValue(ws.isQuick ? "Quick" : ws.title),
       "icon": LiveValue(ws.icon),
       "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
       "profile": LiveValue(ws.profileID),

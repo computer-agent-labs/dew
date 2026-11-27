@@ -31,12 +31,17 @@ class LintTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
 
-    def findings(self, rel, text):
-        """The findings for one file, as (line, code), floors off."""
-        self.write("Sources/" + rel, text)
+    def findings(self, rel, text, raw=False):
+        """The findings for one file, as (line, code), floors off. A harness file gets rule 11's guarded import on top
+        (its lines don't count) unless `raw`."""
+        head = ""
+        if not raw and rel.startswith(lint.HARNESS_ROOTS):
+            head = "".join(line + "\n" for line in lint.HARNESS_IMPORT)
+        self.write("Sources/" + rel, head + text)
         new, _, _, problems, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(problems, [])
-        return [(line, code) for _, line, code, _ in new]
+        shift = len(lint.HARNESS_IMPORT) if head else 0
+        return [(line - shift if line > shift else line, code) for _, line, code, _ in new]
 
     # 1. Tooltips.
 
@@ -189,6 +194,86 @@ class LintTests(unittest.TestCase):
                     "DewTwin/Testing/A.swift", "DewTwin/Other/Deep/C.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
+
+    # 10. Local types in the harness.
+
+    def test_a_type_in_a_harness_function_or_closure_body_fails(self):
+        text = ("extension UISuites {\n"
+                "  func addTests(_ s: E2ESuite) {\n"
+                "    s.test(\"a\") { ctx in\n"
+                "      @MainActor final class Seen { var on = false }\n"
+                "    }\n"
+                "    struct Step {\n"
+                "      var x = 1\n"
+                "    }\n"
+                "  }\n"
+                "}\n")
+        for root in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/A.swift"):
+            with self.subTest(root=root):
+                self.assertEqual(self.findings(root, text),
+                                 [(4, "@MainActor final class Seen { var on = false }"), (6, "struct Step {")])
+                os.remove(os.path.join(self.root, "Sources", root))
+
+    def test_a_raw_string_or_a_class_member_doesnt_hide_a_local_type(self):
+        # A line that is only `#"""` opens a raw string: its text isn't code, and its closing `"""#` doesn't open one.
+        raw = ("func run() {\n"
+               "  let js = \n"
+               "  #\"\"\"\n"
+               "  class Foo { constructor() {} }\n"
+               "  \"\"\"#\n"
+               "  struct After {}\n"
+               "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", raw), [(6, "struct After {}")])
+        os.remove(os.path.join(self.root, "Sources", "DewApp/Testing/Suites/A.swift"))
+        member = ("final class Suite: Base {\n"
+                  "  class override func run() {\n"
+                  "    struct Inside {}\n"
+                  "  }\n"
+                  "  class required init() {\n"
+                  "    enum Step { case a }\n"
+                  "  }\n"
+                  "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/B.swift", member),
+                         [(3, "struct Inside {}"), (6, "enum Step { case a }")])
+
+    def test_types_at_file_scope_nested_in_types_or_outside_the_harness_are_fine(self):
+        text = ("private final class Flag { var on = false }\n"
+                "extension UISuites where Base == Int {\n"
+                "  struct CommitPass { var time: Double }\n"
+                "  enum Way { case a\n"
+                "    struct Inner {}\n"
+                "  }\n"
+                "  class var shared: Int { 1 }\n"
+                "  func run() {\n"
+                "    let js = \"\"\"\n"
+                "    class Foo { constructor() {} }\n"
+                "    \"\"\"\n"
+                "  }\n"
+                "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", text), [])
+        comment = ("func run() {\n"
+                   "  /* A note:\n"
+                   "  class Foo { }\n"
+                   "  */\n"
+                   "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/D.swift", comment), [])
+        local = "func run() {\n  struct Box {}\n}\n"
+        self.assertEqual(self.findings("DewApp/Sidebar/B.swift", local), [])
+        self.assertEqual(self.findings("DewApp/Testing/C.swift", local), [(2, "struct Box {}")])
+    # 11. The harness's view of the app.
+
+    def test_a_harness_file_without_the_guarded_import_fails(self):
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/B.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "import AppKit\nlet a = 1\n", raw=True), [(1, "import AppKit")])
+                os.remove(os.path.join(self.root, "Sources", rel))
+        late = "import AppKit\n#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\n"
+        self.assertEqual(self.findings("DewApp/Testing/C.swift", late, raw=True), [(1, "import AppKit")])
+
+    def test_the_guarded_import_above_the_others_or_outside_the_harness_is_fine(self):
+        ok = "#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\nimport AppKit\n"
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", ok, raw=True), [])
+        self.assertEqual(self.findings("DewApp/Sidebar/B.swift", "import AppKit\n", raw=True), [])
 
     # 7. Labels.
 

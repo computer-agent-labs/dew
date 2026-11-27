@@ -1,6 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private final class Seen { var focused: Bool? }
 
 /// UI-level E2E of the real Dew shell. Everything a test verifies as user behaviour is driven with posted NSEvents
 /// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell, an
@@ -939,7 +944,6 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickRow(d, w, a["a"])
           try await ctx.waitUntil("page A has the keyboard focus before the switch", timeout: 4) { inside(brA) }
           // Read at the end of the run-loop turn that first shows it (before the run loop sleeps).
-          final class Seen { var focused: Bool? }
           let seen = Seen()
           let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_001) { _, _ in
             MainActor.assumeIsolated {

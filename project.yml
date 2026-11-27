@@ -61,10 +61,12 @@ settings:
     DEW_E2E_CONDITION_Debug: DEW_E2E
     DEW_E2E_CONDITION_ReleaseE2E: DEW_E2E
     DEW_E2E_CONDITION: $(DEW_E2E_CONDITION_$(CONFIGURATION))
-    # Release leaves the harness's sources out (everything under Sources/DewApp/Testing); every other config compiles
-    # them. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing deeper than Testing/*/*). Keyed by
+    # The app leaves the harness's sources out (everything under Sources/DewApp/Testing) in Release, which has no harness,
+    # and in Debug, which builds it as a bundle of its own (the DewHarness target, below); ReleaseE2E compiles them into
+    # the app. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing deeper than Testing/*/*). Keyed by
     # the configuration's name, like DEW_E2E_CONDITION.
     DEW_HARNESS_EXCLUDES_Release: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
+    DEW_HARNESS_EXCLUDES_Debug: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
     # Release strips our binaries; each one's dSYM is written first (DEBUG_INFORMATION_FORMAT = dwarf-with-dsym) and
     # kept with the published build to read crash reports. ReleaseE2E stays unstripped for the perf tools; the strip
     # comes after the link, so the code is the same (`make check-configs` allows this difference).
@@ -290,6 +292,45 @@ targets:
         LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@executable_path/../Frameworks"]
         VALIDATE_PRODUCT: NO
 
+  # The test harness (Sources/DewApp/Testing) in Debug, as a bundle of its own: the app loads it from Contents/PlugIns
+  # at launch (Sources/DewApp/Harness/HarnessHooks.swift; scripts/embed-cef.sh copies it in). Out of the app's module, a
+  # change to an app file doesn't make Swift re-read the harness's declarations, nor a change to a suite the app's. It
+  # sees the app's internals through `@testable import Dew` (Debug builds Dew with testability), from Dew's own module
+  # folder, and links Dew.debug.dylib, where a Debug build keeps the app's code (ENABLE_DEBUG_DYLIB). ReleaseE2E
+  # compiles the harness into the app as before (testability on an optimized app would change what perf measures) and
+  # Release has none: in both this target compiles nothing.
+  DewHarness:
+    type: bundle
+    platform: macOS
+    sources:
+      - path: Sources/DewApp/Testing
+      # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
+      - path: Private/Sources/DewApp/Testing
+        optional: true
+      # private-end
+    dependencies:
+      - target: Dew
+        link: false
+        embed: false
+      - target: DewCore
+        embed: false
+      - target: DewEngine
+        embed: false
+    settings:
+      base:
+        PRODUCT_NAME: DewHarness
+        PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.harness
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+        DEW_HARNESS_SOURCES_Release: "*"
+        DEW_HARNESS_SOURCES_ReleaseE2E: "*"
+        EXCLUDED_SOURCE_FILE_NAMES: $(DEW_HARNESS_SOURCES_$(CONFIGURATION))
+        DEW_HARNESS_LINK_Debug: $(BUILT_PRODUCTS_DIR)/$(DEW_APP_NAME).app/Contents/MacOS/Dew.debug.dylib
+        OTHER_LDFLAGS: $(inherited) $(DEW_HARNESS_LINK_$(CONFIGURATION))
+        SWIFT_INCLUDE_PATHS: $(inherited) $(CONFIGURATION_TEMP_DIR)/Dew.build/Objects-normal/$(CURRENT_ARCH)
+        LD_RUNPATH_SEARCH_PATHS: ["$(inherited)", "@loader_path/../../../../MacOS", "@loader_path/../../../../Frameworks"]
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION) $(DEW_E2E_CONDITION) DEW_HARNESS_BUNDLE
+
   Dew Helper:
     templates: [CEFHelper]
     settings:
@@ -396,7 +437,7 @@ targets:
 
 aggregateTargets:
   Dew Package:
-    targets: [Dew]
+    targets: [Dew, DewHarness]
     buildScripts:
       # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
       # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
@@ -425,6 +466,7 @@ schemes:
       targets:
         Dew Package: all
         Dew: all
+        DewHarness: all
         DewCoreTests: [test]
         DewEngineTests: [test]
     run:

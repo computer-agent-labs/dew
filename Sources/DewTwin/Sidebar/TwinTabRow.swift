@@ -4,7 +4,8 @@ import DewCore
 
 /// A page's row in the sidebar's list (Sidebar/Rows/TabRowView.swift, in AppKit and Core Animation): a 36 pt pill in a
 /// 40 pt row, its fill by `TabRowPill` (the tint: the accent, at 25 % unless opaque; hovered: two thirds of that; grey: the
-/// frame's highlight), embossed while selected or hovered (`TwinEmboss`), the favicon in a 25 pt slot, then the title.
+/// frame's highlight), embossed while selected or hovered (`TwinEmboss`) with a key's bottom under the emboss
+/// (`TwinKeyEdge`, main c6be05b32; pressed, flat with it), the favicon in a 25 pt slot, then the title.
 /// A sub-page sits 30 pt in. The list works out the hover from the pointer (`TabListController.reconcileHover`, shared);
 /// the row reads it. A click goes where today's does (`AppState.clickTabRow`).
 ///
@@ -63,6 +64,8 @@ final class TwinTabRow: NSView {
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
+  /// A key's bottom under the emboss, as Lazy Search's highlighted row (`.keyEdge(pill.isEmbossed && !pressed)`).
+  private let keyEdge = TwinKeyEdge()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
@@ -202,8 +205,11 @@ final class TwinTabRow: NSView {
     fill.anchorPoint = CGPoint(x: 0, y: 0.5)
     fill.cornerRadius = Metrics.tabRowCornerRadius
     fill.cornerCurve = .continuous
+    // `.keyEdge` inside `.embossed`: the emboss's shadow, the key's side, the fill, the pressed foot, the emboss's light.
     layer?.addSublayer(emboss.shadow)
+    layer?.addSublayer(keyEdge.side)
     layer?.addSublayer(fill)
+    layer?.addSublayer(keyEdge.foot)
     layer?.addSublayer(emboss.light)
     dropOutline.lineWidth = 2
     dropOutline.lineCap = .round
@@ -591,8 +597,8 @@ final class TwinTabRow: NSView {
     needsLayout = true
   }
 
-  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the practice page the tour's
-  /// Done step points at ("click its ✓": `HintSystem.tourDoneRow`).
+  /// ✓ shows on a hovered row, unlocked and not being renamed; and, without the pointer, on the page row the tour's
+  /// Done step or the Mark pages done tip points at (`HintSystem.showsDoneForRow`).
   private var showsDone: Bool {
     // A pair's row: on its main page's half only (`PairHalfActions`).
     if pairHalves { return hovered && !(shown.pair?.hoveringSide ?? false) && !shown.locked }
@@ -1135,7 +1141,7 @@ final class TwinTabRow: NSView {
     /// `TabRowIcon.showActive`.
     var faviconActive = true
     var renaming = false
-    /// The tour's Done step points at this page's ✓ (`HintSystem.tourDoneRow`).
+    /// The tour's Done step or the Mark pages done tip points at this page's ✓ (`HintSystem.showsDoneForRow`).
     var tourDone = false
     var selectMode = false
     var selected = false
@@ -1286,7 +1292,7 @@ final class TwinTabRow: NSView {
       // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
       // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
       renaming = !row.drawOnly && (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
-      tourDone = app.hints?.tourDoneRow == tab.id
+      tourDone = app.hints?.showsDoneForRow(tab.id) == true
       if let space {
         let chosen = space.selection
         selectMode = !chosen.isEmpty
@@ -1462,6 +1468,12 @@ final class TwinTabRow: NSView {
   private var hovered: Bool { shown.hovered }
 
   // MARK: Layout
+
+  /// Another screen's scale: the emboss and the key's bottom are drawn again for it.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
 
   // Launch tally: the row joining the window (its layers, the pointer's and tooltips' tracking).
   override func viewDidMoveToWindow() {
@@ -1702,7 +1714,13 @@ final class TwinTabRow: NSView {
     let neutralFill = pressed && shown.pill.fill == .none || (pairHalves && shown.pair?.litHalf != nil && !TabRowView.pairRowTinted)
     let fillColor = (neutralFill ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
     if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
-    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
+    let embossed = shown.pill.isEmbossed && !pressed
+    // One scale for both (the emboss's own falls back to the layer's without a window: a row drawn for a still).
+    let edgeScale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
+    keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
+                   scale: edgeScale)
+    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
+                  scale: edgeScale)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged
     let lit = shown.dragLit

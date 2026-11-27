@@ -1,6 +1,18 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+/// At the end of every main run-loop pass from the press on (after the window's commit): whether the side views' Home
+/// was in the window at any of them (its rows' E2E anchors), and the first pass whose main card had moved (its page's
+/// container laid out narrower: the opened panel is drawn).
+@MainActor private final class OpenPass {
+  var homeSeen = false
+  var at: CFTimeInterval?
+  var base: CGRect?
+}
 
 /// ⌘→ split open: the side card was made twice per open. At the open's width step the
 /// side page wasn't shown yet, so SwiftUI built the side card as the side views' Home (its buttons and rows on glass)
@@ -11,6 +23,48 @@ import DewCore
 /// check is turned around there (the page comes after the step), so both arms run the same test.
 extension UISuites {
   func addSplitOpenStepTests(_ s: E2ESuite) {
+    // Both apps: today's Main / Side title tints on the interactive spring as the focus moves between the split's pages
+    // (`.colorMultiply` under `animationWrapper(.interactiveSpring(), value: isFocused)`); the twin's fades its old tint
+    // out over the new (`expectMotion`, the label's still). In front: the focus moves with the app active, as a person's.
+    s.test("split: the Main and Side titles in the sidebar tint to the focused page on a spring",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let ids = try await ctx.workspace(d, "Split tint", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      _ = try await ctx.readyBrowser(d, w, try ctx.unwrap(ids["main"], "main page"))
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      ctx.onCleanup {
+        workspace.liveState.focusedOn = .primary
+        if panel.isShowingOrOpening { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
+      // The side page loaded and the sidebar settled: a list reload landing on the focus change's pass gives the titles
+      // to other rows, which start over with no tint to fade from (the AppKit list's reuse).
+      try await ctx.waitUntil("the side page loaded", timeout: 20) {
+        d.e2eBrowser(tabID: side.id.uuidString).map { !$0.state.isLoading && $0.state.url != nil } == true
+      }
+      workspace.liveState.focusedOn = .primary
+      _ = try await ctx.visibleControl("sidebar.section.main", in: w, "the Main title", timeout: 5)
+      await ctx.sleep(1.2)
+      try await ctx.expectMotion(w, "pixel/sidebar/section-title/main-to-side", of: "sidebar.section.main", "the Main title's tint",
+                                 fade: .leaves) {
+        workspace.liveState.focusedOn = .secondary
+      }
+      await ctx.sleep(0.4)
+      try await ctx.captureMotion(w, "pixel/sidebar/section-title/side-to-main", appearance: "light",
+                                  frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
+        workspace.liveState.focusedOn = .primary
+      }
+    }
+
     s.test("split: ⌘→ puts the side page in the side card in the open's own pass, with and without an accessibility client; ⌘→ again closes it",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -46,14 +100,6 @@ extension UISuites {
       let old = AppState.splitOpensOld
       if old { ctx.log("DEW_SPLIT_OLD=1: the old open (the page after the width step); its check is turned around") }
 
-      /// At the end of every main run-loop pass from the press on (after the window's commit): whether the side views'
-      /// Home was in the window at any of them (its rows' E2E anchors), and the first pass whose main card had moved (its
-      /// page's container laid out narrower: SwiftUI has drawn the opened panel).
-      @MainActor final class OpenPass {
-        var homeSeen = false
-        var at: CFTimeInterval?
-        var base: CGRect?
-      }
       let mainTabID = try ctx.unwrap(UUID(uuidString: mainID), "main page id")
       @MainActor func mainCardFrame(_ app: AppState) -> CGRect? {
         guard let tab = app.displayedPrimaryTab, tab.id == mainTabID,

@@ -76,6 +76,10 @@ NS_SWIFT_UI_ACTOR
 /// profile is Chromium's global one (`Default`) and the isolated ones `Isolated-…`.
 @property(nonatomic, copy, nullable) NSString* accountProfile;
 @property(nonatomic) BOOL useMockKeychain;
+/// The Keychain item (service, account) Chromium keeps its data key's password in (CEF's `keychain_service_name` and
+/// `keychain_account_name`). Nil: Chromium's default ("Chromium Safe Storage", "Chromium").
+@property(nonatomic, copy, nullable) NSString* keychainServiceName;
+@property(nonatomic, copy, nullable) NSString* keychainAccountName;
 @property(nonatomic) BOOL inProcessGPU;
 /// 0 = no TCP debugging port (default; tests only).
 @property(nonatomic) NSInteger remoteDebuggingPort;

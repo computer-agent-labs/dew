@@ -1,5 +1,24 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+/// A switch a test flips (VoiceOver on or off, as Tips are told).
+private final class Flag { var on = false }
+
+/// One variant's film: its name, a running count for the captures' order, and the manifest.
+private final class TourFilm {
+  let variant: String
+  var n = 0
+  var lines: [[String: Any]] = []
+  /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
+  var video: E2EWindowFilm?
+  init(_ variant: String) { self.variant = variant }
+}
+
+/// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
+private enum TourWay { case showMe, own }
 
 /// Tips in the real app: a compact hint is a toast that never takes the keyboard, typing
 /// and modals hold a hint back, Tips off shows nothing, Reset tips starts over, a card hint shows in its panel beside
@@ -131,9 +150,6 @@ extension UISuites {
     @MainActor func footerTip(_ hints: HintSystem) -> HintCardModel? { hints.footerCard }
 
     @MainActor func cardPanel(_ w: NSWindow) -> HintPanel? { TipsE2E.cardPanel(w) }
-
-    /// A switch a test flips (VoiceOver on or off, as Tips are told).
-    final class Flag { var on = false }
 
     /// Every Tips panel the app holds, on screen or not (a window that showed a card and closed must leave none).
     @MainActor func panelsAlive() -> Int { NSApp.windows.filter { $0 is HintPanel }.count }
@@ -788,6 +804,21 @@ extension UISuites {
         ctx.expect(freed == nil, "the closed presenter is freed")
         try await ctx.waitUntil("and its panel with it", timeout: 3) { panelsAlive() <= panels }
       }
+
+      // A presenter hears the system's cards itself, not only when its overlay tells it: the overlay's onChange missed the
+      // tour moving on to Ask Dew just after it told the presenter the Workspaces card had gone, and the Ask Dew
+      // card stayed down with the tour waiting on it. Here the overlay says nothing at all after the first look.
+      try await ctx.step("a presenter shows a card it wasn't told of") {
+        hints.startOverForTests()
+        hints.advance(by: 31 * 60, using: true)
+        try await ctx.waitUntil("no card is up", timeout: 3) { hints.card == nil }
+        let extra = HintPresenter()
+        extra.update(app: first, page: NSRect(x: 320, y: 60, width: 900, height: 700))
+        ctx.expect(extra.debugState.hasPrefix("content none"), "nothing to show yet", extra.debugState)
+        bringOverviewCard(hints)
+        try await ctx.waitUntil("it shows the card", timeout: 3) { extra.debugState.hasPrefix("content hint") }
+        extra.close()
+      }
     }
 
     // The card owns the pointer. The bug this guards: the page under it got the pointer's moves through the card,
@@ -1232,7 +1263,7 @@ extension UISuites {
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
           }
           let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-          ctx.expect(beat2.contains("Quick"), "Beat 2 introduces Quick scratchpad", beat2)
+          ctx.expect(beat2.contains(Workspace.quickTitle), "Beat 2 introduces Junk drawer", beat2)
           // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
           // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
           app.workspaceRow.dismiss()
@@ -1251,7 +1282,7 @@ extension UISuites {
               && hints.tourCard?.rowOpen == true
           }
         } else {
-          ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "column mode names workspaces and Quick", spoken)
+          ctx.expect(spoken.contains("Your workspaces") && spoken.contains(Workspace.quickTitle), "column mode names workspaces and Junk drawer", spoken)
         }
 
         // An automated switch does not count as hopping.
@@ -1289,7 +1320,9 @@ extension UISuites {
         try await wait(ctx, hints, "Dew Agent opened: advances straight to Finale") {
           hints.tourCard?.step == .finale && hints.tourCard?.hidden == false
         }
-        ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is open")
+        // (The panel opens in two steps: `showing` follows its width, set once the frame with its content is committed,
+        // and the tour moves on as Dew Agent is asked to open.)
+        try await ctx.waitUntil("Dew Agent is open", timeout: 3) { app.rightPanel.showing && app.rightPanel.sideViewType == .assistant }
         ctx.expect(hints.ledger.tour.practiced.contains(.askDew), "Ask Dew recorded as practiced")
         ctx.expectEqual(hints.ledger.totals["dewAgentAsked"], nil, "nothing was asked for them")
         ctx.expect(hints.tourCard?.anchor == nil, "the finale points at nothing")
@@ -1731,19 +1764,6 @@ extension UISuites {
     // its words are in, and frames 0.15, 0.5 and 1 s after each press, with a manifest of
     // what each card said and offered. Review captures, not checks: a step that doesn't move on is logged and done by
     // Show me instead, so one odd step doesn't hide the rest.
-
-    /// One variant's film: its name, a running count for the captures' order, and the manifest.
-    final class TourFilm {
-      let variant: String
-      var n = 0
-      var lines: [[String: Any]] = []
-      /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
-      var video: E2EWindowFilm?
-      init(_ variant: String) { self.variant = variant }
-    }
-
-    /// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
-    enum TourWay { case showMe, own }
 
     @MainActor func cardButtons(_ w: NSWindow) -> [String] {
       ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow", "tour.card.next", "tour.card.hopBack"]
@@ -2340,6 +2360,164 @@ extension UISuites {
       try await nextGlides(ctx, app, hints, w)
     }
 
+    s.test("tips: the sidebar closed during a step in it: the card asks for it back at its button, Open sidebar or its key brings the step back, and a peek counts as closed",
+           timeout: 150, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let (wasFloating, wasShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.layout.leftPanelFloatingEnabled = wasFloating
+        app.layout.showLeftPanel = wasShown
+        app.setBoolPreference(.classicSidebar, wasClassic)
+      }
+      // The workspaces as a row (Classic sidebar off): Hop's two beats, its header and then the open row.
+      app.setBoolPreference(.classicSidebar, false)
+      let t = try await ctx.workspace(d, "Tips sidebar closed home", tree: [("mine", []), ("ours", [])])
+      // The person's own sidebar, docked: ⌘S hides it.
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      // On video when asked for (`DEW_E2E_RECORD_VIDEO=1`): the card's words show only there.
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("sidebar-closed-video")) : nil
+      @MainActor func ringsAround(_ id: HintAnchorID) -> Bool {
+        guard let ring = HintPresenter.lastShown?.placement?.target, let control = HintAnchors.visibleFrame(id, in: w),
+              let height = w.contentView?.bounds.height else { return false }
+        return ring.contains(CGPoint(x: control.midX, y: height - control.midY))
+      }
+      // The card at rest (holding and gliding done) at `id`, ringing it.
+      @MainActor func atRest(_ id: HintAnchorID?) -> Bool {
+        guard let id else { return false }
+        return hints.tourCard?.anchor == id && hints.tourCard?.hidden == false && HintPresenter.lastShown?.holding == false
+          && HintPresenter.lastShown?.gliding == false && ringsAround(id)
+      }
+      @MainActor func words() -> String { hints.tourCard.map { cardWords($0.bodyParts) } ?? "no card" }
+      let ask = "Open the sidebar to go on."
+      @MainActor func asksForSidebar(_ what: String, _ step: TourStep, title: String?) async throws {
+        try await wait(ctx, hints, "\(what): the card rings the sidebar's button", timeout: 5) { atRest(.sidebarToggle) }
+        ctx.expect(words().contains(ask), "\(what): it asks for the sidebar", words())
+        ctx.expect(words().contains("Press") && hints.tourCard?.keys == app.keycaps(.toggleLeftPanel),
+                   "\(what): it names the sidebar's own key", words())
+        ctx.expect(HintPresenter.announced.last?.contains(ask) == true, "\(what): VoiceOver is told", HintPresenter.announced.last ?? "nothing")
+        ctx.expectEqual(hints.tourCard?.title, title, "\(what): the step's title stays")
+        ctx.expectEqual(hints.tourStep, step, "\(what): still the step")
+        ctx.expect(onCard(w, "tour.card.openSidebar") != nil && onCard(w, "tour.card.skip") != nil
+                     && onCard(w, "tour.card.showMe") == nil, "\(what): Open sidebar and Skip tour")
+        // Nothing ringed where the hidden sidebar's control was left, by the window's left edge.
+        let ring = HintPresenter.lastShown?.placement?.target
+        ctx.expect(ring.map { $0.minX >= 0 } == true, "\(what): no ring off the window's edge", ring.map { "\($0)" } ?? "none")
+        if film != nil { await ctx.sleep(1.5) }
+      }
+      // The step back: the card goes to the step's control again as one card, with no Next.
+      @MainActor func backToStep(_ what: String, _ step: TourStep, _ anchor: HintAnchorID?) async throws {
+        try await wait(ctx, hints, "\(what): the card goes back to the step's control", timeout: 5) { atRest(anchor) }
+        ctx.expect(!words().contains(ask), "\(what): the step's own words", words())
+        ctx.expect(onCard(w, "tour.card.next") == nil && onCard(w, "tour.card.openSidebar") == nil, "\(what): no Next")
+        ctx.expectEqual(hints.tourStep, step, "\(what): still the step")
+        if film != nil { await ctx.sleep(1.5) }
+      }
+      // The person's own key for the sidebar (⌘← or ⌘S, by their layout): what the card names.
+      let glyphs = ["command": "⌘", "shift": "⇧", "option": "⌥", "control": "⌃", "arrow.left": "←", "arrow.right": "→",
+                    "arrow.up": "↑", "arrow.down": "↓"]
+      let sidebarKey = app.keycaps(.toggleLeftPanel).map { glyphs[$0] ?? $0.uppercased() }.joined()
+      @MainActor func closeWithKey(_ what: String) async throws {
+        film?.mark(what)
+        film?.key(sidebarKey)
+        env.run(.toggleLeftPanel, keyboardShortcut: true)
+        try await ctx.waitUntil("\(what): the sidebar is closed", timeout: 3) { !app.layout.showLeftPanel }
+      }
+
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .done)
+      try await wait(ctx, hints, "Done's card at its ✓", timeout: 8) {
+        hints.tourCard?.step == .done && hints.tourCard?.result == nil && atRest(hints.tourCard?.anchor)
+      }
+      let done = (title: hints.tourCard?.title, anchor: hints.tourCard?.anchor)
+      if film != nil { await ctx.sleep(1.5) }
+      // The person's own page in front: Done's key isn't named (it would close their page), but the sidebar's is.
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace the tour runs in")
+      let mine = try ctx.unwrap(home.tabs.first { $0.id.uuidString == t["mine"] }, "the person's own page")
+      app.actions.hints.automated { app.actions.goToTab(mine, userInitiated: false) }
+      app.refreshDisplayedTabs(immediately: true)
+      try await wait(ctx, hints, "their own page in front: Done's key isn't named") { hints.tourCard?.keys.isEmpty == true }
+
+      // Done, the sidebar closed with its key: the card asks for it back at the top bar's button; the ✓ in the hidden
+      // sidebar isn't in sight.
+      try await closeWithKey("Done: the sidebar closed with its key")
+      try await asksForSidebar("closed at Done", .done, title: done.title)
+      ctx.expect(HintAnchors.visibleFrame(.practiceDoneButton, in: w) == nil, "the hidden sidebar's ✓ isn't in sight")
+      ctx.capture(w, "tour-sidebar-closed-done")
+
+      // A peek (the pointer at the window's left edge) is closed too: the card stays on the button, not on a sidebar
+      // that goes again as the pointer heads for the card.
+      film?.mark("Done: the pointer at the window's left edge (a peek)")
+      let bounds = try ctx.unwrap(w.contentView, "content").bounds
+      let mid = bounds.midY
+      await E2EInput.hover(to: NSPoint(x: 1, y: mid), in: w)
+      try await ctx.waitUntil("the sidebar peeks out", timeout: 3) { app.layout.showLeftPanel }
+      await E2EInput.hover(to: NSPoint(x: 120, y: mid), in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(app.layout.showLeftPanel, "still peeking, the pointer on it")
+      ctx.expect(atRest(.sidebarToggle) && onCard(w, "tour.card.openSidebar") != nil, "a peek: the card still asks for the sidebar")
+
+      // Open sidebar: the sidebar is out for good (the pointer leaving it doesn't hide it), and the card goes back to
+      // the ✓.
+      film?.mark("Done: Open sidebar pressed")
+      try await clickOnCard(ctx, hints, w, "tour.card.openSidebar", film: film)
+      try await backToStep("Open sidebar at Done", .done, done.anchor)
+      await E2EInput.hover(to: NSPoint(x: bounds.midX, y: mid), in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(app.layout.showLeftPanel, "Open sidebar keeps it out: the pointer leaving it doesn't hide it")
+      ctx.expect(atRest(done.anchor), "the card stays at the ✓")
+
+      // Hop between them, closed with its key and opened with it again.
+      await jumpTo(ctx, hints, .workspaces)
+      try await wait(ctx, hints, "Hop's card at its control", timeout: 8) {
+        hints.tourCard?.step == .workspaces && hints.tourCard?.result == nil && atRest(hints.tourCard?.anchor)
+      }
+      let hop = (title: hints.tourCard?.title, anchor: hints.tourCard?.anchor)
+      try await closeWithKey("Hop: the sidebar closed with its key")
+      try await asksForSidebar("closed at Hop", .workspaces, title: hop.title)
+      film?.mark("Hop: opened again with its key")
+      film?.key(sidebarKey)
+      env.run(.toggleLeftPanel, keyboardShortcut: true)
+      try await backToStep("opened again with its key at Hop", .workspaces, hop.anchor)
+
+      // Hop's Beat 2 (Show me opens the row), closed and opened again: VoiceOver hears the ask once. The row closed with
+      // the sidebar, so the card comes back at Beat 1 on the header, asking them to open it (the tour doesn't open it for
+      // them), heard once, and Beat 2 isn't said again.
+      try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film)
+      try await wait(ctx, hints, "Hop's Beat 2: the card at rest on the open row", timeout: 6) {
+        hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
+      }
+      let beat1 = "Click your workspace name", beat2 = "Switch between your workspaces here"
+      ctx.expect(words().contains(beat2), "Hop's Beat 2: its words", words())
+      let heardBefore = HintPresenter.announced.count
+      try await closeWithKey("Hop's Beat 2: the sidebar closed with its key")
+      try await asksForSidebar("closed at Hop's Beat 2", .workspaces, title: hop.title)
+      await ctx.sleep(0.6)
+      let asks = HintPresenter.announced.dropFirst(heardBefore).filter { $0.contains(ask) }
+      ctx.expect(asks.count == 1, "closed at Hop's Beat 2: VoiceOver hears the ask once", asks.joined(separator: " | "))
+      let heardAsk = HintPresenter.announced.count
+      film?.mark("Hop's Beat 2: opened again with its key")
+      film?.key(sidebarKey)
+      env.run(.toggleLeftPanel, keyboardShortcut: true)
+      try await wait(ctx, hints, "opened again at Hop's Beat 2: the card back at Beat 1 on the header", timeout: 6) {
+        hints.tourCard?.rowOpen == false && atRest(.workspaceRow) && words().contains(beat1)
+      }
+      ctx.expect(!app.workspaceRow.isVisible, "opened again at Hop's Beat 2: the row stays closed for them to open")
+      await ctx.sleep(0.6)
+      let heard = Array(HintPresenter.announced.dropFirst(heardAsk))
+      ctx.expect(heard.filter { $0.contains(beat1) }.count == 1 && !heard.contains { $0.contains(beat2) },
+                 "opened again at Hop's Beat 2: VoiceOver hears Beat 1 once, and not Beat 2 again", heard.joined(separator: " | "))
+      if film != nil { await ctx.sleep(1.5) }
+      if let film { ctx.log("FILM sidebar-closed: \(try await film.finish()) frames") }
+      hints.send(.tourSkip)
+    }
+
     // Occupied Quick during the Workspaces step: Quick already holds a real page, so the Lazy Search pill says "Esc closes
     // search." (not "Esc takes you back."), Esc stays in Quick showing the away card naming Shared with me, and returning
     // home completes the step directly to Ask Dew.
@@ -2370,10 +2548,10 @@ extension UISuites {
       try await wait(ctx, hints, "Esc stays in occupied Quick and shows the away card", timeout: 4) {
         env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false
       }
-      ctx.expectEqual(hints.tourCard?.title, "Quick", "in-Quick card is titled Quick")
-      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Quick card points down at Quick")
+      ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
+      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
       let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains("Shared with me") && awayText.contains("Agents"), "away card explains Agents and Shared with me down here", awayText)
+      ctx.expect(awayText.contains(Workspace.sharedWithMeTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Agent hub and External links down here", awayText)
       app.actions.goToWorkspace(home, userInitiated: true)
       try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
@@ -2470,7 +2648,7 @@ extension UISuites {
             ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
-            ctx.expect(said("\(HintID.quick)").hasSuffix("Click Quick below."), "Quick names its button", said("\(HintID.quick)"))
+            ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
             ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
             ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
             ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")

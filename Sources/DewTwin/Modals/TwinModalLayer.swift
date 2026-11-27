@@ -21,6 +21,8 @@ final class TwinModalLayer: NSView {
   private let system: CommandSystem
   private let backdrop = Backdrop()
   private let panelShadow = TwinCardShadow(style: .glassPanel)
+  /// The panel's shadow frame for E2E (`glassPanelShadow`'s `.e2eFrame("glassPanel.shadow")`): the glass it goes round.
+  private let panelShadowFrame = TwinThemePickerPanel.Probe()
   private var content: NSView?
   /// The last command bar this layer showed (Lazy Search, ⌘K's command list, ⌘T's and Space's bars: all `.lazySearch`):
   /// its card stays in the layer, hidden (`TwinLazySearch.close`), and the next opening shows it again with that opening's
@@ -108,6 +110,8 @@ final class TwinModalLayer: NSView {
     backdrop.app = app
     addSubview(backdrop)
     addSubview(panelShadow)
+    addSubview(panelShadowFrame)
+    E2EViewFramesTwin.tag(panelShadowFrame, "glassPanel.shadow")
     // Ctrl-Tab's recent pages, over the backdrop and under a modal (the main window's only).
     if miniWindowTabID == nil {
       let switcher = TwinRecentPagesSwitcher(app: app, env: system.env)
@@ -534,6 +538,7 @@ final class TwinModalLayer: NSView {
       sideTipBarFrame = nil
       removeSideTip()
       panelShadow.isHidden = true
+      panelShadowFrame.isHidden = true
       return
     }
     let dimensions = ModalLayout.dimensions(for: modal)
@@ -577,6 +582,7 @@ final class TwinModalLayer: NSView {
       // The whole window, frosted; no answer left over the bar it took the place of.
       content.frame = bounds
       panelShadow.isHidden = true
+      panelShadowFrame.isHidden = true
       placeAnswerAboveBar(over: nil, top: 0)
       return
     }
@@ -611,15 +617,24 @@ final class TwinModalLayer: NSView {
     // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
     let search = content as? TwinLazySearch
     search?.drawsOwnShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+    // The room Lazy Search's centred card leaves at the window's sides, where its shadow fades out instead of ending at the
+    // window's edge (`CommandModalLayer.sideRoom`, `panelShadowRoom`): only Lazy Search fills its frame's width, and only
+    // a set width counts. Nothing moves or resizes for it.
+    let sideRoom: TwinShadowFade = modal.isLazySearch ? dimensions.width.map { barWidth in
+      let gap = max(0, (bounds.width - min(barWidth, bounds.width)) / 2)
+      return TwinShadowFade(leading: gap, trailing: gap)
+    } ?? .none : .none
     if let search, search.drawsOwnShadow {
       panelShadow.isHidden = true
-      search.placeOwnShadow(animation: placeMotion)
+      panelShadowFrame.isHidden = true
+      search.placeOwnShadow(animation: placeMotion, fade: sideRoom)
       return
     }
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if content.frame.width <= 0 || content.frame.height <= 0 || (content as? TwinG3Modal)?.drawsOwnShadow == true {
       // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
       panelShadow.isHidden = true
+      panelShadowFrame.isHidden = true
     } else if LiquidGlass.isAvailable {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
@@ -632,9 +647,13 @@ final class TwinModalLayer: NSView {
         : content is TwinPromptCard || (content as? TwinG3Modal)?.isR18Panel == true || wide ? 17 : 13
       // A search list's hint pill isn't in it: the largest glass is (`glassPanelShadow`).
       let panel = (content as? TwinModalSearchList).map { $0.cardFrame.offsetBy(dx: content.frame.minX, dy: content.frame.minY) } ?? content.frame
-      panelShadow.show([TwinCardShadow.Card(rect: panel.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
+      panelShadow.show([TwinCardShadow.Card(rect: panel.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], fade: sideRoom,
+                       animation: placeMotion)
+      panelShadowFrame.isHidden = false
+      panelShadowFrame.frame = panel.insetBy(dx: 1, dy: 1)
     } else {
       panelShadow.isHidden = true
+      panelShadowFrame.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
     }
   }

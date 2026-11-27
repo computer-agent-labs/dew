@@ -66,6 +66,15 @@ enum HintChecks {
   /// Checks only: whether the shown card's buttons are lit under the pointer ("main": "Got it!", "Show me", "Done";
   /// "quiet": "Later", "Skip tour"), as they last said.
   static var buttonHover: [String: Bool] = [:]
+
+  /// Checks only: the last things the tour's card and its presenters did, with when (uptime), for a wait that gives up
+  /// to say how it got there.
+  private(set) static var trail: [String] = []
+  static func note(_ what: @autoclosure () -> String) {
+    guard enabled else { return }
+    trail.append(String(format: "%.3f ", ProcessInfo.processInfo.systemUptime) + what())
+    if trail.count > 40 { trail.removeFirst(trail.count - 40) }
+  }
 }
 
 enum HintLook {

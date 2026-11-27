@@ -1342,7 +1342,7 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(TourScript.copy(.workspaceRow, cohort: .fresh).anchor, .workspaceRow)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true).anchor, .workspaceRow)
-    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: true).title, "Quick")
+    XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh, row: true, awayInQuick: true).title, Workspace.quickTitle)
     XCTAssertEqual(TourScript.copy(.workspaces, cohort: .fresh).title, "Workspaces")
     XCTAssertEqual(TourScript.copy(.sidebar, cohort: .fresh).anchor, .sidebarParts)
     XCTAssertFalse(TourScript.sidebarPart(0).body.contains("Playground"), "sidebar runs in the person's real workspace")
@@ -1355,6 +1355,18 @@ final class HintEngineTests: XCTestCase {
       XCTAssertLessThanOrEqual(part.body.count, TourScript.bodyLimit, part.body)
       XCTAssertNil(part.command, "nothing to press: Next")
     }
+    // A step in the sidebar with the sidebar closed: its title stays, the card rings the top bar's sidebar button and asks
+    // for it back by the person's key or the button, within the limits. Lazy Search's 🔍 and Dew Agent's steps never ask.
+    for step: TourStep in [.sidebar, .done, .workspaces] { XCTAssertTrue(TourScript.needsSidebar(step), "\(step) asks") }
+    for step: TourStep in [.lazySearch, .askDew, .dewAgentSetup, .finale] { XCTAssertFalse(TourScript.needsSidebar(step), "\(step)") }
+    let doneCopy = TourScript.copy(.done, cohort: .fresh)
+    let sidebarAsk = TourScript.openSidebar(doneCopy)
+    XCTAssertEqual(sidebarAsk.title, doneCopy.title)
+    XCTAssertEqual(sidebarAsk.anchor, .sidebarToggle)
+    XCTAssertEqual(sidebarAsk.command, .toggleLeftPanel, "the person's own key for it")
+    XCTAssertTrue(sidebarAsk.body.contains("{keys}"))
+    XCTAssertFalse(sidebarAsk.text(hasKey: false).contains("{keys}"), "no key: only the button")
+    XCTAssertLessThanOrEqual(sidebarAsk.body.count, TourScript.bodyLimit)
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, dewAgent: false).body.contains("Dew Agent"), "Ask Dew unavailable: not named")
     XCTAssertFalse(TourScript.copy(.finale, cohort: .fresh, hasPracticePages: false).body.contains("practice pages"), "no practice pages left: first clause omitted")
     XCTAssertEqual(TourStep.allCases, [.sidebar, .lazySearch, .done, .workspaceRow, .workspaces, .split, .askDew, .dewAgentSetup, .finale],
@@ -1394,15 +1406,15 @@ final class HintEngineTests: XCTestCase {
       let hop = TourScript.copy(.workspaces, cohort: .fresh, row: row, rowOpen: true)
       XCTAssertEqual(hop.command, .goToQuick)
       XCTAssertEqual(hop.anchor, .workspaceRow)
-      XCTAssertTrue(hop.body.contains("Quick"), hop.body)
+      XCTAssertTrue(hop.body.contains(Workspace.quickTitle), hop.body)
       XCTAssertEqual(hop.body.contains("{more}"), !row, "only column mode names {more} on Beat 2")
       XCTAssertLessThanOrEqual(HintCatalogue.plainText(hop.body).count, TourScript.bodyLimit, hop.body)
       XCTAssertLessThanOrEqual(HintCatalogue.plainText(hop.bodyWithoutKey).count, TourScript.bodyLimit, hop.bodyWithoutKey)
       XCTAssertFalse(hop.body.contains("+"), "no + button in the top workspace row")
       let inQuick = TourScript.copy(.workspaces, cohort: .fresh, row: row, awayInQuick: true)
-      XCTAssertEqual(inQuick.title, "Quick")
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("Quick"))
-      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains("Shared with me"))
+      XCTAssertEqual(inQuick.title, Workspace.quickTitle)
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.quickTitle))
+      XCTAssertTrue(inQuick.text(hasKey: true, away: true).contains(Workspace.sharedWithMeTitle))
       let tipBody = HintCatalogue.workspaceTipBody(row: row)
       XCTAssertTrue(tipBody.contains(row ? "workspace name" : "sidebar"), tipBody)
       XCTAssertLessThanOrEqual(HintCatalogue.plainText(tipBody).count, HintCatalogue.bodyLimit, tipBody)

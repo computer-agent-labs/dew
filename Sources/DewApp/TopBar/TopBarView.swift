@@ -335,6 +335,8 @@ struct TopBarLeftSegment: View {
       .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .uiAnchor("topbar.sidebarToggle")
+      // (The tour asks for a closed sidebar back here: `TourScript.openSidebar`.)
+      .hintAnchor(.sidebarToggle)
       // Left out when empty: it would still take the spacing before it.
       if !items.isEmpty || editing {
         // The spacer and the row as one: one gap after the toggle, not one either side of a spacer with nothing to
@@ -1130,12 +1132,15 @@ struct TitleBarPill: View {
       HStack(spacing: 5) {
         // As wide as the left side's controls, so the title stays clear of them (centred while there is room).
         Spacer(minLength: leftControlsWidth)
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
           // With the sidebar hidden by choice, the workspace leads the title. Not because focus mode floated a docked
           // sidebar (`focusModeCache`): the title stays as it was before focus mode, with no name sliding in as the bar
           // goes or comes back (2026-11-11).
-          if showsWorkspace, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true),
-             let ws = tab.workspace {
+          // It stays in the row, at no width while it doesn't show, so hiding or showing the sidebar grows or shrinks
+          // it on the slide's curve and the favicon and title are pushed along. Faded in or out where it ends up, the
+          // title slid under its "/". Its own width while it shrinks to nothing (`fixedSize`), so its name isn't cut to
+          // "…" on the way.
+          if showsWorkspace, let ws = tab.workspace {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
@@ -1149,6 +1154,15 @@ struct TitleBarPill: View {
             .buttonStyle(PressShrinkButtonStyle(scale: 0.95))
             .dewPointerStyle(.link)
             .frame(height: 30)
+            .fixedSize(horizontal: !crumb, vertical: false)
+            .frame(width: crumb ? nil : 0, alignment: .leading)
+            .clipped()
+            .opacity(crumb ? 1 : 0)
+            .allowsHitTesting(crumb)
+            .accessibilityHidden(!crumb)
+            // The 5 pt before the favicon, a part of its own: as the row's spacing it was, it's taken off before the crumb
+            // and the title share a short row (inside the crumb, the crumb got 5 pt less of it).
+            Color.clear.frame(width: crumb ? 5 : 0, height: 0)
           }
           HStack(spacing: 4) {
             TabFaviconView(tab: tab, lit: true)

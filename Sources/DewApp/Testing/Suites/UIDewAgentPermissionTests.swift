@@ -1,5 +1,16 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+/// What a run in the background gives back (its JSON as text: a `Task`'s value must be Sendable).
+private struct RanWithText: Sendable { var status: Int32; var stderr: String; var text: String? }
+
+private struct RanStatus: Sendable { var status: Int32; var stderr: String }
+
+/// A run in the background: what it gave back (a `Task`'s value must be Sendable).
+private struct RanWithOutput: Sendable { var status: Int32; var stderr: String; var stdout: String }
 
 /// Per-agent, per-site permission for `dew` (`AgentPermissions`): the real tool, run from a shell that
 /// stays up between commands (dew ← sh ← Dew), so the shell is "this session". The first command that reads a page asks
@@ -99,13 +110,11 @@ extension UISuites {
         await ctx.sleep(0.3)
         try await click("preferences.button.agentAccess.remove", "Remove 1 answer")
       }
-      /// What a run in the background gives back (its JSON as text: a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String; var text: String? }
-      @MainActor func read() -> Task<Ran, Never> {
+      @MainActor func read() -> Task<RanWithText, Never> {
         let current = shell
         return Task { @MainActor in
           let result = await current.run(["js", "document.title", "--tab", id])
-          return Ran(status: result.status, stderr: result.stderr, text: result.json as? String)
+          return RanWithText(status: result.status, stderr: result.stderr, text: result.json as? String)
         }
       }
 
@@ -327,11 +336,10 @@ extension UISuites {
       @MainActor func press(_ title: String) async throws {
         try await AgentDialogE2E.answer(ctx, title, in: w)
       }
-      struct Ran: Sendable { var status: Int32; var stderr: String }
-      @MainActor func run(_ args: [String]) -> Task<Ran, Never> {
+      @MainActor func run(_ args: [String]) -> Task<RanStatus, Never> {
         Task { @MainActor in
           let result = await shell.run(args + ["--tab", id])
-          return Ran(status: result.status, stderr: result.stderr)
+          return RanStatus(status: result.status, stderr: result.stderr)
         }
       }
 
@@ -522,12 +530,10 @@ extension UISuites {
         }
         return try ctx.unwrap(permissions.questions.first, "the open question")
       }
-      /// A run in the background: what it gave back (a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
-      @MainActor func later(_ args: [String]) -> Task<Ran, Never> {
+      @MainActor func later(_ args: [String]) -> Task<RanWithOutput, Never> {
         Task { @MainActor in
           let result = await dew(args)
-          return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+          return RanWithOutput(status: result.status, stderr: result.stderr, stdout: result.stdout)
         }
       }
       @MainActor func press(_ title: String) async throws {
@@ -649,10 +655,9 @@ extension UISuites {
       await ctx.sleep(0.5)
       let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.proceed", in: w), "Continue anyway")
       let point = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
-      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
       let running = Task { @MainActor in
         let result = await shell.run(["ui", "click", point])
-        return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+        return RanWithOutput(status: result.status, stderr: result.stderr, stdout: result.stdout)
       }
       try await ctx.waitUntil("Dew asks about the failing site", timeout: 10) {
         permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil

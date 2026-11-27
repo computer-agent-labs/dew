@@ -411,7 +411,8 @@ final class TwinTitlePill: NSView {
     if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
     let hit = super.hitTest(point)
     // A mini-window's title (its favicon and words) takes its press as the pill: the pill's first click and its drag
-    // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb keeps its own.
+    // are the window's (`acceptsFirstMouse`, `mouseDragged`), not the label's. The workspace breadcrumb takes no press of
+    // its own (`TwinBreadcrumb.hitTest`): today's title click area lies over it.
     if miniWindow, let hit, hit !== self, hit.isDescendant(of: titleGroup), !hit.isDescendant(of: breadcrumb) { return self }
     return hit
   }
@@ -616,11 +617,11 @@ final class TwinTitlePill: NSView {
     app.localProjects.state(for: tab.url).flatMap { LocalProjectChipLabel.make($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
-  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' an icon each, the
-  /// others' their own.
+  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' a place each and
+  /// a little after (`TwinExtensionPillCluster.width(places:)`, wider than buttons), the others' their own.
   private func width(of button: PillButton, _ s: Shown) -> CGFloat {
     if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label, errors: s.projectErrors) }
-    if button == .extensions { return CGFloat(s.extensionPlaces) * Self.iconWidth }
+    if button == .extensions { return TwinExtensionPillCluster.width(places: s.extensionPlaces) }
     return button.width
   }
 
@@ -665,7 +666,8 @@ final class TwinTitlePill: NSView {
     let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0, errors: app.localProjects.errors.count(for: tab)) } ?? 0
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1) + extensionPlaceCount(app)) * iconWidth + projectWidth
+    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+      + TwinExtensionPillCluster.width(places: extensionPlaceCount(app)) + projectWidth
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
@@ -1163,15 +1165,45 @@ final class TwinTitlePill: NSView {
     // The words' own width: a label measures 2 pt of inset each side (NSTextField's cell), which SwiftUI's `Text` hasn't.
     // Counted in, the group was 4 pt wider than today's and, centred, sat 2 pt left of it (measured, 19 Nov).
     let textWidth = measuredWords
-    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
+    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon. It
+    // comes and goes with the shell's move (the sidebar hidden or shown): growing from nothing at the group's start and
+    // fading in, or shrinking back and fading out, on the move's curve, so the favicon and the words after it are
+    // pushed along rather than overrun. At once without a move.
     var crumbWidth: CGFloat = 0
     if let crumb = s.crumb {
+      let arriving = breadcrumb.isHidden || crumbLeaving
+      crumbLeaving = false
+      crumbToken &+= 1
+      if arriving {
+        // From nothing, move or not: a leave shrank only its layer, so its frame and its layer agree again here.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        breadcrumb.frame = CGRect(x: 0, y: 0, width: 0, height: height)
+        CATransaction.commit()
+        if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+      }
       Self.setHidden(breadcrumb, false)
       breadcrumb.show(id: crumb.id, icon: crumb.icon, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
                       appearance: appearance, scale: scale)
       crumbWidth = breadcrumb.naturalWidth + 5
-    } else {
-      Self.setHidden(breadcrumb, true)
+      if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: arriving ? layoutMotion : nil) }
+    } else if !breadcrumb.isHidden, !crumbLeaving {
+      if let motion = layoutMotion, let layer = breadcrumb.layer {
+        // Its layer only: the view keeps its frame, so its name isn't cut short while it goes.
+        crumbLeaving = true
+        crumbToken &+= 1
+        let token = crumbToken
+        TwinLayerMotion.set(layer, frame: CGRect(x: layer.frame.minX, y: layer.frame.minY, width: 0, height: layer.bounds.height),
+                            animation: motion)
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
+          guard let self, self.crumbLeaving, self.crumbToken == token else { return }
+          self.crumbLeaving = false
+          Self.setHidden(self.breadcrumb, true)
+        }
+      } else {
+        Self.setHidden(breadcrumb, true)
+      }
     }
     let natural = crumbWidth + 15 + 4 + textWidth
     // The left one is today's `Spacer(minLength: leftControlsWidth)`, which counts an icon's width more than the controls
@@ -1205,11 +1237,17 @@ final class TwinTitlePill: NSView {
     if let restTitle {
       let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
       restTitle.layer.isHidden = !words
+      let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
+      let wordsFrame = CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
       if words {
-        let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
         restTitle.update(s.title, size: 13, weight: .medium, color: NSColor.labelColor.opacity(textOpacity),
-                         frame: CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight),
-                         centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale)
+                         frame: wordsFrame, centre: CGPoint(x: stack.midX, y: stack.midY), appearance: appearance, scale: scale,
+                         animation: layoutMotion)
+      } else {
+        // Hidden (the title cut short, held, or the address shown): kept at this layout's place, at once, so the move that
+        // shows the words again (a cut title whole once the sidebar hides) starts here, with the favicon.
+        restTitle.place(frame: CGRect(origin: wordsFrame.origin, size: restTitle.layer.bounds.size),
+                        centre: CGPoint(x: stack.midX, y: stack.midY))
       }
       // The favicon's picture under the same scale about the same centre (its layers, through the view layer's
       // `sublayerTransform`: AppKit keeps the view layer's own transform), as SwiftUI scales its image layer.
@@ -1316,6 +1354,9 @@ final class TwinTitlePill: NSView {
     if moving, let motion = layoutMotion { holdRowClip(for: motion.duration) }
   }
 
+  /// The breadcrumb is shrinking and fading out with a shell move (hidden once the move is over), and which change that was.
+  private var crumbLeaving = false
+  private var crumbToken = 0
   /// The title group's opacity as last set (`layout`).
   private var shownGroupOpacity: CGFloat?
   private var shownAddressDragged: Bool?
@@ -2117,6 +2158,7 @@ final class TwinPillIconButton: NSView {
     setAccessibilityRole(.button)
     symbolChanged()
     TwinPointer.button(self)
+    addGestureRecognizer(TwinTitlebarClickClaim(target: nil, action: nil))
   }
 
   @available(*, unavailable)
@@ -2125,6 +2167,11 @@ final class TwinPillIconButton: NSView {
   override var isFlipped: Bool { true }
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && !fade.leaving }
   override func hitTest(_ point: NSPoint) -> NSView? { fade.leaving ? nil : super.hitTest(point) }
+  /// A button, not the title bar under it (as `TwinTopBarButton` and the project chip): the first click into a window that
+  /// isn't key runs it, as today's `TitleBarIconButton` (a SwiftUI `Button`) does. Its press is its own
+  /// (`TwinTitlebarClickClaim`): without that, the title bar's double-click recognizer kept that first press from it.
+  override var mouseDownCanMoveWindow: Bool { false }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   private func symbolChanged() {
     // The symbol's name as SwiftUI speaks it ("Link", not AppKit's "link").
@@ -2273,6 +2320,8 @@ final class TwinBreadcrumb: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    // Its width grows and shrinks as it comes and goes with the sidebar (`TwinTitlePill`): what's past it is cut.
+    layer?.masksToBounds = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
     layer?.addSublayer(icon)
     name.font = .systemFont(ofSize: 13, weight: .medium)

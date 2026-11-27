@@ -27,7 +27,7 @@ extension AppDelegate {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("dew-account.token"))
     }
-    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
     return KeychainDewTokenStore(profileKey: profileKey)
   }
 
@@ -41,7 +41,7 @@ extension AppDelegate {
     if isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       return FileDewTokenStore(url: options.resolvedUserDataDirectory.appendingPathComponent("\(name).key"))
     }
-    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    let profileKey = options.userDataDirectory.map(defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
     return KeychainDewTokenStore(profileKey: profileKey + ".\(name)")
   }
 

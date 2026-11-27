@@ -4,10 +4,10 @@ import DewCore
 
 /// The workspace's pinned extensions in the main page's title pill, between reload and Copy link
 /// (Extensions/Views/ExtensionTitleRowViews.swift's `ExtensionPillCluster`, `ExtensionPillLayout`): `[ghost] [open, not
-/// pinned] [puzzle] [pinned[1]] [pinned[0]]`, 24 pt each as the pill's buttons, the first pinned nearest Copy link, 30 pt
-/// tall. Three places at most: four or more pinned, the leftmost pinned place is the puzzle holding the rest. The open
-/// popup hangs from its icon (or, for one in the puzzle, from the puzzle). Icons coming and going fade on the change's
-/// curve (`.transition(.opacity)`); without one, at once.
+/// pinned] [puzzle] [pinned[1]] [pinned[0]]`, a 28 pt place each (the pill's 24 pt button centred in it) and 2 pt after
+/// the last, the first pinned nearest Copy link, 30 pt tall. Three places at most: four or more pinned, the leftmost
+/// pinned place is the puzzle holding the rest. The open popup hangs from its icon (or, for one in the puzzle, from the
+/// puzzle). Icons coming and going fade on the change's curve (`.transition(.opacity)`); without one, at once.
 @MainActor
 final class TwinExtensionPillCluster: NSView {
   private let app: AppState
@@ -151,19 +151,29 @@ final class TwinExtensionPillCluster: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
   }
 
-  override var fittingSize: NSSize { NSSize(width: CGFloat(order.count) * TwinExtensionIconButton.width, height: order.isEmpty ? 0 : 30) }
+  /// Each place's width: a 24 pt button with 2 pt either side. An icon is a 15-17 pt picture filling its button where
+  /// the pill's glyphs are 12-14 pt (reload, copy link), so on the pill's 24 pt pitch the gaps between icons came out 8
+  /// pt beside reload's 10.5. 28 pt keeps the gaps about 12 pt; the button and its hover stay 24 pt, as the pill's.
+  static let placeWidth: CGFloat = 28
+  /// After the last place, before Copy link: its 14 pt glyph is wider than reload's, so the gap before it needs 2 pt more.
+  static let trailing: CGFloat = 2
+
+  /// The cluster's width for `places` icons (`placeWidth` each and `trailing`), nothing without one.
+  static func width(places: Int) -> CGFloat { places > 0 ? CGFloat(places) * placeWidth + trailing : 0 }
+
+  override var fittingSize: NSSize { NSSize(width: Self.width(places: order.count), height: order.isEmpty ? 0 : 30) }
 
   override var intrinsicContentSize: NSSize { fittingSize }
 
   override func layout() {
     super.layout()
-    var x: CGFloat = 0
     let w = TwinExtensionIconButton.width
+    var x = (Self.placeWidth - w) / 2
     for view in order {
       // The puzzle fills the 30 pt row; an icon (17 pt, 6 pt above and below) is 29 pt, centred in it.
       view.frame = view === puzzle ? CGRect(x: x, y: 0, width: w, height: bounds.height)
         : CGRect(x: x, y: (bounds.height - 29) / 2, width: w, height: 29)
-      x += w
+      x += Self.placeWidth
     }
   }
 }

@@ -373,8 +373,8 @@ final class TwinWorkspaceColumn: NSView {
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
     private let badge = TwinNumberBadge()
-    /// Quick's and the Agents hub's tips point at their tiles (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
-    /// `.hintAnchor(.agentsHubButton, when: workspace.isAgents)`): the tile itself carries the tour's tag, so a spot the
+    /// Quick's, the Agents hub's and Shared with me's tips point at their tiles (`.hintAnchor(.quickButton, when:
+    /// workspace.isQuick)`, `.agentsHubButton`, `.sharedWithMeButton`): the tile itself carries the tour's tag, so a spot the
     /// tile's size carries this one (today's second probe in the tile's background).
     private let hintSpot = HintAnchorSpot()
     /// ⌘ held: the number ⌘ and it takes (1…9).
@@ -513,9 +513,9 @@ final class TwinWorkspaceColumn: NSView {
       hand.isHidden = true
       layer?.addSublayer(hand)
       addSubview(badge)
-      if workspace.isQuick || workspace.isAgents {
+      if let id = HintAnchorID.specialButton(of: workspace) {
         addSubview(hintSpot, positioned: .below, relativeTo: nil)
-        HintAnchors.tag(hintSpot, workspace.isQuick ? .quickButton : .agentsHubButton)
+        HintAnchors.tag(hintSpot, id)
       }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)

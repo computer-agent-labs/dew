@@ -201,8 +201,8 @@ final class CommandRegistryTests: XCTestCase {
     context.currentWorkspaceID = quick.id
     XCTAssertEqual(ids.filter { env.row($0)?.disabled == true }, ids)
     XCTAssertEqual(env.row(.lockMainPage)?.subtitle, BrowserActions.moveOutOfQuickFirst)
-    XCTAssertEqual(env.row(.tidyWorkspace)?.title, "Organize Quick")
-    XCTAssertEqual(env.row(.goToQuick)?.title, "Quick")
+    XCTAssertEqual(env.row(.tidyWorkspace)?.title, "Organize \(Workspace.quickTitle)")
+    XCTAssertEqual(env.row(.goToQuick)?.title, Workspace.quickTitle)
   }
 
   func testRowShortcutsComeFromMappingOrFixedShortcut() {

@@ -1456,6 +1456,10 @@ void DewActivateApp(void) {
   const bool singleProfileBoot = settings.accountProfile != nil && dew::ReleaseGlobalRequestContextSupported() &&
                                  dew::OffTheRecordOfProfileSupported() && !getenv("DEW_NO_SINGLE_PROFILE_BOOT");
   engine->_singleProfileBoot = singleProfileBoot;
+  if (settings.keychainServiceName.length && settings.keychainAccountName.length) {
+    CefString(&cs.keychain_service_name) = dew::ToStd(settings.keychainServiceName);
+    CefString(&cs.keychain_account_name) = dew::ToStd(settings.keychainAccountName);
+  }
   if (settings.accountProfile) {
     if (singleProfileBoot) {
       CefString(&cs.cache_path) = dew::ToStd([root stringByAppendingPathComponent:settings.accountProfile]);

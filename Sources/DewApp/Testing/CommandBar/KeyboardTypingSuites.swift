@@ -1,7 +1,14 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import Carbon.HIToolbox
 import ObjectiveC
 import DewCore
+
+private enum Step { case click(NSPoint), type(String) }
+
+private final class Passes { var list: [CommandTrackSuites.CommitPass] = [] }
 
 /// Keyboard delivery end to end (part of the `cmd` suite): every typed key reaches a page field exactly once — in tabs
 /// Dew creates and in tabs Chrome creates itself (`chrome.tabs.create`: Chromium re-dispatches the keys those pages
@@ -896,7 +903,6 @@ extension CommandTrackSuites {
           ctx.attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
         }
       }
-      enum Step { case click(NSPoint), type(String) }
       for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
         NSApp.appearance = NSAppearance(named: appearanceName)
         _ = try await ctx.js(b, "(document.querySelectorAll('input').forEach(e => e.value = ''), document.activeElement && document.activeElement.blur(), true)")
@@ -1558,7 +1564,6 @@ extension CommandTrackSuites {
     let both = cardRegion.union(corner)
     let runtime = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state").runtime
     let page = try ctx.unwrap(UUID(uuidString: pageID), "the page's id")
-    final class Passes { var list: [CommitPass] = [] }
     let passes = Passes()
     let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
     let observers = [(false, 1_999_000), (true, 2_000_100)].map { afterCommit, order in

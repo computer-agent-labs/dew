@@ -144,9 +144,8 @@ fi
 # Info.plist keeps "Dew" and the shown name is the English localization. The bundle stays Dew.app (scripts and CEF find
 # it by name). Any other build drops what a dev build left in the same bundle.
 STRINGS="$APP/Contents/Resources/en.lproj/InfoPlist.strings"
-# (com.dewbrowser.macos.dev: the dev id before it moved to com.dewbrowser.macos.dev, in older worktrees.)
 bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")"
-if [[ "$bundle_id" == com.dewbrowser.macos.dev || "$bundle_id" == com.dewbrowser.macos.dev ]]; then
+if [[ "$bundle_id" == com.dewbrowser.macos.dev ]]; then
   source "$ROOT/scripts/dev-name.sh"
   shown="$(dew_dev_name)"
   mkdir -p "${STRINGS:h}"
@@ -169,6 +168,18 @@ printf '"CFBundleDisplayName" = "%s";\n"CFBundleName" = "%s";\n' "$shown" "$show
 /usr/libexec/PlistBuddy -c "Delete :LSHasLocalizedDisplayName" "$ALERTS/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$ALERTS/Contents/Info.plist"
 codesign --force --sign "$IDENTITY" --timestamp=none "$ALERTS" >/dev/null
+# The test harness's bundle (project.yml's DewHarness), in Contents/PlugIns where the app loads it (Harness.load). Only
+# a Debug build compiles one; any other build (Release, ReleaseE2E: an empty bundle, no executable) drops one a Debug
+# build left in the same app. Signed before the app, whose signature covers it.
+HARNESS="$APP/Contents/PlugIns/DewHarness.bundle"
+if [[ -x "$PRODUCTS/DewHarness.bundle/Contents/MacOS/DewHarness" ]]; then
+  mkdir -p "${HARNESS:h}"
+  rsync -a --delete "$PRODUCTS/DewHarness.bundle/" "$HARNESS/"
+  codesign --force --sign "$IDENTITY" --timestamp=none "$HARNESS" >/dev/null
+else
+  rm -rf "$HARNESS"
+  rmdir "${HARNESS:h}" 2>/dev/null || true
+fi
 if [[ -f "$APP/Contents/MacOS/Dew.debug.dylib" ]]; then
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP/Contents/MacOS/Dew.debug.dylib" >/dev/null
 fi

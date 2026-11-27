@@ -40,7 +40,9 @@ final class HintSystem {
   /// views that show it refresh at once.
   private(set) var contextualRevision = 0
   /// The tour's card, or nil.
-  private(set) var tourCard: TourCardModel?
+  private(set) var tourCard: TourCardModel? {
+    didSet { HintChecks.note("model \(tourCard.map { "\($0.step.rawValue) hidden \($0.hidden) waiting \($0.waiting) anchor \($0.anchor.map { "\($0)" } ?? "-") result \($0.result != nil)" } ?? "nil")") }
+  }
   /// Active scripted hover → click cue on the workspace row title while the Workspaces step opens the switcher.
   private(set) var tourWorkspaceTitleCue: TourWorkspaceTitleCue?
   /// What Lazy Search's own 💡 line says while the tour's first step has it open (the card steps aside for it), over the
@@ -2047,6 +2049,7 @@ final class HintSystem {
             "\(tour.app.map(rowIsOn) ?? false)", "\(tour.app?.workspaceRow?.phase ?? .hidden)",
             "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.workspaceRow?.isInteractive ?? false)",
             "\(tour.app?.layout.showLeftPanel ?? false)",
+            "\(tour.app?.layout.leftPanelFloatingEnabled ?? false)",
             "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
             "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
@@ -2136,9 +2139,12 @@ final class HintSystem {
         }
         stage.liveState.showsSections = true
         app.refreshDisplayedTabs(immediately: true)
-        if !app.layout.showLeftPanel {
+        // The steps point into the sidebar: shown for them, and put back as it was after. (Only peeking at the edge:
+        // closed, and kept out from here.)
+        if !sidebarOut(app) {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          app.edgeReveal?.keepOut()
         }
       case .lazySearch:
         guard let stage, run.leftOut?.contains(.lazySearch) != true else {
@@ -2157,9 +2163,10 @@ final class HintSystem {
           actions.hints.automated { stage.primaryTab = other }
         }
         app.refreshDisplayedTabs(immediately: true)
-        if !app.layout.showLeftPanel {
+        if !sidebarOut(app) {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          app.edgeReveal?.keepOut()
         }
       case .done:
         guard let stage, run.leftOut?.contains(.done) != true else {
@@ -2174,9 +2181,10 @@ final class HintSystem {
           actions.stagePracticePages(in: stage, needsFrontPage: false, pages: [PlaygroundPages.pageTwo])
         }
         app.refreshDisplayedTabs(immediately: true)
-        if !app.layout.showLeftPanel {
+        if !sidebarOut(app) {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          app.edgeReveal?.keepOut()
         }
       case .workspaces:
         if let stage, app.currentWorkspace !== stage {
@@ -2184,9 +2192,10 @@ final class HintSystem {
           app.refreshDisplayedTabs(immediately: true)
         }
         run.quickInOtherWindow = services.library.isShownInOtherWindow(actions.ensureQuick())
-        if !app.layout.showLeftPanel {
+        if !sidebarOut(app) {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
+          app.edgeReveal?.keepOut()
         }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
@@ -2292,23 +2301,51 @@ final class HintSystem {
   /// A step's words as they are in `app`'s window: workspace row vs column, Ask Dew availability, remaining practice
   /// pages, Quick away/other-window state.
   private func tourCopy(_ step: TourStep, cohort: TourCohort, app: AppState?) -> TourCopy {
+    let copy: TourCopy
     if step == .sidebar, HintLook.sidebarOneAtATime {
-      return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
+      copy = TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
+    } else {
+      // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one
+      // with something in it.
+      let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
+      let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
+      let avail = askDewAvailability(in: app ?? keyApp)
+      let hasPractice = services?.actions.hasAnyPracticePages ?? false
+      let awayInQuick = app?.currentWorkspace?.isQuick == true
+      let quickElsewhere = tour?.quickInOtherWindow ?? false
+      let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
+      let rowOn = app.map(rowIsOn) ?? false
+      let rowOpen = workspaceRowShowsOpen(app)
+      copy = TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
+                             dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
+                             quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat)
     }
-    // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one with
-    // something in it.
-    let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
-    let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
-    let avail = askDewAvailability(in: app ?? keyApp)
-    let hasPractice = services?.actions.hasAnyPracticePages ?? false
-    let awayInQuick = app?.currentWorkspace?.isQuick == true
-    let quickElsewhere = tour?.quickInOtherWindow ?? false
-    let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
-    let rowOn = app.map(rowIsOn) ?? false
-    let rowOpen = workspaceRowShowsOpen(app)
-    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
-                           dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
-                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat)
+    return app.map { asksForSidebar(step, in: $0) } == true ? TourScript.openSidebar(copy) : copy
+  }
+
+  /// `app`'s sidebar is out for the tour: shown, and not just peeking at the left edge or held for a moment by ⌘ (those
+  /// go again by themselves, as the pointer heads for the card).
+  private func sidebarOut(_ app: AppState) -> Bool {
+    app.layout.showLeftPanel && app.edgeReveal?.isPeeking != true
+  }
+
+  /// The tour's step `step` is in the sidebar, which is closed in `app` (the person closed it during the step, or it only
+  /// peeks): its card asks for it back. Not on the step's result (what happened, then Next).
+  private func asksForSidebar(_ step: TourStep, in app: AppState) -> Bool {
+    guard let tour, tour.step == step, tour.prepared, tour.result == nil, tour.app === app else { return false }
+    return TourScript.needsSidebar(step) && !sidebarOut(app)
+  }
+
+  /// The card's Open sidebar: out as the step's start had it (over the page, where the tour opened a closed one; docked,
+  /// where it was the person's own docked sidebar), and kept out (a peek doesn't go). The card goes back to the step.
+  func tourOpenSidebar() {
+    guard let tour, let app = tour.app, !app.isClosed, asksForSidebar(tour.step, in: app) else { return }
+    withAppAnimation(.fastSnap) {
+      if !tour.showedSidebar, !app.layout.isSmallWindow, !app.focus.focusMode { app.layout.leftPanelFloatingEnabled = false }
+      app.layout.showLeftPanel = true
+    }
+    app.edgeReveal?.keepOut()
+    refreshTour()
   }
 
   /// Set Up with Dew: Dew Agent's panel in `app`'s window shows a chat with something in it (asked, or on its way), where
@@ -2502,11 +2539,13 @@ final class HintSystem {
     if run.result != nil {
       tourQuickLooks = 0
     } else if let anchor, HintAnchors.visibleFrame(anchor, in: window) == nil {
-      // On `.done`, if the practice row itself is visible we wait briefly (~50ms) for SwiftUI to render its ✓ button
-      // before showing the card; if the row is scrolled below the fold, fall back cleanly without a marker.
+      // (The sidebar's button off screen too, the top bar hidden: the ask still shows, and its key and button work.) On
+      // `.done`, if the practice row itself is visible we wait briefly (~50ms) for the row to draw its ✓ button before
+      // showing the card; if the row is scrolled below the fold, fall back cleanly without a marker.
       let waitingForDoneButton = run.step == .done && anchor == .practiceDoneButton && doneRow != nil
         && HintAnchors.visibleFrame(.playgroundPageRow, in: window) != nil
-      if !waitingForDoneButton && (run.step == .askDew || run.step == .dewAgentSetup || run.step == .lazySearch || run.step == .done) {
+      if !waitingForDoneButton && (run.step == .askDew || run.step == .dewAgentSetup || run.step == .lazySearch || run.step == .done
+          || anchor == .sidebarToggle) {
         pointsAtControl = false
         if !hidden { tourWaits = true }
       } else {
@@ -2595,7 +2634,9 @@ final class HintSystem {
       keys2 = env?.shortcuts.keycaps(for: shownCommand(cmd2)) ?? []
     }
     var hasKey = away ? !keys2.isEmpty : !keys.isEmpty && (copy.command2 == nil || !keys2.isEmpty)
-    if step == .done, let shownApp, let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
+    // (Done's own key, that is: the sidebar's, while the card asks for it back, is always safe to name.)
+    if copy.command == .doneMainPage, let shownApp,
+       let stage = currentStageWorkspace(for: shownApp) ?? shownApp.currentWorkspace {
       if !canSafelyAdvertiseDoneKey(in: shownApp, stage: stage) { hasKey = false }
     }
     let demo = away && hopDemo && copy.bodyDemo != nil
@@ -2611,7 +2652,9 @@ final class HintSystem {
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
     let stepIndex = position == 0 ? 0 : step == .sidebar ? position + part : position + (afterSidebar ? parts - 1 : 0)
-    let rowOpen = step == .workspaces && !away && workspaceRowShowsOpen(shownApp)
+    // (Asking for the sidebar back, it's no beat: the row's own closing isn't another card for VoiceOver.)
+    let needsSidebar = shownApp.map { asksForSidebar(step, in: $0) } ?? false
+    let rowOpen = step == .workspaces && !away && !needsSidebar && workspaceRowShowsOpen(shownApp)
     let usesNext = step == .workspaces && !away && rowOpen && (tour?.quickInOtherWindow == true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
@@ -2619,7 +2662,7 @@ final class HintSystem {
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
                          needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
-                         rowOpen: rowOpen, demo: demo, usesNextButton: usesNext, result: result)
+                         rowOpen: rowOpen, needsSidebar: needsSidebar, demo: demo, usesNextButton: usesNext, result: result)
   }
 
   /// The tour is over (finished, skipped, or abandoned): cancel demos, close card, sweep practice pages cleanly.
@@ -2915,6 +2958,9 @@ struct TourCardModel: Equatable {
   var asks: HintAnchorID?
   /// Workspaces step Beat 2 (row open, or column mode): lets VoiceOver announce Beat 2 separately from Beat 1.
   var rowOpen = false
+  /// A step in the sidebar with the sidebar closed (or only peeking): the card asks for it back, and its button opens
+  /// it (`TourScript.openSidebar`).
+  var needsSidebar = false
   /// Show me did the step's first half (the hop there): its one button is Hop back.
   var demo = false
   /// Fallback step where Show me isn't applicable (e.g. Quick shown in another window): main button says "Next".

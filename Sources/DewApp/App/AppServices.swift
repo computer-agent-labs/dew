@@ -112,7 +112,7 @@ final class AppServices {
 
   /// The data folder's database file.
   nonisolated static func databaseURL(in userDataDirectory: URL) -> URL {
-    userDataDirectory.appendingPathComponent("Dew.sqlite")
+    userDataDirectory.appendingPathComponent(AccountDataFolders.databaseFileName)
   }
 
   /// Known early-window size during cold launch before `MainWindowController` attaches `app.window`, avoiding a

@@ -1,6 +1,14 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+/// `probed`: the run-loop probe read the card's commit (it fires once the bar's field is in the window).
+private struct Click { var oneFrame: Bool; var probed: Bool; var first: Double; var still: Double; var settled: [UInt8]? }
+
+private final class Box { var cardPass: (pane: Bool, row: Bool)?; var whole = false; var frame: CGImage? }
 
 /// A click on the sidebar's New Page row shows the command bar's card, the New Page in the pane and its row in the list
 /// in one frame (`AppEffects.openCommandBarForNewPage`), as ⌘T does. Before (`DEW_NEWPAGE_OLD=1`, flipped in process
@@ -143,8 +151,6 @@ extension UISuites {
       return NSPoint(x: frame.minX + 70, y: frame.midY)
     }
 
-    /// `probed`: the run-loop probe read the card's commit (it fires once the bar's field is in the window).
-    struct Click { var oneFrame: Bool; var probed: Bool; var first: Double; var still: Double; var settled: [UInt8]? }
     var settledLooks: [String: [String: [UInt8]]] = [:]
     var failures = 0
 
@@ -169,7 +175,6 @@ extension UISuites {
             let before = live()
 
             // The first pass after a Core Animation commit with the card in the window: what else it carried.
-            final class Box { var cardPass: (pane: Bool, row: Bool)?; var whole = false; var frame: CGImage? }
             let box = Box()
             let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
                                                               true, 2_000_100) { _, _ in

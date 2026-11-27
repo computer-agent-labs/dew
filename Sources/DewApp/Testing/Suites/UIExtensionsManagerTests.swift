@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Loaded { var ids: [String] = [] }
 
 /// The Extensions panel (⌥E): "+" offers the Chrome Web Store and,
 /// under a divider, Load unpacked; an empty panel offers the Web Store alone; the tiles sit about
@@ -15,7 +20,6 @@ extension UISuites {
       let panel = app.rightPanel
       let (wasType, wasShowing, wasWidth) = (panel.sideViewType, panel.showing, panel.width)
       let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-tiles-\(UUID().uuidString)", isDirectory: true)
-      final class Loaded { var ids: [String] = [] }
       let box = Loaded()
       ctx.onCleanup {
         for id in box.ids { try? await model.uninstall(id) }

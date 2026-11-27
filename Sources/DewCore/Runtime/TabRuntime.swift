@@ -1263,9 +1263,9 @@ public final class TabRuntime {
   /// The error card's Try Again. A WebKit page's failed load loads the address that failed again (`retryFailedLoad`):
   /// WebKit commits nothing for it, so after a failed link a reload loads the page left under the card. Everything else
   /// reloads as `reload` does: a Chromium page's error is committed at the failed address, so its reload retries that
-  /// (and drops the card at once, as WebKit's retry does); a crashed or stuck page, or one in another cookie jar; and a
-  /// failed form submit (POST), which the retry would load as a GET without its form, as `ErrorAutoRetry` never retries
-  /// one: the reload shows the form again.
+  /// (and drops the card at once; WebKit's retry keeps it until the try commits or fails); a crashed or stuck page, or one
+  /// in another cookie jar; and a failed form submit (POST), which the retry would load as a GET without its form, as
+  /// `ErrorAutoRetry` never retries one: the reload shows the form again.
   public func tryAgain(_ tab: BrowserTab) {
     guard let b = browsers[tab.id], b.pageEngine == .webkit, let error = b.state.lastError, !error.isPost,
           tab.liveState.trouble == nil, !tab.liveState.isCrashed, hangSpells[tab.id] == nil,
@@ -1292,7 +1292,7 @@ public final class TabRuntime {
     let state = state ?? browser.state
     return ErrorAutoRetry.Page(error: tab.liveState.loadState.error, busy: state.isLoading || state.navigationPendingSince != nil,
                                visible: shownForRetry(tab).map(isOnScreen) ?? false, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               failures: state.loadFailureCount)
+                               engine: browser.pageEngine, failures: state.loadFailureCount)
   }
 
   /// The page that shows `tab`, for the error card's retries: itself, or Find the Raccoon's page while the game `tab`

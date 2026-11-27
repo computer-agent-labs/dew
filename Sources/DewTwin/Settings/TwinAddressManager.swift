@@ -493,10 +493,18 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
     needsLayout = true
   }
 
+  /// Today's card animates its mode and its status line (`.animationWrapper(.fastSnap, value: editing)`, `value: status`):
+  /// what comes in fades in, what goes fades out.
+  private func changeMode(_ change: () -> Void) {
+    TwinLayerMotion.crossfadeContents(self, animation: AnimationPolicy.app(.fastSnap), change)
+  }
+
   private func save() {
     guard editing else {
-      editing = true
-      return rebuild()
+      return changeMode {
+        editing = true
+        rebuild()
+      }
     }
     let entry = draft.trimmed
     if let error = system.save(entry) { return flash(error) }
@@ -505,13 +513,17 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   }
 
   private func flash(_ text: String) {
-    status = text
-    needsLayout = true
+    changeMode {
+      status = text
+      needsLayout = true
+    }
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(1.5))
       guard let self, self.status == text else { return }
-      self.status = nil
-      self.needsLayout = true
+      self.changeMode {
+        self.status = nil
+        self.needsLayout = true
+      }
     }
   }
 
@@ -521,17 +533,21 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
       system.delete(original)
       onSaved(nil)
     } else {
-      deleteIntention = true
-      rebuild()
+      changeMode {
+        deleteIntention = true
+        rebuild()
+      }
     }
   }
 
   private func cancel() {
     deleteIntention = false
     guard let original else { return onSaved(nil) }
-    editing = false
-    draft = original
-    rebuild()
+    changeMode {
+      editing = false
+      draft = original
+      rebuild()
+    }
   }
 
   override func layout() {

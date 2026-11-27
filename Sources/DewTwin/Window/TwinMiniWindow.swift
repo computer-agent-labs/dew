@@ -39,9 +39,10 @@ final class TwinMiniWindowRoot: NSView {
   private var slowPage: TwinSlowPageOverlay?
   /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
   private var protectedVideo: TwinProtectedVideoBar?
-  /// A Chromium page Dew can't open (`ErrorPageContent.showsInMiniWindow`): Dew's card (`TwinErrorPage`, as in a pane)
-  /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
-  /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
+  /// Dew's card (`TwinErrorPage`, as in a pane, `ErrorPageContent.showsInMiniWindow`) for a WebKit page's every failure
+  /// (WebKit keeps the page it had) and a Chromium page Dew can't open, over Chromium's error page and its "Your
+  /// organization doesn't allow…": above "Still waiting…" and under the trouble card. A Chromium page's other errors keep
+  /// Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
   /// "Playing in full screen" over the engine's placeholder while its own window shows the page (WebKit's,
   /// `inEngineFullscreenWindow`): in the page's place, right over it (today's `.overlay` on the page), as in a pane.
@@ -69,6 +70,12 @@ final class TwinMiniWindowRoot: NSView {
   private let questionLayer = QuestionLayer()
   private var question: NSView?
   private var questionKey: String?
+  /// "Open subpage?"'s `glassPanelShadow()` (MiniWindowRootView's `ConfirmationModalView`): a floating panel's one downward
+  /// shadow round the card's glass (design rule G9), over the scrim and under the card, clipped with them to the page's
+  /// corners and faded with them. No edge fades: the card is centred on the page (today's `panelShadowRoom` is `.none`).
+  private let questionShadow = TwinCardShadow(style: .glassPanel)
+  /// Its frame for E2E (`glassPanelShadow`'s `.e2eFrame("glassPanel.shadow")`): the glass it goes round.
+  private let questionShadowFrame = TwinThemePickerPanel.Probe()
   /// "Copied link" and co. over the page while this is the key window (the main window hides its own then).
   private let toasts: TwinToasts
   /// Command modals presented while this was the key mini-window, over the page (clipped to its corners).
@@ -117,6 +124,11 @@ final class TwinMiniWindowRoot: NSView {
     // Placed behind `host` inside `groundView` (outset 1 pt around `page` onto `card`), so zero border layer sits
     // over the browser `CALayerHost` at rest, letting WindowServer promote Chromium's IOSurface to a hardware plane.
     groundView.layer?.addSublayer(outline)
+    questionLayer.addSubview(questionShadow)
+    questionLayer.addSubview(questionShadowFrame)
+    questionShadow.isHidden = true
+    questionShadowFrame.isHidden = true
+    E2EViewFramesTwin.tag(questionShadowFrame, "glassPanel.shadow")
     addSubview(questionLayer)
     if let system = app.commandSystem {
       let layer = TwinModalLayer(app: app, system: system, miniWindowTabID: tab.id)
@@ -264,15 +276,16 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (a blocked page's or a certificate warning's,
-  /// `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
+  /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
+  /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
-    guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
+    guard let error = tab.liveState.loadState.error,
+          ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
     return error
   }
 
-  /// Dew's error card for a blocked page or a certificate warning (made here, never in a layout pass): over "Still
-  /// waiting…", under the trouble card.
+  /// Dew's error card for a WebKit page's failure, a blocked page or a certificate warning (made here, never in a layout
+  /// pass): over "Still waiting…", under the trouble card.
   private func updateErrorPage() {
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
@@ -566,6 +579,7 @@ final class TwinMiniWindowRoot: NSView {
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)
     }
+    placeQuestionShadow()
     layoutPeek()
     if let tip {
       let size = tip.fittingSize
@@ -576,6 +590,31 @@ final class TwinMiniWindowRoot: NSView {
       let height = TwinSidebarTipCard.height(searchTip.model, width: 264)
       searchTip.frame = CGRect(x: 14, y: bounds.height - 14 - height, width: 264, height: height)
     }
+  }
+}
+
+extension TwinMiniWindowRoot {
+  /// The confirmation's panel shadow (`questionShadow`), round its card's glass: the r18 card's glass 1 pt in, r17, as the
+  /// main window's modal layer puts it round a prompt card. Only for a confirmation (today's other questions here carry
+  /// none of their own); before macOS 26 today's `withElevation(.high)` fallback, not reachable on a Mac we run.
+  fileprivate func placeQuestionShadow() {
+    guard prompt.request != nil, let card = question as? TwinPromptCard, card.frame.width > 2, card.frame.height > 2 else {
+      questionShadow.isHidden = true
+      questionShadowFrame.isHidden = true
+      return
+    }
+    guard LiquidGlass.isAvailable else {
+      questionShadow.isHidden = true
+      questionShadowFrame.isHidden = true
+      TwinStub.notBuilt("the mini-window confirmation's elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
+      return
+    }
+    let glass = card.frame.insetBy(dx: 1, dy: 1)
+    questionShadow.isHidden = false
+    questionShadow.frame = questionLayer.bounds
+    questionShadow.show([TwinCardShadow.Card(rect: glass, cornerRadius: 17, coverRadius: 17)], animation: nil)
+    questionShadowFrame.isHidden = false
+    questionShadowFrame.frame = glass
   }
 }
 
@@ -750,7 +789,8 @@ final class TwinMiniWindowHeader: NSView {
     super.updateTrackingAreas()
     if let stripTracking { removeTrackingArea(stripTracking) }
     // Pointer action: none — whether a press here may move the window
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                              owner: self)
     addTrackingArea(area)
     stripTracking = area
   }
@@ -758,7 +798,12 @@ final class TwinMiniWindowHeader: NSView {
   // Pointer action: none — whether a press here may move the window
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
-    holdWindow()
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
   }
   // Pointer action: none — whether a press here may move the window
   override func mouseExited(with event: NSEvent) {
@@ -775,11 +820,18 @@ final class TwinMiniWindowHeader: NSView {
     super.viewDidMoveToWindow()
     // Shown under a still pointer: no enter comes.
     guard let window else { return }
-    if bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { holdWindow() }
+    let point = window.mouseLocationOutsideOfEventStream
+    if bounds.contains(convert(point, from: nil)) { holdWindow(at: point) }
   }
 
-  private func holdWindow() {
+  /// Over the fig light's system zoom button the window stays movable: macOS's window menu leaves out Move & Resize and
+  /// Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press.
+  private func holdWindow(at point: NSPoint) {
     guard let window else { return }
+    if let superview, let hit = hitTest(superview.convert(point, from: nil)), hit.isInNativeZoomButton {
+      releaseWindow()
+      return
+    }
     if window.isMovable { window.isMovable = false }
     heldWindow = window
   }
