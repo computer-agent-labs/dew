@@ -103,10 +103,12 @@ struct SideCardHost: NSViewRepresentable {
     // While it's away and nothing of it is drawn, a new place or look waits for its next opening, given in the pass its
     // slide starts in (above). The kept cheat sheet, parked past the edge, is drawn: it takes them as they come.
     let given = Given(place: place, inputs: HostedInputs(environment: context.environment))
+    var moved = false
     if given != view.given, view.phase != .hidden || keptSide.kept {
       // A card on screen moves to a new place with the root's animation (a focus-mode toggle's curve moves it too;
       // `SideCardHostContent` applies it); one coming from away is at its place at once.
       let moves = given.place != view.given.place && !wasAway && !context.transaction.disablesAnimations
+      moved = moves && context.transaction.animation != nil
       view.given = given
       view.hosting.rootView = root(given, animation: moves ? context.transaction.animation : nil)
     }
@@ -114,6 +116,12 @@ struct SideCardHost: NSViewRepresentable {
     // or is away, unseen then).
     if view.phase == .entering || view.phase == .shown {
       view.shadowView.show(shadow, dark: given.inputs.colorScheme == .dark)
+      // Moving on screen (the panel growing for a page's card, focus mode): the shadow is set where the card will rest, so
+      // it waits out the move and fades in as the card lands, as after a slide; shown at once, it lay over the main card
+      // still on its way there.
+      if moved, view.phase == .shown {
+        view.holdShadow(for: (context.transaction.isFocusModeToggle ? Animation.slowSmoothResponse : Animation.fastSnapResponse) * 1.7)
+      }
     }
   }
 
@@ -520,6 +528,17 @@ final class SideCardHostView: NSView {
       layer.add(fade, forKey: "fade")
     }
     CATransaction.commit()
+  }
+
+  /// Hidden for `seconds` (designed: a move's spring), then faded in as after a slide. The layer's own opacity stays 1.
+  func holdShadow(for seconds: Double) {
+    guard let layer = shadowView.layer, shadowView.alphaValue > 0 else { return }
+    let hold = Motion.duration(seconds), fade = Motion.duration(SideCardMotion.shadowFadeIn)
+    let wait = CAKeyframeAnimation(keyPath: "opacity")
+    wait.values = [0, 0, 1]
+    wait.keyTimes = [0, NSNumber(value: hold / (hold + fade)), 1]
+    wait.duration = hold + fade
+    layer.add(wait, forKey: "fade")
   }
 
   /// Longest a slide waits for the main card's edge, in designed seconds (the shell's spring is over by 0.2 s).
