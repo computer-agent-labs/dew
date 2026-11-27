@@ -309,6 +309,7 @@ final class PixelKit {
     // with its menu bar and Dock leaves 698), at the same place on screen in both apps, set whole so neither app's
     // window constrains it its own way (the twin's first window came out 2 pt shorter).
     let frameBefore = w.frame
+    _ = await PixelScreen.twoX(ctx)
     let visible = PixelScreen.area(of: w, fallback: NSRect(x: 0, y: 0, width: 1280, height: 760))
     // 680: under what either app's first window leaves (the visible height read 698 in today's, 696 in the twin's).
     let height = min(680, visible.height)
