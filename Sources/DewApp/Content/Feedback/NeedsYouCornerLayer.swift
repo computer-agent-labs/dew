@@ -67,8 +67,9 @@ struct NeedsYouLayerRoot: View {
                          avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)), yields: yields)
     }
     .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
-    .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [hitArea, app] rects in
+    .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [hitArea, app] frames in
       MainActor.assumeIsolated {
+        let rects = frames.visible
         hitArea.rects = rects
         app.services.needsYou.cardFrames[app.services.needsYou.host(of: app)] = rects
       }
@@ -113,9 +114,22 @@ struct NeedsYouCornerView: View {
   static let trailingInset = NeedsYouPlacement.inset
   static let coordinateSpace = "dew.needsYouLayer"
 
+  /// The cards' frames and the column's (the scroll view's, what of them shows), in the layer's coordinates.
+  struct Frames: Equatable {
+    var cards: [CGRect] = []
+    var viewport: CGRect?
+
+    /// What takes clicks: each card's part the column shows (G).
+    var visible: [CGRect] { viewport.map { NeedsYouPlacement.visible(cards, in: $0) } ?? cards }
+  }
+
   struct FramesKey: PreferenceKey {
-    static let defaultValue: [CGRect] = []
-    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
+    static let defaultValue = Frames()
+    static func reduce(value: inout Frames, nextValue: () -> Frames) {
+      let next = nextValue()
+      value.cards.append(contentsOf: next.cards)
+      value.viewport = next.viewport ?? value.viewport
+    }
   }
 
   /// The column's place in a window: under the top bar, its trailing edge 12 inside the pages' (main and side card).
@@ -136,8 +150,6 @@ struct NeedsYouCornerView: View {
     let shown = expanded ? all : Array(all.prefix(Self.shownAtOnce))
     let more = all.count - shown.count
     let limit = Self.maxHeight(area: area, avoiding: avoiding, width: width)
-    // What of the column shows: cards scrolled out of it take no clicks (G).
-    let viewport = CGRect(x: max(0, area.maxX - width), y: area.minY, width: width, height: min(height, limit))
     ZStack(alignment: .topLeading) {
       if !all.isEmpty {
         ScrollView(.vertical, showsIndicators: false) {
@@ -159,11 +171,16 @@ struct NeedsYouCornerView: View {
         }
         .scrollDisabled(height <= limit)
         .frame(width: width, height: min(height, limit), alignment: .top)
+        // What of the column shows: cards scrolled out of it take no clicks (G).
+        .background {
+          GeometryReader { proxy in
+            Color.clear.preference(key: FramesKey.self, value: Frames(viewport: proxy.frame(in: .named(Self.coordinateSpace))))
+          }
+        }
         // Moved by padding, not an offset, so the frames that take clicks move with what's drawn.
         .padding(.top, area.minY)
         .padding(.leading, max(0, area.maxX - width))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .transformPreference(FramesKey.self) { rects in rects = NeedsYouPlacement.visible(rects, in: viewport) }
       }
     }
     .animationWrapper(.spring(response: 0.4, dampingFraction: 0.85), value: shown.map(\.id))
@@ -403,7 +420,7 @@ private extension View {
     background {
       GeometryReader { proxy in
         Color.clear.preference(key: NeedsYouCornerView.FramesKey.self,
-                               value: [proxy.frame(in: .named(NeedsYouCornerView.coordinateSpace))])
+                               value: NeedsYouCornerView.Frames(cards: [proxy.frame(in: .named(NeedsYouCornerView.coordinateSpace))]))
       }
     }
   }
