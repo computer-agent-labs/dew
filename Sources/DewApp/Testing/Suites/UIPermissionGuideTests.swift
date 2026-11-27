@@ -81,13 +81,13 @@ extension UISuites {
       try await ctx.waitUntil("the prompt says macOS has the camera off", timeout: 3) { note() != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "camera prompt - macOS has it off")
-      app.modals.dismiss()
+      app.modals.dismissNewest()
       SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
       let on = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.camera], site: URL(string: "https://meet.example"))
       app.modals.present(.mediaCapture(on, tabTitle: "Meet", isPrivate: false))
       await ctx.sleep(0.6)
       ctx.expect(note() == nil, "nothing said when macOS allows it")
-      app.modals.dismiss()
+      app.modals.dismissNewest()
       // Asked only about the microphone, the camera allowed by the site already but off in macOS: said too (an Allow
       // takes the user to the camera's switch).
       let mixed = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.microphone],

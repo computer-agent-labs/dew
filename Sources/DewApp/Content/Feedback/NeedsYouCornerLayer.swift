@@ -402,9 +402,10 @@ struct CornerPageCard: View {
           .font(.system(size: 16, weight: .semibold, design: .rounded))
           .foregroundStyle(palette.accent)
           .frame(width: 30, alignment: .leading)
+        // Whole, however long: a page's question names its site in full, as the centred card did (a long host can't
+        // hide its end).
         Text(verbatim: Self.title(modal))
           .font(.body.weight(.semibold))
-          .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
           .e2eFrame("corner.title.\(modal.id)")
         Spacer(minLength: 8)
