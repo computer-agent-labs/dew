@@ -174,7 +174,6 @@ extension UISuites {
       // Whether the page saw the arrow is the shell's (Dew's own arrow keys); the card takes none of them.
       ctx.log("the page's keys after ↓ and Return: \(await keys())")
       ctx.expect(chooser.answers.isEmpty && app.modals.owns(device.id), "no key picks or answers", "\(chooser.answers)")
-      ctx.expect(E2EViewFrames.frame("modal.deviceChooser.option.0", in: w).map { _ in true } ?? true, "its rows still there")
       await pastGuard()
       await click(try ctx.unwrap(frame("dismiss", device), "its ✕"))
       ctx.expectEqual(chooser.answers, ["dismiss"], "✕ is its safe answer")
