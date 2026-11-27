@@ -181,8 +181,7 @@ extension UISuites {
       try await ctx.waitUntil("the location card again", timeout: 10) { corner(isLocation).flatMap { frame("card", $0) } != nil }
       let again = try ctx.unwrap(corner(isLocation), "the location question")
       let spot = try await settled(again)
-      let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame view")
-      let layer = try ctx.unwrap(NeedsYouHostingView.find(in: frameView), "the corner layer")
+      let layer = try ctx.unwrap(app.services.needsYou.cornerLayers.allObjects.first { $0.window === w }, "the corner layer")
       @MainActor func takesClick(at rect: CGRect) -> Bool {
         layer.hitTest(layer.superview?.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil) ?? .zero) != nil
       }
