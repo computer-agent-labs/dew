@@ -517,6 +517,33 @@ extension UISuites {
 
     // Saving a page brings Shelves in the sidebar footer right then; coming back to Dew and opening a new page brings
     // "Search from any app" in the sidebar footer, and using it once retires it.
+    s.test("tips: zz shots, the floating tip card and a notification toast in light and dark (the needs-you cards' references)",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      // Ref 1, a real floating tip card as the hint presenter shows it; Ref 2, a real toast; both
+      // from the build the needs-you captures come from (`ref-tip-<light|dark>`, `ref-toast-<light|dark>`).
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, keepOverview: true)
+      let saved = app.preferences.colorScheme
+      ctx.onCleanup { app.colorScheme = saved }
+      bringOverviewCard(hints)
+      try await wait(ctx, hints, "the card on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.2)
+        let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
+        ctx.capture(panel, "ref-tip-\(scheme.rawValue)")
+      }
+      hints.startOverForTests()
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        app.showToast(ToastRequest(title: "Link copied", subtitle: "Paste it anywhere to share this page.", icon: "link"))
+        await ctx.sleep(1.2)
+        ctx.capture(w, "ref-toast-\(scheme.rawValue)")
+        for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+        await ctx.sleep(0.6)
+      }
+    }
+
     s.test("tips: Shelves and Search from any app show in the sidebar footer right then, and doing them retires each",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
