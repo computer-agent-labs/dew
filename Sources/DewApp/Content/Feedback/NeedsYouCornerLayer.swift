@@ -274,7 +274,8 @@ private struct NeedsYouMoreRow: View {
         .padding(.horizontal, 12)
         // The cards' own surface (the floating tip card's), so the column reads as one family.
         .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
-                                                lightTintDarken: NeedsYouCard.lightTintDarken, darkOutline: true) }
+                                                lightTintDarken: NeedsYouCard.lightTintDarken,
+                                                lightTintHueShift: NeedsYouCard.lightTintHueShift, darkOutline: true) }
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
@@ -306,7 +307,9 @@ struct NeedsYouCard: View {
   /// The tint's step under the theme's in light mode: on a white page the theme's own tint (near white) left the card
   /// at about 1.02:1 even at 0.92; 3 levels set it off the page in the glass itself (design rule C11), a warm cream (4
   /// read peach), design rule G7's outline and the emboss as they are, no shadow (design rule G17).
-  static let lightTintDarken = 3.0
+  static let lightTintDarken = 4.0
+  /// The tint's hue turned toward cream with that step (4 levels alone read peach, 3 too faint on white).
+  static let lightTintHueShift = 8.0
   /// The accent ink's contrast on the theme's background (the ✋, Go to it): over a busy page the composed glass is darker
   /// than the background itself, so 5 there keeps text at 4.5 on the card (design rule C10, fixed in the ink: design rule C11).
   static let accentInkContrast = 5.0
@@ -336,7 +339,8 @@ struct NeedsYouCard: View {
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: Self.lightFillOpacity,
-                                                lightTintDarken: Self.lightTintDarken, darkOutline: true) }
+                                                lightTintDarken: Self.lightTintDarken,
+                                                lightTintHueShift: Self.lightTintHueShift, darkOutline: true) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("needsYou.card.\(entry.id)")
@@ -604,7 +608,8 @@ struct CornerPageCard: View {
       .padding(.vertical, NeedsYouCard.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
-                                                lightTintDarken: NeedsYouCard.lightTintDarken, darkOutline: true) }
+                                                lightTintDarken: NeedsYouCard.lightTintDarken,
+                                                lightTintHueShift: NeedsYouCard.lightTintHueShift, darkOutline: true) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier(Self.accessibilityID(modal))
@@ -619,7 +624,7 @@ struct CornerPageCard: View {
       } else {
         // The rows of what it asks only where its line introduces them ("would like to:"); a line that says it whole
         // isn't said again under it.
-        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: text?.hasSuffix(":") ?? true,
+        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: Self.listsKinds(modal) || text?.hasSuffix(":") ?? true,
                       answers: { answers }, settle: settle)
       }
     }
@@ -647,19 +652,23 @@ struct CornerPageCard: View {
       if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
       return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)).line
     }
-    // Split view: which page asks leads its line, named once ("On White, this website would like to:", with the rows of
-    // what it asks under it), not a line of its own.
+    // Split view: which page asks, named once: "On White" over the rows of a permission, or leading the line.
     guard namesPage, let page else { return Self.text(modal) }
     let on = "On \(page.titleForTabRow)"
-    switch modal {
-    case .permission, .mediaCapture: return "\(on), this website would like to:"
-    default: return Self.text(modal).map { "\(on): \($0)" } ?? on
-    }
+    return Self.text(modal).map { "\(on): \($0)" } ?? on
   }
 
   private func close() {
     guard !AgentInput.refuse(AgentPresence.onlyYouAnswer), answers, settle() else { return }
     ModalPresenter.answerDefault(modal)
+  }
+
+  /// A site's permission and the camera show the rows of what they ask: they're its words.
+  static func listsKinds(_ modal: ModalPresenter.Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture: return true
+    default: return false
+    }
   }
 
   static func agentAsk(_ modal: ModalPresenter.Modal) -> AgentAsk? {
@@ -692,7 +701,8 @@ struct CornerPageCard: View {
     case .permission(let request, _): return PromptCopy.host(request.origin)
     case .mediaCapture(let request, _, _): return PromptCopy.host(request.origin)
     case .externalProtocol(let request): return "Open \(appName(request))?"
-    case .deviceChooser(let request): return DeviceChooserModalView.title(request.state)
+    // The site, as every permission card's title; "Wants to connect to:" is its line.
+    case .deviceChooser(let request): return deviceAsk(request.state).site
     case .fileAccess(let question): return FileAccessModalView(question: question, onDismiss: {}).title
     default: return ""
     }
@@ -700,15 +710,24 @@ struct CornerPageCard: View {
 
   static func text(_ modal: ModalPresenter.Modal) -> String? {
     switch modal {
-    case .permission(let request, _): return PromptCopy.permissionText(for: request.kinds)
-    case .mediaCapture: return "This website would like to:"
+    // A site's permission and the camera: what it asks is the rows under the site's name (no lead line
+    // saying again who asks).
+    case .permission, .mediaCapture: return nil
     case .externalProtocol(let request): return "Do you want to allow this page to open “\(appName(request))”?"
-    case .deviceChooser: return nil
+    case .deviceChooser(let request): return deviceAsk(request.state).line
     // The files it opened before are listed whole under it (`CornerAnswers`), not cut at the body's end.
     case .fileAccess(let question) where question.kind == .restore: return "You allowed it before:"
     case .fileAccess(let question): return FileAccessModalView(question: question, onDismiss: {}).text
     default: return nil
     }
+  }
+
+  /// Chromium's chooser title ("shop.example.com wants to connect") as a permission card's: the site, and its line.
+  static func deviceAsk(_ state: DeviceChooserState) -> (site: String, line: String?) {
+    let whole = DeviceChooserModalView.title(state)
+    guard let range = whole.range(of: " wants to ") else { return (whole, nil) }
+    let what = String(whole[range.upperBound...])
+    return (String(whole[..<range.lowerBound]), what == "connect" ? "Wants to connect to:" : "Wants to \(what):")
   }
 
   static func appName(_ request: any ExternalProtocolRequest) -> String {
@@ -848,6 +867,8 @@ struct CornerAnswers: View {
         }
         .frame(maxHeight: 150)
         .fixedSize(horizontal: false, vertical: true)
+        // The rows' circles on the text edge the title and buttons share; their highlight reaches past it.
+        .padding(.horizontal, -6)
         if state.isScanning {
           HStack(spacing: 6) {
             ProgressView().controlSize(.small)

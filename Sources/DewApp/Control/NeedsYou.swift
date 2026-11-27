@@ -272,6 +272,10 @@ final class NeedsYou {
 
   static func heldEntryID(_ modalID: String) -> String { "held.\(modalID)" }
 
+  /// An outside agent's prompt's card line after its task: its title names the agent and the card answers it here, so
+  /// not its chat's "Approve this in Claude Code?"; the call is in the well below.
+  static let promptNeed = "wants to run"
+
   /// The cards `host` shows, newest first: none in another window, none whose answer surface is on screen, none the
   /// person closed.
   func cards(for host: Host) -> [Entry] {

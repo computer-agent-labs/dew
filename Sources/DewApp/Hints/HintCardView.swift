@@ -247,6 +247,9 @@ struct HintCardSurface: View {
   /// page in its tint, not with a wash or a shadow (a needs-you card, design rule C11: the corner cards' climb). 0: the
   /// theme's own, as every tip.
   var lightTintDarken: Double = 0
+  /// With `lightTintDarken`: the tint's hue turned this far (HSLuv degrees), so the step down stays a warm cream rather
+  /// than going peach (the corner cards' climb). 0: the theme's hue.
+  var lightTintHueShift: Double = 0
   /// Dark glass's hairline as design rule G7's card outline (1 pt primary 5 %) instead of the tips' 16 % rim (a needs-you card).
   var darkOutline = false
   @Environment(Palette.self) private var palette
@@ -260,7 +263,8 @@ struct HintCardSurface: View {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
           FrameGlass(fill: colorScheme != .dark && lightTintDarken > 0 && !palette.incognito
-                       ? palette.background.darken(by: lightTintDarken, invertInDarkMode: false) : palette.background, shape: shape,
+                       ? palette.background.darken(by: lightTintDarken, invertInDarkMode: false).rotateHue(by: lightTintHueShift)
+                       : palette.background, shape: shape,
                      fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : colorScheme == .dark ? nil : lightFillOpacity)
         }
         // No fade: glass and tint appear whole on frame 0.

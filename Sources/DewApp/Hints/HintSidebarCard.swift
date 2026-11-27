@@ -152,8 +152,9 @@ struct HintA2StripBody: View {
             Image(systemName: "multiply")
               .font(.system(size: 13, weight: .semibold))
               .foregroundStyle(Color.secondary.opacity(0.9))
-              // The check's height, so the title line sits as a tip's does.
-              .frame(width: 22, height: 22)
+              // The check's height, so the title line sits as a tip's does; at its trailing edge, on the buttons' edge
+              // below it (the corner cards' climb).
+              .frame(width: 22, height: 22, alignment: .trailing)
               .contentShape(Rectangle())
           }
           .buttonStyle(.dewPlain)
