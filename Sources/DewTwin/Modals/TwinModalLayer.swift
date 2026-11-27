@@ -543,7 +543,7 @@ final class TwinModalLayer: NSView {
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
-    let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal
+    let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal || content is any WideModal
     let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
       : content is TwinPreferences || content is TwinG3Modal || content is TwinSyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
@@ -560,6 +560,7 @@ final class TwinModalLayer: NSView {
         - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       (content as? TwinWideDialog)?.maxHeight = offered
       (content as? TwinMoveLinkRulesModal)?.maxHeight = offered
+      (content as? any WideModal)?.maxHeight = offered
       height = content.fittingSize.height
     } else if content is TwinModalSearchList || content is TwinRenameTabModal || content is TwinAppletPicker || content is TwinPreferences
                 || content is TwinG3Modal {

@@ -16,6 +16,7 @@ extension DewCommands {
   /// The execution context of Dew's world in the page's top document, noted as Dew's (`DewWorldContexts`): a `dew cdp`
   /// client can't run anything in it.
   func dewWorld(_ browser: any BrowserHandle) async throws -> Int {
+    try refuseUnderErrorCard(browser)
     let tree = Self.object(try await browser.devToolsMethod("Page.getFrameTree", params: [:]))
     guard let frame = ((tree["frameTree"] as? [String: Any])?["frame"] as? [String: Any])?["id"] as? String else {
       throw Failure("the page has no document yet")
@@ -28,6 +29,7 @@ extension DewCommands {
   }
 
   func evaluate(_ browser: any BrowserHandle, _ script: String, inContext context: Int) async throws -> Any? {
+    try refuseUnderErrorCard(browser)
     let answer = Self.object(try await browser.devToolsMethod("Runtime.evaluate", params: [
       "expression": script, "contextId": context, "returnByValue": true, "awaitPromise": true,
     ]))
@@ -793,6 +795,7 @@ extension DewCommands {
 
   func snapshot(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    if let warning = try readErrorCard(page) { return warning }
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     var maxChars = Self.defaultMaxChars
@@ -916,6 +919,9 @@ extension DewCommands {
   /// `--settled` on a command that's done its part (and with navigation, waited for the load): watches from now. A
   /// `--timeout` covers the whole command from `began`, the load included (`DewSettle.deadline`).
   func settleAfter(_ args: DewArguments, _ summary: TabSummary, began: Date, _ output: Output) async throws -> Output {
+    // A load that ended on an error card or a certificate warning: said, and nothing to settle (what's under it isn't
+    // the page).
+    if args.has("wait") || args.has("settled"), let noted = notingErrorCard(summary, output) { return noted }
     guard args.has("settled") else { return output }
     let browser = try await browser(summary)
     return try await answering(summary) { [self] in
@@ -943,8 +949,18 @@ extension DewCommands {
   /// `dew wait --settled`.
   func waitSettled(_ args: DewArguments) async throws -> Output {
     let began = Date()
-    let page = try tab(args[option: "tab"])
-    _ = try timeout(args)
+    var page = try tab(args[option: "tab"])
+    let limit = try timeout(args)
+    // A page on an error card or certificate warning: once it's done loading (Continue anyway, Try Again, a reload or
+    // the card's own retry may be loading it again, with the card up until a page commits), said, and nothing to
+    // settle; else what it loaded settles.
+    if errorCard(on: page) != nil {
+      page = try await waitForLoad(page, timeout: max(limit - Date().timeIntervalSince(began), 0.1))
+      if let noted = notingErrorCard(page, Output("loaded: \(page.url?.absoluteString ?? "")",
+                                                  data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])) {
+        return noted
+      }
+    }
     let browser = try await browser(page)
     return try await answering(page) { [self] in
       // Awake, so its timers run at their pace and it draws: a hidden page could look quiet too soon.
@@ -1064,7 +1080,11 @@ extension WebKitBrowserHandle: DewWorldScripting {}
   static func look(_ commands: DewCommands, _ browser: any BrowserHandle) -> (@MainActor (String) async throws -> Any?)? {
     if browser.capabilities.hasDevTools { return { [commands] in try await commands.evaluateInDewWorld(browser, $0) } }
     guard let world = browser as? any DewWorldScripting else { return nil }
-    return { script in try await world.evaluateInDewWorld(script).flatMap(DewPageJSON.parse) }
+    return { [commands] script in
+      // The floor `evaluateInDewWorld` has over DevTools: nothing runs under an error card (what's under it isn't the page).
+      try commands.refuseUnderErrorCard(browser)
+      return try await world.evaluateInDewWorld(script).flatMap(DewPageJSON.parse)
+    }
   }
 
   static func begin(_ commands: DewCommands, _ browser: any BrowserHandle) async throws -> ScriptedSettling {

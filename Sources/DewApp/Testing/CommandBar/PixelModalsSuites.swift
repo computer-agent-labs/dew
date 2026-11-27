@@ -449,7 +449,6 @@ final class PixelModals {
       ("help", "rest", .help),
       ("spinner", "syncing", .spinner(.syncing)),
       ("extension-launcher", "rest", .extensionLauncher),
-      ("organize-quick", "rest", .organizeQuick),
       ("auto-sync-preferences", "rest", .autoSyncPreferences),
       ("website-settings", "rest", .preferencesList),
       ("applet-picker", "rest", .appletPicker),
@@ -465,6 +464,7 @@ final class PixelModals {
       await shot(surface, state, settle: 1.0)
     }
     await close()
+    try await Self.organizeSheets?(self)
     // The recent pages switcher (⌃⇥ held): the card shows while Control stays down.
     if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: window) { E2EInput.dispatch(e) }
     if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: window) { E2EInput.dispatch(e) }

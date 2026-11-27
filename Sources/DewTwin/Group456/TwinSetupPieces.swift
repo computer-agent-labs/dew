@@ -2164,7 +2164,8 @@ final class TwinSetupSnappingScrollView: TwinSetupScrollView {
     settleNumber += 1
     let number = settleNumber
     NSAnimationContext.runAnimationGroup { context in
-      // The scroll's own settle (the system's scrolling, not the app's `Motion`).
+      // SwiftUI's `.viewAligned` scroll settle (SetupPages.swift) is the system's, which the app's `Motion` doesn't reach.
+      // motion: as designed, so both apps settle alike.
       context.duration = 0.2
       context.timingFunction = CAMediaTimingFunction(name: .easeOut)
       clip.animator().setBoundsOrigin(point)

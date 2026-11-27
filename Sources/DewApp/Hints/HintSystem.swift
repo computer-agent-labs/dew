@@ -16,6 +16,20 @@ import Observation
 @MainActor
 @Observable
 final class HintSystem {
+  /// Visual cue on the closed workspace row title during Beat 1 of the Workspaces walkthrough step.
+  enum WorkspaceTitleCue: Equatable {
+    /// Beat 1 header highlight: real hover fill + downward chevron in place of the workspace icon.
+    case hoverChevron
+    /// Beat 1 "Show me" press: brief click-press right before the switcher drops down.
+    case clickPress
+  }
+
+  /// Active scripted hover → click cue on the workspace title in a specific window.
+  struct TourWorkspaceTitleCue: Equatable {
+    var windowNumber: Int
+    var cue: WorkspaceTitleCue
+  }
+
   /// The card hint to show (style `.card`), or nil. The UI shows it beside `anchor` in `window`, then calls `cardPresented`.
   private(set) var card: HintCardModel? {
     didSet { if card?.hint != .markDone { cardDoneRow = nil } }
@@ -27,6 +41,8 @@ final class HintSystem {
   private(set) var contextualRevision = 0
   /// The tour's card, or nil.
   private(set) var tourCard: TourCardModel?
+  /// Active scripted hover → click cue on the workspace row title while the Workspaces step opens the switcher.
+  private(set) var tourWorkspaceTitleCue: TourWorkspaceTitleCue?
   /// What Lazy Search's own 💡 line says while the tour's first step has it open (the card steps aside for it), over the
   /// bar.
   private(set) var lazySearchLine: String?
@@ -188,6 +204,7 @@ final class HintSystem {
   /// Monotonic serial bumped on every step change, start, end, or test reset to cancel stale async Show me demos.
   @ObservationIgnored private var tourRunSerial = 0
   @ObservationIgnored private var searchDemoTask: Task<Void, Never>?
+  @ObservationIgnored private var workspaceOpenTask: Task<Void, Never>?
   /// Source window for the one-shot Skip/abandon footer receipt (`tourSkipped`).
   @ObservationIgnored private weak var skipReceiptApp: AppState?
   /// While the last card is up: Return and Esc are its "Start browsing" (its panel can't take the keyboard, so they'd
@@ -950,9 +967,10 @@ final class HintSystem {
 
   // MARK: Showing a hint
 
-  /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys). Nil: its command has
+  /// A hint's words with its keys as they are now (the mode, the layout, the person's own keys, none a page keeps under
+  /// "Always the website": `ShortcutStore.isOffOverPages`). Nil: its command has
   /// no key and the hint has nothing to say without one.
-  private func words(_ copy: HintCopy, command: CommandID?, hint: HintID? = nil, app: AppState? = nil) -> (title: String, text: String, keys: [String])? {
+  func words(_ copy: HintCopy, command: CommandID?, hint: HintID? = nil, app: AppState? = nil) -> (title: String, text: String, keys: [String])? {
     let targetApp = app ?? keyApp
     if let hint, hint == .askDew || hint == .tourSkipped {
       let keys = command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
@@ -1247,10 +1265,12 @@ final class HintSystem {
   }
 
   /// The command whose keys a card or tip shows for `id`: its own, except where the person's shortcuts have a key they
-  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space.
+  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space; and wherever
+  /// Space and / are kept by pages (Modern with "Always the website" picked by hand: `ShortcutStore.isOffOverPages`).
   private func shownCommand(_ id: CommandID) -> CommandID {
-    guard let shortcuts = env?.shortcuts, shortcuts.mappingMode == .traditional else { return id }
-    if id == .lazySearch, !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
+    guard let shortcuts = env?.shortcuts else { return id }
+    if id == .lazySearch, shortcuts.mappingMode == .traditional || shortcuts.keycaps(for: .lazySearch).isEmpty,
+       !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
     return id
   }
 
@@ -1450,11 +1470,35 @@ final class HintSystem {
 
   var isTourRunning: Bool { engine.ledger.tour.isActive }
 
-  /// The Workspaces step's card is up in `window`: the workspace's ⋯ shows without the pointer on its name, lit, since
-  /// the card names it.
+  /// Whether the Workspaces step is in Beat 2 (opened row, or column mode) rather than Beat 1 (closed header).
+  /// Includes `.opening` so Beat 1's card holds quietly with `waiting = true` until `.open` lands, while a canceled
+  /// opening or later close (`.closing` / `.hidden`) cleanly restores Beat 1.
+  private func workspaceRowShowsOpen(_ app: AppState?) -> Bool {
+    guard let app, rowIsOn(app), let row = app.workspaceRow else { return true }
+    return row.phase == .open || row.phase == .opening
+  }
+
+  /// The Workspaces step's card names ⋯ in `window`: shows without the pointer, lit (Beat 1 header beat in row mode,
+  /// or column mode where there is no drop-down header beat).
   func tourShowsWorkspaceMenu(inWindow window: Int?) -> Bool {
     guard let card = tourCard, card.step == .workspaceRow || card.step == .workspaces, !card.hidden, !(tour?.hopped ?? false) else { return false }
-    return card.windowNumber == window
+    guard card.windowNumber == window else { return false }
+    if card.step == .workspaces, let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }), rowIsOn(app) {
+      return !workspaceRowShowsOpen(app)
+    }
+    return true
+  }
+
+  /// Visual cue on the closed workspace title in `window` during the Workspaces step:
+  /// - Beat 1 (header closed): keeps the hover highlight and downward chevron up so the circled header matches its real
+  ///   hover state; clicking "Show me" plays a brief click-press dip and opens the row.
+  func tourWorkspaceTitleCue(inWindow window: Int?) -> WorkspaceTitleCue? {
+    guard let window else { return nil }
+    if let active = tourWorkspaceTitleCue, active.windowNumber == window { return active.cue }
+    guard let card = tourCard, card.step == .workspaces,
+          !card.hidden, !(tour?.hopped ?? false), card.windowNumber == window else { return nil }
+    guard let app = services?.windows.open.first(where: { $0.window?.windowNumber == window }), rowIsOn(app) else { return nil }
+    return workspaceRowShowsOpen(app) ? nil : .hoverChevron
   }
 
   /// "Skip tour" on the card, and the End walkthrough command. With Set Up with Dew's tick kept, its one card first,
@@ -1491,6 +1535,49 @@ final class HintSystem {
     tourRunSerial &+= 1
     searchDemoTask?.cancel()
     searchDemoTask = nil
+    cancelWorkspaceOpenDemo()
+  }
+
+  private func cancelWorkspaceOpenDemo() {
+    workspaceOpenTask?.cancel()
+    workspaceOpenTask = nil
+    if tourWorkspaceTitleCue != nil { tourWorkspaceTitleCue = nil }
+  }
+
+  /// Plays a brief click-press beat on the already-highlighted closed workspace header and opens the workspace row
+  /// (invoked by Beat 1's "Show me"; skips straight to `pinOpen()` under Reduce Motion or non-animated runs).
+  private func openWorkspaceRowForTour(in app: AppState) {
+    guard workspaceOpenTask == nil else { return }
+    guard rowIsOn(app), let row = app.workspaceRow, row.phase == .hidden || row.phase == .closing else { return }
+    guard AnimationPolicy.app.enabled, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          let windowNumber = app.window?.windowNumber else {
+      row.pinOpen()
+      return
+    }
+    let serial = tourRunSerial
+    tourWorkspaceTitleCue = TourWorkspaceTitleCue(windowNumber: windowNumber, cue: .clickPress)
+    workspaceOpenTask = Task { @MainActor [weak self] in
+      let stillReady: @MainActor () -> Bool = { [weak self] in
+        guard let self, !Task.isCancelled, !self.tourSilenced, let services = self.services else { return false }
+        return self.tourRunSerial == serial && self.tour?.step == .workspaces && self.tour?.hopped != true
+          && self.tour?.result == nil && self.tour?.app === app && app === self.keyApp && !app.isClosed
+          && self.rowIsOn(app) && (row.phase == .hidden || row.phase == .closing)
+          && (self.ignoresInactive || (NSApp.isActive && app.isKeyWindow))
+          && !services.requiresSignIn && services.onboarding == nil
+          && !app.isAnyModalShowing && !app.showsThemePicker
+          && services.commandSystem?.env.modals.modal == nil
+          && !(app.window.map(self.hasSheet) ?? true)
+      }
+      try? await Task.sleep(for: .milliseconds(Int((Motion.duration(0.14) * 1000).rounded())))
+      guard let self, stillReady() else {
+        self?.tourWorkspaceTitleCue = nil
+        self?.workspaceOpenTask = nil
+        return
+      }
+      self.tourWorkspaceTitleCue = nil
+      self.workspaceOpenTask = nil
+      row.pinOpen()
+    }
   }
 
   /// When Set Up with Dew's step opened Dew Agent (uptime): the field's focus is given up for a moment after.
@@ -1567,6 +1654,15 @@ final class HintSystem {
       stepDone(.split, said: result(of: .split), performed: false)
     case .workspaces:
       guard let app = tour.app, app === keyApp else { return }
+      // Beat 1 (row mode, switcher not yet open): ignore repeats mid-press/mid-drop so a double-tap cannot skip Beat 2,
+      // and otherwise demonstrate clicking the highlighted workspace name to open the row.
+      if rowIsOn(app), !tour.hopped {
+        if workspaceOpenTask != nil || app.workspaceRow.phase == .opening { return }
+        if app.workspaceRow.phase != .open {
+          openWorkspaceRowForTour(in: app)
+          return
+        }
+      }
       // Quick shown in another window: card button is "Next", advances without stealing another window or granting credit.
       if tour.quickInOtherWindow && !tour.hopped {
         return send(.tourStepDone(.workspaces, performed: false))
@@ -1948,11 +2044,15 @@ final class HintSystem {
     let ws = tour.app?.shownWorkspace
     return ["\(ws?.tabs.count ?? -1)", ws?.id.uuidString ?? "", ws?.primaryTab?.id.uuidString ?? "",
             "\(ws?.liveState.selection.count ?? 0)", "\(tour.app.map(Self.showsDewAgent) ?? false)", "\(askDewOn)",
-            "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.layout.showLeftPanel ?? false)",
+            "\(tour.app.map(rowIsOn) ?? false)", "\(tour.app?.workspaceRow?.phase ?? .hidden)",
+            "\(tour.app?.workspaceRow?.isVisible ?? false)", "\(tour.app?.workspaceRow?.isInteractive ?? false)",
+            "\(tour.app?.layout.showLeftPanel ?? false)",
             "\(services.commandSystem?.env.modals.modal != nil)", "\(tour.app?.isAnyModalShowing ?? false)",
             "\(tour.app?.showsThemePicker ?? false)", "\(services.preferences.enableNudges)",
             "\(tour.app.map { AppExtras.hints?.askFieldFocused(in: $0) == true } ?? false)", "\(env?.shortcuts.revision ?? 0)",
-            env?.shortcuts.mappingMode.rawValue ?? ""]
+            env?.shortcuts.mappingMode.rawValue ?? "",
+            // Set Up with Dew: a question asked, New chat pressed, the list or a chat opened (`setupNeedsNewChat`).
+            "\(tour.step == .dewAgentSetup && tour.app.map(setupNeedsNewChat) == true)"]
   }
 
   /// The tour may show in its window now: setup's card is gone, the windows of the last quit are back, no modal is up.
@@ -1969,9 +2069,14 @@ final class HintSystem {
     defer { pollTourIfWaiting() }
     tourWaits = false
     tourLooksSoon = false
-    guard var run = tour, let services, engine.ledger.tour.isActive else { return }
+    guard var run = tour, let services, engine.ledger.tour.isActive else {
+      cancelWorkspaceOpenDemo()
+      return
+    }
+    if run.step != .workspaces { cancelWorkspaceOpenDemo() }
     let actions = services.actions
     if tourSilenced {
+      cancelWorkspaceOpenDemo()
       if tourCard != nil { tourCard = nil }
       if lazySearchLine != nil { lazySearchLine = nil }
       if tourDoneRow != nil { tourDoneRow = nil }
@@ -2083,7 +2188,6 @@ final class HintSystem {
           run.showedSidebar = true
           withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
         }
-        if rowIsOn(app) { app.workspaceRow?.pinOpen() }
       case .askDew:
         if !dewAgentAvailable || run.leftOut?.contains(.askDew) == true {
           run.leftOut = (run.leftOut ?? []).union([.askDew])
@@ -2127,6 +2231,9 @@ final class HintSystem {
         app.refreshDisplayedTabs(immediately: true)
       }
     case .workspaces where run.result == nil:
+      if rowIsOn(app), app.workspaceRow?.phase == .opening || app.workspaceRow?.phase == .open {
+        cancelWorkspaceOpenDemo()
+      }
       let quickElsewhere = services.library.isShownInOtherWindow(actions.ensureQuick())
       if run.quickInOtherWindow != quickElsewhere {
         run.quickInOtherWindow = quickElsewhere
@@ -2158,7 +2265,9 @@ final class HintSystem {
     }
     if run.step == .dewAgentSetup, askDewOn, !run.dewAgentSetupRunning, !run.dewAgentSetupOpened, run.prepared,
        app.currentWorkspace?.isPrivate != true, let hints = AppExtras.hints, hints.hasChat(app.services) {
-      // Its prompt is in Dew Agent's list, open in this window.
+      // Its prompt is in Dew Agent's list, open
+      // in this window. Open on a chat with something in it (Ask Dew's step may have left a question there), the card
+      // rings New chat instead: the person makes it, the tour never does (`setupNeedsNewChat`).
       actions.hints.automated { hints.showAskDew(in: app, list: true) }
       tourOpenedDewAgent = true
       // The prompt the card rings is the one cue: the field gives up the keyboard and its focus glow (Ask Dew's step
@@ -2186,15 +2295,29 @@ final class HintSystem {
     if step == .sidebar, HintLook.sidebarOneAtATime {
       return TourScript.sidebarPart(scenarioSidebarPart ?? tour?.sidebarPart ?? 0, locked: LockedSection.isEnabled)
     }
+    // Set Up with Dew's card names what it would sort, as it is now, and asks for a new chat when Dew Agent shows one with
+    // something in it.
     let setup = step == .dewAgentSetup ? app.map { SetupCounts(library: $0.library) } : nil
+    let newChat = step == .dewAgentSetup && app.map(setupNeedsNewChat) == true
     let avail = askDewAvailability(in: app ?? keyApp)
     let hasPractice = services?.actions.hasAnyPracticePages ?? false
     let awayInQuick = app?.currentWorkspace?.isQuick == true
     let quickElsewhere = tour?.quickInOtherWindow ?? false
     let otherLocal = (services?.library.visibleWorkspacesInThisWindow.count ?? 0) > 1
-    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: app.map(rowIsOn) ?? false, setup: setup,
+    let rowOn = app.map(rowIsOn) ?? false
+    let rowOpen = workspaceRowShowsOpen(app)
+    return TourScript.copy(step, cohort: cohort, dewAgent: askDewOn, row: rowOn, rowOpen: rowOpen, setup: setup,
                            dewAgentAvailability: avail, hasPracticePages: hasPractice, awayInQuick: awayInQuick,
-                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal)
+                           quickInOtherWindow: quickElsewhere, otherLocalWorkspace: otherLocal, newChat: newChat)
+  }
+
+  /// Set Up with Dew: Dew Agent's panel in `app`'s window shows a chat with something in it (asked, or on its way), where
+  /// its prompts aren't, Set Up's among them. Its card then rings the panel's New chat, and once that's pressed, the
+  /// prompt in the new chat. The list and an empty chat show the prompts: no.
+  /// Read from what the panel shows, never from where the prompt last was: a prompt that's gone is never pointed at.
+  private func setupNeedsNewChat(_ app: AppState) -> Bool {
+    guard Self.showsDewAgent(app), app.currentWorkspace?.isAgents != true else { return false }
+    return AppExtras.hints?.panelThreadHasWords(in: app) == true
   }
 
   /// UI scenarios: the sidebar step's part their card shows.
@@ -2221,6 +2344,7 @@ final class HintSystem {
   private func workspaceSwitched() {
     guard let tour, tour.step == .workspaces, tour.prepared, !tourSilenced, tour.result == nil,
           let app = tour.app, let stageID = tour.stageWorkspaceID else { return }
+    cancelWorkspaceOpenDemo()
     if app.currentWorkspace?.id != stageID {
       if !tour.hopped {
         let quickEmpty = app.currentWorkspace.map { $0.isQuick && $0.tabs.allSatisfy(\.isFreshNewPage) && currentStageWorkspace(for: app) != nil } ?? false
@@ -2395,9 +2519,21 @@ final class HintSystem {
     } else {
       tourQuickLooks = 0
     }
+    if covered { cancelWorkspaceOpenDemo() }
+    let waitingForRowOpen = run.step == .workspaces && !run.hopped && run.result == nil && rowIsOn(app)
+      && app.workspaceRow?.phase == .opening
+    if waitingForRowOpen {
+      // Hold quietly only while the row is actively opening until `.open` claims `.workspaceRow`.
+      if !hidden {
+        tourWaits = true
+        tourLooksSoon = true
+      }
+      hidden = true
+    }
     var model = tourModel(run.step, cohort: run.cohort, resumed: run.resumed, hidden: hidden, window: window.windowNumber,
                           pointsAtControl: pointsAtControl, hopDemo: run.hopDemo, result: run.result)
     model.waiting = hidden && !covered
+    model.waitingForWorkspaceRow = waitingForRowOpen && !covered
     if tourCard != model { tourCard = model }
     watchFinaleKeys(model.step == .finale && !model.hidden)
     watchResultKeys(model.result != nil && !model.hidden)
@@ -2447,7 +2583,8 @@ final class HintSystem {
     let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
     let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
-    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`).
+    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`). None a
+    // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
     let keys = copy.command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
     var keys2: [String] = []
     if away {
@@ -2474,14 +2611,15 @@ final class HintSystem {
     let position = steps.firstIndex(of: step).map { $0 + 1 } ?? 0
     let afterSidebar = steps.firstIndex(of: .sidebar).map { position > $0 + 1 } ?? false
     let stepIndex = position == 0 ? 0 : step == .sidebar ? position + part : position + (afterSidebar ? parts - 1 : 0)
-    let usesNext = step == .workspaces && !away && (tour?.quickInOtherWindow == true)
+    let rowOpen = step == .workspaces && !away && workspaceRowShowsOpen(shownApp)
+    let usesNext = step == .workspaces && !away && rowOpen && (tour?.quickInOtherWindow == true)
     return TourCardModel(step: step, subtitle: copy.subtitle, title: copy.title,
                          bodyParts: HintText.parts(text, keys: shownKeys, keys2: shownKeys2),
                          keys: shownKeys + shownKeys2, anchor: step == .lazySearch && result != nil ? nil : anchor,
                          windowNumber: window, resumed: resumed, hidden: hidden,
                          stepIndex: stepIndex, stepCount: steps.count + parts - 1,
-                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, demo: demo,
-                         usesNextButton: usesNext, result: result)
+                         needsAI: (step == .dewAgentSetup || step == .askDew) && !askDewOn, away: away, asks: copy.anchor,
+                         rowOpen: rowOpen, demo: demo, usesNextButton: usesNext, result: result)
   }
 
   /// The tour is over (finished, skipped, or abandoned): cancel demos, close card, sweep practice pages cleanly.
@@ -2770,6 +2908,13 @@ struct TourCardModel: Equatable {
   var stepCount: Int
   /// Set Up with Dew's card with AI off: its button turns AI on.
   var needsAI = false
+  /// Hop between them's second half, gone to another workspace: the way back (VoiceOver hears it as a new card).
+  var away = false
+  /// The control the step's words ask for, before `anchor`'s stand-ins (none while it's out of sight, the column for a
+  /// tile scrolled out of it): what VoiceOver hears the card again for (the sidebar's next part, New chat or the prompt).
+  var asks: HintAnchorID?
+  /// Workspaces step Beat 2 (row open, or column mode): lets VoiceOver announce Beat 2 separately from Beat 1.
+  var rowOpen = false
   /// Show me did the step's first half (the hop there): its one button is Hop back.
   var demo = false
   /// Fallback step where Show me isn't applicable (e.g. Quick shown in another window): main button says "Next".
@@ -2778,6 +2923,9 @@ struct TourCardModel: Equatable {
   /// another workspace), not because something covers it: the card before it holds in place meanwhile
   /// (`HintPresenter.hold`).
   var waiting = false
+  /// Workspaces row is actively opening (`.opening`): presenters hold even if the card on screen already carries Beat 2
+  /// wording (e.g. a quick close-and-reopen before Beat 1 glides in).
+  var waitingForWorkspaceRow = false
   /// The step was just done: what happened, said in place of its instructions until Next (`HintSystem.stepDone`).
   var result: String?
 }

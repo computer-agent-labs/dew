@@ -56,9 +56,16 @@ public enum PasswordsPageScript {
     public var password: String?
     public var showing: Bool?
     public var highlighted: Bool?
+    /// Dew Agent's sign-in (`PasswordsController.agentFill`): the form is sent after the fill, and a first step with only a
+    /// username (no field reported yet: `token` "", the top frame only) is found and filled too.
+    public var agent: Bool?
 
     public static func fill(origin: String, pageOrigin: String, token: String, username: String, password: String) -> Self {
       Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password)
+    }
+
+    public static func agentFill(origin: String, pageOrigin: String, token: String, username: String, password: String) -> Self {
+      Self(action: .fill, targetOrigin: origin, pageOrigin: pageOrigin, token: token, username: username, password: password, agent: true)
     }
 
     public static func list(origin: String, token: String, showing: Bool, highlighted: Bool) -> Self {
@@ -224,34 +231,95 @@ public enum PasswordsPageScript {
       post({ type: 'username', token: token, username: username.slice(0, 512) });
     }
   }
-  function fill(username, password) {
+  function fill(username, password, agent) {
     var user = watchedUser, pass = watchedPass;
     if (!user && !pass) {
       var c = null, all = Array.prototype.slice.call(document.querySelectorAll('input'));
       for (var i = 0; i < all.length && !c; i++) { var k = isPass(all[i]) && classify(all[i]); if (k && k.list) c = k; }
+      // Dew Agent's sign-in on a first step with only a username (an email, then Next): nothing is watched until a field is
+      // focused, so the step is looked for here. Never a sign-up form's username (a new password and no current one).
+      for (var j = 0; agent && j < all.length && !c; j++) { var u = isText(all[j]) && classify(all[j]); if (u && u.field === 'username' && u.list) c = u; }
       if (c) { pass = c.pass; user = c.user; }
     }
     if (user && !pass) {
       // No current password next to the username: the form's only password box, as Dew's old script filled (a login
-      // the detector read as a sign-up still fills). Never a card's security code.
+      // the detector read as a sign-up still fills). Never a card's security code, and for Dew Agent never a new password.
       var boxes = Array.prototype.slice.call((user.form || document).querySelectorAll('input[type=password]')).filter(function (b) {
-        var info = fields.field(b);
-        return visible(b) && !(info && info.group === 'card') && (user.form || !b.form);
+        var info = fields.field(b), type = typeOf(b);
+        return visible(b) && !(info && info.group === 'card') && (user.form || !b.form) &&
+          !(agent && (type === 'new-password' || type === 'confirm-password'));
       });
       if (boxes.length === 1) pass = boxes[0];
     }
+    // Dew Agent fills only a form that does nothing but sign in.
+    if (agent && (user || pass) && !loginOnly(user, pass)) return { user: false, pass: false, submitted: false, notLogin: true };
     function set(el, value) {
       valueSetter.call(el, value);
       el.dispatchEvent(new Event('input', { bubbles: true }));
       el.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    if (user && typeof username === 'string') set(user, username);
-    if (pass && typeof password === 'string') { set(pass, password); pass.focus(); } else if (user) { user.focus(); }
+    var filledUser = !!(user && typeof username === 'string'), filledPass = !!(pass && typeof password === 'string');
+    if (filledUser) set(user, username);
+    if (filledPass) { set(pass, password); pass.focus(); } else if (user) { user.focus(); }
     listShowing = false; highlighted = false;
+    var sent = agent && (filledUser || filledPass) ? send(pass || user) : { sent: false, button: null };
+    return { user: filledUser, pass: filledPass, submitted: sent.sent, button: sent.button };
   }
-  function handle(p) {
-    if (!p || p.token !== token) return;
-    if (p.action === 'fill') fill(p.username, p.password);
+  // A sign-in form for Dew Agent: no field but the username and password a person would fill (a remember-me box, hidden
+  // ones). Any other field with a part in what the form does (a new email, a new or confirm password, a name) makes it
+  // something else, which is the person's to send. A form-less sign-in is never sent (`send`).
+  function loginOnly(user, pass) {
+    // A field named for a new value ("New email", "confirm_password") sets something, whatever the detector took it for.
+    if ((user && setsNew(user)) || (pass && setsNew(pass))) return false;
+    var el = pass || user, form = el.form || (el.closest && el.closest('form'));
+    if (!form) return true;
+    var inputs = form.querySelectorAll('input,select,textarea');
+    for (var i = 0; i < inputs.length; i++) {
+      var x = inputs[i], kind = (x.type || '').toLowerCase();
+      if (x === user || x === pass || x.disabled || BOXES[kind] === 1) continue;
+      // Fields a person doesn't see (a password step keeps its username in one) don't change what the form visibly
+      // does, unless one is named for a new value ("new_email") and would set it.
+      if (kind === 'hidden' || !visible(x)) { if (setsNew(x)) return false; continue; }
+      return false;
+    }
+    return true;
+  }
+  var BOXES = { checkbox: 1, radio: 1, submit: 1, button: 1, image: 1, reset: 1 };
+  var NEW_VALUE = /(^|[^a-z])(new|confirm|change|update|repeat|retype)([^a-z]|$)/i;
+  function setsNew(el) {
+    var label = el.labels && el.labels.length ? el.labels[0].textContent : '';
+    return NEW_VALUE.test([el.name, el.id, el.getAttribute('placeholder'), el.getAttribute('aria-label'), el.getAttribute('autocomplete'), label].join(' '));
+  }
+  // What a button reads as, as a person sees it.
+  function nameOf(b) {
+    var name = b.getAttribute('aria-label') || (b.tagName === 'INPUT' ? (b.value || b.getAttribute('alt')) : b.textContent) || '';
+    return String(name).replace(/\s+/g, ' ').trim().slice(0, 80);
+  }
+  // A button that only signs in or moves to the next step: Dew presses it for Dew Agent. Any other ("Delete my account",
+  // "Update email", "Create account") is left to Dew Agent's own click, which Dew's checks see first.
+  // "Sign in to delete your account" is a sign-in that does more.
+  var NOT_ONLY_SIGN_IN = /\b(delete|close|remove|deactivate|cancel|pay|buy|purchase|order|transfer|send|change|update|reset|disable|turn off|unsubscribe|confirm)\b/i;
+  var SIGN_IN_BUTTON = /^(?:(?:sign|log)\s?(?:in|on)(?: (?:to|with) [^,.;:!?]{1,30})?|login|continue(?: with (?:email|password))?|next|submit|verify|go|ok|enter|→|›)$/i;
+  // Dew Agent's sign-in sends the form it filled, as its own submit button would (a click, so a page listening for the
+  // button's click hears it too), a moment after the fill so the page's own handlers have taken the values in. Not
+  // sent: no form, no enabled submit button, or one that does more than sign in (`button` says which).
+  function send(el) {
+    var form = el && (el.form || (el.closest && el.closest('form')));
+    if (!form) return { sent: false, button: null };
+    var buttons = form.querySelectorAll('button,input[type=submit],input[type=image]'), button = null;
+    for (var i = 0; i < buttons.length && !button; i++) {
+      var b = buttons[i], kind = (b.getAttribute('type') || (b.tagName === 'BUTTON' ? 'submit' : '')).toLowerCase();
+      if ((kind === 'submit' || kind === 'image') && !b.disabled && visible(b)) button = b;
+    }
+    if (!button) return { sent: false, button: null };
+    var name = nameOf(button);
+    if (!SIGN_IN_BUTTON.test(name) || NOT_ONLY_SIGN_IN.test(name)) return { sent: false, button: name };
+    setTimeout(function () { try { button.click(); } catch (e) {} }, 120);
+    return { sent: true, button: name };
+  }
+  function handle(p, topAgent) {
+    if (!p || (p.token !== token && !topAgent)) return;
+    if (p.action === 'fill') return fill(p.username, p.password, p.agent === true);
     else if (p.action === 'list') { listShowing = !!p.showing; highlighted = !!p.highlighted; }
   }
   function relay(p) {
@@ -419,7 +487,12 @@ public enum PasswordsPageScript {
       dispatch: function (p) {
         if (!isTop || !p || typeof p.targetOrigin !== 'string') return;
         if (p.action === 'fill' && p.pageOrigin !== location.origin) return;
-        if (p.targetOrigin === location.origin && p.token === token) handle(p); else relay(p);
+        // Dew Agent's sign-in on a page that reported no field yet: the top frame's own form ("" names no frame's token).
+        var topAgent = p.action === 'fill' && p.agent === true && p.token === '' && p.targetOrigin === location.origin;
+        if (p.targetOrigin === location.origin && (p.token === token || topAgent)) return handle(p, topAgent) || null;
+        if (p.token === '') return null;
+        relay(p);
+        return 'relayed';
       }
     }),
     writable: false, enumerable: false, configurable: false

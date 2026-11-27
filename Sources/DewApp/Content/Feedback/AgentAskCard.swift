@@ -24,6 +24,8 @@ struct AgentAskCard: View {
   var messageIsCode = false
   /// What else there is to know, behind a small ⓘ under the message (where it goes, what the agent can do).
   var info: String?
+  /// Dew's tooltip on the inline card's title (a sign-in card's page address).
+  var titleHelp: String?
   @State private var showsInfo = false
   /// Options to pick from (`ask_person`'s): chips, one press answers with it. The reply field stays for anything else.
   var options: [String] = []
@@ -221,6 +223,8 @@ struct AgentAskCard: View {
           .font(.system(size: AgentAskCard.inlineTitleSize, weight: .semibold))
           .fixedSize(horizontal: false, vertical: true)
           .accessibilityAddTraits(.isHeader)
+          .dewToolTip(titleHelp ?? "")
+          .e2eFrame("agent.ask.title")
       }
       if let text, !text.isEmpty {
         Text(verbatim: text)

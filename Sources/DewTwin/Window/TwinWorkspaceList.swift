@@ -23,6 +23,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private let divider = TwinStillLayer()
   private let remember = TwinLabel(labelWithString: "")
   private let toggle = NSSwitch()
+  /// A regular switch's size on this macOS: the room today's `Toggle(.switch)` keeps in the footer.
+  private static let regularSwitchSize: CGSize = NSSwitch().intrinsicContentSize
   private var observation: TwinObservation?
   private var lastFocus: Int
   private var lastReset: Int
@@ -227,7 +229,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     }
     y += M.rowsHeight - M.rowsOverlap + M.spacing
     divider.frame = CGRect(x: inner.minX + 7, y: y, width: inner.width - 14, height: M.dividerHeight)
-    divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: appearance)
+    // `Divider().opacity(0.5)`: the separator at half its own alpha (half of 100 % drew it about ten times too dark).
+    divider.backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: appearance)
     y += M.dividerHeight + M.spacing
     // "Remember for <site>" (caption, the site medium; secondary 70 %) and its switch (60 %, the accent).
     let site = listed.site
@@ -235,12 +238,15 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     text.append(NSAttributedString(string: site, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]))
     text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor.opacity(0.7), range: NSRange(location: 0, length: text.length))
     remember.attributedStringValue = text
-    let ts = toggle.intrinsicContentSize
-    let toggleSize = CGSize(width: ts.width * 0.6 / 0.65, height: ts.height * 0.6 / 0.65)
-    toggle.frame = CGRect(x: inner.maxX - toggleSize.width, y: y + (M.footerHeight - toggleSize.height) / 2, width: toggleSize.width,
-                          height: toggleSize.height)
+    // `Toggle(.switch).scaleEffect(0.6)`: the scale doesn't change the layout, so the switch keeps a regular switch's
+    // room at the end (the words 5 pt before it) and is drawn at 60 % in its middle, clear of the edge. Sized as a share
+    // of a mini switch, ours came out larger on macOS 27 and flush with the bubble's edge, the words that much right.
+    let full = Self.regularSwitchSize
+    let slot = CGRect(x: inner.maxX - full.width, y: y + (M.footerHeight - full.height) / 2, width: full.width, height: full.height)
+    let shown = CGSize(width: full.width * 0.6, height: full.height * 0.6)
+    toggle.frame = CGRect(x: slot.midX - shown.width / 2, y: slot.midY - shown.height / 2, width: shown.width, height: shown.height)
     let rs = remember.intrinsicContentSize
-    remember.frame = CGRect(x: toggle.frame.minX - 5 - rs.width + 2, y: y + (M.footerHeight - rs.height) / 2, width: rs.width, height: rs.height)
+    remember.frame = CGRect(x: slot.minX - 5 - rs.width + 2, y: y + (M.footerHeight - rs.height) / 2, width: rs.width, height: rs.height)
     if #available(macOS 26, *) { } else {
       TwinStub.notBuilt("workspace list switch tint before macOS 26: not reachable on any Mac we run (all on macOS 27)")
     }

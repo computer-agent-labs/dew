@@ -218,6 +218,8 @@ extension UISuites {
       // Undo from the toast, the same way.
       try await ctx.waitUntil("the Undo toast", timeout: 3) { app.toasts.toasts.contains { $0.title == "Removed from history" } }
       let toast = try ctx.unwrap(app.toasts.toasts.first { $0.title == "Removed from history" }, "the Undo toast")
+      app.toasts.update(id: toast.id) { $0.sticky = true }   // held: it goes by itself 1.5 s after it came, near the Undo below
+      ctx.onCleanup { app.toasts.dismiss(id: toast.id) }
       async let undoing = HistoryClipFrame.record(windowNumber: number, rect: card, seconds: 1.2)
       await ctx.sleep(0.15)
       app.toasts.performAction(id: toast.id)

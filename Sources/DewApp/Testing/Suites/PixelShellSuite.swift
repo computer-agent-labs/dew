@@ -39,10 +39,29 @@ enum PixelScreen {
     return NSRect(x: full.minX, y: bottom, width: full.width, height: max(0, top - bottom))
   }
 
-  /// `area` of this window's screen (or the main one), or `fallback` with no screen.
+  /// `area` of this window's screen (or the main one), or `fallback` with no screen. In a 2x run (`twoX`), the Retina
+  /// screen's, so the window is placed there.
   static func area(of w: NSWindow?, fallback: NSRect) -> NSRect {
-    guard let screen = w?.screen ?? NSScreen.main else { return fallback }
+    guard let screen = retina?.screen ?? w?.screen ?? NSScreen.main else { return fallback }
     return area(screen)
+  }
+
+  /// `DEW_E2E_PIXEL_2X=1` in the app's environment: the sweep's windows go on a Retina screen made for the run (a
+  /// `CGVirtualDisplay` at 2x), so a 1x test Mac captures the app at 2x. Off by default.
+  static let wantsTwoX = ProcessInfo.processInfo.environment["DEW_E2E_PIXEL_2X"] == "1"
+  private static var retina: E2EVirtualDisplay?
+
+  /// In a 2x run, the Retina screen (made once, kept for the run), once AppKit lists it; nil otherwise.
+  static func twoX(_ ctx: E2EContext) async -> NSScreen? {
+    guard wantsTwoX else { return nil }
+    if retina == nil { retina = E2EVirtualDisplay(width: 1600, height: 1000, name: "Dew pixel 2x", hiDPI: true) }
+    guard retina != nil else {
+      ctx.log("pixel 2x: macOS made no Retina display (CGVirtualDisplay); capturing on the window's own screen")
+      return nil
+    }
+    try? await ctx.waitUntil("the 2x screen", timeout: 5) { retina?.screen != nil }
+    if let screen = retina?.screen { ctx.log("pixel 2x: \(NSStringFromRect(screen.frame)) at \(screen.backingScaleFactor)x") }
+    return retina?.screen
   }
 }
 
