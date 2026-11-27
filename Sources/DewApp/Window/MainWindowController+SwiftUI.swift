@@ -15,6 +15,8 @@ extension MainWindowController {
 
   /// The window's content: the whole shell (`RootView`) in its root host.
   static func makeRootView(app: AppState) -> NSView {
+    // The needs-you cards' own layer, made on demand (`ensureOverlayLayer(.corner)`).
+    if makeCornerLayer == nil { makeCornerLayer = { root, anchor, app in NeedsYouCornerLayer.install(root: root, anchor: anchor, app: app) } }
     let root = RootView()
       .environment(app)
       .environment(app.palette)

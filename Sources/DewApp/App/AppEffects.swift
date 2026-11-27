@@ -851,20 +851,24 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   /// Watched for their answer (`WatchedPrompt`): `dew dialog ask` waits for the person's.
   func present(permission: any PermissionRequest, for tab: BrowserTab?) {
-    // A job's worker's page, behind: its site's asks (location, notifications) are turned down without a word, as Dew Agent
-    // never allows them; nothing pops up over the person's page.
+    let modal = ModalPresenter.Modal.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow)
+    // A job's worker's page, behind: held for the person, a card at the top right says the job needs them
+    // (`NeedsYou`); nothing pops up over the person's page.
+    if let tab, needsYou.hold(modal, for: tab) { return }
+    // A kind it doesn't hold is turned down without a word (Dew's uncounted no).
     if let tab, turnedDownForJob(tab, "ask for " + permission.kinds.map(\.rawValue).sorted().joined(separator: " and ")) {
       permission.dismissUnseen()
       return
     }
-    modals(for: tab).present(.permission(WatchedPermissionRequest(permission), tabTitle: tab?.titleForTabRow), for: tab?.id)
+    modals(for: tab).present(modal, for: tab?.id)
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
+    let modal = ModalPresenter.Modal.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
+                                                  isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false)
+    if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
-    modals(for: tab).present(.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
-                                           isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false),
-                             for: tab?.id)
+    modals(for: tab).present(modal, for: tab?.id)
   }
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {
@@ -880,16 +884,25 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   /// closed): Chromium no longer waits on them, and a card left up answered nothing. Not while a pop-up of the page is up
   /// (`isPageQuestion`: its questions are the pop-up's).
   func pageQuestionsEnded(of tab: BrowserTab) {
+    // A held question first, wherever it is now (the list, or its page's window): Dew's uncounted no.
+    needsYou.pageEnded(tab.id)
     app.modals.dismissQuestions(of: [tab.id])
     miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
+    if let tab, NeedsYou.heldKinds.contains(.openApp), needsYou.hold(.externalProtocol(WatchedExternalProtocolRequest(externalProtocol)), for: tab) {
+      return
+    }
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
   }
 
+  /// The app's needs-you list (`NeedsYou`).
+  var needsYou: NeedsYou { app.services.needsYou }
+
   /// A running job's worker's page that no window shows (`DewAgentChatController.isUnseenJobPage`): what it asks is
   /// turned down instead of popping up over the person's page, and the worker that opened it is told what (`what`).
+  /// Not the kinds `NeedsYou` holds for the person (`present(permission:)` and co. ask it first).
   func turnedDownForJob(_ tab: BrowserTab, _ what: String, personSignsIn: Bool = false) -> Bool {
     AppExtras.appChat?.turnedDownForJob(tab, what, personSignsIn: personSignsIn, in: app) ?? false
   }
@@ -902,6 +915,10 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
+    if let tab, fileAccess.kind == .access, NeedsYou.heldKinds.contains(.fileAccess),
+       needsYou.hold(.fileAccess(WatchedFileAccessQuestion(fileAccess)), for: tab) {
+      return
+    }
     if let tab, turnedDownForJob(tab, "ask for the person's files") { fileAccess.respond(.dismiss); return }
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }

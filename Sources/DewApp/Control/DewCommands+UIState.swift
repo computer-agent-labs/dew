@@ -91,10 +91,12 @@ extension DewCommands {
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
-  /// (an agent session's own), then the mini-windows.
+  /// (an agent session's own), then the mini-windows, then the questions held for the person in needs-you cards (a
+  /// running job's unseen pages', `NeedsYou.held`: listed and safely dismissed only).
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
     let windows = [app] + app.allWindows.filter { $0 !== app }
     return windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+      + [app.services.needsYou.held]
   }
 
   static func uiPage(_ t: TabSummary) -> DewUIState.Page {

@@ -1523,7 +1523,9 @@ extension DewCommands {
     let page = try args[option: "tab"].map { try tab($0) }
     let open = page == nil ? questionsInReach(app, openQuestions(app)) : openQuestions(app)
     let verb = args.positionals.first?.lowercased()
-    let onTop = open.first { $0.presenter.current?.id == $0.modal.id }
+    let held = app.services.needsYou.held
+    // A held question is in no window: never "on top" (an accept mustn't find it by being first).
+    let onTop = open.first { $0.presenter !== held && $0.presenter.current?.id == $0.modal.id }
     // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
@@ -1538,6 +1540,18 @@ extension DewCommands {
     let asker = asked.tabID.map(Self.shortID)
     let (top, modals) = (asked.modal, asked.presenter)
     let name = Self.questionName(top)
+    // Held for the person in a needs-you card: listed, and turned down only as Dew's own uncounted no.
+    if verb != nil, modals === held {
+      guard ["dismiss", "deny", "cancel", "no"].contains(verb ?? "") else {
+        throw Failure("\(name) is held for the person in a needs-you card (a running job's page nobody can see): only they answer "
+                      + "it there; dew dialog dismiss turns it down", code: DewPermissionPrompts.personOnlyCode)
+      }
+      try await requireAgentAccess(toQuestion: top, in: modals)
+      // That one, by id, where it is now (it may have moved into its page's window meanwhile).
+      guard modals.stack.contains(where: { $0.id == top.id }) else { throw Failure("it isn't held any more: \(name)") }
+      app.services.needsYou.dismissFromCommandLine(top)
+      return Output("dismissed: \(name)")
+    }
     if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
     if verb != nil, case .setupPreview = top { throw setupPreviewIsOpen() }
     // Put to the person (`dialog ask`, `ask-human`): theirs to answer.

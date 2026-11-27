@@ -36,6 +36,8 @@ extension DewCommands {
 
   func questionData(_ question: OpenQuestion) -> [String: Any] {
     var data: [String: Any] = ["question": Self.questionName(question.modal), "page": orNull(question.tabID?.uuidString)]
+    // In a needs-you card, not over its page (`NeedsYou.held`): only listed and turned down from here.
+    if let app = try? app, question.presenter === app.services.needsYou.held { data["held"] = true }
     switch question.modal {
     case .permission(let r, _):
       data["kind"] = "permission"

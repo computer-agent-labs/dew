@@ -178,7 +178,7 @@ final class AppState {
   /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
   @ObservationIgnored weak var commandLayerView: NSView?
   /// Window overlay layers installed independently on demand by `MainWindowController`.
-  enum OverlayLayer { case toast, command, modal, raccoon }
+  enum OverlayLayer { case toast, command, modal, raccoon, corner }
   /// Installs a specific deferred window overlay layer synchronously on first use.
   @ObservationIgnored var ensureOverlayLayer: (@MainActor (OverlayLayer) -> Void)?
   /// Live browser pane containers and sidebar list container (pure `NSView` so shared with the twin), used by
@@ -440,7 +440,11 @@ final class AppState {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
     let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
     let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
-    if !left.isEmpty { modals.dismissQuestions(of: left) }
+    if !left.isEmpty {
+      // A running job's page's held kind goes back to the needs-you list unanswered.
+      services.needsYou.holdQuestions(of: left, from: modals)
+      modals.dismissQuestions(of: left)
+    }
     hold.landed.formUnion(here)
     hold.cover = holdCover()
     if hold != presentationHold { presentationHold = hold }
@@ -554,8 +558,12 @@ final class AppState {
       // action took this one to another workspace with a page's pop-up up). It stays open with its page, unseen, and
       // comes back with it (below). First, so the questions the pop-up asked (filed under its page) go below.
       let hidPopups = !left.isEmpty && self.modals.hidePopups(of: left)
-      // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
-      if !left.isEmpty { self.modals.dismissQuestions(of: left) }
+      // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar. A
+      // running job's page's held kind goes back to the needs-you list unanswered instead.
+      if !left.isEmpty {
+        self.services.needsYou.holdQuestions(of: left, from: self.modals)
+        self.modals.dismissQuestions(of: left)
+      }
       if hidPopups {
         self.updateMouseShield()
         // Its page may already show in another window (two windows swapping workspaces): over it there, now.
@@ -572,6 +580,8 @@ final class AppState {
           if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
         }
       }
+      // A held question whose page shows now moves into this window; a chat's ask whose chat shows now goes (`NeedsYou`).
+      self.services.needsYou.panesChanged()
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {

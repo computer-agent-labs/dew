@@ -17,6 +17,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
+  /// The needs-you cards at the top right (`NeedsYouCornerLayer`), beside the root hosting view above the modal layer and
+  /// under the command layer; made on demand when the window first has a card. Nil in the twin, which has none yet.
+  private var cornerLayer: NSView?
+  /// Makes the corner layer (set by today's app, `makeRootView`; none in the twin).
+  static var makeCornerLayer: (@MainActor (_ root: NSView, _ anchor: NSView?, _ app: AppState) -> NSView?)?
   private var raccoonLayer: RaccoonLayerView?
   /// Lightweight AppKit inactive-window dim used while `CommandLayer` is deferred, so background launches or focus loss
   /// don't instantiate unused `NSHostingView` trees (`AG::Graph` + RenderBox surfaces) just to draw a 12% grey veil.
@@ -268,7 +273,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if dim.frame != rootView.frame { dim.frame = rootView.frame }
       } else {
         dim = InactiveWindowDimView(frame: rootView.frame)
-        let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+        let anchor: NSView = cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
         frameView.addSubview(dim, positioned: .above, relativeTo: anchor)
         inactiveDimView = dim
       }
@@ -278,14 +283,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// Installs a single window overlay layer at its exact z-order (`root < raccoon < modal < command/dim < toast`).
+  /// Installs a single window overlay layer at its exact z-order (`root < raccoon < modal < corner < command/dim < toast`).
   func ensureOverlayLayer(_ layer: AppState.OverlayLayer) {
     switch layer {
     case .toast: ensureToastLayer()
     case .command: ensureCommandLayer()
     case .modal: ensureModalLayer()
     case .raccoon: ensureRaccoonLayer()
+    case .corner: ensureCornerLayer()
     }
+  }
+
+  /// Right above the modal layer (or what it would be above), under the command layer, its dim and the toasts.
+  private func ensureCornerLayer() {
+    guard cornerLayer == nil, let make = Self.makeCornerLayer, let rootView = window?.contentView else { return }
+    let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+    cornerLayer = make(rootView, anchor, app)
   }
 
   private func ensureRaccoonLayer() {
@@ -303,7 +316,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard commandLayer == nil, !AppState.commandLayerInRoot, let rootView = window?.contentView else { return }
     inactiveDimView?.removeFromSuperview()
     inactiveDimView = nil
-    let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+    let anchor: NSView = cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
     commandLayer = Self.makeCommandLayer(above: rootView, relativeTo: anchor, app: app)
   }
 
@@ -311,7 +324,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     toastTeardownWork?.cancel()
     toastTeardownWork = nil
     guard toastLayer == nil, !AppState.toastsInRoot, let rootView = window?.contentView else { return }
-    let anchor: NSView = commandLayer ?? inactiveDimView ?? modalLayer ?? raccoonLayer ?? rootView
+    let anchor: NSView = commandLayer ?? inactiveDimView ?? cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
     toastLayer = Self.makeToastLayer(above: rootView, relativeTo: anchor, app: app)
   }
 
@@ -626,6 +639,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       if toastLayer?.frame != frame { toastLayer?.frame = frame }
       if commandLayer?.frame != frame { commandLayer?.frame = frame }
       if modalLayer?.frame != frame { modalLayer?.frame = frame }
+      if cornerLayer?.frame != frame { cornerLayer?.frame = frame }
       if raccoonLayer?.frame != frame { raccoonLayer?.frame = frame }
       if inactiveDimView?.frame != frame { inactiveDimView?.frame = frame }
     }
@@ -700,6 +714,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     commandLayer = nil
     modalLayer?.removeFromSuperview()
     modalLayer = nil
+    cornerLayer?.removeFromSuperview()
+    cornerLayer = nil
     raccoonLayer?.end()
     raccoonLayer?.removeFromSuperview()
     raccoonLayer = nil

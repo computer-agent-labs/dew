@@ -193,6 +193,15 @@ struct MiniWindowRootView: View {
             .offset(x: pageFrame.minX, y: pageFrame.minY)
             .allowsHitTesting(commandModalShowing)
         }
+        // Needs-you cards at the page's top right while this is the key window: the main window's corner view,
+        // at most the page's width less 24.
+        NeedsYouCornerView(host: .miniWindow(tab.id),
+                           area: CGRect(x: pageFrame.minX, y: pageFrame.minY + NeedsYouCornerView.trailingInset,
+                                        width: pageFrame.width - NeedsYouCornerView.trailingInset,
+                                        height: max(0, pageFrame.height - 2 * NeedsYouCornerView.trailingInset)),
+                           yields: pageQuestionShowing || commandModalShowing,
+                           width: min(NeedsYouCornerView.width, max(0, pageFrame.width - 24)))
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
         // own then), so "Copied link" and co. show where the click was.
         ToastStackView()
@@ -205,6 +214,7 @@ struct MiniWindowRootView: View {
         // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
         // Uses the same observable visibility rule as `MiniWindowController.canShowOverlayTip`.
         let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !pageQuestionShowing && !commandModalShowing && !window.showWorkspaceList
+          && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
         if window.showsTip, canShowTip {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)
@@ -229,6 +239,10 @@ struct MiniWindowRootView: View {
               window.offersSearchTip = false
             }
         }
+      }
+      .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
+      .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [app, tab] rects in
+        MainActor.assumeIsolated { app.services.needsYou.cardFrames[.miniWindow(tab.id)] = rects }
       }
       // Mission Control is open: the whole window lightly blurred under the overlay's card.
       .overlay { MissionControlBlurLayer { window.missionControlBlur } }

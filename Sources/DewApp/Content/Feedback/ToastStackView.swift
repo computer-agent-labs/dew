@@ -218,7 +218,7 @@ private struct ToastCardView: View {
 /// Over the Agents hub's composer (`toastOverFrostedPicture`), on the glass frame and not incognito: the hub's cards'
 /// white glass a step off the frosted page, as the composer under it (`EmbossedCardBackground.frostedWhite`), with its
 /// own backdrop: it floats over the chat's words, which the composer's glass (lying on the page) doesn't.
-private struct ToastCardBackground: View {
+struct ToastCardBackground: View {
   static let cornerRadius = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme

@@ -163,9 +163,13 @@ private struct AgentDialogChrome: ViewModifier {
   let buttons: [ContentModalButton]
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  /// Inside a needs-you card (`NeedsYouCard`): the inline layout on the card's own chrome, no surface of its own.
+  @Environment(\.agentDialogBare) private var bare
 
   func body(content: Content) -> some View {
-    if inline {
+    if inline, bare {
+      content.frame(maxWidth: .infinity, alignment: .leading)
+    } else if inline {
       // The chat's other asks' surface and inside (`AgentAskCard`'s inline card).
       content
         .padding(14)

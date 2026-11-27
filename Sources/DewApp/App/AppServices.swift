@@ -37,6 +37,11 @@ final class AppServices {
   let downloads: DownloadsModel
   /// Pop-out mini-windows, whichever window they came from.
   @ObservationIgnored let miniWindows = MiniWindowRegistry()
+  /// What agents need from the person while they can't see where it asks: the top-right cards (`NeedsYou`).
+  @ObservationIgnored let needsYou = NeedsYou()
+  /// The private side's objects for the whole app (`AppExtras`; `agentPicker`, … in `Private/`), one per
+  /// type, made on first use.
+  @ObservationIgnored let extras = ExtrasBag()
   /// The browser windows; also where model and engine side effects go (`actions.effects`, `runtime.host`).
   @ObservationIgnored private(set) var windows: BrowserWindows!
   @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
@@ -189,6 +194,7 @@ final class AppServices {
     downloads = DownloadsModel(scheduler: scheduler)
     LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
+    needsYou.start(services: self)
     runtime.preferredBrowserSize = { [weak self] tab in
       self?.preferredBrowserSize(for: tab) ?? .zero
     }
