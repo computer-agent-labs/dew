@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 import QuartzCore
 
 /// A window's animation clocks held still and moved on by hand, so a motion can be captured frame by frame at fixed
@@ -172,6 +173,133 @@ enum E2EMotionFrames {
   static func frameName(_ name: String, _ index: Int, _ appearance: String) -> String {
     String(format: "%@/f%02d-%@", name, index, appearance)
   }
+
+  /// `rect` (window points, origin bottom left) in pixels of `image`, the window's capture. A titled window's image has
+  /// its title bar above the content: measured from the image's bottom.
+  static func pixels(of rect: NSRect, in image: CGImage, _ window: NSWindow) -> CGRect {
+    let scale = CGFloat(image.width) / window.frame.width
+    let height = CGFloat(image.height) / scale
+    return CGRect(x: rect.minX * scale, y: (height - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale)
+      .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+  }
+
+  /// The share (0…1) of the pixels in `rect` (pixels, from the top left) that differ between `a` and `b` by more than a
+  /// rounding step in any channel.
+  static func difference(_ a: CGImage, _ b: CGImage, in rect: CGRect) -> Double {
+    let w = Int(rect.width), h = Int(rect.height)
+    guard w > 0, h > 0 else { return 0 }
+    func bytes(_ image: CGImage) -> [UInt8]? {
+      guard let cut = image.cropping(to: rect) else { return nil }
+      var out = [UInt8](repeating: 0, count: w * h * 4)
+      let drawn = out.withUnsafeMutableBytes { raw -> Bool in
+        guard let c = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        c.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+      }
+      return drawn ? out : nil
+    }
+    guard let x = bytes(a), let y = bytes(b) else { return 0 }
+    var differ = 0
+    for p in stride(from: 0, to: x.count, by: 4) where (0..<4).contains(where: { abs(Int(x[p + $0]) - Int(y[p + $0])) > 6 }) {
+      differ += 1
+    }
+    return Double(differ) / Double(w * h)
+  }
+}
+
+/// What `expectMotion` also reads in the AppKit twin, where every fade is a layer's: the part it checks arriving (the
+/// tagged view's own opacity as shown) or leaving (a still fading where it was: `TwinLayerMotion`'s `twin.fading`
+/// layers, a view's removal or a card's rebuilt rows). Mid-fade it's neither clear nor full; a port that snaps, or moves
+/// it without its fade, isn't. Today's SwiftUI views have no layer of their own to read: there the pixels are the check.
+enum E2EFade {
+  case appears
+  case leaves
+
+  /// The AppKit twin: each app's own E2EMotionFrames file says which it is, so nothing here depends on a class name.
+  @MainActor static var isTwin: Bool { E2EMotionFrames.isTwin }
+
+  /// The opacity it shows now (the held clock's moment): an arriving view's with its ancestors', or the leaving view's
+  /// own still (a fading still on its frame, `rect` in window points, within 2 pt); nil when there's nothing to read.
+  @MainActor
+  func shownOpacity(id: String?, rect: NSRect, in window: NSWindow) -> Double? {
+    switch self {
+    case .appears:
+      guard let id, var layer = E2EViewFrames.tagged(id, in: window)?.view.layer else { return nil }
+      var opacity = Double((layer.presentation() ?? layer).opacity)
+      while let parent = layer.superlayer {
+        opacity *= Double((parent.presentation() ?? parent).opacity)
+        layer = parent
+      }
+      return opacity
+    case .leaves:
+      guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return nil }
+      var found: Double?
+      func walk(_ layer: CALayer) {
+        if layer.name == "twin.fading" {
+          var r = layer.convert(layer.bounds, to: root)
+          if root.contentsAreFlipped() { r.origin.y = root.bounds.height - r.maxY }
+          let same = abs(r.minX - rect.minX) <= 2 && abs(r.maxX - rect.maxX) <= 2 && abs(r.minY - rect.minY) <= 2 && abs(r.maxY - rect.maxY) <= 2
+          if same { found = max(found ?? 0, Double((layer.presentation() ?? layer).opacity)) }
+        }
+        layer.sublayers?.forEach(walk)
+      }
+      walk(root)
+      return found
+    }
+  }
+}
+
+extension E2EContext {
+  /// That a change animates rather than snapping, in both apps (a port that drops a motion fails here, as an unscaled
+  /// length fails MotionCoverageTests): `action` run under `window`'s held clocks (`captureMotion`, its frames written
+  /// to `artifacts/<name>/`), and the part of the window the view tagged `id` ends in (read after the last frame) compared
+  /// between `probe` ms in and the last frame. Mid-fade or mid-move it differs; a change that snapped shows its end at
+  /// `probe` already. `probe` sits early in the motion: at the default `Motion.factor` a 0.2 s fade has played 0.15 s.
+  /// Returns the share of that part's pixels that differ.
+  @discardableResult
+  func expectMotion(_ window: NSWindow, _ name: String, of id: String, _ what: String, fade: E2EFade? = nil, probe: Int = 45,
+                    frames: [Int] = [0, 15, 30, 45, 60, 90, 120, 150, 200, 300, 450],
+                    action: () async throws -> Void) async throws -> Double {
+    try await expectMotion(window, name, at: nil, of: id, what, fade: fade, probe: probe, frames: frames, action: action)
+  }
+
+  /// `expectMotion` over a part of the window known before the change (`rect`, window points): a view that leaves, read
+  /// where it was.
+  @discardableResult
+  func expectMotion(_ window: NSWindow, _ name: String, at rect: NSRect?, of id: String? = nil, _ what: String, fade: E2EFade? = nil,
+                    probe: Int = 45, frames: [Int] = [0, 15, 30, 45, 60, 90, 120, 150, 200, 300, 450],
+                    action: () async throws -> Void) async throws -> Double {
+    var images: [Int: CGImage] = [:]
+    var shown: Double?
+    var probed = false
+    let appearance = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? "dark" : "light"
+    let all = Set(frames + [probe]).sorted()
+    try await captureMotion(window, name, appearance: appearance, frames: all, keep: { ms, image in
+      images[ms] = image
+      // Read while the clock still holds this moment.
+      if ms == probe, let fade, E2EFade.isTwin, let part = rect ?? id.flatMap({ E2EViewFrames.frame($0, in: window) }) {
+        shown = fade.shownOpacity(id: id, rect: part, in: window)
+        probed = true
+      }
+    }, action: action)
+    if let fade, E2EFade.isTwin {
+      expect(probed, "\(what): its part on screen at \(probe) ms for the fade check")
+      let opacity = shown
+      log("motion \(name): \(fade == .appears ? "arriving" : "leaving") part at \(opacity.map { String(format: "%.2f", $0) } ?? "none") opacity at \(probe) ms")
+      expect(opacity.map { $0 > 0.03 && $0 < 0.97 } == true,
+             "\(what) fades: at \(probe) ms the \(fade == .appears ? "arriving view" : "leaving view's still") is mid-fade",
+             opacity.map { String(format: "opacity %.2f", $0) } ?? "nothing fading there")
+    }
+    let end = try unwrap(all.last.flatMap { images[$0] }, "\(what): the last frame")
+    let mid = try unwrap(images[probe], "\(what): the frame at \(probe) ms")
+    let target = try unwrap(rect ?? id.flatMap { E2EViewFrames.frame($0, in: window) }, "\(what): \(id ?? "its part") on screen")
+    let share = E2EMotionFrames.difference(mid, end, in: E2EMotionFrames.pixels(of: target, in: end, window))
+    log(String(format: "motion %@: %.1f %% of its part differs at %d ms from the last frame", name, share * 100, probe))
+    expect(share > 0.02, "\(what) animates: at \(probe) ms its part of the window isn't at its end yet",
+           String(format: "%.1f %% of %@'s pixels differ from the last frame", share * 100, id ?? "its part"))
+    return share
+  }
 }
 
 extension E2EContext {
@@ -184,6 +312,7 @@ extension E2EContext {
   @discardableResult
   func captureMotion(_ window: NSWindow, _ name: String, appearance: String, frames: [Int], rect: NSRect? = nil,
                      also: [(Double) -> Void] = [], before: (() -> Void)? = nil,
+                     keep: ((_ ms: Int, _ image: CGImage) -> Void)? = nil,
                      action: () async throws -> Void) async throws -> [String] {
     let clock = try unwrap(E2EMotionClock(window), "the window's animation clock held")
     clock.also = also
@@ -211,7 +340,9 @@ extension E2EContext {
         drifts.append(String(format: "%.1f", (d - (firstDrift ?? d)) * 1000))
       }
       let frame = E2EMotionFrames.frameName(name, i, appearance)
-      if writeMotionFrame(window, frame, rect: rect) { written.append(frame) }
+      guard let image = E2ECapture.windowImage(window) else { log("\(frame): no image"); continue }
+      keep?(ms, image)
+      if writeMotionFrame(image, window, frame, rect: rect) { written.append(frame) }
     }
     log("motion \(name) \(appearance): \(written.count) frames at " + frames.sorted().map(String.init).joined(separator: " ") + " ms; "
         + "\(E2EMotionFrames.hostingViews(in: window).count) SwiftUI views, real time they ran after f00 (ms) "
@@ -219,19 +350,12 @@ extension E2EContext {
     return written
   }
 
-  /// `window` (or `rect` of it) at `artifacts/<name>.png`.
-  private func writeMotionFrame(_ window: NSWindow, _ name: String, rect: NSRect?) -> Bool {
+  /// `image` (the window's, or `rect` of it) at `artifacts/<name>.png`.
+  private func writeMotionFrame(_ image: CGImage, _ window: NSWindow, _ name: String, rect: NSRect?) -> Bool {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { log("\(name): not kept (private run)"); return false }
-    guard let image = E2ECapture.windowImage(window) else { log("\(name): no image"); return false }
     var out = image
     if let rect {
-      // A titled window's image has its title bar above the content: measure from the image's bottom.
-      let scale = CGFloat(image.width) / window.frame.width
-      let height = CGFloat(image.height) / scale
-      let px = CGRect(x: rect.minX * scale, y: (height - rect.maxY) * scale, width: rect.width * scale,
-                      height: rect.height * scale).integral
-        .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-      guard let cut = image.cropping(to: px) else { log("\(name): no crop"); return false }
+      guard let cut = image.cropping(to: E2EMotionFrames.pixels(of: rect, in: image, window)) else { log("\(name): no crop"); return false }
       out = cut
     }
     guard let png = E2ECapture.pngData(out) else { return false }

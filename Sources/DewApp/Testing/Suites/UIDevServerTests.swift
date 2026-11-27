@@ -108,7 +108,10 @@ extension UISuites {
 
       // The first Start shows the command and asks.
       ctx.expect(!servers.memory.hasAgreed(plan.agreement, in: real.path), "not agreed yet")
-      await E2EInput.click(at: NSPoint(x: start.midX, y: start.midY), in: w)
+      // It fades in.
+      try await ctx.expectMotion(w, "pixel/local-projects/refused/agreement", of: "devServer.agreement", "the agreement's appearing", fade: .appears) {
+        await E2EInput.click(at: NSPoint(x: start.midX, y: start.midY), in: w)
+      }
       let runButton = try await settled("devServer.agreement.run", "Run")
       ctx.expect(servers.run(for: real) == nil, "nothing runs before the person agrees")
       ctx.expect(E2EViewFrames.frame("devServer.agreement.script", in: w) != nil, "the agreement shows the script's own text")

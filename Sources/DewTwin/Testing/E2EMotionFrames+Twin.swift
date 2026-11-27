@@ -5,5 +5,8 @@ import AppKit
 // TwinAnimation.caAnimation), which the held root layer steps. Its display-link clocks (the workspace row's drip, the
 // swipe) are stepped through their own hold hooks (`also`).
 extension E2EMotionFrames {
+  /// The AppKit twin (today's file says false): `expectMotion` also reads the fades' opacity here.
+  static let isTwin = true
+
   static func hostingViews(in window: NSWindow) -> [any E2EMotionRendering] { [] }
 }
