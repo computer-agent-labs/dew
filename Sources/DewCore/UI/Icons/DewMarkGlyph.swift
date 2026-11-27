@@ -17,11 +17,16 @@ public struct FaviconPlaceholder: View {
 
 /// The Dew mark (`DewMark`) where the app's live pick isn't at hand (`IconGlyph`'s `DewMark.fallbackSymbol`: Lazy
 /// Search's and the command bar's pages): the pick as last applied (`DewImage.logoChoice`), shown when next drawn.
-struct DewMarkGlyph: View {
+public struct DewMarkGlyph: View {
   var size: CGFloat
   var height: CGFloat?
 
-  var body: some View {
+  public init(size: CGFloat, height: CGFloat? = nil) {
+    self.size = size
+    self.height = height
+  }
+
+  public var body: some View {
     DewImage.mark(DewImage.logoChoice, points: size)
       .resizable()
       .interpolation(.high)

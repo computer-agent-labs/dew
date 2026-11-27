@@ -244,7 +244,7 @@ struct ToastCardBackground: View {
 
 /// Main action pill: accent title + arrow, or key caps when `shortcutHint` is set ("Undo ⌘Z"), or the title alone
 /// (`plain`). A toast's second action: its title alone in the secondary colour.
-private struct ToastActionPill: View {
+struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
   /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).

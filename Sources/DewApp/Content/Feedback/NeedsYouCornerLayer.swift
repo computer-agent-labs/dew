@@ -16,6 +16,7 @@ enum NeedsYouCornerLayer {
     host.sizingOptions = []
     host.safeAreaRegions = []
     host.hitArea = hitArea
+    hitArea.host = host
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
     host.identifier = .dewLayerOverContent
@@ -29,6 +30,8 @@ enum NeedsYouCornerLayer {
 @MainActor
 final class NeedsYouHitBox {
   var rects: [CGRect] = []
+  /// The layer: the cards slide in on it when the first comes up (`NeedsYouHostingView.slideIn`).
+  weak var host: NeedsYouHostingView?
 }
 
 final class NeedsYouHostingView: NSHostingView<NeedsYouLayerRoot> {
@@ -41,6 +44,24 @@ final class NeedsYouHostingView: NSHostingView<NeedsYouLayerRoot> {
     if !isFlipped { local.y = bounds.height - local.y }
     guard rects.contains(where: { $0.contains(local) }) else { return nil }
     return super.hitTest(point)
+  }
+
+  private static let slideKey = "dew.needsYou.slide"
+
+  /// The cards come in from the window's trailing edge, on the toasts' spring (`ToastHostingView.makeSpring`)
+  /// in Core Animation (design rules M1, M13): the model is at rest at once, so hit testing sees the end. None with Allow Animations off
+  /// or Reduce Motion (design rule M7).
+  func slideIn(travel: CGFloat) {
+    wantsLayer = true
+    guard let layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.removeAnimation(forKey: Self.slideKey)
+    layer.setValue(CGFloat(0), forKeyPath: "transform.translation.x")
+    if AnimationPolicy.app.enabled, !Motion.reduceMotion {
+      layer.add(ToastHostingView.makeSpring(from: travel, to: 0, keyPath: "transform.translation.x"), forKey: Self.slideKey)
+    }
+    CATransaction.commit()
   }
 
   /// The corner layer in `view`'s tree (the window's frame view), if it has one (tests).
@@ -70,6 +91,10 @@ struct NeedsYouLayerRoot: View {
     .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [hitArea, app] frames in
       MainActor.assumeIsolated {
         let rects = frames.visible
+        // The first card up: the column slides in from past the window's edge.
+        if hitArea.rects.isEmpty, let first = rects.first, let host = hitArea.host {
+          host.slideIn(travel: max(0, host.bounds.width - first.minX))
+        }
         hitArea.rects = rects
         app.services.needsYou.cardFrames[app.services.needsYou.host(of: app)] = rects
       }
@@ -113,6 +138,8 @@ struct NeedsYouCornerView: View {
   static let shownAtOnce = 3
   static let trailingInset = NeedsYouPlacement.inset
   static let coordinateSpace = "dew.needsYouLayer"
+  /// The emboss shadow's reach past a card's trailing and bottom edges (design rule S7).
+  static let shadowReach = EmbossMetrics.shadowReach
 
   /// The cards' frames and the column's (the scroll view's, what of them shows), in the layer's coordinates.
   struct Frames: Equatable {
@@ -157,7 +184,6 @@ struct NeedsYouCornerView: View {
             ForEach(shown) { entry in
               NeedsYouCard(entry: entry, host: host)
                 .frame(width: width)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
             }
             if more > 0 || (expanded && all.count > Self.shownAtOnce) {
               NeedsYouMoreRow(more: more, expanded: expanded) {
@@ -167,16 +193,19 @@ struct NeedsYouCornerView: View {
               .frame(width: width, alignment: .trailing)
             }
           }
+          // Room for the cards' emboss shadow, which the scroll view would clip (design rule S7).
+          .padding([.trailing, .bottom], Self.shadowReach)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollDisabled(height <= limit)
-        .frame(width: width, height: min(height, limit), alignment: .top)
+        .frame(width: width + Self.shadowReach, height: min(height, limit), alignment: .top)
         // What of the column can show: a card scrolled below it takes no clicks (G). The column's room, not the scroll
         // view's measured frame, which can trail what's drawn by a row.
         // (A background's preference adds to the cards' rather than replacing them.)
         .background {
           Color.clear.preference(key: FramesKey.self,
-                                 value: Frames(viewport: CGRect(x: max(0, area.maxX - width), y: area.minY, width: width, height: limit)))
+                                 value: Frames(viewport: CGRect(x: max(0, area.maxX - width), y: area.minY, width: width + Self.shadowReach,
+                                                                height: limit)))
         }
         // Moved by padding, not an offset, so the frames that take clicks move with what's drawn.
         .padding(.top, area.minY)
@@ -184,7 +213,6 @@ struct NeedsYouCornerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
     }
-    .animationWrapper(.spring(response: 0.4, dampingFraction: 0.85), value: shown.map(\.id))
     .accessibilityIdentifier("needsYou.stack")
     .onChange(of: all.count) { _, count in if count <= Self.shownAtOnce { expanded = false } }
     // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C).
@@ -193,7 +221,7 @@ struct NeedsYouCornerView: View {
   }
 }
 
-/// "+N more", or "Show fewer" when they're open.
+/// "+N more", or "Show fewer" when they're open, on the cards' surface.
 private struct NeedsYouMoreRow: View {
   let more: Int
   let expanded: Bool
@@ -207,7 +235,8 @@ private struct NeedsYouMoreRow: View {
         .foregroundStyle(palette.accent)
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
-        .background { ToastCardBackground() }
+        // The cards' own surface (the floating tip card's), so the column reads as one family.
+        .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true) }
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
@@ -217,15 +246,22 @@ private struct NeedsYouMoreRow: View {
   }
 }
 
-/// One needs-you card: the toast's chrome (350, radius 10, 30 pt icon column), "<Agent> needs you", "<task>: <what it
-/// needs>", its answers when they can be given here (a held page question's, an outside agent's Dew ask's), Go to it
-/// and ✕ . Every control is the person's alone.
+/// One needs-you card: the floating tip card at the toast's width, reused (design rule K1). `HintA2StripBody` on the tip's
+/// own surface (`HintCardSurface` in `HintCardShape(side: nil, tip: nil)`, radius 14: live glass over the page with
+/// `HintEmboss`, design rule G7's outline in light glass), insets 11 x 9: the 12 pt icon (the accent ✋ for an agent's ask, the site's
+/// favicon for a page's), "<Agent> needs you" in the brand font, 13.5 bold, the toast's ✕ (design rule X10), "<task>: <what it needs>" as the
+/// 12 body up to 3 lines; then its answers where they can be given here (design rule A3) and Go to it, the toast's text action (design rule A1).
+/// No shadow but the emboss's, no backdrop (design rules G17, G18). Every control is the person's alone.
 struct NeedsYouCard: View {
   let entry: NeedsYou.Entry
   /// The window it shows in: a press re-checks its ask is still this card's there (C).
   let host: NeedsYou.Host
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  /// Insets.
+  static let insets = CGSize(width: 11, height: 9)
 
   private var needsYou: NeedsYou { app.services.needsYou }
 
@@ -234,86 +270,37 @@ struct NeedsYouCard: View {
   private var answers: Bool { needsYou.answerable(entry, in: host) }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      HStack(alignment: .center, spacing: 0) {
-        Image(systemName: icon)
-          .font(.system(size: 16, weight: .semibold, design: .rounded))
-          .foregroundStyle(palette.accent)
-          .frame(width: 30, alignment: .leading)
-        Text(verbatim: entry.title)
-          .font(.body.weight(.semibold))
-          .lineLimit(1)
-          .e2eFrame("needsYou.title.\(entry.id)")
-        Spacer(minLength: 8)
-        Button {
-          guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-          close()
-        } label: {
-          Image(systemName: "multiply")
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Color.secondary.opacity(0.9))
-        }
-        .buttonStyle(.dewPlain)
-        .accessibilityLabel("Dismiss")
-        .accessibilityIdentifier("needsYou.dismiss.\(entry.id)")
-        .e2eFrame("needsYou.dismiss.\(entry.id)")
-      }
-      Text(verbatim: entry.line)
-        .font(.body)
-        .foregroundStyle(.secondary)
-        .lineLimit(3)
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.leading, 30)
-      content
-        .padding(.leading, 30)
-      HStack(spacing: 16) {
-        Button {
-          guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-          needsYou.goTo(entry)
-        } label: {
-          HStack(spacing: 4) {
-            Text("Go to it").font(.system(size: 12, weight: .semibold, design: .rounded))
-            Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold))
-          }
-          .foregroundStyle(palette.accent)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.dewPlain)
-        .accessibilityIdentifier("needsYou.goTo.\(entry.id)")
-        .e2eFrame("needsYou.goTo.\(entry.id)")
-      }
-      .padding(.leading, 30)
-      .padding(.top, 2)
-    }
-    .padding(.top, 15)
-    .padding(.horizontal, 18)
-    .padding(.bottom, 15)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background { ToastCardBackground() }
-    .contentShape(Rectangle())
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("needsYou.card.\(entry.id)")
-    .e2eFrame("needsYou.card.\(entry.id)")
-    .reportsNeedsYouFrame()
+    let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    let shape = HintCardShape(side: nil, tip: nil)
+    HintA2StripBody(icon: icon, iconImage: favicon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
+                    gotIt: {
+                      guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
+                      close()
+                    },
+                    trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: 3,
+                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers })))
+      .padding(.horizontal, Self.insets.width)
+      .padding(.vertical, Self.insets.height)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background { HintCardSurface(shape: shape, outline: true) }
+      .contentShape(shape)
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("needsYou.card.\(entry.id)")
+      .e2eFrame("needsYou.card.\(entry.id)")
+      .reportsNeedsYouFrame()
   }
 
-  private var icon: String {
-    switch entry.kind {
-    case .heldPage: return "globe"
-    case .agentAsk, .prompt: return "hand.raised.fill"
-    case .chatAsk, .askHuman: return "hand.raised.fill"
-    }
-  }
+  /// The accent ✋ for an agent's ask (design rule A9); a page's own question shows its site's favicon instead (`favicon`), the Dew
+  /// mark when it has none (design rule I3).
+  private var icon: String { entry.kind == .heldPage ? HintIconView.dewMark : "hand.raised.fill" }
 
-  /// Its own answers: a held page question's (its page card's, `PromptCopy`'s honest labels), an outside agent's Dew ask
-  /// (the dialog's inline controls, bare: no surface of their own inside the card). Go to it only for the rest.
-  @ViewBuilder private var content: some View {
-    if let modal = needsYou.heldModal(entry) {
-      NeedsYouHeldAnswers(modal: modal, answers: { answers }) { needsYou.answeredInCard(modal) }
-    } else if let ask = entry.ask, let thread = entry.thread,
-              let open = (NSApp.delegate as? AppDelegate)?.agentPermissions?.openAsk(id: ask, in: thread) {
-      NeedsYouAgentAsk(ask: open, answers: { answers })
-    }
+  /// A held page question's site's real favicon, as its page row shows it: never fetched for the card.
+  private var favicon: NSImage? {
+    guard entry.kind == .heldPage, let tab = entry.tabID.flatMap(app.library.tab(withID:)) else { return nil }
+    let icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                            isPrivate: tab.isPrivatePage, preferOffline: true)
+    if case .image(let image) = icon { return image }
+    return nil
   }
 
   /// ✕: a held question's is the person's own dismissal, as on its page; a chat's ask's only hides its card.
@@ -325,7 +312,142 @@ struct NeedsYouCard: View {
       ModalPresenter.answerDefault(modal)
     } else {
       needsYou.closeCard(entry.id)
+      needsYou.keysBack(from: host, now: true)
     }
+  }
+}
+
+/// What a card shows under its body: its answers, why one didn't go (design rule K27), and Go to it.
+private struct NeedsYouCardBelow: View {
+  let entry: NeedsYou.Entry
+  let host: NeedsYou.Host
+  let answers: () -> Bool
+  @Environment(AppState.self) private var app
+
+  private var needsYou: NeedsYou { app.services.needsYou }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      content
+      if let problem = needsYou.problems[entry.id] {
+        // Design rule K27: one line under what failed, in the failure colour, 13 regular.
+        Text(verbatim: problem)
+          .font(.system(size: 13))
+          .foregroundStyle(Color.alert)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("needsYou.problem.\(entry.id)")
+          .e2eFrame("needsYou.problem.\(entry.id)")
+      }
+      ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)") {
+        guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
+        needsYou.goTo(entry)
+      }
+    }
+    .padding(.top, 3)
+  }
+
+  @ViewBuilder private var content: some View {
+    if let modal = needsYou.heldModal(entry) {
+      NeedsYouHeldAnswers(modal: modal, answers: answers) { needsYou.answeredInCard(modal) }
+    } else if let ask = entry.ask, let thread = entry.thread,
+              let open = (NSApp.delegate as? AppDelegate)?.agentPermissions?.openAsk(id: ask, in: thread) {
+      NeedsYouAgentAsk(ask: open, answers: answers)
+    } else if let question = needsYou.pageAsk(entry), !question.isNotice, !question.allowsReply {
+      NeedsYouPageAskAnswers(entry: entry, host: host)
+    }
+  }
+}
+
+/// Buttons that sit together (design rule K3): side by side, one width, at least 128 each, trailing, the way out first and the one
+/// main action last and filled; no keys (nothing approves by default). More than fit in one row: none (the card's Go
+/// to it is its way to them).
+private struct NeedsYouButtonRow: View {
+  let buttons: [ContentModalButton]
+
+  static let minWidth: CGFloat = 128
+  static let spacing: CGFloat = 8
+
+  /// macOS's order in a row: the way out first, the main one last, the others between in their own order.
+  private var ordered: [ContentModalButton] {
+    func rank(_ button: ContentModalButton) -> Int { button.role == .mainAction ? 2 : button.role == .cancelAction ? 0 : 1 }
+    return buttons.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+  }
+
+  var body: some View {
+    let count = CGFloat(buttons.count)
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 0) {
+        Spacer(minLength: 0)
+        ContentModalButtonRow(spacing: Self.spacing) {
+          ForEach(Array(ordered.enumerated()), id: \.offset) { _, button in
+            if button.role == .mainAction {
+              ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false)
+            } else {
+              AgentDialogDecline(button: button, fills: true)
+            }
+          }
+        }
+        .frame(minWidth: count * Self.minWidth + max(0, count - 1) * Self.spacing)
+        .fixedSize()
+      }
+      Color.clear.frame(height: 0)
+    }
+  }
+}
+
+extension NeedsYou {
+  /// A source's button for a card (design rule A3): the same title, role, list and call, behind the card's checks (the person's
+  /// alone, out of the guard, the same ask still this card's), no key, and its own id (`needsYou.<source's id>`).
+  func cardButton(_ button: ContentModalButton, entry: Entry, host: Host) -> ContentModalButton {
+    var copy = button
+    copy.shortcutEnabled = false
+    copy.testID = "needsYou." + (button.testID ?? "button.\(button.title)")
+    copy.action = { [weak self] in
+      guard let self, self.mayAnswer(entry, in: host) else { return }
+      button.action()
+      self.keysBack(from: host, now: true)
+      self.refreshSoon()
+    }
+    copy.more = button.more.map { cardItem($0, entry: entry, host: host) }
+    return copy
+  }
+
+  private func cardItem(_ item: DewMenuItem, entry: Entry, host: Host) -> DewMenuItem {
+    var copy = item
+    switch item.kind {
+    case .action(let perform):
+      copy.kind = .action { [weak self] in
+        guard let self, self.mayAnswer(entry, in: host) else { return }
+        perform()
+        self.refreshSoon()
+      }
+    case .submenu(let items): copy.kind = .submenu(items.map { cardItem($0, entry: entry, host: host) })
+    case .section(let items): copy.kind = .section(items.map { cardItem($0, entry: entry, host: host) })
+    case .divider: break
+    }
+    return copy
+  }
+}
+
+/// `dew ask-human` asked without `--reply` on a page off screen, answered as its banner does (`AgentQuestionBanner`):
+/// Skip (its "Can't") and Done; one it can't take keeps the card up with why.
+private struct NeedsYouPageAskAnswers: View {
+  let entry: NeedsYou.Entry
+  let host: NeedsYou.Host
+  @Environment(AppState.self) private var app
+
+  private var needsYou: NeedsYou { app.services.needsYou }
+
+  var body: some View {
+    NeedsYouButtonRow(buttons: [
+      ContentModalButton(title: "Done", role: .mainAction, shortcutEnabled: false, testID: "needsYou.agent.question.done") { answer(done: true) },
+      ContentModalButton(title: "Skip", role: .cancelAction, shortcutEnabled: false, testID: "needsYou.agent.question.cant") { answer(done: false) },
+    ])
+  }
+
+  private func answer(done: Bool) {
+    needsYou.answerPageAsk(entry, done: done, in: host)
+    if needsYou.problems[entry.id] == nil { needsYou.keysBack(from: host, now: true) }
   }
 }
 

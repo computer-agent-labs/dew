@@ -50,6 +50,13 @@ final class NeedsYou {
     var ask: UUID?
     /// A held page question (its `ModalPresenter.Modal.id` in `held`).
     var modalID: String?
+    /// The exact ask its answers name: Dew Agent's card's request, a `dew ask-human` question's id, an outside
+    /// prompt's. An answer goes only while that one is still the one asking.
+    var request: UUID?
+    /// Dew Agent's question while its chat is closed (`AgentPresence.Question.isNotice`): answered in its chat, so Go to it only.
+    var notice = false
+    /// `dew ask-human --reply`: a reply field with Done and Skip.
+    var allowsReply = false
 
     var title: String { "\(agent) needs you" }
     var line: String { [task, need].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ": ") }
@@ -125,6 +132,12 @@ final class NeedsYou {
   /// Moves whenever what's on screen may have changed (a window minimised, a Space, Dew hidden): the cards read it, so
   /// they're worked out again.
   private(set) var revision = 0
+
+  /// What's typed in each card's reply field, by its entry's id: kept while the card moves windows, reorders or
+  /// folds into "+N more"; gone when its ask settles.
+  var drafts: [String: String] = [:]
+  /// Why a card's reply wasn't taken (`AgentPresence.answerProblem`), shown in it until the words change (design rule K27).
+  var problems: [String: String] = [:]
 
   /// The windows' corner layers (`NeedsYouCornerLayer`): a control in one holding the keyboard is a card's.
   @ObservationIgnored let cornerLayers = NSHashTable<NSView>.weakObjects()
@@ -281,60 +294,6 @@ final class NeedsYou {
     return asks
   }
 
-  /// An agent's question on a page in the cards (`dew ask-human`): the questions live now, with where each is answered
-  /// (`liveAsks`); not `dew dialog ask`'s, whose page question is its own card.
-  func pageAsks(app: AppState, services: AppServices, seen: (String) -> Date) -> [(entry: Entry, reach: Reach)] {
-    AgentPresence.shared.questions.values.filter { !$0.forPrompt }.map { question in
-      let id = "askHuman.\(question.id.uuidString)"
-      return (Entry(id: id, kind: .askHuman, created: seen(id), agent: question.label,
-                    task: answeringThread(question, in: app).flatMap { services.library.agentThread($0)?.title },
-                    need: question.message, tabID: question.tabID),
-              Reach(isOnScreen: { [weak self] in self?.pageAskOnScreen(question, in: app) ?? true },
-                    goTo: { [weak self] in self?.revealPageAsk(question, in: app) }))
-    }
-  }
-
-  /// Their ids only (`askIDs`).
-  func pageAskIDs() -> [String] {
-    AgentPresence.shared.questions.values.filter { !$0.forPrompt }.map { "askHuman.\($0.id.uuidString)" }
-  }
-
-  /// The chat in Agents that can answer `question`, in Dew's own build.
-  func answeringThread(_ question: AgentPresence.Question, in app: AppState) -> UUID? {
-    AppExtras.needsYouAgents?.answeringThread(question, app: app)
-  }
-
-  /// A page question's answer surface is on screen (a covered window counts): its page's banner in a window's
-  /// pane the person can see (a mini-window draws none), or the question in the chat that can answer it.
-  func pageAskOnScreen(_ question: AgentPresence.Question, in app: AppState) -> Bool {
-    pageAskOnScreen(question.tabID, thread: answeringThread(question, in: app), in: app)
-  }
-
-  /// `pageAskOnScreen` for a question being put (`dew ask-human`, before it's open): `thread` holds its row.
-  func pageAskOnScreen(_ tabID: UUID, thread: UUID?, in app: AppState) -> Bool {
-    guard let windows = services?.windows, let tab = services?.library.tab(withID: tabID) else { return true }
-    if tab.liveState.miniWindowID == nil, windows.open.contains(where: { window in
-      !window.isClosed && (window.displayedPrimaryTab === tab || window.displayedSecondaryTab === tab)
-        && Self.isOnScreen(window, in: windows)
-    }) {
-      return true
-    }
-    return thread.map { AppExtras.needsYouAgents?.chatIsOnScreen($0, app: app) ?? false } ?? false
-  }
-
-  /// A page question's Go to it: the chat in Agents that can answer it, else its page selected in its window; a page
-  /// in a mini-window goes back to the main window first, where its banner is drawn.
-  private func revealPageAsk(_ question: AgentPresence.Question, in app: AppState) {
-    if let thread = answeringThread(question, in: app), app.actions.openAgentThreadChat(thread) {
-      services?.windows?.showActiveWindow()
-      NSApp.activate()
-      return
-    }
-    if let tab = services?.library.tab(withID: question.tabID), services?.miniWindows.isOpen(tab) == true { app.effects.returnFromMiniWindow(tab) }
-    AgentPresence.shared.showPage?(question.tabID)
-    question.opensChat?(nil)
-  }
-
   /// The held page question a card answers, while it's still held.
   func heldModal(_ entry: Entry) -> ModalPresenter.Modal? {
     guard let id = entry.modalID else { return nil }
@@ -382,6 +341,44 @@ final class NeedsYou {
     liveAsks().first { $0.entry.id == entry.id }?.reach.goTo()
     refreshSoon()
   }
+
+  // MARK: Answering in a card
+
+  /// A press on one of `entry`'s answers in `host` may go now: the person's (another agent's is refused), out of
+  /// the guard, and its exact ask still this card's there. The source's own call checks its request again.
+  func mayAnswer(_ entry: Entry, in host: Host) -> Bool {
+    if AgentInput.refuse(Self.onlyYouAnswer) { return false }
+    return answerable(entry, in: host)
+  }
+
+  /// The window `host` is (a browser window's, or a mini-window).
+  func nsWindow(of host: Host) -> NSWindow? {
+    switch host {
+    case .window: return window(of: host).flatMap { services?.windows?.controller(of: $0)?.window }
+    case .miniWindow(let tabID): return services?.miniWindows.window(for: tabID)
+    }
+  }
+
+  /// A card's reply field gave up the keyboard, or its card went with it (Send, Esc, settled, moved: design rule M12): the page in
+  /// `host` takes it back, unless something else took it meanwhile (a click elsewhere leaves it there).
+  func keysBack(from host: Host, now: Bool = false) {
+    guard let window = nsWindow(of: host) else { return }
+    if now, let field = window.firstResponder as? NSView, field.accessibilityIdentifier().hasPrefix(Self.replyFieldID) {
+      window.makeFirstResponder(nil)
+    }
+    DispatchQueue.main.async { [weak self, weak window] in
+      MainActor.assumeIsolated {
+        guard let self, let window, window.firstResponder == nil || window.firstResponder === window else { return }
+        switch host {
+        case .window: self.window(of: host)?.refocusDisplayedPage()
+        case .miniWindow: self.services?.miniWindows.controller(for: window)?.focusPage()
+        }
+      }
+    }
+  }
+
+  /// The reply fields' accessibility id's start (`needsYou.reply.<entry id>`).
+  static let replyFieldID = "needsYou.reply."
 
   // MARK: Held page questions
 
@@ -664,6 +661,8 @@ final class NeedsYou {
     let liveIDs = Set(liveAsks().map(\.entry.id))
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
     closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
+    if !drafts.isEmpty { drafts = drafts.filter { liveIDs.contains($0.key) } }
+    if !problems.isEmpty { problems = problems.filter { liveIDs.contains($0.key) } }
     // What's on screen changed what shows (M): the cards are worked out again only then, not on every window notification.
     let shown = shownNow()
     if shown != shownSignature {

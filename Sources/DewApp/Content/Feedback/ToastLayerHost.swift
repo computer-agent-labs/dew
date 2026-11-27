@@ -378,9 +378,11 @@ final class ToastHostingView: NSHostingView<ToastLayerRoot> {
     return flipped ? travel : -travel
   }
 
-  private static func makeSpring(from: CGFloat, to: CGFloat) -> CASpringAnimation {
+  /// The toasts' slide (`slideResponse`, `slideDampingFraction`) along `keyPath`: the needs-you cards' layer slides in on it
+  /// from the trailing edge (`transform.translation.x`).
+  static func makeSpring(from: CGFloat, to: CGFloat, keyPath: String = "transform.translation.y") -> CASpringAnimation {
     let response = Motion.response(slideResponse)
-    let animation = CASpringAnimation(keyPath: "transform.translation.y")
+    let animation = CASpringAnimation(keyPath: keyPath)
     animation.mass = 1
     animation.stiffness = pow(2 * .pi / response, 2)
     animation.damping = 4 * .pi * slideDampingFraction / response
