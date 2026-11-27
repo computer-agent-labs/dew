@@ -385,7 +385,9 @@ final class TwinGuideCardGlass: NSView {
   }
   private let outerShadow = TwinStillLayer()
   private let shadowMask = TwinStillShapeLayer()
-  private let glassHost = NSView()
+  /// Flipped as the card is: its mask and fill take the card's top-down path. A plain (unflipped) host laid them out
+  /// bottom-up, so the glass and fill had the notch on the far edge while the tint and edge had it on the near one.
+  private let glassHost = TwinFlippedView()
   private let glassMask = TwinStillShapeLayer()
   private var glass: NSView?
   private let fill = TwinStillShapeLayer()

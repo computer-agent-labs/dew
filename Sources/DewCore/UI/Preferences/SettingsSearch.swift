@@ -224,7 +224,10 @@ public enum SettingsSearch {
     case "preferences.find.sign-in": return !signedIn
     case "preferences.find.delete-account": return signedIn
     case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
-    default: return true
+    default:
+      // Not a switch this account doesn't have, nor a row only it reveals (`DewSettings.isHidden`).
+      let revealer = entry.revealedBy.flatMap { $0.hasPrefix("settings.") ? String($0.dropFirst("settings.".count)) : nil }
+      return ![entry.settingKey, revealer].contains { $0.map { DewSettings.isHidden($0, env: env) } == true }
     }
   }
 

@@ -436,12 +436,15 @@ final class DewCommands {
   }
 
   /// The page's browser, loading it first when it isn't (a page that never loaded, or one unloaded to save memory).
-  func browser(_ summary: TabSummary) async throws -> any BrowserHandle {
+  /// Refused while the page shows Dew's error card or a certificate warning (`refuseUnderErrorCard`): what's under it
+  /// isn't for an agent. `underErrorCard`: a caller that only reads the browser's history or state.
+  func browser(_ summary: TabSummary, underErrorCard: Bool = false) async throws -> any BrowserHandle {
     let app = try app
     let tab = try browserTab(summary)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
     if !wasLoaded { _ = try await waitForLoad(summary, timeout: 30) }
     guard let browser = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
+    if !underErrorCard { try refuseUnderErrorCard(browser) }
     return browser
   }
 
@@ -600,7 +603,8 @@ extension DewCommands {
             summary: "Waits until a page is done loading. It can't see a navigation that hasn't begun: click, type and key take --wait for that. --settled: until it's quiet too (no requests, the DOM still, a frame drawn; 10 s by default).") { dew, args in
       if args.has("settled") { return try await dew.waitSettled(args) }
       let page = try await dew.waitForLoad(dew.tab(args[option: "tab"]), timeout: dew.timeout(args))
-      return Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
+      let loaded = Output("loaded: \(page.url?.absoluteString ?? "")", data: ["id": page.id.uuidString, "url": orNull(page.url?.absoluteString)])
+      return dew.notingErrorCard(page, loaded) ?? loaded
     },
     Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
@@ -667,6 +671,9 @@ extension DewCommands {
               + "permission (the camera, notifications…) is only turned down (dismiss) or put to the person (ask): only they allow it.") { dew, args in
       try await dew.dialog(args)
     },
+    // A local page's project (DewCommands+LocalProjects.swift)
+    Command(name: "project", usage: "project [--folder <path>]",
+            summary: "The local pages Dew has open that a folder's project serves (this folder by default): what serves each, and the errors they threw when the project's card watches for errors (file:line through its source maps).") { dew, args in try await dew.project(args) },
     // A page's console and requests, as files (DewCommands+Logs.swift)
     Command(name: "console", usage: "console [--tab <page>] [--level debug|info|warning|error] [--since 30s|14:02:03|last|load] [--follow [--timeout s]] [--jsonl] [-o file] [--reload] [--stop] [--max-chars n] [--offset n]",
             summary: "A page's console (messages, errors with their stacks) written to a file in $TMPDIR/dew/: prints its path and a summary. Watching starts with the first look; --follow streams. Secrets in addresses are left out.") { dew, args in try await dew.console(args) },
@@ -1086,10 +1093,23 @@ extension DewCommands {
     let app = try app
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
     let waited = try await waitForPerson(t)
-    let state = try await browser(t).state
-    guard forward ? state.canGoForward : state.canGoBack else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
+    let state = try await browser(t, underErrorCard: true).state
+    // Under Dew's error card, Back is the card's Go Back (`TabRuntime.canGoBack`/`goBack`): the engine's history, the page
+    // an engine switch left, or, for a page opened from another, closing it for its opener.
+    let card = forward ? nil : errorCard(on: t).flatMap { $0.isCertificate ? nil : $0 }
+    let canGo = try card.map { _ in app.runtime.canGoBack(try browserTab(t)) } ?? (forward ? state.canGoForward : state.canGoBack)
+    guard canGo else { throw Failure("there's nowhere to go \(forward ? "forward" : "back")") }
     let mark = try navigationMark(t)
+    let opener = forward ? nil : (try? browserTab(t))?.liveState.opener
     if forward { app.goForward(t.id) } else { app.goBack(t.id) }
+    // A page opened from another, with no history of its own: Back closed it and fronted its opener. That's the page now,
+    // the one waited on and named (the closed one has nothing to wait for).
+    if let opener, app.library.tab(withID: t.id).map({ $0.liveState.pendingDeletion }) ?? true, var front = app.tab(opener.id) {
+      if args.has("wait") || args.has("settled") { front = try await waitForLoad(front, timeout: timeout(args)) }
+      let output = Output("went back to \(Self.clip(front.overriddenTitle ?? front.title)) (\(Self.shortID(front.id))): this page closed for it",
+                          data: ["id": front.id.uuidString, "closed": t.id.uuidString])
+      return Self.noting(waited: waited, try await settleAfter(args, front, began: began, output))
+    }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
     return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output(forward ? "went forward" : "went back", data: ["id": t.id.uuidString])))
   }
@@ -1100,7 +1120,13 @@ extension DewCommands {
     var t = try tab(args[option: "tab"] ?? args.positionals.first)
     let waited = try await waitForPerson(t)
     let mark = try navigationMark(t)
-    try app.reload(t.id, ignoringCache: args.has("hard"))
+    if let card = errorCard(on: t), !card.isCertificate, !card.leaving {
+      // Dew's error card: its Try Again (`TabRuntime.tryAgain`). On WebKit that loads the address that failed, not the
+      // page left under the card, which a reload would.
+      try app.runtime.tryAgain(browserTab(t))
+    } else {
+      try app.reload(t.id, ignoringCache: args.has("hard"))
+    }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
     return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])))
   }

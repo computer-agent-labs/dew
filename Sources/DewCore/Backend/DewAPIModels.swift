@@ -22,11 +22,15 @@ public struct DewUser: Decodable, Sendable, Equatable {
   public var setupFinished: Bool?
   /// The account's live sync has a workspace: a library a new Mac gets by syncing. Nil: a server from before.
   public var hasSyncedLibrary: Bool?
+  /// The server's test-cohort flags for this account (`DewFlag`). Nil: an answer without them (a server from before: none).
+  public var flags: [String]?
 
-  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary }
+  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags }
 
   public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
-              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil, setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil) {
+              accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil, setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil,
+              flags: [String]? = nil) {
+    self.flags = flags
     self.setupFinished = setupFinished
     self.hasSyncedLibrary = hasSyncedLibrary
     self.id = id
@@ -50,6 +54,7 @@ public struct DewUser: Decodable, Sendable, Equatable {
     accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
     setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
     hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
+    flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
     syncHead = nil
   }
 

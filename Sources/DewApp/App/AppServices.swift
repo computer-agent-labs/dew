@@ -143,14 +143,18 @@ final class AppServices {
     database = try early?.database ?? AppDatabase.open(at: dbURL)
     if Self.servicesMade == 1 { Self.launchDatabaseOpenedHere = early == nil }
     LaunchMarks.mark("db.opened")
-    // Classic sidebar is off for a new account (2026-11-18): the Locked section and the workspace row come
-    // with it. Someone who already finished setup and never set it keeps the sidebar they have; automated runs and
-    // unit tests keep the default they were written for.
-    if !AppDelegate.isAutomatedRun, ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+    // Classic sidebar is off for a new account: the Locked section and the workspace row come
+    // with it. Someone who already finished setup and never set it keeps the sidebar they have; a new account's off is
+    // stored at once, or its next launch (setup finished, nothing stored) would read it as such a someone. Its switch
+    // is only the accounts' with the flag (`DewFlag.classicSidebar`), from the account the Mac
+    // last stored until the check-in says (`BackendWiring`). Flags not known yet (the first launch of a build with
+    // them): shown, so a sidebar kept as it was isn't rearranged before the check-in. Automated runs and unit tests
+    // keep what they were written for: the switch, on.
+    if Self.gatesClassicSidebar {
       Preferences.classicSidebarDefault = false
-      if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil,
-         OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed {
-        defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+      Preferences.classicSidebarShownDefault = DewAccount.storedFlags(in: self.machineDefaults).map { $0.contains(DewFlag.classicSidebar.rawValue) } ?? true
+      if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil {
+        defaults.set(OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed, forKey: Preferences.Keys.classicSidebar)
       }
     }
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
@@ -475,6 +479,11 @@ final class AppServices {
   }
   private static var launchRecorded = false
   /// How many data openings this process has had: more than one, and this one replaced another account's.
+  /// The app's own launches: Classic sidebar's switch goes by the account's flag, its default off. Not automated runs
+  /// or unit tests.
+  static var gatesClassicSidebar: Bool {
+    !AppDelegate.isAutomatedRun && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+  }
   private static var servicesMade = 0
   /// Where this launch's database was first opened: true here (serially, after the engine started), false on the
   /// prefetch thread (`LaunchPrefetch`); nil before the launch's services exist. Tests read it (launch stress).

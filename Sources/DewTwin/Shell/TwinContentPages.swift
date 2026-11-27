@@ -64,6 +64,20 @@ final class TwinErrorPage: NSView {
   private var copyCommand: TwinContentNavigationButton?
   /// The port's watch while the card shows.
   private var portWatch: Task<Void, Never>?
+  /// What the local card offers (slice 2): Open in Terminal, Start (its plan), or the server Dew started for it.
+  private enum LocalMode: Equatable {
+    case terminal
+    case start(DevServerPlan)
+    case server(UUID, DevServers.Phase)
+  }
+  private var localMode: LocalMode = .terminal
+  private var localObservation: TwinObservation?
+  /// Start, its agreement under it while it asks, and Dew's server's state with Show log or Start again.
+  private var startButton: TwinContentNavigationButton?
+  private var agreement: TwinDevServerAgreement?
+  private var asking = false
+  private var serverStatus: TwinLabel?
+  private var serverAction: TwinContentNavigationButton?
   /// The palette's background, read in its observation: `layout()` reads only this (port rule 1).
   private var background: NSColor
   private var observation: TwinObservation?
@@ -117,6 +131,18 @@ final class TwinErrorPage: NSView {
     text.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .light)
     text.alignment = .center
     for view in [emoji, title, text, button] as [NSView] { column.addSubview(view) }
+    if local != nil {
+      localMode = readLocalMode()
+      localObservation = TwinObservation(value: { [weak self] in self?.readLocalMode() }, changed: { [weak self] _ in
+        guard let self else { return }
+        let mode = self.readLocalMode()
+        guard mode != self.localMode else { return }
+        if case .start = mode {} else { self.asking = false }
+        self.localMode = mode
+        self.applyLocalMode()
+      })
+    }
+    defer { if local != nil { applyLocalMode() } }
     wireButton()
     if let command = local?.command, local?.folder != nil {
       let copy = TwinContentNavigationButton(app: app, title: "Copy “\(command)”", style: .cancelOn(background))
@@ -228,6 +254,81 @@ final class TwinErrorPage: NSView {
     let action = content?.action
     button.action = { [weak self] in if let action { self?.perform(action) } }
     E2EViewFramesTwin.tag(button, "content.errorPage.action")
+  }
+
+  /// Dew's server for the project (the refused page says it's coming up, or it ended), else Start with its plan, else
+  /// the terminal.
+  private func readLocalMode() -> LocalMode {
+    let url = error.failedURL ?? tab.url
+    if let run = app.localProjects.serverRun(for: url) { return .server(run.id, run.phase) }
+    if let plan = app.localProjects.startPlan(for: url) { return .start(plan) }
+    return .terminal
+  }
+
+  /// The local card's buttons for its mode, made again when it changes (`ErrorPageView`'s branches).
+  private func applyLocalMode() {
+    startButton?.removeFromSuperview(); startButton = nil
+    agreement?.removeFromSuperview(); agreement = nil
+    serverStatus?.removeFromSuperview(); serverStatus = nil
+    serverAction?.removeFromSuperview(); serverAction = nil
+    let url = error.failedURL ?? tab.url
+    switch localMode {
+    case .terminal:
+      break
+    case .start(let plan):
+      let start = TwinContentNavigationButton(app: app, title: "Start", style: tab.displayInSideView ? .mainAlt : .main)
+      start.action = { [weak self] in self?.start(plan) }
+      start.setAccessibilityIdentifier("content.errorPage.start")
+      E2EViewFramesTwin.tag(start, "content.errorPage.start")
+      column.addSubview(start)
+      startButton = start
+      if asking {
+        let made = TwinDevServerAgreement(app: app, plan: plan, keeps: app.localProjects.servers.keepsOnQuit,
+                                          run: { [weak self] in self?.run(plan) }, cancel: { [weak self] in
+          self?.asking = false
+          self?.applyLocalMode()
+        })
+        column.addSubview(made)
+        agreement = made
+      }
+    case .server:
+      guard let run = app.localProjects.serverRun(for: url) else { break }
+      let status = TwinLabel(labelWithString: DevServerLook.status(run, starting: true))
+      status.font = .preferredFont(forTextStyle: .callout)
+      status.textColor = .secondaryLabelColor
+      status.alignment = .center
+      status.setAccessibilityIdentifier("content.errorPage.serverStatus")
+      column.addSubview(status)
+      serverStatus = status
+      let action = TwinContentNavigationButton(app: app, title: run.isRunning ? "Show log" : "Start again", style: tab.displayInSideView ? .mainAlt : .main)
+      let folder = run.folder
+      let running = run.isRunning
+      action.action = { [weak self] in
+        guard let self else { return }
+        if running { self.app.localProjects.servers.drawers.insert(self.tab.id) } else { self.app.localProjects.restart(folder, toasts: self.app.toasts) }
+      }
+      action.setAccessibilityIdentifier("content.errorPage.serverAction")
+      E2EViewFramesTwin.tag(action, "content.errorPage.serverAction")
+      column.addSubview(action)
+      serverAction = action
+    }
+    needsLayout = true
+  }
+
+  /// Start (`DevServerStartButton`): runs at once what the person agreed to before, else shows what runs and asks.
+  private func start(_ plan: DevServerPlan) {
+    if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) {
+      run(plan)
+    } else {
+      asking = true
+      applyLocalMode()
+    }
+  }
+
+  private func run(_ plan: DevServerPlan) {
+    asking = false
+    app.localProjects.start(plan, from: tab, toasts: app.toasts)
+    applyLocalMode()
   }
 
   /// The local page's server isn't running: its project button says so (`LocalProjects.refused`), and the page's retry
@@ -350,15 +451,27 @@ final class TwinErrorPage: NSView {
     let textWidth = min(600, area.width)
     let th = ceil(title.sizeThatFits(NSSize(width: titleWidth, height: .greatestFiniteMagnitude)).height)
     let xh = ceil(text.sizeThatFits(NSSize(width: textWidth, height: .greatestFiniteMagnitude)).height)
-    let bs = button.fittingSize
-    let qs = proceed?.fittingSize ?? .zero
-    let ps = play?.fittingSize ?? .zero
-    let cs = chromium?.fittingSize ?? .zero
-    let ks = copyCommand?.fittingSize ?? .zero
-    // One set: every button as wide as the widest.
-    let buttonWidth = max(bs.width, qs.width, ps.width, cs.width, ks.width)
-    let buttons = bs.height + (copyCommand != nil ? buttonGap + ks.height : 0) + (proceed != nil ? buttonGap + qs.height : 0)
-      + (play != nil ? buttonGap + ps.height : 0) + (chromium != nil ? buttonGap + cs.height : 0)
+    // The buttons in their order (one set: every button as wide as the widest); a local card's per its mode.
+    var stack: [NSView]
+    switch localMode {
+    case .server where serverStatus != nil: stack = [serverStatus, serverAction].compactMap { $0 }
+    case .start where startButton != nil: stack = [startButton, copyCommand, agreement].compactMap { $0 }
+    default: stack = [button, copyCommand, proceed].compactMap { $0 }
+    }
+    stack += [play, chromium].compactMap { $0 }
+    for view in [button, copyCommand, proceed, startButton, agreement, serverStatus, serverAction].compactMap({ $0 }) as [NSView] {
+      view.isHidden = !stack.contains(view)
+    }
+    let fitting = stack.filter { !($0 is TwinDevServerAgreement) && !($0 is TwinLabel) }.map(\.fittingSize)
+    // The agreement widens the set to 360 pt (`DevServerStartButton`'s `.frame(maxWidth: 360)`).
+    let buttonWidth = max(fitting.map(\.width).max() ?? 0, agreement != nil ? min(360, area.width) : 0)
+    agreement?.fit(width: buttonWidth)
+    let heights = stack.map { view -> CGFloat in
+      if let agreement = view as? TwinDevServerAgreement { return agreement.height }
+      if let label = view as? TwinLabel { return ceil(label.intrinsicContentSize.height) }
+      return view.fittingSize.height
+    }
+    let buttons = heights.reduce(0, +) + CGFloat(max(0, stack.count - 1)) * buttonGap
     let total = iconBox + outer + th + inner + xh + outer + buttonsTop + buttons
     column.frame = CGRect(x: area.minX, y: area.minY + max(0, (area.height - total) / 2), width: area.width, height: total)
     var y: CGFloat = 0
@@ -370,21 +483,14 @@ final class TwinErrorPage: NSView {
     text.frame = CGRect(x: (area.width - textWidth) / 2, y: y, width: textWidth, height: xh)
     y += xh + outer + buttonsTop
     let buttonX = (area.width - buttonWidth) / 2
-    button.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: bs.height)
-    y += bs.height + buttonGap
-    if let copyCommand {
-      copyCommand.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: ks.height)
-      y += ks.height + buttonGap
+    for (view, height) in zip(stack, heights) {
+      if view is TwinLabel {
+        view.frame = CGRect(x: 0, y: y, width: area.width, height: height)
+      } else {
+        view.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: height)
+      }
+      y += height + buttonGap
     }
-    if let proceed {
-      proceed.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: qs.height)
-      y += qs.height + buttonGap
-    }
-    if let play {
-      play.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: ps.height)
-      y += ps.height + buttonGap
-    }
-    chromium?.frame = CGRect(x: buttonX, y: y, width: buttonWidth, height: cs.height)
   }
 
   /// "🦝 Play Find the Raccoon" under the card's button while it offers the game (Chrome has its dinosaur; Dew has

@@ -75,6 +75,68 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
   }
 
+  /// (A tip said ⇧→ in Traditional, whose "Always the website" keeps it for the page): a key that never runs while
+  /// a page has the keyboard is off, as single keys while they're off. Hints show none, Settings › Shortcuts says why; a
+  /// command with a ⌘ / ⌥ / ⌃ key keeps that one. Only under "Always the website", in either style.
+  func testUnderAlwaysTheWebsiteAKeyAPageKeepsIsOff() {
+    let env = CommandEnvironment(context: PreviewCommandContext(), settingsPersistence: InMemorySettingsPersistence())
+    let store = env.shortcuts
+    env.setMappingMode(.traditional)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Traditional's default")
+    // Single keys turned on (Traditional starts with them off, and then they're off for that reason first).
+    env.settings.settings.enableSingleKeyShortcuts = true
+    // Traditional (Classic v1) gives these a modified key as well: that one is shown, never the single key the page keeps.
+    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .goToQuick, .toggleCheatSheet, .copyLinkMainPage] {
+      let shown = store.displayShortcut(for: id)
+      XCTAssertFalse(shown?.isSingleKey ?? true, "\(id): \(String(describing: shown))")
+    }
+    XCTAssertEqual(store.displayShortcut(for: .sendToSideView), Shortcut(.rightArrow, [.control, .shift]))
+    XCTAssertEqual(store.offReason(Shortcut(.rightArrow, .shift), for: .sendToSideView),
+                   "Off while a page has the keyboard (When shortcuts clash: Always the website).", "fn + → is End: no hold")
+    XCTAssertEqual(store.offReason(Shortcut("a"), for: .toggleAssistant),
+                   "Off while a page has the keyboard (When shortcuts clash: Always the website).", "macOS keeps fn with letters: no hold")
+    XCTAssertEqual(store.offReason(Shortcut(.downArrow, .shift), for: .nextPageInSideView),
+                   "Off while a page has the keyboard (When shortcuts clash: Always the website). Hold fn to use it there.",
+                   "fn + ↓ is Page Down, which Dew reads as ↓")
+    XCTAssertNil(store.offReason(Shortcut(.rightArrow, .option), for: .makeSubpage), "⌥ keys run after the page")
+    // A modified key the command has is the one shown.
+    XCTAssertEqual(store.keycaps(for: .lazySearch), [], "Space and / are off (Tips name New page's ⌘T for it)")
+    XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
+    XCTAssertEqual(store.keycaps(for: .doneMainPage), ["command", "w"])
+    XCTAssertEqual(store.displayShortcut(for: .previousWorkspace), Shortcut(.upArrow, [.command, .control]))
+    // A layer-behind command's keys wait for the page and run after it, single ones too (a remap of Reload to R).
+    store.setShortcuts([Shortcut("r")], for: .reloadPage)
+    XCTAssertEqual(store.keycaps(for: .reloadPage), ["r"])
+    XCTAssertNil(store.offReason(Shortcut("r"), for: .reloadPage))
+    // With Control as the override key, holding it works for arrows and letters too.
+    env.settings.settings.overrideModifier = .control
+    XCTAssertEqual(store.offReason(Shortcut(.rightArrow, .shift), for: .sendToSideView),
+                   "Off while a page has the keyboard (When shortcuts clash: Always the website). Hold Control to use it there.")
+    XCTAssertEqual(store.offReason(Shortcut("a"), for: .toggleAssistant),
+                   "Off while a page has the keyboard (When shortcuts clash: Always the website). Hold Control to use it there.")
+    // But macOS keeps ⌃Space and ⌃ with a plain arrow (input sources, Mission Control, Spaces): no hold for those.
+    for (shortcut, id) in [(Shortcut(.space), CommandID.lazySearch), (Shortcut(.downArrow), .nextPage), (Shortcut(.upArrow), .previousPage)] {
+      XCTAssertEqual(store.offReason(shortcut, for: id), "Off while a page has the keyboard (When shortcuts clash: Always the website).",
+                     "\(shortcut)")
+    }
+    // The other clash options give them back; and Modern with "Always the website" picked by hand has them off too.
+    for preference in [ShortcutModePreference.preferDew, .preferWebsiteInFocusMode] {
+      env.setShortcutPreference(preference)
+      XCTAssertFalse(store.isOffOverPages(Shortcut(.rightArrow, .shift), for: .sendToSideView), "\(preference)")
+      XCTAssertNil(store.offReason(Shortcut(.rightArrow, .shift), for: .sendToSideView), "\(preference)")
+    }
+    env.setMappingMode(.modern)
+    env.setShortcutPreference(.preferWebsite)
+    // Modern has only the single keys for these: none is shown.
+    for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .goToQuick] {
+      XCTAssertEqual(store.keycaps(for: id), [], "\(id): Modern, Always the website picked by hand")
+    }
+    // Single keys off says that first.
+    env.setMappingMode(.traditional)
+    env.settings.settings.enableSingleKeyShortcuts = false
+    XCTAssertEqual(store.offReason(Shortcut("a"), for: .toggleAssistant), "Single-key shortcuts are off")
+  }
+
   func testARebindIsShownInBothMappings() {
     for mode in [ShortcutMappingMode.modern, .traditional] {
       let store = makeStore(mode)
