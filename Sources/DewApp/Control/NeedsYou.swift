@@ -698,7 +698,8 @@ final class NeedsYou {
   private func shownNow() -> [String] {
     let asks = liveAsks().filter { !$0.reach.isOnScreen() }.map(\.entry.id)
     let host = host.map { "\($0)" } ?? "none"
-    return [host] + (held.all.map { Self.heldEntryID($0.id) } + asks).filter { !closedByPerson.contains($0) }.sorted()
+    let standIns = testingSource?.cards.map(\.id) ?? []
+    return [host] + (held.all.map { Self.heldEntryID($0.id) } + asks + standIns).filter { !closedByPerson.contains($0) }.sorted()
   }
 
   /// A held question's notification, weighed once: it goes up when no card can show it.
