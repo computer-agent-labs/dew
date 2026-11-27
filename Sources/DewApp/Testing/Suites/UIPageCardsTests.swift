@@ -453,10 +453,24 @@ extension UISuites {
       }
       let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
       try await ctx.waitForJS(side, "window.__ready === true", timeout: 10)
-      await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: side), in: w)
-      try await ctx.waitUntil("the side page's pop-up shows", timeout: 6) {
-        d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w
+      // The click as the page should get it: a click the page never saw (no mousedown in it, on a page just loaded: one
+      // run in 25 on a test Mac, 27 Nov) is tried again, once, and counted as lost (`input.lost_clicks`), as the links
+      // spec does; one it saw that opens no pop-up fails below.
+      try await ctx.env.ensureForeground(w)
+      _ = try await ctx.js(side, "(window.__dewTestDown = null, window.addEventListener('mousedown', function (e) { window.__dewTestDown = (e.target && e.target.id) + ' trusted=' + e.isTrusted }, true), true)")
+      let popupShows = { d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w }
+      for attempt in 0..<2 {
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: side), in: w)
+        let seen = await ctx.poll(timeout: 1.5, interval: 0.03) {
+          if popupShows() { return true }
+          return (try? await ctx.js(side, "window.__dewTestDown").string) != nil
+        }
+        if seen { break }
+        ctx.runner.lostClicks += 1
+        ctx.log("click #open-manual NOT seen by the side page (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": trying once more" : "")")
+        if attempt == 0 { try await ctx.env.ensureForeground(w) }
       }
+      try await ctx.waitUntil("the side page's pop-up shows", timeout: 6) { popupShows() }
       let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
       try await ctx.waitForJS(popup, "window.__ready === true", timeout: 10)
       let mainFrame = main.view.convert(main.view.bounds, to: nil)
