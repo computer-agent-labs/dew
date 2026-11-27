@@ -3,10 +3,12 @@
 Dew's interface is AppKit, with every animation on Core Animation. There is no SwiftUI anywhere in the app. Its code:
 
 - `Sources/DewCore`: compiled into the DewCore framework (project.yml), so the unit tests see it. The AppKit sides of
-  shared design code: colours (`Palette+AppKit`, `BrandColors+AppKit`, `ColorMath+AppKit`, `Contrast+AppKit`), the
-  glass (`MaxGlass/*+AppKit.swift`), `Animation` and `withAppAnimation` (`Animation.swift`).
-- `Sources/DewApp`: compiled into the app. Every view, window and panel; `Sources/DewApp/Testing` is its part of the
-  E2E harness (the DewHarness bundle in Debug).
+  shared design code sit beside their shared halves: colours (`DesignSystem/Palette.swift`, and the AppKit parts of
+  `BrandColors`, `ColorMath` and `Contrast`), the glass (`DesignSystem/MaxGlass`), `Animation` and
+  `withAppAnimation` (`DesignSystem/Animation.swift`).
+- `Sources/DewApp`: compiled into the app. Every view, window and panel, in its feature's folder (`Sidebar`, `Shell`,
+  `Settings`, `Onboarding`…); `UI` holds the pieces they share (labels, symbols, glass, layer motion, popovers, menus).
+  `Sources/DewApp/Testing` is its part of the E2E harness (the DewHarness bundle in Debug).
 
 The rest of the app's code (`Sources/DewApp`, `Sources/DewCore`) is the model, the engine and the controllers the
 views drive.
@@ -93,8 +95,8 @@ over the layers in `Sources/DewCore/DesignSystem/MaxGlass`. Where it is clear ov
 ## Not built
 
 A path no Mac reaches (macOS before 26) or no route knows yet calls `Stub`, which logs "not built in the app" and
-shows nothing; it is never on a route a person can reach on a supported Mac. `NotBuiltYet.swift` and
-`SharedNames.swift` bridge older names that shared code and the E2E suites call to the AppKit types.
+shows nothing; it is never on a route a person can reach on a supported Mac. `App/SharedNames.swift` keeps the few
+small names (switches, sizes, notifications) that shared code and the E2E suites call.
 
 ## Measuring and comparing
 
@@ -120,7 +122,7 @@ card's size in part); the keycap text, the link rules summary and the favicon pl
 
 **Not unit-testable; E2E or captures only:** the card shadow's look (`CardShadow`, its single-card and split-screen
 cuts included: placement and timing in E2E, the look in captures), the popover's placement and its show and close
-behaviour (`DewPopover+Twin`, the tip kept off the edge's flat part included; in part in the `popover glass` specs),
+behaviour (`DewPopover`, the tip kept off the edge's flat part included; in part in the `popover glass` specs),
 symbol clipping (`SymbolImages`: emoji covered in E2E, wide SF Symbols not), and the theme picker's width (captures
 only).
 

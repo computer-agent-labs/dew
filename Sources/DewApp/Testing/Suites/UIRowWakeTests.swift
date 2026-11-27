@@ -35,7 +35,7 @@ private struct Woken {
 // show are checked either way, and so are the sizes.
 extension UISuites {
   func addRowWakeTests(_ s: E2ESuite) {
-    s.test("sidebar: a twin label keeps its measured size, and measures again after its font, words or width change",
+    s.test("sidebar: a label keeps its measured size, and measures again after its font, words or width change",
            timeout: 20) { ctx in
       @MainActor func makeLabel(_ text: String, font: NSFont) -> Label {
         let label = Label(labelWithString: text)
@@ -99,7 +99,7 @@ extension UISuites {
                  "and again at another width")
     }
 
-    s.test("sidebar: showing another page wakes only its row and the row of the page shown before (twin)",
+    s.test("sidebar: showing another page wakes only its row and the row of the page shown before",
            timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -266,7 +266,7 @@ extension UISuites {
     // A row the list keeps (it leaves its window and comes back) stops observing while out and starts again
     // at the app's next update flush. A change made in the turn it came back, after it read what it shows, must reach its
     // first frame: AppKit lays out and draws after that turn's flush, before the next turn's deferred start.
-    s.test("sidebar: a row put back in its window draws a change made in the same turn in its first frame (twin)",
+    s.test("sidebar: a row put back in its window draws a change made in the same turn in its first frame",
            timeout: 40, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -331,7 +331,7 @@ extension UISuites {
     //   with nothing moving; a change while it's on screen moves as before; the swipe let go, they stop observing again.
     // `DEW_ROW_CONTROLS_EAGER=1` / `DEW_PREVIEW_ROWS_FULL=1` (the old paths): what's made is logged, not checked, and full
     // preview copies are checked to be full rows observing; the accessibility checks hold either way.
-    s.test("sidebar: a page row makes its buttons as they first show and keeps them, with the same elements (twin)",
+    s.test("sidebar: a page row makes its buttons as they first show and keeps them, with the same elements",
            timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -599,7 +599,7 @@ extension UISuites {
       drawOnlyContract("with the ← after p's caret, parked")
     }
 
-    s.test("sidebar: observation reads once per fire, palette keeps derived identity, and Magic flips skip idle rows (twin)",
+    s.test("sidebar: observation reads once per fire, palette keeps derived identity, and Magic flips skip idle rows",
            timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
       let box = ObservationReadBox()
       var reads = 0

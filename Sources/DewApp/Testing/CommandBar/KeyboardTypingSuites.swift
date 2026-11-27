@@ -21,7 +21,7 @@ private final class Passes { var list: [CommandTrackSuites.CommitPass] = [] }
 /// does in the foreground; the log says which path ran.
 extension CommandTrackSuites {
   /// What the app recorded of a command bar opening's first Core Animation commit (each renderer's
-  /// `commandBarFirstCommit(session:)`: KeyboardTypingSuites+Twin / +SwiftUI).
+  /// `commandBarFirstCommit(session:)`: KeyboardTypingSuites).
   enum CommandBarFirstCommit: Equatable {
     /// Not recorded in this run (why): the trace is off (a perf run's `--e2e-frames=off`).
     case unavailable(String)

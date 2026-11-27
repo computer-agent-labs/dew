@@ -786,11 +786,11 @@ extension MainWindowController {
     // The cards' shadow slices start drawing off the main thread now, before the shell is built (RenderBox's first
     // picture costs 110-320 ms; made ahead, the first layout finds them).
     CardShadow.warmUpSlices()
-    // In-app snapshots draw the app's glass as today's capture draws SwiftUI's (`InAppGlassCapture`).
+    // In-app snapshots draw the app's glass as its tint over what's behind (`InAppGlassCapture`).
 #if DEW_E2E
-    (Harness.hooks as? any HarnessHooks)?.installInAppGlassCapture()
+    Harness.hooks?.installInAppGlassCapture()
 #endif
-    // Today's marks (only with DEW_LAUNCH_MARKS=1): the app has no root value apart from its view, so the value
+    // The launch marks (only with DEW_LAUNCH_MARKS=1): the root has no value apart from its view, so the value
     // is "made" as the view starts and the view ("hosting") once it's made.
     LaunchMarks.mark("root.rootValueMade")
     // The needs-you cards' own layer, in the root, made on demand (`ensureOverlayLayer(.corner)`).

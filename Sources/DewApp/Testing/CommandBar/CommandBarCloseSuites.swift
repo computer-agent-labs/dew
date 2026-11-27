@@ -170,7 +170,7 @@ extension CommandTrackSuites {
         ctx.expect(old >= new + 6, "every row in view laid out before (DEW_COMMAND_CLOSE_OLD=1)", "old \(old), new \(new)")
       } else {
         // The app's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
-        // rows: nothing to compare against there (KeyboardTypingSuites+Twin).
+        // rows: nothing to compare against there (KeyboardTypingSuites).
         ctx.log("old arm not compared in this renderer (its rows never laid out every row): old \(old), new \(new)")
       }
       if let a = stills[false], let b = stills[true] {

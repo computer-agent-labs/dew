@@ -63,12 +63,12 @@ settings:
     DEW_E2E_CONDITION_Debug: DEW_E2E
     DEW_E2E_CONDITION_ReleaseE2E: DEW_E2E
     DEW_E2E_CONDITION: $(DEW_E2E_CONDITION_$(CONFIGURATION))
-    # The app leaves the harness's sources out (everything under Sources/DewApp/Testing and Sources/DewApp/Testing) in
+    # The app leaves the harness's sources out (everything under Sources/DewApp/Testing) in
     # Release, which has no harness, and in Debug, which builds it as a bundle of its own (the DewHarness target, below);
     # ReleaseE2E compiles them into the app. `*` stops at `/`, so one pattern per folder level (`make lint`: nothing
     # deeper than Testing/*/*). Keyed by the configuration's name, like DEW_E2E_CONDITION.
-    DEW_HARNESS_EXCLUDES_Release: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/* */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
-    DEW_HARNESS_EXCLUDES_Debug: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/* */Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
+    DEW_HARNESS_EXCLUDES_Release: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
+    DEW_HARNESS_EXCLUDES_Debug: "*/Sources/DewApp/Testing/* */Sources/DewApp/Testing/*/*"
     # Release strips our binaries; each one's dSYM is written first (DEBUG_INFORMATION_FORMAT = dwarf-with-dsym) and
     # kept with the published build to read crash reports. ReleaseE2E stays unstripped for the perf tools; the strip
     # comes after the link, so the code is the same (`make check-configs` allows this difference).
@@ -152,7 +152,6 @@ targets:
       - path: Private/Sources/DewShared
         optional: true
       # private-end
-      - path: Sources/DewCore
     dependencies:
       - package: GRDB
     settings:
@@ -232,7 +231,10 @@ targets:
       ReleaseE2E: Config/App.xcconfig
     sources:
       - path: Sources/DewApp
-      - path: Sources/DewApp
+      # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
+      - path: Private/Sources/DewApp
+        optional: true
+      # private-end
     dependencies:
       - target: DewCore
         embed: true
@@ -316,7 +318,10 @@ targets:
     platform: macOS
     sources:
       - path: Sources/DewApp/Testing
-      - path: Sources/DewApp/Testing
+      # private-begin: Private/ is the private repository's own code (docs/public-repo.md); a tree without it skips these.
+      - path: Private/Sources/DewApp/Testing
+        optional: true
+      # private-end
     dependencies:
       - target: Dew
         link: false

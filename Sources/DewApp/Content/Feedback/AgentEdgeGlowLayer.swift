@@ -226,8 +226,8 @@ final class AgentGlowLayerView: NSView {
   }
 }
 
-// AgentEdgeGlowLayer.swift's twin half: the card's shape for the shared glow picture (`AgentGlowPicture`), as
-// AgentEdgeGlowLayer+SwiftUI.swift's `RoundedRectangle` in the window's corner style (`WindowCorners`) draws it.
+// The card's shape for the shared glow picture (`AgentGlowPicture`): a rounded rectangle in the window's corner style
+// (`WindowCorners`).
 
 extension AgentGlowPicture {
   /// The card's shape in `rect`, `inset` in on every side with its corner shrunk by the same (SwiftUI's `InsetShape` of a

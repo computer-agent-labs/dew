@@ -28,7 +28,7 @@
    (`ProcessInfo.processInfo.arguments`, `CommandLine.arguments`) has a string starting e2e, ui-, selftest or perf, and
    none reads one dashless the way `LaunchOptions.parse` hands it on: a `case "e2e…"` / `case "ui-…"`, or
    `passthroughSwitches["e2e…"]` / `["ui-…"]` / `.keys.contains("ui-…")`.
-6. No harness file sits deeper than `Sources/DewApp/Testing/*/*` or `Sources/DewApp/Testing/*/*`: Release leaves out
+6. No harness file sits deeper than `Sources/DewApp/Testing/*/*`: Release leaves out
    exactly those two levels (project.yml's `DEW_HARNESS_EXCLUDES_Release`; Xcode's `*` stops at `/`), so a deeper file
    would ship.
 7. The DRM routing table (Sources/DewCore/Engine/WebKitRouting/DRMRouteList.swift) is what docs/drm/drm-sites.json
@@ -42,7 +42,7 @@
    outline tables' name list (`tools/symbol-outlines/names.py --check`),
    so a symbol main starts drawing can't miss SymbolOutlines-26/27.txt unseen (the app would draw it as
    AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
-   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared, DewCore, DewApp
+   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared
    and DewApp, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
    aliases (tools/symbol-outlines/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
    name counts only where it is drawn: the value of a symbol call site (`systemName:`, `systemSymbolName:`,
@@ -59,7 +59,7 @@
    102 local types took a one-line edit's emit-module, in the app, from 50–110 s to 19–38 s (a test Mac,
    2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
    `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
-11. Every harness file (Sources/DewApp/Testing, Sources/DewApp/Testing) sees the app through
+11. Every harness file (Sources/DewApp/Testing) sees the app through
    `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
    as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
 12. The right panel opens and closes outside an animated transaction. No write that opens or closes it
@@ -82,7 +82,7 @@
 
 15. Every clear-glass site is listed with its reason: a setting of `overDesktop` / `maxGlassOverDesktop` /
    `overFrostedUnderlay` that isn't a literal `false` (an assignment over several lines too, an argument), and a `.clear`
-   kind made outside the glass's own choice. The lists (TWIN_CLEAR_OVER_THE_FRAME and the rest, below) hold the file, the
+   kind made outside the glass's own choice. The lists (CLEAR_OVER_THE_FRAME and the rest, below) hold the file, the
    type the site sits in and how many sites that type has, so a new site, even in a listed file, is a choice made there;
    a site over Dew's own content lays a `MaxGlassFrameUnderlay` under itself. Comments and strings aren't sites. Was
    MaxGlassClearGlassListTests, whose scanner this ports rule for rule. The lists are this checkout's, so checked
@@ -179,7 +179,8 @@ DASHLESS_SWITCH = re.compile(r'(\bcase\b[^:]*?|passthroughSwitches(\.keys\.conta
 SWITCH_ALLOWED = re.compile(r"^DewApp/Testing/|^DewCore/Launch/TestLaunch\.swift$")
 # 6. Harness depth: Release leaves out `Testing/*` and `Testing/*/*` of both harness folders (project.yml), nothing deeper.
 HARNESS_ROOT = "DewApp/Testing/"
-HARNESS_ROOTS = (HARNESS_ROOT, "DewApp/Testing/")
+PRIVATE_SOURCES = "Private/Sources"
+HARNESS_ROOTS = (HARNESS_ROOT,)
 # 8. No SwiftUI: an import of SwiftUI, SwiftUICore or Charts, whole module or one symbol (`import struct SwiftUI.Color`),
 # with or without attributes. Read in Sources/ and Tests/; the iOS app is its own UI.
 # An import statement at a line's start or after a `;`: any attributes (`@preconcurrency`, `@_spi(A, B)`), an access
@@ -596,7 +597,7 @@ def animated_panel_writes(rel, lines):
 # Sources/DewApp and DewCore: the glass is kind `.clear` where it's marked
 # `overDesktop` (or `maxGlassOverDesktop` on a `PanelGlass`), or `overFrostedUnderlay`, or a `.clear` kind is made
 # outside the glass's own choice.
-TWIN_CLEAR_OVER_THE_FRAME = {
+CLEAR_OVER_THE_FRAME = {
     ("DewApp/Shell/FrameBackground.swift", "FrameBackground"):
         (2, "the frame itself and its focus glass, the window's bottom layer (today's RootView)"),
     ("DewApp/Shell/ContentPages.swift", "IncognitoNewPage"):
@@ -616,19 +617,19 @@ TWIN_CLEAR_OVER_THE_FRAME = {
     ("DewApp/Sidebar/WorkspaceRowTitle.swift", "WorkspaceRowTitle.Bubble"):
         (1, "the workspace title's circle, round its own icon in the title row"),
 }
-TWIN_CLEAR_OVER_ITS_UNDERLAY = {
+CLEAR_OVER_ITS_UNDERLAY = {
     ("DewApp/Sidebar/WorkspaceRowView.swift", "WorkspaceRowView.RestBackground"):
         (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
 }
 # The glass's own machinery: not a surface, each read for what it passes on.
-TWIN_GLASS_MACHINERY = {
+GLASS_MACHINERY = {
     ("DewApp/UI/Glass.swift", "MaxGlassSurfaceView"):
         (3, "the choice itself (`wanted`): no glass for --dew-glass=off, clear for a marked glass in a backed window, and "
             "clear on a picture the page has already frosted (`overFrostedUnderlay`) unless Reduce Transparency is on"),
     ("DewApp/Shell/PanelGlass.swift", "PanelGlass"):
         (1, "passes the panel's own maxGlassOverDesktop to its glass: its sites are the maxGlassOverDesktop sites listed here"),
 }
-TWIN_ROOTS = ("DewApp/", "DewCore/DesignSystem/")
+GLASS_ROOTS = ("DewApp/", "DewCore/DesignSystem/")
 
 
 # A comment, a multi-line string or a string, in the order ClearGlassScan.stripped looked for them at each place.
@@ -685,30 +686,30 @@ def glass_anchors(s):
     return anchor
 
 
-TWIN_GLASS_ASSIGNMENT = re.compile(r"\b(overDesktop|maxGlassOverDesktop|overFrostedUnderlay)\s*=(?!=)\s*([^\n;{}]*)")
-TWIN_GLASS_LABEL = re.compile(r"\b(overDesktop|maxGlassOverDesktop)\s*:\s*([^\n,)]*)")
-TWIN_GLASS_KIND = re.compile(r"\bKind\s*\.\s*clear\b|\bkind\s*=\s*\.clear\b")
-TWIN_GLASS_RETURNED = re.compile(r"\breturn\s+\.clear\b")  # inside the glass itself: its choice of kind
+GLASS_ASSIGNMENT = re.compile(r"\b(overDesktop|maxGlassOverDesktop|overFrostedUnderlay)\s*=(?!=)\s*([^\n;{}]*)")
+GLASS_LABEL = re.compile(r"\b(overDesktop|maxGlassOverDesktop)\s*:\s*([^\n,)]*)")
+GLASS_KIND = re.compile(r"\bKind\s*\.\s*clear\b|\bkind\s*=\s*\.clear\b")
+GLASS_RETURNED = re.compile(r"\breturn\s+\.clear\b")  # inside the glass itself: its choice of kind
 
 
-def twin_clear_glass_sites(text):
+def clear_glass_sites(text):
     """The sites in Swift source, in order: (offset, anchor, form). `x.overDesktop = …` (not `==`, over
     several lines too, `maxGlassOverDesktop` and `overFrostedUnderlay` too), `overDesktop: …` as an argument (a
     parameter's type, `: Bool`, isn't one), a `.clear` kind named outright, and `return .clear` in `MaxGlassSurfaceView`."""
     s = stripped(text)
     anchor = glass_anchors(s)
     found = []
-    for m in TWIN_GLASS_ASSIGNMENT.finditer(s):
+    for m in GLASS_ASSIGNMENT.finditer(s):
         v = m.group(2).strip()
         if v != "false":
             found.append((m.start(), anchor(m.start()), f"{m.group(1)} = {v}"))
-    for m in TWIN_GLASS_LABEL.finditer(s):
+    for m in GLASS_LABEL.finditer(s):
         v = m.group(2).strip()
         if v != "false" and not v.startswith("Bool"):
             found.append((m.start(), anchor(m.start()), f"{m.group(1)}: {v}"))
-    for m in TWIN_GLASS_KIND.finditer(s):
+    for m in GLASS_KIND.finditer(s):
         found.append((m.start(), anchor(m.start()), "kind .clear"))
-    for m in TWIN_GLASS_RETURNED.finditer(s):
+    for m in GLASS_RETURNED.finditer(s):
         a = anchor(m.start())
         if "MaxGlassSurfaceView" in a.split("."):
             found.append((m.start(), a, "kind .clear"))
@@ -719,8 +720,8 @@ def clear_glass(texts, lists=None):
     """Rule 15 over `texts` ({path from Sources: text}, every .swift file): a site no list holds, a place whose count
     isn't its listed one, a listed place with no site, and an over-its-underlay place without its underlay. `lists`:
     (frame, underlay, machinery), the module's own by default."""
-    twin_frame, twin_underlay, machinery = lists or (TWIN_CLEAR_OVER_THE_FRAME, TWIN_CLEAR_OVER_ITS_UNDERLAY,
-                                                     TWIN_GLASS_MACHINERY)
+    frame_sites, underlay_sites, machinery = lists or (CLEAR_OVER_THE_FRAME, CLEAR_OVER_ITS_UNDERLAY,
+                                                     GLASS_MACHINERY)
     found = []
 
     def check(scan, listed, what, add):
@@ -747,15 +748,15 @@ def clear_glass(texts, lists=None):
                 found.append((place[0], 1, place[0], f"`{place[1]}` no longer sets {what}: take it out of scripts/lint.py's "
                               "list (rule 15)"))
 
-    def twins(rel):
-        return rel.startswith(TWIN_ROOTS)
+    def in_glass_scope(rel):
+        return rel.startswith(GLASS_ROOTS)
 
     add_clear = ("list it as over the frame only if nothing but the frame can ever be under it, else leave the glass live "
                  "(glass on glass) or lay a MaxGlassFrameUnderlay under it and list it as over its underlay, and add the "
                  "surface to the E2E glass legibility table")
-    check((twins, twin_clear_glass_sites, ["overDesktop", "OverDesktop", "overFrostedUnderlay", ".clear"]), {**machinery, **twin_underlay, **twin_frame}, "clear glass",
+    check((in_glass_scope, clear_glass_sites, ["overDesktop", "OverDesktop", "overFrostedUnderlay", ".clear"]), {**machinery, **underlay_sites, **frame_sites}, "clear glass",
           add_clear)
-    for place in sorted(twin_underlay):
+    for place in sorted(underlay_sites):
         text = stripped(texts.get(place[0], ""))
         for needle, why in (("MaxGlassFrameUnderlay()", "floats over Dew's content with clear glass but lays no "
                              "MaxGlassFrameUnderlay under it: its rows read through"),
@@ -915,14 +916,14 @@ def drm_routes(root):
 def symbol_outlines(root):
     """Rule 9: every SF Symbol named in Sources is on the app's outline tables' name list (the checkout's own
     tools/symbol-outlines/names.py --check; nothing without it)."""
-    script = os.path.join(root, "tools", "twin-symbols", "names.py")
+    script = os.path.join(root, "tools", "symbol-outlines", "names.py")
     if not os.path.exists(script):
         return []
     proc = subprocess.run([sys.executable, script, "--check", root], capture_output=True, text=True)
     if proc.returncode == 0:
         return []
     lines = [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or [f"exit {proc.returncode}"]
-    return ["twin symbols: " + line for line in lines]
+    return ["symbol outlines: " + line for line in lines]
 
 
 def main(argv=None):

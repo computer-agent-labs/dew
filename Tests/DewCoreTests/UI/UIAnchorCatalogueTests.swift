@@ -58,7 +58,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   static let appLiterals: Set<Literal> = {
     let regex = try! NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
     var out = Set<Literal>()
-    for file in sourceFiles where file.url.path.contains("/Sources/DewApp/") || file.url.path.contains("/Sources/DewApp/") {
+    for file in sourceFiles where file.url.path.contains("/Sources/DewApp/") {
       for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
         let line = String(line)
         for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
@@ -98,7 +98,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   func testEveryAnchorTheAppPlacesIsDescribed() {
     let regex = try! NSRegularExpression(pattern: #"ViewAnchors\.anchor\([^,]+,\s*"((?:[^"\\]|\\.)*)""#)
     var found = 0
-    for file in Self.sourceFiles where file.url.path.contains("/Sources/DewApp/") || file.url.path.contains("/Sources/DewApp/") {
+    for file in Self.sourceFiles where file.url.path.contains("/Sources/DewApp/") {
       for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
         let line = String(line)
         for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {

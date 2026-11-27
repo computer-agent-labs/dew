@@ -336,7 +336,7 @@ enum PixelShell {
     guard !renderBoxHooked else { return }
     renderBoxHooked = true
     // Only where RenderBox is already loaded (under DEW_RENDER=renderbox): the default never loads it, and the suite
-    // mustn't either ("twin: no RenderBox by default").
+    // mustn't either ("no RenderBox by default").
     guard dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW | RTLD_NOLOAD) != nil else { return }
     guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
     func stops(_ count: Int, _ colors: UnsafeRawPointer, _ locations: UnsafePointer<Double>) -> String {
@@ -852,7 +852,7 @@ enum PixelShell {
     // exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads it into every AppKit process (a 10-line
     // AppKit app included). The setup preview's New Page backdrop is the other way to the gradient, so setup is opened
     // to its Look step (the preview drawn) before the check, too.
-    s.test("twin: no RenderBox by default", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+    s.test("no RenderBox by default", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
       let (_, tabs) = try await workspace(r, "Pixel render", [try tabPage(r, 4)])
@@ -878,7 +878,7 @@ enum PixelShell {
       let gradientLayerClass = NSClassFromString("SwiftUIGradientLayer") != nil
       let asked = renderRoute
       ctx.log("render: route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
-              + "twin touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
+              + "the app touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
       if asked == "renderbox" {
         ctx.expect(touched != nil, "the renderbox arm went through RenderBox")
       } else {

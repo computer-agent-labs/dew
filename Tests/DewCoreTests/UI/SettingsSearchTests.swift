@@ -154,9 +154,9 @@ final class SettingsSearchSourceTests: XCTestCase {
 
   /// The row titles written as literals: `Settings.Row(title: "…"` under Sources/DewApp, each with its file.
   static func titles() -> [(title: String, file: String)] {
-    let twin = try! NSRegularExpression(pattern: #"Settings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
+    let rows = try! NSRegularExpression(pattern: #"Settings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
     var out: [(String, String)] = []
-    for (folder, regex) in [("Sources/DewApp", twin)] {
+    for (folder, regex) in [("Sources/DewApp", rows), ("Private/Sources/DewApp", rows)] {
       let dir = root.appendingPathComponent(folder)
       let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
       for file in files where file.pathExtension == "swift" {

@@ -5,7 +5,7 @@ import AppKit
 
 /// The pixel-symbols suite's drawing (Sources/DewApp/Testing/Suites/PixelSymbolsSuite.swift): `SymbolImages`.
 extension PixelSymbols {
-  static var note: String { "twin: SymbolImages, \(SymbolOutlines.routeNote)" }
+  static var note: String { "SymbolImages, \(SymbolOutlines.routeNote)" }
 
   /// This launch's route for the sidebar's symbols (an A/A pass drew them as SwiftUI's outline in one launch and as
   /// AppKit's bitmap in the next): for each, AppKit's image size, `SymbolImages`' size and whether it has an outline, and

@@ -1313,7 +1313,7 @@ final class RootView: NSView {
 
 extension AppState {
   /// The main pane's page the next refresh shows (`refreshDisplayedTabs`' apply) isn't the one shown yet, and nothing
-  /// holds the panes (a swipe chain, a closed window). Twin only: `RootView.catchUpForCommandBar`.
+  /// holds the panes (a swipe chain, a closed window). (`RootView.catchUpForCommandBar`).
   var mainPaneBehind: Bool {
     guard !isClosed, presentationHold == nil else { return false }
     return displayedPrimaryTab !== mainPaneTab
@@ -1321,10 +1321,10 @@ extension AppState {
 
   /// A pane's page as the next refresh shows it (`refreshDisplayedTabs`' apply) is a blank New Page not shown yet (⌘T
   /// reusing the one the list kept: `goToTab` shows it next turn), and nothing holds the panes. Only for ⌘T's bar
-  /// (`RootView.catchUpForCommandBar`): a target that isn't a blank New Page (j's debounced switch) waits for its
-  /// own refresh. Only when that refresh is due next turn (`nextTurnRefreshPending`): a reuse asked within 0.1 s of the
-  /// last switch is debounced on purpose (`refreshDisplayedTabs` turns its next turn into the 100 ms wait), and today's
-  /// shows the page j went to under the bar until then, so the app waits too. Twin only.
+  /// (`RootView.catchUpForCommandBar`): a target that isn't a blank New Page (j's debounced switch) waits for its own
+  /// refresh. Only when that refresh is due next turn (`nextTurnRefreshPending`): a reuse asked within 0.1 s of the
+  /// last switch is debounced on purpose (`refreshDisplayedTabs` turns its next turn into the 100 ms wait), so the page
+  /// j went to stays under the bar until then.
   var freshNewPageBehind: Bool {
     guard !isClosed, presentationHold == nil, nextTurnRefreshPending else { return false }
     let main = mainPaneTab, side = splitScreenShowsSideTab ? currentWorkspace?.secondaryTab : nil
@@ -1335,7 +1335,7 @@ extension AppState {
   /// Shows the panes' pages now, as `newPage` shows ⌘T's new one (`immediately`; the pages left behind hide their engine
   /// views after the window's commit), so ⌘T's bar puts its reused New Page in its first commit. A next-turn refresh
   /// already asked for then does nothing (`nextTurnRefreshPending` is cleared). Called only when
-  /// `freshNewPageBehind`. Twin only: today's app never calls it.
+  /// `freshNewPageBehind`.
   func settlePanes() {
     refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
   }

@@ -30,7 +30,7 @@ enum SymbolOutlines {
   static let route: Route = {
     let route = ProcessInfo.processInfo.environment["DEW_SYMBOLS"].flatMap(Route.init(rawValue:)) ?? .pdfpath
     let table = route == .pdfpath ? (tableName.map { "\($0).txt" } ?? "none for this macOS") : "-"
-    FileHandle.standardError.write(Data("twin symbols: \(route.rawValue) (DEW_SYMBOLS; table \(table))\n".utf8))
+    FileHandle.standardError.write(Data("symbol outlines: \(route.rawValue) (DEW_SYMBOLS; table \(table))\n".utf8))
     return route
   }()
 

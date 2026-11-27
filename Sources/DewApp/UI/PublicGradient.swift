@@ -2,7 +2,7 @@ import CoreGraphics
 import Dispatch
 import Foundation
 
-/// The CPU twin of `GradientMetal`, for a fill the GPU route doesn't port: every pixel goes through the
+/// The CPU counterpart of `GradientMetal`, for a fill the GPU route doesn't port: every pixel goes through the
 /// arithmetic RenderBox's gradient shader does (read from its Metal library's `primitive_gradient_fragment`), and the
 /// finished 8-bit picture is handed to Core Animation as a `CGImage`. Not quite exact: t comes from the CPU's own
 /// plane, not the GPU's interpolation, so about 1 pixel in 100,000 lands across a half's rounding edge and is 1 level

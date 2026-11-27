@@ -11,12 +11,11 @@ import DewCore
 /// covers it, and gives it back once nothing does. What a modal shows (`ModalLayer`, the shell's
 /// `ShellModalLayer`, a page's card layer `PageCardsLayerView`) and the toasts keep their own hover. A page's own card
 /// covers only its page (`PageCards.covers`): the sidebar, the top bar and the other pane hover on. Follows
-/// `AppState.isAnyModalShowing` and the pages' cards, so toasts never stop it; mini-windows aren't touched (as today's).
+/// `AppState.isAnyModalShowing` and the pages' cards, so toasts never stop it; mini-windows aren't touched.
 ///
-/// Today's gate is the ROOT's (`RootHostingView`'s own tracking area): a sidebar row's `.onHover` runs in that row's own
-/// hosting view (`RowHostingView`, one per table cell), which the gate never reaches, so those still light under
-/// Settings (the New Page row under Settings' close button). Their twin views are `HoversUnderModal` and keep
-/// their hover. The page rows don't: today's list hands their hover out only where nothing covers them (`isFrontmost`).
+/// Some sidebar views keep their hover under a modal (`HoversUnderModal`): the New Page row still lights under
+/// Settings' close button. The page rows don't: their list hands their hover out only where nothing covers them
+/// (`isFrontmost`).
 @MainActor
 enum ModalHoverGate {
   /// Weakly holds the tracked view so closing a window while hovering never retains a view or its `AppState`.

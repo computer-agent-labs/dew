@@ -7,32 +7,30 @@ import QuartzCore
 
 /// What Core Animation's commits hold once the main window's command bar opens (⌘T).
 ///
-/// - Under E2E (`--e2e`, not a perf run's `--e2e-frames=off`: `UIAnchors.underE2E`) or with `DEW_COUNTS=1`
-///   (`records`): the first commit after an opening is kept (`firstCommit`): the bar shown and laid out, the main card
-///   showing the pane's page as the app has it (with its New Page: the backdrop, or in incognito the incognito New Page),
-///   and nothing left for the root's or the sidebar's next pass. Off, nothing is installed or timed, and the E2E check
-///   says it can't tell (`KeyboardTypingSuites+Twin`). Today's app ships ⌘T in one SwiftUI transaction; the app must too
-///   (`KeyboardTypingSuites`' ⌘T rounds check it, `commandBarFirstCommit(session:)`).
-/// - With `DEW_COUNTS=1`: for 400 ms after the opening, one stderr line per commit (the run loop's `beforeWaiting`
-///   or `exit`, right after CA's own observer):
-///   `dew.cmdbar.commit +<ms since the key> act=<bw|exit> bar=<shown 0/1> barLaidOut=<0/1> typed=<-|0|1> page=<live|old>
-///   newPage=<0/1> incognitoNewPage=<0/1> rootNeedsLayout=<0/1> rowsPending=<0/1> needsDisplay=<0/1> wallpaper=<0/1> queue=<n>
-///   wallMs=<since the last line> cpuMs=<main thread CPU since the last line> caughtUp=<ms|-> parts=<the catch-up's steps, ms>`.
-///   `typed`: a key was typed into the bar before this commit (`-`: none), and whether the bar was laid out when the
-///   first one came (1).
-///   A bar-only commit followed by a page commit (`page=old` or `rootNeedsLayout=1`, then `page=live` with a large
-///   `wallMs`) is cause A; both in the first, then a commit with `wallpaper` changed and `queue>0`, cause B.
+/// - Under E2E (`--e2e`, not a perf run's `--e2e-frames=off`: `UIAnchors.underE2E`) or with `DEW_COUNTS=1` (`records`):
+/// the first commit after an opening is kept (`firstCommit`): the bar shown and laid out, the main card showing the
+/// pane's page as the app has it (with its New Page: the backdrop, or in incognito the incognito New Page), and nothing
+/// left for the root's or the sidebar's next pass. Off, nothing is installed or timed, and the E2E check says it can't
+/// tell (`KeyboardTypingSuites`). ⌘T must ship in one commit (`KeyboardTypingSuites`' ⌘T rounds check it,
+/// `commandBarFirstCommit(session:)`). - With `DEW_COUNTS=1`: for 400 ms after the opening, one stderr line per commit
+/// (the run loop's `beforeWaiting` or `exit`, right after CA's own observer): `dew.cmdbar.commit +<ms since the key>
+/// act=<bw|exit> bar=<shown 0/1> barLaidOut=<0/1> typed=<-|0|1> page=<live|old> newPage=<0/1> incognitoNewPage=<0/1>
+/// rootNeedsLayout=<0/1> rowsPending=<0/1> needsDisplay=<0/1> wallpaper=<0/1> queue=<n> wallMs=<since the last line>
+/// cpuMs=<main thread CPU since the last line> caughtUp=<ms|-> parts=<the catch-up's steps, ms>`. `typed`: a key was
+/// typed into the bar before this commit (`-`: none), and whether the bar was laid out when the first one came (1). A
+/// bar-only commit followed by a page commit (`page=old` or `rootNeedsLayout=1`, then `page=live` with a large
+/// `wallMs`) is cause A; both in the first, then a commit with `wallpaper` changed and `queue>0`, cause B.
 ///
 /// The key is the opening's event when one is being handled (⌘T's key-down), else the moment it opened (a click).
 ///
-/// Keys typed after ⌘T can all be handled before that first commit: events already queued behind ⌘T (a fast typist,
-/// the E2E's queued rounds) are taken from the queue one after another with no run-loop pass between them, and the pass
+/// Keys typed after ⌘T can all be handled before that first commit: events already queued behind ⌘T (a fast typist, the
+/// E2E's queued rounds) are taken from the queue one after another with no run-loop pass between them, and the pass
 /// that finally exits commits at its `exit`, before AppKit's layout pass (which runs at `beforeWaiting`). Each letter
 /// changes the bar's text and results and marks it for layout, so that commit holds the bar as the opening laid it out,
-/// with the letters' layout still to come. The record notes that keys were typed before the commit (`laidOutBeforeTyping`,
-/// `barTyped`), but nothing says which mark on the bar is whose, so such a commit with the bar left for layout is
-/// `typedOverBar`: not judged (the E2E logs it), never counted as whole. The opening is whole only when the bar was laid
-/// out at the commit.
+/// with the letters' layout still to come. The record notes that keys were typed before the commit
+/// (`laidOutBeforeTyping`, `barTyped`), but nothing says which mark on the bar is whose, so such a commit with the bar
+/// left for layout is `typedOverBar`: not judged (the E2E logs it), never counted as whole. The opening is whole only
+/// when the bar was laid out at the commit.
 @MainActor
 enum CommandBarCommits {
   struct FirstCommit {

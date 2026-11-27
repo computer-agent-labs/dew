@@ -138,7 +138,7 @@ enum InAppGlassCapture {
 
   /// The glass layers' subtrees, as they're about to be drawn.
   private static func dump(_ root: CALayer, glass: Set<ObjectIdentifier>) {
-    var out = "twin glass capture: the glass layers as drawn\n"
+    var out = "in-app glass capture: the glass layers as drawn\n"
     func line(_ layer: CALayer, depth: Int) {
       let pad = String(repeating: "  ", count: depth)
       out += "\(pad)\(type(of: layer)) bg=\(layer.backgroundColor != nil) contents=\(layer.contents != nil) "

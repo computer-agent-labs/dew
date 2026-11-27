@@ -5,7 +5,7 @@ import DewCore
 // (the member card on the last step). The app stays put from step to step and changes with what each one sets; the
 // column fades from one step to the next. `OnboardingSystem` (shared) holds where it is and drives what each page sets.
 
-// MARK: - OnboardingSystem's twin side
+// MARK: - OnboardingSystem's views
 
 extension OnboardingSystem {
   /// The setup in the card.

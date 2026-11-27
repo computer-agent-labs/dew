@@ -140,7 +140,7 @@ enum SwiftUIGradient {
 
   /// RenderBox's classes, each checked for the methods used; nil when any is missing.
   private static let classes: (shape: NSObject.Type, fill: NSObject.Type, layer: AnyClass)? = {
-    // The one way into RenderBox: marked, so the pixel suite can prove the default never comes here ("twin: no RenderBox
+    // The one way into RenderBox: marked, so the pixel suite can prove the default never comes here ("no RenderBox
     // by default"; macOS loads RenderBox into every AppKit process itself, so "loaded" proves nothing).
     RenderPath.markTouched("gradient")
     _ = dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW)

@@ -56,8 +56,7 @@ extension UISuites {
                      "\(rootBodies) root bodies")
         } else {
           ctx.expect(rootBodies <= 1, "a key change doesn't re-render the root (\(name))", "\(rootBodies) root bodies")
-          // The dim still fades: today in the root's hosting view (it lays out, on the dim's frames only), the app's on
-          // its own layer (UIRootAnimationScopeTests+SwiftUI.swift / +Twin.swift).
+          // The dim still fades, on its own layer.
           Self.expectKeyDimFaded(ctx, since: dimMark, rootLayouts: rootLayouts, name: name)
         }
         if !AppState.toastsInRoot {
@@ -101,8 +100,8 @@ private struct Track { let name: String; let values: [CGFloat?]; let from: CGFlo
   /// (inside its card), the side page's container while it shows, and the main page's title on the top bar's URL row.
   static func parts(_ rig: ShellPerf.Rig) -> [Part] {
     let app = rig.app, w = rig.w, main = rig.main, side = rig.side, mainID = rig.mainID
-    // Each frame as shown on this turn (`shown`, +SwiftUI / +Twin): today's SwiftUI writes the views' frames on every
-    // frame of a motion; the app's motions run in Core Animation, whose views take their end frames at once.
+    // Each frame as shown on this turn (`shown`): the motions run in Core Animation, whose views take their end frames
+    // at once.
     func container(_ tab: BrowserTab) -> NSRect? {
       guard let page = app.runtime.browser(for: tab)?.view, page.window === w, let box = page.superview else { return nil }
       return shown(box.convert(box.bounds, to: nil), of: box)

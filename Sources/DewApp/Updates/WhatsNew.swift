@@ -227,7 +227,7 @@ enum WhatsNew {
       }
       var releaseRows: [NSView] = []
       if !card.releases.isEmpty {
-        if !fixed.isEmpty { releaseRows.append(Label(card.alsoLabel, font: .systemFont(ofSize: 13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
+        if !fixed.isEmpty { releaseRows.append(TextBlock(card.alsoLabel, font: .systemFont(ofSize: 13, weight: .semibold), ink: inks.secondary, bottom: 6)) }
         releaseRows += releaseGroups(card.releases, headings: card.releasesNeedHeadings)
       }
       // Sections end 16 pt down (`fixedSection`'s bottom padding); the releases' groups are 16 pt apart.
@@ -487,7 +487,7 @@ enum WhatsNew {
   }
 
   /// A line of text with room under it (the "Also in this update" label).
-  final class Label: NSView, DialogContent {
+  final class TextBlock: NSView, DialogContent {
     private let label = WrapLabel(wrappingLabelWithString: "")
     private let bottom: CGFloat
     init(_ text: String, font: NSFont, ink: NSColor, bottom: CGFloat) {

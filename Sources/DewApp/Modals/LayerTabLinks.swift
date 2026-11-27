@@ -26,7 +26,7 @@ enum LayerTabLinks {
     }
   }
 
-  /// `linkLayerFields(around:)` for a field in a twin layer: its editable, enabled, shown fields in reading order (top to
+  /// `linkLayerFields(around:)` for a field in a layer: its editable, enabled, shown fields in reading order (top to
   /// bottom, then left to right), each's next the one after, the last's the first.
   static func link(around editor: NSTextView) {
     guard editor.isFieldEditor, let field = editor.delegate as? NSTextField else { return }

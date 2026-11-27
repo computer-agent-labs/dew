@@ -128,9 +128,8 @@ public extension Motion {
   }
 }
 
-/// The animation the state changes running now happen under (the app's SwiftUI transaction): set for the length of a
-/// `withAppAnimation` body. A twin view observing state reads it in its change handler (which runs inside the body) and
-/// animates the change with it.
+/// The animation the state changes running now happen under: set for the length of a `withAppAnimation` body. A view
+/// observing state reads it in its change handler (which runs inside the body) and animates the change with it.
 @MainActor
 public enum AnimationTransaction {
   public private(set) static var current: Animation?

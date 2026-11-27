@@ -1,12 +1,11 @@
 import AppKit
 import DewCore
 
-// Today's names that shared code calls, bridged to the app's own surfaces (each is built; none is a stub: Stub is
-// how the app says 'not built'). An entry goes when today's file it stands in for compiles in both apps.
+// Names that shared code and the E2E suites call, for the app's own surfaces (each is built; none is a stub: `Stub` is
+// how the app says 'not built').
 
 
-/// Settings' scrolling page height (UI/Preferences/SettingsComponents.swift's `SettingsMetrics.pageHeight`, whose other
-/// metrics are SwiftUI's), for the scenario runner's scrolls.
+/// Settings' scrolling page height, for the scenario runner's scrolls.
 enum SettingsMetrics {
   static let pageHeight: CGFloat = 470
   /// The sheet's corners (`SettingsMetrics.sheetRadius`).
@@ -78,12 +77,11 @@ enum PopupModalContainer {
   static let behindOffset: CGFloat = 24
 }
 
-// Names the SwiftUI app's product code declared (its files are gone), which the AppKit app's product code and the suites
-// both use. Kept out of Sources/DewApp/Testing, which Release leaves out (project.yml's DEW_HARNESS_EXCLUDES_Release), as
-// Sources/DewApp/Testing is (main e99161de3). Moved here as they were; the rename retires them.
+// Names that the app's code and the suites both use. Here, not under Sources/DewApp/Testing, which Release leaves out
+// (project.yml's DEW_HARNESS_EXCLUDES_Release).
 
-// From SpeedSuiteNames.swift (the speed suites read these switches and counters; `TabRow` feeds and
-// honours them, `RootView` counts its root bodies).
+// From the speed suites' names (the suites read these switches and counters; `TabRow` feeds and honours them,
+// `RootView` counts its root bodies).
 
 /// `TabRow`'s kill switches (Rows/TabRow.swift), read from the same environment.
 extension TabRow {
@@ -149,14 +147,13 @@ extension TitlePill {
   static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
 }
 
-// From AgentSuiteHelpers.swift (the shared keyboard and focus code reads it too, for Find the Raccoon).
+// From the agent suites' helpers (the shared keyboard and focus code reads it too, for Find the Raccoon).
 
-// Names of today's SwiftUI views that shared code the app compiles calls (main from 2afe87358): the app
-// leaves those views' files out, so it gives the names here, doing what the app needs of them.
+// Names of views that shared code calls, doing what the app needs of them.
 
-/// Today's `FindBar` (Content/Feedback/FindBar.swift) in AppKit: the commands open and close a page's find bar
-/// through `setShown` (main a9153621f), under the bar's slide. A page card slides its bar only when the change comes
-/// with it (opening or closing, not another page's bar shown); a mini-window and a Peek slide on every change.
+/// `FindBar` (Shell/FindBar.swift): the commands open and close a page's find bar through `setShown`,
+/// under the bar's slide. A page card slides its bar only when the change comes with it (opening or closing, not
+/// another page's bar shown); a mini-window and a Peek slide on every change.
 extension FindBar {
   /// The bar's slide in and out, the same over a page in a pane, a mini-window's page and a Peek.
   static let slide: Animation = .easeInOut(duration: 0.2)

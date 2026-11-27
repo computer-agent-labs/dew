@@ -11,7 +11,7 @@ import Foundation
 ///
 /// Older names still work when `DEW_RENDER` isn't set: `DEW_GRADIENT=renderbox|public|cg` and
 /// `DEW_GRADIENT_PUBLIC=1` (now `public`). The launch line names the route (`render=…`, `LaunchArm.launchLine`);
-/// the pixel suite's "twin: no RenderBox by default" test checks it isn't loaded.
+/// the pixel suite's "no RenderBox by default" test checks it isn't loaded.
 enum RenderPath: String {
   case renderbox, `public`, cg
 
@@ -24,7 +24,7 @@ enum RenderPath: String {
   }()
 
   /// Called by each of the app's two ways into RenderBox (the gradient's and the shadow's class lookups) as it runs: the
-  /// process environment then carries `DEW_RENDERBOX_TOUCHED=<who>`, which the pixel suite's "twin: no RenderBox by
+  /// process environment then carries `DEW_RENDERBOX_TOUCHED=<who>`, which the pixel suite's "no RenderBox by
   /// default" test reads. Under the default it's never set.
   static func markTouched(_ who: String) {
     setenv("DEW_RENDERBOX_TOUCHED", who, 1)

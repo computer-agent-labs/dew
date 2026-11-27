@@ -198,7 +198,6 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.findings("DewApp/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
         self.assertEqual(self.findings("DewApp/UI/DewPopover.swift",
                                        "enum A {\n  clip.superview?.layer?.backgroundColor = nil\n}\n"), [])
-        self.assertEqual(self.findings("DewApp/A.swift", "enum A {\n  frameView.layer?.backgroundColor = c\n}\n"), [])
 
     def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
         # Every harness file lives in Testing/: one left elsewhere fails like product code.
@@ -208,12 +207,11 @@ class LintTests(unittest.TestCase):
     # 6. Harness depth.
 
     def test_a_harness_file_deeper_than_releases_excludes_fails(self):
-        for deep in ("DewApp/Testing/Suites/Deep/A.swift", "DewApp/Testing/Suites/Deep/A.swift"):
+        for deep in ("DewApp/Testing/Suites/Deep/A.swift",):
             with self.subTest(deep=deep):
                 self.assertEqual(self.findings(deep, "let a = 1\n"), [(1, deep)])
                 os.remove(os.path.join(self.root, "Sources", deep))
-        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift",
-                    "DewApp/Testing/A.swift", "DewApp/Other/Deep/C.swift"):
+        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
 
@@ -408,7 +406,7 @@ class LintTests(unittest.TestCase):
     # 15. Clear glass, site by site (MaxGlassClearGlassListTests' scanner cases).
 
     def glass(self, text):
-        return [f"{anchor}: {form}" for _, anchor, form in lint.twin_clear_glass_sites(text)]
+        return [f"{anchor}: {form}" for _, anchor, form in lint.clear_glass_sites(text)]
 
     def test_a_clear_glass_mark_on_one_line_or_several_is_a_site(self):
         self.assertEqual(self.glass("final class A {\n  func f() { view.overDesktop = true }\n}\n"), ["A: overDesktop = true"])
@@ -466,12 +464,11 @@ class LintTests(unittest.TestCase):
         # Outside this checkout the rule runs only with lists given.
         self.write("Sources/DewApp/New.swift", "final class New { func f() { view.overDesktop = true } }\n")
         self.assertEqual(lint.lint(self.root)[0], [])
-        # A new type, a second site in a listed one, a site gone; the app's code outside DewApp isn't read.
+        # A new type, a second site in a listed one, a site gone.
         self.assertEqual(found(), [("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds")])
         self.write("Sources/DewApp/Root.swift", "final class Root {\n  func f() { a.overDesktop = true }\n}\n"
                    "final class More { func f() { kind = .clear } }\n")
         self.write("Sources/DewApp/Row.swift", "final class Row {}\n")
-        self.write("Sources/DewApp/Model.swift", "final class Model { func f() { view.overDesktop = true } }\n")
         self.assertEqual(sorted(found()), sorted([
             ("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds"),
             ("DewApp/Root.swift", 2, "`Root` has 1 clear glass site(s), 2 listed (the frame and its focus glass)"),
