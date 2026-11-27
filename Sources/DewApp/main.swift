@@ -168,7 +168,8 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
 #if DEW_E2E
-  E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  Harness.load()  // the test harness, before anything else asks it (Harness/HarnessHooks.swift)
+  Harness.hooks?.installBackground()  // background test runs: keep every window on the test desktop (before any window exists)
 #endif
   // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
   // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
@@ -297,7 +298,7 @@ MainActor.assumeIsolated {
   if launchOptions.engineHarness {
     let engine = makeEngine({})
 #if DEW_E2E
-    EngineHarness.run(engine: engine, options: launchOptions)
+    Harness.hooks?.runEngineHarness(engine: engine, options: launchOptions)
 #endif
   } else if let earlyWindowSavedFrame {
     // Normal GUI main-window launch: enter `app.run()` immediately BEFORE `dlopen(CEF)` / `CefInitialize()`, so
@@ -306,7 +307,7 @@ MainActor.assumeIsolated {
                                earlyWindowSavedFrame: earlyWindowSavedFrame)
     app.delegate = delegate
 #if DEW_E2E
-    E2EHooks.install(options: launchOptions, appDelegate: delegate)
+    Harness.hooks?.install(options: launchOptions, appDelegate: delegate)
 #endif
   } else {
     let engine = makeEngine({})
@@ -314,7 +315,7 @@ MainActor.assumeIsolated {
                                precreatedWindow: nil)
     app.delegate = delegate
 #if DEW_E2E
-    E2EHooks.install(options: launchOptions, appDelegate: delegate)
+    Harness.hooks?.install(options: launchOptions, appDelegate: delegate)
 #endif
   }
   // Running from Applications with Dew's disk image still mounted: it's ejected, a few seconds in.

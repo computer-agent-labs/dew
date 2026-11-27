@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// The prompts a Dew opened from its disk image shows (`InstallerHandoff`), built as that launch builds them and

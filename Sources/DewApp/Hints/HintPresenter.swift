@@ -1057,10 +1057,10 @@ final class HintPresenter {
   /// The part of the main window under `card` (window coordinates from the top left), as an image. Glass in a window
   /// of its own shows the windows behind it, which a snapshot run on a desktop that isn't shown doesn't have: the
   /// card draws this under its glass instead (like the stand-in desktop under the frame's).
-  /// Only with the test harness (`WindowSnapshot` is in it; Release leaves it out, and has no stand-in desktop).
+  /// Only with the test harness (its `WindowSnapshot`, through `Harness.hooks`; Release has neither, nor a stand-in desktop).
   private static func capture(_ window: NSWindow, _ card: CGRect) -> NSImage? {
 #if DEW_E2E
-    guard let image = WindowSnapshot.image(of: window), window.frame.width > 0 else { return nil }
+    guard let image = Harness.hooks?.windowImage(window), window.frame.width > 0 else { return nil }
     let scale = CGFloat(image.width) / window.frame.width
     let rect = CGRect(x: card.minX * scale, y: card.minY * scale, width: card.width * scale, height: card.height * scale).integral
     guard let cropped = image.cropping(to: rect) else { return nil }

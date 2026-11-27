@@ -366,6 +366,8 @@ run_app() {
   local pid=""
   for i in {1..600}; do
     [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }
+    # The app stopped at launch because its test harness didn't load (Harness.load): no runner is coming.
+    [[ -s "$out/harness-load-failure.txt" ]] && break
     if (( HIDDEN_DISPLAY )) && [[ -s "$out/hidden-display-blocked" ]]; then
       log "background test waits: $(<"$out/hidden-display-blocked")"
       return 75
@@ -373,6 +375,10 @@ run_app() {
     sleep 0.1
   done
   if [[ -z "$pid" ]]; then
+    if [[ -s "$out/harness-load-failure.txt" ]]; then
+      log "app did not start: $(<"$out/harness-load-failure.txt")"
+      return 4
+    fi
     if (( HIDDEN_DISPLAY )); then
       stop_unconfirmed_display_launch "$out"
       log "background test waits: app did not confirm a guarded launch"

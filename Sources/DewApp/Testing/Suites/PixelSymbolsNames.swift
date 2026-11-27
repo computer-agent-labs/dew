@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 /// The SF Symbol names the twin's outline tables cover (macOS 26): the

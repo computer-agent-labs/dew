@@ -60,6 +60,9 @@
    102 local types took a one-line edit's emit-module, in today's app and the twin, from 50–110 s to 19–38 s (a test Mac,
    2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
    `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
+11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
+   `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
+   as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -197,6 +200,23 @@ def harness_local_types(rel, lines):
         if code_of(line).count('"""') % 2 == 1:
             in_string = True
     return found
+
+# 11. The harness's view of the app.
+HARNESS_IMPORT = ["#if DEW_HARNESS_BUNDLE", "@testable import Dew", "#endif"]
+OTHER_IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s")
+
+def harness_import(rel, lines):
+    """A harness file without the guarded `@testable import Dew` above its other imports."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    first = next((i for i, line in enumerate(lines) if OTHER_IMPORT.match(line) and line.strip() != HARNESS_IMPORT[1]), len(lines))
+    head = [line.strip() for line in lines[:first]]
+    if any(head[i:i + 3] == HARNESS_IMPORT for i in range(len(head))):
+        return []
+    return [(rel, first + 1 if first < len(lines) else 1, lines[first].strip() if first < len(lines) else rel,
+             "a harness file sees the app through `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above "
+             "its other imports: Debug compiles the harness as a module of its own (DewHarness)")]
+
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -371,6 +391,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += test_switches(rel, lines)
         findings += harness_depth(rel)
         findings += harness_local_types(rel, lines)
+        findings += harness_import(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -435,7 +456,7 @@ def main(argv=None):
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
-                                                 "no type declared in a harness function body).")
+                                                 "no type declared in a harness function body, harness files import the app guarded).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

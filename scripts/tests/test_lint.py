@@ -31,12 +31,17 @@ class LintTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
 
-    def findings(self, rel, text):
-        """The findings for one file, as (line, code), floors off."""
-        self.write("Sources/" + rel, text)
+    def findings(self, rel, text, raw=False):
+        """The findings for one file, as (line, code), floors off. A harness file gets rule 11's guarded import on top
+        (its lines don't count) unless `raw`."""
+        head = ""
+        if not raw and rel.startswith(lint.HARNESS_ROOTS):
+            head = "".join(line + "\n" for line in lint.HARNESS_IMPORT)
+        self.write("Sources/" + rel, head + text)
         new, _, _, problems, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(problems, [])
-        return [(line, code) for _, line, code, _ in new]
+        shift = len(lint.HARNESS_IMPORT) if head else 0
+        return [(line - shift if line > shift else line, code) for _, line, code, _ in new]
 
     # 1. Tooltips.
 
@@ -255,6 +260,20 @@ class LintTests(unittest.TestCase):
         local = "func run() {\n  struct Box {}\n}\n"
         self.assertEqual(self.findings("DewApp/Sidebar/B.swift", local), [])
         self.assertEqual(self.findings("DewApp/Testing/C.swift", local), [(2, "struct Box {}")])
+    # 11. The harness's view of the app.
+
+    def test_a_harness_file_without_the_guarded_import_fails(self):
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/B.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "import AppKit\nlet a = 1\n", raw=True), [(1, "import AppKit")])
+                os.remove(os.path.join(self.root, "Sources", rel))
+        late = "import AppKit\n#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\n"
+        self.assertEqual(self.findings("DewApp/Testing/C.swift", late, raw=True), [(1, "import AppKit")])
+
+    def test_the_guarded_import_above_the_others_or_outside_the_harness_is_fine(self):
+        ok = "#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\nimport AppKit\n"
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", ok, raw=True), [])
+        self.assertEqual(self.findings("DewApp/Sidebar/B.swift", "import AppKit\n", raw=True), [])
 
     def test_reading_too_little_fails(self):
         for i in range(3):

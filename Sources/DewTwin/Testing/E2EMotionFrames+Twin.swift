@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 // The AppKit twin's side of E2EMotionClock (Sources/DewApp/Testing/Core/E2EMotionFrames.swift; today's is

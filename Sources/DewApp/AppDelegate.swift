@@ -878,7 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         later.add("scenarios") { [weak self, weak app] in
           guard let self, let app else { return }
 #if DEW_E2E
-          if let window = self.services?.windows.controller(of: app)?.window { UIScenarios.run(app: app, window: window, options: options) }
+          if let window = self.services?.windows.controller(of: app)?.window { Harness.hooks?.runUIScenarios(app: app, window: window, options: options) }
 #endif
           runScriptedImports(app: app)
         }
@@ -1049,7 +1049,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
 #if DEW_E2E
-        if let window = controller?.window { UIScenarios.run(app: app, window: window, options: options) }
+        if let window = controller?.window { Harness.hooks?.runUIScenarios(app: app, window: window, options: options) }
 #endif
         runScriptedImports(app: app)
       }
@@ -1393,13 +1393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if let path = TestLaunch.value("ui-import-legacy") {
       LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
     } else if let spec = TestLaunch.value("ui-import-browser"), let importer {
-      ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
-                            noPrompt: TestLaunch.has("ui-import-browser-no-prompt"),
-                            openOnly: TestLaunch.has("ui-import-browser-open-only"),
-                            profileFolder: TestLaunch.value("ui-import-browser-profile"),
-                            home: TestLaunch.value("ui-import-browser-home"),
-                            allowMore: TestLaunch.has("ui-import-browser-allow-more"),
-                            quitWhenDone: TestLaunch.has("ui-import-browser-quit"))
+      Harness.hooks?.runScriptedImport(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory)
     } else if let path = TestLaunch.value("ui-import-legacy-cookies") {
       LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
                                       app: app, userDataDirectory: options.dataDirectory,
