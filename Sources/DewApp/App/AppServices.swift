@@ -668,7 +668,7 @@ final class AppServices {
     // Once a launch: another account's data opening isn't Dew opening.
     if !Self.notedLaunch {
       Self.notedLaunch = true
-      journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
+      journal.note(.launched, note: AppVersion.diagnostic(info: Bundle.main.infoDictionary))
     }
     let workspace = NSWorkspace.shared.notificationCenter
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })

@@ -68,11 +68,23 @@ final class UpdatesTests: XCTestCase {
 
   // MARK: Version
 
-  func testPublishedBuildShowsVersionAndBuild() {
+  func testPublishedBuildShowsItsVersionAndReleaseLabel() {
     let info: [String: Any] = ["CFBundleShortVersionString": "0.0.4", "CFBundleVersion": "5",
                                "SUFeedURL": "https://updates.example.com/appcast.xml", "DewBuildCommit": "abc1234"]
     XCTAssertTrue(AppVersion.isPublished(info: info))
-    XCTAssertEqual(AppVersion.display(info: info), "0.0.4 (5)")
+    // The build number drifts from the version (abandoned publish attempts), so people don't see it; it's still read
+    // on its own for the updater and reports.
+    XCTAssertEqual(AppVersion.display(info: info), "0.0.4")
+    XCTAssertEqual(AppVersion.diagnostic(info: info), "0.0.4 (5)")  // engineers' places keep it
+    // With a published build's label (the version and its attempt): shown beside the version; a malformed one isn't.
+    var labelled = info
+    labelled["DewReleaseLabel"] = "0.0.4.2"
+    XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4 (0.0.4.2)")
+    XCTAssertEqual(AppVersion.diagnostic(info: labelled), "0.0.4 (0.0.4.2, build 5)")
+    for wrong in ["0.0.3.2", "0.0.4", "0.0.4.", "0.0.4.x", "0.0.4.+2", "0.0.4.0", "$(DEW_RELEASE_LABEL)", ""] {
+      labelled["DewReleaseLabel"] = wrong
+      XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4", wrong)
+    }
     XCTAssertEqual(AppVersion.build(info: info), 5)
   }
 
@@ -81,6 +93,7 @@ final class UpdatesTests: XCTestCase {
                    "Development")
     XCTAssertEqual(AppVersion.display(info: ["CFBundleShortVersionString": "0.0.0", "DewBuildCommit": "abc1234"]),
                    "Development (abc1234)")
+    XCTAssertEqual(AppVersion.diagnostic(info: ["CFBundleShortVersionString": "0.0.0", "CFBundleVersion": "0"]), "Development")
     // An unsubstituted build setting counts as empty.
     XCTAssertFalse(AppVersion.isPublished(info: ["SUFeedURL": "$(DEW_UPDATE_FEED_URL)"]))
   }

@@ -1874,7 +1874,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The version the update card's title names ("0.0.96"): this app's, as published.
   static var shortVersion: String { AppVersion.value("CFBundleShortVersionString", in: Bundle.main.infoDictionary) ?? "" }
 
-  /// About Dew, with the version people see ("0.0.4 (5)" or "Development").
+  /// About Dew, with the version people see ("0.0.4" or "Development").
   @objc func showAboutPanel(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: AppVersion.display(), .version: ""])
   }
