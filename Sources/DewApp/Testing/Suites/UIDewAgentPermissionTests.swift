@@ -217,11 +217,14 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this session", in: w) != nil, "this site, this session, first")
       ctx.expect(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow this session.list", 3),
                  "this session, Allow once, a line and Always allow in its list, for this site")
-      try await AgentDialogE2E.pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+      try await AgentDialogE2E.pickEverySite(ctx, w)
       try await ctx.waitUntil("the answer goes for every site", timeout: 3) {
         E2EViewFrames.frame("promptModal.button.Allow this session", in: w) == nil
       }
-      ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", 3)),
+      // A box at the window's top right ends its list with where it applies (a line, "Where", this site, every site):
+      // without Allow once, its every-site list has 7 rows (0 to 6); a chat's card's list, 3 (0 to 2).
+      let pastLast = E2EViewFrames.frame("agentPermission.scope", in: w) != nil ? 3 : 7
+      ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", pastLast)),
                  "no Allow once for every site: its list has this session, a line and Always allow every site")
       ctx.expect(!store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "choosing Every site grants nothing by itself")
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow every site", in: w) != nil, "the main button says every site")

@@ -131,6 +131,21 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertFalse(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 1030.4, y: 56.3)))
   }
 
+  func testNeedsYouColumnShowsFewerCardsWhenTheirAnswersDontFit() {
+    // Every card keeps its answers; at most 3 show, fewer when they don't fit the room, and
+    // the rest wait behind "+N more" (36 tall with its gap).
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [120, 120, 120], total: 4, room: 600, moreRow: 36), 3)
+    // Three tall cards in 600: two, and "+2 more" under them.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [250, 250, 250], total: 4, room: 600, moreRow: 36), 2)
+    // The last one needs no "+N more" under it: three fit exactly.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [190, 190, 190], total: 3, room: 586, moreRow: 36), 3)
+    // One taller than the room still shows (it scrolls inside); none at all with nothing asking.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [900, 100], total: 2, room: 600, moreRow: 36), 1)
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [], total: 0, room: 600, moreRow: 36), 0)
+    // Not measured yet: drawn first, judged once measured.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [250, nil, nil], total: 3, room: 600, moreRow: 36), 3)
+  }
+
   func testToastDepthAtRest() {
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
     XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)

@@ -22,7 +22,12 @@ struct AgentPermissionModalView: View {
   /// The answer, and whether "Every site" was chosen.
   let answer: (AgentAnswer, Bool) -> Void
   @State private var everySite = false
+  /// Inside a card at a window's top right: where it applies is in the main button's list, not a second menu beside it
+  /// (the corner cards' climb). Its chat card and dialog keep the "This site ⌄" button.
+  @Environment(\.agentDialogBare) private var bare
 
+  /// Where it applies can be chosen here.
+  private var asksScope: Bool { question.allowsLastingAnswers && question.allowsEverySite }
   private var wide: Bool { everySite && question.allowsEverySite }
 
   /// The lengths this caller can have (every site and a workspace: no once).
@@ -74,8 +79,11 @@ struct AgentPermissionModalView: View {
       }
     }
     let hint = dewAgent && main == .session ? Self.sessionHint : nil
-    let more = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
+    let lengthRows = lengths.count < 2 ? [] : [row(main)] + lengths.filter { $0 != main && $0 != .always }.map(row)
       + (lengths.contains(.always) ? [DewMenuItem.divider, row(.always)] : [])
+    // In a corner card, where it applies ends the list ("Where": this site or every site), ticked as its button was.
+    let more = bare && inline && asksScope ? lengthRows + (lengthRows.isEmpty ? [] : [.divider]) + [DewMenuItem.section("Where", scopeItems)]
+      : lengthRows
     return [ContentModalButton(title: Self.allowTitle(main, everySite: wide, dewAgent: dewAgent), role: .mainAction, shortcutEnabled: false,
                                more: more, moreLabel: "More ways to allow", morePersonOnly: more.isEmpty ? nil : Self.onlyYou,
                                toolTip: hint, hint: hint) {
@@ -86,13 +94,17 @@ struct AgentPermissionModalView: View {
 
   /// Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
   @ViewBuilder private var scope: some View {
-    if question.allowsLastingAnswers && question.allowsEverySite {
+    if asksScope, !(bare && inline) {
       // The person's alone, wherever it's drawn (a needs-you card's included: H).
-      AgentDialogDropdown(title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
-        AgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = false } },
-        AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = true } },
-      ], personOnly: Self.onlyYou)
+      AgentDialogDropdown(title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: scopeItems,
+                          personOnly: Self.onlyYou)
     }
+  }
+
+  /// This site or every site, the current one ticked: the person's alone.
+  private var scopeItems: [DewMenuItem] {
+    [AgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = false } },
+     AgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(Self.onlyYou) { everySite = true } }]
   }
 
   static func title(_ question: AgentQuestion, everySite: Bool = false) -> String {

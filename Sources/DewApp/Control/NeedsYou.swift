@@ -59,7 +59,10 @@ final class NeedsYou {
     var allowsReply = false
 
     var title: String { "\(agent) needs you" }
-    var line: String { [task, need].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ": ") }
+    var line: String {
+      guard let task, !task.isEmpty else { return need.prefix(1).uppercased() + need.dropFirst() }
+      return need.isEmpty ? task : "\(task): \(need)"
+    }
   }
 
   /// A value from an ask's own source that a card is drawn from (a T3 Code thread's box), compared as itself, so a

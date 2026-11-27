@@ -12,6 +12,13 @@ import SwiftUI
 struct AgentDialogCard<Extra: View>: View {
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  /// Inside a card at a window's top right (`NeedsYouCard`, `CornerPageCard`): that card's title says who asks and what
+  /// for, so this card's own icon tile and title aren't drawn again, and what the answer lets it do is the card's 12 pt
+  /// body line (the corner cards' climb). Its chat card and its dialog are unchanged.
+  @Environment(\.agentDialogBare) private var bare
+
+  /// Drawn bare inside a corner card.
+  private var inCorner: Bool { inline && bare }
   let icon: ContentModalIcon
   var iconColor: Color?
   let title: String
@@ -72,88 +79,98 @@ struct AgentDialogCard<Extra: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .firstTextBaseline, spacing: 10) {
-        ContentIconPrime(icon: icon, color: iconColor ?? palette.accent, font: .system(size: 15, weight: .medium), size: 20)
-          // Every asker's icon is a tile: an agent's own mark, or the plain symbol on a light fill; a hairline keeps its
-          // edge on a card of the same light colour.
-          .background {
-            if case .image = icon {} else {
-              RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.09))
-            }
-          }
-          .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.5))
-          .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
-          .accessibilityHidden(true)
-        Text(verbatim: title)
-          .font(.system(size: inline ? AgentAskCard.inlineTitleSize : Self.titleSize, weight: .semibold))
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityAddTraits(.isHeader)
-          .e2eFrame("contentModal.title")
-      }
-      if let notice {
-        Text(verbatim: notice)
-          .font(.system(size: Self.textSize, weight: .medium))
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 14)
-          .e2eFrame("agentDialog.notice")
-      }
-      if let text {
-        Text(LocalizedStringKey(text))
-          .font(.system(size: inline ? AgentAskCard.inlineTextSize : Self.textSize))
-          .foregroundStyle(.primary.opacity(0.85))
-          .lineSpacing(3)
-          .fixedSize(horizontal: false, vertical: true)
-          // A reading column narrower than the button row, so a line doesn't run on to leave one word below it.
-          .frame(maxWidth: Self.textWidth, alignment: .leading)
-          .padding(.top, notice == nil ? 12 : 10)
-          .e2eFrame("agentDialog.text")
-      }
-      if let list {
-        VStack(alignment: .leading, spacing: 3) {
-          if let heading = list.heading {
-            Text(verbatim: heading).font(.system(size: 12)).foregroundStyle(.secondary).padding(.bottom, 2)
-          }
-          ForEach(Array(list.items.enumerated()), id: \.offset) { _, item in
-            Text(verbatim: item).font(.system(size: Self.textSize)).lineLimit(1).truncationMode(.middle)
-          }
-          if let more = list.more { Text(verbatim: more).font(.system(size: 12)).foregroundStyle(.secondary) }
-        }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
-        .padding(.top, text == nil ? 14 : 10)
-        .e2eFrame("agentDialog.list")
-      }
-
-      // Read before deciding: how long a session lasts.
-      if let footnote {
-        Text(verbatim: footnote)
-          .font(.system(size: 12))
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-          .padding(.top, 12)
-          .e2eFrame("agentDialog.footnote")
-      }
-
-      Group {
-        if inline {
-          // A narrow chat (a page beside it): where it applies on a line of its own above the two answers.
-          ViewThatFits(in: .horizontal) {
-            buttonRow
-            VStack(alignment: .trailing, spacing: 8) {
-              extra()
-              HStack(spacing: 10) { answers }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-          }
-        } else {
-          buttonRow
-        }
-      }
-      .padding(.top, inline ? 14 : 22)
+      if !inCorner { heading }
+      details
     }
     .modifier(AgentDialogChrome(inline: inline, buttons: buttons))
+  }
+
+  /// The asker's icon tile and the title.
+  private var heading: some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      ContentIconPrime(icon: icon, color: iconColor ?? palette.accent, font: .system(size: 15, weight: .medium), size: 20)
+        // Every asker's icon is a tile: an agent's own mark, or the plain symbol on a light fill; a hairline keeps its
+        // edge on a card of the same light colour.
+        .background {
+          if case .image = icon {} else {
+            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.09))
+          }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.5))
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 4 }
+        .accessibilityHidden(true)
+      Text(verbatim: title)
+        .font(.system(size: inline ? AgentAskCard.inlineTitleSize : Self.titleSize, weight: .semibold))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityAddTraits(.isHeader)
+        .e2eFrame("contentModal.title")
+    }
+}
+
+/// Everything under the title: the notice, what an answer lets it do, a list, the footnote, the answers.
+@ViewBuilder private var details: some View {
+    if let notice {
+      Text(verbatim: notice)
+        .font(.system(size: inCorner ? 12 : Self.textSize, weight: .medium))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, inCorner ? 0 : 14)
+        .e2eFrame("agentDialog.notice")
+    }
+    if let text {
+      Text(LocalizedStringKey(text))
+        .font(.system(size: inCorner ? 12 : inline ? AgentAskCard.inlineTextSize : Self.textSize))
+        .foregroundStyle(.primary.opacity(0.85))
+        .lineSpacing(inCorner ? 1 : 3)
+        .fixedSize(horizontal: false, vertical: true)
+        // A reading column narrower than the button row, so a line doesn't run on to leave one word below it.
+        .frame(maxWidth: Self.textWidth, alignment: .leading)
+        .padding(.top, notice == nil ? (inCorner ? 0 : 12) : (inCorner ? 6 : 10))
+        .e2eFrame("agentDialog.text")
+    }
+    if let list {
+      VStack(alignment: .leading, spacing: 3) {
+        if let heading = list.heading {
+          Text(verbatim: heading).font(.system(size: 12)).foregroundStyle(.secondary).padding(.bottom, 2)
+        }
+        ForEach(Array(list.items.enumerated()), id: \.offset) { _, item in
+          Text(verbatim: item).font(.system(size: Self.textSize)).lineLimit(1).truncationMode(.middle)
+        }
+        if let more = list.more { Text(verbatim: more).font(.system(size: 12)).foregroundStyle(.secondary) }
+      }
+      .padding(.vertical, 8)
+      .padding(.horizontal, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+      .padding(.top, text == nil ? 14 : 10)
+      .e2eFrame("agentDialog.list")
+    }
+
+    // Read before deciding: how long a session lasts.
+    if let footnote {
+      Text(verbatim: footnote)
+        .font(.system(size: 12))
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 12)
+        .e2eFrame("agentDialog.footnote")
+    }
+
+    Group {
+      if inline {
+        // A narrow chat (a page beside it): where it applies on a line of its own above the two answers.
+        ViewThatFits(in: .horizontal) {
+          buttonRow
+          VStack(alignment: .trailing, spacing: 8) {
+            extra()
+            HStack(spacing: 10) { answers }
+          }
+          .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+      } else {
+        buttonRow
+      }
+    }
+    .padding(.top, inline ? (inCorner ? 10 : 14) : 22)
   }
 }
 

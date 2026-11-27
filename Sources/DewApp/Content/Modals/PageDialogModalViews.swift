@@ -156,20 +156,26 @@ struct PermissionRowsView: View {
   let remember: Binding<Bool>?
   /// A caption under the list (what macOS keeps from Dew): in the rows' text column and their details' style, no icon.
   var note: String?
+  /// Inside a card at a window's top right (the corner cards' climb): each row's words in that card's body ink
+  /// at its 12 pt, their column on its title's (its 12 pt icon and 6 gap). Nil: the centred card's rows, as before.
+  var bodyInk: Color? = nil
 
   private static let iconColumn: CGFloat = 20
   private static let iconGap: CGFloat = 8
+  private var iconColumn: CGFloat { bodyInk == nil ? Self.iconColumn : 12 }
+  private var iconGap: CGFloat { bodyInk == nil ? Self.iconGap : 6 }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(rows, id: \.label) { row in
-        HStack(alignment: .top, spacing: Self.iconGap) {
+        HStack(alignment: .top, spacing: iconGap) {
           ContentIconView(icon: row.icon)
-            .frame(width: Self.iconColumn, height: 18)
+            .font(bodyInk == nil ? nil : .system(size: 11))
+            .frame(width: iconColumn, height: bodyInk == nil ? 18 : 15)
           VStack(alignment: .leading, spacing: 2) {
             Text(row.label)
-              .font(.body)
-              .foregroundStyle(.secondary)
+              .font(bodyInk == nil ? .body : .system(size: 12))
+              .foregroundStyle(bodyInk.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
             if let detail = row.detail {
               Text(detail)
                 .font(.callout)
@@ -185,7 +191,7 @@ struct PermissionRowsView: View {
           .foregroundStyle(.tertiary)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.leading, rows.isEmpty ? 0 : Self.iconColumn + Self.iconGap)
+          .padding(.leading, rows.isEmpty ? 0 : iconColumn + iconGap)
           .padding(.top, rows.isEmpty ? 0 : -4)
           .e2eFrame("modal.mediaCapture.macOSNote")
       }

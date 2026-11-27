@@ -111,6 +111,23 @@ public enum NeedsYouPlacement {
     new.enumerated().filter { index, id in old.firstIndex(of: id) != index }.map(\.element)
   }
 
+  /// How many of a column's cards show (at most `most`, fewer when their height doesn't fit, the rest behind "+N
+  /// more"): the most of the first cards whose `heights`, `gap` apart, with the "+N more" row (`moreRow`, its gap
+  /// included) under them when any of the `total` stay behind, fit in `room`. Always at least one (it scrolls inside). A
+  /// height not measured yet (nil) counts as fitting, so a new card is drawn and measured before it's judged.
+  public static func shownCount(heights: [CGFloat?], total: Int, room: CGFloat, most: Int = 3, moreRow: CGFloat) -> Int {
+    var used: CGFloat = 0
+    var count = 0
+    for height in heights.prefix(min(most, total)) {
+      let next = used + (count > 0 ? gap : 0) + (height ?? 0)
+      let behind = total > count + 1
+      if count > 0, next + (behind ? moreRow : 0) > room { break }
+      used = next
+      count += 1
+    }
+    return max(min(1, total), count)
+  }
+
   /// A card's top-left corner moved on screen without its place in the column changing (a resize slides the column
   /// sideways, a card above it grew or went, the column scrolled): its answers wait the guard again. Either axis counts;
   /// less than a point is layout rounding, not a move.

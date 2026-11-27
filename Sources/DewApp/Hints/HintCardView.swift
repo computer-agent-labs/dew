@@ -243,6 +243,10 @@ struct HintCardSurface: View {
   /// The glass's tint in light mode, when not the app's (a needs-you card over any page: measured over a busy page,
   /// the app's 65 % missed, so its tint is the dark mode's 85 %). Nil: the app's, as every tip.
   var lightFillOpacity: Double? = nil
+  /// How many HSLuv lightness levels the glass's tint sits under the theme's in light mode, so a card reads off a white
+  /// page in its tint, not with a wash or a shadow (a needs-you card, design rule C11: the corner cards' climb). 0: the
+  /// theme's own, as every tip.
+  var lightTintDarken: Double = 0
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -253,7 +257,8 @@ struct HintCardSurface: View {
       if !solid {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
-          FrameGlass(fill: palette.background, shape: shape,
+          FrameGlass(fill: colorScheme != .dark && lightTintDarken > 0 && !palette.incognito
+                       ? palette.background.darken(by: lightTintDarken, invertInDarkMode: false) : palette.background, shape: shape,
                      fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : colorScheme == .dark ? nil : lightFillOpacity)
         }
         // No fade: glass and tint appear whole on frame 0.

@@ -139,10 +139,14 @@ struct NeedsYouCornerView: View {
   @Environment(AppState.self) private var app
   @State private var expanded = false
   @State private var height: CGFloat = 0
+  /// Each card's height as last drawn (by its id): how many fit (`NeedsYouPlacement.shownCount`).
+  @State private var cardHeights: [String: CGFloat] = [:]
 
   static let width = NeedsYouPlacement.width
   static let gap = NeedsYouPlacement.gap
   static let shownAtOnce = 3
+  /// "+N more" with the gap above it.
+  static let moreRowHeight: CGFloat = 36
   static let trailingInset = NeedsYouPlacement.inset
   static let coordinateSpace = "dew.needsYouLayer"
   /// The emboss shadow's reach past a card's trailing and bottom edges (design rule S7).
@@ -192,9 +196,12 @@ struct NeedsYouCornerView: View {
 
   var body: some View {
     let all = cards
-    let shown = expanded ? all : Array(all.prefix(Self.shownAtOnce))
-    let more = all.count - shown.count
     let limit = Self.maxHeight(area: area, avoiding: avoiding, width: width)
+    // Each card with its own answers (design rule A1): at most 3, fewer when they don't fit the room, the rest behind "+N more".
+    let fitting = NeedsYouPlacement.shownCount(heights: all.prefix(Self.shownAtOnce).map { cardHeights[$0.id] }, total: all.count,
+                                               room: limit - Self.shadowReach, most: Self.shownAtOnce, moreRow: Self.moreRowHeight)
+    let shown = expanded ? all : Array(all.prefix(fitting))
+    let more = all.count - shown.count
     ZStack(alignment: .topLeading) {
       if !all.isEmpty {
         ScrollView(.vertical, showsIndicators: false) {
@@ -209,8 +216,9 @@ struct NeedsYouCornerView: View {
               }
               .frame(width: width)
               .restartsGuardWhenMoved(item.id)
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeights[item.id] = $0 }
             }
-            if more > 0 || (expanded && all.count > Self.shownAtOnce) {
+            if more > 0 || (expanded && all.count > fitting) {
               NeedsYouMoreRow(more: more, expanded: expanded) {
                 if AgentInput.refuse(AgentPresence.onlyYouAnswer) { return }
                 expanded.toggle()
@@ -239,7 +247,10 @@ struct NeedsYouCornerView: View {
       }
     }
     .accessibilityIdentifier("needsYou.stack")
-    .onChange(of: all.count) { _, count in if count <= Self.shownAtOnce { expanded = false } }
+    .onChange(of: all.map(\.id)) { _, ids in
+      cardHeights = cardHeights.filter { ids.contains($0.key) }
+      if ids.count <= Self.shownAtOnce { expanded = false }
+    }
     // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C).
     .onAppear { app.services.needsYou.placed(shown.map(\.id), after: []) }
     .onChange(of: shown.map(\.id)) { old, new in app.services.needsYou.placed(new, after: old) }
@@ -262,7 +273,8 @@ private struct NeedsYouMoreRow: View {
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
         // The cards' own surface (the floating tip card's), so the column reads as one family.
-        .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity) }
+        .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
+                                                lightTintDarken: NeedsYouCard.lightTintDarken) }
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
@@ -288,8 +300,13 @@ struct NeedsYouCard: View {
 
   /// Insets.
   static let insets = CGSize(width: 11, height: 9)
-  /// The glass's light-mode tint: the dark mode's 85 %, not the app's 65 % (design rule C10 over a busy page, fixed in the tint: design rule C11).
-  static let lightFillOpacity = 0.85
+  /// The glass's light-mode tint: the theme's tint at 0.92, as a raised face on a floating panel (design rule G13), not the app's 65 %:
+  /// design rule C10 over a busy page and the card's step off a white page, both fixed in the tint (design rule C11; the corner cards' climb, where 0.85 left the card at about 1.03:1 on white).
+  static let lightFillOpacity = 0.92
+  /// The tint's step under the theme's in light mode: on a white page the theme's own tint (near white) left the card
+  /// at about 1.02:1 even at 0.92; 4 levels set it off the page in the glass itself (design rule C11), design rule G7's outline and the emboss
+  /// as they are, no shadow (design rule G17).
+  static let lightTintDarken = 4.0
   /// The accent ink's contrast on the theme's background (the ✋, Go to it): over a busy page the composed glass is darker
   /// than the background itself, so 5 there keeps text at 4.5 on the card (design rule C10, fixed in the ink: design rule C11).
   static let accentInkContrast = 5.0
@@ -308,7 +325,7 @@ struct NeedsYouCard: View {
   var body: some View {
     let ink = self.ink
     let shape = HintCardShape(side: nil, tip: nil)
-    HintA2StripBody(icon: icon, iconImage: favicon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
+    HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
                     gotIt: {
                       guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
                       close()
@@ -318,7 +335,8 @@ struct NeedsYouCard: View {
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: Self.lightFillOpacity) }
+      .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: Self.lightFillOpacity,
+                                                lightTintDarken: Self.lightTintDarken) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("needsYou.card.\(entry.id)")
@@ -336,14 +354,9 @@ struct NeedsYouCard: View {
     return ink
   }
 
-  /// The accent ✋ for an agent's ask (design rule A9); a page's own question shows its site's favicon instead (`favicon`), the Dew
-  /// mark when it has none (design rule I3).
-  private var icon: String { entry.kind == .heldPage ? HintIconView.dewMark : "hand.raised.fill" }
-
-  /// A held page question's site's real favicon, as its page row shows it: never fetched for the card.
-  private var favicon: NSImage? {
-    entry.kind == .heldPage ? Self.favicon(of: entry.tabID.flatMap(app.library.tab(withID:))) : nil
-  }
+  /// The accent ✋ on every needs-you card, a held page question's too: it means needs you everywhere (design rule A9, LAW; the
+  /// corner cards' climb). The site's favicon is the page's own permission card's (`CornerPageCard`).
+  private var icon: String { "hand.raised.fill" }
 
   /// A page's real favicon, as its row shows it: never fetched for a card (the Dew mark stands in, design rule I3).
   @MainActor static func favicon(of tab: BrowserTab?) -> NSImage? {
@@ -402,7 +415,8 @@ private struct NeedsYouCardBelow: View {
 
   @ViewBuilder private var content: some View {
     if let modal = needsYou.heldModal(entry) {
-      CornerAnswers(modal: modal, idPrefix: "needsYou", answers: answers) { needsYou.answeredInCard(modal) }
+      // Its line already says what the site wants: no row saying it again.
+      CornerAnswers(modal: modal, idPrefix: "needsYou", listsKinds: false, answers: answers) { needsYou.answeredInCard(modal) }
     } else if let open = needsYou.agentAsk(entry) {
       NeedsYouAgentAsk(ask: open, answers: answers)
     } else if let question = needsYou.pageAsk(entry), !question.isNotice, !question.allowsReply {
@@ -589,7 +603,8 @@ struct CornerPageCard: View {
       .padding(.horizontal, NeedsYouCard.insets.width)
       .padding(.vertical, NeedsYouCard.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity) }
+      .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
+                                                lightTintDarken: NeedsYouCard.lightTintDarken) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier(Self.accessibilityID(modal))
@@ -599,18 +614,13 @@ struct CornerPageCard: View {
 
   @ViewBuilder private var below: some View {
     VStack(alignment: .leading, spacing: 8) {
-      if namesPage, let page {
-        Text(verbatim: "On \(page.titleForTabRow)")
-          .font(.system(size: 12))
-          .foregroundStyle(NeedsYouCard.ink(palette, increasedContrast: contrast == .increased).body)
-          .lineLimit(1)
-          .truncationMode(.middle)
-          .e2eFrame("corner.page.\(modal.id)")
-      }
       if modal.isAgentQuestion {
         CornerAgentBox(modal: modal, answers: { answers }, settle: settle)
       } else {
-        CornerAnswers(modal: modal, idPrefix: "promptModal", answers: { answers }, settle: settle)
+        // The rows of what it asks only where its line introduces them ("would like to:"); a line that says it whole
+        // isn't said again under it.
+        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: Self.text(modal)?.hasSuffix(":") ?? true,
+                      answers: { answers }, settle: settle)
       }
     }
     .padding(.top, 3)
@@ -629,9 +639,19 @@ struct CornerPageCard: View {
     return Self.title(modal)
   }
 
+  /// An agent's box: what it wants, as a needs-you card's line ("Wants to control github.com"; the title names the
+  /// agent), under its task where it has one. A box here has no chat (an ask with one is drawn in it), so no Go to it.
   private var text: String? {
-    if let ask = Self.agentAsk(modal) { return AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask) }
-    return Self.text(modal)
+    if let ask = Self.agentAsk(modal) {
+      var task: String?
+      if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
+      return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)).line
+    }
+    // Split view: which page asks leads its line ("White: This website would like to …"), as a needs-you card's task
+    // leads its own, not a line of its own.
+    guard let text = Self.text(modal) else { return namesPage ? page.map { "On \($0.titleForTabRow)" } : nil }
+    if namesPage, let page { return "\(page.titleForTabRow): \(text)" }
+    return text
   }
 
   private func close() {
@@ -701,8 +721,16 @@ struct CornerAnswers: View {
   let modal: ModalPresenter.Modal
   /// `needsYou` (a held question's card) or `promptModal` (a moved page card, the centred card's ids).
   let idPrefix: String
+  /// The card's line introduces what it asks ("This website would like to:"): its rows show under it. Off where the line
+  /// says it whole (a held question's "kayak.com wants your location").
+  var listsKinds = true
   let answers: () -> Bool
   let settle: () -> Bool
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  /// The card's body ink, for its rows.
+  private var ink: Color { NeedsYouCard.ink(palette, increasedContrast: contrast == .increased).body }
   @State private var remember = false
   @State private var selected: Set<Int> = []
   @State private var device: DeviceChooserState?
@@ -728,15 +756,16 @@ struct CornerAnswers: View {
       switch modal {
       case .permission(let request, _):
         let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? rememberToggle : nil)
+        PermissionRowsView(rows: listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
+                           bodyInk: ink)
         row([button(copy.refuseTitle, role: .cancelAction) { request.respond(copy.refusal, remember: copy.remember(allow: false, toggle: remember)) },
              button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: remember)) }])
       case .mediaCapture(let request, _, let isPrivate):
         let copy = PromptCopy.mediaAnswers(screenShare: PromptCopy.isScreenShare(request.kinds), canAllowOnce: request.canAllowOnce,
                                            isPrivate: isPrivate)
         // The centred camera card's System Settings note (D).
-        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? rememberToggle : nil,
-                           note: MediaCaptureModalView.macOSNote(for: request))
+        PermissionRowsView(rows: listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
+                           note: MediaCaptureModalView.macOSNote(for: request), bodyInk: ink)
         row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: remember)) },
              button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: remember)) }])
       case .externalProtocol(let request):
