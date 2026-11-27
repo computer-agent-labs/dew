@@ -181,6 +181,27 @@ extension UISuites {
       await click(try ctx.unwrap(frame("dismiss", device), "its ✕"))
       ctx.expectEqual(chooser.answers, ["dismiss"], "✕ is its safe answer")
 
+      // 7b. A site asking to open its files again lists every one before it offers every visit (in a well
+      // that scrolls inside the card), and its three answers sit in one row: this time, with every visit in its list.
+      let restore = StandInFileQuestion(kind: .restore, files: (1...7).map {
+        FileAccessFile(path: "/Users/e2e/Notes/Chapter \($0).md", name: "Chapter \($0).md", isDirectory: false, access: .read)
+      })
+      let restoring = ModalPresenter.Modal.fileAccess(restore)
+      app.modals.present(restoring, for: tabID)
+      try await ctx.waitUntil("the files card", timeout: 5) { frame("card", restoring) != nil }
+      _ = try await settled(restoring)
+      let well = try ctx.unwrap(E2EViewFrames.frame("promptModal.fileAccess.files", in: w), "its list of files")
+      let restoreCard = try ctx.unwrap(frame("card", restoring), "its card")
+      ctx.expect(restoreCard.contains(well), "the list inside the card", "\(well) in \(restoreCard)")
+      // Seven 12 pt lines need more than the well's 160: it scrolls inside, not cut at the body's end.
+      ctx.expect(well.height >= 150 && well.height <= 161, "the list at the well's full height, scrolling inside", "\(well.height)")
+      ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this time", in: w) != nil
+                   && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil, "this time and Don't allow in its row")
+      ctx.capture(w, "corner-files-restore")
+      await pastGuard()
+      await click(try ctx.unwrap(frame("dismiss", restoring), "its ✕"))
+      ctx.expectEqual(restore.answers, [.dismiss], "✕ is its safe answer")
+
       // 8. A dialog, a sign-in and a passkey stay centred; the corner gives way to them, its input with it.
       _ = try await ctx.js(b, "(document.getElementById('locate').click(), 1)")
       try await ctx.waitUntil("the location card again", timeout: 10) { corner(isLocation).flatMap { frame("card", $0) } != nil }
@@ -224,13 +245,19 @@ final class StandInChooser: DeviceChooserRequest {
   func rescan() {}
 }
 
-/// A file question's stand-in: a site asking to change a folder's files.
+/// A file question's stand-in: a site asking to change a folder's files (or another kind, other files).
 @MainActor
 private final class StandInFileQuestion: FileAccessQuestion {
-  let kind = FileAccessQuestionKind.access
+  let kind: FileAccessQuestionKind
   let origin = URL(string: "https://example.com")
-  let files = [FileAccessFile(path: "/Users/e2e/Project", name: "Project", isDirectory: true, access: .readwrite)]
-  let isDirectory = true
+  let files: [FileAccessFile]
+  let isDirectory: Bool
+  init(kind: FileAccessQuestionKind = .access,
+       files: [FileAccessFile] = [FileAccessFile(path: "/Users/e2e/Project", name: "Project", isDirectory: true, access: .readwrite)]) {
+    self.kind = kind
+    self.files = files
+    self.isDirectory = files.first?.isDirectory ?? false
+  }
   var onClose: (@MainActor () -> Void)?
   var answers: [FileAccessAnswer] = []
   func respond(_ answer: FileAccessAnswer) { answers.append(answer) }
