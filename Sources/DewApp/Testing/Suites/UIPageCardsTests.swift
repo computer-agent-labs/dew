@@ -143,8 +143,32 @@ extension UISuites {
       }
     }
 
-    // A modal larger than the right panel grows the panel while it's open; once it closes, the panel goes back to its
-    // own size (`AppState.fitSideCard`).
+    // A card wider than the right panel grows the panel while it shows, and the panel goes back to its size once the
+    // card closes (`AppState.fitSideCard`). The pane itself: the split's side pane a popped-out page comes back to is
+    // the same one only when SwiftUI keeps it across the panel's open, so the end-to-end step can't always reach it;
+    // this does, every time. A page blocked in alert() keeps its size here, leaves (a mini-window takes it, the pane
+    // empty), is answered there and comes back to this pane, now wider: it fits the pane, unfilled.
+    s.test("page cards: a pane that kept a blocked page's size drops it when the page leaves; back, the page fits the pane, unfilled",
+           timeout: 20) { ctx in
+      let fill = NSColor.systemRed.cgColor
+      let pane = BrowserContainerView(frame: CGRect(x: 0, y: 0, width: 200, height: 400))
+      let elsewhere = BrowserContainerView(frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+      let page = NSView(frame: .zero)
+      pane.show(page, frame: CGRect(x: 0, y: 0, width: 200, height: 400))
+      pane.keepPageSize(of: page, fill: fill)
+      pane.frame.size.width = 300
+      pane.show(page, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+      ctx.expect(page.frame.width == 200 && pane.layer?.backgroundColor != nil, "blocked, the page keeps its size, the pane filled past it",
+                 "page \(page.frame.width), fill \(String(describing: pane.layer?.backgroundColor))")
+      elsewhere.show(page, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+      elsewhere.keepPageSize(of: page, fill: nil)
+      pane.show(nil, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+      pane.frame.size.width = 320
+      pane.show(page, frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+      ctx.expect(page.superview === pane && page.frame.width == 320, "back, the page fits its pane", "page \(page.frame.width)")
+      ctx.expect(pane.layer?.backgroundColor == nil, "back, the pane isn't filled", "\(String(describing: pane.layer?.backgroundColor))")
+    }
+
     s.test("page cards: a side page's card wider than its pane grows the right panel for now; closed, the person's width is back (an alert, a pop-up asking for 500 pt, a drag while grown stands)",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -283,6 +307,7 @@ extension UISuites {
       // A page that leaves its pane while its alert is up and is answered elsewhere comes back to
       // fit its pane: what its old pane kept for it is over.
       try await ctx.step("a side page's alert, popped out and answered in its mini-window, the page back as the side page in a wider panel: it fits its pane, unfilled") {
+        let container = side.view.superview
         _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello again') }, 0), 1)")
         try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
         try await ctx.waitUntil("the panel grows for the card", timeout: 4) { !atPersonsWidth() }
@@ -305,6 +330,9 @@ extension UISuites {
         // across the panel's open), the one it left out of the window at its old size. Back in the same one, that one's
         // kept size is over (the re-review's case); in a new one there's none.
         let back = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container, back")
+        // Which one, for the log: the same pane is the case its kept size must be dropped in (also checked directly, in
+        // "a pane that kept a blocked page's size drops it when the page leaves").
+        ctx.log("back in \(back === container ? "the same pane" : "a pane built afresh")")
         app.rightPanel.width = RightPanelState.minWidth + 120
         try await ctx.waitUntil("its pane at the wider width", timeout: 4) { back.currentPageSize.width > 250 }
         try await Task.sleep(for: .milliseconds(800))
