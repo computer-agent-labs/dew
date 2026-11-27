@@ -86,6 +86,28 @@ public enum NeedsYouPlacement {
   public static let inset: CGFloat = 12
   public static let gap: CGFloat = 8
 
+  /// Design rule K3's buttons on a corner card: at least this wide each, this far apart.
+  public static let buttonMin: CGFloat = 128
+  public static let buttonSpacing: CGFloat = 8
+  /// A corner card's split button's room each side of its words (the dialog's is 15): an agent's `Allow this session ⌄`
+  /// and its `Don't allow` fit side by side at one width on a 350 card (156 each), the words centred either way.
+  public static let splitPadding: CGFloat = 6
+
+  /// K3 for a corner card's way out and main answer that sit together (its ⌄ inside the main button): one width, the
+  /// wider one's words, at least `buttonMin`, `buttonSpacing` apart (for example an agent's `Don't allow`
+  /// at 93 beside `Allow this session ⌄` at 175). Where two of that don't fit `width` (a long main answer, `Always allow
+  /// every site ⌄`), the main answer keeps its words and the way out takes the rest of the row, never under its own words.
+  /// Either may be missing (0): the other alone, at least `buttonMin`.
+  public static func pairWidths(decline: CGFloat?, main: CGFloat?, in width: CGFloat) -> (decline: CGFloat, main: CGFloat) {
+    guard let decline, let main else {
+      return (decline.map { max(buttonMin, $0) } ?? 0, main.map { max(buttonMin, $0) } ?? 0)
+    }
+    let each = max(buttonMin, decline, main)
+    if 2 * each + buttonSpacing <= width + 0.5 { return (each, each) }
+    let rest = width - main - buttonSpacing
+    return (max(decline, rest), main)
+  }
+
   /// The column's frame (top-left origin): `width` wide at the top right of `pages`, below `topBar`'s bottom, down to
   /// `inset` above the window's bottom.
   public static func column(window size: CGSize, topBar: CGRect, pages: CGRect, width: CGFloat = width) -> CGRect {

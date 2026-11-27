@@ -1225,8 +1225,8 @@ final class TwinCornerDevices: NSView, TwinCornerPart {
 
 /// An agent's box in a corner card (`AgentDialogCard` drawn bare inside a corner card; the corner cards' climb): no icon tile or title of its own (the card's title says who asks), what an answer lets it do in the card's 12 pt
 /// (the primary at 85 %, 1 pt between lines, **bold** for the broad parts), a notice first (12 pt medium), a list in its
-/// well, the footnote (12 pt grey, 12 down); then 10 pt down at the trailing end, 10 apart, the way out and the main
-/// answer (at least 88, as tall). Where an answer applies (this site or every site) ends the main answer's list. Clicks
+/// well, the footnote (12 pt grey, 12 down); then 10 pt down at the trailing end, the way out and the main answer at one
+/// width, at least 128 each, 8 apart, as tall (design rule K3, `NeedsYouPlacement.pairWidths`). Where an answer applies (this site or every site) ends the main answer's list. Clicks
 /// only, once its owner gives it up (`settle`), the person's alone.
 @MainActor
 final class TwinCornerAgentBox: NSView, TwinCornerPart {
@@ -1368,7 +1368,7 @@ final class TwinCornerAgentBox: NSView, TwinCornerPart {
       decline = nil
     }
     if let spec = buttons.first(where: { $0.role == .mainAction }) {
-      let view = TwinPromptCard.makeButton(app: app, spec: spec)
+      let view = TwinPromptCard.makeButton(app: app, spec: spec, splitPadding: NeedsYouPlacement.splitPadding)
       view.showsKeys = false
       addSubview(view)
       main = view
@@ -1404,15 +1404,15 @@ final class TwinCornerAgentBox: NSView, TwinCornerPart {
     y += parts.isEmpty ? 0 : 10
     let bh = rowHeight
     if apply {
+      // Design rule K3: one width, at least 128 each, 8 apart, its ⌄ inside the main answer (the look round's K3 break).
+      let widths = NeedsYouPlacement.pairWidths(decline: decline.map { $0.fittingSize.width }, main: main.map { $0.idealWidth }, in: width)
       var right = width
       if let main {
-        let w = max(88, main.idealWidth)
-        main.frame = CGRect(x: right - w, y: y, width: w, height: bh)
-        right -= w + 10
+        main.frame = CGRect(x: right - widths.main, y: y, width: widths.main, height: bh)
+        right -= widths.main + NeedsYouPlacement.buttonSpacing
       }
       if let decline {
-        let w = decline.fittingSize.width
-        decline.frame = CGRect(x: right - w, y: y, width: w, height: bh)
+        decline.frame = CGRect(x: right - widths.decline, y: y, width: widths.decline, height: bh)
       }
     }
     return y + bh

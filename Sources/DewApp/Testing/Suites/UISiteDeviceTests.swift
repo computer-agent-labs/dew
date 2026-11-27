@@ -161,6 +161,77 @@ extension UISuites {
       ctx.expect(app.modals.all.isEmpty, "answered once, the card went")
       try ctx.forgetSitePermissions([.notifications])
 
+      // 6b. what a card's ⌄ rows keep is really kept, read back from the engine: location's
+      // Always allow (in Allow once ⌄) and Never allow (in Don't allow ⌄) as the site's setting; Don't allow keeps nothing.
+      // An engine that can't grant location once has no ⌄ there (Always allow is its main answer, step 1's copy).
+      let site = try ctx.fixture("/")
+      @MainActor func kept() -> ContentSettingValue { ctx.engine.contentSetting(.geolocation, origin: site, profile: .shared) }
+      @MainActor func askLocation() async throws -> ModalPresenter.Modal {
+        _ = try await ctx.js(b, "(document.getElementById('locate').click(), 1)")
+        try await ctx.waitUntil("the location card", timeout: 10) { corner(isLocation).flatMap { frame("card", $0) } != nil }
+        let modal = try ctx.unwrap(corner(isLocation), "the location question")
+        _ = try await settled(modal)
+        await pastGuard()
+        return modal
+      }
+      // Read from a live request: one that ended can't be granted once any more.
+      let probe = try await askLocation()
+      guard case .permission(let fresh, _) = probe else { try ctx.fail("not a site's permission") }
+      let once = fresh.canAllowOnce
+      fresh.dismissUnseen()
+      app.modals.remove(id: probe.id)
+      if once {
+        let lasting: [(String, String, String, ContentSettingValue)] = [("Always allow", "promptModal.button.Allow once.more", "promptModal.button.Allow once.list.2", .allow),
+                                                                        ("Never allow", "promptModal.button.Don't allow.more", "promptModal.button.Don't allow.list.0", .block)]
+        for (name, control, row, value) in lasting {
+          let asked = try await askLocation()
+          try await AgentDialogE2E.pick(ctx, w, control: control, row: row)
+          try await ctx.waitUntil("\(name) answered it", timeout: 10) { !app.modals.owns(asked.id) }
+          ctx.expectEqual(kept(), value, "\(name) is kept as the site's setting")
+          try ctx.forgetSitePermissions([.geolocation])
+        }
+        let asked = try await askLocation()
+        await click(try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Don't allow", in: w), "its Don't allow"))
+        try await ctx.waitUntil("Don't allow answered it", timeout: 10) { !app.modals.owns(asked.id) }
+        ctx.expect(kept() != .block && kept() != .allow, "Don't allow keeps nothing: asked again next visit", "\(kept())")
+        try ctx.forgetSitePermissions([.geolocation])
+      } else {
+        // No ⌄ here: Always allow is its main answer, kept; Not now keeps nothing.
+        let none = PromptCopy.permissionAnswers(canAllowOnce: false)
+        let asked = try await askLocation()
+        await click(try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(none.allowTitle)", in: w), "its \(none.allowTitle)"))
+        try await ctx.waitUntil("\(none.allowTitle) answered it", timeout: 10) { !app.modals.owns(asked.id) }
+        ctx.expectEqual(kept(), .allow, "\(none.allowTitle) is kept as the site's setting")
+        try ctx.forgetSitePermissions([.geolocation])
+        let again = try await askLocation()
+        await click(try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(none.refuseTitle)", in: w), "its \(none.refuseTitle)"))
+        try await ctx.waitUntil("\(none.refuseTitle) answered it", timeout: 10) { !app.modals.owns(again.id) }
+        ctx.expect(kept() != .block && kept() != .allow, "\(none.refuseTitle) keeps nothing", "\(kept())")
+        try ctx.forgetSitePermissions([.geolocation])
+      }
+
+      // 6c. An app's Always open (in Open <App> ⌄) is kept: the engine is told to remember it; Cancel and Open aren't.
+      // (The list's ticked first row is the main answer already chosen: picking it changes nothing, so Open is the button.)
+      for (row, expected) in [(nil as String?, "cancel false"), ("open", "open false"), ("promptModal.button.Open Mail.list.2", "open true")] {
+        let launcher = RecordingProtocol()
+        let opens = ModalPresenter.Modal.externalProtocol(launcher)
+        app.modals.present(opens, for: tabID)
+        try await ctx.waitUntil("the open-app card", timeout: 5) { frame("card", opens) != nil }
+        _ = try await settled(opens)
+        await pastGuard()
+        let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: launcher.url)) ?? "another app"
+        let list = row.flatMap { $0 == "open" ? nil : $0.replacingOccurrences(of: "Open Mail", with: "Open \(name)") }
+        if let list {
+          try await AgentDialogE2E.pick(ctx, w, control: "promptModal.button.Open \(name).more", row: list)
+        } else {
+          let title = row == nil ? "Cancel" : "Open \(name)"
+          await click(try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(title)", in: w), "its \(title)"))
+        }
+        try await ctx.waitUntil("answered", timeout: 5) { !launcher.answers.isEmpty }
+        ctx.expectEqual(launcher.answers, [expected], "\(list ?? "Cancel") tells the engine \(expected)")
+        app.modals.remove(id: opens.id)
+      }
+
       // 7. A device chooser: the arrow keys go to the page, never pick a device; ✕ closes it.
       let chooser = StandInChooser()
       chooser.state = DeviceChooserState(title: "example.com wants to connect", options: [.init(name: "E2E Key"), .init(name: "E2E Pad")])
@@ -352,6 +423,16 @@ extension UISuites {
       }
     }
   }
+}
+
+/// An open-app question whose answers are recorded with whether the engine is told to keep them: `open true` for
+/// Always open.
+@MainActor private final class RecordingProtocol: ExternalProtocolRequest {
+  let url = URL(string: "mailto:someone@example.com")!
+  let origin = URL(string: "https://example.com")
+  let userGesture = true
+  var answers: [String] = []
+  func respond(open: Bool, remember: Bool) { answers.append("\(open ? "open" : "cancel") \(remember)") }
 }
 
 /// An open-app question a page's pop-up asked.

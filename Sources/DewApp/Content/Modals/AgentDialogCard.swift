@@ -156,7 +156,14 @@ struct AgentDialogCard<Extra: View>: View {
     }
 
     Group {
-      if inline {
+      if inCorner {
+        // On a corner card (design rule K3): the way out and the main answer side by side at one width, at least 128 each, its ⌄
+        // inside it, trailing.
+        CornerAnswerPair() {
+          if let decline { AgentDialogDecline(button: decline, fills: true) }
+          if let main { ContentModalActionButton(button: main, minWidth: 0, splitPadding: NeedsYouPlacement.splitPadding) }
+        }
+      } else if inline {
         // A narrow chat (a page beside it): where it applies on a line of its own above the two answers.
         ViewThatFits(in: .horizontal) {
           buttonRow
@@ -171,6 +178,38 @@ struct AgentDialogCard<Extra: View>: View {
       }
     }
     .padding(.top, inline ? (inCorner ? 10 : 14) : 22)
+  }
+}
+
+/// A corner card's way out and main answer (`NeedsYouPlacement.pairWidths`, design rule K3): one width, the wider one's words, at
+/// least 128, 8 apart, trailing; where two of that don't fit, the main answer keeps its words and the way out takes the
+/// rest. Both as tall as the taller.
+private struct CornerAnswerPair: Layout {
+  private func widths(_ subviews: Subviews, in width: CGFloat) -> [CGFloat] {
+    let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+    switch ideals.count {
+    case 0: return []
+    case 1: return [min(width, max(NeedsYouPlacement.buttonMin, ideals[0]))]
+    default:
+      let pair = NeedsYouPlacement.pairWidths(decline: ideals[0], main: ideals[1], in: width)
+      return [pair.decline, pair.main]
+    }
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let height = subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 0
+    let widths = widths(subviews, in: proposal.width ?? .infinity)
+    let needed = widths.reduce(0, +) + NeedsYouPlacement.buttonSpacing * CGFloat(max(0, widths.count - 1))
+    return CGSize(width: proposal.width ?? needed, height: height)
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    let widths = widths(subviews, in: bounds.width)
+    var x = bounds.maxX - widths.reduce(0, +) - NeedsYouPlacement.buttonSpacing * CGFloat(max(0, widths.count - 1))
+    for (subview, width) in zip(subviews, widths) {
+      subview.place(at: CGPoint(x: x, y: bounds.minY), proposal: ProposedViewSize(width: width, height: bounds.height))
+      x += width + NeedsYouPlacement.buttonSpacing
+    }
   }
 }
 

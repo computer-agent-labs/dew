@@ -375,6 +375,11 @@ final class NeedsYou {
 
   static func remoteAskID(_ request: UUID) -> String { "remoteAsk.\(request.uuidString)" }
 
+  /// The app's chat in Agents answers an outside agent's prompt itself: its card
+  /// goes while that chat is on screen. The AppKit app's thread view gets its answers when it's ported (`makeRootView`
+  /// sets it off until then): the card stays, so Go to it never leaves the person without a way to answer.
+  static var chatAnswersPrompts = true
+
   /// A press on one of `entry`'s answers in `host` may go now: the person's (another agent's is refused), out of
   /// the guard, and its exact ask still this card's there. The source's own call checks its request again.
   func mayAnswer(_ entry: Entry, in host: Host) -> Bool {
