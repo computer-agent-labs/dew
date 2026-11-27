@@ -318,7 +318,10 @@ final class TwinTopBar: NSView {
       releaseWindow()
       return
     }
-    if hitTest(superview.convert(point, from: nil)) != nil {
+    // Over the fig light's system zoom button the window stays movable: macOS's window menu leaves out Move & Resize and
+    // Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press, so the
+    // window server drags nothing from it.
+    if let hit = hitTest(superview.convert(point, from: nil)), !hit.isInNativeZoomButton {
       if window.isMovable { window.isMovable = false }
       heldWindow = window
     } else {

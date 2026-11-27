@@ -736,6 +736,11 @@ extension UISuites {
       ctx.expect(opened, "\(name): hovering the fig light opens macOS's window menu")
       let bounds = menuWindows().first.flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
       ctx.log("\(name): the window menu at \(bounds.map { NSStringFromRect($0) } ?? "nil"), the fig light at \(NSStringFromRect(window.convertToScreen(light)))")
+      // macOS leaves Move & Resize and Fill & Arrange out for a window that can't move: the AppKit app's title-bar strip
+      // made it unmovable under the pointer, and the menu showed Full Screen alone (about 50 pt tall; whole, over 200).
+      ctx.expect(window.isMovable, "\(name): over the fig light the window stays movable, so the menu can tile it")
+      ctx.expect((bounds?.height ?? 0) > 120, "\(name): the whole window menu (Move & Resize, Fill & Arrange, Full Screen)",
+                 "menu \(bounds.map { NSStringFromRect($0) } ?? "nil")")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
       await E2EInput.hover(to: centre, in: window)
@@ -760,6 +765,32 @@ extension UISuites {
         }
       }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
+      // Out of full screen with the pointer away, no glyph is lit: in full screen the lights are hidden, so the hover the
+      // fig light's click left got no exit, and the AppKit app's glyphs came back lit. Today's draws them in SwiftUI, out
+      // of reach here (its hover ends with the view).
+      window.toggleFullScreen(nil)
+      try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) { !window.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1)
+      let module = String(reflecting: UISuites.self).split(separator: ".").first.map(String.init) ?? ""
+      if NSClassFromString("\(module).TwinRootView") != nil {
+        try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
+          window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
+        }
+        let shown = twinGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
+        ctx.expect(shown.count == 3 && !shown.contains(true), "\(name): out of full screen with the pointer away, the lights' glyphs are off",
+                   "glyphs \(shown)")
+      } else {
+        ctx.log("\(name): today's app: its glyphs are SwiftUI's, not checked here")
+      }
+    }
+
+    /// Whether each of the AppKit app's stoplights shows its glyph, in the group holding the fig light's `button` (its
+    /// `TwinTrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
+    /// floating panel's header stays in it, transparent).
+    @MainActor func twinGlyphsShown(of button: NSView) -> [Bool] {
+      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TwinTrafficLights" })
+      else { return [] }
+      return group.subviews.compactMap { light in Mirror(reflecting: light).children.first { $0.label == "shown" }?.value as? Bool }
     }
 
     s.test("window full screen: the fig light's hover opens the window menu, its click goes full screen, where the title bar has the green button",

@@ -789,7 +789,8 @@ final class TwinMiniWindowHeader: NSView {
     super.updateTrackingAreas()
     if let stripTracking { removeTrackingArea(stripTracking) }
     // Pointer action: none — whether a press here may move the window
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                              owner: self)
     addTrackingArea(area)
     stripTracking = area
   }
@@ -797,7 +798,12 @@ final class TwinMiniWindowHeader: NSView {
   // Pointer action: none — whether a press here may move the window
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
-    holdWindow()
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
   }
   // Pointer action: none — whether a press here may move the window
   override func mouseExited(with event: NSEvent) {
@@ -814,11 +820,18 @@ final class TwinMiniWindowHeader: NSView {
     super.viewDidMoveToWindow()
     // Shown under a still pointer: no enter comes.
     guard let window else { return }
-    if bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { holdWindow() }
+    let point = window.mouseLocationOutsideOfEventStream
+    if bounds.contains(convert(point, from: nil)) { holdWindow(at: point) }
   }
 
-  private func holdWindow() {
+  /// Over the fig light's system zoom button the window stays movable: macOS's window menu leaves out Move & Resize and
+  /// Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press.
+  private func holdWindow(at point: NSPoint) {
     guard let window else { return }
+    if let superview, let hit = hitTest(superview.convert(point, from: nil)), hit.isInNativeZoomButton {
+      releaseWindow()
+      return
+    }
     if window.isMovable { window.isMovable = false }
     heldWindow = window
   }
