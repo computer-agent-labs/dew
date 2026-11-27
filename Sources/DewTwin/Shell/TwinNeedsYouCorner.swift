@@ -386,6 +386,7 @@ final class TwinNeedsYouColumn: NSView {
       animation.damping = 4 * .pi * 0.55 / response
       animation.fromValue = travel
       animation.toValue = 0
+      // motion: the spring's own settling time, its response already at the app's length (`Motion.response` above)
       animation.duration = animation.settlingDuration
       animation.isRemovedOnCompletion = true
       layer.add(animation, forKey: Self.slideKey)
