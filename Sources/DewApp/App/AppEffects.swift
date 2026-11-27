@@ -108,8 +108,8 @@ final class ModalPresenter {
     }
   }
 
-  /// The window draws a corner layer (today's app sets it, `MainWindowController.makeRootView`): without one (the AppKit
-  /// twin, until it's ported) every question stays centred.
+  /// The window draws a corner layer (each app sets it, `MainWindowController.makeRootView`: today's in SwiftUI, the AppKit
+  /// app's `TwinNeedsYouLayer`): without one every question stays centred.
   static var hasCorner = false
 
   /// `modal` shows in the corner when presented for `tabID`: a kind that moves, not asked while a pop-up of its page is up

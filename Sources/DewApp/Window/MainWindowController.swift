@@ -18,9 +18,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
   /// The needs-you cards at the top right (`NeedsYouCornerLayer`), beside the root hosting view above the modal layer and
-  /// under the command layer; made on demand when the window first has a card. Nil in the twin, which has none yet.
+  /// under the command layer; made on demand when the window first has a card. In the AppKit app it is a view of its root
+  /// (`TwinNeedsYouLayer`), as its other layers are.
   private var cornerLayer: NSView?
-  /// Makes the corner layer (set by today's app, `makeRootView`; none in the twin).
+  /// Makes the corner layer (set by `makeRootView`).
   static var makeCornerLayer: (@MainActor (_ root: NSView, _ anchor: NSView?, _ app: AppState) -> NSView?)?
   private var raccoonLayer: RaccoonLayerView?
   /// Lightweight AppKit inactive-window dim used while `CommandLayer` is deferred, so background launches or focus loss
