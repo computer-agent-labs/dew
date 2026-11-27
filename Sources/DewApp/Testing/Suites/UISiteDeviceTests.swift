@@ -289,9 +289,15 @@ extension UISuites {
       let chooser = ModalPresenter.Modal.deviceChooser(StandInChooser())
       presenter.present(chooser, for: tab)
       ctx.expect(!presenter.isInCorner(chooser), "centred with the pop-up while it's up")
+      // An open-app question the pop-up itself asked goes with it, never to the opener's corner.
+      let launcher = StandInPopupProtocol(popup: popup)
+      let opens = ModalPresenter.Modal.externalProtocol(launcher)
+      presenter.present(opens, for: tab)
       presenter.dismissPopup(popup)
       ctx.expect(presenter.isInCorner(chooser) && presenter.current == nil, "at the top right once it went, nothing centred")
       ctx.expect(presenter.owns(chooser.id), "still asking")
+      ctx.expect(!presenter.owns(opens.id), "the pop-up's own open-app question went with it")
+      ctx.expectEqual(launcher.answers, ["cancel"], "answered Cancel, never opened")
     }
 
     // The rule for page permissions: dew never allows one, whoever runs it.
@@ -331,4 +337,15 @@ extension UISuites {
       }
     }
   }
+}
+
+/// An open-app question a page's pop-up asked.
+@MainActor private final class StandInPopupProtocol: ExternalProtocolRequest {
+  let url = URL(string: "mailto:someone@example.com")!
+  let origin = URL(string: "https://example.com")
+  let userGesture = false
+  weak var askingPopup: (any BrowserHandle)?
+  var answers: [String] = []
+  init(popup: any BrowserHandle) { askingPopup = popup }
+  func respond(open: Bool, remember: Bool) { answers.append(open ? "open" : "cancel") }
 }

@@ -164,6 +164,8 @@ final class ModalPresenter {
     guard Self.hasCorner else { return }
     let freed = all.filter { modal in
       guard !cornerIDs.contains(modal.id), Self.movesToCorner(modal), let tabID = askers[modal.id] else { return false }
+      // A pop-up's own open-app question never moves over its opener: it goes with the pop-up.
+      if case .externalProtocol(let request) = modal, request.askingPopup != nil { return false }
       return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
     }
     guard !freed.isEmpty else { return }
@@ -249,7 +251,17 @@ final class ModalPresenter {
 
   func dismissPopup(browserID: BrowserID) {
     all.removeAll { if case .popup(let b, _) = $0 { return b.id == browserID } else { return false } }
+    settleAsked { $0.id == browserID }
     prune()
+  }
+
+  /// The open-app questions a pop-up asked go with it, answered Cancel: a card left up over its opener
+  /// could launch the app for a document that's gone.
+  private func settleAsked(byPopup matches: (any BrowserHandle) -> Bool) {
+    let gone = all.filter { if case .externalProtocol(let r) = $0, let popup = r.askingPopup { return matches(popup) } else { return false } }
+    guard !gone.isEmpty else { return }
+    all.removeAll { modal in gone.contains { $0.id == modal.id } }
+    gone.forEach(Self.answerDefault)
   }
 
   /// `popup` is among these questions.
@@ -260,6 +272,7 @@ final class ModalPresenter {
   /// By identity (a closing handle's `id` may already have changed).
   func dismissPopup(_ popup: any BrowserHandle) {
     all.removeAll { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
+    settleAsked { $0 === popup }
     prune()
   }
 

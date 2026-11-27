@@ -648,7 +648,14 @@ public struct FileAccessFile: Sendable, Equatable {
   var url: URL { get }
   var origin: URL? { get }
   var userGesture: Bool { get }
+  /// The page's pop-up that asked, when one did rather than the page itself: its question goes with that pop-up, never
+  /// over the page that opened it. Nil: the page asked.
+  var askingPopup: (any BrowserHandle)? { get }
   func respond(open: Bool, remember: Bool)
+}
+
+public extension ExternalProtocolRequest {
+  var askingPopup: (any BrowserHandle)? { nil }
 }
 
 public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, microphone, screenVideo, screenAudio }

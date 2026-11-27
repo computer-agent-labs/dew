@@ -3838,7 +3838,8 @@ public final class TabRuntime {
       return
     }
     guard let host else { request.respond(open: false, remember: false); return }
-    let asked = OtherAppRequest(asked: request) { [weak self, weak browser] open, remember in
+    // A pop-up of the page asking (no tab of its own): its question goes with it.
+    let asked = OtherAppRequest(asked: request, askingPopup: tab(for: browser) == nil ? browser : nil) { [weak self, weak browser] open, remember in
       guard let self, open else { return }
       if remember, let appID = Self.appID(toOpen: url), !self.preferences.appsOpenedWithoutAsking.contains(appID) {
         self.preferences.appsOpenedWithoutAsking.append(appID)
@@ -4445,9 +4446,11 @@ public enum SuspensionPolicy {
 private final class OtherAppRequest: ExternalProtocolRequest {
   private let asked: any ExternalProtocolRequest
   private var answered: (@MainActor (_ open: Bool, _ remember: Bool) -> Void)?
+  private(set) weak var askingPopup: (any BrowserHandle)?
 
-  init(asked: any ExternalProtocolRequest, answered: @escaping @MainActor (_ open: Bool, _ remember: Bool) -> Void) {
+  init(asked: any ExternalProtocolRequest, askingPopup: (any BrowserHandle)?, answered: @escaping @MainActor (_ open: Bool, _ remember: Bool) -> Void) {
     self.asked = asked
+    self.askingPopup = askingPopup
     self.answered = answered
   }
 
