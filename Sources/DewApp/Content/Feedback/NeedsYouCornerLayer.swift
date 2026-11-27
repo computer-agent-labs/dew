@@ -942,7 +942,8 @@ private struct GuardRestartOnMove: ViewModifier {
   @Environment(AppState.self) private var app
 
   func body(content: Content) -> some View {
-    content.onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(NeedsYouCornerView.coordinateSpace)).origin } action: { old, new in
+    let space = NeedsYouCornerView.coordinateSpace
+    return content.onGeometryChange(for: CGPoint.self) { $0.frame(in: .named(space)).origin } action: { old, new in
       if NeedsYouPlacement.shifted(from: old, to: new) { app.services.needsYou.shifted(id) }
     }
   }
