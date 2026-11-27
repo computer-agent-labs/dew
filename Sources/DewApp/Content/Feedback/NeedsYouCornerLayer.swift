@@ -227,16 +227,17 @@ private struct NeedsYouMoreRow: View {
   let expanded: Bool
   let toggle: () -> Void
   @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
     Button(action: toggle) {
       Text(expanded ? "Show fewer" : "+\(more) more")
         .font(.system(size: 12, weight: .semibold, design: .rounded))
-        .foregroundStyle(palette.accent)
+        .foregroundStyle(NeedsYouCard.accentInk(palette, increasedContrast: contrast == .increased))
         .padding(.vertical, 6)
         .padding(.horizontal, 12)
         // The cards' own surface (the floating tip card's), so the column reads as one family.
-        .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true) }
+        .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity) }
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
@@ -262,6 +263,16 @@ struct NeedsYouCard: View {
 
   /// Insets.
   static let insets = CGSize(width: 11, height: 9)
+  /// The glass's light-mode tint: the dark mode's 85 %, not the app's 65 % (design rule C10 over a busy page, fixed in the tint: design rule C11).
+  static let lightFillOpacity = 0.85
+  /// The accent ink's contrast on the theme's background (the ✋, Go to it): over a busy page the composed glass is darker
+  /// than the background itself, so 5 there keeps text at 4.5 on the card (design rule C10, fixed in the ink: design rule C11).
+  static let accentInkContrast = 5.0
+
+  /// The accent as the card's ✋ and Go to it draw it.
+  @MainActor static func accentInk(_ palette: Palette, increasedContrast: Bool) -> Color {
+    palette.accent.readable(on: palette.background, minimum: increasedContrast ? 7 : accentInkContrast)
+  }
 
   private var needsYou: NeedsYou { app.services.needsYou }
 
@@ -270,7 +281,8 @@ struct NeedsYouCard: View {
   private var answers: Bool { needsYou.answerable(entry, in: host) }
 
   var body: some View {
-    let ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    var ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    ink.discInk = Self.accentInk(palette, increasedContrast: contrast == .increased)
     let shape = HintCardShape(side: nil, tip: nil)
     HintA2StripBody(icon: icon, iconImage: favicon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
                     gotIt: {
@@ -282,7 +294,7 @@ struct NeedsYouCard: View {
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background { HintCardSurface(shape: shape, outline: true) }
+      .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: Self.lightFillOpacity) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("needsYou.card.\(entry.id)")
@@ -323,6 +335,8 @@ private struct NeedsYouCardBelow: View {
   let host: NeedsYou.Host
   let answers: () -> Bool
   @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  @Environment(\.colorSchemeContrast) private var contrast
 
   private var needsYou: NeedsYou { app.services.needsYou }
 
@@ -338,7 +352,8 @@ private struct NeedsYouCardBelow: View {
           .accessibilityIdentifier("needsYou.problem.\(entry.id)")
           .e2eFrame("needsYou.problem.\(entry.id)")
       }
-      ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)") {
+      ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)",
+                      ink: NeedsYouCard.accentInk(palette, increasedContrast: contrast == .increased)) {
         guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
         needsYou.goTo(entry)
       }

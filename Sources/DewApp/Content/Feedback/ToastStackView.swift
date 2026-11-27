@@ -249,6 +249,8 @@ struct ToastActionPill: View {
   var secondary = false
   /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
   var testID: String? = nil
+  /// The main action's ink when not the accent as it is (a needs-you card's Go to it, made to read on its glass, design rule C10).
+  var ink: Color? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -266,7 +268,7 @@ struct ToastActionPill: View {
           ContentKeyCapRow(keys: action.shortcutHint, size: 18, style: .text)
         }
       }
-      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(palette.accent))
+      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(ink ?? palette.accent))
       // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
       .contentShape(Rectangle())
     }

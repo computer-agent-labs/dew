@@ -240,6 +240,9 @@ struct HintCardSurface: View {
   /// Design rule G7's card outline (1 pt primary 5 %) on light glass (a needs-you card over a white page); dark glass has
   /// `HintEmboss`'s white hairline and the solid fallback its own stroke, so neither gets a second line. Off: every tip.
   var outline = false
+  /// The glass's tint in light mode, when not the app's (a needs-you card over any page: measured over a busy page,
+  /// the app's 65 % missed, so its tint is the dark mode's 85 %). Nil: the app's, as every tip.
+  var lightFillOpacity: Double? = nil
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -251,7 +254,7 @@ struct HintCardSurface: View {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
           FrameGlass(fill: palette.background, shape: shape,
-                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+                     fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : colorScheme == .dark ? nil : lightFillOpacity)
         }
         // No fade: glass and tint appear whole on frame 0.
         .opacity(stage == .hidden ? 0 : 1)
