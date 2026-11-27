@@ -332,13 +332,30 @@ final class NeedsYou {
   /// guard again.
   func placed(_ ids: [String], after old: [String]) {
     let now = Date()
-    for id in NeedsYouPlacement.moved(from: old, to: ids) { placedAt[id] = now }
+    for id in NeedsYouPlacement.moved(from: old, to: ids) {
+      placedAt[id] = now
+      if old.contains(id) { replyMoved(id) }
+    }
     placedAt = placedAt.filter { ids.contains($0.key) || now.timeIntervalSince($0.value) < 5 }
   }
 
   /// A card moved in place without changing its place in the column (`NeedsYouPlacement.shifted`): it waits the guard
   /// again (a resize slides the answers sideways under the pointer).
-  func shifted(_ id: String) { placedAt[id] = Date() }
+  func shifted(_ id: String) {
+    placedAt[id] = Date()
+    replyMoved(id)
+  }
+
+  /// A card whose reply field has the keyboard moved: the keyboard goes back to its window's page, as
+  /// when it settles; what's typed stays its entry's (`drafts`).
+  private func replyMoved(_ id: String) {
+    for window in NSApp?.windows ?? [] {
+      guard let field = window.firstResponder as? NSView, field.accessibilityIdentifier() == Self.replyFieldID + id else { continue }
+      let host: Host? = services?.miniWindows.tabID(for: window).map { .miniWindow($0) }
+        ?? services?.windows?.open.first { $0.window === window }.map(host(of:))
+      if let host { keysBack(from: host, now: true) } else { window.makeFirstResponder(nil) }
+    }
+  }
 
   /// In the guard after its card came up or moved: a press answers nothing.
   func inGuard(_ id: String) -> Bool {
