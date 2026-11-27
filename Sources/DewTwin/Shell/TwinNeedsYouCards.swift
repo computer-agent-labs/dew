@@ -532,7 +532,7 @@ enum TwinCornerCards {
     let text = TwinCornerPageCopy.text(modal, app: app, page: page, namesPage: namesPage)
     let below: any TwinCornerPart
     if modal.isAgentQuestion {
-      below = TwinCornerStack([TwinCornerAgentBox(app: app, modal: modal, inCard: false, answers: answers, settle: settle)], spacing: 8, top: 3)
+      below = TwinCornerStack([TwinCornerAgentBox(app: app, modal: modal, answers: answers, settle: settle)], spacing: 8, top: 3)
     } else {
       below = TwinCornerStack([TwinCornerAnswers.make(app: app, modal: modal, idPrefix: "promptModal",
                                                       listsKinds: TwinCornerPageCopy.listsKinds(modal) || text?.hasSuffix(":") ?? true,
@@ -725,7 +725,7 @@ final class NeedsYouBelow: NSView, TwinCornerPart {
       }
     }
     if let ask = needsYou.agentAsk(entry), let modal = ModalPresenter.Modal.agent(ask) {
-      return TwinCornerAgentBox(app: app, modal: modal, inCard: true, answers: answers, settle: { true })
+      return TwinCornerAgentBox(app: app, modal: modal, answers: answers, settle: { true })
     }
     if let question = needsYou.pageAsk(entry), !question.isNotice {
       return TwinCornerPageAskAnswers(app: app, entry: entry, host: host, allowsReply: question.allowsReply)
@@ -1095,12 +1095,14 @@ final class TwinCornerAgentBox: NSView, TwinCornerPart {
   /// Gaps above each shown part, in order.
   private var gaps: [CGFloat] = []
 
-  init(app: AppState, modal: ModalPresenter.Modal, inCard: Bool, answers: @escaping () -> Bool, settle: @escaping () -> Bool) {
+  init(app: AppState, modal: ModalPresenter.Modal, answers: @escaping () -> Bool, settle: @escaping () -> Bool) {
     self.app = app
     self.modal = modal
     self.answers = answers
     self.settle = settle
     super.init(frame: .zero)
+    // The box's own anchor, as today's bare box and the centred dialog keep it.
+    if case .agentPermission = modal { E2EViewFramesTwin.tag(self, "agentPermission.card") }
     build()
   }
 

@@ -175,19 +175,27 @@ final class TwinCornerWell: NSView, TwinCornerPart {
 
   override var isFlipped: Bool { true }
 
-  private func wordsHeight(_ width: CGFloat) -> CGFloat {
-    ceil(text.sizeThatFits(NSSize(width: max(0, width - 18) + 4, height: .greatestFiniteMagnitude)).height)
+  private func wordsHeight(inner: CGFloat) -> CGFloat {
+    ceil(text.sizeThatFits(NSSize(width: max(0, inner) + 4, height: .greatestFiniteMagnitude)).height)
   }
 
-  func height(width: CGFloat) -> CGFloat { min(Self.maxHeight, wordsHeight(width) + 18) }
+  /// The words' width at the well's `width`: 9 in each side, less a legacy scroll bar's width when the words scroll
+  /// (laid out at the well's width they ran under the bar, their right edge clipped).
+  private func inner(_ width: CGFloat) -> CGFloat {
+    let full = max(0, width - 18)
+    guard NSScroller.preferredScrollerStyle == .legacy, wordsHeight(inner: full) + 18 > Self.maxHeight else { return full }
+    return max(0, full - NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy))
+  }
+
+  func height(width: CGFloat) -> CGFloat { min(Self.maxHeight, wordsHeight(inner: inner(width)) + 18) }
 
   override func layout() {
     super.layout()
     well.frame = bounds
-    scroll.frame = bounds.insetBy(dx: 0, dy: 0)
-    let inner = max(0, bounds.width - 18)
-    let wh = wordsHeight(bounds.width)
-    document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, wh + 18))
+    scroll.frame = bounds
+    let inner = inner(bounds.width)
+    let wh = wordsHeight(inner: inner)
+    document.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(bounds.height, wh + 18))
     text.frame = CGRect(x: 9 - 2, y: 9, width: inner + 4, height: wh)
   }
 
@@ -364,8 +372,6 @@ final class TwinCornerReplyField: NSView, TwinCornerPart {
   private let scroll = NSScrollView()
   let field = ReplyTextView()
   private let placeholder = TwinLabel(labelWithString: "")
-  /// Its height changed (a line more or less): the card lays itself out again.
-  var resized: (() -> Void)?
   private var lastHeight: CGFloat = 0
 
   private var needsYou: NeedsYou { app.services.needsYou }
@@ -408,6 +414,9 @@ final class TwinCornerReplyField: NSView, TwinCornerPart {
     }
     field.onEdit = { [weak self] byAgent in self?.edited(byAgent: byAgent) }
     field.panelKeyboardRule = true
+    // A click outside the well (a page, a view that takes no keyboard) gives the keyboard up, as Esc does, so Return
+    // never stays wired to Send.
+    field.clickRegion = self
     updatePlaceholder()
   }
 
@@ -426,7 +435,8 @@ final class TwinCornerReplyField: NSView, TwinCornerPart {
     if needsYou.drafts[entryID] != words { needsYou.problems[entryID] = nil }
     needsYou.drafts[entryID] = words
     updatePlaceholder()
-    if fieldHeight(bounds.width) != lastHeight { resized?() }
+    // A line more or less: the card lays itself out again.
+    if fieldHeight(bounds.width) != lastHeight { cornerCardResized() }
   }
 
   private func updatePlaceholder() { placeholder.isHidden = !field.string.isEmpty }
