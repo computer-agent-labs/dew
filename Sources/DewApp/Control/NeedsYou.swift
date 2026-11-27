@@ -20,9 +20,9 @@ final class NeedsYou {
   enum Kind: String, Sendable {
     /// A running job's unseen page's question, held (`held`).
     case heldPage
-    /// An outside agent's Dew ask in its chat in Agents.
+    /// An outside agent's Dew ask in its chat in Agents (`AgentThreadAsks`).
     case agentAsk
-    /// An outside agent's own prompt ("Approve this in Claude Code?").
+    /// An outside agent's own prompt ("Approve this in Claude Code?", `OutsideThreadLinks`).
     case prompt
     /// Dew Agent's question in a chat (a card that needs a reply).
     case chatAsk
@@ -30,7 +30,7 @@ final class NeedsYou {
     case askHuman
     /// Another Mac's agent's `dew ask-human` in its synced chat (Done and Skip, no field).
     case remoteAsk
-    /// A T3 Code thread waiting for the person, in a Dew Agent chat that watches or read it: answered in T3 Code, so Open T3 only.
+    /// A T3 Code thread waiting for the person, in a Dew Agent chat that watches or read it (`T3OpenBox`): answered in T3 Code, so Open T3 only.
     case t3Box
   }
 
@@ -55,13 +55,13 @@ final class NeedsYou {
     /// A held page question (its `ModalPresenter.Modal.id` in `held`).
     var modalID: String?
     /// The exact ask its answers name: Dew Agent's card's request, a `dew ask-human` question's id, an outside
-    /// prompt's. An answer goes only while that one is still the one asking.
+    /// prompt's (`OutsideThreadPrompt.id`). An answer goes only while that one is still the one asking.
     var request: UUID?
     /// Dew Agent's question while its chat is closed (`AgentPresence.Question.isNotice`): answered in its chat, so Go to it only.
     var notice = false
     /// `dew ask-human --reply`: a reply field with Done and Skip.
     var allowsReply = false
-    /// A T3 Code thread's box (`t3Box`): its name is the task, "Waiting for you in T3 Code" the need.
+    /// A T3 Code thread's box (`t3Box`, a `T3OpenBox`): its name is the task, "Waiting for you in T3 Code" the need.
     var t3Box: SourceValue?
 
     var title: String { "\(agent) needs you" }
@@ -226,7 +226,7 @@ final class NeedsYou {
     return nil
   }
 
-  /// The chat's on-screen rule for any of Dew's windows (a mini-window's included).
+  /// `DewAgentChatController.isOnScreen`'s rule for any of Dew's windows (a mini-window's included).
   static func isOnScreen(_ window: NSWindow) -> Bool {
     !NSApp.isHidden && window.isVisible && !window.isMiniaturized && (window.isOnActiveSpace || TestLaunch.keepsOwnDesktop)
   }
@@ -538,7 +538,7 @@ final class NeedsYou {
     settleHeld { $0.tabID == tabID }
   }
 
-  /// Stop, or the job ending, at once: its held questions end, in every window.
+  /// Stop, or the job ending (`DewAgentChatController.retirePages`), at once: its held questions end, in every window.
   func jobEnded(_ jobID: UUID) {
     settleHeld { $0.jobID == jobID }
   }
