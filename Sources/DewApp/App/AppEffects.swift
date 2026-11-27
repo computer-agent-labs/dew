@@ -255,6 +255,12 @@ final class ModalPresenter {
     prune()
   }
 
+  /// `popup` went to another document: the open-app questions its document before asked are answered Cancel.
+  func popupNavigated(_ popup: any BrowserHandle) {
+    settleAsked { $0 === popup }
+    prune()
+  }
+
   /// The open-app questions a pop-up asked go with it, answered Cancel: a card left up over its opener
   /// could launch the app for a document that's gone.
   private func settleAsked(byPopup matches: (any BrowserHandle) -> Bool) {

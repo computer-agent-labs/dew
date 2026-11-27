@@ -1588,7 +1588,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.runtime.onPopupScriptMessage = { [weak passwords] name, body, origin, isMainFrame, popup, openerTabID in
       passwords?.handlePopupScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, popup: popup, openerTabID: openerTabID)
     }
-    app.runtime.onPopupDocumentLoadStarted = { [weak passwords] popup in passwords?.popupDidNavigate(popup) }
+    app.runtime.onPopupDocumentLoadStarted = { [weak passwords, weak app] popup in
+      passwords?.popupDidNavigate(popup)
+      // Open-app questions the popup's previous document asked: Cancel, wherever they show.
+      guard let app else { return }
+      for presenter in app.allWindows.map(\.modals) + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
+        presenter.popupNavigated(popup)
+      }
+    }
     app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     let engine = app.engine
