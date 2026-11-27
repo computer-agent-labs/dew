@@ -202,7 +202,6 @@ extension UISuites {
     // Past the column's edge only the page shows: the window's pixels there match the page's further along the same line.
     s.test("workspace row: the sidebar dragged narrower than its narrowest shows nothing past its edge, its corner buttons too",
            requires: shell.union([.captures])) { ctx in
-      if !E2EMotionFrames.isTwin { try ctx.skip("the AppKit app's: today's SwiftUI app is being retired") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)

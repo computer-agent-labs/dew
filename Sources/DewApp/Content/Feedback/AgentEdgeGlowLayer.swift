@@ -4,7 +4,7 @@ import CoreImage.CIFilterBuiltins
 import DewCore
 import QuartzCore
 
-// The glow's look and its Core Animation layer, shared with the AppKit twin; today's SwiftUI host
+// The glow's look and its Core Animation layer, shared with the AppKit twin (docs/app-ui.md); today's SwiftUI host
 // (`AgentEdgeGlowLayer`) and the card shape's path are in AgentEdgeGlowLayer+SwiftUI.swift, the twin's path in
 // Sources/DewTwin/Shell/AgentEdgeGlowLayer+Twin.swift.
 

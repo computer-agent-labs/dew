@@ -230,7 +230,6 @@ extension UISuites {
     s.test("popover glass: a fresh + menu's glass points its tip where its outline does, every time it opens",
            requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
-      if !E2EMotionFrames.isTwin { try ctx.skip("today's app's popover isn't read this way (PopoverGlassProbe.tipCheck)") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let previousScheme = app.preferences.colorScheme

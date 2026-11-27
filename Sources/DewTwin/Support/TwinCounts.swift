@@ -146,7 +146,7 @@ enum TwinCounts {
   }
 
   /// The first two frames of Dew's own code in a stack (the app's binary, DewCore, DewEngine; past AppKit, the system's,
-  /// Swift's thunks and this file's own swaps), demangled and short: who asked. `make twin` doesn't strip, so internal and
+  /// Swift's thunks and this file's own swaps), demangled and short: who asked. a Debug `make build` doesn't strip, so internal and
   /// private functions keep their names; a small one inlined into its caller (a `didSet`) reads as that caller. A frame
   /// far past its nearest symbol (a stripped build) says so with its offsets (`name+0x…@0x…`, in the binary).
   nonisolated static func callers(_ addresses: [NSNumber]) -> String {

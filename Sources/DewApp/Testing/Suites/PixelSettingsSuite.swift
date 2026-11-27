@@ -506,7 +506,6 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         px.app.actions.archiveWorkspace(ws)
         // A fixed age, so every run says the same ("archived 3 days ago").
         ws.archivedTimestamp = Date().addingTimeInterval(-3 * 86_400 - 3_600)
-        await E2EAXDump.prime()
         for look in PixelSettings.looks {
           await px.setLook(look)
           px.env.modals.present(.archivedWorkspaces)
@@ -576,7 +575,6 @@ final class PixelSettings {
       let content = NSRect(x: screen.frame.minX + 20, y: screen.frame.minY + 40, width: 1200, height: 680)
       w.setFrame(w.frameRect(forContentRect: content), display: true)
     }
-    if E2EAXDump.enabled { await E2EAXDump.prime() }
     await ctx.sleep(0.5)
     ctx.log("pixel: window content \(w.contentView?.bounds.size ?? .zero)")
   }

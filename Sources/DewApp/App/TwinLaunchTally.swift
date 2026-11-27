@@ -6,8 +6,8 @@ import QuartzCore
 /// 91 ms of the first layout, with nothing yet saying where). Parts nest (a row's layout holds its favicon's), so the
 /// lines overlap; they say where the time is, not a sum. Off, each mark is one `Bool` check.
 ///
-/// Here, beside `LaunchMarks`, so the list's table (TabListTable.swift, in both apps) can mark its parts too; only the
-/// twin prints them; today's app stops them unprinted at its root's first layout (`LaunchMarks.rootLaidOut`).
+/// Here, beside `LaunchMarks`, so the list's table (TabListTable.swift) can mark its parts too; the root prints them at
+/// its first layout (`TwinRootView`).
 enum TwinLaunchTally {
   // Main thread only (`begin` gives 0 elsewhere), so these need no lock.
   nonisolated(unsafe) private static var on = LaunchMarks.printing
@@ -21,13 +21,6 @@ enum TwinLaunchTally {
     let ms = (CACurrentMediaTime() - start) * 1000
     let old = totals[name] ?? (0, 0)
     totals[name] = (old.ms + ms, old.calls + 1)
-  }
-
-  /// Tallying stops without printing (today's app, whose first layout says nothing of these parts).
-  static func stop() {
-    guard Thread.isMainThread else { return }
-    on = false
-    totals = [:]
   }
 
   /// Prints the parts, busiest first, once; tallying stops.

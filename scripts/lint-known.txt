@@ -2,8 +2,6 @@
 # They print as "known" on every run and don't fail it. Take a line off when its fix lands; lint notes a line that
 # matches nothing any more. One entry per finding: list a repeated line once per copy.
 
-# This ⌥ check has no pointer-action mark yet; it stays known here until it gets one.
-DewApp/Modals/Design/ModalSearchList.swift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)
 
 # Rule 12 (the right panel opens and closes outside an animated transaction): the same hazard as ⌘→'s lost closes on
 # macOS 26, kept on purpose where it lost nothing there (measured on the
@@ -14,6 +12,5 @@ DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) {
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { previous.rightPanel.hideExtensionSidePanel() }
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { active.rightPanel.showExtensionSidePanel(id) }
 DewApp/DewAgent/Chat/DewAgentChatController+Agent.swift: withAppAnimation(.fastSnap) {
-DewApp/Shell/ShellChrome.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
-# Rule 12 in the AppKit app's split handle: a drag let go under the minimum (its spring), as today's app's above.
+# Rule 12 in the split handle: a drag let go under the minimum (its spring).
 DewTwin/Shell/TwinSplitHandle.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {

@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The fan's views (each card's place and depth while it slides) are in WorkspaceOverviewFan+SwiftUI.swift, so the
-// AppKit twin compiles its timing without SwiftUI; the twin moves its cards itself
+// AppKit twin (docs/app-ui.md) compiles its timing without SwiftUI; the twin moves its cards itself
 // (TwinWorkspaceOverview's CardView).
 
 /// The Workspaces sheet's opening fan: the sheet's first frame shows this window's card, the other cards in view right

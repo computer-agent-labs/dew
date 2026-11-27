@@ -6,7 +6,7 @@ import ObjectiveC
 import os
 
 // Its SwiftUI half (`e2eAppearsActive()`) is E2EScreenshotsAppearActive+SwiftUI.swift: kept apart so the AppKit twin
-// compiles the switch, whose AppKit answers its views read as they are.
+// (docs/app-ui.md) compiles the switch, whose AppKit answers its views read as they are.
 
 /// `--e2e-screenshots-appear-active` (run-e2e.sh `--screenshots-appear-active`): a screenshot run in background mode draws
 /// Dew as it looks in front. In background mode Dew is never the active app, so AppKit and SwiftUI draw the inactive look

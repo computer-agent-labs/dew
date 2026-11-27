@@ -17,8 +17,7 @@ import AppKit
 /// macOS 27 has no such referee: AppKit's symbol image there isn't SwiftUI's (a point wider or narrower, more
 /// ink), so its table (`symgen … frames`, then `fit27.py` against SwiftUI on screen) carries SwiftUI's own layout of each
 /// symbol instead (`Frame`): the frame SwiftUI gives it and the outline's place in that frame. The twin shows the symbol
-/// in SwiftUI's frame, not AppKit's image, with nothing to check it against at run time (a drift guard checks it
-/// against SwiftUI on screen). Where SwiftUI draws a picture instead
+/// in SwiftUI's frame, not AppKit's image, with nothing to check it against at run time. Where SwiftUI draws a picture instead
 /// of a shape (11, 13 and 17 pt at every weight there, and the symbols the table marks), the twin's bitmap is the outline
 /// filled in that frame, not AppKit's image.
 ///

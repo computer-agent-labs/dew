@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The twin's window root (RootView.swift's, in AppKit and Core Animation): the frame, the page
+/// The twin's window root (RootView.swift's, in AppKit and Core Animation; docs/app-ui.md): the frame, the page
 /// cards, and the state plumbing RootView's modifiers did (the palette's inputs, the panes' pages, the window's title and
 /// appearance). Laid out from `ShellGeometry`, as RootView is.
 ///

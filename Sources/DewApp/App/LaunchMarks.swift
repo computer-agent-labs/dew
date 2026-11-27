@@ -70,9 +70,8 @@ enum LaunchMarks {
   static func rootLaidOut() {
     guard isOn, !rootDone else { return }
     rootDone = true
-    // The twin printed its launch tally just before; today's app only stops it (`TwinLaunchTally`, main thread only).
+    // The root printed its launch tally (`TwinLaunchTally`) just before.
     mark("root.firstLayout")
-    TwinLaunchTally.stop()
     DispatchQueue.main.async {
       LaunchMarks.mark("root.firstTurnDone")
       MainActor.assumeIsolated { LaunchMarks.stepTotals("atFirstTurnDone") }

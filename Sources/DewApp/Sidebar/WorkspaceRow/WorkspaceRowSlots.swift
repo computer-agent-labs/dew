@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The workspace row's slot plan (moved out of WorkspaceRowContent.swift): SwiftUI-free, so the AppKit twin
-// shares it.
+// (docs/app-ui.md) shares it.
 
 /// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), every icon in the same 28 pt
 /// cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places

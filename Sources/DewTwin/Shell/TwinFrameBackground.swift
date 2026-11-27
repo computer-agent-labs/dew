@@ -4,7 +4,7 @@ import DewCore
 /// The window's frame behind the cards (LiquidGlass.swift's `FrameBackground`, in AppKit): Apple's Liquid Glass in the
 /// window's corners with the theme's frame colour inside it at `frameGlassFillOpacity` (macOS 26+, not in full screen),
 /// else the solid frame colour. The same glass as SwiftUI's `.glassEffect(.regular)`: the twin's glass spike measured
-/// them pixel-identical.
+/// them pixel-identical (docs/app-ui.md).
 ///
 /// In Magic + focus mode with the chrome hidden (`focusGlass`), it fades (slowSmooth) to the accent at 35 % in Liquid
 /// Glass: on the glass frame the frame colour fades out under it; on a solid frame the glass comes in behind the colour as

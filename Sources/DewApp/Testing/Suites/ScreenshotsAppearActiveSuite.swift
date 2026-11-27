@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 // Its SwiftUI half (the controlActiveState probe) is ScreenshotsAppearActiveSuite+SwiftUI.swift, the twin's
-// ScreenshotsAppearActiveSuite+Twin.swift: kept apart so the AppKit twin compiles the suite.
+// ScreenshotsAppearActiveSuite+Twin.swift: kept apart so the AppKit twin (docs/app-ui.md) compiles the suite.
 
 /// `--e2e-screenshots-appear-active` (`E2EScreenshotsAppearActive`): the same captures in front and in background mode,
 /// to compare (explicit: `screenshots-appear-active/front*` in a foreground run, `…/background*` in background mode,

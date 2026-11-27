@@ -229,10 +229,7 @@ final class SelfTestSuites: E2ESuiteProvider {
           v.rebuildArea()
           await E2EInput.move(to: NSPoint(x: p.x + CGFloat(i), y: p.y), in: w)
         }
-        let carried = E2EMotionFrames.isTwin
-        ctx.expectEqual(v.events, Array(repeating: "entered", count: carried ? 1 : 6),
-                        carried ? "the same area again carries the hover on: entered once, no exit to a removed one"
-                                : "each area entered once, no exit to a removed one")
+        ctx.expectEqual(v.events, ["entered"], "the same area again carries the hover on: entered once, no exit to a removed one")
         // A tracking area doesn't keep its owner: the test's cleanup holds it until the end.
         let other = E2EHoverProbeOwner(name: "other", into: v)
         ctx.onCleanup { withExtendedLifetime(other) {} }

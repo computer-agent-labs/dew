@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import ImageIO
 
-// A freed page's last picture (PageComebackOverlay.swift shows it): kept apart so the AppKit twin
+// A freed page's last picture (PageComebackOverlay.swift shows it): kept apart so the AppKit twin (docs/app-ui.md)
 // shares it.
 
 final class ComebackPictureNSView: NSView {

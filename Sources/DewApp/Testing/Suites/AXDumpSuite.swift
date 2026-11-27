@@ -63,7 +63,8 @@ private final class AXDumpRun {
 
   init(_ ctx: E2EContext) { self.ctx = ctx }
 
-  var appKind: String { NSClassFromString("Dew.TwinSidebar") != nil ? "twin" : "today" }
+  /// The app the dump is of (once one of two; kept so the files read the same).
+  let appKind = "appkit"
   /// The accessibility API walk only when this app is already trusted for Accessibility: `AXIsProcessTrusted()` asks
   /// nothing, but an AXUIElement call from an untrusted app can raise macOS's permission prompt on a bare test Mac. Never
   /// `AXIsProcessTrustedWithOptions` with the prompt option. Untrusted: no ax-* files, the ns-* walk only.

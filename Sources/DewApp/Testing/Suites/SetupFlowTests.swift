@@ -1338,14 +1338,7 @@ extension DewAccountSuites {
         }
       }
       ctx.log("Tab walk: \(walked)")
-      // Today's SwiftUI focus isn't the window's first responder nor the app's focused accessibility element (every read
-      // is "none" there): the walk can only be read where the stops are views.
-      // In the AppKit app the stops are views, so a walk read as none is a broken Tab there, not an unreadable focus.
-      let appKit = NSClassFromString("Dew.TwinSidebar") != nil
-      guard appKit || walked.contains(where: { $0 != "none" }) else {
-        ctx.log("the focus can't be read in this app: the Tab walk isn't checked")
-        return
-      }
+      // The stops are views, so a walk read as none is a broken Tab, not an unreadable focus.
       let start = try ctx.unwrap(walked.firstIndex { $0.contains("Back") }, "Tab reaches Back")
       let round = (0..<expected.count).map { walked[(start + $0) % walked.count] }
       ctx.expect(walked.count >= start + expected.count && zip(round, expected).allSatisfy { $0.contains($1) },

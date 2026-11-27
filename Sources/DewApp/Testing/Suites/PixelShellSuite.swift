@@ -17,7 +17,7 @@ import MachO
 final class PixelShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel", explicitOnly: true) { s in
-      s.summary = "Pixel sweep captures: run in both apps, diffed with pixel_diff.py"
+      s.summary = "Pixel sweep captures: two runs (main and a change) diffed with pixel_diff.py"
       PixelShell.add(s)
     }]
   }
@@ -335,8 +335,8 @@ enum PixelShell {
   static func hookRenderBox() {
     guard !renderBoxHooked else { return }
     renderBoxHooked = true
-    // Only where RenderBox is already loaded (today's app, through SwiftUI; the twin under DEW_TWIN_RENDER=renderbox):
-    // the twin's default never loads it, and the suite mustn't either ("twin: no RenderBox by default").
+    // Only where RenderBox is already loaded (under DEW_TWIN_RENDER=renderbox): the default never loads it, and the suite
+    // mustn't either ("twin: no RenderBox by default").
     guard dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW | RTLD_NOLOAD) != nil else { return }
     guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
     func stops(_ count: Int, _ colors: UnsafeRawPointer, _ locations: UnsafePointer<Double>) -> String {
@@ -478,9 +478,8 @@ enum PixelShell {
       return ctx.expect(shown != nil, "the New Page backdrop (\(what)) shows the look's dithered picture (\(art.image.width)x\(art.image.height))",
                         "no visible layer with the picture's bitmap covers \(frame); layers with contents there: \(layersWithContents(window, frame))")
     }
-    // The twin's public route (its default; `DEW_TWIN_RENDER`) draws the same bytes with its own Metal shader into a
-    // surface: a plain layer with contents at the backdrop's frame, no RBLayer. A pair run hands the variable to today's
-    // app too, which still draws through RenderBox: either passes then.
+    // The public route (the default; `DEW_TWIN_RENDER`) draws with its own Metal shader into a surface: a plain
+    // layer with contents at the backdrop's frame, no RBLayer.
     if twinRoute != "renderbox", !hasRenderBoxBackdrop(window, frame) {
       var shown: String?
       func find(_ l: CALayer) {
@@ -638,8 +637,8 @@ enum PixelShell {
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
   }
 
-  /// The twin's render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
-  /// `TwinRenderPath`). Today's app ignores it and draws through RenderBox.
+  /// The render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
+  /// `TwinRenderPath`).
   static var twinRoute: String {
     let vars = ProcessInfo.processInfo.environment
     return vars["DEW_TWIN_RENDER"] ?? vars["DEW_TWIN_GRADIENT"] ?? "public"
@@ -852,7 +851,7 @@ enum PixelShell {
     // (`DEW_TWIN_RENDER=renderbox`, `TwinRenderPath`). After a New Page (its gradient) and the page cards (their shadow
     // slices) have drawn, the twin hasn't touched RenderBox: its two ways in mark the process (`DEW_TWIN_RENDERBOX_TOUCHED`)
     // and the gradient's runtime RBLayer class doesn't exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads
-    // it into every AppKit process (a 10-line AppKit app included). Today's app draws with it through SwiftUI: logged.
+    // it into every AppKit process (a 10-line AppKit app included).
     // The setup preview's New Page backdrop is the other way to the gradient, so setup is opened to its
     // Look step (the preview drawn) before the check, too.
     s.test("twin: no RenderBox by default", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
@@ -877,20 +876,16 @@ enum PixelShell {
       ctx.log("render: setup page \(system.model.page.rawValue), preview \(E2EViewFrames.frame("setup.preview", in: r.w).map { "\($0)" } ?? "-")")
       let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
       let loaded = images.contains { $0.contains("/RenderBox.framework/") }
-      let module = String(reflecting: PixelShellSuites.self).split(separator: ".").first.map(String.init) ?? ""
-      let isTwin = NSClassFromString("\(module).TwinRootView") != nil
       let touched = ProcessInfo.processInfo.environment["DEW_TWIN_RENDERBOX_TOUCHED"] ?? getenv("DEW_TWIN_RENDERBOX_TOUCHED").map { String(cString: $0) }
       let gradientLayerClass = NSClassFromString("TwinSwiftUIGradientLayer") != nil
       let asked = twinRoute
-      ctx.log("render: \(isTwin ? "twin" : "today's app"), route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
+      ctx.log("render: route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
               + "twin touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
-      if isTwin {
-        if asked == "renderbox" {
-          ctx.expect(touched != nil, "the twin's renderbox arm went through RenderBox")
-        } else {
-          ctx.expect(touched == nil, "the twin never touched RenderBox (route \(asked))", touched ?? "")
-          ctx.expect(!gradientLayerClass, "the twin made no RenderBox layer class (route \(asked))")
-        }
+      if asked == "renderbox" {
+        ctx.expect(touched != nil, "the renderbox arm went through RenderBox")
+      } else {
+        ctx.expect(touched == nil, "the app never touched RenderBox (route \(asked))", touched ?? "")
+        ctx.expect(!gradientLayerClass, "the app made no RenderBox layer class (route \(asked))")
       }
       r.app.onboarding = nil
       SetupSnapshots.undo()

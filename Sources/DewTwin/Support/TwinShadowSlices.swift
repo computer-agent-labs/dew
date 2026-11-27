@@ -8,8 +8,7 @@ import Foundation
 /// scaled layer), and those levels showed at every card's corners. The table holds today's own bytes, so the public route
 /// reads it first and blurs on its own only for a slice it doesn't carry (another radius, scale or macOS).
 ///
-/// The bytes are the GPU's: the table is made on the Macs the twin is checked on (a Mac on 26, another on 27), and
-/// a drift guard compares it with SwiftUI's live slice there.
+/// The bytes are the GPU's: the table is made on the Macs the app is checked on (one for 26, another for 27).
 enum TwinShadowSlices {
   /// The running macOS major's table, if the app carries one.
   static let tableName: String? = {

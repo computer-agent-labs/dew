@@ -4,7 +4,7 @@ import Observation
 import QuartzCore
 
 // SwiftUI's side (the search field's Binding, the fan's slide and stop as SwiftUI animations) is in
-// WorkspaceOverviewState+SwiftUI.swift, so the AppKit twin compiles the sheet's state without
+// WorkspaceOverviewState+SwiftUI.swift, so the AppKit twin (docs/app-ui.md) compiles the sheet's state without
 // SwiftUI; the twin's side of the fan is Sources/DewTwin/Modals/WorkspaceOverviewState+Twin.swift.
 
 /// The Workspaces sheet's own state (`WorkspaceOverviewModalView`): its search, where the keys are, and the page

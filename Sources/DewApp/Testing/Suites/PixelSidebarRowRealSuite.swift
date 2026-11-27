@@ -5,8 +5,8 @@ import AppKit
 import DewCore
 
 /// Pixel sweep, area sidebar-row, the rows that need a real screen (real pointer hover,
-/// tooltips over a window, focus, real glass, 2x): run on a test Mac with `--twin` and `--release` on the
-/// same commit. Same capture names as `pixel-sidebar-row` (`artifacts/pixel/sidebar-row/real-<surface>/<state>/…`), so
+/// tooltips over a window, focus, real glass, 2x): run in the foreground on a Mac with a screen, two runs (main and a
+/// change) on the same Mac. Same capture names as `pixel-sidebar-row` (`artifacts/pixel/sidebar-row/real-<surface>/<state>/…`), so
 /// pixel_diff.py pairs them. Explicit only: `pixel-sidebar-row-real`.
 final class PixelSidebarRowRealSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {

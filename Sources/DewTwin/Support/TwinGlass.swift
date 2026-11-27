@@ -5,7 +5,7 @@ import DewCore
 // `TwinGlassView`, and every blur material on a macOS 26+ path a `TwinMaterialView`: our own glass in every build, never
 // Apple's: `MaxGlassView` (our backdrop layer and filter chain), `MaxGlassMaterialView`
 // and, under the main window, `MaxGlassWallpaperView` (TwinRootView). Where ours can't draw (Reduce Transparency, or a
-// macOS without the private classes: `MaxGlass.drawsFlat`) each draws our flat colour. The lab (`make twin GLASS=lab`,
+// macOS without the private classes: `MaxGlass.drawsFlat`) each draws our flat colour. The lab (`make build GLASS=lab`,
 // `DEW_MAX_GLASS_LAB`) also reads the glass arms (`MaxGlass`): `--dew-glass=own|system|off|offall`,
 // `--dew-glass-backdrop=apple|wallpaper|live|plain` (⌃⌥⌘G cycles), `--dew-glass-strict`, `--dew-glass-proof=`,
 // `--dew-glass-census=`, `--dew-glass-test=`; its Apple's glass is marked APPLE-ARM.

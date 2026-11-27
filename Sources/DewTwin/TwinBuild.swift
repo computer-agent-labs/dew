@@ -1,9 +1,7 @@
 import Foundation
 
-/// The AppKit twin of Dew: this build's app has no SwiftUI.
+/// The AppKit twin of Dew (docs/app-ui.md): this build's app has no SwiftUI.
 enum TwinBuild {
-  static let isTwin = true
-
   /// Printed once at launch, so a measuring run can prove which arm it ran: the twin,
   /// whether the frame's glass is on (`DEW_TWIN_BARE=1` turns it off), and which route draws what today's app
   /// draws with RenderBox (`DEW_TWIN_RENDER`, `TwinRenderPath`: the New Page gradient and the card shadow's slices).

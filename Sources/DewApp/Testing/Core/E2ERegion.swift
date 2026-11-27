@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 // Process-start and screen-region helpers (moved out of UIEmptyWorkspaceTests.swift): SwiftUI-free, so the AppKit twin
-// shares it.
+// (docs/app-ui.md) shares it.
 
 enum E2EProcessStart {
   /// Process start time (kinfo_proc), for "how long after launch" logs.

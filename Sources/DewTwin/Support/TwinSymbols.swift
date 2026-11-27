@@ -400,8 +400,8 @@ enum E2EViewFramesTwin {
   /// that became Stop) no longer reports its old id. Ids it got from other places stay (a view can carry two), and so do
   /// ids from the same place in the same run-loop turn (a loop giving one view several ids).
   ///
-  /// An id Help's guides may point at (`UIAnchors.catalogue`) is a `.uiAnchor` in today's app (UIAnchorCatalogueTests
-  /// checks the two sets are the same): tagged under one, the view is tagged in every build, as `anchor` does.
+  /// An id Help's guides may point at (`UIAnchors.catalogue`): tagged under one, the view is tagged in every build, as
+  /// `anchor` does.
   ///
   /// A setup button keeps the id in every build as its `focusKey`: a list made again gives the focus to the new view with
   /// the same id.

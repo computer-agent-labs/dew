@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 // Window helpers the `ui` suites share (kept out of any one suite's file, so a suite the AppKit twin leaves out for now
-// doesn't take them with it).
+// doesn't take them with it: docs/app-ui.md).
 extension UISuites {
   /// Puts the window clear of the screen's edges. A dev copy can come up filling the screen (its frame is restored
   /// from whichever copy ran last), and with the top bar's last button in the screen's top right corner the hover

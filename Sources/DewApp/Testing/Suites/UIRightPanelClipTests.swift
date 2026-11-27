@@ -869,7 +869,7 @@ extension UISuites {
 /// with the glass side view, recorded (a screen recording without `--in-process-gpu`; window captures with it). Per toggle:
 /// the time from the ⌘→ to the first frame that moves (the main card's red edge), the frames over the slide that came late
 /// (more than 1.5 display frames after the last) and the longest gap, the main thread's CPU from the ⌘→ to the slide's end
-/// (its time per frame of the slide too), the root's SwiftUI layouts, and the pages' Chromium resizes. Logged as medians and
+/// (its time per frame of the slide too), the root's layouts, and the pages' Chromium resizes. Logged as medians and
 /// worst cases for before / after comparisons; checks only that frames were recorded. Its own suite, run only when named
 /// (`uiperf-right-panel`): about two minutes, for comparisons, not in every `ui` run.
 final class UIRightPanelPerfSuites: E2ESuiteProvider {
@@ -950,13 +950,14 @@ extension UISuites {
         let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
         await ctx.sleep(0.2)
         ShellPerfCounters.reset()
+        let layoutsAtKey = SidebarCellCounters.rootLayouts
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let key = ProcessInfo.processInfo.systemUptime
         let cpuAtKey = RightPanelFrames.mainThreadCPU()
         app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
         await ctx.sleep(1.0)
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-        let layouts = ShellPerfCounters.rootContents, resizes = ShellPerfCounters.pageResizes
+        let layouts = SidebarCellCounters.rootLayouts - layoutsAtKey, resizes = ShellPerfCounters.pageResizes
         let frames: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
           await stream.stop().map { ($0.time, $0.image, $0.contentScale) }
         } else {

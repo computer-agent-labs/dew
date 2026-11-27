@@ -3,7 +3,7 @@
 #endif
 import Foundation
 
-// A JSON attachment, shared with suites the AppKit twin compiles (DewAgentReadComparisonSuite,
+// A JSON attachment, shared with suites the AppKit twin compiles (docs/app-ui.md: DewAgentReadComparisonSuite,
 // HindsightSuite), apart from RealWorldSuite.swift and HeavySitesPerfSuite.swift, which wait in the twin.
 
 extension E2EContext {

@@ -459,16 +459,12 @@ extension UISuites {
         }
         let card = try ctx.unwrap(last, "its card")
         let paneFrame = container.convert(container.bounds, to: nil)
-        if E2EMotionFrames.isTwin {
-          // Up to 460 pt (`TwinModalButtonRow.widestCard`).
-          ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= 461, "widened past its own width, up to 460",
-                     "\(card.width)")
-          // Its title on one line, unless it needs more than the 460 pt card (this host does: wrapped in the widest card).
-          let title = try ctx.unwrap(UIAnchors.frame("contentModal.title", in: w), "its title")
-          ctx.expect(title.height < 40 || card.width >= 459, "its title on one line, or the card at its widest", "\(title.height) in \(card.width)")
-        } else {
-          ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "today's app: the card at its own width", "\(card.width)")
-        }
+        // Up to 460 pt (`TwinModalButtonRow.widestCard`).
+        ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= 461, "widened past its own width, up to 460",
+                   "\(card.width)")
+        // Its title on one line, unless it needs more than the 460 pt card (this host does: wrapped in the widest card).
+        let title = try ctx.unwrap(UIAnchors.frame("contentModal.title", in: w), "its title")
+        ctx.expect(title.height < 40 || card.width >= 459, "its title on one line, or the card at its widest", "\(title.height) in \(card.width)")
         ctx.expect(paneFrame.insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the grown pane", "card \(card), pane \(paneFrame)")
         ctx.expect(abs(paneFrame.width - card.width - 2 * PopupCardMetrics.margin) <= 1.5, "the usual margin each side",
                    "pane \(paneFrame.width), card \(card.width)")

@@ -80,11 +80,16 @@ FILES = {
     "server/test/fixtures/dew-agent-show-schema.json": "{}\n",
     # The classes the readers map names.
     **{f"Tests/DewCoreTests/Readers/{c}.swift": f"import XCTest\nfinal class {c}: XCTestCase {{}}\n" for c in (
-        "IconClipAuditTests", "DewAgentEngineTests", "DewAgentUITests",
+        "SettingsSearchSourceTests", "DewAgentEngineTests", "DewAgentUITests",
         "FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests",
         "SettingsSearchSourceTests", "AgentBridgeTests", "AgentRunTests", "AgentThreadsTests")},
     # The app: compiled by no unit test, read by the source scans and the Help tests.
     "Sources/DewApp/Sidebar/SidebarView.swift": "struct SidebarView {}\n",
+    "Sources/DewTwin/Sidebar/TwinSidebar.swift": "final class TwinSidebar {}\n",
+    # The AppKit code DewCore compiles (Sources/DewTwinCore), and its folder's tests.
+    "Sources/DewTwinCore/MaxGlass/GlassRim.swift": "struct GlassRim {\n  func edge() {}\n}\n",
+    "Tests/DewCoreTests/MaxGlass/GlassRimTests.swift": (
+        "import XCTest\nfinal class GlassRimTests: XCTestCase {\n  func testIt() { GlassRim().edge() }\n}\n"),
     "Sources/DewApp/Resources/Help/split-view.md": "# Split view\n",
     "Sources/DewApp/Resources/AppIcon.png": "png\n",
     # The engine: one header the engine tests include, one they don't.
@@ -172,12 +177,12 @@ class SelectorTests(unittest.TestCase):
         self.assertIn("no test maps to it", why[0])
 
     def test_a_reader_class_no_test_declares_runs_everything(self):
-        os.remove("Tests/DewCoreTests/Readers/IconClipAuditTests.swift")
+        os.remove("Tests/DewCoreTests/Readers/SettingsSearchSourceTests.swift")
         self.base = self.commit("scan test gone")
         self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
         verdict, _, why = self.run_selector()
         self.assertEqual(verdict, "ALL")
-        self.assertIn("no test declares DewCoreTests/IconClipAuditTests", why[0])
+        self.assertIn("no test declares DewCoreTests/SettingsSearchSourceTests", why[0])
 
     def test_any_new_file_inside_a_unit_target_runs_everything(self):
         for path in ("Sources/DewCore/Search/Spelling.swift", "Tests/DewCoreTests/Search/SpellingTests.swift"):
@@ -209,19 +214,19 @@ class SelectorTests(unittest.TestCase):
 
     def test_an_app_only_change_runs_only_what_reads_it(self):
         self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
+        self.write("Sources/DewTwin/Sidebar/TwinSidebar.swift", "final class TwinSidebar { var x = 1 }\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
 
-    def test_an_appkit_app_change_runs_only_the_source_scans_and_its_build_files_nothing(self):
-        self.write("Sources/DewTwin/Shell/TwinShell.swift", "final class TwinShell { var x = 1 }\n")
-        self.write("Sources/DewTwinCore/TwinCore.swift", "enum TwinCore { static let y = 2 }\n")
-        self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+    def test_dewtwincore_is_compiled_into_dewcore(self):
+        self.write("Sources/DewTwinCore/MaxGlass/GlassRim.swift", "struct GlassRim {\n  func edge() { }\n}\n")
+        verdict, classes, _ = self.run_selector()
+        self.assertEqual(verdict, "SOME")
+        self.assertIn("DewCoreTests/GlassRimTests", classes)
         self.base = self.git("rev-parse", "HEAD").strip()
-        for path in ("twin.yml", "Config/Twin.xcconfig", "Config/twin-main-ledger.txt", "Config/twin-waiting.txt"):
-            self.write(path, "# more\n")
-        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.write("Config/Dew.xcconfig", "// more\n")
-        self.assertEqual(self.run_selector()[0], "ALL", "today's app's own build settings still run everything")
+        self.write("Sources/DewTwinCore/Palette+AppKit.swift", "extension Int {}\n")
+        verdict, _, why = self.run_selector()
+        self.assertEqual(verdict, "ALL")
+        self.assertIn("new inside a unit target", why[0])
 
     def test_an_app_resource_runs_nothing_and_a_help_page_runs_its_readers(self):
         self.write("Sources/DewApp/Resources/AppIcon.png", "png2\n")

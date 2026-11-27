@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// The palette's colours as plain values, for the port rule: a view reads them through a
+/// The palette's colours as plain values, for the port rule (docs/app-ui.md): a view reads them through a
 /// value-compared `TwinObservation` (`TwinPaletteColors.observe`) into a stored copy and lays out and draws from that
 /// copy, never from the @Observable palette. A palette write that changes none of them lays nothing out.
 struct TwinPaletteColors: Equatable {

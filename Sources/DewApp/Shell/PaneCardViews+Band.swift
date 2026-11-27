@@ -3,7 +3,7 @@ import DewCore
 import QuartzCore
 
 // The toolbar band's Core Animation fill (moved out of PaneCardViews.swift): it draws a `PaneToolbarTint`, SwiftUI's in
-// today's app and the AppKit twin's own, through the members both have.
+// today's app and the AppKit twin's own (docs/app-ui.md), through the members both have.
 
 final class ToolbarBandFillView: NSView {
   struct Look: Equatable {

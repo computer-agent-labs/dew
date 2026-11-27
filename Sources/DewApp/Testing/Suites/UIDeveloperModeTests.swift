@@ -215,7 +215,7 @@ extension UISuites {
           let t0 = ProcessInfo.processInfo.systemUptime
           env.run(.toggleLeftPanel)
           // Long enough for the move at the speeds set now (Slow motion's too).
-          let wait = Motion.duration(1.2) * Motion.developerClockFactor
+          let wait = Motion.duration(1.2) * prefs.developerSlowMotion.lengthFactor
           await ctx.sleep(wait)
           let samples = (sampler?.stop() ?? []).filter { $0.time >= t0 }
           env.run(.toggleLeftPanel)
@@ -240,12 +240,11 @@ extension UISuites {
         ctx.log("the sidebar hid in \(Int(normal * 1000)) ms at Normal, \(Int(slower * 1000)) ms at 4× slower")
         if normal > 0 { ctx.expect(slower > normal * 2.5, "4× slower: the sidebar's move plays longer", "\(normal) s → \(slower) s") }
 
-        // Slow motion alone (Animation speed back at Normal): the same move about 4× longer. Today's app's sidebar is a
-        // SwiftUI move (`withAppAnimation`): SwiftUI's clock takes Slow motion (`Motion.developerClockFactor`); the AppKit
-        // app's is Core Animation, slowed by the window's clock. Never both (that would be about 16×).
+        // Slow motion alone (Animation speed back at Normal): the same move about 4× longer. The sidebar's move is Core
+        // Animation, slowed by the window's clock, once (not also through `Motion`, which would be about 16×).
         env.run(DeveloperSpeed.Control.animationSpeed.commandID(.normal))
         env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
-        ctx.expectEqual(Motion.developerClockFactor, 4, "SwiftUI's clock 4× slower")
+        ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 0.25, "the window's clock 4× slower")
         let slowMotion = try await hideSidebar("sidebar-slow-motion-4x")
         ctx.log("the sidebar hid in \(Int(slowMotion * 1000)) ms with Slow motion 4× slower")
         if normal > 0 {
@@ -274,7 +273,6 @@ extension UISuites {
         app.setBoolPreference(.developerMode, false)
         try await ctx.waitUntil("Normal", timeout: 3) { app.services.developer.slowMotion.count == 0 }
         ctx.expectEqual(Motion.developerFactor, 1, "Dew's moves as designed")
-        ctx.expectEqual(Motion.developerClockFactor, 1, "SwiftUI's clock as designed")
         ctx.expectEqual(DeveloperWindowClock.rootLayer(of: w)?.speed, 1, "the window's clock")
         ctx.expect(app.services.runtime.onBrowserAttached == nil, "nothing watches new pages")
         app.setBoolPreference(.developerMode, true)

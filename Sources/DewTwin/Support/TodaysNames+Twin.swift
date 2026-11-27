@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-// Today's names that live in product code there (SwiftUI files the twin leaves out), which the twin's own product code
-// and the suites both use. Kept out of Sources/DewTwin/Testing, which Release leaves out (Config/Twin.xcconfig), as today
-// keeps them out of Sources/DewApp/Testing (main e99161de3). Moved here as they were.
+// Names the SwiftUI app's product code declared (its files are gone), which the AppKit app's product code and the suites
+// both use. Kept out of Sources/DewTwin/Testing, which Release leaves out (project.yml's DEW_HARNESS_EXCLUDES_Release), as
+// Sources/DewApp/Testing is (main e99161de3). Moved here as they were; the rename retires them.
 
 // From SpeedSuiteNames+Twin.swift (the speed suites read these switches and counters; `TwinTabRow` feeds and
 // honours them, `TwinRootView` counts its root bodies).

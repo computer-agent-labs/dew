@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 // The lag suites' input and layout helpers (moved out of UILagTests.swift): SwiftUI-free, so the AppKit twin
-// shares it.
+// (docs/app-ui.md) shares it.
 
 @MainActor enum LagInput {
   /// A configured shortcut, pressed with its modifiers.

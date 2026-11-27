@@ -1,6 +1,6 @@
 # Dew
 
-Dew is a macOS browser on Chromium (CEF 154, Chrome-style browsers), with Chrome extensions working out of the box. The app is native Swift 6 (AppKit lifecycle and SwiftUI views) and targets macOS 15 or later on Apple silicon.
+Dew is a macOS browser on Chromium (CEF 154, Chrome-style browsers), with Chrome extensions working out of the box. The app is native Swift 6 (AppKit and Core Animation, no SwiftUI: docs/app-ui.md) and targets macOS 15 or later on Apple silicon.
 
 ## Build and run
 

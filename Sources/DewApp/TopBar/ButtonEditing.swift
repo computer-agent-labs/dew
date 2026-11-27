@@ -16,7 +16,7 @@ import Observation
 /// bars is always seen, so it removes the button. Where it lands comes from the bars' and buttons' frames, which they register here as laid out.
 ///
 /// The editor's state and its edits; its views (the buttons' −s, the panel, the outline) are in ButtonEditing+SwiftUI.swift,
-/// so the AppKit twin shares this.
+/// so the AppKit twin (docs/app-ui.md) shares this.
 @MainActor
 @Observable
 final class ButtonEditing {

@@ -1,6 +1,6 @@
 import AppKit
 
-// Moved from SidebarRowSupport.swift (no behaviour change): SwiftUI-free, so the AppKit twin shares it.
+// Moved from SidebarRowSupport.swift (no behaviour change): SwiftUI-free, so the AppKit twin (docs/app-ui.md) shares it.
 
 final class SidebarNSTextField: NSTextField {
   private let fieldFont: NSFont

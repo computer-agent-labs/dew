@@ -2,7 +2,7 @@ import DewCore
 import Foundation
 
 // Opening a shelf, apart from the Shelves sheet's SwiftUI (ShelvesModalView.swift), so the AppKit twin
-// shares it.
+// (docs/app-ui.md) shares it.
 
 enum ShelfOpening {
   /// Open: the shelf's pages as a folder in this workspace (`BrowserActions.openShelf`), its first page shown. Past

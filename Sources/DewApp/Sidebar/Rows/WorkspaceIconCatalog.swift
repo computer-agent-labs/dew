@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The workspace icon picker's emoji catalogue and custom-icon store (moved out of WorkspaceViews.swift): SwiftUI-free, so
-// the AppKit twin shares them.
+// the AppKit twin (docs/app-ui.md) shares them.
 
 extension AppState {
   /// A custom workspace icon: the image is copied into this launch's data folder, the open account's

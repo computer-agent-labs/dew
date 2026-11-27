@@ -3,7 +3,7 @@ import DewCore
 import Observation
 import ObjectiveC
 
-/// What replaces SwiftUI's update loop in the twin: a view reads the state it shows
+/// What replaces SwiftUI's update loop in the twin (docs/app-ui.md): a view reads the state it shows
 /// inside `read`; when any of it changes, `changed` runs once, later in the same run-loop turn, before AppKit lays out
 /// and Core Animation commits (as SwiftUI's graph update does), with the animation the change was made under
 /// (`TwinMotion.current` at the time of the change, the twin's transaction). Then it reads again.

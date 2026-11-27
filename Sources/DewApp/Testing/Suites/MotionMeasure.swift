@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 // The motion-length specs' measuring (MotionLengthSuite.swift, MotionLengthSidebarSuite.swift): SwiftUI-free, so the
-// AppKit twin, which builds the sidebar's spec, has it too.
+// AppKit twin (docs/app-ui.md), which builds the sidebar's spec, has it too.
 
 /// Fitting per-frame samples of a move (shared by the motion-length specs).
 @MainActor

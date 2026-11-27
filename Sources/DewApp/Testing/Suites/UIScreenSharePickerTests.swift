@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// The screen share picker (Chromium patch 0053) in the real app, both apps (`--in-twin`): a page's getDisplayMedia shows
+/// The screen share picker (Chromium patch 0053) in the real app: a page's getDisplayMedia shows
 /// Dew's picker; a page picked and shared reaches the page as a tab capture (no Screen Recording needed), both pages' rows
 /// carry the mark, another page's row offers "Share this page instead", and Stop on the shared page's row ends it. A
 /// window or a screen goes on to macOS's picker, which needs a click: a hand check.

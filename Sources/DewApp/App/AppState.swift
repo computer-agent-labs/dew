@@ -181,11 +181,10 @@ final class AppState {
   enum OverlayLayer { case toast, command, modal, raccoon, corner }
   /// Installs a specific deferred window overlay layer synchronously on first use.
   @ObservationIgnored var ensureOverlayLayer: (@MainActor (OverlayLayer) -> Void)?
-  /// Live browser pane containers and sidebar list container (pure `NSView` so shared with the twin), used by
-  /// `RootHostingView` and `LiveColumnHost` to skip redundant SwiftUI hover hit-testing over self-tracked AppKit/CEF areas.
+  /// The live browser panes' containers (`TwinPageCard` sets them): a page's pre-first-load cover, and where a page's
+  /// browser view goes.
   @ObservationIgnored weak var mainBrowserContainer: NSView?
   @ObservationIgnored weak var sideBrowserContainer: NSView?
-  @ObservationIgnored weak var tabListContainer: NSView?
   /// Synchronous flush for AppKit-backed shell views (`TwinUpdateCycle.shared.flush()`) after an engine-driven tab switch.
   @ObservationIgnored var flushShellUpdates: (@MainActor () -> Void)?
   /// Attaches an already-created primary tab's browser view synchronously into the main pane container before

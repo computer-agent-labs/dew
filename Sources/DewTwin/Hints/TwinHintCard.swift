@@ -342,7 +342,7 @@ private enum HintCardPlanner {
       let ink = HintInk.onCard(palette, colour: colour, increasedContrast: more)
       let showsDots = model.step != .finale
       if showsDots {
-        // The setup's dots, small (`TourStepDots`, `HintLook.dotStyle`'s default): this step a 24 pt bar in its colour.
+        // The setup's dots, small (`TourStepDots`): this step a 24 pt bar in its colour.
         var x = inset.x
         for i in 1...max(model.stepCount, 1) {
           let w: CGFloat = i == model.stepIndex ? 24 : 7

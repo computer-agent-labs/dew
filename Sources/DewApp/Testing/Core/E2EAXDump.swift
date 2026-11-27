@@ -18,31 +18,6 @@ enum E2EAXDump {
   /// `DEW_E2E_PIXEL_AXAPI=1` as well: the accessibility API walk beside it (`apiText`, `.axapi.txt`), slower.
   static let apiEnabled = ProcessInfo.processInfo.environment["DEW_E2E_PIXEL_AXAPI"] == "1"
 
-  private static var primed = false
-
-  /// Has this app's accessibility built as for an assistive client, once per run: SwiftUI makes its elements only after
-  /// one asks (the `axdump` suite's note), so today's in-process tree is empty until then. One accessibility API query of
-  /// this app's windows and their children, from another thread, when the app is trusted for Accessibility (the hosts'
-  /// dev id is). `AXIsProcessTrusted()` asks nothing. Never in the AppKit twin: its views are elements from the start, and
-  /// an in-process query is answered on the asking thread, so the twin's main-actor `isAccessibilityElement` ran off the
-  /// main thread and stopped the app.
-  static func prime() async {
-    guard !primed, !E2EMotionFrames.isTwin, AXIsProcessTrusted() else { return }
-    primed = true
-    let pid = getpid()
-    await Task.detached {
-      let app = AXUIElementCreateApplication(pid)
-      AXUIElementSetMessagingTimeout(app, 3)
-      var windows: CFTypeRef?
-      guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &windows) == .success,
-            let list = windows as? [AXUIElement] else { return }
-      for window in list {
-        var children: CFTypeRef?
-        _ = AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &children)
-      }
-    }.value
-  }
-
   /// The view under `point` (window coordinates) and its superviews up to the window's content: each one's class, alpha,
   /// its layer's opacity and whether that layer is in its superview's layer tree (a hover fade that didn't reach a label).
   static func alphaChain(at point: NSPoint, in window: NSWindow) -> [String] {

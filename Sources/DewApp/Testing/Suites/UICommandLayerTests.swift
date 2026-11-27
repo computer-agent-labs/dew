@@ -375,12 +375,9 @@ extension UISuites {
       try await settings(true)
       _ = await rest(at: away, "under Settings, away", wait: 0)
       expectDark(await rest(at: NSPoint(x: back.midX, y: back.midY), "under Settings", wait: 1.5), "under Settings")
-      // The AppKit app: no hand there either. Today's app still shows it (the pill's cursor rect isn't under the root's
-      // modal cover, only Back's own `covered` is): logged there, not asked.
+      // No hand there either.
       let pillUnder = await rest(at: pillAt, "the title pill under Settings", wait: 0).pointer
-      if E2EMotionFrames.isTwin {
-        ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
-      }
+      ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
       try await settings(false)
       await expectLit("once Settings closes")
       // Lit (just above) as Settings opens over it: the next move, 3 pt, ends it.

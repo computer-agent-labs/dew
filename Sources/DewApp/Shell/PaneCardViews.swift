@@ -2,9 +2,8 @@ import AppKit
 import DewCore
 import QuartzCore
 
-// The page cards' AppKit and Core Animation views (the cards themselves are SwiftUI, PaneCards.swift): the engine page's
-// clip container, Peek's edges and cut-back mask, the toolbar band's fill, the page-top probe and the presentation
-// cover. Apart from PaneCards.swift so the AppKit twin shares them.
+// The page cards' AppKit and Core Animation views (the cards themselves are TwinPageCard): the engine page's clip
+// container, Peek's edges and cut-back mask, the toolbar band's fill, the page-top probe and the presentation cover.
 
 /// A layer cut back behind a Peek: a rounded mask `inset` in on every side of its area (the layer's bounds, or the pane
 /// the layer is the top of), closing in and opening out on the Peek's spring in Core Animation, so the render server

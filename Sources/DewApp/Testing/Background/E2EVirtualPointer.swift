@@ -144,7 +144,7 @@ enum E2EVirtualPointer {
     var now: [ObjectIdentifier: (NSTrackingArea, NSView)] = [:]
     if let window = NSApp.window(withWindowNumber: windowNumber), let root = window.contentView?.superview ?? window.contentView {
       let point = window.convertPoint(fromScreen: location)
-      if E2EMotionFrames.isTwin { installMissingAreas(root) }
+      installMissingAreas(root)
       collect(root, at: point, in: window, key: wouldBeKeyWindow(), into: &now)
     }
     // Exits first, then entries, then moves (AppKit's order for a move from one area to another).
@@ -156,8 +156,8 @@ enum E2EVirtualPointer {
       }
       // An AppKit-app view replaced the area while the pointer was in it (`updateTrackingAreas` making a new one): the
       // replacement takes the hover over, so it carries on inside, or gets the exit the dropped one can't. Without this
-      // such a view never heard the pointer leave (a pill, a fanned toast stack, a lit row stayed). Not in today's app
-      // (`isAppKitAppView`).
+      // such a view never heard the pointer leave (a pill, a fanned toast stack, a lit row stayed). The app's own
+      // views only (`isAppKitAppView`).
       guard let view = entry.view.view, isAppKitAppView(view), let window = view.window,
             let successor = successor(of: entry.area, on: view) else { continue }
       let key = ObjectIdentifier(successor)
@@ -231,12 +231,9 @@ enum E2EVirtualPointer {
   }
   private static let asked = NSHashTable<NSView>.weakObjects()
 
-  /// A view the two passes above touch: in the AppKit app only, one of its own classes, not the system's (AppKit's), the
-  /// engine's, or SwiftUI's or built on it. Never in today's app: there, its hovers stopped (rows, popovers, the create menu never
-  /// lit), its views wanting a new entry for each area they swap in. Each class is classified once (every view is asked on
-  /// every posted move).
+  /// A view the two passes above touch: one of the app's own classes, not the system's (AppKit's), the engine's, or
+  /// SwiftUI's or built on it. Each class is classified once (every view is asked on every posted move).
   private static func isAppKitAppView(_ view: NSView) -> Bool {
-    guard E2EMotionFrames.isTwin else { return false }
     let id = ObjectIdentifier(type(of: view))
     if let known = appKitAppClasses[id] { return known }
     let bundle = Bundle(for: type(of: view)).bundlePath
