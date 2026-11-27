@@ -617,11 +617,11 @@ final class TwinTitlePill: NSView {
     app.localProjects.state(for: tab.url).flatMap { LocalProjectChipLabel.make($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
-  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' an icon each, the
-  /// others' their own.
+  /// A button's room: the project's from its label (`TitleBarPill.situationalWidth`), the extensions' a place each and
+  /// a little after (`TwinExtensionPillCluster.width(places:)`, wider than buttons), the others' their own.
   private func width(of button: PillButton, _ s: Shown) -> CGFloat {
     if button == .project, let label = s.project { return LocalProjectButtonMetrics.width(label, errors: s.projectErrors) }
-    if button == .extensions { return CGFloat(s.extensionPlaces) * Self.iconWidth }
+    if button == .extensions { return TwinExtensionPillCluster.width(places: s.extensionPlaces) }
     return button.width
   }
 
@@ -666,7 +666,8 @@ final class TwinTitlePill: NSView {
     let projectWidth = projectLabel(tab: tab, app: app).map { LocalProjectButtonMetrics.width($0, errors: app.localProjects.errors.count(for: tab)) } ?? 0
     let situational = (live.pageWidthFitFactor != nil ? 1 : 0) + (live.hasVideo ? 1 : 0) + (app.passwords?.showsKeyButton(tabID: tab.id) == true ? 1 : 0)
       + (AppExtras.topBar?.showsTranslator(on: tab, app: app) == true ? 1 : 0)
-    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1) + extensionPlaceCount(app)) * iconWidth + projectWidth
+    let right = CGFloat(situational + (foldable(app).isEmpty ? 0 : 1)) * iconWidth
+      + TwinExtensionPillCluster.width(places: extensionPlaceCount(app)) + projectWidth
     return left + 10 + ButtonFit.titleMinimum + (crumb ? ButtonFit.breadcrumbMinimum : 0) + right
   }
 
