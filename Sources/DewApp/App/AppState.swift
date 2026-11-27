@@ -397,6 +397,14 @@ final class AppState {
     rightPanel.showing && !rightPanel.showHover && rightPanel.sideViewType == .sideWebView && currentWorkspace?.secondaryTab != nil
   }
 
+  /// A pane of this window draws `tab` by its own rules (`refreshDisplayedTabs`): the main pane (an applet over it wins),
+  /// or the side pane while the split screen shows a page (not Dew Agent or another panel). A mini-window's page handed back
+  /// keeps its questions only where it will show.
+  func panesWouldShow(_ tab: BrowserTab) -> Bool {
+    guard !isClosed, !deferMainPaneUntilExternalLink || tab.liveState.cameFromOtherApp else { return false }
+    return mainPaneTab === tab || (splitScreenShowsSideTab && currentWorkspace?.secondaryTab === tab)
+  }
+
   // MARK: Swipe chain: the panes wait
 
   /// A quick chain of workspace swipes is under way: the sidebar
