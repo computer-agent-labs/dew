@@ -1551,15 +1551,30 @@ extension DewCommands {
     let verb = args.positionals.first?.lowercased()
     let held = app.services.needsYou.held
     // A held question is in no window: never "on top" (an accept mustn't find it by being first).
-    let centred = open.first { $0.presenter !== held && $0.presenter.current?.id == $0.modal.id }
-    // With no centred card up in its window, the newest corner card is on top; a bare `dew dialog ask`
-    // takes the newest one it can put to the person (not a device chooser or a file question, `askAboutPrompt`), else
-    // the newest, which says why.
     @MainActor func inCorner(_ question: OpenQuestion) -> Bool {
       question.presenter !== held && question.presenter.current == nil && question.presenter.isInCorner(question.modal)
     }
-    let askable = verb == "ask" ? open.first { inCorner($0) && Self.canPutToPerson($0.modal) } : nil
-    let onTop = centred ?? askable ?? open.first(where: inCorner)
+    // One a bare `dew dialog ask` can put to the person now: a site's permission, camera or microphone (not a device
+    // chooser or a file question, `askAboutPrompt`), its page known, its request watched, no banner already over that page.
+    @MainActor func askable(_ question: OpenQuestion) -> Bool {
+      Self.canPutToPerson(question.modal) && question.modal.watchedPrompt != nil
+        && question.tabID.map { presence.question(on: $0) == nil } == true
+    }
+    // On top, window by window, front first: its centred card, else its newest corner card
+    // (for a bare `dew dialog ask`, its newest one that can be put to the person). Else, for an ask, the newest corner
+    // card anywhere, which says why it can't.
+    let onTop: OpenQuestion? = {
+      var windows: [ModalPresenter] = []
+      for question in open where question.presenter !== held && !windows.contains(where: { $0 === question.presenter }) {
+        windows.append(question.presenter)
+      }
+      for presenter in windows {
+        let mine = open.filter { $0.presenter === presenter }
+        if let centred = mine.first(where: { $0.presenter.current?.id == $0.modal.id }) { return centred }
+        if let corner = mine.first(where: { inCorner($0) && (verb != "ask" || askable($0)) }) { return corner }
+      }
+      return verb == "ask" ? open.first(where: inCorner) : nil
+    }()
     // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
@@ -1572,8 +1587,19 @@ extension DewCommands {
       return Output(page == nil ? "nothing is asking" : "nothing is asking on that page", data: ["question": NSNull(), "questions": [Any]()])
     }
     let asker = asked.tabID.map(Self.shortID)
-    let (top, modals) = (asked.modal, asked.presenter)
+    let top = asked.modal
+    var modals = asked.presenter
     let name = Self.questionName(top)
+    /// After a wait (the person's page, the agent's access): that question, by id, where it is now (its page went to or
+    /// from a mini-window meanwhile). Gone, or held for the person in a needs-you card: nothing is answered.
+    @MainActor func current() throws -> ModalPresenter {
+      guard let owner = questionOwner(top.id, app) else { throw Failure("it isn't asking any more: \(name)") }
+      guard owner !== held else {
+        throw Failure("\(name) went to the person in a needs-you card meanwhile: only they answer it there",
+                      code: DewPermissionPrompts.personOnlyCode)
+      }
+      return owner
+    }
     // Held for the person in a needs-you card: listed, and turned down only as Dew's own uncounted no.
     if verb != nil, modals === held {
       guard ["dismiss", "deny", "cancel", "no"].contains(verb ?? "") else {
@@ -1606,6 +1632,7 @@ extension DewCommands {
       case .deny where verb == "button":
         // Its own Don't allow / Not now: turned down, as `deny` does.
         try await requireAgentAccess(toQuestion: top, in: modals)
+        modals = try current()
         modals.remove(id: top.id)
         ModalPresenter.answerDefault(top)
         return Output("dismissed: \(name)")
@@ -1618,7 +1645,7 @@ extension DewCommands {
     // Answering a page's question acts on the page: it waits for a page the person has, and then the question may be
     // theirs to have answered.
     if verb != nil, let asker = modals.asker(of: top), let summary = app.tab(asker), try await waitForPerson(summary) != nil,
-       !modals.owns(top.id) {
+       questionOwner(top.id, app) == nil {
       throw Failure("the person answered it while they had the page: \(name)")
     }
     switch verb {
@@ -1630,6 +1657,7 @@ extension DewCommands {
       return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
       try await requireAgentAccess(toQuestion: top, in: modals)
+      modals = try current()
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
@@ -1647,6 +1675,7 @@ extension DewCommands {
     case "dismiss", "deny", "cancel", "no":
       try await requireAgentAccess(toQuestion: top, in: modals)
       // That one, by id: after the wait something else may be on top (another agent's question).
+      modals = try current()
       modals.remove(id: top.id)
       // A permission is turned down for this time (Chrome's dismiss): nothing is kept for the site.
       ModalPresenter.answerDefault(top)
@@ -1657,12 +1686,18 @@ extension DewCommands {
       guard let button = request.buttons.first(where: { $0.title.lowercased() == title.lowercased() }) else {
         throw Failure("its buttons are \(request.buttons.map(\.title).joined(separator: ", "))")
       }
+      modals = try current()
       modals.remove(id: top.id)
       button.action()
       return Output("pressed \(button.title)")
     default:
       throw Failure("usage: \(Self.dialogUsage)", code: 2)
     }
+  }
+
+  /// Where question `id` is now, by id (a window, a mini-window, or held for the person): it moves with its page.
+  func questionOwner(_ id: String, _ app: AppState) -> ModalPresenter? {
+    questionPresenters(app).first { $0.owns(id) }
   }
 
   /// `dew dialog ask` can put this question to the person: a site's permission, camera or microphone (`askAboutPrompt`).

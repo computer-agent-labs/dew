@@ -122,5 +122,4 @@ extension DewCommands {
         || question.tabID.flatMap { app.library.tab(withID: $0)?.workspace } === workspace
     }
   }
-
 }
