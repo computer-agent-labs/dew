@@ -108,10 +108,14 @@ final class ModalPresenter {
     }
   }
 
+  /// The window draws a corner layer (today's app sets it, `MainWindowController.makeRootView`): without one (the AppKit
+  /// twin, until it's ported) every question stays centred.
+  static var hasCorner = false
+
   /// `modal` shows in the corner when presented for `tabID`: a kind that moves, not asked while a pop-up of its page is up
   /// (a pop-up's or Peek's questions stay on their surface).
   private func showsInCorner(_ modal: Modal, for tabID: UUID?) -> Bool {
-    guard Self.movesToCorner(modal) else { return false }
+    guard Self.hasCorner, Self.movesToCorner(modal) else { return false }
     guard let tabID else { return true }
     return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
   }

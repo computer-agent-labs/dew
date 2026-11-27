@@ -42,7 +42,7 @@ extension UISuites {
         }
       }
       @MainActor func cards() -> Int {
-        app.allWindows.reduce(0) { count, window in count + window.modals.stack.filter { if case .agentSwitch = $0 { true } else { false } }.count }
+        app.allWindows.reduce(0) { count, window in count + window.modals.all.filter { if case .agentSwitch = $0 { true } else { false } }.count }
       }
       @MainActor func question(_ what: String) async throws -> AgentSwitchQuestion {
         try await ctx.waitUntil("Dew asks (\(what))", timeout: 10) {

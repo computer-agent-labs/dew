@@ -17,6 +17,8 @@ extension MainWindowController {
   static func makeRootView(app: AppState) -> NSView {
     // The needs-you cards' own layer, made on demand (`ensureOverlayLayer(.corner)`).
     if makeCornerLayer == nil { makeCornerLayer = { root, anchor, app in NeedsYouCornerLayer.install(root: root, anchor: anchor, app: app) } }
+    // Pages' permission cards and agents' boxes go to that layer.
+    ModalPresenter.hasCorner = true
     let root = RootView()
       .environment(app)
       .environment(app.palette)

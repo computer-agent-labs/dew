@@ -71,7 +71,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       ctx.onCleanup {
         SystemPermission.statusOverride = [:]
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       @MainActor func note() -> NSRect? { E2EViewFrames.frame("modal.mediaCapture.macOSNote", in: w) }
       SystemPermission.statusOverride = [.camera: .denied, .microphone: .granted]

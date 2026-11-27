@@ -7,7 +7,7 @@ import DewEngine
 /// question answers it as "no".
 extension UISuites {
   func addSiteDeviceTests(_ s: E2ESuite) {
-    s.test("prompts: a site's device chooser is Dew's, over its page; dismissing it fails the site's request (patch 0018)",
+    s.test("prompts: a site's device chooser is Dew's, at the window's top right; dismissing it fails the site's request (patch 0018)",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       if DewEngineBootstrap.diagnostics(ctx.engine)["siteQuestions"] as? Bool != true {
         try ctx.envBlocked("this engine has no Chromium patch 0018 (device choosers and file access questions)")
@@ -17,9 +17,9 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Devices", tree: [("p", [])], urls: [try ctx.fixture("/dialogs/devices.html")])
       try await ctx.clickRow(d, w, tree["p"])
       let b = try await ctx.readyBrowser(d, w, tree["p"])
-      ctx.onCleanup { while app.modals.current != nil { app.modals.dismiss() } }
+      ctx.onCleanup { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }
       @MainActor func chooser() -> (any DeviceChooserRequest)? {
-        if case .deviceChooser(let r)? = app.modals.current { return r } else { return nil }
+        if case .deviceChooser(let r)? = app.modals.corner.last { return r } else { return nil }
       }
       _ = try await ctx.js(b, "(document.getElementById('usb').click(), true)", userGesture: true)
       try await ctx.waitUntil("Dew's device chooser shows", timeout: 10) { chooser() != nil }
@@ -27,17 +27,185 @@ extension UISuites {
       ctx.expect(!state.title.isEmpty, "it has Chromium's title", state.title)
       await ctx.sleep(0.4)
       ctx.capture(w, "device-chooser")
-      app.modals.dismiss()
+      ctx.expect(app.modals.current == nil, "nothing centred: it's a corner card")
+      app.modals.dismissNewest()
       let r = try await ctx.waitForJS(b, "window.__result.usb", timeout: 10)
       ctx.expect(r["ok"].bool == false && r["error"].string == "NotFoundError", "dismissed: the site's request fails", r.brief())
-      ctx.expect(app.modals.current == nil, "nothing is left over the page")
+      ctx.expect(app.modals.all.isEmpty, "nothing is left over the page")
+    }
+  }
+}
+
+extension UISuites {
+  /// A page's permission questions are cards at the
+  /// window's top right, the needs-you card's size: the page stays usable beside them, nothing answers by key, and an
+  /// answer waits out the double-click interval after the card comes up or moves.
+  func addCornerCardTests(_ s: E2ESuite) {
+    s.test("prompts: a site's permission and camera cards sit at the window's top right: no backdrop, the page takes clicks and keys beside them, a click in the cooldown is ignored, X dismisses; a dialog, a sign-in and a passkey stay centred over them",
+           timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try ctx.forgetSitePermissions([.geolocation, .notifications])
+      ctx.onCleanup {
+        try? ctx.forgetSitePermissions([.geolocation, .notifications])
+        try? ctx.forgetMediaPermission()
+      }
+      let tree = try await ctx.workspace(d, "Corner cards", tree: [("p", [])], urls: [try ctx.fixture("/agent/permissions.html")])
+      try await ctx.clickRow(d, w, tree["p"])
+      let b = try await ctx.readyBrowser(d, w, tree["p"], fixtureReady: false)
+      try await ctx.waitForJS(b, "document.readyState === 'complete' && typeof window.__answers === 'object'", timeout: 15)
+      let tabID = try ctx.unwrap(UUID(uuidString: tree["p"]), "the page")
+      ctx.onCleanup { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }
+      try await ctx.env.ensureForeground(w)
+      _ = try await ctx.js(b, "(window.__clicks = 0, window.__keys = [], document.addEventListener('mousedown', () => __clicks++), document.addEventListener('keydown', e => __keys.push(e.key)), 1)")
+      @MainActor func clicks() async -> Int { (try? await ctx.js(b, "__clicks").int) ?? -1 }
+      @MainActor func keys() async -> String { (try? await ctx.js(b, "__keys.join(',')").string) ?? "" }
+      @MainActor func answer(_ name: String) async -> String { (try? await ctx.js(b, "__answers.\(name) || ''").string) ?? "" }
+      @MainActor func corner(_ matches: (ModalPresenter.Modal) -> Bool) -> ModalPresenter.Modal? { app.modals.corner.last(where: matches) }
+      @MainActor func frame(_ part: String, _ modal: ModalPresenter.Modal) -> CGRect? { E2EViewFrames.frame("corner.\(part).\(modal.id)", in: w) }
+      @MainActor func click(_ rect: CGRect) async { await E2EInput.click(at: NSPoint(x: rect.midX, y: rect.midY), in: w) }
+      /// Its card once it stopped moving (read every 50 ms): its answers still wait out the guard then.
+      @MainActor func settled(_ modal: ModalPresenter.Modal) async throws -> CGRect {
+        var last: CGRect?
+        try await ctx.waitUntil("its card stops moving", timeout: 5, poll: 0.05) {
+          let now = frame("card", modal)
+          defer { last = now }
+          return now != nil && now == last
+        }
+        return try ctx.unwrap(last, "its card")
+      }
+      /// Past the guard (the double-click interval), the slide-in done.
+      @MainActor func pastGuard() async { await ctx.sleep(NSEvent.doubleClickInterval + 0.6) }
+      @MainActor func isLocation(_ modal: ModalPresenter.Modal) -> Bool {
+        if case .permission(let r, _) = modal { return r.kinds.contains(.geolocation) } else { return false }
+      }
+      ctx.log("double-click interval \(NSEvent.doubleClickInterval) s")
+
+      // 1. Location: a card at the top right, 350 wide; nothing centred, no backdrop.
+      _ = try await ctx.js(b, "(document.getElementById('locate').click(), 1)")
+      try await ctx.waitUntil("the location card", timeout: 10) { corner(isLocation).flatMap { frame("card", $0) } != nil }
+      let location = try ctx.unwrap(corner(isLocation), "the location question")
+      guard case .permission(let request, _) = location else { try ctx.fail("not a site's permission") }
+      let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
+      let card = try await settled(location)
+      // A press right after it stopped moving answers nothing (as Chromium's bubbles).
+      let refuse = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(copy.refuseTitle)", in: w), "its \(copy.refuseTitle)")
+      await click(refuse)
+      ctx.expect(app.modals.current == nil && !app.isAnyModalShowing, "nothing centred: no backdrop, no modal")
+      ctx.expect(abs(card.width - NeedsYouPlacement.width) < 1, "the needs-you card's width", "\(card.width)")
+      ctx.expect(card.midX > w.frame.width / 2 && card.midY > w.frame.height / 2, "in the top-right quadrant", "\(card) in \(w.frame.size)")
+      await ctx.sleep(0.3)
+      ctx.expect(app.modals.owns(location.id), "a click in the cooldown is ignored: still asking")
+      ctx.expectEqual(await answer("locate"), "", "and the page heard nothing")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "corner-location")
+      // 2. The page beside it takes clicks; the card takes its own, none reaching the page.
+      let before = await clicks()
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w)
+      try await ctx.waitUntil("the page took the click", timeout: 3) { await clicks() == before + 1 }
+      let title = try ctx.unwrap(frame("title", location), "its title")
+      await click(title)
+      await ctx.sleep(0.4)
+      ctx.expectEqual(await clicks(), before + 1, "a click on the card doesn't reach the page")
+      ctx.expect(app.modals.owns(location.id), "nor answers it")
+      // 3. Return and Esc go to the page (it has the keyboard) and answer nothing.
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w)
+      await E2EInput.press(.returnKey, in: w)
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("the page had the keys", timeout: 3) { let k = await keys(); return k.contains("Enter") && k.contains("Escape") }
+      ctx.expect(app.modals.owns(location.id), "Return and Esc answer nothing")
+      ctx.expectEqual(await answer("locate"), "", "the page still waits")
+      // 4. ✕: the person's dismissal.
+      await pastGuard()
+      await click(try ctx.unwrap(frame("dismiss", location), "its ✕"))
+      try await ctx.waitUntil("✕ dismissed it", timeout: 10) { await answer("locate") == "error 1" }
+      ctx.expect(app.modals.all.isEmpty, "the card went")
+
+      // 5. The camera, the same card; ✕ turns it down.
+      _ = try await ctx.js(b, "(document.getElementById('camera').click(), 1)")
+      @MainActor func isCamera(_ modal: ModalPresenter.Modal) -> Bool { if case .mediaCapture = modal { true } else { false } }
+      try await ctx.waitUntil("the camera card, or an answer", timeout: 10) {
+        let said = await answer("camera")
+        return corner(isCamera) != nil || !said.isEmpty
+      }
+      if let camera = corner(isCamera) {
+        let cameraCard = try await settled(camera)
+        ctx.expect(abs(cameraCard.width - NeedsYouPlacement.width) < 1 && cameraCard.midX > w.frame.width / 2 && cameraCard.midY > w.frame.height / 2,
+                   "the camera card at the top right, 350 wide", "\(cameraCard)")
+        ctx.expect(app.modals.current == nil, "nothing centred")
+        await ctx.sleep(0.4)
+        ctx.capture(w, "corner-camera")
+        await pastGuard()
+        await click(try ctx.unwrap(frame("dismiss", camera), "its ✕"))
+        try await ctx.waitUntil("turned down", timeout: 10) { await answer("camera") == "NotAllowedError" }
+      } else {
+        ctx.log("no camera question on this Mac: \(await answer("camera"))")
+      }
+
+      // 6. Its main button answers, past the guard: notifications, which only Chromium decides.
+      _ = try await ctx.js(b, "(document.getElementById('notify').click(), 1)")
+      @MainActor func isNotify(_ modal: ModalPresenter.Modal) -> Bool {
+        if case .permission(let r, _) = modal { return r.kinds.contains(.notifications) } else { return false }
+      }
+      try await ctx.waitUntil("the notifications card", timeout: 10) { corner(isNotify).flatMap { frame("card", $0) } != nil }
+      let notify = try ctx.unwrap(corner(isNotify), "the notifications question")
+      guard case .permission(let notifyRequest, _) = notify else { try ctx.fail("not a site's permission") }
+      _ = try await settled(notify)
+      await pastGuard()
+      let allowTitle = PromptCopy.permissionAnswers(canAllowOnce: notifyRequest.canAllowOnce).allowTitle
+      await click(try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(allowTitle)", in: w), "its \(allowTitle)"))
+      try await ctx.waitUntil("allowed", timeout: 10) { await answer("notify") == "granted" }
+      ctx.expect(app.modals.all.isEmpty, "answered once, the card went")
+      try ctx.forgetSitePermissions([.notifications])
+
+      // 7. A device chooser: the arrow keys go to the page, never pick a device; ✕ closes it.
+      let chooser = StandInChooser()
+      chooser.state = DeviceChooserState(title: "example.com wants to connect", options: [.init(name: "E2E Key"), .init(name: "E2E Pad")])
+      let device = ModalPresenter.Modal.deviceChooser(chooser)
+      app.modals.present(device, for: tabID)
+      try await ctx.waitUntil("the chooser's card", timeout: 5) { frame("card", device) != nil }
+      _ = try await settled(device)
+      await ctx.sleep(0.4)
+      ctx.capture(w, "corner-device")
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#plain", handle: b), in: w)
+      await E2EInput.press(.downArrow, in: w)
+      await E2EInput.press(.returnKey, in: w)
+      try await ctx.waitUntil("the page had the arrow", timeout: 3) { await keys().contains("ArrowDown") }
+      ctx.expect(chooser.answers.isEmpty && app.modals.owns(device.id), "no key picks or answers", "\(chooser.answers)")
+      await pastGuard()
+      await click(try ctx.unwrap(frame("dismiss", device), "its ✕"))
+      ctx.expectEqual(chooser.answers, ["dismiss"], "✕ is its safe answer")
+
+      // 8. A dialog, a sign-in and a passkey stay centred; the corner gives way to them, its input with it.
+      _ = try await ctx.js(b, "(document.getElementById('locate').click(), 1)")
+      try await ctx.waitUntil("the location card again", timeout: 10) { corner(isLocation).flatMap { frame("card", $0) } != nil }
+      let again = try ctx.unwrap(corner(isLocation), "the location question")
+      let spot = try await settled(again)
+      let frameView = try ctx.unwrap(w.contentView?.superview, "the window's frame view")
+      let layer = try ctx.unwrap(NeedsYouHostingView.find(in: frameView), "the corner layer")
+      @MainActor func takesClick(at rect: CGRect) -> Bool {
+        layer.hitTest(layer.superview?.convert(NSPoint(x: rect.midX, y: rect.midY), from: nil) ?? .zero) != nil
+      }
+      ctx.expect(takesClick(at: spot), "the card takes clicks in its frame")
+      _ = try await ctx.js(b, "(setTimeout(() => { window.__confirm = confirm('Stay?') }, 0), 1)")
+      try await ctx.waitUntil("the dialog, centred", timeout: 5) { if case .jsDialog? = app.modals.current { true } else { false } }
+      try await ctx.waitUntil("the corner gives way", timeout: 3) { frame("card", again) == nil && !takesClick(at: spot) }
+      ctx.expect(app.modals.owns(again.id), "the location question still waits under it")
+      app.modals.dismiss()
+      try await ctx.waitUntil("back once the dialog is answered", timeout: 5) { frame("card", again) != nil }
+      for (name, modal) in [("sign-in", ModalPresenter.Modal.httpAuth(StandInAuth())), ("passkey", .passkey(StandInPasskey()))] {
+        app.modals.present(modal, for: tabID)
+        ctx.expect(app.modals.current?.id == modal.id && !app.modals.isInCorner(modal), "a \(name) is centred")
+        try await ctx.waitUntil("the corner gives way to the \(name)", timeout: 3) { frame("card", again) == nil }
+        app.modals.remove(id: modal.id)
+      }
     }
   }
 }
 
 /// A device chooser's stand-in: `onClose` as the engine fires it when its page stops asking; its answers are recorded.
 @MainActor
-private final class StandInChooser: DeviceChooserRequest {
+final class StandInChooser: DeviceChooserRequest {
   var state = DeviceChooserState(title: "example.com wants to connect", options: [.init(name: "E2E Key")])
   var onChange: (@MainActor () -> Void)?
   var onClose: (@MainActor () -> Void)?
@@ -71,9 +239,10 @@ extension UISuites {
       let chooser = StandInChooser()
       main.present(.deviceChooser(chooser), for: tab)
       for modal in main.take(for: tab) { mini.present(modal, for: tab) }
-      ctx.expect(main.current == nil && mini.current != nil, "it moved with its page")
+      ctx.expect(main.all.isEmpty && !mini.all.isEmpty, "it moved with its page")
+      ctx.expect(mini.current == nil && mini.isInCorner(.deviceChooser(chooser)), "a corner card in the mini-window too")
       chooser.onClose?()
-      ctx.expect(mini.current == nil && main.current == nil, "the page stopped asking: it is gone from the window it moved to")
+      ctx.expect(mini.all.isEmpty && main.all.isEmpty, "the page stopped asking: it is gone from the window it moved to")
     }
 
     // The rule for page permissions: dew never allows one, whoever runs it.
@@ -107,7 +276,7 @@ extension UISuites {
           ctx.expectEqual(picked.status, DewPermissionPrompts.personOnlyCode, "naming a device doesn't pick it either")
           let asked = await dewArgs(["dialog", "ask"])
           ctx.expect(asked.status != 0 && asked.stderr.contains("they answer it in Dew"), "dew dialog ask isn't for it yet", asked.stderr)
-          ctx.expect(!answered() && app.modals.current?.id == modal.id, "nothing was answered and it's still up")
+          ctx.expect(!answered() && app.modals.all.last?.id == modal.id, "nothing was answered and it's still up")
           _ = app.modals.take(for: tabID)
         }
       }

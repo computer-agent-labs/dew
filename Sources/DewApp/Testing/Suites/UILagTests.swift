@@ -83,7 +83,7 @@ extension UISuites {
       let asking = try await ctx.workspace(d, "Asking", tree: [("q", []), ("r", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, asking["q"])
       let b = try await ctx.readyBrowser(d, w, asking["q"], fixtureReady: false)
-      @MainActor func asked() -> Bool { if case .permission = app.modals.current { return true } else { return false } }
+      @MainActor func asked() -> Bool { app.modals.all.contains { if case .permission = $0 { true } else { false } } }
       @MainActor func ask() async throws {
         _ = try await ctx.js(b, "(Notification.requestPermission(), true)", userGesture: true)
         try await ctx.waitUntil("the page's permission question shows", timeout: 5) { asked() }
@@ -105,7 +105,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       let switched = await ctx.poll(timeout: 2, interval: 0.01) { d.e2eCurrentWorkspaceID() == away.ws }
       ctx.expect(switched, "the tile click goes to its workspace with the question up")
-      ctx.expect(!asked() && app.modals.current == nil, "the question of the page left behind is gone")
+      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left behind is gone")
       let state = try? await ctx.js(b, "Notification.permission")
       ctx.expectEqual(state?.string, "default", "it was answered 'not now' (not allowed, not blocked)")
 
@@ -118,7 +118,7 @@ extension UISuites {
       try await ctx.clickRow(d, w, asking["r"])
       let rowSwitched = await ctx.poll(timeout: 3, interval: 0.01) { ctx.isDisplayed(d, w, asking["r"]) }
       ctx.expect(rowSwitched, "the row click goes to its page with the question up")
-      ctx.expect(!asked() && app.modals.current == nil, "the question of the page left is gone (row click)")
+      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left is gone (row click)")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
       // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the

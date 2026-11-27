@@ -39,7 +39,7 @@ extension UISuites {
         try await ctx.waitUntil("switched to the subpage", timeout: 3) { d.e2eActiveTabID() == child }
         return child
       }
-      @MainActor func asked() -> Bool { if case .externalProtocol? = app.modals.current { return true } else { return false } }
+      @MainActor func asked() -> Bool { app.modals.all.contains { if case .externalProtocol = $0 { true } else { false } } }
 
       try await ctx.step("the subpage asks \"Open FaceTime?\"; Go! opens it, the subpage closes and the page is back") {
         let child = try await openAppLinkSubpage()

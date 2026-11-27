@@ -136,6 +136,12 @@ final class NeedsYou {
   /// Each window's card frames, in its window's top-left coordinates (`dew ui` input landing there is refused).
   @ObservationIgnored var cardFrames: [Host: [CGRect]] = [:]
 
+  /// The look renderer's cards (E2E, `ui/needs-you look`): drawn as the live ones are, newest first, with nothing behind
+  /// them but what `lookAsks` gives their controls; empty in use.
+  var lookCards: [Entry] = []
+  /// An agent's ask a look card draws its controls from (by the card's id).
+  @ObservationIgnored var lookAsks: [String: AgentAsk] = [:]
+
   /// The notification decisions made (E2E: "card, no notification"), newest last: the ask and whether one went up.
   @ObservationIgnored private(set) var gateLog: [(id: String, posts: Bool)] = []
 
@@ -237,7 +243,7 @@ final class NeedsYou {
     _ = revision
     guard host == self.host else { return [] }
     let asks = liveAsks().filter { !$0.reach.isOnScreen() }.map(\.entry)
-    return (heldEntries + asks).filter { !closedByPerson.contains($0.id) }.sorted { $0.created > $1.created }
+    return (heldEntries + asks + lookCards).filter { !closedByPerson.contains($0.id) }.sorted { $0.created > $1.created }
   }
 
   /// The chats' asks, read from where each lives now, with where each is answered: an outside agent's Dew ask in its

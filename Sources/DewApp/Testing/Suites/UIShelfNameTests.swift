@@ -23,7 +23,7 @@ extension UISuites {
         // Shelves is the command layer's modal (`env.modals`), not one of the page's questions (`app.modals`): left
         // open, the next test's keys went to it.
         env.modals.dismiss()
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
         DemoContent.clearShelves(app: app)
         app.preferences.colorScheme = scheme
         app.updatePalette()
@@ -32,7 +32,7 @@ extension UISuites {
       @MainActor func title() -> String? { library.shelfItem(recipes.id)?.title }
       @MainActor func shelfTitles() -> [String] { library.shelves.map(\.title) }
       @MainActor func open(_ rows: ShelvesModalView.ScenarioRows) async throws {
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
         await ctx.sleep(0.3)
         ShelvesModalView.scenarioRows = rows
         env.modals.present(.shelves)

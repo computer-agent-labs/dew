@@ -1557,7 +1557,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         step("the WebKit page is open")
         @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
           app.allWindows.map(\.modals).flatMap { presenter in
-            presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+            presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
           }
         }
         @MainActor func answer(_ decision: PermissionDecision, remember: Bool) throws {
@@ -1981,7 +1981,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   /// The page's questions up in any window (Download multiple files).
   @MainActor static func downloadQuestions(_ app: AppState, _ tab: BrowserTab) -> [(ModalPresenter, ModalPresenter.Modal)] {
     app.allWindows.map(\.modals).flatMap { presenter in
-      presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+      presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
     }
   }
 

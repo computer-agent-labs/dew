@@ -1527,12 +1527,13 @@ extension DewCommands {
     // A held question is in no window: never "on top" (an accept mustn't find it by being first).
     let centred = open.first { $0.presenter !== held && $0.presenter.current?.id == $0.modal.id }
     // With no centred card up in its window, the newest corner card is on top; a bare `dew dialog ask`
-    // takes the newest one it can put to the person (a device chooser or a file question it can't, `askAboutPrompt`).
-    let corner = open.first { question in
+    // takes the newest one it can put to the person (not a device chooser or a file question, `askAboutPrompt`), else
+    // the newest, which says why.
+    @MainActor func inCorner(_ question: OpenQuestion) -> Bool {
       question.presenter !== held && question.presenter.current == nil && question.presenter.isInCorner(question.modal)
-        && (verb != "ask" || Self.canPutToPerson(question.modal))
     }
-    let onTop = centred ?? corner
+    let askable = verb == "ask" ? open.first { inCorner($0) && Self.canPutToPerson($0.modal) } : nil
+    let onTop = centred ?? askable ?? open.first(where: inCorner)
     // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil

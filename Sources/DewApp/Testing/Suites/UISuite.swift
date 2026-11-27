@@ -1128,6 +1128,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A site's device chooser is Dew's own (UISiteDeviceTests.swift, patch 0018)
       addSiteDeviceTests(s)
       addSiteDeviceMoveTests(s)
+      addCornerCardTests(s)
 
       // MARK: A site's passkey with a phone or a security key is Dew's own card (UIPasskeyTests.swift, patch 0029)
       addPasskeyTests(s)

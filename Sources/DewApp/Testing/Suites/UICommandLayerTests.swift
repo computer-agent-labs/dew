@@ -41,7 +41,7 @@ extension UISuites {
         system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
         tab.locked = false
         if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       system.env.setMappingMode(.modern)
       _ = try await ctx.js(b, "(window.__downs = 0, document.addEventListener('mousedown', () => { window.__downs++ }, true), true)")
@@ -180,7 +180,7 @@ extension UISuites {
       await ctx.sleep(0.6)
       ctx.onCleanup {
         system.env.modals.dismiss()
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       let controls = [("All workspaces", try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")),
                       ("sidebar toggle", try await ctx.visibleControl("topbar.sidebarToggle", in: w, "sidebar toggle"))]
@@ -252,7 +252,7 @@ extension UISuites {
         Cover(name: "a question", open: {
           app.modals.present(.confirmation(ConfirmationRequest(title: "Hover under modals", message: "A question over the shell.",
                                                                icon: "questionmark.circle", buttons: [.init(title: "OK", style: .main) {}])))
-        }, close: { while app.modals.current != nil { app.modals.dismiss() } }),
+        }, close: { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }),
       ]
       @MainActor func open(_ cover: Cover) async throws {
         cover.open()
@@ -289,7 +289,7 @@ extension UISuites {
       let rowLit = await ctx.poll(timeout: 2) { app.sidebar.hover.tab?.id == tabID }
       ctx.log("under a page's question: the page's row hovered \(rowLit)")
       ctx.expect(rowLit, "the page's row hovers under a page's question")
-      while app.modals.current != nil { app.modals.dismiss() }
+      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       try await ctx.waitUntil("the page's question closes", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.6)
 

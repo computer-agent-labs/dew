@@ -317,8 +317,9 @@ struct NeedsYouCard: View {
   @ViewBuilder private var content: some View {
     if let modal = needsYou.heldModal(entry) {
       CornerAnswers(modal: modal, idPrefix: "needsYou", answers: { answers }) { needsYou.answeredInCard(modal) }
-    } else if let ask = entry.ask, let thread = entry.thread,
-              let open = (NSApp.delegate as? AppDelegate)?.agentPermissions?.openAsk(id: ask, in: thread) {
+    } else if let open = needsYou.lookAsks[entry.id] ?? entry.ask.flatMap({ ask in
+      entry.thread.flatMap { (NSApp.delegate as? AppDelegate)?.agentPermissions?.openAsk(id: ask, in: $0) }
+    }) {
       NeedsYouAgentAsk(ask: open, answers: { answers })
     }
   }
@@ -694,9 +695,10 @@ private struct NeedsYouAgentAsk: View {
 
 private extension View {
   /// Answers wait out the double-click interval after the card comes up or moves: `appeared` is reset then.
-  func answerGuard(_ appeared: Binding<Date>) -> some View {
-    onAppear { appeared.wrappedValue = Date() }
-      .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(NeedsYouCornerView.coordinateSpace)).minY } action: { _ in
+  @MainActor func answerGuard(_ appeared: Binding<Date>) -> some View {
+    let space = NeedsYouCornerView.coordinateSpace
+    return onAppear { appeared.wrappedValue = Date() }
+      .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(space)).minY } action: { _ in
         appeared.wrappedValue = Date()
       }
   }
