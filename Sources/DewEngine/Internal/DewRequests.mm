@@ -633,7 +633,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   _prompt = nullptr;
   CefRefPtr<CefRequestContext> context = _context;
   CefString site(_origin.absoluteString.UTF8String);
-  CefPostTask(TID_UI, new DewPermissionBlockTask(^{
+  bool posted = CefPostTask(TID_UI, new DewPermissionBlockTask(^{
     const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
     CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
     if (CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before)) {
@@ -644,6 +644,10 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
     // nullptr: the site had no record; setting none removes the one this dismissal made.
     context->SetWebsiteSetting(site, CefString(), type, before);
   }));
+  if (!posted) {
+    // The UI thread is going away (engine shutdown): a plain dismissal.
+    prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+  }
 }
 
 - (void)dealloc {
