@@ -11,9 +11,6 @@ extension BrowserLibrary {
     return nil
   }
 
-  /// Adds an event at the end of a kept thread, and moves the thread's times: a message (the agent's or the person's)
-  /// moves `lastMessageAt`, anything moves `lastActivityAt`. Nil for a thread that isn't kept.
-  @discardableResult
   /// Another Mac's agent asks the person (`dew ask-human`) in `thread` and still waits (the thread's synced request is
   /// this one), with no answer sent from here yet: the ask's row (`OutsideThreadView`'s card, and a needs-you card while
   /// its chat isn't on screen). Answered here, it goes to that Mac, where the first answer wins.
@@ -25,6 +22,9 @@ extension BrowserLibrary {
     return ask
   }
 
+  /// Adds an event at the end of a kept thread, and moves the thread's times: a message (the agent's or the person's)
+  /// moves `lastMessageAt`, anything moves `lastActivityAt`. Nil for a thread that isn't kept.
+  @discardableResult
   public func addAgentThreadEvent(_ threadID: UUID, kind: AgentThreadEvent.Kind, author: AgentThreadEvent.Author, text: String,
                                   requestID: UUID? = nil, delivery: AgentThreadEvent.Delivery? = nil, id: UUID = UUID(),
                                   now: Date = Date(), fromMac: String? = nil) -> AgentThreadEvent? {
