@@ -376,11 +376,12 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
 
         @MainActor func card(_ name: String, _ shows: @escaping @MainActor (ModalPresenter.Modal) -> Bool, trigger: () async throws -> Void) async throws {
           try await trigger()
-          try await ctx.waitUntil("the \(name) card", timeout: 30) { app.modals.current.map(shows) == true }
+          // A corner card at the window's top right.
+          try await ctx.waitUntil("the \(name) card", timeout: 30) { app.modals.all.last.map(shows) == true }
           await ctx.sleep(0.6)  // its appearance
           ctx.capture(w, "webkit-\(name)")
-          app.modals.dismiss()  // answered no
-          try await ctx.waitUntil("\(name) card gone", timeout: 10) { app.modals.current.map(shows) != true }
+          app.modals.dismissNewest()  // answered no
+          try await ctx.waitUntil("\(name) card gone", timeout: 10) { !app.modals.all.contains(where: shows) }
         }
         @MainActor func fire(_ script: String) async throws { _ = try await b.evaluateJavaScript("setTimeout(() => { \(script) }, 0); true") }
 

@@ -271,9 +271,10 @@ extension UISuites {
         await expectHover("once \(cover.name) closes", true)
       }
       // A page's question leaves the shown sidebar usable (clicks go through its backdrop there): the sidebar's buttons
-      // and page rows hover as they take clicks; the top bar's don't.
+      // and page rows hover as they take clicks; the top bar's don't. A passkey: a site's permission is a corner card
+      // now, over no backdrop.
       let tabID = try ctx.unwrap(UUID(uuidString: ids["h"]), "the page")
-      app.modals.present(.permission(LongHostPermission(origin: URL(string: "https://hover.example/")), tabTitle: nil), for: tabID)
+      app.modals.present(.passkey(StandInPasskey()), for: tabID)
       try await ctx.waitUntil("the page's question shows", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
       ctx.expect(app.modals.current.map { app.leavesSidebarOpen($0) } == true, "a page's question, the sidebar shown")
