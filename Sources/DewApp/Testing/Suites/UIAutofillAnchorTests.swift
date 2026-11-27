@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+private final class Captured { var rect: NSRect?; var view: NSView? }
+
 /// The bug this guards: macOS's "Fill code … From Messages" bubble sat a sidebar's width left of the code field (a few
 /// points off with the sidebar closed). AppKit and SafariPlatformSupport place it from the focused view's frame (the
 /// engine's `InstallOneTimeCodeAnchorFix`). This runs that real code for the page view, with SafariPlatformSupport's
@@ -50,7 +52,6 @@ extension UISuites {
       let topLeft = unsafeBitCast(class_getMethodImplementation(platformClass, topLeftSel)!, to: TopLeft.self)
       let alignment = unsafeBitCast(class_getMethodImplementation(platformClass, alignmentSel)!, to: Alignment.self)
 
-      final class Captured { var rect: NSRect?; var view: NSView? }
       let captured = Captured()
       let capture: @convention(block) (AnyObject, NSRect, NSView, UInt, AnyObject?) -> Void = { _, rect, view, _, _ in
         captured.rect = rect

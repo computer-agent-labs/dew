@@ -1,6 +1,25 @@
 import AppKit
 import DewCore
 
+private struct Here {
+  var list: [TwinTabRow] = []
+  var previews: [TwinTabRow] = []
+  var swipes: [TwinWorkspaceSwipeView] = []
+}
+
+private struct Counted {
+  var view: ObjectIdentifier
+  var page: UUID
+  var readings: Int
+  var place: String
+}
+
+private struct Woken {
+  var list: [Counted] = []
+  var previews: [Counted] = []
+  var elsewhere: [Counted] = []
+}
+
 // The twin's speed checks (today's side is UIRowWakeTests+SwiftUI.swift: its rows are SwiftUI's, diffed by
 // SwiftUI, and its labels `Text`, so it has none of these to check):
 // - a `TwinLabel` measures its text once for what it's measured from, and again after its font, words or width change,
@@ -111,11 +130,6 @@ extension UISuites {
       try await ctx.waitUntil("no row hovered", timeout: 2) { space.liveState.hoveringTab == nil }
       // The row views of the test's pages in this window as they are in the view tree now (a row the table replaced is no
       // longer one of them): the list's, and the swipe's preview copies; and the swipe column, with the workspace row on.
-      struct Here {
-        var list: [TwinTabRow] = []
-        var previews: [TwinTabRow] = []
-        var swipes: [TwinWorkspaceSwipeView] = []
-      }
       @MainActor func here() -> Here {
         var out = Here()
         @MainActor func walk(_ view: NSView) {
@@ -166,17 +180,6 @@ extension UISuites {
       // rows of the test's workspace (counted), this window's preview copies of the test's pages (another view each;
       // checked to be the same two pages), and everything else (another window, its previews of the test's pages too,
       // another workspace or page: logged, not checked).
-      struct Counted {
-        var view: ObjectIdentifier
-        var page: UUID
-        var readings: Int
-        var place: String
-      }
-      struct Woken {
-        var list: [Counted] = []
-        var previews: [Counted] = []
-        var elsewhere: [Counted] = []
-      }
       let windowID = ObjectIdentifier(w), spaceID = space.id
       @MainActor func sorted(_ wakes: [ObjectIdentifier: TwinTabRow.Wake]) -> Woken {
         var out = Woken()

@@ -2,6 +2,8 @@ import AppKit
 import DewCore
 import DewEngine
 
+private final class Geometry { var worstGap: CGFloat = 0; var samples = 0 }
+
 /// Explicit-only before/after measurements on a private full-profile copy, in production GPU mode.
 /// Metrics contain counts/timings only. The fixture phases isolate the cost of Magic from real-site/network noise.
 final class MagicPerformanceSuites: E2ESuiteProvider {
@@ -137,7 +139,6 @@ final class MagicPerformanceSuites: E2ESuiteProvider {
     let frames = E2EFrameTimer()
     frames.start(on: window.contentView!)
     defer { frames.stop() }
-    final class Geometry { var worstGap: CGFloat = 0; var samples = 0 }
     let geometry = Geometry()
     let container = try ctx.unwrap(browser.view.superview, "page container")
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in

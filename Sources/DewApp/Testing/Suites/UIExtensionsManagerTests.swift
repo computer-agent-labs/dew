@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+private final class Loaded { var ids: [String] = [] }
+
 /// The Extensions panel (⌥E), design D (2026-11-19): the Popular page went; "+" offers the Chrome Web Store and,
 /// under a divider, Load unpacked…; an empty panel offers the Web Store alone (2026-11-20); the tiles sit about
 /// three a row with their pin on the tile, Passwords and the ad blocker on the grid's first two columns.
@@ -15,7 +17,6 @@ extension UISuites {
       let panel = app.rightPanel
       let (wasType, wasShowing, wasWidth) = (panel.sideViewType, panel.showing, panel.width)
       let root = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-tiles-\(UUID().uuidString)", isDirectory: true)
-      final class Loaded { var ids: [String] = [] }
       let box = Loaded()
       ctx.onCleanup {
         for id in box.ids { try? await model.uninstall(id) }

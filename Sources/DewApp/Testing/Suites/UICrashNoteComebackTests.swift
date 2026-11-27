@@ -2,6 +2,11 @@ import AppKit
 import DewCore
 import DewEngine
 
+private struct Frames: Decodable { var frames: Int; var usual: Double; var long: Int; var dropped: Int; var worst: Double }
+
+/// The main thread's longest gap between 2 ms timer fires while `work` runs (one capture), in ms.
+@MainActor private final class Probe { var last = 0.0, worst = 0.0 }
+
 /// The note after a crash (`CrashNoteCard`) and a freed page's comeback with its last picture
 /// (`PageComebackOverlay`). Screenshots in light and dark.
 extension UISuites {
@@ -229,7 +234,6 @@ extension UISuites {
       let frame = browser.view.convert(browser.view.bounds, to: nil)
       let middle = NSPoint(x: frame.midX, y: frame.midY)
       await ctx.sleep(2.5)  // its first picture (shown, no picture yet) is taken
-      struct Frames: Decodable { var frames: Int; var usual: Double; var long: Int; var dropped: Int; var worst: Double }
       @MainActor func frames(_ window: Double, scroll: Bool) async throws -> (Frames, captures: Int) {
         let before = comebacks.stats.captures
         _ = try await browser.evaluateJavaScript("window.__markFrames()")
@@ -300,8 +304,6 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let capturer = try ctx.unwrap(browser as? PagePictureCapturing, "engine takes pictures")
       await ctx.sleep(2)
-      /// The main thread's longest gap between 2 ms timer fires while `work` runs (one capture), in ms.
-      @MainActor final class Probe { var last = 0.0, worst = 0.0 }
       @MainActor func stall(_ work: @MainActor () async -> Void) async -> Double {
         let probe = Probe()
         probe.last = ProcessInfo.processInfo.systemUptime

@@ -1,6 +1,13 @@
 import AppKit
 import DewCore
 
+private final class Fake {
+  var frontmost = true, active = true, finder = true
+  var finderCalls = 0, deactivations = 0, logs: [String] = []
+  var pending: [(TimeInterval, @MainActor () -> Void)] = []
+  @MainActor func runPending() { let now = pending; pending = []; for (_, work) in now { work() } }
+}
+
 /// Proves the harness itself on plain AppKit views (runs with the mock engine or the real one):
 /// posted events reach local monitors, tracking loops and responders; capture/pixels, timing, frame pacing,
 /// environment guards, process metrics, fixture server, invariant checker and the timeout helper all work.
@@ -438,12 +445,6 @@ final class SelfTestSuites: E2ESuiteProvider {
       // Background mode keeps Dew in the background when macOS hands it the front (E2EBackgroundFront): the Finder takes
       // it from Dew, once; no Finder (or it's relaunching) → one deactivate; still active → left, logged; no loop.
       s.test("background: macOS handing Dew the front gets it back once (the Finder, else a deactivate), never in a loop") { ctx in
-        final class Fake {
-          var frontmost = true, active = true, finder = true
-          var finderCalls = 0, deactivations = 0, logs: [String] = []
-          var pending: [(TimeInterval, @MainActor () -> Void)] = []
-          @MainActor func runPending() { let now = pending; pending = []; for (_, work) in now { work() } }
-        }
         @MainActor func make(_ f: Fake) -> E2EBackgroundFront {
           E2EBackgroundFront(.init(isFrontmost: { f.frontmost }, isActive: { f.active },
                                    activateFinder: { f.finderCalls += 1; if f.finder { f.active = false; f.frontmost = false }; return f.finder },

@@ -2,6 +2,9 @@ import AppKit
 import ApplicationServices
 import DewCore
 
+/// `y`: the strip's bottom; `right`: how far its right edge is in from the window's.
+private struct Row { let label: String; let settings: NSRect; let y: CGFloat; let right: CGFloat }
+
 /// When Dew needs a switch in System Settings (camera, microphone, screen recording, Full
 /// Disk Access, a browser's data), the permission guide (`PermissionGuide`) opens the pane, sits beside System Settings'
 /// window saying what to do there, sees the grant by itself and goes on with what asked.
@@ -237,8 +240,6 @@ extension UISuites {
       let size = CGSize(width: PermissionGuide.stripWidth(in: NSRect(x: 0, y: 0, width: 715, height: 560)), height: 110)
       let gap = PermissionGuide.stripGap, inset = PermissionGuide.stripInset
       let lowest = visible.minY + inset   // as low as the strip goes: the inset above the Dock
-      /// `y`: the strip's bottom; `right`: how far its right edge is in from the window's.
-      struct Row { let label: String; let settings: NSRect; let y: CGFloat; let right: CGFloat }
       let rows = [
         Row(label: "room below", settings: NSRect(x: 100, y: 300, width: 715, height: 560), y: 300 - gap - 110, right: 0),
         Row(label: "just room", settings: NSRect(x: 100, y: lowest + 110 + gap, width: 715, height: 560), y: lowest, right: 0),

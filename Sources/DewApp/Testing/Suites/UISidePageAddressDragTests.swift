@@ -1,6 +1,12 @@
 import AppKit
 import DewCore
 
+/// Where a drag ends: on the drop area the app shows for it (read once it shows: the pane's card, or the split
+/// screen's drop area while it's closed), or at the path's last point.
+private enum Aim { case mainCard, sideCard, closedSplit }
+
+@MainActor private final class Seen { var items: [String] = [], done = false }
+
 /// A page's address in the top bar is its handle, the part you grab to drag:
 /// pulled by its title, the side page goes to Main and the main page to the split screen, in any direction the pointer
 /// sets off; pulled anywhere else on the bar, the window moves; clicked, the link opens to edit. Driven by real mouse
@@ -64,9 +70,6 @@ extension UISuites {
         await ctx.sleep(0.5)
       }
 
-      /// Where a drag ends: on the drop area the app shows for it (read once it shows: the pane's card, or the split
-      /// screen's drop area while it's closed), or at the path's last point.
-      enum Aim { case mainCard, sideCard, closedSplit }
       /// The middle of the drop area the app registered for `aim` (window points), once it shows.
       @MainActor func aimPoint(_ aim: Aim) -> NSPoint? {
         let frames = app.sidebar.dropFrames
@@ -244,7 +247,6 @@ extension UISuites {
         let title = try frame("topbar.title.\(sidePage.id.uuidString)")
         // Read and closed from inside the menu's tracking loop, on a common-mode timer, as `WebKitRoutingE2ETests`'s
         // context menus are (a task waiting outside it may not resume while the menu tracks).
-        @MainActor final class Seen { var items: [String] = [], done = false }
         let seen = Seen()
         let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
           guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }

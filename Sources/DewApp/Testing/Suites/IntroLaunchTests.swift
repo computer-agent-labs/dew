@@ -36,6 +36,8 @@ final class IntroLaunchSuites: E2ESuiteProvider {
   }
 }
 
+private struct Seen { var owner: String; var layer: Int; var bounds: CGRect; var first: Double; var last: Double; var ofCopy: Bool }
+
 @MainActor
 enum IntroLaunch {
   enum Kind: String {
@@ -234,7 +236,6 @@ enum IntroLaunch {
     // Watching starts before the copy is opened: the engine starts (and asks) before the intro's first frame.
     let mine = ProcessInfo.processInfo.processIdentifier
     let known = Set(windows().map(\.number))
-    struct Seen { var owner: String; var layer: Int; var bounds: CGRect; var first: Double; var last: Double; var ofCopy: Bool }
     var seen: [Int: Seen] = [:]
     var order: [Int] = []
     var lines: [String] = []

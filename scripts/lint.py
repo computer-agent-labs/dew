@@ -53,6 +53,13 @@
    time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
    new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
    without remaking the tables. Checked for the checkout's own tools.
+10. No harness function body declares a type (`struct`, `enum`, `class`, `actor`) under Sources/DewApp/Testing or
+   Sources/DewTwin/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
+   (Swift's emit-module job), and that job skips function bodies only when they declare no type, so one local
+   `final class Flag` kept a whole 3,000-line suite function, closures and all, in every build. Hoisting the suites'
+   102 local types took a one-line edit's emit-module, in today's app and the twin, from 50–110 s to 19–38 s (a test Mac,
+   2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
+   `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -145,6 +152,51 @@ HARNESS_ROOT = "DewApp/Testing/"
 # The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
 HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
 HARNESS_DEPTH = 2
+# 10. Local types in the harness: a type declaration, and a declaration that opens a type's scope (members inside it
+# aren't in a body). `class var`, `class func`, `class override func` and the like are members, not types.
+NOT_A_TYPE = r"(?!(?:var|let|func|subscript|init|override|required|convenience|final|dynamic|nonisolated)\b)"
+DECL_PREFIX = r"(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package|final|open|indirect|nonisolated|static)\s+)*"
+LOCAL_TYPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor)\s+" + NOT_A_TYPE + r"([A-Z_]\w*)")
+TYPE_SCOPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor|extension|protocol)\s+" + NOT_A_TYPE + r"[\w.]")
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def harness_local_types(rel, lines):
+    """Types declared inside a function, closure or accessor body in a harness file: (rel, line, code, why)."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    found = []
+    scopes = []  # (indent, opens a type's scope) of the code lines still open above
+    in_string = in_comment = False
+    for i, line in enumerate(lines):
+        if in_string:
+            in_string = line.count('"""') % 2 == 0
+            continue
+        if in_comment:
+            in_comment = "*/" not in line
+            continue
+        code = line.strip(WHITESPACES)
+        if code.startswith("/*"):
+            in_comment = "*/" not in code[2:]
+            continue
+        # Compiler directives (`#if`, `#endif`); a raw string's `#"""` is code, and opens the string below.
+        if not code or code.startswith("//") or re.match(r"#[A-Za-z]", code):
+            continue
+        ind = indent_of(line)
+        while scopes and scopes[-1][0] >= ind:
+            scopes.pop()
+        m = LOCAL_TYPE.match(line)
+        if m and scopes and not scopes[-1][1]:
+            found.append((rel, i + 1, code, f"a type declared inside a function body (`{m.group(2)}`): put it at file "
+                          "scope as `private`. Swift's emit-module skips a body only when it declares no type, so this "
+                          "body is type-checked in every build"))
+        scopes.append((ind, bool(TYPE_SCOPE.match(line))))
+        if code_of(line).count('"""') % 2 == 1:
+            in_string = True
+    return found
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -318,6 +370,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += panel_keys(rel, lines)
         findings += test_switches(rel, lines)
         findings += harness_depth(rel)
+        findings += harness_local_types(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -381,7 +434,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list).")
+                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
+                                                 "no type declared in a harness function body).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

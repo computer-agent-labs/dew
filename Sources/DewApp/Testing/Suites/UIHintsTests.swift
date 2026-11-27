@@ -1,6 +1,22 @@
 import AppKit
 import DewCore
 
+/// A switch a test flips (VoiceOver on or off, as Tips are told).
+private final class Flag { var on = false }
+
+/// One variant's film: its name, a running count for the captures' order, and the manifest.
+private final class TourFilm {
+  let variant: String
+  var n = 0
+  var lines: [[String: Any]] = []
+  /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
+  var video: E2EWindowFilm?
+  init(_ variant: String) { self.variant = variant }
+}
+
+/// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
+private enum TourWay { case showMe, own }
+
 /// Tips in the real app: a compact hint is a toast that never takes the keyboard, typing
 /// and modals hold a hint back, Tips off shows nothing, Reset tips starts over, a card hint shows in its panel beside
 /// its control and answers to clicks there, one teaching surface shows at a time, and the tour runs its five steps in
@@ -131,9 +147,6 @@ extension UISuites {
     @MainActor func footerTip(_ hints: HintSystem) -> HintCardModel? { hints.footerCard }
 
     @MainActor func cardPanel(_ w: NSWindow) -> HintPanel? { TipsE2E.cardPanel(w) }
-
-    /// A switch a test flips (VoiceOver on or off, as Tips are told).
-    final class Flag { var on = false }
 
     /// Every Tips panel the app holds, on screen or not (a window that showed a card and closed must leave none).
     @MainActor func panelsAlive() -> Int { NSApp.windows.filter { $0 is HintPanel }.count }
@@ -1731,19 +1744,6 @@ extension UISuites {
     // its words are in, and frames 0.15, 0.5 and 1 s after each press, with a manifest of
     // what each card said and offered. Review captures, not checks: a step that doesn't move on is logged and done by
     // Show me instead, so one odd step doesn't hide the rest.
-
-    /// One variant's film: its name, a running count for the captures' order, and the manifest.
-    final class TourFilm {
-      let variant: String
-      var n = 0
-      var lines: [[String: Any]] = []
-      /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
-      var video: E2EWindowFilm?
-      init(_ variant: String) { self.variant = variant }
-    }
-
-    /// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
-    enum TourWay { case showMe, own }
 
     @MainActor func cardButtons(_ w: NSWindow) -> [String] {
       ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow", "tour.card.next", "tour.card.hopBack"]

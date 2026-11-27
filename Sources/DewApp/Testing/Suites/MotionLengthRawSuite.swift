@@ -18,6 +18,8 @@ final class MotionLengthRawSuites: E2ESuiteProvider {
   }
 }
 
+private struct Way { var name: String; var factor: Double; var reduce: Bool; var animationsOn: Bool }
+
 @MainActor
 enum MotionLengthRawChecks {
   static func raw(_ ctx: E2EContext) async throws {
@@ -41,7 +43,6 @@ enum MotionLengthRawChecks {
 
     let ease = MotionRawCurve.ease      // the agent pointer's box leaving: easeOut 0.35 s
     let bouncy = MotionRawCurve.bouncy  // its press coming back: spring 0.3, damping 0.5
-    struct Way { var name: String; var factor: Double; var reduce: Bool; var animationsOn: Bool }
     let ways = [Way(name: "today", factor: 1, reduce: false, animationsOn: true),
                 Way(name: "x075", factor: 0.75, reduce: false, animationsOn: true),
                 Way(name: "reduce", factor: 0.75, reduce: true, animationsOn: true),

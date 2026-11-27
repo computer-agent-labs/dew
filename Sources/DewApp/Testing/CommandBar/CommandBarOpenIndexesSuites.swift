@@ -1,6 +1,12 @@
 import AppKit
 import DewCore
 
+private struct Pass { var time: TimeInterval; var card: Bool; var indexesMade: Bool? }
+
+private final class Passes { var list: [Pass] = [] }
+
+private struct Reading { var snapshotMs: Double; var indexesMs: Double?; var commit: Double?; var frame: Double?; var madeAtCommit: Bool?; var madeNextPass: Bool? }
+
 /// ⌘K and Space over a page with 1700 pages (20 workspaces × 85, not loaded) and 3000 history entries (part of the `cmd`
 /// suite). The opening's snapshot leaves its pages' search indexes (`tabByID`, `tabCandidates`, `tabEntryIndex`,
 /// Shelves' open pages) for right after the card's first commit (`LazySearchSnapshot.buildsTabIndexesLater`); with
@@ -73,9 +79,6 @@ extension CommandTrackSuites {
       let field = try ctx.unwrap(CommandBarFieldRegistry.field.map { $0.convert($0.bounds, to: nil) }, "the field's frame")
       let cardRegion = NSRect(x: field.minX, y: field.minY - 40, width: field.width, height: field.height + 40)
 
-      struct Pass { var time: TimeInterval; var card: Bool; var indexesMade: Bool? }
-      final class Passes { var list: [Pass] = [] }
-      struct Reading { var snapshotMs: Double; var indexesMs: Double?; var commit: Double?; var frame: Double?; var madeAtCommit: Bool?; var madeNextPass: Bool? }
       var readings: [String: [Reading]] = [:]
       var lists: [String: [String]] = [:]
       // One time for every list: rows' ages ("done a few seconds ago" / "1 minute ago") and Paste and go (a copy seen in

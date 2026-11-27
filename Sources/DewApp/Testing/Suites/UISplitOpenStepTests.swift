@@ -2,6 +2,15 @@ import AppKit
 import ApplicationServices
 import DewCore
 
+/// At the end of every main run-loop pass from the press on (after the window's commit): whether the side views' Home
+/// was in the window at any of them (its rows' E2E anchors), and the first pass whose main card had moved (its page's
+/// container laid out narrower: the opened panel is drawn).
+@MainActor private final class OpenPass {
+  var homeSeen = false
+  var at: CFTimeInterval?
+  var base: CGRect?
+}
+
 /// ⌘→ split open: the side card was made twice per open. At the open's width step the
 /// side page wasn't shown yet, so SwiftUI built the side card as the side views' Home (its buttons and rows on glass)
 /// and, a turn later (100 ms before it), took it out again for the page's card. Now the page goes into the card
@@ -88,14 +97,6 @@ extension UISuites {
       let old = AppState.splitOpensOld
       if old { ctx.log("DEW_SPLIT_OLD=1: the old open (the page after the width step); its check is turned around") }
 
-      /// At the end of every main run-loop pass from the press on (after the window's commit): whether the side views'
-      /// Home was in the window at any of them (its rows' E2E anchors), and the first pass whose main card had moved (its
-      /// page's container laid out narrower: SwiftUI has drawn the opened panel).
-      @MainActor final class OpenPass {
-        var homeSeen = false
-        var at: CFTimeInterval?
-        var base: CGRect?
-      }
       let mainTabID = try ctx.unwrap(UUID(uuidString: mainID), "main page id")
       @MainActor func mainCardFrame(_ app: AppState) -> CGRect? {
         guard let tab = app.displayedPrimaryTab, tab.id == mainTabID,

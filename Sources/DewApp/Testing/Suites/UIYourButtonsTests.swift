@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+@MainActor private final class Outcomes { var by: [String: (folded: Bool, unfolded: Bool, docked: Bool)] = [:] }
+
 /// "Your buttons": the top bar's, the title bar's and the sidebar row's buttons follow
 /// `Preferences.buttonLayout`, edited in place (`ButtonEditing`). Dew's own buttons by default;
 /// "Customize Buttons…" (the command bar, Settings › General, a right-click) makes the three places editable with a
@@ -1145,7 +1147,6 @@ extension UISuites {
         return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
       }
       // Each phase folds the pill while narrow and unfolds it as the sidebar comes back: it tests a fold.
-      @MainActor final class Outcomes { var by: [String: (folded: Bool, unfolded: Bool, docked: Bool)] = [:] }
       let outcome = Outcomes()
       let phases: [(String, @MainActor () async throws -> Void)] = [
         ("one page", { outcome.by["one page"] = await narrowAndBack() }),
@@ -1600,12 +1601,13 @@ extension E2EContext {
   }
 }
 
+private final class Seen { var bad: [String] = [] }
+
 /// Every view in a window, checked at the end of each main run-loop pass while `work` runs: the ones laid out at a
 /// non-finite or absurd place (AppKit clamps an infinite one to ±2^44 pt, an infinite width to 2^45), named with the E2E
 /// or guide anchor they carry.
 @MainActor enum WindowLayoutScan {
   static func during(_ w: NSWindow, _ work: @MainActor () async throws -> Void) async rethrows -> [String] {
-    final class Seen { var bad: [String] = [] }
     let seen = Seen()
     func scan(_ view: NSView) {
       let f = view.frame

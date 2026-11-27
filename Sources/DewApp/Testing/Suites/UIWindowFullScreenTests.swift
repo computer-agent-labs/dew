@@ -1,6 +1,20 @@
 import AppKit
 import DewCore
 
+@MainActor private final class Transitions { var inFlight = 0 }
+
+@MainActor private final class EnterTransitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
+
+@MainActor private final class Times { var entered = 0.0, exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
+
+@MainActor private final class Entry { var started = false; var ended = false }
+
+@MainActor private final class Exit { var running = false }
+
+@MainActor private final class Became { var browser = 0 }
+
+@MainActor private final class MiniKey { var times: [Double] = [] }
+
 /// Found: ⌃⌘F pressed again while the window was still leaving full screen left it windowed
 /// with the app believing it was in full screen (`AppState.isFullScreen`): no stoplights of its own, the system's shown
 /// instead, a solid frame, and the next launch opening in full screen. macOS announces the new entry
@@ -11,7 +25,6 @@ extension UISuites {
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      @MainActor final class Transitions { var inFlight = 0 }
       let transitions = Transitions()
       let center = NotificationCenter.default
       var tokens: [NSObjectProtocol] = []
@@ -73,8 +86,7 @@ extension UISuites {
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
       let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "its controller")
       try await ctx.waitUntil("page shown in the mini-window", timeout: 3) { b.view.window === mini }
-      @MainActor final class Transitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
-      let transitions = Transitions()
+      let transitions = EnterTransitions()
       let center = NotificationCenter.default
       var tokens: [NSObjectProtocol] = []
       for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
@@ -175,7 +187,6 @@ extension UISuites {
       @MainActor func press() async { await E2EInput.press("f", modifiers: [.control, .command], in: NSApp.keyWindow ?? mini) }
       // When macOS hands the keyboard to the browser window, against the exit's start and end (logged: the keeper's
       // window for taking it back, 1.5 s from the end, is meant to cover it).
-      @MainActor final class Times { var entered = 0.0, exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
       let times = Times()
       let center = NotificationCenter.default
       let timeTokens = [
@@ -327,7 +338,6 @@ extension UISuites {
         closed = w2
         closedController = w2.windowController
         try await ctx.env.ensureForeground(w2)
-        @MainActor final class Entry { var started = false; var ended = false }
         let entry = Entry()
         let center = NotificationCenter.default
         let tokens = [
@@ -459,7 +469,6 @@ extension UISuites {
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
-      @MainActor final class Exit { var running = false }
       let exit = Exit()
       let center = NotificationCenter.default
       let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
@@ -488,7 +497,6 @@ extension UISuites {
         let before = key()
         // The key, to the key window as a person's would go: its action makes the browser window key (seen by it becoming
         // key, however briefly: the keeper must not take the keyboard back on the next turn).
-        @MainActor final class Became { var browser = 0 }
         let became = Became()
         let token = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { _ in
           MainActor.assumeIsolated { became.browser += 1 }
@@ -534,7 +542,6 @@ extension UISuites {
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
       // Whether the mini-window's exit is still under way when the click lands (logged).
-      @MainActor final class Exit { var running = false }
       let exit = Exit()
       let center = NotificationCenter.default
       let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
@@ -565,7 +572,6 @@ extension UISuites {
       let point = try ctx.unwrap(browserPoint(), "a point of the browser window outside the mini-window")
       try await enter()
       let takeBacksBefore = ExitKeyKeeper.takeBacks, notedBefore = ExitKeyKeeper.notedInputs
-      @MainActor final class MiniKey { var times: [Double] = [] }
       let miniKey = MiniKey()
       let miniKeyToken = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: mini, queue: .main) { _ in
         MainActor.assumeIsolated { miniKey.times.append(ProcessInfo.processInfo.systemUptime) }

@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+private struct Layout { let name: String; let set: @MainActor () async throws -> Void }
+
 /// Found: dragging the window's corner as far in as it goes ended the app. The window had no minimum left (its
 /// root NSHostingView cleared its 600 × 380 to 0 × 0, `MainWindow.contentMinSize`), so it went down to its title bar; a
 /// page card under 2 pt wide gave `CGRect.null` for its clip, whose infinite origin put the page's view at x = −∞, and
@@ -28,7 +30,6 @@ extension UISuites {
       let ws = try ctx.unwrap(app.library.workspaces.first { $0.tabs.contains { d.e2eBrowser(tabID: $0.id.uuidString)?.view === page } },
                               "the page's workspace")
 
-      struct Layout { let name: String; let set: @MainActor () async throws -> Void }
       let layouts: [Layout] = [
         Layout(name: "one page") {
           if app.rightPanel.showing { app.effects.setSplitScreen(open: false) }

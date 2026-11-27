@@ -1,6 +1,10 @@
 import AppKit
 import DewCore
 
+private final class Sizes { var samples = 0; var off = 0; var seen = Set<String>() }
+
+private final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: [String: CGPoint] = [:]; var drift: CGFloat = 0; var driftPart = "" }
+
 /// The floating sidebar comes out as a panel over the page instead of moving it (`SidebarContainer`,
 /// `ShellGeometry.sidebarPanel`). Revealed from hidden,
 /// collapsed or in focus mode, by the left edge or the override key: the page stays where it is on every frame, the
@@ -75,7 +79,6 @@ extension UISuites {
           await ctx.sleep(1.2)
         } else if let docked = sidebar(), !layout.leftPanelFloatingEnabled, layout.showLeftPanel {
           // Hiding the docked column: it slides out at its own size; it never takes the panel's on the way.
-          final class Sizes { var samples = 0; var off = 0; var seen = Set<String>() }
           let sizes = Sizes()
           try await sampling({
             guard let f = sidebar() else { return }
@@ -102,7 +105,6 @@ extension UISuites {
         // Reveal, sampling on every run-loop turn: the page's card (a shove would move it on some frame), and where the
         // applets and the workspace title are in the sidebar once it has the panel's size (a sidebar hidden from docked
         // swaps to it at the start, off screen); anything that doesn't move with it shows up as a change.
-        final class Moves { var worst: CGFloat = 0; var samples = 0; var parts: [String: CGPoint] = [:]; var drift: CGFloat = 0; var driftPart = "" }
         let moves = Moves()
         let cardView = try ctx.unwrap(browser.view.superview, "page container")
         let panelHeight = height - 2 * inset

@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+private final class StopTimes { var stopping: TimeInterval?; var returned: TimeInterval? }
+
 /// Dev servers Dew runs, against a real `npm run dev`: a project folder made for
 /// the test whose dev script is a small Node server that starts a child of its own (as watchers do). The refused page
 /// offers Start; the first Start shows the command and asks; the page loads by itself; the log drawer shows the output;
@@ -230,7 +232,6 @@ extension UISuites {
       let npm2 = try ctx.unwrap(servers.run(for: real)?.pid, "npm's pid again")
       let stop = try await ctx.visibleControl("devServer.drawer.stop", in: w, "Stop")
       // Its timings, to tell a lost click (never `.stopping`) from a process Stop missed (stop() returned, one left).
-      final class StopTimes { var stopping: TimeInterval?; var returned: TimeInterval? }
       func seconds(_ value: TimeInterval?) -> String {
         guard let value else { return "never" }
         return String(format: "%.2f s", value)

@@ -1,6 +1,13 @@
 import AppKit
 import DewCore
 
+private final class Maker: SuggestionMaker {
+  var offers: [Suggestion] = []
+  var taken: [String] = []
+  var kinds: [String] { ["address-in-title-bar", "site-notifications"] }
+  func suggestions(from log: SuggestionLog, at date: Date) -> [Suggestion] { offers }
+}
+
 /// Suggestions: the command bar's one quiet row (⏎ takes it, its ✕ is Not now, ⌘⏎ Never), a site's in its site menu,
 /// one a day, and Settings' switch. A test maker offers them here, worded as the real makers' are
 /// (`UISuggestionMakersTests`).
@@ -14,12 +21,6 @@ extension UISuites {
       let suggestions = try ctx.unwrap(app.services.suggestions, "suggestions")
       let commands = try ctx.unwrap(app.commandSystem, "commands")
       let env = commands.env
-      final class Maker: SuggestionMaker {
-        var offers: [Suggestion] = []
-        var taken: [String] = []
-        var kinds: [String] { ["address-in-title-bar", "site-notifications"] }
-        func suggestions(from log: SuggestionLog, at date: Date) -> [Suggestion] { offers }
-      }
       let maker = Maker()
       maker.offers = [
         Suggestion(id: "address-in-title-bar", kind: "address-in-title-bar", title: "Show the address in the title bar?",

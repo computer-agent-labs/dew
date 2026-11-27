@@ -1,6 +1,9 @@
 import AppKit
 import DewCore
 
+/// What a run in the background gives back (a `Task`'s value must be Sendable).
+private struct Ran: Sendable { var status: Int32; var stderr: String }
+
 /// With "Allow agents" off, a Dew that asks keeps its socket open only to ask the person "Let …
 /// use Dew?" (`AgentSwitchGate`): the real tool, run from Dew's own shell. Not now refuses (exit 4) and
 /// keeps quiet; a command that joins the open question doesn't stack a second card; no answer is exit 8; Allow turns the
@@ -33,8 +36,6 @@ extension UISuites {
       app.setBoolPreference(.allowCommandLineControl, false)
       ctx.expect(server.isListening, "off, a Dew that asks still listens")
 
-      /// What a run in the background gives back (a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String }
       @MainActor func run(_ args: String...) -> Task<Ran, Never> {
         Task { @MainActor in
           let result = await dewArgs(args)

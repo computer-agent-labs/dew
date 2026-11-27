@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+private struct Key { var hostLayouts: Int; var hostMs: Double; var rootLayouts: Int; var rootMs: Double }
+
 /// Lazy Search's height in row steps and its shadow from the card's own frame (part of the `cmd` suite). Opens ⌘T
 /// over a page and types 20 letters, 10 a second, logging per key the modal
 /// host's and the root's layout passes and their time. Run it with and without `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1` and
@@ -29,7 +31,6 @@ extension CommandTrackSuites {
       let model = try ctx.unwrap(system.currentLazySearchModel, "Lazy Search")
       await ctx.sleep(0.5)
 
-      struct Key { var hostLayouts: Int; var hostMs: Double; var rootLayouts: Int; var rootMs: Double }
       var keys: [Key] = []
       let text = "openthenewsreadermode"
       for character in text.prefix(20) {

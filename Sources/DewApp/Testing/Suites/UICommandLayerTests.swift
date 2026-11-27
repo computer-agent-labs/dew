@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import DewCore
 
+/// Each way in: ⌘K (the command bar), Space (Lazy Search; run as its command, so a page that takes Space can't
+/// have it) and ⌘T (the new page card).
+private struct Way { let name: String; let key: Character?; let command: CommandID }
+
+private struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
+
 /// The main window's command modals (⌘K, Lazy Search, the ⌘T card) are drawn in a layer the window's
 /// controller puts beside the root (`CommandLayer`), so the bar's updates (each key typed in it) don't lay out the whole
 /// shell. The same look: over a page and over a Peek, in the active window and dimmed in an inactive one (the captures
@@ -64,9 +70,6 @@ extension UISuites {
       }
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
 
-      /// Each way in: ⌘K (the command bar), Space (Lazy Search; run as its command, so a page that takes Space can't
-      /// have it) and ⌘T (the new page card).
-      struct Way { let name: String; let key: Character?; let command: CommandID }
       let ways = [Way(name: "cmdK", key: "k", command: .lazySearchCommands),
                   Way(name: "space", key: nil, command: .lazySearch),
                   Way(name: "cmdT", key: "t", command: .newPage)]
@@ -244,7 +247,6 @@ extension UISuites {
       }
 
       await expectHover("with nothing over it", true)
-      struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
       let covers = [
         Cover(name: "Settings", open: { system.env.modals.present(.accountPreferences(.general)) },
               close: { system.env.modals.dismiss() }),

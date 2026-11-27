@@ -2,6 +2,8 @@ import AppKit
 import DewCore
 import DewEngine
 
+private final class Seen { var windows: Set<String> = []; var watching = true }
+
 /// Dew never shows Chromium's UI. An extension whose update asks for more (uBlock Origin Lite asking
 /// to "Read and change all your data on all websites") is turned off by Chrome behind its own bubble, hidden in Dew,
 /// so it would just stay off. Dew says so and asks.
@@ -97,7 +99,6 @@ extension UISuites {
       }
 
       try await ctx.step("Allow turns it on: Chrome's re-enable question is answered by the engine, no Chrome window seen") {
-        final class Seen { var windows: Set<String> = []; var watching = true }
         let seen = Seen()
         Task { @MainActor in
           while seen.watching {

@@ -3,6 +3,12 @@ import CoreBluetooth
 import DewCore
 import DewEngine
 
+private final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
+
+private final class WidgetWindowsSeen { var windows: [ObjectIdentifier: NSWindow] = [:] }
+
+@MainActor private final class ModalsSeen { var modals: [String] = []; var timer: Timer? }
+
 // Engine self-test suites. Each check records pass/fail/env-blocked with details; metrics go to the report.
 extension SelfTestRunner {
   // MARK: Helpers
@@ -651,7 +657,6 @@ extension SelfTestRunner {
     let visibleWidgets = { NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") } }
     let widgetsBefore = Set(visibleWidgets().map(ObjectIdentifier.init))
     let activeForBubble = inputReady()
-    final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
     let watch = WidgetWatch()
     let watcher = Task { @MainActor in
       while !Task.isCancelled {
@@ -1189,9 +1194,8 @@ extension SelfTestRunner {
   /// The Chromium widget windows that show (new, visible) while `body` runs and for `linger` seconds after it, with
   /// their accessible text.
   func widgetsShown(linger: TimeInterval, _ body: () async -> Void) async -> [NSWindow] {
-    final class Seen { var windows: [ObjectIdentifier: NSWindow] = [:] }
     let before = Set(visibleChromiumWidgets().map(ObjectIdentifier.init))
-    let seen = Seen()
+    let seen = WidgetWindowsSeen()
     let watcher = Task { @MainActor in
       while !Task.isCancelled {
         for w in self.visibleChromiumWidgets() where !before.contains(ObjectIdentifier(w)) { seen.windows[ObjectIdentifier(w)] = w }
@@ -1311,8 +1315,7 @@ extension SelfTestRunner {
   /// (from a run-loop timer: a modal session started inside a main-queue job holds Swift tasks until it ends), so a
   /// failing check can't leave the suite waiting.
   func modalsDuring(_ seconds: TimeInterval, _ body: () async -> Void) async -> [String] {
-    @MainActor final class Seen { var modals: [String] = []; var timer: Timer? }
-    let seen = Seen()
+    let seen = ModalsSeen()
     let t0 = Date()
     let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {

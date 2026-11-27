@@ -2,6 +2,8 @@ import AppKit
 import DewCore
 import DewEngine
 
+private final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
+
 /// The find bar sits right under the page's toolbar band and reads as part of it. A page's top is sampled a few seconds
 /// after it shows, while the band already has its `theme-color`; the palette has no title-bar colour from that, so a bar
 /// on the palette's colours would come out in the frame's look (or the previous page's) until the sample. The
@@ -130,7 +132,6 @@ extension UISuites {
       /// turn while `action`'s motion runs, logged where it changes.
       @MainActor func measure(_ what: String, seconds: TimeInterval, until settled: @escaping @MainActor () -> Bool,
                               _ action: () -> Void) async throws {
-        final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
         let turns = Turns()
         let t0 = ProcessInfo.processInfo.systemUptime
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in

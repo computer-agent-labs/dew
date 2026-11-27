@@ -2,6 +2,8 @@ import AppKit
 import QuartzCore
 import DewCore
 
+private final class Turns { var commits = 0; var shownAt: Int?; var rowsAt: Int? }
+
 /// Speed: closing the shown page shows the next page before the list's row pass (the closed
 /// row's fade, the folder cards). `DEW_CLOSE_ROW_FIRST=1` (or an earlier switch of the lane) leaves it to the app's
 /// next-turn refresh, as before: then the order is logged, not checked.
@@ -46,7 +48,6 @@ extension UISuites {
       // After each commit of the window from D on (order 2,000,001, as `LagSwitchProbe`): the first one that shows the next
       // page, selected, displayed and its view in the window, and whether a row pass had run by then. The observer goes on
       // just before D, with nothing awaited between them, so the turns of the sleep above aren't counted.
-      final class Turns { var commits = 0; var shownAt: Int?; var rowsAt: Int? }
       let turns = Turns()
       @MainActor func nextAttached() -> Bool {
         guard app.mainPaneTab === expectedNext, app.displayedPrimaryTab === expectedNext,

@@ -1,6 +1,8 @@
 import AppKit
 import DewCore
 
+@MainActor private final class Seen { var pill: NSRect?; var pointer = NSPoint.zero }
+
 /// Found: hovering a page row's favicon, title or buttons didn't count as hovering the row (no tint, no ⋯ /
 /// lock / ✓, no select box) — the hover zones sat on a layer behind the row's content. Only the row's padding worked.
 ///
@@ -552,7 +554,6 @@ extension UISuites {
         let end = NSPoint(x: start.x + dx, y: start.y + 40)
         await E2EInput.hover(to: start, in: w)
         let before = app.layout.leftPanelWidth
-        @MainActor final class Seen { var pill: NSRect?; var pointer = NSPoint.zero }
         let seen = Seen()
         await E2EInput.drag(from: start, to: end, in: w, duration: 0.45, holdAtEnd: 0.2) { step, point in
           guard step == 40, seen.pill == nil else { return }

@@ -3,6 +3,10 @@ import DewCore
 import DewEngine
 import WebKit
 
+@MainActor private final class Samples { var all = 0, moving = 0, browserAsVideo = 0 }
+
+@MainActor private final class Pick { var ids: [String] = [], done = false }
+
 /// WebKit routing (Settings › Advanced › Experimental "Play protected video with WebKit"; `WebKitRouting`) in the real
 /// app, against the fixture server: `scripts/run-e2e.sh webkit-routing` (explicit only). The fixture server's primary
 /// origin is added to the DRM list for each test (`DRMRouteMatcher.e2eHosts`, `host:port`), its alt origin isn't.
@@ -1274,7 +1278,6 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
 
         // While WebKit takes the page and gives it back, the browser window is never the video window for Dew's keys
         // (⌘W there closes the page, as it always does): sampled through the way in and the way out.
-        @MainActor final class Samples { var all = 0, moving = 0, browserAsVideo = 0 }
         let samples = Samples()
         let sampler = Task { @MainActor in
           while !Task.isCancelled {
@@ -2188,7 +2191,6 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
   /// Opens a context menu (`open`) and picks its item with `identifier` from inside the menu's tracking loop; the menu's
   /// item identifiers.
   @MainActor static func pickInContextMenu(_ ctx: E2EContext, identifier: String, open: () async -> Void) async -> [String] {
-    @MainActor final class Pick { var ids: [String] = [], done = false }
     let pick = Pick()
     let token = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
       guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }

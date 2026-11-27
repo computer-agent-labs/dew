@@ -2,6 +2,14 @@ import AppKit
 import DewCore
 import Darwin
 
+private final class Log {
+  var lines: [String] = []; var worstGapOff: CGFloat = 0; var sideWidths = Set<Int>()
+  var mainWidth: CGFloat?; var mainResizes = 0; var mainSettles = 0
+  /// At each activity: the main card's right edge, whether the side page is in the window, and whether the side card
+  /// is (its view in its host).
+  var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
+}
+
 /// ⌘→ (`toggleRightPanel`, the split screen / right sidebar): the main card's top bar and page once slid under the
 /// right panel while it opened (the panel appeared at its end place and faded in over them, glass or a side page) and
 /// while it closed (it faded out in place as the main card grew under it). The panel slides beside the main card: its
@@ -77,13 +85,6 @@ extension UISuites {
       func mainThreadCPU() -> Double { RightPanelFrames.mainThreadCPU() }
 
       @MainActor func measure(_ what: String, sidePage: Bool) async throws {
-        final class Log {
-          var lines: [String] = []; var worstGapOff: CGFloat = 0; var sideWidths = Set<Int>()
-          var mainWidth: CGFloat?; var mainResizes = 0; var mainSettles = 0
-          /// At each activity: the main card's right edge, whether the side page is in the window, and whether the side card
-          /// is (its view in its host).
-          var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
-        }
         let log = Log()
         let t0 = ProcessInfo.processInfo.systemUptime
         var last = ""
@@ -621,6 +622,16 @@ final class UIRightPanelPerfSuites: E2ESuiteProvider {
   }
 }
 
+private struct Toggle {
+  var kind: String; var firstMove, late, worstGap, cpu, cpuPerFrame: Double
+  var layouts, resizes, mainResizes, mainSettles, sideWidths: Int
+}
+
+private final class Samples {
+  var cpu: [(time: TimeInterval, ms: Double)] = []; var sideWidths = Set<Int>()
+  var mainWidth: CGFloat = 0; var mainResizes = 0; var mainSettles = 0
+}
+
 extension UISuites {
   func addRightPanelPerfTests(_ s: E2ESuite) {
     s.test("right panel perf: cmd-right opening and closing, 10 times each with a side page and the glass side view", timeout: 420,
@@ -662,17 +673,9 @@ extension UISuites {
       let bandRow = w.frame.height - windowFrame(band).minY - 4
       let frameInterval = 1.0 / Double(w.screen?.maximumFramesPerSecond ?? 60)
 
-      struct Toggle {
-        var kind: String; var firstMove, late, worstGap, cpu, cpuPerFrame: Double
-        var layouts, resizes, mainResizes, mainSettles, sideWidths: Int
-      }
       var toggles: [Toggle] = []
 
       @MainActor func toggle(_ kind: String) async throws {
-        final class Samples {
-          var cpu: [(time: TimeInterval, ms: Double)] = []; var sideWidths = Set<Int>()
-          var mainWidth: CGFloat = 0; var mainResizes = 0; var mainSettles = 0
-        }
         let samples = Samples()
         samples.mainWidth = main.view.frame.width
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in

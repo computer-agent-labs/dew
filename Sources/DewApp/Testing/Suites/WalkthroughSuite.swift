@@ -1,6 +1,10 @@
 import AppKit
 import DewCore
 
+@MainActor private final class Transitions { var inFlight = 0 }
+
+@MainActor private final class EnterTransitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
+
 /// Walkthroughs (explicit only): a hand check of a change in the real app on a real profile
 /// (`scripts/run-e2e.sh walkthrough --profile <snapshot>`), driven as a person would, with real clicks and keys. A real
 /// profile's run is private: the only shots kept are of public content the walkthrough opened itself (a public YouTube
@@ -225,7 +229,6 @@ final class WalkthroughSuites: E2ESuiteProvider {
         }
 
         // 1. ⌃⌘F, then ⌃⌘F twice, the second 250 ms into the exit animation: the app's state follows the window.
-        @MainActor final class Transitions { var inFlight = 0 }
         let transitions = Transitions()
         var tokens: [NSObjectProtocol] = []
         for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
@@ -437,8 +440,7 @@ final class WalkthroughSuites: E2ESuiteProvider {
         try await ctx.waitUntil("mini-window open", timeout: 4) { d.e2eMiniWindow(tabID: t["mini"]) != nil }
         let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: t["mini"]), "mini-window")
         let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "its controller")
-        @MainActor final class Transitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
-        let transitions = Transitions()
+        let transitions = EnterTransitions()
         var tokens: [NSObjectProtocol] = []
         for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
                               (NSWindow.willExitFullScreenNotification, 1), (NSWindow.didExitFullScreenNotification, -1)] {

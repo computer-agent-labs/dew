@@ -1,6 +1,10 @@
 import AppKit
 import DewCore
 
+@MainActor private final class Width { var value: CGFloat = 0 }
+
+private struct Press { var mainMs: Double; var toMoveMs: Double; var frames: Int; var shellResizes: Int; var engineResizes: Int; var stale: Int; var staleTwoPlus: Int }
+
 /// `shell-perf/page resize*`: the docked sidebar's ⌘←, focus mode's F and the side panel's C, each both ways (the
 /// latency split saw Chromium's resize under the root layout most on F and on C's close), a live resize of the window
 /// (its corner dragged) and the split divider dragged, each both ways; the page's engine resize after the window's commit
@@ -233,7 +237,6 @@ extension ShellPerf {
       if let e = E2EInput.mouseEvent(.leftMouseUp, at: end, in: w, pressure: 0) { E2EInput.dispatch(e) }
       await E2EInput.settle(0.05)
     }
-    @MainActor final class Width { var value: CGFloat = 0 }
     let dividerWidth = Width()   // the side panel's width before each pair
     cases.append(PageResizeCase(
       name: "divider", forthName: "left", backName: "right",
@@ -260,7 +263,6 @@ extension ShellPerf {
     timer.start(on: rig.content, capacity: 60 * 60 * 2)
     defer { _ = timer.stop() }
 
-    struct Press { var mainMs: Double; var toMoveMs: Double; var frames: Int; var shellResizes: Int; var engineResizes: Int; var stale: Int; var staleTwoPlus: Int }
     var presses: [String: [Press]] = [:]
     var invalid: [String: Int] = [:]
     for c in cases {

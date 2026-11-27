@@ -1,6 +1,12 @@
 import AppKit
 import DewCore
 
+private final class Gaps { var worst: CGFloat = 0; var samples = 0 }
+
+private struct Turn { let t: TimeInterval; let moving: Bool; let cursorRects: Bool; let layouts: Int }
+
+private final class Turns { var all: [Turn] = []; var toast = NSRect.null }
+
 /// Found: leaving focus mode flickered the right side, shrank the page and resized it back. The page's container
 /// animated (sidebar docking back, top bar docking) every display frame, while the page inside was framed once for the
 /// final layout. Sampled every run-loop turn: the page must cover its container throughout.
@@ -20,7 +26,6 @@ extension UISuites {
       await ctx.sleep(1.2)
       let container = try ctx.unwrap(browser.view.superview, "page container")
 
-      final class Gaps { var worst: CGFloat = 0; var samples = 0 }
       let gaps = Gaps()
       let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
         MainActor.assumeIsolated {
@@ -71,8 +76,6 @@ extension UISuites {
       let old = MainWindow.focusSettlesOld
       ctx.log(old ? "arm: old (DEW_FOCUS_SETTLE_OLD=1, 1.4 s guess)" : "arm: new (motion's end + its layouts)")
 
-      struct Turn { let t: TimeInterval; let moving: Bool; let cursorRects: Bool; let layouts: Int }
-      final class Turns { var all: [Turn] = []; var toast = NSRect.null }
       let grid = 24
       var afterScreen: [Double] = [], late: [Double] = []
       for i in 0..<8 {
