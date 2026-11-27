@@ -287,10 +287,11 @@ private struct NeedsYouMoreRow: View {
 
 /// One needs-you card: the floating tip card at the toast's width, reused (design rule K1). `HintA2StripBody` on the tip's
 /// own surface (`HintCardSurface` in `HintCardShape(side: nil, tip: nil)`, radius 14: live glass over the page with
-/// `HintEmboss`, design rule G7's outline in light glass), insets 11 x 9: the 12 pt icon (the accent ✋ for an agent's ask, the site's
-/// favicon for a page's), "<Agent> needs you" in the brand font, 13.5 bold, the toast's ✕ (design rule X10), "<task>: <what it needs>" as the
-/// 12 body up to 3 lines; then its answers where they can be given here (design rule A3) and Go to it, the toast's text action (design rule A1).
-/// No shadow but the emboss's, no backdrop (design rules G17, G18). Every control is the person's alone.
+/// `HintEmboss`, design rule G7's outline in light glass), insets 11 x 9: the 12 pt icon (the accent ✋), "<Agent> needs you" in
+/// the brand font, 13.5 bold, the toast's ✕ (design rule X10), "<task>: <what it needs>" as the 12 body. A quick ask (design rule A10) answers here: its
+/// answers under the body, every one the source offers (the rest in the main button's ⌄, design rule A9), and Go to it as the ↗ just
+/// left of the ✕ (design rule A7). A big ask's card is Go to it only: its line in one or two lines and one trailing filled Go to it
+/// (design rule A8). No shadow but the emboss's, no backdrop (design rules G17, G18). Every control is the person's alone.
 struct NeedsYouCard: View {
   let entry: NeedsYou.Entry
   /// The window it shows in: a press re-checks its ask is still this card's there (C).
@@ -330,13 +331,16 @@ struct NeedsYouCard: View {
     let shape = HintCardShape(side: nil, tip: nil)
     // A permission's task on a line of its own, cut alone, and what it needs whole under it.
     let split = entry.keepsNeedWhole
+    let here = needsYou.answersInCard(entry)
     HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(split ? "\(entry.task ?? ""):" : entry.line)], ink: ink,
                     gotIt: {
                       guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
                       close()
                     },
-                    trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: split ? 1 : 3,
-                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.need : nil, needInk: ink.body)))
+                    trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: split ? 1 : here ? 3 : 2,
+                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.need : nil,
+                                                     needInk: ink.body, here: here)),
+                    titleAccessory: here ? AnyView(NeedsYouGoToArrow(id: "needsYou.goTo.\(entry.id)") { needsYou.goTo(entry) }) : nil)
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -387,7 +391,8 @@ struct NeedsYouCard: View {
   }
 }
 
-/// What a card shows under its body: its answers, why one didn't go (design rule K27), and Go to it.
+/// What a card shows under its body: a quick ask's (design rule A10) context to read before deciding (an exact call whole in a
+/// carved well) and its answers, and why one didn't go (design rule K27); a big ask's one trailing filled Go to it (design rule A8).
 private struct NeedsYouCardBelow: View {
   let entry: NeedsYou.Entry
   let host: NeedsYou.Host
@@ -395,9 +400,9 @@ private struct NeedsYouCardBelow: View {
   /// What it needs, whole, right under its task's line (`Entry.keepsNeedWhole`).
   var need: String? = nil
   var needInk: Color = .primary
+  /// It answers here (`NeedsYou.answersInCard`); else Go to it only.
+  var here = true
   @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-  @Environment(\.colorSchemeContrast) private var contrast
 
   private var needsYou: NeedsYou { app.services.needsYou }
 
@@ -412,24 +417,28 @@ private struct NeedsYouCardBelow: View {
           .padding(.top, -6)
           .e2eFrame("needsYou.need.\(entry.id)")
       }
-      content
-      if let problem = needsYou.problems[entry.id] {
-        // Design rule K27: one line under what failed, in the failure colour, 13 regular.
-        Text(verbatim: problem)
-          .font(.system(size: 13))
-          .foregroundStyle(Color.alert)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityIdentifier("needsYou.problem.\(entry.id)")
-          .e2eFrame("needsYou.problem.\(entry.id)")
-      }
-      ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)",
-                      ink: NeedsYouCard.accentInk(palette, increasedContrast: contrast == .increased)) {
-        guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-        needsYou.goTo(entry)
+      if here {
+        content
+        if let problem = needsYou.problems[entry.id] ?? promptProblem {
+          // Design rule K27: one line under what failed, in the failure colour, 13 regular.
+          Text(verbatim: problem)
+            .font(.system(size: 13))
+            .foregroundStyle(Color.alert)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("needsYou.problem.\(entry.id)")
+            .e2eFrame("needsYou.problem.\(entry.id)")
+        }
+      } else {
+        // Design rule A8: its one main button, trailing, filled, at least 128 (design rule K3).
+        NeedsYouButtonRow(buttons: [ContentModalButton(title: "Go to it", role: .mainAction, shortcutEnabled: false,
+                                                       testID: "needsYou.goTo.\(entry.id)") { needsYou.goTo(entry) }])
       }
     }
     .padding(.top, 3)
   }
+
+  /// An outside agent's prompt's answer that didn't go, and why, from the agents' side (`NeedsYouAgentExtras`).
+  private var promptProblem: String? { AppExtras.needsYouAgents?.promptProblem(entry, needsYou: needsYou)?() }
 
   @ViewBuilder private var content: some View {
     if let modal = needsYou.heldModal(entry) {
@@ -444,8 +453,9 @@ private struct NeedsYouCardBelow: View {
 }
 
 /// Buttons that sit together (design rule K3): side by side, one width, at least 128 each, trailing, the way out first and the one
-/// main action last and filled; no keys (nothing approves by default). More than fit in one row: none (the card's Go
-/// to it is its way to them).
+/// main action last and filled; no keys (nothing approves by default). A button with more answers is a split button
+/// (`Don't allow ⌄` too: R7-1) whose list shows every row whole (A12). More than fit in one row: none
+/// (the card's ↗ is its way to them).
 private struct NeedsYouButtonRow: View {
   let buttons: [ContentModalButton]
   /// A page card's answers have no Go to it to fall back on: when they don't fit at 128 each, they share the row
@@ -482,12 +492,21 @@ private struct NeedsYouButtonRow: View {
 
   @ViewBuilder private var row: some View {
     ForEach(Array(ordered.enumerated()), id: \.offset) { _, button in
-      if button.role == .mainAction {
-        ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false)
+      if button.role == .mainAction || !button.more.isEmpty {
+        ContentModalActionButton(button: Self.wholeRows(button), minWidth: 0, showsShortcuts: false)
       } else {
         AgentDialogDecline(button: button, fills: true).frame(height: 40)
       }
     }
+  }
+}
+
+extension NeedsYouButtonRow {
+  /// A corner card's split button's list shows each row whole.
+  static func wholeRows(_ button: ContentModalButton) -> ContentModalButton {
+    var copy = button
+    copy.moreWholeRows = !button.more.isEmpty
+    return copy
   }
 }
 
@@ -750,8 +769,8 @@ struct CornerPageCard: View {
 }
 
 /// A page question's answers in a corner card (a moved page card's, or a held one's in its needs-you card): what it
-/// asks (the page card's rows, the app it opens, a device list, the files) and its buttons in one row (design rule K3), with "Remember
-/// for this site" where the page's card has it. `settle` takes the question from its owner first and says whether it was
+/// asks (the page card's rows, a device list, the files) and its buttons in one row (design rule K3), the lasting answers in their
+/// button's ⌄. `settle` takes the question from its owner first and says whether it was
 /// still open there; only then is it answered (once). Every control is the person's alone.
 struct CornerAnswers: View {
   let modal: ModalPresenter.Modal
@@ -767,17 +786,8 @@ struct CornerAnswers: View {
 
   /// The card's body ink, for its rows.
   private var ink: Color { NeedsYouCard.ink(palette, increasedContrast: contrast == .increased).body }
-  @State private var remember = false
   @State private var selected: Set<Int> = []
   @State private var device: DeviceChooserState?
-
-  /// "Remember for this site", "Always allow opening": another agent's input can't tick them.
-  private var rememberToggle: Binding<Bool> {
-    Binding(get: { remember }, set: { value in
-      if AgentInput.refuse(AgentPresence.onlyYouAnswer) { return }
-      remember = value
-    })
-  }
 
   /// A chooser's rows: the person's picks alone.
   private var selection: Binding<Set<Int>> {
@@ -791,25 +801,47 @@ struct CornerAnswers: View {
     VStack(alignment: .leading, spacing: 10) {
       switch modal {
       case .permission(let request, _):
-        let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil)
-        row([button(copy.refuseTitle, role: .cancelAction) { request.respond(copy.refusal, remember: copy.remember(allow: false, toggle: remember)) },
-             button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: remember)) }])
+        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [])
+        if request.canAllowOnce {
+          // Design rule A10: Don't allow asks again next visit, Never allow (its ⌄) is the lasting block (R7-1); Allow once, with
+          // Always allow in its ⌄. No Remember row (design rule K5).
+          row([split("Don't allow", role: .cancelAction, { request.respond(.deny, remember: false) },
+                     rows: [("Never allow", false, { request.respond(.deny, remember: true) })], label: "More ways to refuse"),
+               split("Allow once", role: .mainAction, { request.respond(.allow, remember: false) },
+                     rows: [("Allow once", true, { request.respond(.allow, remember: false) }), nil,
+                            ("Always allow", false, { request.respond(.allow, remember: true) })])])
+        } else {
+          // PromptCopy's labels and lengths: Not now (asked again), Always allow; no ⌄.
+          let copy = PromptCopy.permissionAnswers(canAllowOnce: false)
+          row([button(copy.refuseTitle, role: .cancelAction) { request.respond(copy.refusal, remember: copy.remember(allow: false, toggle: false)) },
+               button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: false)) }])
+        }
       case .mediaCapture(let request, _, let isPrivate):
-        let copy = PromptCopy.mediaAnswers(screenShare: PromptCopy.isScreenShare(request.kinds), canAllowOnce: request.canAllowOnce,
-                                           isPrivate: isPrivate)
+        let screenShare = PromptCopy.isScreenShare(request.kinds)
         // The centred camera card's System Settings note (D).
-        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
-                 note: MediaCaptureModalView.macOSNote(for: request))
-        row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: remember)) },
-             button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: remember)) }])
+        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], note: MediaCaptureModalView.macOSNote(for: request))
+        if screenShare {
+          // Plain Don't allow and Allow, neither kept; no ⌄ until the engine can keep what to share.
+          row([button("Don't allow", role: .cancelAction) { request.respond(allowed: [], remember: false) },
+               button("Allow", role: .mainAction) { request.respond(allowed: request.kinds, remember: false) }])
+        } else if request.canAllowOnce {
+          row([split("Don't allow", role: .cancelAction, { request.respond(allowed: [], remember: false) },
+                     rows: [("Never allow", false, { request.respond(allowed: [], remember: true) })], label: "More ways to refuse"),
+               split("Allow once", role: .mainAction, { request.respond(allowed: request.kinds, remember: false) },
+                     rows: [("Allow once", true, { request.respond(allowed: request.kinds, remember: false) }), nil,
+                            ("Always allow", false, { request.respond(allowed: request.kinds, remember: true) })])])
+        } else {
+          let copy = PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: isPrivate)
+          row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: false)) },
+               button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: false)) }])
+        }
       case .externalProtocol(let request):
         let name = CornerPageCard.appName(request)
-        Toggle("Always allow opening \(name)", isOn: rememberToggle).toggleStyle(.checkbox)
-          .font(.system(size: 12))
-          .accessibilityIdentifier("\(idPrefix).externalProtocol.remember")
-        row([button("Cancel", role: .cancelAction) { request.respond(open: false, remember: remember) },
-             button("Open \(name)", role: .mainAction) { request.respond(open: true, remember: remember) }])
+        // Design rule A10: Cancel and Open asked again next time; Always open <App> (its ⌄) kept. The checkbox goes.
+        row([button("Cancel", role: .cancelAction) { request.respond(open: false, remember: false) },
+             split("Open \(name)", role: .mainAction, { request.respond(open: true, remember: false) },
+                   rows: [("Open \(name)", true, { request.respond(open: true, remember: false) }), nil,
+                          ("Always open \(name)", false, { request.respond(open: true, remember: true) })])])
       case .fileAccess(let question):
         fileAccess(question)
       case .deviceChooser(let request):
@@ -823,11 +855,12 @@ struct CornerAnswers: View {
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  /// The rows of what it asks, Remember and the macOS note, only when there's one of them: an empty list would add a
-  /// second gap between the card's line and its buttons (18 pt on a held card, 10 on a page's).
-  @ViewBuilder private func rowsView(_ rows: [PromptCopy.Row], remember: Binding<Bool>?, note: String? = nil) -> some View {
-    if !rows.isEmpty || remember != nil || note != nil {
-      PermissionRowsView(rows: rows, remember: remember, note: note, bodyInk: ink)
+  /// The rows of what it asks and the macOS note, only when there's one of them: an empty list would add a second gap
+  /// between the card's line and its buttons (18 pt on a held card, 10 on a page's). No Remember row: a lasting
+  /// answer is in its button's ⌄.
+  @ViewBuilder private func rowsView(_ rows: [PromptCopy.Row], note: String? = nil) -> some View {
+    if !rows.isEmpty || note != nil {
+      PermissionRowsView(rows: rows, remember: nil, note: note, bodyInk: ink)
     }
   }
 
@@ -920,6 +953,23 @@ struct CornerAnswers: View {
   /// has no Go to it to fall back on, so when they don't fit they share the row.
   private func row(_ buttons: [ContentModalButton]) -> some View {
     NeedsYouButtonRow(buttons: buttons, sharesRow: true)
+  }
+
+  /// A split button: its answer, and the source's other answers in its ⌄ list (nil: a divider), each behind
+  /// the card's checks (`button`), the list's rows shown whole (A12).
+  private func split(_ title: String, role: ActionButtonStyle.Role, _ action: @escaping () -> Void,
+                     rows: [(title: String, checked: Bool, action: () -> Void)?], label: String = "More ways to allow") -> ContentModalButton {
+    var main = button(title, role: role, action)
+    main.more = rows.map { row in
+      guard let row else { return DewMenuItem.divider }
+      // Its own action, behind the card's checks; the list runs it on the main actor, where it was made.
+      nonisolated(unsafe) let perform = button(row.title, role: role, row.action).action
+      return AgentDialogDropdown.item(row.title, checked: row.checked) { perform() }
+    }
+    main.moreLabel = label
+    main.morePersonOnly = AgentPresence.onlyYouAnswer
+    main.moreWholeRows = true
+    return main
   }
 
   /// Clicks only, the person's alone, not in the guard after the card came up, and once: its owner gives it up first.
@@ -1028,4 +1078,54 @@ private struct GuardRestartOnMove: ViewModifier {
 extension EnvironmentValues {
   /// An agent dialog drawn inside another card (a needs-you card): its inline layout without a surface of its own.
   @Entry var agentDialogBare = false
+}
+
+/// A needs-you card's Go to it on its title's line, just left of the ✕: `arrow.up.forward` 12 semibold in
+/// design rule K25's 24 x 24 squircle at radius 6, the secondary ink, the plate primary 8 % under the pointer and 14 % pressed (design rule M2),
+/// Dew's tooltip and VoiceOver's "Go to it". The person's alone.
+struct NeedsYouGoToArrow: View {
+  let id: String
+  let perform: () -> Void
+
+  var body: some View {
+    Button {
+      guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
+      perform()
+    } label: {
+      Image(systemName: "arrow.up.forward")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(Color.secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(NeedsYouPlateStyle())
+    // The ✕'s line height (22): the squircle reaches 1 past it each way.
+    .padding(.vertical, -1)
+    .dewToolTip("Go to it")
+    .accessibilityLabel("Go to it")
+    .accessibilityIdentifier(id)
+    .e2eFrame(id)
+  }
+}
+
+/// Design rule K25's plate: primary 8 % under the pointer, 14 % pressed, radius 6, the flat button's press.
+private struct NeedsYouPlateStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    NeedsYouPlate(configuration: configuration)
+  }
+}
+
+private struct NeedsYouPlate: View {
+  let configuration: ButtonStyleConfiguration
+  @State private var hovering = false
+
+  var body: some View {
+    configuration.label
+      .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+        .fill(Color.primary.opacity(configuration.isPressed ? 0.14 : hovering ? 0.08 : 0)))
+      .animation(Motion.scaled(.easeOut(duration: 0.1)), value: hovering)
+      // Pointer action: none — the hover plate (design rule K25)
+      .onHover { hovering = $0 }
+      .dewButtonPointer()
+  }
 }
