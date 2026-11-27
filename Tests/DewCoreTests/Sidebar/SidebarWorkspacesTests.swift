@@ -2,8 +2,7 @@ import XCTest
 @testable import DewCore
 
 /// Which workspaces a window's sidebar draws (`SidebarWorkspaces`): the visible ones, the same in every window, the
-/// person's first, then Dew's own (Junk drawer, then Agent hub). No workspace stands for "+": Quick is one inbox, not a
-/// throwaway workspace drawn as the "+" tile.
+/// person's first, then Dew's own (Quick, then Shared with me). No workspace stands for "+" any more (Quick is one inbox, not a throwaway workspace drawn as the "+" tile).
 @MainActor
 final class SidebarWorkspacesTests: XCTestCase {
   private var library: BrowserLibrary!
@@ -32,16 +31,16 @@ final class SidebarWorkspacesTests: XCTestCase {
     XCTAssertEqual(shown(quick).map(\.title), ["A", "B", Workspace.quickTitle])
   }
 
-  /// Ensuring Dew's built-in workspaces migrates legacy persisted titles ("Quick", "Agents")
-  /// to their current titles ("Junk drawer", "Agent hub").
-  func testEnsureBuiltInWorkspacesNormalizesLegacyTitles() {
-    let legacyAgents = Fixture.workspace("Agents", in: library, id: Workspace.agentsWorkspaceId)
-    quick.title = "Quick"
-    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "sidebar-\(UUID())")!),
-                                 effects: RecordingEffects())
-    XCTAssertEqual(actions.ensureQuick().title, "Junk drawer")
-    XCTAssertTrue(actions.ensureAgents() === legacyAgents)
-    XCTAssertEqual(legacyAgents.title, "Agent hub")
+  /// Shared with me hides while empty; with a page it's drawn after Quick (Quick on the left, Shared
+  /// with me on the right).
+  func testSharedWithMeComesAfterQuick() {
+    let shared = Fixture.sharedWithMe(in: library)
+    // Made by hand here: put in Dew's order as `BrowserActions.ensureSharedWithMe` does.
+    library.syncWorkspaceOrder()
+    library.currentWorkspace = a
+    XCTAssertEqual(shown(a).map(\.title), ["A", "B", Workspace.quickTitle], "an empty Shared with me hides")
+    Fixture.tab("https://shared.example", in: shared)
+    XCTAssertEqual(shown(a).map(\.title), ["A", "B", Workspace.quickTitle, "Shared with me"])
   }
 
   /// ⌘1…⌘9: Dew's own come after the person's, so no number of the person's workspaces moves.

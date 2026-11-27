@@ -178,9 +178,8 @@ public struct LiveSyncApplier {
           fail(key); continue
         }
         // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
-        // otherwise (an incognito one too) gets this Mac's back. `title` and `icon` are left out of the mismatch check so
-        // Macs on different builds with a renamed built-in title don't ping-pong records. Its order (its place is
-        // `specialRank`'s) and pinned extensions are taken as they come, so two Macs agree and don't send it back and forth.
+        // otherwise (an incognito one too) gets this Mac's back. Its order (its place is `specialRank`'s) and pinned
+        // extensions are taken as they come, so two Macs agree and don't send it back and forth.
         if id == Workspace.quickWorkspaceId {
           let quick = library.ensureQuick()
           let before = (quick.sortKey, quick.pinnedExtensionIds)
@@ -191,9 +190,7 @@ public struct LiveSyncApplier {
             quick.pinnedExtensionIds = v.compactMap(\.string) + own
           }
           let canonical = LiveSyncRecords.workspaceRecord(quick, in: library) ?? [:]
-          if canonical.contains(where: { key, value in
-            key != "title" && key != "icon" && (f[key].map { $0 != value } ?? false)
-          }) { summary.republish.insert(id) }
+          if canonical.contains(where: { key, value in f[key].map { $0 != value } ?? false }) { summary.republish.insert(id) }
           continue
         }
         var ws = library.workspace(withID: id)

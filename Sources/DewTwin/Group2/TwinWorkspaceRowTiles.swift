@@ -4,9 +4,8 @@ import DewCore
 // The workspace row's tiles (Sidebar/WorkspaceRow/WorkspaceRowContent.swift's `WorkspaceRowStrip`, `WorkspaceRowTile`,
 // `WorkspaceRowIcon` and `WorkspaceRowPressStyle`, in AppKit): placed at the plan's slots (`WorkspaceRowSlots`), hovered
 // by the row (`WorkspaceRowController.hoveredTile`, not their own tracking), numbered while ⌘ is held on a still, open
-// row. Regular workspaces scroll above; Dew's built-in workspaces (Junk drawer, Agent hub, External links when non-empty)
-// sit in the pinned column-locked carved well below (`TwinWorkspaceRowSpecialFooter`), while the bottom bar keeps only
-// All workspaces and "+".
+// row. Only the regular workspaces: Shared with me is in the sidebar's bottom bar (`TwinSidebarBottomWorkspaceButton`,
+// 2026-11-16), the "+" in its bottom-right corner (`SidebarCreateButton`, 2026-11-14).
 
 /// The tiles by id, kept across updates, at the plan's slots.
 @MainActor
@@ -111,199 +110,6 @@ final class TwinWorkspaceRowStrip: TwinWorkspaceRowTileContainer {
   }
 
   override var reportsPlan: Bool { true }
-}
-
-/// Recessed carved glass well in AppKit matching `DewCarvedWell` (same `FolderCardSlice` inner shadow + bottom rim
-/// recipe, tuned lighter in Light mode so it reads as a soft inset tray inside Liquid Glass).
-@MainActor
-final class TwinDewCarvedWell: NSView {
-  private let shape = TwinStillShapeLayer()
-  private let carve = TwinStillLayer()
-  private var carveKey: CarveKey?
-  private let light = TwinStillGradientLayer()
-  private let lightMask = TwinStillShapeLayer()
-  private var frameHighlight = NSColor.clear
-
-  private struct CarveKey: Equatable {
-    var size: CGSize
-    var dark: Bool
-    var scale: CGFloat
-  }
-
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    wantsLayer = true
-    for l in [shape, carve, light, lightMask] as [CALayer] {
-      l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
-                   "colors": NSNull(), "hidden": NSNull(), "contents": NSNull()]
-    }
-    layer?.addSublayer(shape)
-    layer?.addSublayer(carve)
-    light.mask = lightMask
-    lightMask.fillColor = nil
-    lightMask.lineWidth = 0.75
-    lightMask.strokeColor = NSColor.black.cgColor
-    layer?.addSublayer(light)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  func update(frameHighlight: NSColor) {
-    guard frameHighlight != self.frameHighlight else { return }
-    self.frameHighlight = frameHighlight
-    needsLayout = true
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-
-  override func viewDidChangeBackingProperties() {
-    super.viewDidChangeBackingProperties()
-    needsLayout = true
-  }
-
-  override func layout() {
-    super.layout()
-    let b = bounds
-    guard b.width > 0, b.height > 0 else { return }
-    let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    let r = WorkspaceRowSlots.specialWellRadius
-    let path = TwinCardSlice.path(b, top: r, bottom: r)
-    shape.frame = b
-    shape.path = path
-    shape.fillColor = frameHighlight.opacity(dark ? 0.55 : 0.40).cgColor(in: appearance)
-    carve.frame = b
-    let scale = window?.backingScaleFactor ?? 2
-    let key = CarveKey(size: b.size, dark: dark, scale: scale)
-    if key != carveKey {
-      carveKey = key
-      carve.contents = TwinCardSlice.bakeCarve(size: b.size, scale: scale, outline: path, clip: path,
-                                               ink: NSColor.black.withAlphaComponent(dark ? 0.54 : 0.08).cgColor)
-      carve.contentsScale = scale
-    }
-    light.frame = b
-    light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.60).cgColor]
-    light.startPoint = CGPoint(x: 0.5, y: 0.5)
-    light.endPoint = CGPoint(x: 0.5, y: 1)
-    lightMask.frame = b
-    let inner = b.insetBy(dx: 0.375, dy: 0.375)
-    lightMask.path = TwinCardSlice.path(inner, top: max(0, r - 0.375), bottom: max(0, r - 0.375))
-  }
-}
-
-/// Pinned built-in footer in AppKit (`WorkspaceRowSpecialFooter`) below `scroll` inside `TwinWorkspaceRowView.content`:
-/// holds Dew's built-in workspaces (Junk drawer, Agent hub, External links when non-empty) inside a column-locked
-/// carved well hugging only the filled columns.
-@MainActor
-final class TwinWorkspaceRowSpecialFooter: NSView {
-  let app: AppState
-  let controller: WorkspaceRowController
-  var rowWidth: CGFloat = 0 { didSet { if rowWidth != oldValue { needsLayout = true } } }
-  private let well = TwinDewCarvedWell()
-  private var tiles: [UUID: TwinWorkspaceRowTile] = [:]
-  private var observation: TwinObservation?
-  private var lastSpecialIDs: [UUID] = []
-  private var shownCells: [(UUID, CGRect)] = []
-  private var shownWell: CGRect?
-
-  init(app: AppState, controller: WorkspaceRowController) {
-    self.app = app
-    self.controller = controller
-    super.init(frame: .zero)
-    wantsLayer = true
-    addSubview(well)
-    E2EViewFramesTwin.tag(well, "workspaceRow.specialWell")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      let width = self.controller.rowFrame.width
-      _ = WorkspaceRowSlots.special(self.app).map(\.id)
-      _ = WorkspaceRowSlots.plan(self.app, width: width)
-      _ = WorkspaceRowSlots.numbers(self.app)
-      _ = self.controller.isInteractive
-      _ = self.app.palette.frameHighlight
-    }, changed: { [weak self] _ in self?.sync() })
-    sync()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func stop() {
-    observation?.cancel()
-    for tile in tiles.values { tile.stop() }
-  }
-
-  func resnapTiles() {
-    for tile in tiles.values { tile.resnap() }
-  }
-
-  private func sync() {
-    let width = controller.rowFrame.width
-    let specials = WorkspaceRowSlots.special(app)
-    let specialIDs = specials.map(\.id)
-    let cells = WorkspaceRowSlots.footerCellFrames(app, width: width)
-    shownCells = cells
-    shownWell = WorkspaceRowSlots.footerWellFrame(app, width: width)
-    well.update(frameHighlight: app.palette.frameHighlight)
-    let byID = WorkspaceRowSlots.byID(app)
-    let numbers = WorkspaceRowSlots.numbers(app)
-    let interactive = controller.isInteractive
-    var keep = Set<UUID>()
-    for (id, _) in cells {
-      guard let ws = byID[id] else { continue }
-      keep.insert(id)
-      let tile = tiles[id] ?? {
-        let made = TwinWorkspaceRowTile(app: app, controller: controller, workspace: ws)
-        addSubview(made)
-        E2EViewFramesTwin.tag(made, "workspaceRow.special.\(id.uuidString)")
-        tiles[id] = made
-        return made
-      }()
-      tile.place = nil
-      tile.number = numbers[id]
-      tile.setAccessibilityElement(interactive)
-      if let id = HintAnchorID.specialButton(of: ws) {
-        HintAnchors.tag(tile, id, when: interactive)
-      }
-    }
-    for (id, tile) in tiles where !keep.contains(id) {
-      HintAnchors.untag(tile)
-      tile.stop()
-      tile.removeFromSuperview()
-      tiles[id] = nil
-    }
-    setAccessibilityElement(false)
-    needsLayout = true
-    if specialIDs != lastSpecialIDs {
-      lastSpecialIDs = specialIDs
-      controller.planChanged()
-    }
-  }
-
-  override func layout() {
-    super.layout()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    if let shownWell {
-      well.isHidden = false
-      well.frame = shownWell
-    } else {
-      well.isHidden = true
-    }
-    for (id, rect) in shownCells {
-      tiles[id]?.frame = rect
-    }
-    CATransaction.commit()
-  }
 }
 
 /// A row tile's press (`WorkspaceRowPressStyle`): like a page row's key, the chip goes flat and sinks half a point, held at
@@ -490,9 +296,20 @@ class TwinWorkspaceRowTileBase: NSView {
 @MainActor
 final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   let workspace: Workspace
-  /// Its place in the row's order (`nil` for Dew's built-in workspaces pinned in the footer, always in view).
+  /// Its place in the row's order (nil: not in the row, the sidebar's bottom bar's).
   var place: Int? { didSet { if place != oldValue { needsLayout = true } } }
   var number: Int? { didSet { if number != oldValue { needsLayout = true } } }
+  /// Drawn in the sidebar's bottom bar (`TwinSidebarBottomWorkspaceButton`: `WorkspaceRowIcon` at the row's size), not
+  /// the row: its button takes the pointer, so the tile takes none, and it's hovered by the button, not the row.
+  var inBottomBar = false {
+    didSet {
+      guard inBottomBar != oldValue else { return }
+      setAccessibilityElement(!inBottomBar)
+      show(Shown(self))
+    }
+  }
+  /// Its button's hover (in the bottom bar).
+  var bottomBarHovered = false { didSet { if bottomBarHovered != oldValue { show(Shown(self)) } } }
   private let icon = TwinStillLayer()
   /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in place of the icon's picture (made on first use).
   private var springGlyph: TwinSpringGlyph?
@@ -525,7 +342,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     // The tour's Workspaces step rings the tile of the workspace to go back to (WorkspaceRowTile's `.hintAnchor`).
     HintAnchors.tag(self, .homeWorkspaceTile, of: workspace.id)
     let tip = TwinToolTip(on: self, app: app, side: .below) { [weak self] in
-      guard let self, self.controller.isSettledIdle else { return [] }
+      guard let self, !self.inBottomBar, self.controller.isSettledIdle else { return [] }
       return [self.tip]
     }
     tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
@@ -538,6 +355,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   }
 
   override var tileID: UUID? { workspace.id }
+
+  // In the bottom bar, its button takes every click.
+  override func hitTest(_ point: NSPoint) -> NSView? { inBottomBar ? nil : super.hitTest(point) }
 
   /// What the tile shows (WorkspaceRowTile's and WorkspaceRowIcon's inputs), read in its observation: `layout()` reads
   /// only this.
@@ -583,8 +403,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       dropTarget = ws.liveState.isTabDropTarget
       dragPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
       sidebarDragging = app.sidebar.isDragging
-      hovered = controller.hoveredTile == ws.id
-      focused = controller.keyboardFocus == ws.id
+      hovered = tile.inBottomBar ? tile.bottomBarHovered : controller.hoveredTile == ws.id
+      focused = !tile.inBottomBar && controller.keyboardFocus == ws.id
       elsewhere = !selected && app.isShownInAnotherWindow(ws)
       let shown: WorkspaceIcon = ws.workspaceIcon
       icon = shown
@@ -631,7 +451,6 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     // Accessibility: its name, what's new about it, and whether it's the current one.
     var parts = [new.title]
     if new.agentsNeedYou { parts.append("an agent needs you") }
-    if new.agentsWorking { parts.append("working") }
     if new.showBadge, !new.agentsNeedYou { parts.append("unread") }
     if new.isPrivate { parts.append("incognito") }
     if new.elsewhere { parts.append("in another window") }

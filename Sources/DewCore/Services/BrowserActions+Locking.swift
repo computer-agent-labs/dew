@@ -269,7 +269,7 @@ extension BrowserActions {
 
   /// Lock in Quick: refused, with `moveOutOfQuickFirst`.
   private func refuseLockInQuick() {
-    fx.present(toast: .init(title: "Lock is off in \(Workspace.quickTitle)", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
+    fx.present(toast: .init(title: "Lock is off in Quick", subtitle: Self.moveOutOfQuickFirst, icon: "hand.raised.fill", sentiment: .negative))
   }
 
   // MARK: Existing data

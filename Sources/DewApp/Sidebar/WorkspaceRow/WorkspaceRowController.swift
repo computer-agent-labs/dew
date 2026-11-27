@@ -159,7 +159,6 @@ final class WorkspaceRowController {
   @ObservationIgnored private var observing = false
   @ObservationIgnored private var lastCurrentID: UUID?
   @ObservationIgnored private var lastRegularWorkspaceCount = -1
-  @ObservationIgnored private var lastSpecialWorkspaceCount = -1
 
   init(app: AppState) { self.app = app }
 
@@ -272,7 +271,6 @@ final class WorkspaceRowController {
     uncovered = nil
     let wasVisible = state.isVisible
     lastRegularWorkspaceCount = -1
-    lastSpecialWorkspaceCount = -1
     state.reset()
     sampleSuppressions()
     if wasVisible { view?.snapHidden() }
@@ -297,7 +295,6 @@ final class WorkspaceRowController {
       _ = app.currentWorkspace?.id
       _ = app.preferences.enableWorkspaceRow
       _ = WorkspaceRowSlots.regular(app).count
-      _ = WorkspaceRowSlots.special(app).count
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
@@ -328,10 +325,8 @@ final class WorkspaceRowController {
       if state.isVisible { view?.revealCurrent() }
     }
     let regularCount = WorkspaceRowSlots.regular(app).count
-    let specialCount = WorkspaceRowSlots.special(app).count
-    if regularCount != lastRegularWorkspaceCount || specialCount != lastSpecialWorkspaceCount {
+    if regularCount != lastRegularWorkspaceCount {
       lastRegularWorkspaceCount = regularCount
-      lastSpecialWorkspaceCount = specialCount
       if !titleFrame.isEmpty { refreshRowFrame() }
     }
   }
@@ -371,10 +366,10 @@ final class WorkspaceRowController {
     startPendingOpen()
   }
 
-  /// Under the title's pill, as tall as its user rows (`WorkspaceGridPlan`) plus the pinned built-in footer.
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`).
   private func refreshRowFrame() {
     let title = titleFrame
-    let height = WorkspaceRowSlots.plan(app, width: title.width).height + WorkspaceRowSlots.footerHeight(app)
+    let height = WorkspaceRowSlots.plan(app, width: title.width).height
     let frame = CGRect(x: title.minX, y: title.maxY + Self.gap, width: title.width, height: height)
     if frame != rowFrame {
       rowFrame = frame
@@ -576,7 +571,7 @@ final class WorkspaceRowController {
       moveKeyboardFocus(event.keyCode == 123 ? -1 : 1)
       return true
     case 36, 76, 49:
-      guard let id = keyboardFocus, keyboardOrder.contains(id) else { return false }
+      guard let id = keyboardFocus else { return false }
       if let workspace = app.library.workspace(withID: id) { picked(workspace) }
       return true
     default:
@@ -588,9 +583,7 @@ final class WorkspaceRowController {
   @ObservationIgnored private var keyboardMode = false
 
   /// The ring's order, as the tiles read.
-  private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.plan(app, width: rowFrame.width).order + WorkspaceRowSlots.special(app).map(\.id)
-  }
+  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width).order }
 
   private func moveKeyboardFocus(_ step: Int) {
     let order = keyboardOrder

@@ -19,8 +19,8 @@ extension Commands {
       // bar; picking Quick by hand runs it too. Esc stays in Quick on its last page, or closes an emptied Quick back
       // where the window was (`BrowserActions.discardNewPage`).
       CommandDefinition(.goToQuick, fixedRow: {
-        CommandRow(title: Workspace.quickTitle, subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
-                   category: .workspaces, keywords: "junk drawer quick inbox scratchpad new page search", priority: .medium)
+        CommandRow(title: "Quick", subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
+                   category: .workspaces, keywords: "quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
         // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
         // present would make a new one, `ModalCenter.present`).
@@ -147,7 +147,7 @@ extension Commands {
       CommandDefinition(.tidyWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
         // In Quick it's Organize: proposals to review.
-        return CommandRow(title: workspace?.isQuick == true ? "Organize \(Workspace.quickTitle)" : "Tidy pages", subtitle: workspace?.title,
+        return CommandRow(title: workspace?.isQuick == true ? "Organize Quick" : "Tidy pages", subtitle: workspace?.title,
                           icon: .symbol("wand.and.stars"),
                           category: .workspaces, keywords: "tidy organize organise sort group folders dewAgent", priority: .medium)
       }) { inv in

@@ -132,20 +132,6 @@ enum HintAnchors {
       // At least a sliver worth pointing at.
       if !rect.isNull, rect.width >= 8, rect.height >= 8 { return rect }
     }
-    // In workspace-row mode, Dew's built-in workspaces live inside the collapsible switcher's carved well.
-    // While the switcher is closed on another workspace, anchor discovery tips to the visible switcher title
-    // pill (`.workspaceRow`) when that built-in workspace is drawn in this window.
-    if id == .quickButton || id == .agentsHubButton || id == .sharedWithMeButton,
-       let app = (NSApp.delegate as? AppDelegate)?.services?.windows.open.first(where: { $0.window === window }),
-       app.workspaceRow.isOn {
-      let hasWorkspace: Bool = switch id {
-      case .quickButton: app.drawnWorkspaces.contains(where: \.isQuick)
-      case .agentsHubButton: app.drawnWorkspaces.contains(where: \.isAgents)
-      case .sharedWithMeButton: app.drawnWorkspaces.contains(where: \.isSharedWithMe)
-      default: false
-      }
-      if hasWorkspace { return visibleFrame(.workspaceRow, in: window) }
-    }
     return nil
   }
 }
@@ -157,13 +143,5 @@ final class HintAnchorProbeView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil { HintAnchors.register(self, key: key) } else { HintAnchors.unregister(self, key: key) }
-  }
-}
-
-extension HintAnchorID {
-  /// The tip anchor a built-in workspace's button or tile carries (Junk drawer, Agent hub, External links), nil for others.
-  @MainActor
-  static func specialButton(of workspace: Workspace) -> HintAnchorID? {
-    workspace.isQuick ? .quickButton : workspace.isAgents ? .agentsHubButton : workspace.isSharedWithMe ? .sharedWithMeButton : nil
   }
 }

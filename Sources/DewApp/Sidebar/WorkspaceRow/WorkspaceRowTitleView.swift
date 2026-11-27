@@ -44,11 +44,6 @@ struct WorkspaceRowTitleView: View {
     editing != nil || (titleHovered || tourTitleHovered) && !app.sidebar.isDragging ? palette.frameHighlight : .clear
   }
 
-  /// Another visible workspace has an agent waiting on the person (its tile's ✋ is hidden in the closed row).
-  private var othersAgentsNeedYou: Bool {
-    app.library.visibleWorkspaces.contains { $0 !== workspace && $0.agentsNeedYou }
-  }
-
   /// Another visible workspace has something unread (its tile's dot is hidden in the closed row).
   private var othersUnread: Bool {
     app.library.visibleWorkspaces.contains { $0 !== workspace && $0.showBadge }
@@ -166,7 +161,7 @@ struct WorkspaceRowTitleView: View {
     .accessibilityLabel(open ? "Hide workspaces" : "\(workspace.displayTitle), show workspaces")
     // The ⋯ shows only on hover: VoiceOver and the keyboard reach the settings from here too.
     .accessibilityAction(named: "Workspace settings") { if !workspace.isAgents { workspace.liveState.editingAttribute = .settings } }
-    .accessibilityHint(othersAgentsNeedYou ? "An agent needs you in another workspace." : othersUnread ? "Another workspace has something new." : "")
+    .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
     .uiAnchor("workspaceRow.toggle")
   }
@@ -174,14 +169,8 @@ struct WorkspaceRowTitleView: View {
   /// In a page row's favicon column: the workspace's icon (or downward chevron on hover while closed), its circle centred on the glyph.
   private func icon(raised: Bool, open: Bool, showsChevron: Bool) -> some View {
     ZStack {
-      Group {
-        if SpecialWorkspaceGlyph.glyph(for: workspace) != nil {
-          WorkspaceSpecialTitleGlyph(workspace: workspace)
-        } else {
-          SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                          ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
-        }
-      }
+      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                      ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
         .opacity(showsChevron ? 0 : 1)
         .scaleEffect(showsChevron ? 0.8 : 1)
       if showsChevron {
@@ -201,21 +190,12 @@ struct WorkspaceRowTitleView: View {
         .frame(width: Self.bubble, height: Self.bubble)
     }
     .overlay(alignment: .topTrailing) {
-      if !open {
-        if othersAgentsNeedYou {
-          AgentsNeedYouBadge(size: 11, ring: palette.background)
-            .offset(x: 4, y: -3)
-            .allowsHitTesting(false)
-        } else if othersUnread {
-          Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: 4, y: -3)
-            .allowsHitTesting(false)
-        }
+      if othersUnread && !open {
+        Circle().fill(palette.accent).frame(width: 5, height: 5).offset(x: 4, y: -3)
+          .allowsHitTesting(false)
       }
     }
     .frame(width: Metrics.leftIconWidth, height: Metrics.tabPillHeight, alignment: .center)
-    .hintAnchor(.quickButton, when: workspace.isQuick && !open)
-    .hintAnchor(.agentsHubButton, when: workspace.isAgents && !open)
-    .hintAnchor(.sharedWithMeButton, when: workspace.isSharedWithMe && !open)
     .e2eFrame("workspaceRow.icon")
   }
 
@@ -404,27 +384,5 @@ private final class WorkspaceTitleBubbleView: NSView {
       }
     }
     CATransaction.commit()
-  }
-}
-
-/// The Agents tile's ✋, seen from any workspace while an agent needs the person: the hand symbol in the accent, ringed in
-/// `ring` (the bar's colour) so it reads over the tile's corner at 1x. The ring is the glyph drawn 1.5 pt out in eight
-/// directions behind it. (The Agents hub's rows file declared it; this file is its one caller here.)
-private struct AgentsNeedYouBadge: View {
-  var size: CGFloat = 11
-  let ring: Color
-  @Environment(Palette.self) private var palette
-
-  var body: some View {
-    let glyph = Image(systemName: "hand.raised.fill").font(.system(size: size, weight: .semibold))
-    ZStack {
-      ForEach(0..<8, id: \.self) { i in
-        let angle = Double(i) * .pi / 4
-        glyph.foregroundStyle(ring).offset(x: 1.5 * cos(angle), y: 1.5 * sin(angle))
-      }
-      glyph.foregroundStyle(palette.accent)
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel("An agent needs you")
   }
 }

@@ -160,7 +160,7 @@ final class CreateWorkspaceUseCaseTests: XCTestCase {
     Fixture.sharedWithMe(in: library).addToTabs(BrowserTab(url: URL(string: "https://shared.example")!, title: "Shared"))
     library.ensureQuick()
     let made = CreateWorkspaceUseCase().execute(request(title: "B"))
-    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, Workspace.sharedWithMeTitle])
+    XCTAssertEqual(library.workspaces.map(\.title), ["A", "B", Workspace.quickTitle, "Shared with me"])
     XCTAssertTrue(library.workspaces.first === first && library.workspaces[1] === made)
   }
 
@@ -294,7 +294,7 @@ final class WorkspaceArchivalUseCaseTests: XCTestCase {
     library.currentWorkspace = special // special is hidden when empty and not current
     WorkspaceArchivalUseCase.archive(a, in: library)
     WorkspaceArchivalUseCase.unarchive(a, in: library)
-    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", Workspace.sharedWithMeTitle])
+    XCTAssertEqual(library.workspacesArray.map(\.title), ["B", "A", "Shared with me"])
     XCTAssertTrue(library.archivedWorkspacesArray.isEmpty)
     XCTAssertNil(a.archivedTimestamp)
   }

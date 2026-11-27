@@ -14,7 +14,7 @@ final class ExternalLinkPlanTests: XCTestCase {
     library = Fixture.library()
     home = Fixture.workspace("Home", in: library)
     work = Fixture.workspace("Work", in: library)
-    shared = Fixture.workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
+    shared = Fixture.sharedWithMe(in: library)
   }
 
   private func plan(_ url: String) -> OpenInWorkspaceUseCase.Plan {
@@ -49,16 +49,16 @@ final class ExternalLinkPlanTests: XCTestCase {
   func testOtherLinksOpenInNamesSharedWithMeNotAgents() {
     let quick = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: "⚡️", isSpecial: true, isQuick: true)
     let agents = WorkspaceSummary(id: Workspace.agentsWorkspaceId, title: Workspace.agentsTitle, icon: Workspace.agentsIcon, isSpecial: true, isAgents: true)
-    let sharedSummary = WorkspaceSummary(id: Workspace.sharedWithMeWorkspaceId, title: Workspace.sharedWithMeTitle, icon: "tray.fill", isSpecial: true)
+    let sharedSummary = WorkspaceSummary(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me", icon: "tray.fill", isSpecial: true)
     let mine = WorkspaceSummary(id: work.id, title: "Work", icon: "💼")
     let incognito = WorkspaceSummary(title: "Incognito", isPrivate: true)
     let choices = WorkspaceSummary.linkFallbackChoices([mine, incognito, quick, agents, sharedSummary])
-    XCTAssertEqual(choices.map(\.title), ["Work 💼", "\(Workspace.quickTitle) ⚡️", Workspace.sharedWithMeTitle])
+    XCTAssertEqual(choices.map(\.title), ["Work 💼", "Quick ⚡️", "Shared with me"])
     XCTAssertEqual(choices.last?.place, .sharedWithMe)
-    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.title, "\(Workspace.sharedWithMeTitle) 📬", "still offered when its summary is missing")
+    XCTAssertEqual(WorkspaceSummary.linkFallbackChoices([mine, agents]).last?.title, "Shared with me 📬", "still offered when its summary is missing")
     // A waypoint's own menu: no Agents (2026-11-26), except in the row of a rule already sending links there.
     let all = [mine, incognito, quick, agents, sharedSummary]
-    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.title), ["Work", Workspace.quickTitle, Workspace.sharedWithMeTitle])
+    XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all).map(\.title), ["Work", "Quick", "Shared with me"])
     XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: agents.id).map(\.id), [mine.id, quick.id, agents.id, sharedSummary.id])
     XCTAssertEqual(WorkspaceSummary.linkRuleChoices(all, keeping: mine.id).map(\.id), [mine.id, quick.id, sharedSummary.id])
   }

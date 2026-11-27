@@ -4,13 +4,11 @@ import Foundation
 /// then as few rows as hold them, the rows only as wide as fills them, so no row is left half empty and the tiles
 /// spread over the panel's width. Three rows at most; past them the workspaces scroll.
 ///
-/// Only the regular workspaces: Dew's built-in workspaces (Junk drawer, Agent hub, and External links when non-empty)
-/// sit in a column-locked carved well pinned at the bottom of the workspace switcher, while the sidebar's bottom bar
-/// holds only All workspaces and "+".
+/// Only the regular workspaces: the special ones (Junk drawer, Agents) sit in the sidebar's bottom bar, between All
+/// workspaces and "+", so nothing is anchored in the row.
 ///
-/// The tiles sit `edge` in from the panel's sides, top and bottom alike, and at least `gap` apart (
-/// sides, top and bottom match, with more room between the icons). Rows are `gap`
-/// apart; across, the columns spread to fill the width.
+/// The tiles sit `edge` in from the panel's sides, top and bottom alike, and at least `gap` apart, with room to breathe
+/// between them. Rows are `gap` apart; across, the columns spread to fill the width.
 public struct WorkspaceGridPlan: Equatable, Sendable {
   public struct Cell: Equatable, Sendable {
     public let id: UUID

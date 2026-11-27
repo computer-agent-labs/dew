@@ -17,7 +17,7 @@ enum Fixture {
 
   @discardableResult
   static func sharedWithMe(in library: BrowserLibrary) -> Workspace {
-    workspace(Workspace.sharedWithMeTitle, in: library, id: Workspace.sharedWithMeWorkspaceId)
+    workspace("Shared with me", in: library, id: Workspace.sharedWithMeWorkspaceId)
   }
 
   @discardableResult
