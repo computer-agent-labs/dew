@@ -229,7 +229,8 @@ final class HintSystem {
 
   private static let homeKey = "hints.playgroundHome"
   /// The person kept Set Up with Dew's tick on the welcome card (`setupFinished(dewAgentSetup:)`): the tour's
-  /// `dewAgentSetup` step asks them. Cleared once answered.
+  /// `dewAgentSetup` step asks them. Cleared once answered, when that tour ends however it ends (`endTour`), and at a
+  /// restart (`restartTour`): it belongs to that welcome card's tour, so Help's Restart walkthrough never asks it.
   private static let dewAgentSetupKey = "hints.tour.dewAgentSetup"
   private var dewAgentSetupWanted: Bool { defaults.bool(forKey: Self.dewAgentSetupKey) }
   private static let cleanQuitKey = "hints.quitCleanly"
@@ -1421,6 +1422,9 @@ final class HintSystem {
   func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
+    // A restart is never the welcome card's tour: a tick still stored (kept by a build before it went with its tour)
+    // doesn't ask Set Up with Dew.
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     send(.tourRestart(cohort: cohort ?? engine.ledger.tour.cohort ?? .fresh))
   }
 
@@ -2679,6 +2683,9 @@ final class HintSystem {
     tourStartedSetup = false
     tourOpenedDewAgent = false
     tourSkipsToSetup = false
+    // The tick asked for this tour's Set Up with Dew card: ended without an answer (End walkthrough at that card, the
+    // silent end), the next tour doesn't ask it.
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     let run = tour
     tour = nil
     tourAskedFor = false
@@ -2741,6 +2748,13 @@ final class HintSystem {
     set { engine.pacing = newValue }
   }
 
+  /// Checks: Set Up with Dew's tick as stored, and one stored with no tour running (as a build before it went with its
+  /// tour could leave it).
+  var dewAgentSetupTickForTests: Bool {
+    get { dewAgentSetupWanted }
+    set { defaults.set(newValue, forKey: Self.dewAgentSetupKey) }
+  }
+
   /// Tests: Tips as on a profile that just finished setup without a tour, with nothing learned or shown yet. Whatever
   /// was up goes, a Playground left over is put away, and the timers only move with `advance` from here on.
   func startOverForTests() {
@@ -2776,6 +2790,7 @@ final class HintSystem {
     anchorRecheckWork?.cancel()
     anchorRecheckWork = nil
     queued = []
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     engine = HintEngine(ledger: HintLedger())
     // (Without the crucial hints' safety nets: a test that uses Dew for half an hour is offered nothing by itself.)
     engine.pacing.safetyNets = false
