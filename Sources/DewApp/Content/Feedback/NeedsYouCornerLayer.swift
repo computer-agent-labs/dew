@@ -281,8 +281,7 @@ struct NeedsYouCard: View {
   private var answers: Bool { needsYou.answerable(entry, in: host) }
 
   var body: some View {
-    var ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
-    ink.discInk = Self.accentInk(palette, increasedContrast: contrast == .increased)
+    let ink = self.ink
     let shape = HintCardShape(side: nil, tip: nil)
     HintA2StripBody(icon: icon, iconImage: favicon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
                     gotIt: {
@@ -300,6 +299,13 @@ struct NeedsYouCard: View {
       .accessibilityIdentifier("needsYou.card.\(entry.id)")
       .e2eFrame("needsYou.card.\(entry.id)")
       .reportsNeedsYouFrame()
+  }
+
+  /// The tip's ink on glass, its ✋ in the card's deeper accent (`accentInk`).
+  private var ink: HintInk {
+    var ink = HintInk.onGlass(palette, increasedContrast: contrast == .increased)
+    ink.discInk = Self.accentInk(palette, increasedContrast: contrast == .increased)
+    return ink
   }
 
   /// The accent ✋ for an agent's ask (design rule A9); a page's own question shows its site's favicon instead (`favicon`), the Dew
