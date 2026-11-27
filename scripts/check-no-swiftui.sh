@@ -1,11 +1,11 @@
 #!/bin/zsh
-# The AppKit twin's "no SwiftUI" gate on a built bundle: every Mach-O in the app
-# (ours, Sparkle, SQLCipher, CEF, the helpers, `dew`) must neither link SwiftUI, SwiftUICore or AttributeGraph
-# (`otool -L`) nor import a symbol from them (`nm -u`, Swift-mangled names of those modules). The source side (no twin
-# file imports SwiftUI or Charts) is scripts/twin-sources.py --check.
-#   scripts/twin-no-swiftui.sh <path/to/Dew.app> [--report]   --report: list offenders, exit 0 (today's app, step 0)
+# Dew's "no SwiftUI" guard on a built bundle (`make build` runs it on the app it built): every Mach-O in the app (ours,
+# the harness bundle, Sparkle, SQLCipher, CEF, the helpers, `dew`) must neither link SwiftUI, SwiftUICore or
+# AttributeGraph (`otool -L`) nor import a symbol from them (`nm -u`, Swift-mangled names of those modules). The source
+# side (no file imports SwiftUI or Charts) is `make lint`'s no-SwiftUI rule.
+#   scripts/check-no-swiftui.sh <path/to/Dew.app> [--report]   --report: list offenders, exit 0
 set -u
-APP="${1:?usage: twin-no-swiftui.sh <app> [--report]}"
+APP="${1:?usage: check-no-swiftui.sh <app> [--report]}"
 REPORT="${2:-}"
 [[ -d "$APP" ]] || { print -u2 "no such app: $APP"; exit 2; }
 

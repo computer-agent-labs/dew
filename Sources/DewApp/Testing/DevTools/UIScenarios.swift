@@ -309,7 +309,7 @@ enum UIScenarios {
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
-      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
+      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced, prefsadvancedend,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
@@ -1072,6 +1072,15 @@ enum UIScenarios {
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefsadvancedend:
+        // Settings › Advanced scrolled to its end: in a build without AI, History (Hindsight).
+        app.commandSystem?.env.modals.present(.accountPreferences(.advanced))
+        try? await Task.sleep(for: .milliseconds(500))
+        for page in NSApp.windows.compactMap({ MotionMeasure.find(TwinSettingsPage.self, in: $0.contentView) }) {
+          guard let scroll = MotionMeasure.find(NSScrollView.self, in: page), let doc = scroll.documentView else { continue }
+          doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - scroll.contentView.bounds.height)))
+        }
+        try? await Task.sleep(for: .milliseconds(300))
       case .prefssitesearch, .prefssitesearchdark:
         // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
         // one that replaces a built-in keyword.
@@ -2346,7 +2355,7 @@ enum UIScenarios {
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         if self == .privatewsdark { NSApp.appearance = nil }
       case .privatecommand, .syncprefs, .autosyncprefs, .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata,
-           .prefsprofiles, .prefspasswords, .prefsadvanced:
+           .prefsprofiles, .prefspasswords, .prefsadvanced, .prefsadvancedend:
         app.commandSystem?.env.modals.dismiss()
       case .prefslook, .prefslookdark:
         app.commandSystem?.env.modals.dismiss()

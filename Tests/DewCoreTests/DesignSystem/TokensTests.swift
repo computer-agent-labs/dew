@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -7,8 +6,8 @@ final class TokensTests: XCTestCase {
   func testBrandFontRegistersFromFrameworkBundle() {
     XCTAssertTrue(DewFont.registerBundledFonts())
     XCTAssertTrue(DewFont.registerBundledFonts(), "idempotent")
-    for weight in [Font.Weight.light, .regular, .medium, .semibold, .bold, .heavy] {
-      let name = DewFont.brandPostScriptName(for: weight)
+    // The brand font's named instances, which the AppKit app asks for by name (`TwinSignInFonts.display`).
+    for name in ["BrandDisplay-Light", "BrandDisplay-Regular", "BrandDisplay-Medium", "BrandDisplay-Semibold", "BrandDisplay-Bold", "BrandDisplay-Heavy"] {
       XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
     }
     // The member card's pixel font (the mascot's pet name).
@@ -19,7 +18,6 @@ final class TokensTests: XCTestCase {
     XCTAssertNotNil(AnimationPolicy.enabled(.fastSnap))
     XCTAssertNil(AnimationPolicy.disabled(.slowSmooth))
     XCTAssertNil(AnimationPolicy.enabled(.instant))
-    XCTAssertEqual(EnvironmentValues().animationPolicy, .enabled)
   }
 }
 
@@ -29,8 +27,8 @@ final class TokensTests: XCTestCase {
 final class MotionTests: XCTestCase {
   /// Runs `body` with Reduce Motion off (or `reduce`), the factor restored after.
   private func withMotion(reduce: Bool = false, factor: Double = 0.75, _ body: () -> Void) {
-    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor, Motion.developerClockFactor)
-    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor, Motion.developerClockFactor) = saved }
+    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor)
+    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor) = saved }
     AnimationPolicy.app = .enabled
     Motion.factor = factor
     Motion.reduceMotionOverride = reduce
@@ -112,30 +110,12 @@ final class MotionTests: XCTestCase {
       prefs.developerSlowMotion = .fourTimesSlower
       DeveloperSpeed.applyMotionFactors(prefs)
       XCTAssertEqual(Motion.developerFactor, 10)
-      XCTAssertEqual(Motion.developerClockFactor, 4)
+      XCTAssertEqual(Motion.duration(0.2), 1.5, accuracy: 1e-12, "Slow motion takes nothing from Motion: 0.2 × 0.75 × 10")
       prefs.developerMode = false
       DeveloperSpeed.applyMotionFactors(prefs)
       XCTAssertEqual(Motion.developerFactor, 1, "developer mode off: Normal")
-      XCTAssertEqual(Motion.developerClockFactor, 1, "developer mode off: Normal")
       XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "Normal is today's app")
       XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3), "Normal is today's app")
-    }
-  }
-
-  /// Slow motion's SwiftUI part stretches SwiftUI's own animations (the policy's, `Motion.scaled`), on top of the app's
-  /// length and Animation speed; what runs on the layer clock (`duration`, `response`) never takes it: the window's
-  /// clock slows that already.
-  func testSlowMotionStretchesSwiftUIOnly() {
-    withMotion {
-      Motion.developerClockFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
-      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 3.0), "0.75 × 4")
-      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "the layer clock's length: untouched")
-      XCTAssertEqual(Motion.response(0.4), 0.3, accuracy: 1e-12)
-      Motion.developerFactor = DeveloperSpeed.twiceSlower.lengthFactor
-      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 6.0), "both: 0.75 × 2 × 4")
-      XCTAssertEqual(Motion.duration(0.2), 0.3, accuracy: 1e-12, "Animation speed only")
-      let pulse = Animation.spring(response: 1, dampingFraction: 0)
-      XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse, "a loop keeps its period")
     }
   }
 

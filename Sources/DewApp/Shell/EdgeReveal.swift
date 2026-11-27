@@ -341,7 +341,8 @@ extension AppState {
     let covered = (layout.leftPanelFloatingEnabled && layout.showLeftPanel) || isAnyModalShowing || buttonEditing.isEditing
       || pointerOnHintCard
     for tab in [displayedPrimaryTab, displayedSecondaryTab].compactMap({ $0 }) {
-      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id))
+      // "Send to Agent" picking: Dew's overlay takes the pointer, and the page mustn't hover under it (`ShellExtras.isPicking`).
+      runtime.browser(for: tab)?.setIgnoresMouseMoves(covered || PageCards.hasCard(tab.id) || AppExtras.shell?.isPicking(tab.id, app: self) == true)
     }
   }
 }
