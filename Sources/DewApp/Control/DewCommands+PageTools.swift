@@ -12,6 +12,7 @@ extension DewCommands {
     guard args.positionals.isEmpty else { throw Failure("usage: dew tools [--tab <page>] | dew tools call <name> [<json>]", code: 2) }
     let page = try tab(args[option: "tab"])
     try requirePageTools()
+    try refuseUnderErrorCard(page)
     let browser = try await browser(page)
     // Waiting behind another listing or call isn't the page being slow to answer.
     return try await oneAtATime(page) { try await usingAllowedTools(page, browser, checking: { $0 }) { [self] tools in
@@ -47,6 +48,7 @@ extension DewCommands {
     let limit = try timeout(args)
     let page = try tab(args[option: "tab"])
     try requirePageTools()
+    try refuseUnderErrorCard(page)
     // A site's tool changes the page as input does: it waits for a page the person has.
     let waited = try await waitForPerson(page)
     let browser = try await browser(page)

@@ -7,7 +7,8 @@ import WebKit
 /// `engine` suite's checks for location, camera and microphone, screen sharing, file uploads, HTTP sign-in and other
 /// apps' links, here on a WebKit page made by the app's engine, against the fixture server. Then each card Dew shows for
 /// them over a WebKit page in the app, captured. `scripts/run-e2e.sh webkit-prompts` (explicit only). The certificate
-/// checks need the internet (badssl.com's self-signed host): without it they don't run (ENV).
+/// checks use the fixture server's self-signed origin (`badCertOrigin`, else badssl.com's self-signed host); the HSTS
+/// one needs the internet (badssl.com): without it it doesn't run (ENV).
 final class WebKitPromptsE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("webkit-prompts", explicitOnly: true) { s in
@@ -203,13 +204,14 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
 
       s.test("certificate errors: requestsCertificateDecision first; no is the warning at the failed address (reload asks again, Back leaves it for the page that was there); Continue anyway loads the page; in the app, on both engines, the warning with no card, Go back, its history menu, a mini-window's (the page under it hidden), a Peek's, dew dialog, a first load's Continue anyway",
              timeout: 300, requires: web.union([.shellDriver])) { ctx in
-        let url = URL(string: "https://self-signed.badssl.com/")!
+        // The fixture's own (self-signed, on this Mac): badssl.com resets connections from the test Macs.
+        let url = ctx.fixtures?.badCertOrigin ?? URL(string: "https://self-signed.badssl.com/")!
         let back = try await Self.webKitPage(ctx, "/nav/a.html")
         back.probe.certificateProceed = false
         back.handle.load(url)
         try await ctx.waitUntil("asked or failed", timeout: 30) { !back.probe.certificateRequests.isEmpty || back.state.lastError != nil }
         guard !back.probe.certificateRequests.isEmpty else {
-          try ctx.envBlocked("self-signed.badssl.com unreachable: \(back.state.lastError?.description ?? "?")")
+          try ctx.envBlocked("\(url.host() ?? "?") unreachable: \(back.state.lastError?.description ?? "?")")
         }
         ctx.expectEqual(back.probe.certificateRequests.first?.code, -202, "ERR_CERT_AUTHORITY_INVALID")
         ctx.expectEqual(back.probe.certificateRequests.first?.url?.host, url.host, "for the page's address")
@@ -237,7 +239,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         } catch {
           ctx.log("asked \(on.probe.certificateRequests.count)×; document \(on.state.documentURL?.absoluteString ?? "nil"); error \(on.state.lastError.map { "\($0.code)" } ?? "none"); loading \(on.state.isLoading)")
           if on.probe.certificateRequests.isEmpty, let code = on.state.lastError?.code, !ErrorPageContent.NetError.certErrors.contains(code) {
-            try ctx.envBlocked("self-signed.badssl.com unreachable for the second page: \(code)")
+            try ctx.envBlocked("\(url.host() ?? "?") unreachable for the second page: \(code)")
           }
           throw error
         }
@@ -263,10 +265,12 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         try await Self.miniWindowWarning(ctx, url)
         try await Self.peekWarning(ctx, url)
         try await Self.dialogWarning(ctx, url)
+        for engine in [PageEngine.chromium, .webkit] { try await Self.agentsGetTheWarning(ctx, url, engine: engine) }
         // A first load (nothing to go back to): Edit Link, and Continue anyway opens the site (its certificate let
         // through, no question), on both engines.
         for engine in [PageEngine.chromium, .webkit] {
-          guard let first = try await Self.firstLoad(ctx, engine: engine, url, continues: true, capture: "ordinary-\(engine.rawValue)") else { continue }
+          guard let first = try await Self.firstLoad(ctx, engine: engine, url, continues: true, agentWaits: true,
+                                                     capture: "ordinary-\(engine.rawValue)") else { continue }
           ctx.expect(!first.asked, "\(engine.rawValue), a first load: no certificate card")
           ctx.expectEqual(first.action, .editURL, "\(engine.rawValue), a first load: Edit Link")
           ctx.expectEqual(first.proceed, .continueAnyway, "\(engine.rawValue), a first load: Continue anyway")
@@ -564,6 +568,116 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
     try await ctx.waitUntil("Peek: Go back closes it, back to the page", timeout: 10) { peek() == nil && app.modals.current == nil }
   }
 
+  /// `dew` on a page of the app's (`engine`'s) showing `url`'s warning over /nav/a.html: agents get the warning, never the
+  /// page under it (a WebKit page's is still running there): `dew text` and `dew snapshot` are the warning, with no
+  /// question to the person; `dew js` and `dew click` are refused; `dew screenshot --page` is a picture of the warning
+  /// (drawn: its corner is the drawing's background, not a page's). `dew dialog dismiss` still goes back, and the page
+  /// reads as itself again.
+  @MainActor static func agentsGetTheWarning(_ ctx: E2EContext, _ url: URL, engine: PageEngine) async throws {
+    let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+    let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
+    let (tab, b) = try await WebKitRoutingE2ESuites.open(ctx, app, d, w, "/nav/a.html", query: ["via": "agents-\(engine.rawValue)"],
+                                                         alt: engine == .chromium)
+    try ctx.require(b.pageEngine == engine, "a \(engine.rawValue) page of the app's")
+    let (dew, scratch) = try await UISuites().dewTool(ctx, delegate, json: false)
+    let page = tab.id.uuidString
+    if engine == .chromium {
+      // A click on a link to the site: Chromium reports the error while it still commits its error page, so the click's
+      // note is of a new warning, with Continue anyway, never one "loading again".
+      let linked = await dew(["js", "--tab", page, "const a = document.createElement('a'); a.id = 'bad-cert'; "
+                                + "a.href = '\(url.absoluteString)'; a.textContent = 'bad cert'; document.body.append(a); 1"])
+      ctx.expect(linked.status == 0, "\(engine.rawValue): a link to the site", linked.stderr)
+      let click = await dew(["click", "--tab", page, "#bad-cert"])
+      ctx.log("agents, chromium: dew click into the site: exit \(click.status), \(click.stdout) \(click.stderr)")
+      let said = click.stdout + click.stderr
+      ctx.expect(!said.contains("loading"), "agents, chromium: the click's warning isn't one loading again", said)
+      if said.contains("the page shows a certificate warning for") {
+        ctx.expect(said.contains("dew dialog accept"), "agents, chromium: the click's note offers Continue anyway", said)
+      }
+    } else {
+      b.load(url)
+    }
+    guard await ctx.poll(timeout: 30, { tab.liveState.loadState.error != nil }),
+          let code = tab.liveState.loadState.error?.code, ErrorPageContent.NetError.certErrors.contains(code) else {
+      let error = tab.liveState.loadState.error.map { "\($0.code) \($0.description)" } ?? "none"
+      // The fixture server's own self-signed origin always gives one; badssl.com (no fixture server) may be unreachable.
+      if ctx.fixtures?.badCertOrigin != nil {
+        ctx.expect(false, "agents, \(engine.rawValue): the local self-signed origin shows a certificate warning", error)
+        return
+      }
+      try ctx.envBlocked("\(url.host() ?? "?") unreachable for the agents' step: \(error)")
+      return
+    }
+    let name = "agents, \(engine.rawValue)"
+    let permissions = delegate.agentPermissions
+    let text = await dew(["text", "--tab", page])
+    ctx.log("\(name): dew text: \(text.stdout)")
+    ctx.expect(text.status == 0 && text.stdout.contains("This connection isn't private") && text.stdout.contains(url.host() ?? "?")
+               && text.stdout.contains("dew dialog dismiss"), "\(name): dew text is the warning, with its ways out", text.stderr)
+    ctx.expect(!text.stdout.contains("Nav A"), "\(name): not the page under it", text.stdout)
+    ctx.expect(permissions?.hasOpenQuestion != true, "\(name): a read of the warning asks the person nothing")
+    let snapshot = await dew(["snapshot", "--tab", page])
+    ctx.expect(snapshot.status == 0 && snapshot.stdout.contains("This connection isn't private") && !snapshot.stdout.contains("Nav A"),
+               "\(name): dew snapshot is the warning", snapshot.stdout + snapshot.stderr)
+    let script = await dew(["js", "--tab", page, "document.title"])
+    ctx.log("\(name): dew js document.title: exit \(script.status), \(script.stdout) \(script.stderr)")
+    ctx.expect(script.status != 0 && script.stderr.contains("certificate warning for \(url.host() ?? "?")"),
+               "\(name): dew js is refused", "exit \(script.status): \(script.stdout) \(script.stderr)")
+    ctx.expect(!script.stdout.contains("Nav A"), "\(name): and never ran in the page under it", script.stdout)
+    let click = await dew(["click", "--tab", page, "#to-b"])
+    ctx.expect(click.status != 0 && click.stderr.contains("certificate warning"), "\(name): dew click is refused", click.stderr)
+    // Light, then dark: the drawn picture beside the warning on screen (a capture of the window) in each.
+    let savedAppearance = NSApp.appearance
+    defer { NSApp.appearance = savedAppearance }
+    for (look, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+      if look == "dark" {
+        NSApp.appearance = NSAppearance(named: appearance)
+        await ctx.sleep(1.5)
+      }
+      ctx.capture(w, "agents-warning-on-screen-\(engine.rawValue)-\(look)")
+      let shot = scratch.appendingPathComponent("warning-\(engine.rawValue)-\(look).png")
+      let picture = await dew(["screenshot", "--tab", page, "-o", shot.path])
+      ctx.expect(picture.status == 0, "\(name), \(look): dew screenshot --page", picture.stderr)
+      if let image = NSImage(contentsOf: shot)?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+         let corner = NSBitmapImageRep(cgImage: image).colorAt(x: 2, y: 2)?.usingColorSpace(.sRGB) {
+        // The page area's background, as the warning's card has it (a page's own corner here is white, or Chromium's error
+        // page's).
+        var background: NSColor?
+        w.effectiveAppearance.performAsCurrentDrawingAppearance {
+          background = DewCommands.warningColours(app.palette, side: false).background.usingColorSpace(.sRGB)
+        }
+        let near = background.map { abs($0.redComponent - corner.redComponent) < 0.02 && abs($0.greenComponent - corner.greenComponent) < 0.02
+          && abs($0.blueComponent - corner.blueComponent) < 0.02 } ?? false
+        // Dark: the picture's background is drawn a shade lighter than the card's (about 1.3× in each channel on the
+        // test Macs), so only dark is checked there; the two pictures are attached side by side.
+        let dark = max(corner.redComponent, corner.greenComponent, corner.blueComponent) < 0.3
+        ctx.expect(look == "dark" ? dark : near, "\(name), \(look): the screenshot is the warning's picture, not a page",
+                   "corner \(corner), background \(background.map { "\($0)" } ?? "nil")")
+        if let data = try? Data(contentsOf: shot) { _ = ctx.attach(data, name: "dew-screenshot-certificate-warning-\(engine.rawValue)-\(look).png") }
+      } else {
+        ctx.expect(false, "\(name), \(look): the screenshot is a picture", shot.path)
+      }
+    }
+    NSApp.appearance = savedAppearance
+    let dismissed = await dew(["dialog", "dismiss", "--tab", page])
+    ctx.expect(dismissed.status == 0, "\(name): dew dialog dismiss", dismissed.stderr)
+    // Straight after Go back, before the page before commits: the warning, its refusal or that page, never what's under
+    // the warning that isn't it (Chromium's own error page, "Privacy error"). `dew js` (WebKit has no DevTools for
+    // `dew text`).
+    let leaving = await dew(["js", "--tab", page, "document.title"])
+    ctx.log("\(name): dew js straight after dismiss: exit \(leaving.status), \(leaving.stdout) \(leaving.stderr)")
+    ctx.expect(!leaving.stdout.contains("Privacy error"), "\(name): straight after Go back, not Chromium's error page", leaving.stdout)
+    ctx.expect(leaving.status == 0 ? leaving.stdout.contains("Nav A") : leaving.stderr.contains("certificate warning"),
+               "\(name): straight after Go back, refused under the warning or the page before",
+               "exit \(leaving.status): \(leaving.stdout) \(leaving.stderr)")
+    try await ctx.waitUntil("\(name): Go back, the page", timeout: 15) {
+      tab.liveState.loadState.error == nil && app.runtime.browser(for: tab)?.state.isLoading == false
+        && app.runtime.browser(for: tab)?.state.url?.path() == "/nav/a.html"
+    }
+    let after = await dew(["js", "--tab", page, "document.title"])
+    ctx.expect(after.status == 0 && after.stdout.contains("Nav A"), "\(name): the page again: dew js runs in it", after.stdout + after.stderr)
+  }
+
   /// `dew dialog` over a Chromium page's warning: listed as its question; on a host that only allows secure
   /// connections (`strict`), accept is refused and the warning stays; dismiss goes back.
   @MainActor static func dialogWarning(_ ctx: E2EContext, _ url: URL, strict: Bool = false) async throws {
@@ -597,9 +711,11 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
   /// A page of the app's whose first load is `url` (routed by its address: WebKit when `engine` is, its host listed for
   /// the test): no certificate card, the warning at once; its buttons as `ErrorPageView` picks them. `continues`: its
   /// Continue anyway is pressed (the button's action, `TabRuntime.continuePastCertificate`), and whether the site then
-  /// loaded, with no card. Pictures of the warning and of what Continue anyway opened. Nil: the load failed some other
-  /// way (no internet).
-  @MainActor static func firstLoad(_ ctx: E2EContext, engine: PageEngine, _ url: URL, continues: Bool, capture name: String) async throws
+  /// loaded, with no card. `agentWaits`: an agent's `dew wait --settled` straight after Continue anyway waits for the site,
+  /// not the warning it's loading past. Pictures of the warning and of what Continue anyway opened. Nil: the load failed
+  /// some other way (no internet).
+  @MainActor static func firstLoad(_ ctx: E2EContext, engine: PageEngine, _ url: URL, continues: Bool, agentWaits: Bool = false,
+                                   capture name: String) async throws
     -> (asked: Bool, action: ErrorPageContent.Action?, proceed: ErrorPageContent.Action?, loaded: Bool)? {
     let (app, d, w) = try await WebKitRoutingE2ESuites.setUp(ctx, on: true)
     if engine == .webkit, let host = url.host() { DRMRouteMatcher.e2eHosts.insert(host) }
@@ -625,6 +741,17 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
                                         noWayPast: app.runtime.certificateErrorHasNoWayPast(tab, url: failed))
     guard continues, content?.proceed == .continueAnyway else { return (asked, content?.action, content?.proceed, false) }
     app.runtime.continuePastCertificate(tab, url: failed)  // the warning's Continue anyway
+    if agentWaits, let delegate = NSApp.delegate as? AppDelegate {
+      let (dew, _) = try await UISuites().dewTool(ctx, delegate, json: false)
+      let settled = await dew(["wait", "--settled", "--tab", tab.id.uuidString])
+      ctx.log("\(name): dew wait --settled after Continue anyway: exit \(settled.status), \(settled.stdout) \(settled.stderr)")
+      // Waited past the warning and settled on the site: never the warning's note, on both engines (a WebKit page is
+      // watched in Dew's content world).
+      ctx.expect(settled.status == 0 && !settled.stdout.contains("certificate warning") && !settled.stderr.contains("certificate warning")
+                   && !settled.stdout.contains("error card"),
+                 "\(name): dew wait --settled after Continue anyway waits for the site, not the warning",
+                 "exit \(settled.status): \(settled.stdout) \(settled.stderr)")
+    }
     let loaded = await ctx.poll(timeout: 30) {
       if app.modals.current != nil { asked = true }
       let page = app.runtime.browser(for: tab)

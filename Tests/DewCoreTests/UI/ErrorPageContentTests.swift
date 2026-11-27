@@ -124,6 +124,20 @@ final class ErrorPageContentTests: XCTestCase {
         XCTAssertEqual(strict.action, canGoBack ? .backToSafety : .editURL, "\(code), canGoBack \(canGoBack)")
         XCTAssertNil(strict.proceed)
         XCTAssertEqual(strict.text, "www.example.com only allows secure connections, and its certificate isn't valid, so Dew can't open it.")
+        // What an agent reads in the page's place (`AgentErrorCard`): the same card, its ways out as commands.
+        let warning = AgentErrorCard(error: LoadError(code: code, description: "ERR_CERT", failedURL: URL(string: "https://www.example.com/a")!))
+        let back = canGoBack ? "dew dialog dismiss" : "dew navigate <url>"
+        XCTAssertEqual(warning.readout(canGoBack: canGoBack, noWayPast: false).waysOut.map(\.command), [back, "dew dialog accept"])
+        let strictRead = warning.readout(canGoBack: canGoBack, noWayPast: true)
+        XCTAssertEqual(strictRead.waysOut.map(\.command), [back], "no way past: no accept")
+        XCTAssertEqual(strictRead.text, strict.text)
+        // `dew mcp`'s agent tool can't go past it: Continue anyway is the person's, with no command.
+        let personOnly = warning.readout(canGoBack: canGoBack, noWayPast: false, personOnly: true)
+        XCTAssertEqual(personOnly.waysOut.map(\.command), [back, nil], "the agent tool: no accept")
+        XCTAssertTrue(personOnly.lines.contains("- Continue anyway: only the person can, in Dew"), personOnly.lines)
+        // Loading again (Continue anyway, a reload): waited for, not given again.
+        let loading = AgentErrorCard(error: warning.error, loading: true).readout(canGoBack: canGoBack, noWayPast: false)
+        XCTAssertEqual(loading.waysOut.map(\.command), [back, "dew wait"], "loading again: wait, no second accept")
       }
       XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: code), "a mini-window shows the warning, not Chromium's page")
     }
@@ -243,5 +257,48 @@ final class ErrorPageContentTests: XCTestCase {
       XCTAssertEqual(RaccoonGame.dealWaits(eligible: row.eligible, onScreen: row.onScreen, steadyLooks: row.steady, sidebarShown: row.sidebar,
                                            waited: row.waited), row.expected, "\(row)")
     }
+  }
+
+  /// What an agent reads in the place of Dew's error card (`AgentErrorCard.readout`): the card's title and text, and its
+  /// buttons as commands (Try Again `dew reload`, Go Back `dew back`, Edit Link `dew navigate`); the person's own buttons
+  /// (Open in Chromium, a local page's Open in Terminal and Copy) with no command; while it tries again, `dew wait`.
+  func testAnAgentReadsEveryCardWithItsButtonsAsCommands() {
+    func card(_ code: Int, _ url: String = "https://www.example.com/a") -> AgentErrorCard {
+      AgentErrorCard(error: LoadError(code: code, description: "ERR", failedURL: URL(string: url)!))
+    }
+    func commands(_ readout: AgentErrorCard.Readout) -> [String?] { readout.waysOut.map(\.command) }
+
+    let down = card(-102).readout(canGoBack: true, noWayPast: false, extras: .init(retriesByItself: true))
+    XCTAssertEqual(down.dataKey, "errorPage")
+    XCTAssertEqual(commands(down), ["dew reload"])
+    XCTAssertTrue(card(-102).refusal.contains("dew reload"), card(-102).refusal)
+
+    XCTAssertEqual(commands(card(-6).readout(canGoBack: true, noWayPast: false)), ["dew back"], "not found: Go Back")
+    XCTAssertEqual(commands(card(-6).readout(canGoBack: false, noWayPast: false)), ["dew navigate <url>"], "with nowhere to go: Edit Link")
+    XCTAssertEqual(commands(card(-105).readout(canGoBack: true, noWayPast: false)), ["dew navigate <url>"], "a bad host: Edit Link")
+
+    let webKit = card(-102).readout(canGoBack: true, noWayPast: false, extras: .init(offersChromium: true))
+    XCTAssertEqual(commands(webKit), ["dew reload", nil], "Open in Chromium is the person's")
+
+    let local = LocalProjectCopy.Refused(title: "site isn't running", text: "Start it.", command: "bun run dev",
+                                         folder: URL(fileURLWithPath: "/tmp/site"))
+    let refused = card(-102, "http://localhost:3000/").readout(canGoBack: true, noWayPast: false, extras: .init(local: local))
+    XCTAssertEqual(refused.title, local.title, "the local page's own card")
+    XCTAssertEqual(commands(refused), ["dew reload", nil, nil], "Open in Terminal and Copy are the person's")
+
+    let retrying = AgentErrorCard(error: card(-102).error, loading: true)
+    XCTAssertEqual(commands(retrying.readout(canGoBack: true, noWayPast: false)), ["dew wait"], "trying again: wait, no second try")
+    XCTAssertTrue(retrying.refusal.contains("dew wait"), retrying.refusal)
+    XCTAssertFalse(retrying.readout(canGoBack: true, noWayPast: false).forPerson.contains("dew "), "Dew Agent's: no dew commands")
+
+    XCTAssertFalse(AgentErrorCard.shows(LoadError(code: -3, description: "ERR_ABORTED", failedURL: nil)), "ERR_ABORTED has no card")
+    XCTAssertTrue(AgentErrorCard.shows(LoadError(code: -9999, description: "ERR", failedURL: nil)), "an unknown error has one")
+    XCTAssertEqual(card(-202).readout(canGoBack: true, noWayPast: false).dataKey, "certificateWarning", "the warning's own")
+    // `dew console` and `dew network`: refused under a certificate warning only.
+    XCTAssertFalse(card(-102).refusesLogs, "a site that's down: its logs are still read")
+    XCTAssertTrue(card(-202).refusesLogs, "a certificate warning: refused")
+    let chromium = card(-102).readout(canGoBack: true, noWayPast: false, extras: .init(logsReadable: true))
+    XCTAssertTrue(chromium.lines.contains("dew console"), "a page with DevTools: its readout says its logs are still read")
+    XCTAssertFalse(down.lines.contains("dew console"), "a WebKit page's has none to read")
   }
 }

@@ -932,14 +932,14 @@ struct TitleBarPill: View {
   }
 
   /// The project button's label on a local page (`LocalProjectChip`), nil when it shows none.
-  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectButton? {
-    app.localProjects.state(for: tab.url).flatMap { LocalProjectChip.label($0.state) }
+  static func projectLabel(tab: BrowserTab, app: AppState) -> LocalProjectChip.Label? {
+    app.localProjects.state(for: tab.url).flatMap { LocalProjectChip.label($0.state, run: app.localProjects.servers.run(for: $0.state)) }
   }
 
   /// A situational button's room: an icon's, or the project button's label.
   static func situationalWidth(_ button: TitleButton, tab: BrowserTab, app: AppState, iconWidth: CGFloat) -> CGFloat {
     guard button == .project, let label = projectLabel(tab: tab, app: app) else { return iconWidth }
-    return LocalProjectChip.width(label)
+    return LocalProjectChip.width(label, errors: app.localProjects.errors.count(for: tab))
   }
 
   /// The title bar's buttons the main pill may fold, in the layout's order: copy link, the person's own while they run,

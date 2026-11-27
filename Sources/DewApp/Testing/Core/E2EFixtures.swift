@@ -9,6 +9,9 @@ final class E2EFixtures {
   /// A server that's down until `setComeback(up: true)` (the same pages as the alt origin).
   private(set) var comebackOrigin: URL?
   private(set) var invalidHostURL: URL?
+  /// The alt pages over TLS with a self-signed certificate (`https://localhost:<port>`): a certificate warning with no
+  /// internet. Nil when the server couldn't make one.
+  private(set) var badCertOrigin: URL?
   private let session: URLSession
 
   init(baseURL: URL) {
@@ -42,6 +45,7 @@ final class E2EFixtures {
     refusedOrigin = cfg["refusedOrigin"].string.flatMap(URL.init(string:))
     comebackOrigin = cfg["comebackOrigin"].string.flatMap(URL.init(string:))
     invalidHostURL = cfg["invalidHostURL"].string.flatMap(URL.init(string:))
+    badCertOrigin = cfg["badCertOrigin"].string.flatMap { $0.isEmpty ? nil : URL(string: $0 + "/") }
     return true
   }
 

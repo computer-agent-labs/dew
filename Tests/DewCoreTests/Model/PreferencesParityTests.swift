@@ -82,6 +82,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
     XCTAssertTrue(prefs.localProjects, "local pages' projects are on until turned off")
+    XCTAssertFalse(prefs.localProjectsKeepServers, "dev servers Dew started stop when it quits")
     XCTAssertFalse(prefs.allowCommandLineControl, "the dew command line tool is off until turned on")
     XCTAssertTrue(prefs.suggestions, "suggestions are on until turned off")
     XCTAssertTrue(prefs.shareUsageStats, "usage stats are on until turned off")
@@ -104,6 +105,7 @@ final class PreferencesParityTests: XCTestCase {
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
+      .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
@@ -174,6 +176,41 @@ final class PreferencesParityTests: XCTestCase {
     defaults.set(false, forKey: "enableWorkspaceRow")
     XCTAssertFalse(Preferences(defaults: defaults).classicSidebar)
     XCTAssertNil(defaults.object(forKey: "enableWorkspaceRow"))
+  }
+
+  /// Classic sidebar's switch is only the flagged accounts': without it Classic sidebar reads off,
+  /// setting it does nothing, and the stored choice waits; gaining or losing the switch flips the sidebar when the
+  /// choice was on. Before a `Preferences` is made, the Locked section is on without the switch.
+  func testClassicSidebarOnlyWithTheSwitch() {
+    defer { Preferences.classicSidebarShownDefault = true }
+    defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+    Preferences.classicSidebarShownDefault = false
+    XCTAssertTrue(Preferences.lockedSectionEnabled(in: defaults))
+    let prefs = Preferences(defaults: defaults)
+    var flips = 0
+    prefs.onClassicSidebarChange = { flips += 1 }
+    XCTAssertFalse(prefs.classicSidebar)
+    XCTAssertTrue(prefs.lockedSectionEnabled)
+    prefs.setBool(.classicSidebar, false)
+    prefs.enableWorkspaceRow = false
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.classicSidebar) as? Bool, true, "hidden: the stored choice stays")
+    XCTAssertEqual(flips, 0)
+    // Settings sync carries the stored choice, not the hidden off.
+    XCTAssertTrue(prefs.syncedBool(.classicSidebar))
+    prefs.setSyncedBool(.classicSidebar, false)
+    prefs.setSyncedBool(.classicSidebar, true)
+    XCTAssertEqual(flips, 0)
+
+    prefs.classicSidebarShown = true
+    XCTAssertTrue(prefs.classicSidebar, "the switch back: the choice it had")
+    XCTAssertEqual(flips, 1)
+    prefs.classicSidebar = false
+    XCTAssertEqual(flips, 2)
+    prefs.classicSidebarShown = false
+    XCTAssertEqual(flips, 2, "choice off: losing the switch changes nothing")
+    Preferences.classicSidebarShownDefault = true
+    defaults.set(true, forKey: Preferences.Keys.classicSidebar)
+    XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
   }
 
   func testRetiredLiquidGlassSettingsAreRemoved() {

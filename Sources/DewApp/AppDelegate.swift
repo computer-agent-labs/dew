@@ -1660,6 +1660,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let app = self?.appState, let id = app.activeTabID, let tab = app.findTab(id) else { return nil }
       return app.runtime.browser(for: tab)
     }
+    extensions.focusPage = { [weak self] page in self?.appState?.runtime.focusPage(page) }
     // A workspace title row's buttons show the action state (setIcon, badges) of the page that workspace shows: in the
     // window that shows it (each has its own open applet and right panel), its focused pane's page; never a
     // mini-window's. A workspace no window shows: its focused pane's page.
@@ -2188,6 +2189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     services?.runtime.comebacks.pictures.cleanUpSpillFolder()
     QuitMarks.mark("quit.cropsDeleted")
     services?.hints?.stop(quitting: true)
+    // Dev servers Dew started stop with it, unless Settings keeps them.
+    services?.localProjects?.servers.quit()
+    QuitMarks.mark("quit.devServersStopped")
     // Done already when the quit came through `shutDownThenTerminate`; not when something terminates Dew directly.
     if let services { AppExtras.core?.savingRunningChats(services) }
     appState?.shutdown()
@@ -2257,6 +2261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// External link (Dew as default browser): `AppEffects.openLinkFromOtherApp`.
   func open(_ url: URL) {
+    LaunchMarks.mark("link.received")  // the release preflight's cold link (launch 4) checks the app got it
     // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
     notePumpActivity()
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).

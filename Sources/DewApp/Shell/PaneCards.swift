@@ -530,6 +530,11 @@ struct PaneContent: View {
 
   var body: some View {
     page
+    .overlay(alignment: .bottom) {
+      // The log drawer of a server Dew runs for this local page's project; closing it
+      // leaves the server running.
+      if let tab { DevServerDrawerOverlay(tab: tab).peekCutBack(peekInset, cornerRadius: cornerRadius) }
+    }
     .overlay {
       // A swipe chain under way: isolated so `PaneContent` doesn't subscribe to `presentationHold` or `Palette` on normal pages.
       PanePresentationCover(topInset: topInset)

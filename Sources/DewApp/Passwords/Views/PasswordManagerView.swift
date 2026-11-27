@@ -228,7 +228,9 @@ struct CredentialDetailView: View {
       try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
       system.controller.storeDidChange()
       editing = false
-      onSaved(SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label))
+      let saved = SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label)
+      if let original { system.loginChanged(from: original, to: saved) }
+      onSaved(saved)
     } catch {
       flash(String(describing: error))
     }
@@ -285,6 +287,7 @@ struct CredentialDetailView: View {
         }
       }
 
+
       if let status {
         Text(status).foregroundColor(.mildDanger)
       }
@@ -303,6 +306,7 @@ struct CredentialDetailView: View {
               Button(deleteIntention ? "Delete permanently" : "Delete") {
                 if deleteIntention {
                   try? system.controller.store.delete(host: original.host, username: original.username)
+                  system.loginChanged(from: original, to: nil)
                   system.controller.storeDidChange()
                   onSaved(nil)
                 } else {
