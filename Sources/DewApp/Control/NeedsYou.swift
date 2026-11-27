@@ -119,9 +119,8 @@ final class NeedsYou {
   let held = ModalPresenter()
   @ObservationIgnored private var heldInfo: [String: Held] = [:]
 
-  /// The chats' asks (not the held questions: those are `held`'s).
-  private(set) var asks: [Entry] = []
-  @ObservationIgnored private var reaches: [String: Reach] = [:]
+  /// When each chat ask was first seen (newest on top; a card keeps its place while its ask lives).
+  @ObservationIgnored private var firstSeen: [String: Date] = [:]
   /// Cards the person closed with ✕: hidden until their ask settles; the ask, its chat card and ✋ stay.
   private(set) var closedByPerson: Set<String> = []
 
@@ -217,7 +216,7 @@ final class NeedsYou {
 
   // MARK: The cards
 
-  var entries: [Entry] { heldEntries + asks }
+  var entries: [Entry] { heldEntries + liveAsks().map(\.entry) }
 
   private var heldEntries: [Entry] {
     held.stack.compactMap { modal in
@@ -234,30 +233,83 @@ final class NeedsYou {
   func cards(for host: Host) -> [Entry] {
     _ = revision
     guard host == self.host else { return [] }
-    return entries.filter { entry in
-      !closedByPerson.contains(entry.id) && reaches[entry.id]?.isOnScreen() != true
-    }.sorted { $0.created > $1.created }
+    let asks = liveAsks().filter { !$0.reach.isOnScreen() }.map(\.entry)
+    return (heldEntries + asks).filter { !closedByPerson.contains($0.id) }.sorted { $0.created > $1.created }
+  }
+
+  /// The chats' asks, read from where each lives now, with where each is answered: an outside agent's Dew ask in its
+  /// chat and its own prompt, Dew Agent's question in a chat, an agent's question on a page (`dew ask-human`, Dew Agent's
+  /// on a page). A card shows while its ask lives and its answer surface isn't on screen.
+  private func liveAsks() -> [(entry: Entry, reach: Reach)] {
+    guard let services, let windows = services.windows, let app = windows.active ?? windows.open.first else { return [] }
+    var asks: [(entry: Entry, reach: Reach)] = []
+    func seen(_ id: String) -> Date {
+      if let date = firstSeen[id] { return date }
+      let now = Date()
+      firstSeen[id] = now
+      return now
+    }
+    // The agents' asks: an outside agent's Dew ask and its own prompt, Dew Agent's question and its held step, a T3
+    // Code thread, another Mac's ask (`NeedsYouAgentExtras`).
+    asks += AppExtras.needsYouAgents?.liveAsks(self, app: app, services: services, seen: seen) ?? []
+    // An agent's question on a page (`dew ask-human`, Dew Agent's notice).
+    asks += pageAsks(app: app, services: services, seen: seen)
+    return asks
+  }
+
+  /// An agent's question on a page in the cards (`dew ask-human`): the questions live now, with where each is answered
+  /// (`liveAsks`); not `dew dialog ask`'s, whose page question is its own card.
+  func pageAsks(app: AppState, services: AppServices, seen: (String) -> Date) -> [(entry: Entry, reach: Reach)] {
+    AgentPresence.shared.questions.values.filter { !$0.forPrompt }.map { question in
+      let id = "askHuman.\(question.id.uuidString)"
+      return (Entry(id: id, kind: .askHuman, created: seen(id), agent: question.label,
+                    task: answeringThread(question, in: app).flatMap { services.library.agentThread($0)?.title },
+                    need: question.message, tabID: question.tabID),
+              Reach(isOnScreen: { [weak self] in self?.pageAskOnScreen(question, in: app) ?? true },
+                    goTo: { [weak self] in self?.revealPageAsk(question, in: app) }))
+    }
+  }
+
+  /// The chat in Agents that can answer `question`, in Dew's own build.
+  func answeringThread(_ question: AgentPresence.Question, in app: AppState) -> UUID? {
+    AppExtras.needsYouAgents?.answeringThread(question, app: app)
+  }
+
+  /// A page question's answer surface is on screen (a covered window counts): its page's banner in a window's
+  /// pane the person can see (a mini-window draws none), or the question in the chat that can answer it.
+  func pageAskOnScreen(_ question: AgentPresence.Question, in app: AppState) -> Bool {
+    pageAskOnScreen(question.tabID, thread: answeringThread(question, in: app), in: app)
+  }
+
+  /// `pageAskOnScreen` for a question being put (`dew ask-human`, before it's open): `thread` holds its row.
+  func pageAskOnScreen(_ tabID: UUID, thread: UUID?, in app: AppState) -> Bool {
+    guard let windows = services?.windows, let tab = services?.library.tab(withID: tabID) else { return true }
+    if tab.liveState.miniWindowID == nil, windows.open.contains(where: { window in
+      !window.isClosed && (window.displayedPrimaryTab === tab || window.displayedSecondaryTab === tab)
+        && Self.isOnScreen(window, in: windows)
+    }) {
+      return true
+    }
+    return thread.map { AppExtras.needsYouAgents?.chatIsOnScreen($0, app: app) ?? false } ?? false
+  }
+
+  /// A page question's Go to it: the chat in Agents that can answer it, else its page selected in its window; a page
+  /// in a mini-window goes back to the main window first, where its banner is drawn.
+  private func revealPageAsk(_ question: AgentPresence.Question, in app: AppState) {
+    if let thread = answeringThread(question, in: app), app.actions.openAgentThreadChat(thread) {
+      services?.windows?.showActiveWindow()
+      NSApp.activate()
+      return
+    }
+    if let tab = services?.library.tab(withID: question.tabID), services?.miniWindows.isOpen(tab) == true { app.effects.returnFromMiniWindow(tab) }
+    AgentPresence.shared.showPage?(question.tabID)
+    question.opensChat?(nil)
   }
 
   /// The held page question a card answers, while it's still held.
   func heldModal(_ entry: Entry) -> ModalPresenter.Modal? {
     guard let id = entry.modalID else { return nil }
     return held.stack.first { $0.id == id }
-  }
-
-  /// A chat's ask came up where the person can't see it: its card, until it settles (`settle`) or its answer surface
-  /// comes on screen.
-  func raise(_ entry: Entry, reach: Reach) {
-    reaches[entry.id] = reach
-    if let index = asks.firstIndex(where: { $0.id == entry.id }) { asks[index] = entry } else { asks.append(entry) }
-    refreshSoon()
-  }
-
-  /// The ask settled (answered, closed, its chat gone): its card goes.
-  func settle(_ id: String) {
-    reaches[id] = nil
-    closedByPerson.remove(id)
-    asks.removeAll { $0.id == id }
   }
 
   /// What another agent's input hears when it presses a card's answer (as on a page's question, `AgentPresence`).
@@ -273,7 +325,7 @@ final class NeedsYou {
   func goTo(_ entry: Entry) {
     if AgentInput.refuse(Self.onlyYouAnswer) { return }
     if let modalID = entry.modalID { return goToHeld(modalID) }
-    reaches[entry.id]?.goTo()
+    liveAsks().first { $0.entry.id == entry.id }?.reach.goTo()
     refreshSoon()
   }
 
@@ -475,7 +527,7 @@ final class NeedsYou {
 
   /// A window's panes changed (`AppState.refreshDisplayedTabs`): worked out again when there's something to show.
   func panesChanged() {
-    guard !held.stack.isEmpty || !asks.isEmpty else { return }
+    guard !held.stack.isEmpty || !firstSeen.isEmpty else { return }
     refreshSoon()
   }
 
@@ -504,7 +556,10 @@ final class NeedsYou {
       heldInfo[id] = nil
       removeNotification(info)
     }
-    for entry in asks where reaches[entry.id]?.isOnScreen() == true { settle(entry.id) }
+    // Asks that settled: their first-seen times and ✕ go.
+    let liveIDs = Set(liveAsks().map(\.entry.id))
+    firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
+    closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
     if let host, !cards(for: host).isEmpty, let window = window(of: host) { window.ensureOverlayLayer?(.corner) }
   }
 

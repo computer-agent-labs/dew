@@ -355,6 +355,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // Once the root is in the window (the layers go beside it, in the frame view).
     ensureRaccoonLayer()
     ensureModalLayer()
+    ensureCornerLayer()
     ensureCommandLayer()
     ensureToastLayer()
     LaunchMarks.mark("controller.toastLayer")
