@@ -503,6 +503,8 @@ class DewPermissionBlockTask final : public CefTask {
   uint32_t _requested;
   CefRefPtr<CefPermissionPromptCallback> _prompt;
   CefRefPtr<CefRequestContext> _context;
+  // Chrome closed the prompt (the page navigated or closed): `dismissFromEngine` from `onDismissPermissionPrompt`.
+  BOOL _engineClosed;
 }
 
 - (instancetype)initMediaWithOrigin:(NSURL*)origin
@@ -569,6 +571,7 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
 }
 
 - (void)dismissFromEngine {
+  _engineClosed = YES;
   if (_hasResponded) {
     return;
   }
@@ -633,13 +636,17 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   _prompt = nullptr;
   CefRefPtr<CefRequestContext> context = _context;
   CefString site(_origin.absoluteString.UTF8String);
+  DewPermissionRequest* request = self;
   bool posted = CefPostTask(TID_UI, new DewPermissionBlockTask(^{
+    // Chrome closed it meanwhile: nothing to answer or count, and the record is left alone.
+    if (request->_engineClosed) {
+      return;
+    }
     const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
     CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
     if (CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before)) {
       context->SetWebsiteSetting(site, CefString(), type, zeroed);
     }
-    // Gone meanwhile (the page navigated or closed): nothing to answer or count.
     prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
     // nullptr: the site had no record; setting none removes the one this dismissal made.
     context->SetWebsiteSetting(site, CefString(), type, before);
