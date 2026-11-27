@@ -1028,7 +1028,8 @@ final class TwinPermissionRows: NSView {
         y += dh
       }
       y = max(y, top + rowHeight)
-      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: .secondaryLabelColor,
+      // A corner card's icons in the label's colour (`ContentIconView` with no colour of its own takes the primary).
+      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: bodyInk == nil ? .secondaryLabelColor : .labelColor,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (iconColumn - image.size.width) / 2, y: top + (rowHeight - image.size.height) / 2,

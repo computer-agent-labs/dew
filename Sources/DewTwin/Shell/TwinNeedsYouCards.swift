@@ -1016,6 +1016,8 @@ final class TwinCornerDevices: NSView, TwinCornerPart {
       y += max(h, spinner.isHidden ? 0 : 16)
     } else {
       gap()
+      // 2 pt down, as today's list sits under the card's line (measured against today's capture, look-device).
+      y += 2
       let lh = min(rowsHeight, Self.listMax)
       if apply {
         scroll.frame = CGRect(x: -6, y: y, width: width + 12, height: lh)

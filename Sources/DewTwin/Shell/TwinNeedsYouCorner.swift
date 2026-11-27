@@ -74,7 +74,6 @@ final class TwinNeedsYouLayer: NSView {
     column.frame = CGRect(origin: .zero, size: size.width > 0 ? size : bounds.size)
     column.place(area: now.area, width: NeedsYouPlacement.width, avoiding: now.avoiding)
     column.set(yields: now.yields, namesPages: now.namesPages)
-    TwinNeedsYouColumn.log("layer inputs: area \(now.area) yields \(now.yields) size \(size)")
   }
 
   override func layout() {
@@ -266,15 +265,7 @@ final class TwinNeedsYouColumn: NSView {
     // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C): at
     // once, as the list changes, not at the next layout pass (a window the display cycle skips still guards).
     notePlaced(shownNow().shown)
-    Self.log("relayout \(host) (needsYou's \(String(describing: needsYou.host))): \(ids) yields \(yields) area \(area) width \(width); corner \(presenter?.corner.count ?? -1), entries \(needsYou.entries.map(\.id))")
     needsLayout = true
-  }
-
-  /// `DEW_CORNER_LOG=1`: what the column does, to stderr (diagnosing the AppKit port; off by default).
-  private static let logs = ProcessInfo.processInfo.environment["DEW_CORNER_LOG"] == "1"
-  static func log(_ line: @autoclosure () -> String) {
-    guard logs else { return }
-    FileHandle.standardError.write(Data("[corner] \(line())\n".utf8))
   }
 
   /// Which cards show now, at their measured heights: at most 3, fewer when they don't fit the room.
@@ -336,7 +327,6 @@ final class TwinNeedsYouColumn: NSView {
     document.frame = CGRect(x: 0, y: 0, width: width + Self.shadowReach, height: max(contentHeight, viewHeight))
     notePlaced(shown)
     reportFrames()
-    Self.log("layout \(host): shown \(shown) rects \(rects) in window \(window != nil)")
   }
 
   /// What of the column can show: a card scrolled below it takes no clicks (G). The column's room, not the scroll view's
