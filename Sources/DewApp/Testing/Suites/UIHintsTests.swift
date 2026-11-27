@@ -1232,7 +1232,7 @@ extension UISuites {
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
           }
           let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-          ctx.expect(beat2.contains("Quick"), "Beat 2 introduces Quick scratchpad", beat2)
+          ctx.expect(beat2.contains(Workspace.quickTitle), "Beat 2 introduces Junk drawer", beat2)
           // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
           // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
           app.workspaceRow.dismiss()
@@ -1251,7 +1251,7 @@ extension UISuites {
               && hints.tourCard?.rowOpen == true
           }
         } else {
-          ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "column mode names workspaces and Quick", spoken)
+          ctx.expect(spoken.contains("Your workspaces") && spoken.contains(Workspace.quickTitle), "column mode names workspaces and Junk drawer", spoken)
         }
 
         // An automated switch does not count as hopping.
@@ -2528,10 +2528,10 @@ extension UISuites {
       try await wait(ctx, hints, "Esc stays in occupied Quick and shows the away card", timeout: 4) {
         env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false
       }
-      ctx.expectEqual(hints.tourCard?.title, "Quick", "in-Quick card is titled Quick")
-      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Quick card points down at Quick")
+      ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
+      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
       let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains("Shared with me") && awayText.contains("Agents"), "away card explains Agents and Shared with me down here", awayText)
+      ctx.expect(awayText.contains(Workspace.sharedWithMeTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Agent hub and External links down here", awayText)
       app.actions.goToWorkspace(home, userInitiated: true)
       try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
@@ -2628,7 +2628,7 @@ extension UISuites {
             ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
-            ctx.expect(said("\(HintID.quick)").hasSuffix("Click Quick below."), "Quick names its button", said("\(HintID.quick)"))
+            ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
             ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
             ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
             ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")
