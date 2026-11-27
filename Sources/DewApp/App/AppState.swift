@@ -401,7 +401,9 @@ final class AppState {
   /// or the side pane while the split screen shows a page (not Dew Agent or another panel). A mini-window's page handed back
   /// keeps its questions only where it will show.
   func panesWouldShow(_ tab: BrowserTab) -> Bool {
-    guard !isClosed, !deferMainPaneUntilExternalLink || tab.liveState.cameFromOtherApp else { return false }
+    guard !isClosed else { return false }
+    // As `refreshDisplayedTabs`: while the main pane waits for a link from another app, no side page shows either.
+    if deferMainPaneUntilExternalLink { return mainPaneTab === tab && tab.liveState.cameFromOtherApp }
     return mainPaneTab === tab || (splitScreenShowsSideTab && currentWorkspace?.secondaryTab === tab)
   }
 
