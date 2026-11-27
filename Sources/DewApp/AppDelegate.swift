@@ -1671,10 +1671,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.isRightPanelShowingSplitPage = { [weak self] in self?.appState?.splitScreenShowsSideTab ?? false }
     extensions.isKeyWindowMiniWindow = { [weak self] in self?.appState?.miniWindowTabID != nil }
+    // A corner card counts too: an extension's popup opening by itself would cover a page's question at the top right,
+    // or take the keyboard from it.
     extensions.isQuestionShowing = { [weak self] in
       guard let app = self?.appState else { return false }
-      if app.modals.current != nil { return true }
-      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.current } != nil
+      if !app.modals.all.isEmpty { return true }
+      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.all.isEmpty == false } == true
     }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
       guard let app = self?.appState else { return }
@@ -1850,9 +1852,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// What's new waits while the person is onboarding, signed out, or in another modal: a page's or Dew's question (the
-  /// prompt stack) or one of Dew's own (Help, Settings, Lazy Search, the report sheet).
+  /// prompt stack, a card at the top right included: centred, What's New would hide it) or one of Dew's own
+  /// (Help, Settings, Lazy Search, the report sheet).
   static func isFreeForWhatsNew(_ app: AppState) -> Bool {
-    app.onboarding == nil && !app.requiresSignIn && app.modals.current == nil && app.commandSystem?.env.modals.modal == nil
+    app.onboarding == nil && !app.requiresSignIn && app.modals.all.isEmpty && app.commandSystem?.env.modals.modal == nil
   }
 
   /// Tries again when onboarding finishes, the person signs in or the modal closes (same rules; re-arms while still

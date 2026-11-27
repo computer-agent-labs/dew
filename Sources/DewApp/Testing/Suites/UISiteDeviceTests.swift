@@ -92,6 +92,9 @@ extension UISuites {
       let refuse = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.\(copy.refuseTitle)", in: w), "its \(copy.refuseTitle)")
       await click(refuse)
       ctx.expect(app.modals.current == nil && !app.isAnyModalShowing, "nothing centred: no backdrop, no modal")
+      // What opens by itself over the window waits for it, as for a centred one.
+      ctx.expect(!AppDelegate.isFreeForWhatsNew(app), "What's New waits while it asks")
+      ctx.expect(app.extensions?.isQuestionShowing() != false, "an extension's popup doesn't open by itself over it")
       ctx.expect(abs(card.width - NeedsYouPlacement.width) < 1, "the needs-you card's width", "\(card.width)")
       ctx.expect(card.midX > w.frame.width / 2 && card.midY > w.frame.height / 2, "in the top-right quadrant", "\(card) in \(w.frame.size)")
       await ctx.sleep(0.3)
