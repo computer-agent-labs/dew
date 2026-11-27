@@ -1689,10 +1689,10 @@ final class HintEngineTests: XCTestCase {
                            remappableOrder: CommandRegistry.standard.remappableOrder)
     }
     let modern = makeStore(.modern)
-    let traditional = makeStore(.traditional)
-    let traditionalNoSingle = makeStore(.traditional, singleKeys: false)
+    let classic = makeStore(.classic)
+    let classicNoSingle = makeStore(.classic, singleKeys: false)
 
-    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Traditional.
+    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Classic.
     let expected: [(HintID, [String], [String])] = [
       (.focus, ["f"], ["shift", "command", "f"]),
       (.overview, ["shift", "command", "a"], ["shift", "command", "a"]),
@@ -1716,8 +1716,8 @@ final class HintEngineTests: XCTestCase {
       XCTAssertTrue(def.copy.staticKeys.isEmpty, "\(id) must use live command keycaps, not hardcoded staticKeys")
       let shownTrad: CommandID = cmd == .lazySearch ? .newPage : cmd
       XCTAssertEqual(modern.keycaps(for: cmd), modernKeys, "\(id) Modern")
-      XCTAssertEqual(traditional.keycaps(for: shownTrad), tradKeys, "\(id) Traditional")
-      XCTAssertEqual(traditionalNoSingle.keycaps(for: shownTrad), tradKeys, "\(id) Traditional without single keys")
+      XCTAssertEqual(classic.keycaps(for: shownTrad), tradKeys, "\(id) Classic")
+      XCTAssertEqual(classicNoSingle.keycaps(for: shownTrad), tradKeys, "\(id) Classic without single keys")
     }
     // Remapping recentPages updates its displayed shortcut immediately.
     modern.setShortcuts([Shortcut("r", [.control, .option])], for: .recentPageNext)

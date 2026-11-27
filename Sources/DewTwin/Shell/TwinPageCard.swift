@@ -752,7 +752,7 @@ final class TwinPageCard: NSView {
     band.cutBack(by: peekInset, cornerRadius: contentRadius, pane: bounds.size)
   }
 
-  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off. The
+  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Classic with single keys off. The
   /// setting is read first: with the indicator off, the edges observation doesn't track the page's editable focus, so a
   /// page moving focus in and out of its fields (TodoMVC, editors) fires nothing.
   private var isTyping: Bool {

@@ -99,7 +99,7 @@ struct PaneCard: View {
                                      coverRadius: max(0, cornerRadius - inset))
   }
 
-  /// A field in `tab` is being typed in and its pane is the focused one; not in Traditional with single keys off
+  /// A field in `tab` is being typed in and its pane is the focused one; not in Classic with single keys off
   /// (`CommandSettings.showsTypingIndicator`). Read in this order, the look's own setting and pane first.
   @MainActor static func showsTyping(_ tab: BrowserTab?, _ app: AppState) -> Bool {
     app.showsTypingIndicator && isFocusedPane(tab) && tab?.liveState.displaysEditableFocused == true

@@ -152,7 +152,7 @@ struct ShortcutsRemappingView: View {
                      selection: Binding(get: { settings.settings.shortcutMappingMode }, set: { env.setMappingMode($0) }),
                      choices: ShortcutMappingMode.allCases.map { DewChoice($0.title, $0) })
       .uiAnchor("settings.shortcut-mapping")
-      if settings.settings.shortcutMappingMode == .traditional {
+      if settings.settings.shortcutMappingMode == .classic {
         SettingsToggle("Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.", id: "Allow single key shortcuts",
                        isOn: Binding(get: { settings.settings.enableSingleKeyShortcuts }, set: { settings.settings.enableSingleKeyShortcuts = $0 }))
           .uiAnchor("settings.single-key-shortcuts")
@@ -291,7 +291,7 @@ struct ShortcutRemapRow: View {
   /// One shortcut's keys in a box you click to record new keys (empty: an unassigned slot): the glass keycaps of Lazy
   /// Search (`glassKeys`; 2026-11-27: every shortcut here in our keycap design), a cap per key in macOS's order.
   ///
-  /// A key that's off (a single key while "Single-key shortcuts" is off, Traditional only, or under "Always the website",
+  /// A key that's off (a single key while "Single-key shortcuts" is off, Classic only, or under "Always the website",
   /// where it never runs over a page: `ShortcutStore.isOffOverPages`) is the same chip, dimmed as
   /// macOS dims a menu item it can't use, and says why on hover and to VoiceOver (square caps read as
   /// more prominent than the working keys beside them, and nothing said they were off).

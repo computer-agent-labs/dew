@@ -1683,7 +1683,7 @@ public final class TabRuntime {
     presentPeek(handle, for: source)
   }
 
-  /// Keep as a page (⌥→, ⌘O in Traditional): the Peek becomes a subpage of the page it was opened from, and is shown
+  /// Keep as a page (⌥→, ⌘O in Classic): the Peek becomes a subpage of the page it was opened from, and is shown
   /// (an applet's: a page where its links go, `destination(forPagesOf:)`, as before Peek).
   @discardableResult
   public func keepPeek(_ popup: any BrowserHandle) -> BrowserTab? {

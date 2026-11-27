@@ -326,6 +326,28 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.findings("DewApp/A.swift", text), [])
         self.assertEqual(self.findings("DewApp/Testing/Suites/T.swift", "withAnimation { rightPanel.showing = false }\n"), [])
 
+    # 13. The shortcut style is never called Traditional.
+    def test_the_old_shortcut_style_name_fails(self):
+        self.assertEqual([line for line, _ in self.findings("DewCore/A.swift",
+                                                             'let a = "Allow Traditional Shortcuts"\n'
+                                                             "// D in Modern, ⌘W in traditional.\n")], [1, 2])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "note": "Traditional uses ⌘ keys."\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nPick Modern or Traditional keys.\n")
+        new = lint.lint(self.root, min_files=0, min_marks=-1)[0]
+        self.assertEqual(sorted((f[0], f[1]) for f in new if f[0].endswith((".json", ".md"))),
+                         [("DewApp/Resources/Help/guide.json", 2), ("DewApp/Resources/Help/page.md", 2)])
+
+    def test_the_old_shortcut_style_name_where_it_is_meant(self):
+        swift = ('TranslationLanguage(name: "Chinese (Traditional)", keywords: "chinese traditional taiwan")\n'
+                 '"shortcut-mapping": "keyboard classic traditional",  // Old name: still searched for\n'
+                 "/// Saved as the old name (Old name: commands.json, sync),\n"
+                 "/// so earlier builds read it.\n"
+                 'case classic = "traditional"\n')
+        self.assertEqual(self.findings("DewCore/A.swift", swift), [])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "keywords": "chrome traditional modern"\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nkeywords: keys traditional modern\n")
+        self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

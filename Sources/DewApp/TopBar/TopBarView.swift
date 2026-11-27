@@ -1302,7 +1302,7 @@ struct TitleBarPill: View {
     return app.splitScreenShowsSideTab || (tab.liveState.displaysEditableFocused && app.showsTypingIndicator)
   }
 
-  /// "Currently typing": the page's field is being typed in, unless Traditional with single keys off hides it
+  /// "Currently typing": the page's field is being typed in, unless Classic with single keys off hides it
   /// (`CommandSettings.showsTypingIndicator`). Split screen then keeps its pane icon.
   private var showsTyping: Bool { tab.liveState.displaysEditableFocused && app.showsTypingIndicator }
 

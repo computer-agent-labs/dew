@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Edit ▸ Undo is one item: Dew's last step ("Undo Mark as Done") where no field is typed in, a field's typing ("Undo
-/// Typing") where one is, greyed out with neither. ⌘Z does the same, also under "Always the website" (Traditional's
+/// Typing") where one is, greyed out with neither. ⌘Z does the same, also under "Always the website" (Classic's
 /// default), where the page's own undo would do nothing.
 extension UISuites {
   func addEditUndoMenuTests(_ s: E2ESuite) {
@@ -18,9 +18,9 @@ extension UISuites {
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let env = commands.env
       let mapping = env.shortcuts.mappingMode
-      env.setMappingMode(.traditional)
+      env.setMappingMode(.classic)
       ctx.onCleanup { env.setMappingMode(mapping) }
-      ctx.expectEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Traditional's default: Always the website")
+      ctx.expectEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Classic's default: Always the website")
 
       let editMenu = try ctx.unwrap(NSApp.mainMenu?.items.first { $0.submenu?.title == "Edit" }?.submenu, "Edit menu")
 

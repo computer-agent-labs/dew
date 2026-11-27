@@ -75,7 +75,7 @@ public enum SettingsSearch {
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
                                  keywords: "privacy tracking"),
     // Shortcuts
-    "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys traditional modern"),
+    "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys classic traditional modern"),  // Old name: Classic's, still searched for
     "single-key-shortcuts": Extra(subtitle: "Shortcuts without ⌘, like pressing a letter.", keywords: "keyboard", revealedBy: "settings.shortcut-mapping"),
     "search-from-any-app": Extra(keywords: "global hotkey spotlight"),
     "same-key-for-focus-mode": Extra(subtitle: "Off: Focus mode has its own key to leave.", keywords: "keyboard"),
@@ -352,7 +352,7 @@ public enum SettingsSearch {
     case .choice:
       // The names the page shows, from the same types its menu reads.
       switch key {
-      case "shortcut-mapping": return .menu(setting, choices: ShortcutMappingMode.allCases.map { ($0.rawValue, $0.title) })
+      case "shortcut-mapping": return .menu(setting, choices: ShortcutMappingMode.allCases.map { ($0.name, $0.title) })
       case "shortcut-conflicts":
         return .menu(setting, choices: DewSettings.conflictNames.map { ($0.0, $0.1.text) })
       default: return nil

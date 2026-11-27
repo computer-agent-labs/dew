@@ -69,6 +69,12 @@
    `withAnimationWrapper` block: on macOS 26 a hosting view in the window that watches the panel's state made SwiftUI
    flush the root's waiting update inside the change, and the root missed it (⌘→ every half second left the window
    open). The root's own animation for the panel's width moves it. Tests are skipped.
+13. The shortcut style is Modern or Classic, never Traditional, its old name. No .swift, .json or .md under
+   Sources says
+   "traditional", in any case, code and comments alike, but where it means something else (the language "Chinese
+   (Traditional)") or keeps the old name on purpose: a line saying `Old name:` (or a .swift line under comment lines
+   that do), such as the style's saved value and the words search still finds it by, and a Help page's or guide's
+   `keywords` line.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -206,6 +212,47 @@ def harness_local_types(rel, lines):
         if code_of(line).count('"""') % 2 == 1:
             in_string = True
     return found
+
+# 13. The shortcut style's old name.
+OLD_STYLE_NAME = re.compile(r"traditional", re.IGNORECASE)
+OLD_STYLE_OTHER = re.compile(r"Chinese \(Traditional\)|chinese traditional")  # the language and its search words
+OLD_NAME_MARK = "Old name:"
+OLD_NAME_KEYWORDS = re.compile(r'^\s*("keywords"\s*:|keywords:)')  # a guide's or Help page's search words
+OLD_NAME_TEXT_FILES = (".json", ".md")
+
+
+def old_style_name(rel, lines):
+    """Lines that say "Traditional" for the shortcut style (rule 13)."""
+    swift = rel.endswith(".swift")
+    found = []
+    for i, line in enumerate(lines):
+        if not OLD_STYLE_NAME.search(OLD_STYLE_OTHER.sub("", line)) or OLD_NAME_MARK in line:
+            continue
+        if not swift and OLD_NAME_KEYWORDS.match(line):
+            continue
+        if swift:
+            above = i - 1
+            while above >= 0 and lines[above].strip(WHITESPACES).startswith("//"):
+                if OLD_NAME_MARK in lines[above]:
+                    break
+                above -= 1
+            if above >= 0 and OLD_NAME_MARK in lines[above]:
+                continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), "the shortcut style is Classic now, not Traditional: say "
+                      "Classic (`ShortcutMappingMode.classic`), or mark a line that keeps the old name on purpose with "
+                      f"`{OLD_NAME_MARK} why`"))
+    return found
+
+
+def text_files(sources):
+    """Every .json and .md file under `sources` (Help pages, guides), as paths from it."""
+    out = []
+    for folder, dirs, files in os.walk(sources):
+        dirs.sort()
+        out += [os.path.relpath(os.path.join(folder, name), sources).replace(os.sep, "/")
+                for name in sorted(files) if name.endswith(OLD_NAME_TEXT_FILES)]
+    return out
+
 
 # 11. The harness's view of the app.
 HARNESS_IMPORT = ["#if DEW_HARNESS_BUNDLE", "@testable import Dew", "#endif"]
@@ -475,9 +522,12 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += harness_import(rel, lines)
         findings += animated_panel_writes(rel, lines)
         findings += glass_cuts(rel, lines)
+        findings += old_style_name(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
+    for rel in text_files(sources) if os.path.isdir(sources) else []:
+        findings += old_style_name(rel, read_lines(os.path.join(sources, rel)))
     problems = []
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
@@ -539,7 +589,8 @@ def main(argv=None):
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
-                                                 "no type declared in a harness function body, harness files import the app guarded).")
+                                                 "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
+                                                 "never called Traditional).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

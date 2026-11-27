@@ -1430,7 +1430,7 @@ extension DewCommands {
         rows.append([id.rawValue, shortcuts.map(\.dewDescription).joined(separator: ", "), Self.clip(title, 44), custom ? "changed" : ""])
         data.append(["command": id.rawValue, "title": title, "shortcuts": shortcuts.map(\.dewDescription), "changed": custom])
       }
-      let header = "mapping: \(env.settings.settings.shortcutMappingMode.rawValue) (dew settings set shortcut-mapping …)\n"
+      let header = "mapping: \(env.settings.settings.shortcutMappingMode.name) (dew settings set shortcut-mapping …)\n"
       return Output(rows.isEmpty ? "no shortcuts match" : header + Self.table(rows), data: data)
     }
   }

@@ -122,7 +122,7 @@ extension UIAnchors {
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
-    "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Traditional shortcut style"),
+    "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Classic shortcut style"),
     "search-from-any-app": SettingPlace("Search from any app", .shortcuts),
     "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
     "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),

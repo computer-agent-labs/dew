@@ -130,9 +130,9 @@ enum HintLook {
   enum Line: String { case marker, thin }
   /// The line from a tour card to its control.
   static let line: Line = argument("-hintLine").flatMap(Line.init) ?? .marker
-  /// UI scenarios: the Traditional shortcuts (`-hintKeys traditional`), so every card can be looked at with the keys of
+  /// UI scenarios: the Classic shortcuts (`-hintKeys classic`), so every card can be looked at with the keys of
   /// someone who picked them (the cards' keys are the person's own: `ShortcutStore.keycaps`).
-  static let traditionalKeys = argument("-hintKeys") == "traditional"
+  static let classicKeys = argument("-hintKeys") == "classic"
 
   /// A card shows its glyph (`finale`: the tour's last card only).
   static func showsGlyph(finale: Bool = false) -> Bool { glyph == .disc || glyph == .bare || (glyph == .finale && finale) }

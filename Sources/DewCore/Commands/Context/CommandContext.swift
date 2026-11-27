@@ -412,7 +412,7 @@ public protocol CommandContext: AnyObject {
   var peekIsFinding: Bool { get }
 }
 
-/// `keepAsPage`: a Peek only (⌥→, ⌘O in Traditional), it becomes a subpage of its page.
+/// `keepAsPage`: a Peek only (⌥→, ⌘O in Classic), it becomes a subpage of its page.
 public enum PopupAction: Sendable { case close, sendToSplitScreen, sendToMiniWindow, keepAsPage }
 
 /// Suggestions an omnibox extension returned (`suggest(...)` results + `setDefaultSuggestion` description).

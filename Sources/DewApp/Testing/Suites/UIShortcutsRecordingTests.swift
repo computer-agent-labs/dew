@@ -276,8 +276,8 @@ extension UISuites {
         ctx.expect(store.shortcuts(for: id) == before, "Esc keeps the keys", "\(store.shortcuts(for: id).map(\.glyphDescription))")
       }
 
-      // A command with no keys, further down: its one empty box records a new shortcut, in the Traditional style too.
-      for mode in [ShortcutMappingMode.modern, .traditional] {
+      // A command with no keys, further down: its one empty box records a new shortcut, in the Classic style too.
+      for mode in [ShortcutMappingMode.modern, .classic] {
         try await step("record a new shortcut lower in the list (\(mode))") {
           if store.mappingMode != mode { env.setMappingMode(mode) }
           try await toFirstRows()
@@ -466,7 +466,7 @@ extension UISuites {
       ctx.expect(env.keyboard.recordingRefused == nil, "the note goes with the recording")
     }
 
-    // 2026-11-20: on Traditional with single keys off, New incognito workspace's ⇧W showed as two square caps
+    // On Classic with single keys off, New incognito workspace's ⇧W showed as two square caps
     // beside ⌃W and ⇧⌘N, more prominent than its neighbours, and nothing said it was off. It's the same chip, dimmed,
     // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).
     s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver, .foreground]) { ctx in
@@ -483,12 +483,12 @@ extension UISuites {
         NSApp.appearance = appearance
       }
       NSApp.appearance = NSAppearance(named: .aqua)
-      if store.mappingMode != .traditional { env.setMappingMode(.traditional) }
+      if store.mappingMode != .classic { env.setMappingMode(.classic) }
       env.settings.settings.enableSingleKeyShortcuts = false
       store.resetToDefault(.createPrivateWorkspace)
       let keys = store.shortcuts(for: .createPrivateWorkspace)
       let shiftW = Shortcut("w", .shift)
-      let offIndex = try ctx.unwrap(keys.firstIndex(of: shiftW), "⇧W is New incognito workspace's on Traditional")
+      let offIndex = try ctx.unwrap(keys.firstIndex(of: shiftW), "⇧W is New incognito workspace's on Classic")
       let onIndex = try ctx.unwrap(keys.firstIndex(of: Shortcut("w", .control)), "⌃W is too")
       let reason = try ctx.unwrap(store.offReason(shiftW), "⇧W is off with single keys off")
       ctx.expect(store.offReason(keys[onIndex]) == nil, "⌃W works")

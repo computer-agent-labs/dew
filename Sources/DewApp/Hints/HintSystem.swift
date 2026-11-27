@@ -1044,7 +1044,7 @@ final class HintSystem {
           let app = keyApp, let window = app.window, !app.isClosed else {
       return send(.notPresented(token: token))
     }
-    // Revalidate mode for Dew-way shortcut nudges (a queued Modern chance must not show after switching to Traditional).
+    // Revalidate mode for Dew-way shortcut nudges (a queued Modern chance must not show after switching to Classic).
     if presentation.hint == .dewWay, env?.shortcuts.mappingMode != .modern {
       return send(.notPresented(token: token))
     }
@@ -1268,11 +1268,12 @@ final class HintSystem {
   }
 
   /// The command whose keys a card or tip shows for `id`: its own, except where the person's shortcuts have a key they
-  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space; and wherever
-  /// Space and / are kept by pages (Modern with "Always the website" picked by hand: `ShortcutStore.isOffOverPages`).
+  /// know better for the same thing. In Classic, Lazy Search is ⌘T (New Page opens it), not
+  /// Space; and wherever Space and / are kept by pages (Modern with "Always the
+  /// website" picked by hand: `ShortcutStore.isOffOverPages`).
   private func shownCommand(_ id: CommandID) -> CommandID {
     guard let shortcuts = env?.shortcuts else { return id }
-    if id == .lazySearch, shortcuts.mappingMode == .traditional || shortcuts.keycaps(for: .lazySearch).isEmpty,
+    if id == .lazySearch, shortcuts.mappingMode == .classic || shortcuts.keycaps(for: .lazySearch).isEmpty,
        !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
     return id
   }
@@ -2626,7 +2627,7 @@ final class HintSystem {
     let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
     let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
-    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`). None a
+    // The keys are the person's own: Modern or Classic, their layout, their remaps (`ShortcutStore.keycaps`). None a
     // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
     let keys = copy.command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
     var keys2: [String] = []

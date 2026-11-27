@@ -1159,11 +1159,11 @@ extension UISuites {
       ctx.expectEqual(first.anchor, .lazySearchButton, "points at the Lazy Search button")
       ctx.expectEqual([first.stepIndex, first.stepCount], [sidebarParts + 1, totalDots], "step \(sidebarParts + 1) of \(totalDots)")
       ctx.expect(HintText.spoken(first.bodyParts).contains("Confused? Ask Dew."), "Lazy Search card names Ask Dew")
-      // Verify live Modern ↔ Traditional shortcut updates on the visible tour card.
+      // Verify live Modern ↔ Classic shortcut updates on the visible tour card.
       let wasMappingMode = env.shortcuts.mappingMode
       ctx.onCleanup { env.setMappingMode(wasMappingMode) }
-      env.setMappingMode(.traditional)
-      try await wait(ctx, hints, "Traditional mode updates Lazy Search card key to ⌘T") {
+      env.setMappingMode(.classic)
+      try await wait(ctx, hints, "Classic mode updates Lazy Search card key to ⌘T") {
         hints.tourCard?.keys == ["command", "t"]
       }
       env.setMappingMode(.modern)
@@ -2554,7 +2554,7 @@ extension UISuites {
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
     }
 
-    // A tip told someone on Traditional shortcuts to press ⇧→. Traditional's "Always the website" keeps a key with
+    // A tip told someone on Classic shortcuts to press ⇧→. Classic's "Always the website" keeps a key with
     // no ⌘ / ⌥ / ⌃ for the page while it has the keyboard, so the cards and tips name the click or drag instead
     // (`ShortcutStore.isOffOverPages`), VoiceOver's words too; a ⌘ key the command has stays. Modern is unchanged.
     s.test("tips: under Always the website the cards and tips name no key a page keeps, and Modern's keep theirs",
@@ -2594,8 +2594,8 @@ extension UISuites {
 
       // A key shown is never one the page keeps: no single key (⇧ or none) under "Always the website".
       func single(_ keys: [String]) -> Bool { !keys.isEmpty && !keys.contains { ["command", "option", "control"].contains($0) } }
-      // Traditional with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
-      for (mode, preference) in [(ShortcutMappingMode.traditional, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
+      // Classic with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
+      for (mode, preference) in [(ShortcutMappingMode.classic, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
                                  (.modern, CommandSettings.defaultShortcutPreference(for: .modern))] {
         let website = preference == .preferWebsite
         let label = "\(mode.title), \(preference)"
@@ -2635,9 +2635,9 @@ extension UISuites {
           @MainActor func keys(_ name: String) -> [String]? { shown.first { $0.0 == name }?.keys }
           @MainActor func said(_ name: String) -> String { shown.first { $0.0 == name }?.said ?? "" }
           switch (mode, website) {
-          case (.traditional, _):
-            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Traditional: Lazy Search's ⌘T (new page)")
-            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Traditional: Two things at once names a key that works over a page")
+          case (.classic, _):
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Classic: Lazy Search's ⌘T (new page)")
+            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Classic: Two things at once names a key that works over a page")
           case (.modern, true):
             ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), [], "Modern, Always the website: ⇧→ stays the page's, so no key")
             ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))

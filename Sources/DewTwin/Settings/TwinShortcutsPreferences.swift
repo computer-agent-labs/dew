@@ -187,7 +187,7 @@ final class TwinShortcutsPage: NSView {
                                  control: .picker(id: "Preferred Shortcut System", titles: modes.map(\.title),
                                                   selected: { modes.firstIndex(of: settings.settings.shortcutMappingMode) ?? 0 },
                                                   pick: { [env] in env.setMappingMode(modes[$0]) }))]
-    if settings.settings.shortcutMappingMode == .traditional {
+    if settings.settings.shortcutMappingMode == .classic {
       rows.append(TwinSettings.Row(title: "Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.",
                                    control: .toggle(id: "Allow single key shortcuts", disabled: false, disabledValue: false,
                                                     get: { settings.settings.enableSingleKeyShortcuts },

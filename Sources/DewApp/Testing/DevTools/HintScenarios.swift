@@ -33,8 +33,8 @@ enum HintScenarios {
     // `-hintLive`: on the shown desktop the frame's glass and the cards' show what's really behind them.
     if HintLook.live { app.showsStandInDesktop = false }
     if HintLook.rowSidebar { app.setBoolPreference(.classicSidebar, false) }
-    if HintLook.traditionalKeys, let env = app.commandSystem?.env, env.shortcuts.mappingMode != .traditional {
-      env.setMappingMode(.traditional)
+    if HintLook.classicKeys, let env = app.commandSystem?.env, env.shortcuts.mappingMode != .classic {
+      env.setMappingMode(.classic)
     }
     app.updatePalette()
     if scene == "hintnarrow" {

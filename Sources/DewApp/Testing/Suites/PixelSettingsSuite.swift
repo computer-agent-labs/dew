@@ -339,7 +339,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         } else {
           ctx.log("pixel: no Hindsight in this build")
         }
-        // Shortcuts: the traditional style; then a clash (Go to Quick on New workspace's keys).
+        // Shortcuts: the classic style; then a clash (Go to Quick on New workspace's keys).
         let store = env.shortcuts
         let mode = env.settings.settings.shortcutMappingMode
         ctx.onCleanup {
@@ -348,7 +348,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
         for look in PixelSettings.looks {
           await px.setLook(look)
-          env.setMappingMode(mode == .modern ? .traditional : .modern)
+          env.setMappingMode(mode == .modern ? .classic : .modern)
           if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list") { await px.shot("shortcuts-style/other/\(look.name)") }
           env.setMappingMode(mode)
           store.setShortcuts(store.shortcuts(for: .createWorkspace), for: .goToQuick)
