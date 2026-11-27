@@ -36,6 +36,10 @@ final class TabListNSTableView: NSTableView {
     super.setFrameSize(newSize)
     if widthChanged { (delegate as? TabListController)?.tableWidthChanged(self) }
   }
+  /// The list starts at its clip view's top. Resized with the clip as a drag's Side section came and went, AppKit left it
+  /// a fraction of a point off (-0.47 pt): a page revealed at the top then scrolled the list half a point past it, and
+  /// the next tile (a drag's start) jumped it back.
+  override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(.zero) }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
 
   // Launch tally (`DEW_LAUNCH_MARKS=1`): the table's tiling and its layout pass (where its rows and cells are made).

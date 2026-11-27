@@ -257,7 +257,7 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
     guard let window else { return }
     window.makeKeyAndOrderFront(nil)
     window.toggleFullScreen(nil)
-    app.runtime.browser(for: tab)?.focusContent()
+    if let browser = app.runtime.browser(for: tab) { app.runtime.focusPage(browser, in: window) }
     // AppKit can ignore the toggle without a word (a Space change under way), or start it and never finish: a window
     // not in full screen by the deadline ends rather than staying a plain window over the browser.
     Task { @MainActor [weak self] in
@@ -329,7 +329,9 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
 
   func windowDidEnterFullScreen(_ notification: Notification) {
     phase = .fullScreen
-    if state.isEnding { window?.toggleFullScreen(nil) } else { app.runtime.browser(for: tab)?.focusContent() }
+    if state.isEnding { window?.toggleFullScreen(nil) } else if let browser = app.runtime.browser(for: tab) {
+      app.runtime.focusPage(browser, in: window)
+    }
   }
 
   /// macOS wouldn't take the window to full screen: the page leaves HTML fullscreen and goes back to its pane rather

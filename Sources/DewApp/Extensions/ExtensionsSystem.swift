@@ -102,6 +102,8 @@ final class ExtensionsSystem {
 
   /// The page the extension acts on (active tab's browser).
   @ObservationIgnored var activeBrowser: () -> (any BrowserHandle)? = { nil }
+  /// Gives a page the keyboard: the app's waits while an engine switch still covers it (`TabRuntime.focusPage`).
+  @ObservationIgnored var focusPage: (any BrowserHandle) -> Void = { $0.focusContent() }
   /// Right panel currently shows a split-screen web page (popups then open centered).
   @ObservationIgnored var isRightPanelShowingSplitPage: () -> Bool = { false }
   /// Key window is a mini-window (popups then open centered).
@@ -602,7 +604,7 @@ final class ExtensionsSystem {
     switch session.placement {
     case .anchored:
       holdTopBarShown(false)
-      if refocusPage { activeBrowser()?.focusContent() }
+      if refocusPage, let page = activeBrowser() { focusPage(page) }
     case .center:
       if env.modals.modal == .extensionPopup(extensionID: session.extensionID) { env.modals.dismiss() }
     case .side:

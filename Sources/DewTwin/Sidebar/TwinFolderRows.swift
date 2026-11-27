@@ -1066,6 +1066,9 @@ class TwinTabActionButton: NSView {
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
   var pointSize: CGFloat = 13 { didSet { if pointSize != oldValue { needsLayout = true } } }
+  /// The glyph's weight: the style's bold, or the label's own (`.font(.system(size: 13, weight: .semibold))` on the title
+  /// pill's extensions puzzle).
+  var weight: NSFont.Weight = .bold { didSet { if weight != oldValue { needsLayout = true } } }
   /// The symbol shown (a play button's play / pause).
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
 
@@ -1145,7 +1148,7 @@ class TwinTabActionButton: NSView {
 
   /// The glyph, at 85 % until hovered (a button with a face of its own draws it itself: the lock).
   func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
-    if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
+    if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: weight, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       image.apply(to: glyph)
       glyph.bounds = CGRect(origin: .zero, size: image.size)
@@ -1250,9 +1253,17 @@ class TwinTabActionButton: NSView {
     keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self)
   }
   override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
-  override var focusRingMaskBounds: NSRect { bounds }
+  /// Taken off the focus ring's bottom (the player card's ✕, whose ring must end above the row under it).
+  var focusRingBottomInset: CGFloat = 0
+  private var focusRingRect: NSRect {
+    var rect = bounds
+    rect.size.height -= focusRingBottomInset
+    if !isFlipped { rect.origin.y += focusRingBottomInset }
+    return rect
+  }
+  override var focusRingMaskBounds: NSRect { focusRingRect }
   override func drawFocusRingMask() {
-    NSBezierPath(roundedRect: bounds, xRadius: Metrics.tabActionCornerRadius, yRadius: Metrics.tabActionCornerRadius).fill()
+    NSBezierPath(roundedRect: focusRingRect, xRadius: Metrics.tabActionCornerRadius, yRadius: Metrics.tabActionCornerRadius).fill()
   }
 
   override func becomeFirstResponder() -> Bool {
