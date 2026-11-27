@@ -321,8 +321,9 @@ final class TwinEmboss {
 /// The bottom of a key under a raised face (Rows/Embossed.swift's `KeyEdge`, on Core Animation; main 5994b9436 to
 /// c6be05b32): on Lazy Search's highlighted row and the selected page rows (2026-11-25), from the landing page's keys
 /// (half their 3 pt depth). The key's side shows below the face, outside it only (slate 24 % in light, black 55 % in dark:
-/// the shape moved `depth` down, cut out by the shape), and in light a line pressed in along the face's bottom (black 6 %:
-/// the shape less the shape moved 2 pt up, inside it); dark draws nothing on the face. It goes under the emboss
+/// the shape moved `depth` down, cut out by the shape), and a line pressed in along the face's bottom (the foot: black,
+/// `EmbossMetrics.keyFootOpacity`; the shape less the shape moved 2 pt up, inside it). In dark the foot is on the page rows
+/// only (`darkFoot`, 2026-11-27); Lazy Search's face stays flat in dark. It goes under the emboss
 /// (`TwinEmboss`), which keeps the light along the top and the shadow: `side` sits over the emboss's shadow and under the
 /// face, `foot` over the face and under the emboss's light.
 ///
@@ -344,6 +345,7 @@ final class TwinKeyEdge {
     var dark: Bool
     var isOn: Bool
     var scale: CGFloat
+    var darkFoot: Bool
   }
 
   private var shown: Shown?
@@ -355,13 +357,14 @@ final class TwinKeyEdge {
   }
 
   /// Lays it on `rect` (in the layers' superlayer coordinates, top-down), with `cornerRadius`, in `dark` or light, while
-  /// `isOn` (`KeyEdge.isOn`: off, nothing is drawn). `scale`: the backing scale.
-  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat) {
+  /// `isOn` (`KeyEdge.isOn`: off, nothing is drawn). `scale`: the backing scale. `darkFoot`: the foot in dark too
+  /// (`KeyEdge.darkFoot`, the page rows).
+  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false) {
     let on = isOn && rect.width > 0 && rect.height > 0 && scale > 0
-    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale)
+    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot)
     guard now != shown else { return }
     shown = now
-    let footOn = on && !dark
+    let footOn = on && (!dark || darkFoot)
     if side.isHidden == on { side.isHidden = !on }
     if foot.isHidden == footOn { foot.isHidden = !footOn }
     guard on else { return }
@@ -434,7 +437,7 @@ final class TwinKeyEdge {
     case .foot:
       filled = shape
       cut = shape.offsetBy(dx: 0, dy: -(2 * scale).rounded() / scale)
-      color = (0, 0, 0, 0.06)
+      color = (0, 0, 0, CGFloat(EmbossMetrics.keyFootOpacity(dark: dark)))
     }
     guard let inside = coverage(filled), let outside = coverage(cut) else { return nil }
     var rgba = [UInt8](repeating: 0, count: count * 4)

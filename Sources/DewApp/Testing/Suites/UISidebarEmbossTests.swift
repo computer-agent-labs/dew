@@ -101,6 +101,51 @@ extension UISuites {
       expectSubtleTintedLight(ctx, selected)
     }
 
+    // Light's bottom rim on the page rows, in dark mode as well: the key's foot,
+    // a line pressed in along the selected pill's bottom (`KeyEdge.darkFoot`), in light and dark. The face is flat, so
+    // without the foot its bottom band reads as its middle.
+    s.test("sidebar: the selected page row's face has the key's foot along its bottom, in light and dark",
+           requires: [.shellDriver, .captures, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme
+      defer { app.preferences.colorScheme = previousScheme; app.updatePalette() }
+      let t = try await ctx.workspace(d, "Foot", tree: [("page", []), ("middle", []), ("other", [])])
+      let page = try ctx.unwrap(UUID(uuidString: t["page"]).flatMap(app.library.tab(withID:)), "page")
+      try await embossPointerOffSidebar(ctx, app, w)
+      app.actions.goToTab(page)
+
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.preferences.colorScheme = scheme
+        app.updatePalette()
+        /// The face's luminance in its middle and 1 pt above its bottom, about two thirds of the way along (clear of the
+        /// favicon, the title's end and the emboss's light down the right side); nil until two grabs agree on a face of
+        /// the scheme's own (light over 128, dark under it), so two stale grabs from before the switch don't count.
+        var last: (middle: Double, foot: Double)?
+        var settled: (middle: Double, foot: Double)?
+        ctx.expect(await ctx.poll(timeout: 4, interval: 0.2) {
+          guard let row = d.e2eSidebarRowFrame(tabID: page.id.uuidString), let image = E2ECapture.windowImage(w) else { return false }
+          let scale = CGFloat(image.width) / w.frame.width
+          let top = w.frame.height - row.maxY + (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+          let x = row.minX + row.width * 0.62
+          @MainActor func luma(_ y: CGFloat) -> Double? {
+            E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale).map(EmbossSample.luminance)
+          }
+          guard let middle = luma(top + Metrics.tabPillHeight / 2), let foot = luma(top + Metrics.tabPillHeight - 1) else { return false }
+          defer { last = (middle, foot) }
+          guard (middle > 128) == (scheme == .light), let l = last, abs(l.middle - middle) < 1, abs(l.foot - foot) < 1 else {
+            return false
+          }
+          settled = (middle, foot)
+          return true
+        }, "\(scheme): the selected pill settled", "\(String(describing: last))")
+        ctx.capture(w, "foot-\(scheme)")
+        let s = try ctx.unwrap(settled, "\(scheme) sample")
+        ctx.log("\(scheme): middle \(s.middle), 1 pt above the bottom \(s.foot)")
+        ctx.expect(s.middle - s.foot >= 3, "\(scheme): a darker line along the face's bottom (the key's foot)", "\(s)")
+      }
+    }
+
     // The row's drag gesture takes the mouse down from its button, so the button never reports a press; the row
     // tracks it itself, for a click and a tap alike. The press is a key's (from emboss to flat and back), not a pill
     // pushed in on itself.

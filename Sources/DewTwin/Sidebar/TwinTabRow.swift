@@ -64,7 +64,7 @@ final class TwinTabRow: NSView {
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
-  /// A key's bottom under the emboss, as Lazy Search's highlighted row (`.keyEdge(pill.isEmbossed && !pressed)`).
+  /// A key's bottom under the emboss, as Lazy Search's highlighted row (`.keyEdge(pill.isEmbossed && !pressed, darkFoot: true)`).
   private let keyEdge = TwinKeyEdge()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -1718,7 +1718,7 @@ final class TwinTabRow: NSView {
     // One scale for both (the emboss's own falls back to the layer's without a window: a row drawn for a still).
     let edgeScale = window?.backingScaleFactor ?? layer?.contentsScale ?? 2
     keyEdge.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
-                   scale: edgeScale)
+                   scale: edgeScale, darkFoot: true)
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: embossed,
                   scale: edgeScale)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
