@@ -5,6 +5,11 @@ import DewCore
 /// search field with "Reset to default", and every remappable command by category, one card each, with its keys in
 /// boxes you click to record new ones; a clash's count and "Show conflicts" under the list.
 ///
+/// A command's row is made only once it comes near the list's visible part (`TwinShortcutCard`), as today's `LazyVStack`
+/// makes its rows: opening Shortcuts, or a change that builds the page again (a key recorded, the shortcut style), makes
+/// the dozen rows in sight, not all of them (Shortcuts was slow to open, and the Single-key shortcuts
+/// row came late after the style changed).
+///
 /// The remove button says "Remove shortcut" in a tooltip.
 @MainActor
 final class TwinShortcutsPage: NSView {
@@ -17,9 +22,11 @@ final class TwinShortcutsPage: NSView {
   private var observation: TwinObservation?
   /// The accent, apart from what builds the page (`recolour`).
   private var accentObservation: TwinObservation?
-  /// The Options group and each command's row as last built: a new accent recolours these where they are.
+  /// The Options group and each command's row made so far: a new accent recolours these where they are.
   private var optionsGroup: TwinSettingsGroupView?
   private var remapRows: [TwinShortcutRemapRow] = []
+  /// Each category's card, as last built: they make their rows as the list shows them (`makeRowsInSight`).
+  private var cards: [TwinShortcutCard] = []
   private let search: TwinPrefSearchField
   /// The search field's row, made once and never taken out of the window: every letter typed builds the page again, and
   /// a row made again took the field out of the window with it, which took the keys from it after the first letter
@@ -153,18 +160,16 @@ final class TwinShortcutsPage: NSView {
     self.optionsGroup = optionsGroup
     parts.append(optionsGroup)
     remapRows = []
+    cards = []
     if store.remappedCount > 0 { parts.append(TwinPrefSectionLabel("\(store.remappedCount) changed", top: 4)) }
     parts.append(searchRow())
     for (category, commands) in sections(paletteCommands, conflicting: conflictingSet) {
       parts.append(TwinPrefSectionLabel(category.sectionTitle, top: 12))
-      // Each row made once (the row's size closure is called at its making, for its height and at each layout: it made
-      // three of every shortcut's row).
-      let rows = commands.map { command in
-        let row = TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles)
-        remapRows.append(row)
-        return TwinSettings.Row(title: command.row.title, custom: { _ in (row, 44) })
+      let card = TwinShortcutCard(commands: commands) { [unowned self] command in
+        TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet, titles: titles)
       }
-      parts.append(TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) {})
+      cards.append(card)
+      parts.append(card)
     }
     for part in parts where part.superview !== column { column.addSubview(part) }
     // Under the list: how many clash, and the filter.
@@ -174,9 +179,11 @@ final class TwinShortcutsPage: NSView {
     conflictLabel.stringValue = filterConflicts ? "Clear filter" : "Show conflicts"
     conflictButton.color = (filterConflicts ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
     conflictButton.hoveredColor = app.palette.accent.opacity(0.2)
+    needsLayout = true
+    // The rows in sight made now, laid out where the list is scrolled to: the popover below hangs from one of them.
+    if !bounds.isEmpty { layoutSubtreeIfNeeded() }
     // The recording popover follows the recording.
     recordingPopover.update(env: env, app: app, anchor: recordingAnchor())
-    needsLayout = true
   }
 
   private func options() -> TwinSettings.Group {
@@ -254,7 +261,24 @@ final class TwinShortcutsPage: NSView {
   /// that comes late or out of order in a scroll (the next row's enter before the last one's exit) can't leave a row lit
   /// or dark wrongly. The row it moves off redraws too. Rows made again and not yet laid out (a rebuild shortens the list
   /// and the clip view moves) keep the hover as it was, and it asks once more after that layout.
-  @objc func hoverFromPointer() { hoverUnderPointer(retry: true) }
+  @objc func hoverFromPointer() {
+    makeRowsInSight()
+    hoverUnderPointer(retry: true)
+  }
+
+  /// How far past the list's visible part rows are made (a little, so a scroll's next rows are there before it shows them).
+  static let rowsMargin: CGFloat = 90
+
+  /// The rows that are in sight, or nearly, made in their cards (a scroll calls it before the new rows are drawn).
+  private func makeRowsInSight() {
+    guard !cards.isEmpty else { return }
+    var sight = scroll.documentVisibleRect
+    if sight.height < 1 { sight = CGRect(x: 0, y: 0, width: column.bounds.width, height: scroll.bounds.height) }
+    sight = sight.insetBy(dx: 0, dy: -Self.rowsMargin)
+    var made: [TwinShortcutRemapRow] = []
+    for card in cards where card.superview === column { made += card.makeRows(in: column.convert(sight, to: card)) }
+    remapRows += made
+  }
 
   private func hoverUnderPointer(retry: Bool) {
     guard let window else { return }
@@ -273,12 +297,7 @@ final class TwinShortcutsPage: NSView {
 
   private func recordingAnchor() -> NSView? {
     guard let recording = env.keyboard.recording else { return nil }
-    for part in parts {
-      for row in part.allSubviews() {
-        if let row = row as? TwinShortcutRemapRow, row.command.id == recording.id { return row.box(for: recording.shortcut) }
-      }
-    }
-    return nil
+    return remapRows.first { $0.command.id == recording.id }?.box(for: recording.shortcut)
   }
 
   // MARK: Layout
@@ -315,6 +334,8 @@ final class TwinShortcutsPage: NSView {
         ph = label.height
       case let group as TwinSettingsGroupView:
         ph = group.height(width: width)
+      case let card as TwinShortcutCard:
+        ph = card.height
       default:
         // The search row.
         let fs = search.fittingSize
@@ -332,10 +353,92 @@ final class TwinShortcutsPage: NSView {
       part.frame = CGRect(x: 0, y: y, width: width, height: ph)
       y += ph
       // Options' card, then 14 pt; each category's card, then 12 pt.
-      if part is TwinSettingsGroupView { y += k == 1 ? 24 - 10 : 24 - 12 }
+      if part is TwinSettingsGroupView || part is TwinShortcutCard { y += k == 1 ? 24 - 10 : 24 - 12 }
     }
     y += 100
     column.frame = CGRect(x: 0, y: 0, width: width, height: max(listHeight, y))
+    makeRowsInSight()
+  }
+}
+
+/// One category's card of command rows (`ShortcutsRemappingView`'s `VStack` of `ShortcutRemapRow`s in `.settingsCard()`):
+/// drawn as `TwinSettingsGroupView` draws a card of 44 pt rows (`TwinSettingsCardLook`: the fill, its edge and the
+/// hairlines between rows), but a row is made only when `makeRows(in:)` reaches it, as today's `LazyVStack` makes rows as
+/// they come into sight. Making every command's row (labels, buttons, tooltips and tracking areas for some 200 commands),
+/// putting it in the window and taking it down again was what kept Shortcuts from opening and held each change to it
+/// (2026-11-27).
+@MainActor
+final class TwinShortcutCard: NSView {
+  static let rowHeight: CGFloat = 44
+  let commands: [PaletteCommand]
+  private let make: (PaletteCommand) -> TwinShortcutRemapRow
+  /// The rows made so far, by place.
+  private var rows: [Int: TwinShortcutRemapRow] = [:]
+  private let card = TwinStillLayer()
+  private let edge = TwinStillShapeLayer()
+  private var hairlines: [CALayer] = []
+
+  init(commands: [PaletteCommand], make: @escaping (PaletteCommand) -> TwinShortcutRemapRow) {
+    self.commands = commands
+    self.make = make
+    super.init(frame: .zero)
+    wantsLayer = true
+    // As `TwinSettingsGroupView`'s (`TwinSettingsCardLook`): the card, its edge, then a hairline over each row but the first.
+    TwinSettingsCardLook.setUp(card: card, edge: edge)
+    layer?.addSublayer(card)
+    layer?.addSublayer(edge)
+    for _ in commands.dropFirst() {
+      let line = TwinStillLayer()
+      layer?.addSublayer(line)
+      hairlines.append(line)
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Its rows and the hairlines between them.
+  var height: CGFloat { CGFloat(commands.count) * Self.rowHeight + CGFloat(max(0, commands.count - 1)) }
+
+  private func rowFrame(_ index: Int) -> CGRect {
+    CGRect(x: 0, y: CGFloat(index) * (Self.rowHeight + 1), width: bounds.width, height: Self.rowHeight)
+  }
+
+  /// Makes the rows not made yet that meet `rect` (this card's coordinates), each in its place; returns them.
+  func makeRows(in rect: CGRect) -> [TwinShortcutRemapRow] {
+    guard !commands.isEmpty, bounds.width > 0, rect.maxY > 0, rect.minY < height else { return [] }
+    let first = max(0, Int((rect.minY / (Self.rowHeight + 1)).rounded(.down)))
+    let last = min(commands.count - 1, Int((rect.maxY / (Self.rowHeight + 1)).rounded(.down)))
+    guard first <= last else { return [] }
+    var made: [TwinShortcutRemapRow] = []
+    for index in first...last where rows[index] == nil {
+      let row = make(commands[index])
+      row.frame = rowFrame(index)
+      // In the list's order among its siblings, whichever way the list scrolled (VoiceOver reads subviews in order).
+      if let next = rows.filter({ $0.key > index }).min(by: { $0.key < $1.key })?.value {
+        addSubview(row, positioned: .below, relativeTo: next)
+      } else {
+        addSubview(row)
+      }
+      rows[index] = row
+      made.append(row)
+    }
+    return made
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    for (index, row) in rows { row.frame = rowFrame(index) }
+    for (k, line) in hairlines.enumerated() {
+      TwinSettingsCardLook.layout(hairline: line, y: rowFrame(k + 1).minY - 1, width: bounds.width, appearance: appearance)
+    }
+    card.isHidden = commands.isEmpty
+    edge.isHidden = commands.isEmpty
+    TwinSettingsCardLook.layout(card: card, edge: edge, cardRect: CGRect(x: 0, y: 0, width: bounds.width, height: height), bounds: bounds,
+                                appearance: appearance)
   }
 }
 
@@ -1302,9 +1405,4 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       refusal.frame = CGRect(x: rx + iconSize + 4 - 2, y: y, width: rs.width, height: rs.height)
     }
   }
-}
-
-extension NSView {
-  /// Every view under this one, depth first.
-  func allSubviews() -> [NSView] { subviews.flatMap { [$0] + $0.allSubviews() } }
 }
