@@ -87,6 +87,59 @@ extension UISuites {
       try await ctx.waitUntil("its card goes: the page is on screen", timeout: 5) { p.cardFrame() == nil }
     }
 
+    // In the AppKit app the card slid up whole from the bottom with a fade instead of expanding. Opening and closing,
+    // the row stays put and who plays it and the title ride the card's top edge, shown only above the row, with no
+    // fade. The motion's frames, every 20 ms on held clocks (`captureMotion`), are the before/after pictures.
+    s.test("now playing: opening and closing, the title's lines ride the card's top edge with no fade, shown only above the row",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx)
+      try await p.play()
+      try await p.leave()
+      let card = try await p.waitForCard()
+      let sidebar = try ctx.unwrap(p.frame("sidebar"), "sidebar")
+      // The card and the list's last rows above it, at both sizes.
+      let rect = NSRect(x: sidebar.minX, y: card.minY - 8, width: sidebar.width, height: NowPlayingCard.height + 70)
+      // Where the title's lines show against the card's top edge, and how faded, at each frame (the card's layers).
+      var samples: [(offFromTop: CGFloat, opacity: CGFloat, overRow: CGFloat, showing: CGFloat)] = []
+      let sample = { if let s = UISuites.nowPlayingTitleShown(in: p.w) { samples.append(s) } }
+      try await ctx.captureMotion(p.w, "now-playing/grow-20ms", appearance: "light", frames: E2EMotionFrames.every(20, through: 220),
+                                  rect: rect, before: sample) {
+        await E2EInput.hover(to: NSPoint(x: card.midX, y: card.midY), in: p.w)
+        // The pointer's entry taken up (real time: the held clocks don't move; a view leaving with a transition keeps
+        // its frame until its motion ends, so no frame to wait on).
+        await ctx.sleep(0.15)
+      }
+      try await ctx.waitUntil("grown", timeout: 3) { p.cardFrame().map { abs($0.height - NowPlayingCard.height) < 0.5 } == true }
+      let growing = samples
+      samples = []
+      try await ctx.captureMotion(p.w, "now-playing/shrink-20ms", appearance: "light", frames: E2EMotionFrames.every(20, through: 220),
+                                  rect: rect, before: sample) {
+        await p.pointerAway()
+        await ctx.sleep(0.15)
+      }
+      try await ctx.waitUntil("one row again", timeout: 3) {
+        p.cardFrame().map { abs($0.height - NowPlayingCard.restHeight) < 0.5 } == true
+      }
+      if !UISuites.nowPlayingTitleSampled {
+        ctx.log("today's app: the title row is SwiftUI's; the frames are the check")
+      } else {
+        for (what, list) in [("opening", growing), ("closing", samples)] {
+          let off = list.map { abs($0.offFromTop) }.max() ?? 0, faded = list.map(\.opacity).min() ?? 1
+          let over = list.map(\.overRow).max() ?? 0
+          // `captureMotion` calls `before` twice a frame: 12 frames.
+          ctx.expect(list.count >= 24, "\(what), the title's lines read at every frame", "\(list.count) samples")
+          ctx.expect(off < 1, "\(what), the title's lines ride the card's top edge", String(format: "up to %.1f pt off it", off))
+          ctx.expect(faded > 0.99, "\(what), the title's lines don't fade", String(format: "opacity down to %.2f", faded))
+          ctx.expect(over < 0.5, "\(what), nothing of them shows over the row", String(format: "up to %.1f pt over it", over))
+          // The mask moves: from closed to the lines' whole height opening, back closing, with frames between.
+          let showing = list.map(\.showing), full = NowPlayingCard.height - NowPlayingCard.restHeight
+          let end = showing.last ?? -1, between = showing.contains { $0 > 1 && $0 < full - 1 }
+          ctx.expect(abs(end - (what == "opening" ? full : 0)) < 0.5 && between, "\(what), the card reveals them as it moves",
+                     showing.map { String(format: "%.0f", $0) }.joined(separator: " "))
+        }
+      }
+    }
+
     s.test("now playing: ✕ stops the page and hides its card; a new track doesn't bring it back, playing the page again does; closing the page removes it",
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx)

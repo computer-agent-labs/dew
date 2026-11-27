@@ -11,9 +11,11 @@ import DewCore
 ///   plays it (11 pt, primary 55 %; the artist, else the site), then the icon, the title (12 pt medium, 85 %) and ✕ on
 ///   one 20 pt line, a button to the page; in the row, the icon's place takes Picture in Picture for a page's video,
 ///   else a button to the page. ✕ stops the page's media and the card goes.
+/// - It opens like a drawer (no fade): the row stays put, the title's lines ride up with the top edge, shown only above
+///   the row as the card opens; shrinking, they go back down under it the same way.
 ///
 /// While the page plays music, notes lift from its icon (`NowPlayingNotesView`, today's). A title too long for its line
-/// runs once (30 pt a second, after 0.35 s) while the card is grown, and is back at once when it shrinks.
+/// runs once (30 pt a second, after 0.35 s) while the card is grown and while it closes, from its start each time.
 @MainActor
 final class TwinNowPlayingCard: NSView {
   private let app: AppState
@@ -31,6 +33,9 @@ final class TwinNowPlayingCard: NSView {
   private let mute = TwinTabActionButton(symbol: "speaker.wave.2.fill")
   private let titleButton: TitleButton
   private let close = TwinTabActionButton(symbol: "xmark")
+  /// The title's lines and ✕, 6 pt under the card's top edge at both sizes (so they ride it), shown only above the row:
+  /// the card opening reveals them as it moves them up.
+  private let titleLines = TitleLines()
   private let notes = NowPlayingNotesView()
   private var tips: [TwinToolTip] = []
   private var labels: [ObjectIdentifier: String] = [:]
@@ -48,9 +53,12 @@ final class TwinNowPlayingCard: NSView {
   /// The sidebar lays the column out again on `motion` (the card and the list above it, together).
   var onHeightChange: ((Animation?) -> Void)?
   /// The curve the next layout's moves run on (the card growing or shrinking), nil otherwise: its row stays put on the
-  /// screen while its top edge moves.
+  /// screen while its top edge moves, the title's lines riding up with it.
   var layoutMotion: Animation?
   private var wasGrown: Bool?
+  /// The title's run goes on after the card shrinks (while it closes, and unseen after it) until it grows again; a
+  /// layout pass with no motion right after the shrink's must not end it (it snapped back to its "…" as the card closed).
+  private var titleRunsShrunk = false
 
   static let captionHeight: CGFloat = 14
   static let titleRowHeight: CGFloat = 20
@@ -79,7 +87,10 @@ final class TwinNowPlayingCard: NSView {
     layer?.addSublayer(emboss.light)
     for control in [firstControl, previous, play, next, mute] { control.pointSize = 12 }
     close.pointSize = 9
-    for view in [restIcon, firstControl, previous, play, next, mute, titleButton, close, notes] as [NSView] { addSubview(view) }
+    close.focusRingBottomInset = TitleLines.ringRoom
+    titleLines.addSubview(titleButton)
+    titleLines.addSubview(close)
+    for view in [restIcon, firstControl, previous, play, next, mute, titleLines, notes] as [NSView] { addSubview(view) }
     let controller = app.nowPlaying!
     restIcon.action = { controller.open() }
     titleButton.action = { controller.open() }
@@ -233,7 +244,7 @@ final class TwinNowPlayingCard: NSView {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
   }
 
-  /// The grown lines and the row's first place swap by fading, on the growing's curve.
+  /// The row's first place swaps by fading, on the growing's curve (the icon at rest, the page or Picture in Picture grown).
   private func fade(_ view: NSView, shown: Bool, motion: Animation?) {
     view.isHidden = false
     TwinLayerMotion.set(view.layer!, "opacity", to: shown ? 1 : 0, animation: motion)
@@ -264,7 +275,9 @@ final class TwinNowPlayingCard: NSView {
       }()
       put(view, bounds)
       view.cornerRadius = radius
-      glassFill.frame = view.bounds
+      // With the glass's own frame, on its curve: set at once, a shrinking card's fill went to its end at the start and
+      // the glass above the row showed empty while the card closed.
+      put(glassFill, view.bounds)
       // The opacity in the colour, as today's `FrameGlass`.
       let fillOpacity = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       glassFill.layer?.backgroundColor = shown.background.opacity(fillOpacity).cgColor(in: appearance)
@@ -291,7 +304,8 @@ final class TwinNowPlayingCard: NSView {
     }
     put(restIcon, place(0))
     put(firstControl, place(0))
-    let swap = wasGrown == nil || wasGrown == grown ? nil : layoutMotion
+    let changed = wasGrown != nil && wasGrown != grown
+    let swap = changed ? layoutMotion : nil
     wasGrown = grown
     fade(restIcon, shown: !grown, motion: swap)
     fade(firstControl, shown: grown, motion: swap)
@@ -324,22 +338,33 @@ final class TwinNowPlayingCard: NSView {
       control.setAccessibilityLabel(label)
     }
     labels[ObjectIdentifier(close)] = "Stop and hide"
-    // Grown: who plays it, then the icon, the title and ✕ on one line, above the row.
-    fade(titleButton, shown: grown, motion: swap)
-    fade(close, shown: grown, motion: swap)
+    // Grown: who plays it, then the icon, the title and ✕ on one line, above the row. No fade: they stand 6 pt under the
+    // top edge at both sizes, so they ride it, and their mask (on the growing's curve, as the card's frame) shows only
+    // what's above the row: the card opening reveals them, closing covers them. A mask, not a clipping view: a view 6 pt
+    // tall at rest left the labels outside its visible rect, and they drew blank as the card closed.
     titleButton.isOff = !grown
     close.isEnabled = grown
+    // Masked away (not faded), so out of the accessibility tree and the clicks by hand, as it was while faded out.
+    close.passesClicks = !grown
+    // `ringRoom` over them, so a keyboard focus ring on the title or ✕ isn't cut at its top.
     let titleHeight = (subtitle.isEmpty ? 0 : Self.captionHeight) + Self.titleRowHeight
-    titleButton.frame = CGRect(x: inner.minX, y: 6, width: inner.width, height: titleHeight)
-    titleButton.show(title: title, subtitle: subtitle, runs: grown && sidebarShown && !reduceMotion, appearance: appearance)
-    close.frame = CGRect(x: inner.maxX - Self.controlWidth, y: 6 + titleHeight - Self.titleRowHeight, width: Self.controlWidth,
+    let room = TitleLines.ringRoom
+    titleLines.frame = CGRect(x: 0, y: 6 - room, width: bounds.width, height: titleHeight + room)
+    titleLines.reveal(height: max(0, rowY - 6) + room, motion: layoutMotion)
+    titleButton.frame = CGRect(x: inner.minX, y: room, width: inner.width, height: titleHeight)
+    // The title runs while the card is open and while it closes (with motion), and from its start each time it opens.
+    if changed { titleRunsShrunk = !grown && layoutMotion != nil }
+    titleButton.show(title: title, subtitle: subtitle, runs: (grown || titleRunsShrunk) && sidebarShown && !reduceMotion,
+                     restart: grown && changed, appearance: appearance)
+    close.frame = CGRect(x: inner.maxX - Self.controlWidth, y: room + titleHeight - Self.titleRowHeight, width: Self.controlWidth,
                          height: Self.titleRowHeight)
-    // The notes, from the icon's top centre (in the row at rest; grown, on the title's line).
+    // The notes, from the icon's top centre (in the row at rest; grown, on the title's line), moving between them on the
+    // growing's curve (today's overlay offset).
     let iconTop = grown ? 6 + (subtitle.isEmpty ? 0 : Self.captionHeight) + (Self.titleRowHeight - Self.iconSize) / 2
       : rowY + (Self.controlsRowHeight - Self.iconSize) / 2
     let size = NowPlayingNotesView.size
-    notes.frame = CGRect(x: Self.sideInset + Self.controlWidth / 2 - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
-                         width: size.width, height: size.height)
+    put(notes, CGRect(x: Self.sideInset + Self.controlWidth / 2 - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
+                      width: size.width, height: size.height))
     let playsMusic = shown.isPlaying && !shown.hasVideo && !muted
     notes.update(rising: playsMusic && sidebarShown && AnimationPolicy.app.enabled && !reduceMotion,
                  ink: NSColor.labelColor.cgColor(in: appearance))
@@ -384,6 +409,40 @@ final class TwinNowPlayingCard: NSView {
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = nil
+  }
+
+  /// What holds the title's lines and ✕, top-down: its mask shows its top `reveal(height:)` points.
+  final class TitleLines: NSView {
+    private let shown = CALayer()
+    /// Over the lines, inside the mask: a focus ring's room (AppKit draws it about 3 pt out).
+    static let ringRoom: CGFloat = 4
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      shown.backgroundColor = NSColor.black.cgColor
+      shown.anchorPoint = .zero
+      layer?.mask = shown
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    /// Only its title and ✕ take clicks: at rest it lies over the row, under its mask.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      let hit = super.hitTest(point)
+      return hit === self ? nil : hit
+    }
+
+    /// Shows its top `height` points, moving there on `motion`.
+    func reveal(height: CGFloat, motion: Animation?) {
+      guard let layer else { return }
+      let h = min(height, bounds.height)
+      // The layer's own coordinates: top-down when its contents are flipped, else from its bottom.
+      let y = layer.contentsAreFlipped() ? 0 : bounds.height - h
+      TwinLayerMotion.set(shown, frame: CGRect(x: 0, y: y, width: bounds.width, height: h), animation: motion)
+    }
   }
 
   /// The page's icon at rest, a button to the page.
@@ -484,8 +543,9 @@ final class TwinNowPlayingCard: NSView {
     var onKeyboardFocus: ((Bool) -> Void)?
     override var acceptsFirstResponder: Bool { !isOff && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self) }
     override var canBecomeKeyView: Bool { acceptsFirstResponder }
-    override var focusRingMaskBounds: NSRect { bounds }
-    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    /// The ring ends above the row: the lines' mask stops at the row's top, and AppKit draws a ring about 3 pt out.
+    override var focusRingMaskBounds: NSRect { CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - TitleLines.ringRoom) }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: focusRingMaskBounds, xRadius: 6, yRadius: 6).fill() }
     override func becomeFirstResponder() -> Bool {
       let took = super.becomeFirstResponder()
       if took { onKeyboardFocus?(true) }
@@ -516,7 +576,8 @@ final class TwinNowPlayingCard: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { isOff || super.hitTest(point) == nil ? nil : self }
 
-    func show(title text: String, subtitle: String, runs: Bool, appearance: NSAppearance) {
+    func show(title text: String, subtitle: String, runs: Bool, restart: Bool = false, appearance: NSAppearance) {
+      if restart { running = nil }
       let w = TwinNowPlayingCard.controlWidth
       var y: CGFloat = 0
       caption.isHidden = subtitle.isEmpty

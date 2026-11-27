@@ -104,7 +104,7 @@ enum TwinCounts {
     case is TwinDownloadsSide: "Downloads"
     case is TwinTabDragPreview: "DragPreview"
     // Others
-    case is TwinExtensionTitleCluster: "ExtTitleRow"
+    case is TwinExtensionPillCluster: "ExtPill"
     case is TwinExtensionAnchoredPopupLayer: "ExtPopup"
     case is TwinExtensionsManager: "ExtManager"
     case is TwinUnpackedExtensionsPage: "Unpacked"

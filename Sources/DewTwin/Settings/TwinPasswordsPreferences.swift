@@ -680,11 +680,15 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
   private var popover: DewPopover?
+  /// Dew Agent's sign-ins with a saved login, while it isn't being edited (`CredentialDetailView`'s row under the fields),
+  /// in a build with it (`SettingsExtras.loginRow`).
+  private var dewAgentRow: (any LoginCardRow)?
   /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
   var colors: TwinPaletteColors {
     didSet {
       guard colors != oldValue else { return }
       if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      dewAgentRow?.accent = colors.accent
       needsLayout = true
     }
   }
@@ -804,6 +808,15 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     }
     generator.isHidden = !editing
     generatorFill.isHidden = !editing
+    dewAgentRow?.removeFromSuperview()
+    dewAgentRow = nil
+    if let original, !editing,
+       let row = AppExtras.settings?.loginRow(system: system, credential: original, accent: colors.accent, changed: { [weak self] in
+         self?.needsLayout = true
+       }) {
+      addSubview(row)
+      dewAgentRow = row
+    }
     for b in buttons { b.removeFromSuperview() }
     buttons = []
     if editing {
@@ -865,7 +878,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
       system.controller.storeDidChange()
       editing = false
-      onSaved(SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label))
+      let saved = SavedCredential(host: SiteMatching.normalizedHost(host) ?? host, username: username, label: label)
+      // An edited login keeps Dew Agent's answer (`PasswordsSettings.loginChanged`).
+      if let original { system.loginChanged(from: original, to: saved) }
+      onSaved(saved)
     } catch {
       flash(String(describing: error))
     }
@@ -886,6 +902,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     guard let original else { return }
     if deleteIntention {
       try? system.controller.store.delete(host: original.host, username: original.username)
+      system.loginChanged(from: original, to: nil)
       system.controller.storeDidChange()
       onSaved(nil)
     } else {
@@ -915,9 +932,9 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       }
       self.popover?.performClose(nil)
     }
-    let controller = NSViewController()
-    controller.view = view
     view.frame = CGRect(origin: .zero, size: view.fittingSize)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(view, app: app)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size
@@ -989,6 +1006,12 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       y += h + 6
     }
     y += 4
+    // Dew Agent's row, 6 pt further down (`.padding(.top, 6)`), then the column's 10 pt.
+    if let dewAgentRow {
+      let ah = dewAgentRow.height(width: inner.width)
+      dewAgentRow.frame = CGRect(x: inner.minX, y: y + 6, width: inner.width, height: ah)
+      y += 6 + ah + 10
+    }
     statusLabel.isHidden = status == nil
     statusLabel.stringValue = status ?? ""
     statusLabel.textColor = .mildDanger
@@ -1065,10 +1088,11 @@ final class TwinPasswordGenerator: NSView {
     objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
     slider.trackFillColor = accent
     addSubview(slider)
-    // The slider's end labels as SwiftUI's `Slider` draws them: the small system font, in the slider's tint
-    // (`.accentColor(theme.accent)` reaches them too).
+    // The slider's end labels as SwiftUI's `Slider` draws them: the label font size, 10 pt ("28" 13 pt wide and "8" 7, as
+    // today's; the small system size, 11, drew them a size bigger), in the slider's tint (`.accentColor(theme.accent)`
+    // reaches them too).
     for l in [minLabel, maxLabel] {
-      l.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      l.font = .systemFont(ofSize: NSFont.labelFontSize)
       l.textColor = accent
       addSubview(l)
     }
@@ -1101,7 +1125,8 @@ final class TwinPasswordGenerator: NSView {
     addSubview(output)
     for (b, t) in [(cancel, "Cancel"), (save, "Save")] {
       let l = TwinLabel(labelWithString: t)
-      l.font = .systemFont(ofSize: 13)
+      // `.simple`'s label: `StandardButtonStyle`'s `.headline.weight(.medium)` (13 pt medium).
+      l.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .headline).pointSize, weight: .medium)
       b.content.addSubview(l)
       b.setAccessibilityLabel(t)
       addSubview(b)
@@ -1147,8 +1172,13 @@ final class TwinPasswordGenerator: NSView {
     let ts = title.intrinsicContentSize
     place(title, CGRect(x: 15 - 2, y: y, width: ts.width, height: ts.height))
     y += ts.height + 10 + 5
+    // Today's "Password length" line sits under the title's line height rounded up to the pixel (title 2 semibold: 20.02
+    // pt, 21 at 1x), where the label's own height is 20: it drew 1 px higher than today's. The slider and the rows under it
+    // were already on today's lines, so only this line moves.
+    let scale = window?.backingScaleFactor ?? 2
+    let titleLine = title.font.map { ceil(($0.ascender - $0.descender + $0.leading) * scale) / scale } ?? ts.height
     let ls = lengthLabel.intrinsicContentSize
-    place(lengthLabel, CGRect(x: 15 - 2, y: y, width: ls.width, height: ls.height))
+    place(lengthLabel, CGRect(x: 15 - 2, y: y + max(0, titleLine - ts.height), width: ls.width, height: ls.height))
     y += ls.height + 5
     let mins = minLabel.intrinsicContentSize, maxs = maxLabel.intrinsicContentSize
     let sh = slider.intrinsicContentSize.height

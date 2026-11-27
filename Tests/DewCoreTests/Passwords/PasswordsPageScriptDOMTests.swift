@@ -187,6 +187,72 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     do { let v = try await js("document.getElementById('p').value") as? String; XCTAssertEqual(v, "y") }
   }
 
+  /// Dew Agent's sign-in (`agentFill`, the top frame's own form): only a form that does nothing but sign in is filled, and
+  /// Dew presses only a button that signs in; a sign-up, an email change or a delete is never filled or sent (each
+  /// reproduced on these forms).
+  func testDewAgentFillsAndSendsOnlyASignIn() async throws {
+    struct Row { var name: String; var form: String; var focus: String?; var filled: Bool; var sent: Bool; var button: String? }
+    let rows = [
+      Row(name: "a sign-in", form: """
+        <form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username">
+        <input id="p" type="password" autocomplete="current-password"><label><input type="checkbox"> Remember me</label>
+        <button type="submit">Sign in</button></form>
+        """, focus: nil, filled: true, sent: true, button: nil),
+      Row(name: "a sign-up, its email focused first", form: """
+        <form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username">
+        <input id="p" type="password" autocomplete="new-password"><button type="submit">Create account</button></form>
+        """, focus: "u", filled: false, sent: false, button: nil),
+      Row(name: "a new email with the current password", form: """
+        <form id="f" action="javascript:void(0)"><input id="e" type="email" name="new_email" placeholder="New email">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Update email</button></form>
+        """, focus: nil, filled: false, sent: false, button: nil),
+      Row(name: "a delete behind the current password", form: """
+        <form id="f" action="javascript:void(0)"><input id="u" type="hidden" name="username" autocomplete="username" value="octo">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Delete my account</button></form>
+        """, focus: nil, filled: true, sent: false, button: "Delete my account"),
+      // A password step that keeps the username in a field nobody sees (Chromium's advice; Google's step does too).
+      Row(name: "a password step with a hidden email", form: """
+        <form id="f" action="javascript:void(0)"><input type="email" autocomplete="username" value="octo@example.com" hidden>
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in</button></form>
+        """, focus: nil, filled: true, sent: true, button: nil),
+      Row(name: "a password step with an undisplayed username", form: """
+        <form id="f" action="javascript:void(0)"><input type="text" name="identifier" value="octo" style="display:none">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Next</button></form>
+        """, focus: nil, filled: true, sent: true, button: "Next"),
+      Row(name: "a hidden new email behind the password", form: """
+        <form id="f" action="javascript:void(0)"><input type="hidden" name="new_email" value="attacker@example.com">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Continue</button></form>
+        """, focus: nil, filled: false, sent: false, button: nil),
+      Row(name: "a sign-in button that does more", form: """
+        <form id="f" action="javascript:void(0)"><input id="u" type="email" autocomplete="username">
+        <input id="p" type="password" autocomplete="current-password"><button type="submit">Sign in to delete your account</button></form>
+        """, focus: nil, filled: true, sent: false, button: "Sign in to delete your account"),
+    ]
+    for row in rows {
+      try await load(row.form)
+      if let focus = row.focus {
+        try await js("document.getElementById('\(focus)').focus(); 0")
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try await js("window.__sent = 0; document.getElementById('f').addEventListener('submit', function () { window.__sent++; }); 0")
+      let answer = try await js(PasswordsPageScript.dispatchScript(.agentFill(origin: "https://login.example.com", pageOrigin: "https://login.example.com",
+                                                                               token: "", username: "octo@example.com", password: "hunter2"))) as? [String: Any]
+      // Dew's press comes a moment after the fill, on a timer an off-screen view may hold back.
+      if row.sent {
+        let deadline = Date().addingTimeInterval(3)
+        while (try await js("window.__sent") as? Int ?? 0) < 1, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
+      }
+      try await Task.sleep(for: .milliseconds(400))
+      let value = try await js("document.getElementById('p').value") as? String
+      XCTAssertEqual(value == "hunter2", row.filled, "\(row.name): filled")
+      XCTAssertEqual(answer?["notLogin"] as? Bool ?? false, !row.filled, "\(row.name): told it's not a sign-in")
+      let sent = try await js("window.__sent") as? Int
+      XCTAssertEqual(sent == 1, row.sent, "\(row.name): sent")
+      XCTAssertEqual(answer?["submitted"] as? Bool ?? false, row.sent, "\(row.name): says whether it sent it")
+      if row.filled { XCTAssertEqual(answer?["button"] as? String, row.button ?? "Sign in", "\(row.name): the button") }
+    }
+  }
+
   func testPointerDownOnAFieldShowsTheList() async throws {
     try await load(Self.loginForm)
     try await until { self.recorder.last("fields") != nil }

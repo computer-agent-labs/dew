@@ -52,6 +52,14 @@ final class TwinPageCard: NSView {
     superview?.needsLayout = true
   }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  /// The log drawer stays over everything drawn for the page (the error page and the page's overlays, which go in under
+  /// the cover) and under the cover only, as `PaneContent`'s `.overlay(alignment: .bottom)` is in today's app.
+  override func didAddSubview(_ subview: NSView) {
+    super.didAddSubview(subview)
+    guard subview !== drawerLayer, let coverIndex = subviews.firstIndex(of: cover),
+          let drawerIndex = subviews.firstIndex(of: drawerLayer), drawerIndex != coverIndex - 1 else { return }
+    addSubview(drawerLayer, positioned: .below, relativeTo: cover)
+  }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
   private let container = BrowserContainerView()
@@ -108,6 +116,9 @@ final class TwinPageCard: NSView {
   /// bar; it follows the card's page itself (`ShellExtras.reportLayer`). Without one, an empty view in its place that
   /// never shows, which the overlays above and below it are placed by.
   private let reportLayer: NSView
+  /// The log drawer of a server Dew runs for the page's project (PaneContent's
+  /// `.overlay(alignment: .bottom)`), over Dew Agent's report.
+  private let drawerLayer: TwinDevServerDrawerLayer
   /// "Dew Agent Explains" over the selection, under the report.
   private var explain: (any PageOverlay)?
   /// Magic Previews (⌘-hovered links), over the report.
@@ -281,6 +292,7 @@ final class TwinPageCard: NSView {
       none.isHidden = true
       return none
     }()
+    drawerLayer = TwinDevServerDrawerLayer(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     if let halo {
@@ -302,6 +314,7 @@ final class TwinPageCard: NSView {
       self?.hidePrePaintImmediately(for: tabID)
     }
     addSubview(reportLayer)
+    addSubview(drawerLayer, positioned: .above, relativeTo: reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
     coverObservation = TwinObservation(value: { [weak self] in
@@ -587,6 +600,7 @@ final class TwinPageCard: NSView {
     }
     container.cutBack(by: peekInset, cornerRadius: contentRadius)
     TwinLayerMotion.set(reportLayer, frame: inside, animation: motion)
+    TwinLayerMotion.set(drawerLayer, frame: inside.insetBy(dx: peekInset, dy: peekInset), animation: peekMotion)
     (reportLayer as? any PageReportOverlay)?.cutBack(peekInset, cornerRadius: contentRadius, animation: peekMotion)
     // PaneCard's `PixelHeight`: whole pixels, rounded up (a hair under one is that one), so the divider sits on a row.
     let pixel = window?.backingScaleFactor ?? 2
@@ -1213,6 +1227,7 @@ final class TwinPageCard: NSView {
     appliedTab = tab
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
+    if drawerLayer.tab !== tab { drawerLayer.follow(tab) }
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine. A setup's live chat
     // in the hub's middle takes this place whatever the page under it is (today's `page`'s first branch).
     let live = page.hubLiveChat != nil

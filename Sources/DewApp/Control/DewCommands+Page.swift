@@ -7,6 +7,7 @@ extension DewCommands {
   /// Runs `script` in the page; the result, decoded from JSON (nil for undefined).
   func evaluate(_ browser: any BrowserHandle, _ script: String) async throws -> Any? {
     // While it runs, Stop may end it (`DewCommands.run(as:)`).
+    try refuseUnderErrorCard(browser)
     let caller = DewCaller.current
     caller?.beginEvaluating(browser)
     defer { caller?.endEvaluating() }
@@ -23,6 +24,7 @@ extension DewCommands {
   func javaScript(_ args: DewArguments) async throws -> Output {
     guard let script = args.rest(from: 0), !script.isEmpty else { throw Failure("usage: dew js <script>  (or: echo 'script' | dew js -)", code: 2) }
     let page = try tab(args[option: "tab"])
+    try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     // A script can change the page as much as a click: it waits for a page the person has, as input does.
     let waited = try await waitForPerson(page)
@@ -106,6 +108,10 @@ extension DewCommands {
 
   func elements(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    if var warning = try readErrorCard(page) {
+      if var data = warning.data as? [String: Any] { data["elements"] = [Any](); warning.data = data }
+      return warning
+    }
     try await requireAgentAccess(to: page)
     let browser = try await browser(page)
     return try await answering(page) { [self] in
@@ -257,6 +263,19 @@ extension DewCommands {
               }
               return
             }
+            // Dew's error card or a certificate warning came up (a click's link to a site that's down or has a bad
+            // certificate): what's under it isn't the page, so nothing more is read from it or sent to it.
+            if let warning = errorCard(on: summary), !warning.leaving {
+              if let sent = input?.output {
+                race.finish(.success(notingErrorCard(summary, sent) ?? sent))
+              } else {
+                race.finish(.failure(Failure(input?.started == true
+                  ? "\(warning.isCertificate ? "a certificate warning" : "Dew's error card") for \(warning.host) came up partway "
+                    + "through, so part of this reached the page (trying again repeats that) and the rest wasn't sent: "
+                    + (warning.isCertificate ? "answer it with dew dialog" : "dew text says its ways out") : warning.refusal)))
+              }
+              return
+            }
             if let input, !input.started, Date() > (input.answerBy ?? started.addingTimeInterval(Self.pageAnswersWithin)) {
               race.finish(.failure(Failure("the page isn't answering (a script still running?), so nothing was sent")))
               return
@@ -282,6 +301,7 @@ extension DewCommands {
   /// One DevTools input event, unless the command has given up by now.
   func send(_ browser: any BrowserHandle, _ method: String, _ params: [String: any Sendable], progress: InputProgress) async throws {
     try Task.checkCancellation()
+    try refuseUnderErrorCard(browser)
     try await startSettleWatch(progress)
     progress.started = true
     _ = try await browser.devToolsMethod(method, params: params)
@@ -417,6 +437,7 @@ extension DewCommands {
   /// (`waitForPerson`), and while the input runs the page is watched for their use (`acting`).
   func pageInput(_ args: DewArguments, _ send: @escaping @MainActor (any BrowserHandle, TabSummary, InputProgress) async throws -> Output) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)
     // The person may have taken the page to another site meanwhile.
@@ -945,6 +966,7 @@ extension DewCommands {
 
   func scroll(_ args: DewArguments) async throws -> Output {
     let page = try tab(args[option: "tab"])
+    try refuseUnderErrorCard(page)
     try await requireAgentAccess(to: page)
     let waited = try await waitForPerson(page)
     // The person may have taken the page to another site meanwhile.

@@ -1020,6 +1020,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A local page's project: the title pill's button, its card, the refused page (UILocalProjectTests.swift)
       addLocalProjectTests(s)
+      addDevServerTests(s)
+      addLocalPageErrorTests(s)
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
@@ -1215,6 +1217,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Lazy Search's ⌘⌫ with real keys: the line on an open page's row, no ⌘ lock (UILazySearchKeysTests.swift)
       addLazySearchKeysTests(s)
+
+      // MARK: Lazy Search's close: the dim lifts once, no flicker (UILazySearchCloseDimTests.swift)
+      addLazySearchCloseDimTests(s)
 
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)

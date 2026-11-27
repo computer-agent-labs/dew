@@ -78,9 +78,34 @@ public final class ShortcutStore {
     !settings.settings.enableSingleKeyShortcuts && shortcut.isSingleKey
   }
 
+  /// Set by the environment: whether a command's keys reach Dew over a page whatever "When shortcuts clash" says (a global
+  /// command runs before the page, a layer-behind one after it: `CommandEnvironment.isGlobal` / `isLayerBehind`).
+  @ObservationIgnored public var commandRunsOverPages: (CommandID) -> Bool = { _ in false }
+
+  /// A key of `id`'s that never runs while a page has the keyboard: under "Always the website" a single key (none or ⇧
+  /// only) stays the page's, also when the page passes on it (`Shortcut.runsAfterPage`, the rule the key pipeline
+  /// follows). It still runs from Dew's own UI and with the override key held, so it isn't disabled; but hints leave it
+  /// out (`hintShortcut`) and Settings › Shortcuts shows it off (`offReason`), as single keys while they're off.
+  public func isOffOverPages(_ shortcut: Shortcut, for id: CommandID) -> Bool {
+    guard settings.settings.shortcutPreference == .preferWebsite else { return false }
+    return !shortcut.runsAfterPage(everyKey: true, commandLayerBehind: commandRunsOverPages(id))
+  }
+
   /// Why a shortcut is off, for its keys in Preferences › Shortcuts (tooltip and VoiceOver hint); nil while it works.
-  public func offReason(_ shortcut: Shortcut) -> String? {
-    isDisabled(shortcut) ? "Single-key shortcuts are off" : nil
+  /// `id`: its command, for a key that's off over pages (`isOffOverPages`).
+  public func offReason(_ shortcut: Shortcut, for id: CommandID? = nil) -> String? {
+    if isDisabled(shortcut) { return "Single-key shortcuts are off" }
+    guard let id, isOffOverPages(shortcut, for: id) else { return nil }
+    let control = settings.settings.overrideModifier == .control
+    // The override key held makes it Dew's there; said only where macOS leaves that key to the app. With fn, for ↑ and ↓
+    // only (Page Up / Down, which Dew reads as the arrows): fn with ← or → is Home or End, and macOS keeps fn with letters
+    // (fn-A the Dock, fn-F full screen, fn-Q a Quick Note). With Control, not for Space or a plain arrow: macOS keeps
+    // ⌃Space (the previous input source), ⌃↑ (Mission Control), ⌃↓ (the app's windows) and ⌃← / ⌃→ (Spaces).
+    let arrow = [ShortcutKey.upArrow, .downArrow, .leftArrow, .rightArrow].contains(shortcut.key)
+    let holds = control ? !(shortcut.modifiers.isEmpty && (arrow || shortcut.key == .space))
+      : shortcut.key == .upArrow || shortcut.key == .downArrow
+    let hold = holds ? " Hold \(control ? "Control" : "fn") to use it there." : ""
+    return "Off while a page has the keyboard (When shortcuts clash: Always the website).\(hold)"
   }
 
   /// Whether the user changed the command's shortcuts (Preferences › Shortcuts).
@@ -93,14 +118,15 @@ public final class ShortcutStore {
   }
 
   /// Which of the command's shortcuts hints show, before the layout (`displayShortcut`): in the active mapping with the
-  /// user's remaps; `nil` when it has none, or only single keys while those are off. With more than one:
+  /// user's remaps; `nil` when it has none, or only single keys while those are off or under "Always the website"
+  /// (`isOffOverPages`). With more than one:
   /// - a remapped command: the user's own list, in their order (Traditional: its first with ⌘ / ⌥ / ⌃, if any);
   /// - Modern: the first in the mapping's order (Dew's own keys come before the browser aliases);
   /// - Traditional: the browser shortcut (Chrome's / the classic ones, with ⌘ / ⌥ / ⌃) with the fewest modifiers, the
   ///   command's own or its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L
   ///   for Edit link), else the command's first with ⌘ / ⌥ / ⌃, else its first (Make subpage ⌥→, not ⇧>).
   public func hintShortcut(for id: CommandID) -> Shortcut? {
-    let own = shortcuts(for: id).filter { !isDisabled($0) }
+    let own = shortcuts(for: id).filter { !isDisabled($0) && !isOffOverPages($0, for: id) }
     if isRemapped(id) {
       return mappingMode == .traditional ? own.first { !$0.isSingleKey } ?? own.first : own.first
     }

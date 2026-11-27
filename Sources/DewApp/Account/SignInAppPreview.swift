@@ -3,13 +3,14 @@ import DewCore
 import SwiftUI
 
 /// The app on the sign-in card: the example profile's window (`SetupPreviewSpec.example`).
+/// It plays in the first-launch intro, so its shadow is the intro's frozen one (`.intro`, design rule X8).
 struct SignInAppPreview: View {
   var body: some View {
     // The sidebar a new account gets: the workspace row and the Locked section with Classic sidebar off (the default
     // for new accounts), the column with it on.
     var spec = SetupPreviewSpec.example
     spec.workspaceRow = LockedSection.isEnabled
-    return SetupAppPreview(spec: spec)
+    return SetupAppPreview(spec: spec, shadowRecipe: .intro)
   }
 }
 
@@ -21,6 +22,8 @@ struct SignInAppPreview: View {
 /// own, as the approved mock did.
 struct SetupAppPreview: View {
   let spec: SetupPreviewSpec
+  /// The window's shadow: the floating panels' (setup's pages), or the intro's frozen one (the sign-in card's).
+  var shadowRecipe: GlassPanelShadowRecipe = .downward
   @Environment(\.signInIntroPlaying) private var introPlaying
 
   var body: some View {
@@ -40,7 +43,7 @@ struct SetupAppPreview: View {
         .clipShape(RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).inset(by: introPlaying ? -40 * scale : 0))
         .background {
           ZStack {
-            SignInGlass(cornerRadius: 16 * scale, shadow: true)
+            SignInGlass(cornerRadius: 16 * scale, shadow: true, shadowRecipe: shadowRecipe)
             // Magic: the window's glass takes the page's colour.
             if let tint = spec.frameTint { RoundedRectangle(cornerRadius: 16 * scale, style: .continuous).fill(tint) }
             // Custom: the theme's own frame, as the window draws it.

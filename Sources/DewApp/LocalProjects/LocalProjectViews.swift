@@ -20,22 +20,46 @@ struct LocalProjectChip: View {
   /// Longest label before it's cut: the pill's title keeps its room.
   static let maxWidth = LocalProjectButtonMetrics.maxWidth
 
-  /// What the button shows for `state` (`LocalProjectButton`: a mark and the project's state, never its name). Nil: no
-  /// button.
-  static func label(_ state: LocalProjects.State) -> LocalProjectButton? { LocalProjectButton.make(state) }
+  /// The button's label (`LocalProjectChipLabel`, shared with the AppKit app's pill).
+  typealias Label = LocalProjectChipLabel
 
-  /// Its width in the pill, from its label (the pill adds up its buttons' room before laying them out).
-  static func width(_ label: LocalProjectButton) -> CGFloat { LocalProjectButtonMetrics.width(label) }
+  /// What the button shows for `state` (and the server Dew runs for it). Nil: no button.
+  static func label(_ state: LocalProjects.State, run: DevServers.Run? = nil) -> Label? {
+    LocalProjectChipLabel.make(state, run: run)
+  }
+
+  /// Its width in the pill, from its label and its error count (the pill adds up its buttons' room before laying them
+  /// out).
+  static func width(_ label: Label, errors: Int = 0) -> CGFloat { LocalProjectButtonMetrics.width(label, errors: errors) }
+
+  static let badgeFont = LocalProjectButtonMetrics.badgeFont
+  static func errorsText(_ count: Int) -> String { LocalProjectButtonMetrics.errorsText(count) }
 
   var body: some View {
-    if let (address, state) = app.localProjects.state(for: tab.url), let label = Self.label(state) {
+    if let (address, state) = app.localProjects.state(for: tab.url),
+       let label = Self.label(state, run: app.localProjects.servers.run(for: state)) {
       let accent = side ? palette.accentAlt : palette.accent
       Button { showing.toggle() } label: {
         HStack(spacing: 5) {
+          if let server = label.server {
+            Circle().fill(server == .running ? Color.green : Color.red).frame(width: 6, height: 6)
+              .accessibilityIdentifier(server == .running ? "topbar.localProject.running" : "topbar.localProject.failed")
+              .e2eFrame(server == .running ? "topbar.localProject.running" : "topbar.localProject.failed")
+          }
           Image(systemName: label.mark.rawValue).font(.system(size: LocalProjectButtonMetrics.markSize(label.mark), weight: .semibold))
             .frame(width: Self.markRoom)
           if let text = label.text { Text(text).font(Font(Self.font)).lineLimit(1).truncationMode(.middle) }
           if label.dot { Circle().fill(accent).frame(width: 6, height: 6) }
+          let errors = app.localProjects.errors.count(for: tab)
+          if errors > 0 {
+            // The watched page's errors (slice 3): red, counted.
+            Text(Self.errorsText(errors)).font(Font(Self.badgeFont)).foregroundStyle(.white)
+              .padding(.horizontal, 5).frame(height: 16)
+              .background(Color.red.opacity(0.85), in: Capsule())
+              .fixedSize()
+              .accessibilityIdentifier("topbar.localProject.errors")
+              .e2eFrame("topbar.localProject.errors")
+          }
         }
         .foregroundColor(showing || hovering ? ink?.accent(accent, opacity: 0.9) ?? accent : ink?.icon ?? .secondary)
         .padding(.horizontal, Self.horizontalPadding)
@@ -52,7 +76,7 @@ struct LocalProjectChip: View {
       // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .dewToolTip([DewToolTip(label.help)])
-      .accessibilityLabel(label.accessibility)
+      .accessibilityLabel(LocalProjectButtonMetrics.accessibility(label, errors: app.localProjects.errors.count(for: tab)))
       .accessibilityIdentifier("topbar.localProject")
       .e2eFrame(side ? "topbar.side.localProject" : "topbar.localProject")
       // A guarded folder not read yet: opening the card reads it and macOS asks; the card stays beside its prompt.
@@ -68,7 +92,7 @@ struct LocalProjectChip: View {
       .onChange(of: tab.url) { showing = false }
       // macOS's prompt for a guarded folder closed the card: it opens again once the folder's been read (or refused).
       .onChange(of: app.localProjects.reopenCard) { _, request in
-        guard let request, request.tab == tab.id else { return }
+        guard let request, app.localProjects.reopens(request, for: tab) else { return }
         app.localProjects.tookReopen()
         if !showing { showing = true }
       }
@@ -140,8 +164,8 @@ struct LocalProjectCard: View {
       }
       .padding(.top, 3)
     }
-    if let place = found.guardedPlace {
-      // Opening the card reads the folder: macOS's prompt for it is up now.
+    if let place = found.guardedPlace, projects.askingShown.contains(project.folder.path) {
+      // Opening the card reads the folder, and it's taking a moment: macOS's prompt for it is up now.
       Text("macOS is asking before Dew reads \(place).").font(.system(size: 12)).foregroundStyle(.secondary)
         .accessibilityIdentifier("localProject.asking")
         .padding(.top, 10)
@@ -157,6 +181,12 @@ struct LocalProjectCard: View {
       .padding(.top, 10)
     }
     actions(project.folder).padding(.top, 12)
+    if let run = projects.servers.run(for: project.folder) {
+      DevServerControls(run: run, tab: tab, close: close).padding(.top, 10)
+    }
+    if found.guardedPlace == nil {
+      LocalPageErrorsSection(tab: tab, project: project, close: close).padding(.top, 12)
+    }
     let others = projects.otherPages[project.folder.path] ?? []
     if !others.isEmpty {
       section("Pages from this project")
@@ -190,7 +220,7 @@ struct LocalProjectCard: View {
     if found.allInterfaces, let ip = ProjectApps.networkAddress() {
       let phoneURL = Self.phoneURL(tab.url, host: ip)
       Divider().padding(.top, 10)
-      Button { withAnimation(.easeOut(duration: 0.15)) { showsQR.toggle() } } label: {
+      Button { withAppAnimation(.easeOut(duration: 0.2)) { showsQR.toggle() } } label: {
         HStack(spacing: 8) {
           Image(systemName: "qrcode").frame(width: 16)
           Text("Open on your phone").font(.system(size: 12))
@@ -257,7 +287,21 @@ struct LocalProjectCard: View {
     }
     Text(words.text).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
       .accessibilityIdentifier("localProject.notRunning")
-    if let folder = words.folder {
+    if let run = projects.servers.run(for: remembered?.folderURL) {
+      // Dew started it and it isn't listening yet, or it ended.
+      DevServerControls(run: run, tab: tab, starting: true, close: close).padding(.top, 12)
+    } else if let plan = projects.startPlan(for: tab.url) {
+      // Its own script, in its folder (never the remembered command): Start in place of Open in Terminal.
+      DevServerStartButton(plan: plan, tab: tab) { start in
+        HStack(spacing: 6) {
+          ProjectCardButton(title: "Start", id: "localProject.notRunning.start", action: start)
+          if let command = words.command {
+            ProjectCardButton(title: "Copy command", id: "localProject.notRunning.copy") { copy(command) }
+          }
+        }
+      }
+      .padding(.top, 12)
+    } else if let folder = words.folder {
       HStack(spacing: 6) {
         if let terminal = ProjectApps.preferred(ProjectApps.terminals, key: ProjectApps.terminalKey, defaults: defaults) {
           ProjectCardButton(title: "Open in \(terminal.name)", id: "localProject.notRunning.terminal") {

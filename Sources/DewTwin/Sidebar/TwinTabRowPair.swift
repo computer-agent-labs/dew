@@ -326,7 +326,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     var titleY = h / 2 - th / 2
     if nudgeShows || nudge != nil {
       let nudge = self.nudge ?? makeNudge()
-      let nudgeColor = look.accentAlt.opacity(0.8)
+      let nudgeColor = TwinTabRow.nudgeColor(accent: look.accentAlt)
       if nudge.textColor != nudgeColor { nudge.textColor = nudgeColor }
       let ns = nudge.intrinsicContentSize
       let block = th + ns.height

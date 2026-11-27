@@ -50,10 +50,13 @@ struct AdvancedPreferencesView: View {
           .uiAnchor("settings.hardware-video-on-youtube")
       }
       SettingsGroup("Experimental") {
-        SettingsToggle("Classic sidebar",
-                       subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
-                       isOn: pref(.classicSidebar))
-          .uiAnchor("settings.classic-sidebar")
+        // Only for the accounts with its flag (`DewFlag.classicSidebar`).
+        if ctx.showsClassicSidebar {
+          SettingsToggle("Classic sidebar",
+                         subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
+                         isOn: pref(.classicSidebar))
+            .uiAnchor("settings.classic-sidebar")
+        }
         SettingsToggle("Play protected video with WebKit",
                        subtitle: "Streaming sites open in a WebKit page, like Safari, so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
                        isOn: pref(.playProtectedVideoWithWebKit))
