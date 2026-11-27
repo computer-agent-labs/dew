@@ -64,15 +64,6 @@ public enum DewWire {
     return "Dew (\(bundleIdentifier))"
   }
 
-  /// The folder earlier builds kept it in: "Dew" for the real app; for a copy, "Dew (<its id>)" (the dev copies'
-  /// `com.dewbrowser.macos.dev`, the update gate's `com.dewbrowser.macos.updatetest`). None for an id that isn't Dew's.
-  public static func legacyDataFolderNames(bundleIdentifier: String?) -> [String] {
-    guard let bundleIdentifier else { return [] }
-    if bundleIdentifier == productionBundleIdentifier { return ["Dew"] }
-    guard bundleIdentifier.hasPrefix(productionBundleIdentifier + ".") else { return [] }
-    return ["Dew (\(bundleIdentifier))"]
-  }
-
   /// The profile's lock (`ProfileLock`), which holds the pid of the Dew that has it open.
   public static let lockFileName = "Dew.lock"
 

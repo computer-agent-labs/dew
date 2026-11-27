@@ -423,15 +423,6 @@ final class DewControlTests: XCTestCase {
   func testDataFolders() {
     XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos"), "Dew")
     XCTAssertEqual(DewWire.defaultDataFolderName(bundleIdentifier: "com.dewbrowser.macos.dev"), "Dew (com.dewbrowser.macos.dev)")
-    // Earlier builds' folders, which the first launch moves: the real app's; a copy's under its own id (dev copies and
-    // the gate's), then under the id it had before.
-    XCTAssertEqual(DewWire.legacyDataFolderNames(bundleIdentifier: "com.dewbrowser.macos"), ["Dew"])
-    XCTAssertEqual(DewWire.legacyDataFolderNames(bundleIdentifier: "com.dewbrowser.macos.dev"),
-                   ["Dew (com.dewbrowser.macos.dev)", "Dew (com.dewbrowser.macos.dev)"])
-    XCTAssertEqual(DewWire.legacyDataFolderNames(bundleIdentifier: "com.dewbrowser.macos.updatetest").first,
-                   "Dew (com.dewbrowser.macos.updatetest)", "the gate's copy finds its folder")
-    XCTAssertEqual(DewWire.legacyDataFolderNames(bundleIdentifier: "com.dewbrowser.macosx"), [])
-    XCTAssertEqual(DewWire.legacyDataFolderNames(bundleIdentifier: "com.google.Chrome"), [])
   }
 
   // MARK: Native list menus
