@@ -1320,7 +1320,9 @@ extension UISuites {
         try await wait(ctx, hints, "Dew Agent opened: advances straight to Finale") {
           hints.tourCard?.step == .finale && hints.tourCard?.hidden == false
         }
-        ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is open")
+        // (The panel opens in two steps: `showing` follows its width, set once the frame with its content is committed,
+        // and the tour moves on as Dew Agent is asked to open.)
+        try await ctx.waitUntil("Dew Agent is open", timeout: 3) { app.rightPanel.showing && app.rightPanel.sideViewType == .assistant }
         ctx.expect(hints.ledger.tour.practiced.contains(.askDew), "Ask Dew recorded as practiced")
         ctx.expectEqual(hints.ledger.totals["dewAgentAsked"], nil, "nothing was asked for them")
         ctx.expect(hints.tourCard?.anchor == nil, "the finale points at nothing")
