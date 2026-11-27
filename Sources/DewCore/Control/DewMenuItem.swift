@@ -19,6 +19,9 @@ public struct DewMenuItem {
   }
 
   public var title: String
+  /// A second line under the title (Dew's own list, `TwinDewMenuList`): why a row is off, a project's folder. Native
+  /// menus leave it out.
+  public var subtitle: String? = nil
   public var systemImage: String?
   public var image: NSImage?
   public var checked = false
@@ -26,9 +29,9 @@ public struct DewMenuItem {
   public var role: DewMenuRole?
   public var kind: Kind
 
-  public static func button(_ title: String, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
+  public static func button(_ title: String, subtitle: String? = nil, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
                             enabled: Bool = true, role: DewMenuRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {
-    DewMenuItem(title: title, systemImage: systemImage, image: image, checked: checked, enabled: enabled, role: role,
+    DewMenuItem(title: title, subtitle: subtitle, systemImage: systemImage, image: image, checked: checked, enabled: enabled, role: role,
                 kind: .action(action))
   }
 

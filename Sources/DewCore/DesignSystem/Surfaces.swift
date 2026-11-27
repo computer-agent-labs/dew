@@ -947,11 +947,15 @@ public extension View {
 private struct PopoverFill: ViewModifier {
   let color: Color
   let bleed: CGFloat
+  /// Solid: a list over a card's words, whose rows must read over them (the twin's lists: `TwinDewMenuList`).
+  var opaque = false
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
 
   func body(content: Content) -> some View {
-    if #available(macOS 26, *) {
+    if opaque {
+      content.background(Color(nsColor: NSColor(color).withAlphaComponent(1)).padding(-bleed))
+    } else if #available(macOS 26, *) {
       let dark = colorScheme == .dark
       content.background(color.opacity(palette?.frameGlassFillOpacity(dark: dark) ?? Palette.glassFillOpacity(dark: dark))
         .padding(-bleed))
@@ -964,7 +968,7 @@ private struct PopoverFill: ViewModifier {
 public extension View {
   /// With our glass, also tells Dew's own popover (`dewPopover`) that its content has its fill, so it adds none.
   @ViewBuilder
-  func popoverFill(_ color: Color, bleed: CGFloat = 60) -> some View {
-    modifier(PopoverFill(color: color, bleed: bleed)).dewPopoverFilled()
+  func popoverFill(_ color: Color, bleed: CGFloat = 60, opaque: Bool = false) -> some View {
+    modifier(PopoverFill(color: color, bleed: bleed, opaque: opaque)).dewPopoverFilled()
   }
 }
