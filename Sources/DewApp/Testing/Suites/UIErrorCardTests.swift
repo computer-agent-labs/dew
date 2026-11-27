@@ -46,7 +46,7 @@ extension UISuites {
       ctx.expect(app.runtime.browser(for: tab)?.state.lastError == nil, "no error behind it")
     }
 
-    s.test("error card: in the main window the card stays while the server is down; Try again loads the page",
+    s.test("error card: in the main window the card stays while the server is down; Try again loads the page; an agent gets the card, its Try Again dew reload; dew back on a first load opened from another page goes back to it",
            timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -61,12 +61,39 @@ extension UISuites {
       try await ctx.waitUntil("the error card shows (server down)", timeout: 15) { tab.liveState.loadState.error?.code == -102 }
       await ctx.sleep(1.5)
       ctx.expect(tab.liveState.loadState.error?.code == -102, "the card stays while the server is down")
+      // An agent gets the card (Chromium's own error page is under it), its Try Again as dew reload; scripts refused.
+      await WebKitRoutingE2ESuites.agentsGetTheErrorCard(ctx, tab, hidden: "Nav B", openInChromium: false)
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dew, _) = try await UISuites().dewTool(ctx, delegate, json: false)
+      // Its logs are still the agent's (not under a certificate warning): dew console goes on.
+      let logs = await dew(["console", "--tab", tab.id.uuidString])
+      ctx.log("dew console under the card: exit \(logs.status), \(logs.stdout.prefix(300)) \(logs.stderr)")
+      ctx.expect(logs.status == 0, "dew console under Dew's error card", logs.stderr)
       let up = await f.setComeback(up: true)
       ctx.expect(up, "the server is back")
-      app.runtime.reload(tab)   // the card's Try again
+      // The card's Try Again, as an agent's dew reload.
+      let reloaded = await dew(["reload", "--tab", tab.id.uuidString])
+      ctx.expect(reloaded.status == 0, "dew reload: the card's Try Again", reloaded.stderr)
       try await ctx.waitUntil("Try again loaded the page and the card went", timeout: 10) {
         tab.liveState.loadState == .loaded(nil) && tab.title == "Nav B"
       }
+      // A page opened from it whose first load fails: the card's Back closes it for its opener (no history of its own),
+      // and so does an agent's dew back.
+      await f.setComeback(up: false)
+      let child = try ctx.unwrap(app.actions.createTab(in: tab.workspace, url: origin.appending(path: "nav/c.html"), switchToTab: true,
+                                                       parent: tab), "a page opened from it")
+      child.liveState.opener = tab  // as a link opened in a new page sets it (`TabRuntime`)
+      try await ctx.waitUntil("its first load's error card", timeout: 15) { child.liveState.loadState.error?.code == -102 }
+      // With --wait, as agents ask: it waits on the opener, the page now, and names it (the closed page has nothing to wait for).
+      let back = await dew(["back", "--wait", "--tab", child.id.uuidString])
+      ctx.log("dew back on a first load's card: exit \(back.status), \(back.stdout) \(back.stderr)")
+      ctx.expect(back.status == 0, "dew back --wait on the card of a page opened from another: the card's Back", back.stdout + back.stderr)
+      ctx.expect(back.stdout.contains("went back to") && back.stdout.contains(DewCommands.shortID(tab.id)),
+                 "it names the opener, the page now", back.stdout)
+      try await ctx.waitUntil("dew back closed it for its opener", timeout: 5) {
+        app.library.tab(withID: child.id) == nil || child.liveState.pendingDeletion
+      }
+      ctx.expectEqual(app.mainPaneTab?.id, tab.id, "its opener is the page in front again")
     }
     s.test("error card: with no internet it offers Find the Raccoon, which opens on its own page over Main's whole page area; real keys and clicks play it offline, and it keeps only its best score and sound",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in

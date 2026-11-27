@@ -1,0 +1,51 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Arrow keys fixture</title>
+<style>
+  body { font: 14px -apple-system, sans-serif; margin: 24px; }
+  input, textarea, .editor { display: block; width: 360px; font: 16px -apple-system, sans-serif; padding: 6px; margin: 8px 0;
+    border: 1px solid #aaa; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h3>Arrow keys fixture</h3>
+<p>Fields with text for caret moves. <code>window.__place(id, offset)</code> puts the caret; <code>window.__probe()</code>
+says where it is.</p>
+<input id="line" type="text" autocomplete="off" value="hello wide world">
+<textarea id="area" rows="4">first line
+second line
+third line</textarea>
+<div id="ce" class="editor" contenteditable="true"><div>first line</div><div>second line</div><div>third line</div></div>
+<script>
+  // The caret in the focused field: its offset in the field's text (a contenteditable: counted over its lines).
+  function caret() {
+    var el = document.activeElement;
+    if (!el || el === document.body) return null;
+    if ('selectionStart' in el && el.selectionStart !== undefined) return el.selectionStart + ':' + el.selectionEnd;
+    var sel = getSelection();
+    if (!sel.rangeCount) return null;
+    var r = sel.getRangeAt(0), pre = document.createRange();
+    pre.selectNodeContents(el); pre.setEnd(r.startContainer, r.startOffset);
+    var start = pre.toString().length;
+    return start + ':' + (start + r.toString().length);
+  }
+  window.__probe = function () { return { caret: caret() }; };
+  // Puts the caret in `id` at `offset` (a contenteditable: in its second line, at `offset` into it).
+  window.__place = function (id, offset) {
+    var el = document.getElementById(id);
+    el.focus();
+    if (id === 'ce') {
+      var node = el.children[1].firstChild, r = document.createRange();
+      r.setStart(node, offset); r.collapse(true);
+      var sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
+    } else {
+      el.setSelectionRange(offset, offset);
+    }
+    return document.activeElement === el;
+  };
+  window.__ready = true;
+</script>
+</body>
+</html>

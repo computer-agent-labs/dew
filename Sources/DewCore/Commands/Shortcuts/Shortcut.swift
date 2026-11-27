@@ -225,6 +225,15 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
   /// A shortcut is "single key" if it has no modifier other than ⇧.
   public var isSingleKey: Bool { modifiers.subtracting(.shift).isEmpty }
 
+  /// Whether Dew runs it after a page that had the key first passes on it (`KeyEventPipeline.secondPassMatch`): a ⌘
+  /// shortcut, a layer-behind or reserved one, and under "Always the website" (`everyKey`) any with ⌥ or ⌃. Never a single
+  /// key there: Blink reports a key-down it didn't cancel as unhandled even when it acts on the key later, so the key
+  /// would run in the page and in Dew. `commandLayerBehind`: its command's keys all wait for the page
+  /// (`CommandEnvironment.isLayerBehind`), asked last.
+  public func runsAfterPage(everyKey: Bool, commandLayerBehind: @autoclosure () -> Bool) -> Bool {
+    modifiers.contains(.command) || layerBehind || reserved || (everyKey && !isSingleKey) || commandLayerBehind()
+  }
+
   public var description: String { strings.joined(separator: " ") }
 
   /// Human readable glyph form, e.g. "⇧⌘T", "D", "⌥Space".

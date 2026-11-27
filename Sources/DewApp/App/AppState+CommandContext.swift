@@ -416,6 +416,8 @@ extension AppState: CommandContext {
 
   func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }
+    // Never in what's under an error card or a certificate warning (another site's page, on WebKit).
+    guard runtime.errorCard(shownBy: browser) == nil else { return }
     Task { @MainActor in _ = try? await browser.evaluateJavaScript(script, userGesture: true) }
   }
 
@@ -777,6 +779,7 @@ extension AppState: CommandContext {
 
   /// Incognito's window keeps its own dark look: the theme isn't changed from there (another Mac's sync still is).
   var themeLockedByIncognito: Bool { showsIncognito }
+  var showsClassicSidebar: Bool { preferences.classicSidebarShown }
 
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {

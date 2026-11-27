@@ -32,6 +32,7 @@ extension DewCommands {
       return Output(cleared == 0 ? "nothing to clear" : "cleared \(cleared)", data: ["cleared": cleared])
     }
     guard let target = args.positionals.first else { return listPointings(summary, keys: keys) }
+    try refuseUnderErrorCard(summary)
     try await requireAgentAccess(to: summary)
     // `--site`: the note names the page's site, Dew's words before the agent's (Dew Agent asks for it on a secret field
     // or a page it opened). In ASCII (punycode for an international name): a look-alike (аpple.com, with a Cyrillic а)

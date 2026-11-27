@@ -98,6 +98,9 @@ extension AppDelegate {
     let launchOptions = options
     AppExtras.backendWiring?.backendMade(backend, app: app) { Self.sealStore(options: launchOptions, name: $0) }
     backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
+    // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
+    DewAgentSignInSettings.store = app.machineDefaults
+    DewAgentSignInSettings.installSeal(DewAgentAutoModeSeal(store: Self.sealStore(options: options, name: "dew-agent-auto-sign-ins"), purpose: "dewAgentAutoSignIns"))
     confirmAutoModeChangedOutside(app: app, backend: backend)
     if let accountData = app.accountData {
       backend.account.accountData = accountData
@@ -154,6 +157,14 @@ extension AppDelegate {
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
+      // Classic sidebar's switch: the account's flag, as the server says now.
+      if let app, let profile = backend?.account.profile { AppDelegate.showClassicSidebar(profile.has(.classicSidebar), app: app) }
+    }
+    // Signed out (a session the server ended keeps this data open): no account, no switch.
+    let signedOut = backend.account.onSignedOut
+    backend.account.onSignedOut = { [weak app] in
+      signedOut?()
+      if let app { AppDelegate.showClassicSidebar(false, app: app) }
     }
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
@@ -162,6 +173,15 @@ extension AppDelegate {
       app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory)
     }
     later.service("services.backend") { [weak backend] in backend?.start() }
+  }
+
+  /// Classic sidebar's switch shown or not (`Preferences.classicSidebarShown`; the app's own launches only). A change of
+  /// Classic sidebar ends a drag or hold as the switch does (`preferenceDidChange`); the Locked section follows by itself.
+  static func showClassicSidebar(_ shown: Bool, app: AppState) {
+    guard AppServices.gatesClassicSidebar, app.preferences.classicSidebarShown != shown else { return }
+    let was = app.preferences.classicSidebar
+    app.preferences.classicSidebarShown = shown
+    if app.preferences.classicSidebar != was { app.preferenceDidChange(.classicSidebar) }
   }
 
   /// A Dew sign-in link (clicked in a page, opened by another app): checked with the backend, then the sign-in

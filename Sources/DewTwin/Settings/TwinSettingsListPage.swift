@@ -674,9 +674,9 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
 
   private func open() {
     let list = TwinMenuCellList(app: app, cells: model.cells) { [weak self] in self?.close() }
-    let controller = NSViewController()
-    controller.view = list
     list.frame = CGRect(origin: .zero, size: list.fittingSize)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(list, app: app)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = list.frame.size
@@ -1056,9 +1056,9 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
                                                selected: false, id: "\(id).version.\(v.version)") { [restore] in restore(v.version) })
     }
     let list = TwinMenuCellList(app: app, cells: cells) { [weak self] in self?.popover?.performClose(nil) }
-    let controller = NSViewController()
-    controller.view = list
     list.frame = CGRect(origin: .zero, size: list.fittingSize)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(list, app: app)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = list.frame.size

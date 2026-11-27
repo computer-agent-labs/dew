@@ -41,7 +41,7 @@ struct WorkspaceRowTitleView: View {
   static let moreWidth: CGFloat = Metrics.leftIconWidth
 
   private var titleFill: Color {
-    editing != nil || titleHovered && !app.sidebar.isDragging ? palette.frameHighlight : .clear
+    editing != nil || (titleHovered || tourTitleHovered) && !app.sidebar.isDragging ? palette.frameHighlight : .clear
   }
 
   /// Another visible workspace has something unread (its tile's dot is hidden in the closed row).
@@ -49,9 +49,17 @@ struct WorkspaceRowTitleView: View {
     app.library.visibleWorkspaces.contains { $0 !== workspace && $0.showBadge }
   }
 
-  /// Hovering the closed workspace title swaps the workspace icon in-place with a downward chevron; once clicked open
-  /// (`row.isVisible`), it switches back to the workspace icon.
-  private var showsChevron: Bool { titleHovered && !row.isVisible && !app.sidebar.isDragging && editing == nil }
+  /// Visual hover-chevron → click-press cue while the Workspaces tour step opens (or invites clicking) the closed title.
+  private var tourTitleCue: HintSystem.WorkspaceTitleCue? {
+    guard !row.isVisible, !app.sidebar.isDragging, editing == nil else { return nil }
+    return app.hints?.tourWorkspaceTitleCue(inWindow: app.window?.windowNumber)
+  }
+  private var tourTitleHovered: Bool { tourTitleCue == .hoverChevron || tourTitleCue == .clickPress }
+  private var tourTitlePressed: Bool { tourTitleCue == .clickPress }
+
+  /// Hovering the closed workspace title (or the Workspaces tour cue) swaps the workspace icon in-place with a downward
+  /// chevron; once clicked open (`row.isVisible`), it switches back to the workspace icon.
+  private var showsChevron: Bool { (titleHovered || tourTitleCue != nil) && !row.isVisible && !app.sidebar.isDragging && editing == nil }
 
   /// The ⋯ shows while the title is hovered or its settings are open (not an empty place kept for it).
   /// Never on Agents (Dew's own: its name, icon and profile aren't the person's to change, `editWorkspace` refuses them).
@@ -69,10 +77,16 @@ struct WorkspaceRowTitleView: View {
     }
     .animationWrapper(.easeInOut(duration: 0.12), value: settingsShown)
     .animationWrapper(.easeInOut(duration: 0.12), value: showsChevron)
+    .animationWrapper(.easeInOut(duration: 0.12), value: tourTitleHovered)
+    .animationWrapper(.easeOut(duration: 0.08), value: tourTitlePressed)
     .padding(.horizontal, Metrics.tabPadding)
     .frame(height: Metrics.tabPillHeight)
     // One hover for the whole title (two hovers, name and icon, didn't look polished).
-    .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(titleFill))
+    .background(
+      RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+        .fill(titleFill)
+        .scaleEffect(x: tourTitlePressed ? 0.985 : 1, y: tourTitlePressed ? 0.96 : 1)
+    )
     // Pointer action: none — the hover look
     .onHover { titleHovered = $0 }
     // A row, as the column's title is: its tooltips go out past the whole title.
@@ -163,6 +177,7 @@ struct WorkspaceRowTitleView: View {
         Image(systemName: "chevron.down")
           .font(.system(size: 12, weight: .semibold))
           .foregroundColor(Color.primary.opacity(0.75))
+          .scaleEffect(tourTitlePressed ? 0.88 : 1)
           .e2eFrame("workspaceRow.chevron")
           .transition(.opacity.combined(with: .scale(scale: 0.8)))
       }

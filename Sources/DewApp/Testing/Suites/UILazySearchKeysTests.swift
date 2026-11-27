@@ -137,7 +137,7 @@ extension UISuites {
       try await ctx.waitUntil("the Undo pill", timeout: 3) { E2EViewFrames.frame("toast.action", in: w) != nil }
       var pill = try ctx.unwrap(E2EViewFrames.frame("toast.action", in: w), "the Undo pill")
       await E2EInput.hover(to: NSPoint(x: pill.midX, y: pill.midY), in: w)
-      await ctx.sleep(0.4)   // the fan-out settles (the toast's own auto-dismiss is 2.5 s)
+      await ctx.sleep(0.4)   // the fan-out settles (the toast's own auto-dismiss is 1.5 s)
       pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
       await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
       try await ctx.waitUntil("Undo: back on Shelves", timeout: 3) { app.library.isShelved(saved) }
