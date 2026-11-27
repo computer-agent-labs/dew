@@ -126,6 +126,24 @@ extension UISuites {
         try await ctx.waitUntil("its Cancel cancels", timeout: 3) { !asked() }
         ctx.expect(opened.isEmpty, "nothing opened")
       }
+
+      // An open-app card goes with the page that asked, so a card left up can't open the old page's app.
+      try await ctx.step("an open-app card goes when its page loads again or leaves the screen, answered Cancel") {
+        opened = []
+        @MainActor func ask() async throws {
+          _ = try await ctx.js(b, "location.href = \(ctx.jsString(link)), true", userGesture: true)
+          try await ctx.waitUntil("\"Open <app>?\" asked", timeout: 5) { asked() }
+        }
+        try await ask()
+        b.reload(ignoringCache: false)
+        try await ctx.waitUntil("the reload takes its card down", timeout: 8) { !asked() }
+        try await ctx.waitForJS(b, "document.readyState === 'complete'", timeout: 8)
+        try await ask()
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("leaving the page takes its card down", timeout: 5) { !asked() }
+        ctx.expect(opened.isEmpty, "nothing opened: Cancel was its answer", "\(opened)")
+        try await ctx.clickRow(d, w, page)
+      }
     }
 
     s.test("leftover pages: a sign-in subpage sent back to the site closes; the page it started from is shown, reloaded",

@@ -194,10 +194,12 @@ final class ModalPresenter {
 
   /// A site's permission or camera / microphone question, asked by a page with no popup of its up (a popup's questions
   /// are its opener's: they stay with the popup): the sidebar stays usable under it (`ModalLayer`) and it goes with its
-  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window.
+  /// page (`dismissQuestions(of:)`). Other questions (a dialog, a login) keep the whole window. Opening another app is
+  /// one too: a card left up after its page navigated, closed or left the screen would open the app the old
+  /// page asked for.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .deviceChooser, .fileAccess, .passkey: break
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey: break
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
