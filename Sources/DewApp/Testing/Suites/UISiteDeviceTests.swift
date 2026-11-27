@@ -280,6 +280,20 @@ extension UISuites {
       ctx.expect(mini.all.isEmpty && main.all.isEmpty, "the page stopped asking: it is gone from the window it moved to")
     }
 
+    // A pop-up's questions stay on it; once it goes, what its page asked meanwhile is at the top right.
+    s.test("prompts: a question asked while its page's pop-up is up moves to the top right once the pop-up goes", requires: []) { ctx in
+      let presenter = ModalPresenter()
+      let tab = UUID()
+      let popup = MockBrowserEngine().createBrowser(BrowserConfig(initialURL: URL(string: "about:blank")))
+      presenter.present(.popup(popup, sourceTabID: tab), for: tab)
+      let chooser = ModalPresenter.Modal.deviceChooser(StandInChooser())
+      presenter.present(chooser, for: tab)
+      ctx.expect(!presenter.isInCorner(chooser), "centred with the pop-up while it's up")
+      presenter.dismissPopup(popup)
+      ctx.expect(presenter.isInCorner(chooser) && presenter.current == nil, "at the top right once it went, nothing centred")
+      ctx.expect(presenter.owns(chooser.id), "still asking")
+    }
+
     // The rule for page permissions: dew never allows one, whoever runs it.
     // A device and the person's files are theirs to give too: dew dialog accept (or allow / ok / yes) exits 15, dew
     // dialog ask isn't for them yet, and nothing is answered.

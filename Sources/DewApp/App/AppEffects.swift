@@ -155,11 +155,20 @@ final class ModalPresenter {
     }
   }
 
-  /// The facts of questions no longer here go.
+  /// The facts of questions no longer here go. A page whose pop-up went: what it asked while the pop-up was up moves to
+  /// the corner now, as it would have shown had it been asked then, not left centred over the page.
   private func prune() {
     let ids = Set(all.map(\.id))
     askers = askers.filter { ids.contains($0.key) }
     cornerIDs.formIntersection(ids)
+    guard Self.hasCorner else { return }
+    let freed = all.filter { modal in
+      guard !cornerIDs.contains(modal.id), Self.movesToCorner(modal), let tabID = askers[modal.id] else { return false }
+      return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
+    }
+    guard !freed.isEmpty else { return }
+    onPresent?(true)
+    cornerIDs.formUnion(freed.map(\.id))
   }
 
   /// The centred card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.
