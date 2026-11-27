@@ -78,18 +78,42 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
   private let rows: [DewMenuListRows.Row]
   private let id: String
   private let hiddenFromAgents: Bool
+  /// Every row whole (`DewMenuList.wholeRows`): as wide as its longest row up to `DewMenuList.wholeRowsWidth`,
+  /// past that a row wraps with no line cap and no …, at least 32 pt, its check on its first line's middle (design rule S6); more
+  /// rows than `maxHeight` scroll.
+  // Design exception K12: wider than a menu's 140 to 280 and taller than its 32 pt rows: truncation hides what the
+  // person grants.
+  private let wholeRows: Bool
+  /// Where the rows sit: the list itself, or (`wholeRows`) a scroll view's document.
+  private let scroll: NSScrollView?
+  private let document = Flipped()
   private var views: [NSView] = []
   private var selected: Int? { didSet { if selected != oldValue { for view in views { (view as? RowView)?.needsLayout = true } } } }
   private weak var popover: DewPopover?
   private var onClose: (() -> Void)?
 
-  init(app: AppState, items: [DewMenuItem], id: String, label: String, hiddenFromAgents: Bool = false) {
+  init(app: AppState, items: [DewMenuItem], id: String, label: String, hiddenFromAgents: Bool = false, wholeRows: Bool = false) {
     self.app = app
     rows = DewMenuListRows.rows(items)
     self.id = id
     self.hiddenFromAgents = hiddenFromAgents
+    self.wholeRows = wholeRows
+    if wholeRows {
+      let scroll = NSScrollView()
+      scroll.drawsBackground = false
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      scroll.scrollerStyle = .overlay
+      scroll.verticalScrollElasticity = .allowed
+      scroll.documentView = document
+      self.scroll = scroll
+    } else {
+      scroll = nil
+    }
     super.init(frame: .zero)
     wantsLayer = true
+    if let scroll { addSubview(scroll) }
+    let container: NSView = scroll == nil ? self : document
     let leading = rows.contains { row in
       guard case .action(let item, _) = row else { return false }
       return item.checked || item.image != nil || item.systemImage != nil
@@ -98,7 +122,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       let view: NSView
       switch row {
       case .action(let item, let enabled):
-        let rowView = RowView(item: item, enabled: enabled, leading: leading, index: index, list: self)
+        let rowView = RowView(item: item, enabled: enabled, leading: leading, index: index, list: self, wraps: wholeRows)
         rowView.setAccessibilityIdentifier("\(id).\(index)")
         E2EViewFramesTwin.tag(rowView, "\(id).\(index)")
         view = rowView
@@ -115,7 +139,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
         line.wantsLayer = true
         view = line
       }
-      addSubview(view)
+      container.addSubview(view)
       views.append(view)
     }
     setAccessibilityElement(true)
@@ -131,9 +155,11 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { true }
 
-  private func rowHeight(_ index: Int) -> CGFloat {
+  private func rowHeight(_ index: Int, width: CGFloat = 0) -> CGFloat {
     switch rows[index] {
-    case .action: return DewMenuList.rowHeight
+    case .action:
+      guard wholeRows, let row = views[index] as? RowView else { return DewMenuList.rowHeight }
+      return row.height(width: width)
     case .header: return (index == 0 ? 2 : 6) + ceil(NSFont.systemFont(ofSize: 11, weight: .semibold).boundingRectForFont.height) + 2
     case .divider: return 9
     }
@@ -149,9 +175,13 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       case .divider: break
       }
     }
-    let width = min(max(widest + 12, DewMenuList.minWidth), DewMenuList.maxWidth)
-    let height = 12 + rows.indices.reduce(0) { $0 + rowHeight($1) } + CGFloat(max(0, rows.count - 1)) * 2
-    return CGSize(width: width, height: min(height, DewMenuList.maxHeight))
+    let width = min(max(widest + 12, DewMenuList.minWidth), wholeRows ? DewMenuList.wholeRowsWidth(on: window?.screen ?? NSScreen.main) : DewMenuList.maxWidth)
+    return CGSize(width: width, height: min(contentHeight(width: width), DewMenuList.maxHeight))
+  }
+
+  /// Every row's height at `width` (the list's), the gaps and the 6 pt in from its edges.
+  private func contentHeight(width: CGFloat) -> CGFloat {
+    12 + rows.indices.reduce(0) { $0 + rowHeight($1, width: width - 12) } + CGFloat(max(0, rows.count - 1)) * 2
   }
 
   /// In the popover now: its fill goes to the bubble's clip, its superview (`TwinPopoverFill`), over the tip too.
@@ -171,11 +201,15 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     // Filled solid with the theme's background (the list was see-through over a card's words; main
     // d232ae139), 60 pt past its edges as today's (`.background(… .padding(-60))`): the tip too, which showed bare glass.
     TwinPopoverFill.apply(app.palette.background.withAlphaComponent(1).cgColor(in: appearance), to: self)
+    if let scroll {
+      scroll.frame = bounds
+      document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, contentHeight(width: bounds.width)))
+    }
     var y: CGFloat = 6
     let w = bounds.width - 12
     for (index, view) in views.enumerated() {
       if index > 0 { y += 2 }
-      let h = rowHeight(index)
+      let h = rowHeight(index, width: w)
       switch rows[index] {
       case .action:
         view.frame = CGRect(x: 6, y: y, width: w, height: h)
@@ -278,19 +312,31 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     private var pressed = false
     private var tracking: NSTrackingArea?
     private var hover = TwinHoverAfterMove()
+    /// `wholeRows`: the title wraps as it needs, its check on the first line's middle.
+    private let wraps: Bool
+    /// One line of the 13 pt medium title (`DewMenuList.wholeRowLine`).
+    static let line: CGFloat = 16
 
-    init(item: DewMenuItem, enabled: Bool, leading: Bool, index: Int, list: TwinDewMenuList) {
+    init(item: DewMenuItem, enabled: Bool, leading: Bool, index: Int, list: TwinDewMenuList, wraps: Bool = false) {
       self.item = item
       self.enabled = enabled
       self.leading = leading
       self.index = index
       self.list = list
+      self.wraps = wraps
       super.init(frame: .zero)
       wantsLayer = true
       layer?.addSublayer(fill)
       layer?.addSublayer(glyph)
       label.font = .systemFont(ofSize: 13, weight: .medium)
-      label.lineBreakMode = .byTruncatingTail
+      if wraps {
+        label.lineBreakMode = .byWordWrapping
+        label.maximumNumberOfLines = 0
+        label.cell?.wraps = true
+        label.cell?.truncatesLastVisibleLine = false
+      } else {
+        label.lineBreakMode = .byTruncatingTail
+      }
       label.stringValue = item.title
       addSubview(label)
       alphaValue = enabled ? 1 : 0.4
@@ -308,6 +354,18 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
 
     var idealWidth: CGFloat { 8 + (leading ? 16 + 8 : 0) + label.intrinsicContentSize.width - 4 + 8 }
 
+    /// The words' room in a row `width` wide.
+    private func labelWidth(_ width: CGFloat) -> CGFloat { max(0, width - 8 - (leading ? 16 + 8 : 0) - 8) }
+
+    private func labelHeight(_ width: CGFloat) -> CGFloat {
+      ceil(label.sizeThatFits(NSSize(width: labelWidth(width) + 4, height: .greatestFiniteMagnitude)).height)
+    }
+
+    /// A wrapped row's height: its lines and 8 pt over and under the first, at least `rowHeight`.
+    func height(width: CGFloat) -> CGFloat {
+      max(DewMenuList.rowHeight, labelHeight(width) + (DewMenuList.rowHeight - Self.line))
+    }
+
     override func accessibilityPerformPress() -> Bool {
       list.run(index)
       return true
@@ -322,24 +380,31 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       TwinLayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
       let ink: NSColor = item.role == .destructive ? .systemRed : .labelColor
       var x: CGFloat = 8
+      // The check's line: the row's middle, or a wrapped row's first line's.
+      let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2
       if leading {
         let scale = window?.backingScaleFactor ?? 2
         TwinSymbols.clear(glyph); glyph.contents = nil
         if item.checked, let g = TwinSymbols.image("checkmark", pointSize: 12, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
           g.apply(to: glyph)
-          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
         } else if let image = item.image {
           TwinSymbols.clear(glyph); glyph.contents = image
           glyph.contentsGravity = .resizeAspect
-          glyph.frame = CGRect(x: x, y: (bounds.height - 16) / 2, width: 16, height: 16)
+          glyph.frame = CGRect(x: x, y: mid - 8, width: 16, height: 16)
         } else if let symbol = item.systemImage,
                   let g = TwinSymbols.image(symbol, pointSize: 13, color: ink, appearance: appearance, scale: scale) {
           g.apply(to: glyph)
-          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+          glyph.frame = CGRect(x: x + (16 - g.size.width) / 2, y: mid - g.size.height / 2, width: g.size.width, height: g.size.height)
         }
         x += 16 + 8
       }
       label.textColor = ink
+      if wraps {
+        let h = labelHeight(bounds.width)
+        label.frame = CGRect(x: x - 2, y: (DewMenuList.rowHeight - Self.line) / 2, width: labelWidth(bounds.width) + 4, height: h)
+        return
+      }
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - x - 8 + 4), height: s.height)
     }
@@ -379,5 +444,10 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       needsLayout = true
       if bounds.contains(convert(event.locationInWindow, from: nil)) { list.run(index) }
     }
+  }
+
+  /// The rows' document in a whole-rows list's scroll view.
+  final class Flipped: NSView {
+    override var isFlipped: Bool { true }
   }
 }

@@ -790,6 +790,7 @@ extension NeedsYou {
   /// The well's words' width on a 350 pt card: its 11 pt insets and the well's 9 pt.
   static let wellTextWidth: CGFloat = 350 - 2 * 11 - 2 * 9
 
+
   /// An outside agent's call fits its card: it wraps to `promptLines` lines or fewer in the well (12 pt monospaced).
   static func callFits(_ call: String) -> Bool {
     let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
@@ -798,5 +799,4 @@ extension NeedsYou {
     let line = NSLayoutManager().defaultLineHeight(for: font)
     return Int((height / line).rounded()) <= promptLines
   }
-
 }
