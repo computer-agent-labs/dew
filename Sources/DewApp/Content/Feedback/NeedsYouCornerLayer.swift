@@ -62,7 +62,8 @@ struct NeedsYouLayerRoot: View {
   var body: some View {
     GeometryReader { proxy in
       let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
-      NeedsYouCornerView(host: app.services.needsYou.host(of: app), area: NeedsYouCornerView.area(geometry: geometry, size: proxy.size),
+      NeedsYouCornerView(host: app.services.needsYou.host(of: app),
+                         area: NeedsYouCornerView.area(geometry: geometry, size: proxy.size, sidePage: showsSidePage),
                          avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)), yields: yields)
     }
     .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
@@ -79,6 +80,12 @@ struct NeedsYouLayerRoot: View {
     .environment(app.library)
     .maxGlassHostState(app.maxGlassHost)
     .ignoresSafeArea()
+  }
+
+  /// The right card is a page (split view: the cards sit at the window's corner), not Dew Agent's chat or another panel
+  /// (they sit at the pages' edge, clear of it).
+  private var showsSidePage: Bool {
+    !app.rightPanel.showing || app.rightPanel.sideViewType == .sideWebView || app.rightPanel.sideViewType == .home
   }
 
   /// A centred card (a page's question, What's New, an agent's box), the command bar's modals, the sign-in card or
@@ -117,8 +124,9 @@ struct NeedsYouCornerView: View {
   }
 
   /// The column's place in a window: under the top bar, its trailing edge 12 inside the pages' (main and side card).
-  static func area(geometry: ShellGeometry, size: CGSize) -> CGRect {
-    NeedsYouPlacement.column(window: size, topBar: geometry.topBar, pages: geometry.mainCard.union(geometry.sideCard ?? geometry.mainCard))
+  static func area(geometry: ShellGeometry, size: CGSize, sidePage: Bool) -> CGRect {
+    let pages = sidePage ? geometry.mainCard.union(geometry.sideCard ?? geometry.mainCard) : geometry.mainCard
+    return NeedsYouPlacement.column(window: size, topBar: geometry.topBar, pages: pages)
   }
 
   /// How tall the column may be: down to the window's bottom inset, or above the first composer under it.

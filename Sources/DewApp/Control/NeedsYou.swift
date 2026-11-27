@@ -140,6 +140,8 @@ final class NeedsYou {
   @ObservationIgnored private(set) var gateLog: [(id: String, posts: Bool)] = []
 
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
+  /// The chats' asks being watched (`watchAsks`): a new one mounts its window's corner layer and picks the host.
+  @ObservationIgnored private var watchingAsks = false
   @ObservationIgnored private var refreshQueued = false
 
   // MARK: Setting up
@@ -147,6 +149,7 @@ final class NeedsYou {
   func start(services: AppServices) {
     self.services = services
     guard observers.isEmpty else { return }
+    refreshSoon()
     let center = NotificationCenter.default
     let names: [Notification.Name] = [
       NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didMiniaturizeNotification,
@@ -444,7 +447,10 @@ final class NeedsYou {
       mini.makeKeyAndOrderFront(nil)
     } else {
       services.windows?.showActiveWindow()
-      if !services.actions.openInHub(tab) { services.windows?.active?.goToTab(tab.id) }
+      // Its worker's chat in the hub's middle, the page beside it (as a click on the page's row in its folder does).
+      if let owner = services.library.agentThread(owning: tab) { _ = services.actions.openAgentThreadChat(owner.id) }
+      if !services.actions.showBesideThread(tab) { services.actions.goToTab(tab) }
+      services.windows?.active?.refreshDisplayedTabs()
     }
     NSApp.activate()
     refreshSoon()
@@ -531,6 +537,20 @@ final class NeedsYou {
     refreshSoon()
   }
 
+  /// A chat's ask that comes up or goes (read live, `liveAsks`) works the cards out again: nothing else says so.
+  private func watchAsks() {
+    guard !watchingAsks else { return }
+    watchingAsks = true
+    withObservationTracking {
+      _ = liveAsks().map(\.entry.id)
+    } onChange: { [weak self] in
+      Task { @MainActor [weak self] in
+        self?.watchingAsks = false
+        self?.refreshSoon()
+      }
+    }
+  }
+
   /// Worked out again on the next turn (several window notifications arrive for one change).
   func refreshSoon() {
     guard !refreshQueued else { return }
@@ -545,6 +565,7 @@ final class NeedsYou {
   /// What's on screen changed: the host again, held questions into the windows that show their pages now and out of
   /// those that don't, the chats' asks whose answer surface came on screen gone.
   func refresh() {
+    watchAsks()
     revision += 1
     let picked = pickHost()
     if host != picked { host = picked }
