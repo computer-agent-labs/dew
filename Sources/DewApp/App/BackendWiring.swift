@@ -152,10 +152,14 @@ extension AppDelegate {
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
-      // Classic sidebar's switch: the account's flag, as the server says now (the sidebar follows a change at once).
-      if AppServices.gatesClassicSidebar, let app, let profile = backend?.account.profile {
-        app.preferences.classicSidebarShown = profile.has(.classicSidebar)
-      }
+      // Classic sidebar's switch: the account's flag, as the server says now.
+      if let app, let flags = backend?.account.profile?.flags { AppDelegate.showClassicSidebar(flags.contains(DewFlag.classicSidebar.rawValue), app: app) }
+    }
+    // Signed out (a session the server ended keeps this data open): no account, no switch.
+    let signedOut = backend.account.onSignedOut
+    backend.account.onSignedOut = { [weak app] in
+      signedOut?()
+      if let app { AppDelegate.showClassicSidebar(false, app: app) }
     }
     app.reconcileAccountOnboarding()
     let dataDirectory = options.dataDirectory
@@ -164,6 +168,15 @@ extension AppDelegate {
       app.installCloudSync(backend: backend, modals: env.modals, shortcuts: env.shortcuts, userDataDirectory: dataDirectory)
     }
     later.service("services.backend") { [weak backend] in backend?.start() }
+  }
+
+  /// Classic sidebar's switch shown or not (`Preferences.classicSidebarShown`; the app's own launches only). A change of
+  /// Classic sidebar ends a drag or hold as the switch does (`preferenceDidChange`); the Locked section follows by itself.
+  static func showClassicSidebar(_ shown: Bool, app: AppState) {
+    guard AppServices.gatesClassicSidebar, app.preferences.classicSidebarShown != shown else { return }
+    let was = app.preferences.classicSidebar
+    app.preferences.classicSidebarShown = shown
+    if app.preferences.classicSidebar != was { app.preferenceDidChange(.classicSidebar) }
   }
 
   /// A Dew sign-in link (clicked in a page, opened by another app): checked with the backend, then the sign-in

@@ -63,6 +63,12 @@ public final class Preferences {
       classicSidebarChoice = newValue
     }
   }
+  /// A switch as settings sync carries it: Classic sidebar's stored choice, kept while hidden (a Mac without the switch
+  /// neither sends its off nor drops another Mac's choice); every other switch as it reads.
+  public func syncedBool(_ key: AppPreference) -> Bool { key == .classicSidebar ? classicSidebarChoice : bool(key) }
+  public func setSyncedBool(_ key: AppPreference, _ value: Bool) {
+    if key == .classicSidebar { classicSidebarChoice = value } else { setBool(key, value) }
+  }
   /// The switch as stored: the choice of an account that has it.
   private var classicSidebarChoice: Bool {
     didSet {

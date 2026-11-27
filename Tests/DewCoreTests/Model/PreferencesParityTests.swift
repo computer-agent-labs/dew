@@ -195,6 +195,11 @@ final class PreferencesParityTests: XCTestCase {
     prefs.enableWorkspaceRow = false
     XCTAssertEqual(defaults.object(forKey: Preferences.Keys.classicSidebar) as? Bool, true, "hidden: the stored choice stays")
     XCTAssertEqual(flips, 0)
+    // Settings sync carries the stored choice, not the hidden off.
+    XCTAssertTrue(prefs.syncedBool(.classicSidebar))
+    prefs.setSyncedBool(.classicSidebar, false)
+    prefs.setSyncedBool(.classicSidebar, true)
+    XCTAssertEqual(flips, 0)
 
     prefs.classicSidebarShown = true
     XCTAssertTrue(prefs.classicSidebar, "the switch back: the choice it had")

@@ -147,11 +147,12 @@ final class AppServices {
     // with it. Someone who already finished setup and never set it keeps the sidebar they have; a new account's off is
     // stored at once, or its next launch (setup finished, nothing stored) would read it as such a someone. Its switch
     // is only the accounts' with the flag (`DewFlag.classicSidebar`), from the account the Mac
-    // last stored until the check-in says (`BackendWiring`). Automated runs and unit tests keep what they were
-    // written for: the switch, on.
+    // last stored until the check-in says (`BackendWiring`). Flags not known yet (the first launch of a build with
+    // them): shown, so a sidebar kept as it was isn't rearranged before the check-in. Automated runs and unit tests
+    // keep what they were written for: the switch, on.
     if Self.gatesClassicSidebar {
       Preferences.classicSidebarDefault = false
-      Preferences.classicSidebarShownDefault = DewAccount.storedFlags(in: self.machineDefaults).contains(DewFlag.classicSidebar.rawValue)
+      Preferences.classicSidebarShownDefault = DewAccount.storedFlags(in: self.machineDefaults).map { $0.contains(DewFlag.classicSidebar.rawValue) } ?? true
       if defaults.object(forKey: Preferences.Keys.classicSidebar) == nil, defaults.object(forKey: Preferences.Keys.legacyWorkspaceRow) == nil {
         defaults.set(OnboardingStateStore(userDataDirectory: userDataDirectory).load().completed, forKey: Preferences.Keys.classicSidebar)
       }
