@@ -1190,6 +1190,25 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(popup.isClosed)
   }
 
+  /// A pop-up's own document starting (a navigation in it) is told once each (`onPopupDocumentLoadStarted`): the app takes
+  /// the open-app questions its document before asked down then. A page's own
+  /// document isn't a pop-up's.
+  func testAPopupsNextDocumentIsToldOnceEach() async {
+    let source = openTab("https://a.com")
+    var told: [ObjectIdentifier] = []
+    runtime.onPopupDocumentLoadStarted = { told.append(ObjectIdentifier($0)) }
+    mock(source).simulateWindowOpen(url: URL(string: "https://accounts.example.com")!, disposition: .newPopup,
+                                    features: PopupFeatures(width: 400, height: 500, isPopup: true))
+    await nextTurn()
+    let popup = host.popups[0].0 as! MockBrowserHandle
+    let atOpen = told.count
+    popup.simulateNavigation(to: URL(string: "https://accounts.example.com/next")!)
+    XCTAssertEqual(told.count, atOpen + 1, "its next document: told once")
+    XCTAssertEqual(told.last, ObjectIdentifier(popup))
+    mock(source).simulateNavigation(to: URL(string: "https://a.com/other")!)
+    XCTAssertEqual(told.count, atOpen + 1, "the page's own document isn't a pop-up's")
+  }
+
   func testTabWindowCloseAfterIdentifierChangeMarksTheTabDone() async {
     let tab = openTab("https://a.com")
     let browser = mock(tab)

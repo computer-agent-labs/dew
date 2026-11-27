@@ -289,14 +289,21 @@ extension UISuites {
       let chooser = ModalPresenter.Modal.deviceChooser(StandInChooser())
       presenter.present(chooser, for: tab)
       ctx.expect(!presenter.isInCorner(chooser), "centred with the pop-up while it's up")
-      // The pop-up going to another document takes its document's open-app question with it.
-      let earlier = StandInPopupProtocol(popup: popup)
-      let earlierModal = ModalPresenter.Modal.externalProtocol(earlier)
-      presenter.present(earlierModal, for: tab)
-      presenter.popupNavigated(popup)
-      ctx.expect(!presenter.owns(earlierModal.id), "the pop-up's earlier document's open-app question went when it navigated")
-      ctx.expectEqual(earlier.answers, ["cancel"], "answered Cancel")
-      ctx.expect(presenter.owns(chooser.id), "the page's own question stays")
+      // The pop-up going to another document takes its document's open-app question with
+      // it, through the runtime's hook as the app wires it (`onPopupDocumentLoadStarted`; TabRuntimeTests checks the
+      // runtime calls it once per pop-up document), in a window's own questions: answered Cancel, once.
+      if let app = (NSApp.delegate as? AppDelegate)?.appState, let hook = app.runtime.onPopupDocumentLoadStarted {
+        let earlier = StandInPopupProtocol(popup: popup)
+        let earlierModal = ModalPresenter.Modal.externalProtocol(earlier)
+        app.modals.present(earlierModal, for: tab)
+        ctx.onCleanup { app.modals.remove(id: earlierModal.id) }
+        hook(popup)
+        hook(popup)
+        ctx.expect(!app.modals.owns(earlierModal.id), "the pop-up's earlier document's open-app question went when it navigated")
+        ctx.expectEqual(earlier.answers, ["cancel"], "answered Cancel, exactly once")
+      } else {
+        try ctx.fail("the app's pop-up document hook isn't wired")
+      }
       // An open-app question the pop-up itself asked goes with it, never to the opener's corner.
       let launcher = StandInPopupProtocol(popup: popup)
       let opens = ModalPresenter.Modal.externalProtocol(launcher)
