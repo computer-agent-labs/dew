@@ -23,6 +23,7 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
   public var canDiscardPages = false
+  public var extensionsSeePrivatePages = false
   /// Hosts whose server is down: a load there fails with ERR_CONNECTION_REFUSED without committing anything, as in
   /// Chromium (the previous page stays; the error replaces it). Take one out and the next load, or retry, gets through.
   public var unreachableHosts: Set<String> = []

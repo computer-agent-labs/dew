@@ -157,6 +157,12 @@ bool SiteQuestionsSupported();
 void PreparePasskeyDialog();
 void InstallPasskeyDialogHandler();
 bool PasskeyDialogSupported();
+// Chromium patch 0052 (`dew_extension_private_pages_v1`): extensions allowed in incognito see private pages through
+// Chrome's tabs and windows APIs. False without it: a popup on a private page gets a stand-in for it.
+bool ExtensionsSeePrivatePages();
+// Whether `identifier` is allowed in incognito, and active, in the separate profile `profileID`, as its last allow
+// (`allowExtensionInIncognito:inIsolatedProfile:`) found it. False until one ran, and when it couldn't tell.
+bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier);
 // Chromium patch 0016's exports: extension priority leases instead of ExtensionServiceWorkerVoter (all null without the
 // patch; the engine then keeps that voter). UI thread only.
 struct ExtensionLeaseExports {

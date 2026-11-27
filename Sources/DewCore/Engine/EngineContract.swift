@@ -1243,6 +1243,10 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
   /// another site's frames.
   var canReadPageContent: Bool { get }
+  /// Extensions allowed in incognito see private pages (Chromium patch 0052): a web page one opens from a private page
+  /// is made in that page's own context. Without it, `TabRuntime.unparented` keeps its old handling of a kept profile's
+  /// tab over a private workspace, so people see no change until a release engine carries the patch.
+  var extensionsSeePrivatePages: Bool { get }
   /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

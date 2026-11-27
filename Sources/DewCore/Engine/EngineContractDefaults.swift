@@ -69,6 +69,7 @@ public extension BrowserEngine {
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
+  var extensionsSeePrivatePages: Bool { false }
   var canReadPageContent: Bool { false }
 }
 

@@ -345,6 +345,8 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL canDiscardPages;
 /// Pages can draw <select> and other popups themselves instead of a native menu (Chromium patch 0011).
 @property(nonatomic, readonly) BOOL canKeepPopupsInPage;
+/// Extensions allowed in incognito see private pages through Chrome's tabs and windows APIs (Chromium patch 0052).
+@property(nonatomic, readonly) BOOL extensionsSeePrivatePages;
 /// Pages give Chromium's Annotated Page Content (Chromium patch 0012, `-[DewBrowser pageContentWithFlags:completion:]`).
 @property(nonatomic, readonly) BOOL canReadPageContent;
 

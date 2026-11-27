@@ -4037,13 +4037,15 @@ public final class TabRuntime {
     // A tab Chrome created in a profile other than Personal (its extensions) belongs to a workspace on that profile: the
     // current one if it is, else the most recently used; one created in a private page's context (an extension acting
     // on it) to that page's workspace. Never to a normal workspace (it would be saved and synced): with that page gone,
-    // to the workspace it was closed from, else to a private workspace, a new one if there is none. One in a kept
-    // profile (the shared profile's extensions, while a private workspace is current) is never a private page: it's the
-    // extension's own tab, and the extension reaches it by its id (Dashlane's security check: `tabs.sendMessage` to the
-    // tab it created), which an off-the-record copy wouldn't have. It goes, with Chrome's browser, to the workspace on
-    // its profile used last, else (the shared profile) Quick, as Chrome opens a tab of an extension not allowed in
-    // Incognito in a normal window, and as a shared applet's links do (`BrowserActions.workspace(forLinksOf:)`). Only
-    // with no such workspace (a separate profile none is on) does it load its URL off the record there (`adopt`).
+    // to the workspace it was closed from, else to a private workspace, a new one if there is none. With Chromium patch
+    // 0052 an extension allowed in incognito opens a web page from a private page in that page's context (above), so one
+    // in a kept profile while a private workspace is current is from an extension not allowed there, or is an extension
+    // page: never a private page, it's the extension's own tab, and the extension reaches it by its id (Dashlane's
+    // security check: `tabs.sendMessage` to the tab it created), which an off-the-record copy wouldn't have. It goes,
+    // with Chrome's browser, to the workspace on its profile used last, else (the shared profile) Quick, as Chrome opens
+    // a tab of an extension not allowed in Incognito in a normal window, and as a shared applet's links do
+    // (`BrowserActions.workspace(forLinksOf:)`). Only with no such workspace (a separate profile none is on), or on an
+    // engine without the patch, does it load its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
@@ -4065,7 +4067,9 @@ public final class TabRuntime {
     case .shared:
       break
     }
-    if workspace?.isPrivate == true, !browser.profile.isIncognito {
+    // Only with Chromium patch 0052: before it, an extension allowed in incognito also opens its tabs from a private page
+    // in its kept profile, and those stay private pages (off the record) as before, until the engine carries the patch.
+    if workspace?.isPrivate == true, !browser.profile.isIncognito, engine.extensionsSeePrivatePages {
       workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
     }
     let foreground = disposition != .newBackgroundTab

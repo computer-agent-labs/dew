@@ -3029,11 +3029,27 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.browser(for: adopted) === popup)
   }
 
-  /// An extension's tab (`chrome.tabs.create`) while a private workspace is current keeps Chrome's browser, so the
-  /// extension still reaches it by its id (Dashlane's security check messages the tab it created): never a private page,
-  /// it goes to the workspace on its profile used last, switched to unless opened in the background.
+  /// With Chromium patch 0052, an extension's tab (`chrome.tabs.create`) in a kept profile while a private workspace is
+  /// current (one not allowed in Incognito, or an extension page) keeps Chrome's browser, so the extension still reaches
+  /// it by its id (Dashlane's security check messages the tab it created): never a private page, it goes to the
+  /// workspace on its profile used last, switched to unless opened in the background. Without the patch, as before.
   func testChromeCreatedTabInAKeptProfileLeavesAPrivateWorkspaceWithItsBrowser() throws {
     let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: true)
+    // An engine without Chromium patch 0052 (today's release engine): as before, a private page, its browser closed, the
+    // page loading its URL in its own context. Nothing changes until the engine can open an allowed extension's tabs in
+    // the private page's context.
+    engine.extensionsSeePrivatePages = false
+    let old = engine.simulateUnparentedBrowser(url: URL(string: "https://ext0.example")!, profile: .shared)
+    let oldPage = try XCTUnwrap(priv.tabs.first { $0.url?.host() == "ext0.example" })
+    XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext0.example" })
+    XCTAssertTrue(oldPage.isPrivatePage)
+    XCTAssertNil(runtime.browser(for: oldPage))
+    XCTAssertTrue(old.isClosed)
+    XCTAssertEqual(runtime.ensureBrowser(for: oldPage)?.profile, .incognito(id: oldPage.id.uuidString))
+    XCTAssertTrue(library.currentWorkspace === priv)
+
+    // With the patch: the new way.
+    engine.extensionsSeePrivatePages = true
     let ext = engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .shared)
     XCTAssertFalse(priv.tabs.contains { $0.url?.host() == "ext.example" }, "never a private page")
     let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext.example" })

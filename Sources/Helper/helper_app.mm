@@ -705,6 +705,9 @@ struct BrowserData {
   // The target is a private page (an off-the-record profile of its own, invisible to Chrome's tabs API): its URL and
   // title stand in for it.
   bool popup_target_private = false;
+  // The target is a private page the extension sees (Chromium patch 0052): no stand-in, and a tab the popup opens goes
+  // to the page's window, as Chrome's popup in an Incognito window opens its tabs there.
+  bool popup_target_incognito = false;
   std::string popup_target_url;
   std::string popup_target_title;
   // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
@@ -3816,6 +3819,20 @@ const char kPopupShim[] = R"JS((function (T) {
     return query(q);
   }));
   define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
+  // A private page the extension sees (patch 0052): a tab the popup opens without a window goes to the page's window,
+  // so Chrome makes it in the page's off-the-record profile, as from a popup in an Incognito window (without it, the
+  // popup's own window: the shared profile). An extension page still opens in a normal window (Chrome's spanning rule).
+  if (T && T.incognito && !P && tabs.create) {
+    const create = tabs.create.bind(tabs);
+    define(tabs, 'create', wrap(async function (props) {
+      props = Object.assign({}, props || {});
+      if (props.windowId === undefined) {
+        const w = await target();
+        if (w !== null) props.windowId = w;
+      }
+      return create(props);
+    }));
+  }
   if (P && tabs.get) {
     const get = tabs.get.bind(tabs);
     define(tabs, 'get', wrap(async function (id) { return id === NONE ? privateTab() : get(id); }));
@@ -3989,6 +4006,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       if (extra_info->HasKey("speculativePreload") && d.speculative_preload < 0) {
         d.speculative_preload = extra_info->GetBool("speculativePreload") ? 1 : 0;  // a later "dew.speculative" wins
+      }
+      if (extra_info->HasKey("popupTargetIncognito")) {
+        d.popup_target_incognito = extra_info->GetBool("popupTargetIncognito");
       }
       if (extra_info->HasKey("popupTargetPrivate")) {
         d.popup_target_private = extra_info->GetBool("popupTargetPrivate");
@@ -4261,6 +4281,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       CefRefPtr<CefV8Value> target = CefV8Value::CreateObject(nullptr, nullptr);
       target->SetValue("tab", CefV8Value::CreateInt(it->second.popup_target_tab), V8_PROPERTY_ATTRIBUTE_NONE);
       target->SetValue("follows", CefV8Value::CreateBool(it->second.popup_target_follows), V8_PROPERTY_ATTRIBUTE_NONE);
+      target->SetValue("incognito", CefV8Value::CreateBool(it->second.popup_target_incognito), V8_PROPERTY_ATTRIBUTE_NONE);
       if (it->second.popup_target_private) {
         CefRefPtr<CefV8Value> page = CefV8Value::CreateObject(nullptr, nullptr);
         page->SetValue("url", CefV8Value::CreateString(it->second.popup_target_url), V8_PROPERTY_ATTRIBUTE_NONE);

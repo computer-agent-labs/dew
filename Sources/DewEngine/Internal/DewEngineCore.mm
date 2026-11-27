@@ -1744,6 +1744,10 @@ void DewActivateApp(void) {
   return !_shutDown && dew::PopupsInPage().hold;
 }
 
+- (BOOL)extensionsSeePrivatePages {
+  return dew::ExtensionsSeePrivatePages();
+}
+
 - (BOOL)canReadPageContent {
   return !_shutDown && dew::PageContent().get;
 }
