@@ -991,9 +991,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       env.context.shelfLibrary?.setShelfIcon(shelfID, to: icon ?? ShelfItem.defaultShelfIcon)
       self?.closePicker()
     })
-    let controller = NSViewController()
-    controller.view = view
     view.frame = CGRect(x: 0, y: 0, width: 270, height: view.popoverHeight)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(view, app: app)
     let popover = DewPopover()
     popover.contentViewController = controller
     popover.contentSize = view.frame.size

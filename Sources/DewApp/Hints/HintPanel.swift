@@ -235,7 +235,11 @@ enum HintCardLayout {
       placement.home = UnitPoint(x: (startX - x) / body.width, y: below ? 0 : 1)
     } else {
       let trailing = fitsTrailing || !fitsLeading
-      let x = trailing ? trailingX : target.minX - gap - body.width
+      var x = trailing ? trailingX : target.minX - gap - body.width
+      // A control past the page's right edge (Dew Agent's New chat, at the panel's far end): the card keeps over the page
+      // when it has the room, clear of the panel's own controls, and its line runs on to the control (it sat over the
+      // panel's Back and title).
+      if !trailing, onPage, target.minX >= page.maxX - 4 { x = min(x, inside.maxX - body.width) }
       // Where the line meets the ring: on the flat part of its side.
       let flat = min(ringRadius, target.height / 2)
       let endY = min(max(meet ?? target.midY, target.minY + flat), target.maxY - flat)

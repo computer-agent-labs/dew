@@ -9,7 +9,8 @@ final class E2EVirtualDisplay {
   private var display: NSObject?
   let displayID: CGDirectDisplayID
 
-  init?(width: Int = 1920, height: Int = 1080, name: String = "Dew E2E display") {
+  /// `hiDPI`: a Retina screen, `width` × `height` points at twice as many pixels (windows on it take backing scale 2).
+  init?(width: Int = 1920, height: Int = 1080, name: String = "Dew E2E display", hiDPI: Bool = false) {
     guard let descriptorClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
           let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
           let displayClass: AnyClass = NSClassFromString("CGVirtualDisplay"),
@@ -17,13 +18,14 @@ final class E2EVirtualDisplay {
     let descriptor = descriptorClass.init()
     descriptor.setValue(DispatchQueue.main, forKey: "queue")
     descriptor.setValue(name, forKey: "name")
-    descriptor.setValue(NSNumber(value: UInt32(width)), forKey: "maxPixelsWide")
-    descriptor.setValue(NSNumber(value: UInt32(height)), forKey: "maxPixelsHigh")
+    let pixelsPerPoint = hiDPI ? 2 : 1
+    descriptor.setValue(NSNumber(value: UInt32(width * pixelsPerPoint)), forKey: "maxPixelsWide")
+    descriptor.setValue(NSNumber(value: UInt32(height * pixelsPerPoint)), forKey: "maxPixelsHigh")
     // About a 24" screen's.
     descriptor.setValue(NSValue(size: NSSize(width: 530, height: 300)), forKey: "sizeInMillimeters")
     descriptor.setValue(NSNumber(value: UInt32(0x5347)), forKey: "vendorID")
     descriptor.setValue(NSNumber(value: UInt32(0xE2E)), forKey: "productID")
-    descriptor.setValue(NSNumber(value: UInt32(1)), forKey: "serialNum")
+    descriptor.setValue(NSNumber(value: UInt32(hiDPI ? 2 : 1)), forKey: "serialNum")
     let terminated: @convention(block) (AnyObject?, AnyObject?) -> Void = { _, _ in }
     descriptor.setValue(unsafeBitCast(terminated, to: AnyObject.self), forKey: "terminationHandler")
 
@@ -50,7 +52,7 @@ final class E2EVirtualDisplay {
           let id = (display.value(forKey: "displayID") as? NSNumber)?.uint32Value, id != 0 else { return nil }
     let settings = settingsClass.init()
     settings.setValue([mode], forKey: "modes")
-    settings.setValue(NSNumber(value: UInt32(0)), forKey: "hiDPI")
+    settings.setValue(NSNumber(value: UInt32(hiDPI ? 1 : 0)), forKey: "hiDPI")
     guard unsafeBitCast(applyIMP, to: Apply.self)(display, apply, settings) else { return nil }
     self.display = display
     displayID = id

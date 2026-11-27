@@ -528,6 +528,82 @@ public final class TabRuntime {
     shownCertificateErrors[id] = nil
     certificatePasses[id] = nil
     popupWarnings[id] = nil
+    errorCardsSeen[id] = nil
+    mainDocumentsStarted[id] = nil
+  }
+
+  // MARK: Error cards for agents
+
+  /// The error card each browser last showed (`AgentErrorCard`), how many main documents it had started by then (a
+  /// navigation away from it is still leaving it until the next one starts, `errorCard(shownBy:)`), and whether it was
+  /// seen with the browser done loading (a load after that is its Continue anyway, Try Again, a reload or the card's own
+  /// retry; the load it failed in isn't: Chromium reports the error while it still commits its error page).
+  private var errorCardsSeen: [BrowserID: (error: LoadError, documents: Int, idle: Bool)] = [:]
+  /// Main documents each of those browsers has started since it was seen done loading (`browserDidStartMainDocument`;
+  /// Chromium's own error page, committed while the failed load ends, isn't one).
+  private var mainDocumentsStarted: [BrowserID: Int] = [:]
+
+  /// The error card `browser` (a page's, a Peek's or a pop-up's) shows now, as agents meet it (`AgentErrorCard`): its
+  /// load error while Dew shows a card for it (any but ERR_ABORTED, `AgentErrorCard.shows`), or, once a navigation away
+  /// from it has started, the same card `leaving` until the next page's document starts; `loading` while it loads again
+  /// (Continue anyway, Try Again, a reload, the card's own retries: the error stays until a page commits), once it was
+  /// seen with the browser done loading (not the failed load still finishing). Keyed on the browser's state alone, so
+  /// it's the same check for both engines: WebKit keeps the site from before the card running under it (hidden) until a
+  /// page commits, and Chromium's committed error page is Chromium's, not Dew's card. Nil otherwise.
+  public func errorCard(shownBy browser: any BrowserHandle) -> AgentErrorCard? {
+    let state = browser.state
+    let id = registeredID(of: browser)
+    if let error = state.lastError, AgentErrorCard.shows(error) {
+      let seenIdle = errorCardsSeen[id].map { $0.error == error && $0.idle } ?? false
+      return AgentErrorCard(error: error, loading: state.isLoading && seenIdle)
+    }
+    guard state.isLoading, let seen = errorCardsSeen[id], seen.documents == mainDocumentsStarted[id, default: 0] else { return nil }
+    return AgentErrorCard(error: seen.error, leaving: true)
+  }
+
+  /// What a read of `tab` gets for `card` (`AgentErrorCard.readout`): its ways out as this page has them (Go Back or
+  /// Edit Link, Open in Chromium, the card's own retries). `local`: a refused local page's card (`LocalProjects`, the
+  /// app's).
+  public func errorCardReadout(_ card: AgentErrorCard, on tab: BrowserTab, personOnly: Bool = false,
+                               local: LocalProjectCopy.Refused? = nil) -> AgentErrorCard.Readout {
+    let extras = AgentErrorCard.Extras(local: local, offersChromium: webKitRouting.offersChromium(onErrorOf: tab),
+                                       retriesByItself: ErrorAutoRetry.retries(card.error),
+                                       logsReadable: browsers[tab.id]?.capabilities.hasDevTools == true)
+    return card.readout(canGoBack: canGoBack(tab), noWayPast: card.isCertificate && certificateErrorHasNoWayPast(tab, url: card.url),
+                        personOnly: personOnly, extras: extras)
+  }
+
+  /// `tab`'s page's card (`errorCard(shownBy:)`); with no browser, its load state's.
+  public func errorCard(on tab: BrowserTab) -> AgentErrorCard? {
+    if let browser = browsers[tab.id] { return errorCard(shownBy: browser) }
+    guard let error = tab.liveState.loadState.error, AgentErrorCard.shows(error) else { return nil }
+    return AgentErrorCard(error: error)
+  }
+
+  /// Notes the card `browser` shows, with the documents it had started when it first showed (a state change after the
+  /// next document started, with the error not yet cleared, doesn't move it on), and forgets it once it's left: settled
+  /// without it, or a page's document has started since.
+  private func noteErrorCard(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    let state = browser.state
+    if let error = state.lastError, AgentErrorCard.shows(error) {
+      if let seen = errorCardsSeen[id], seen.error == error {
+        if !seen.idle, !state.isLoading { errorCardsSeen[id]?.idle = true }
+      } else {
+        errorCardsSeen[id] = (error, mainDocumentsStarted[id, default: 0], !state.isLoading)
+      }
+    } else if let seen = errorCardsSeen[id], !state.isLoading || seen.documents != mainDocumentsStarted[id, default: 0] {
+      errorCardsSeen[id] = nil
+      mainDocumentsStarted[id] = nil
+    }
+  }
+
+  /// Counted only while a card is noted and was seen done loading: the count is only ever compared with the one it was
+  /// noted at, and Chromium's error page, committed while its failed load ends, isn't the next page.
+  fileprivate func errorCardMainDocumentStarted(_ browser: any BrowserHandle) {
+    let id = registeredID(of: browser)
+    guard errorCardsSeen[id]?.idle == true else { return }
+    mainDocumentsStarted[id, default: 0] &+= 1
   }
 
   /// The id `browser` was registered under. A handle's `id` isn't stable for its whole life (the CEF engine reports
@@ -2124,6 +2200,13 @@ public final class TabRuntime {
   /// until the WebKit page's cookie port no longer reads Chromium through it (`WebKitRouting.willLoad`'s `sourceDone`).
   private var unshownBrowsers: [UUID: any BrowserHandle] = [:]
   static let engineSwitchCoverLimit: Duration = .seconds(3)
+  /// Tests may fire a cover's backstop without waiting for the clock.
+  var scheduleEngineSwitchCoverDeadline: @MainActor (@escaping @MainActor () -> Void) -> Void = { expire in
+    Task { @MainActor in
+      try? await Task.sleep(for: TabRuntime.engineSwitchCoverLimit)
+      expire()
+    }
+  }
   /// Per tab, the one Back entry an engine switch leaves (one cross-engine Back entry): the page
   /// it left (its address and engine), or, for the same page loaded again in the other engine, the one before it. Back
   /// asks routing for its engine then (`WebKitRouting.backEngine`).
@@ -2208,8 +2291,7 @@ public final class TabRuntime {
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
     log.info("engine switch: \(old.pageEngine.rawValue, privacy: .public) → \(pageEngine.rawValue, privacy: .public)")
     let generation = tab.liveState.browserGeneration
-    Task { @MainActor [weak self, weak tab] in
-      try? await Task.sleep(for: Self.engineSwitchCoverLimit)
+    scheduleEngineSwitchCoverDeadline { [weak self, weak tab] in
       guard let self, let tab, tab.liveState.browserGeneration == generation else { return }
       self.finishEngineSwitch(of: tab)
     }
@@ -2315,6 +2397,15 @@ public final class TabRuntime {
     retiringFocusWindows[tab.id] = id ?? retiringFocusWindows[tab.id]
     if explicit { window?.makeFirstResponder(nil) }
     return true
+  }
+
+  /// `browser`'s page takes the keyboard (`focusContent()`: the picker or a popup closing, a mini-window brought forward
+  /// or its question ending, fullscreen): a tab's page under an engine switch's cover takes it when it shows
+  /// (`defersFocus`, a person's ask). `window`: the window the ask is for, by default the page's.
+  public func focusPage(_ browser: any BrowserHandle, in window: NSWindow? = nil) {
+    if let tab = tab(for: browser), browsers[tab.id] === browser,
+       defersFocus(of: tab, explicit: true, in: window ?? browser.view.window) { return }
+    browser.focusContent()
   }
 
   /// `view` or a view in it has the keyboard.
@@ -2854,6 +2945,7 @@ public final class TabRuntime {
     if changed.contains(.fullscreen), state.isFullscreen, peeks.contains(id) { peekWentFullScreen(browser) }
     if !popupWarnings.isEmpty { popupWarnings[id]?.update(state) }
     if changed.contains(.loading) { certificatePassLoading(browser, state) }
+    noteErrorCard(browser)
     guard let tab = tab(for: browser) else { return }
     apply(state, to: tab, changed: changed)
   }
@@ -4011,6 +4103,7 @@ public final class TabRuntime {
       }
     }
     func browserDidStartMainDocument(_ browser: any BrowserHandle) {
+      runtime?.errorCardMainDocumentStarted(browser)
       let id = runtime?.registeredID(of: browser) ?? browser.id
       runtime?.launcherPages.remove(id)
       runtime?.leavingPages.remove(id)

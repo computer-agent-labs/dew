@@ -1264,6 +1264,13 @@ static const char kHostWindowLastVisiblePageAt = 0;
   std::map<int, ProcessQuery> _processQueries;
   int _nextLangSampleQuery;
   std::map<int, void (^)(NSString* _Nullable)> _langSampleQueries;
+  CefRefPtr<CefFrame> _pageWidthFitFrame;
+  NSUInteger _pageWidthFitContentGeneration;
+  int _pageWidthFitTicket;
+  int _pageWidthFitQuery;
+  BOOL _pageWidthFitTimedOut;
+  dispatch_source_t _pageWidthFitTimeout;
+  void (^_pageWidthFitReply)(DewPageWidthFitReading, int, int, int, double, BOOL);
   std::map<std::string, std::array<bool, 4>> _mediaFrames;  // frame id -> audible, hasVideo, inPiP, protected video
   std::map<std::string, MediaSessionFrame> _mediaSessionFrames;
   uint64_t _mediaSessionStarts;
@@ -1441,6 +1448,7 @@ static const char kHostWindowLastVisiblePageAt = 0;
     DewPumpNoteBrowserLoadingDelta(-1, 0);
   }
   [self failLangSamples];
+  [self stopPageWidthFitObservation];
   if (_loadEndRecaptureTimer) {
     dispatch_source_cancel(_loadEndRecaptureTimer);
     _loadEndRecaptureTimer = nil;
@@ -2589,6 +2597,10 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit();
     if (browser->_ghostMoveHeld) {
       [browser syncGeometry];
     }
+    if (browser->_pageWidthFitVisible && browser.supportsPageWidthFit &&
+        [browser.delegate respondsToSelector:@selector(browserPageWidthFitMotionEnded:)]) {
+      [browser.delegate browserPageWidthFitMotionEnded:browser];
+    }
     if (browser->_topSampleWanted) {
       [browser pumpTopSample];  // a top-colour capture held through the slide
     } else {
@@ -3539,6 +3551,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self setPopupsInPage:NO];
   [self failPageContent];
   [self failLangSamples];
+  [self stopPageWidthFitObservation];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
   _closed = YES;
   [self updateLoadingPumpCount];
@@ -4046,6 +4059,97 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 - (NSSize)pageWidthFitViewport {
   return NSMakeSize(NSWidth(_lastGhostFrame) - _insets.left - _insets.right,
                     NSHeight(_lastGhostFrame) - _insets.top - _insets.bottom);
+}
+
+- (BOOL)pageWidthFitGeometryInMotion {
+  NSWindow* window = _hostView.window;
+  return _hostView.inLiveResize || (window && [GhostMovesHeldWindows() containsObject:window]);
+}
+
+- (void)clearPageWidthFitReply {
+  if (_pageWidthFitTimeout) {
+    dispatch_source_cancel(_pageWidthFitTimeout);
+    _pageWidthFitTimeout = nil;
+  }
+  _pageWidthFitReply = nil;
+  _pageWidthFitTimedOut = NO;
+}
+
+- (void)stopPageWidthFitObservation {
+  [self clearPageWidthFitReply];
+  if (!_pageWidthFitFrame) {
+    return;
+  }
+  if (_pageWidthFitFrame->IsValid()) {
+    auto message = CefProcessMessage::Create(DEW_MSG_PAGE_WIDTH_FIT);
+    message->GetArgumentList()->SetInt(0, _pageWidthFitTicket);
+    message->GetArgumentList()->SetInt(1, 0);
+    _pageWidthFitFrame->SendProcessMessage(PID_RENDERER, message);
+  }
+  _pageWidthFitFrame = nullptr;
+}
+
+- (BOOL)pageWidthFitFrameIsCurrent:(CefRefPtr<CefFrame>)main {
+  return !_navigationPendingSince && _pageWidthFitContentGeneration == _contentGeneration &&
+         main && main->IsValid() && _pageWidthFitFrame && _pageWidthFitFrame->IsValid() &&
+         main->GetIdentifier().ToString() == _pageWidthFitFrame->GetIdentifier().ToString();
+}
+
+- (void)samplePageWidthFitWithSize:(NSSize)size
+                    expectedScale:(double)scale
+                       actualWidth:(int)actualWidth
+              previousFittedWidth:(int)previousWidth
+                            fitted:(BOOL)fitted
+                        completion:(void (^)(DewPageWidthFitReading, int, int, int, double, BOOL))completion {
+  CefRefPtr<CefFrame> main = (!_closed && !_discarded && !_navigationPendingSince && _pageWidthFitVisible && _cefBrowser)
+      ? _cefBrowser->GetMainFrame() : nullptr;
+  if (!main || !main->IsValid()) {
+    if (completion && !_navigationPendingSince) completion(DewPageWidthFitReadingUnavailable, 0, 0, 0, 0, NO);
+    return;
+  }
+  if (![self pageWidthFitFrameIsCurrent:main]) {
+    [self stopPageWidthFitObservation];
+    _pageWidthFitFrame = main;
+    _pageWidthFitContentGeneration = _contentGeneration;
+    ++_pageWidthFitTicket;
+  }
+  [self clearPageWidthFitReply];
+  const int query = ++_pageWidthFitQuery;
+  _pageWidthFitReply = [completion copy];
+  auto message = CefProcessMessage::Create(DEW_MSG_PAGE_WIDTH_FIT);
+  auto args = message->GetArgumentList();
+  args->SetInt(0, _pageWidthFitTicket);
+  args->SetInt(1, query);
+  args->SetDouble(2, scale);
+  args->SetDouble(3, size.width);
+  args->SetDouble(4, size.height);
+  args->SetInt(5, actualWidth);
+  args->SetBool(6, fitted);
+  args->SetInt(7, previousWidth);
+  main->SendProcessMessage(PID_RENDERER, message);
+
+  if (!completion) return;  // Baseline refreshes stay silent, including when the renderer replies late.
+  dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+  _pageWidthFitTimeout = timer;
+  dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_MSEC * 50);
+  __weak DewBrowser* weakSelf = self;
+  dispatch_source_set_event_handler(timer, ^{
+    DewBrowser* s = weakSelf;
+    if (s && s->_pageWidthFitQuery == query && s->_pageWidthFitReply) {
+      auto reply = s->_pageWidthFitReply;
+      CefRefPtr<CefFrame> current = s->_cefBrowser ? s->_cefBrowser->GetMainFrame() : nullptr;
+      if (![s pageWidthFitFrameIsCurrent:current]) {
+        [s clearPageWidthFitReply];
+      } else if (s->_pageWidthFitTimedOut) {
+        [s clearPageWidthFitReply];
+        reply(DewPageWidthFitReadingUnavailable, 0, 0, 0, 0, NO);
+      } else {
+        s->_pageWidthFitTimedOut = YES;
+        reply(DewPageWidthFitReadingTimedOut, 0, 0, 0, 0, NO);
+      }
+    }
+  });
+  dispatch_resume(timer);
 }
 
 - (BOOL)setPageWidthFitFactor:(double)factor {
@@ -5161,6 +5265,33 @@ static NSColor* ParseCSSColor(NSString* s) {
         frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
       const bool ok = args->GetBool(1);
       [self finishLangSampleQuery:args->GetInt(0) text:ok ? ToNS(args->GetString(2)) : nil];
+    }
+  } else if (name == DEW_MSG_PAGE_WIDTH_FIT) {
+    CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
+    if (!args || args->GetSize() != 9 || ![self pageWidthFitFrameIsCurrent:main] || !frame || !frame->IsValid() ||
+        frameId != main->GetIdentifier().ToString() ||
+        args->GetInt(0) != _pageWidthFitTicket) {
+      return;
+    }
+    const int query = args->GetInt(1);
+    const bool observing = args->GetBool(7);
+    if (!query) {
+      if (!observing) {  // pagehide disconnected the renderer's observer and released its context
+        [self clearPageWidthFitReply];
+        _pageWidthFitFrame = nullptr;
+      } else if ([self.delegate respondsToSelector:@selector(browserPageWidthFitRendererLayoutChanged:)]) {
+        [self.delegate browserPageWidthFitRendererLayoutChanged:self];
+      }
+    } else if (query == _pageWidthFitQuery) {
+      auto reply = _pageWidthFitReply;
+      [self clearPageWidthFitReply];
+      if (!observing) {
+        _pageWidthFitFrame = nullptr;  // clean page: no renderer watch to retire on hide
+      }
+      const auto status = static_cast<DewPageWidthFitReading>(args->GetInt(2));
+      if (reply) {
+        reply(status, args->GetInt(3), args->GetInt(4), args->GetInt(8), args->GetDouble(5), args->GetBool(6));
+      }
     }
   } else if (name == DEW_MSG_MEDIA) {
     if (!args || args->GetSize() < 3) {
@@ -7824,6 +7955,9 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
   d[@"reattachCount"] = @(_reattachCount);
   d[@"topColorSampleCount"] = @(_topColorSampleCount);
+  d[@"devToolsPersistent"] = @(_devToolsPersistent);
+  d[@"devToolsAttached"] = @(_devToolsRegistration != nullptr);
+  d[@"pageWidthFitObserving"] = @(_pageWidthFitFrame != nullptr && !_pageWidthFitReply);
   d[@"topSampleGeometryDiscards"] = @(_topSampleGeometryDiscards);
   d[@"topSampleScrollDiscards"] = @(_topSampleScrollDiscards);
   d[@"pageScrolledFromTop"] = @(_pageScrolledFromTop);

@@ -143,10 +143,12 @@ final class HintPresenter {
   /// When the card's place last changed (uptime): a while after, the ticker slows down.
   @ObservationIgnored private var lastMoved: TimeInterval = 0
   /// What VoiceOver was last told of: each hint and each tour step is said once, however often its card comes back
-  /// on screen (after Lazy Search closes, after another app was in front).
+  /// on screen (after Lazy Search closes, after another app was in front). A step is said again only when its words
+  /// ask for another control (`TourCardModel.asks`) or Hop's way back: not for a count in its words changing, or its
+  /// control going out of sight and back (Dew Agent's panel closed and opened, a tile scrolled out of the column).
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
-    case tour(TourStep)
+    case tour(TourStep, asks: HintAnchorID?, away: Bool, rowOpen: Bool)
   }
   @ObservationIgnored private var said: Said?
   @ObservationIgnored private var exit: Task<Void, Never>?
@@ -357,12 +359,14 @@ final class HintPresenter {
     }
   }
 
-  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint and per
-  /// tour step, not each time the card comes back on screen.
+  /// VoiceOver hears the card: it never takes the keyboard, so nothing else would say it's there. Once per hint, and per
+  /// tour step and the control its words ask for (the sidebar's next part, Set Up with Dew's New chat and then its
+  /// prompt) or Hop's way back. Not each time the card comes back on screen or its control does, or a count in its
+  /// words changes (Set Up's pages).
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
     case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step)
+    case .tour(let model): .tour(model.step, asks: model.asks, away: model.away, rowOpen: model.rowOpen)
     }
     guard saying != said else { return }
     said = saying
@@ -396,7 +400,7 @@ final class HintPresenter {
     if let holdStart, ProcessInfo.processInfo.systemUptime - holdStart > Self.holdLimit { return false }
     guard let card = hints.tourCard else { return hints.tourStep != nil && hints.tourStep != shown.step }
     guard card.windowNumber == app.window?.windowNumber, card.hidden, card.waiting else { return false }
-    return card.step != shown.step || card.title != shown.title || card.bodyParts != shown.bodyParts
+    return card.step != shown.step || card.title != shown.title || card.bodyParts != shown.bodyParts || card.waitingForWorkspaceRow
   }
 
   /// Holds the card where it is, its buttons faded, until the next step's card (`next`) has a place that has stayed
@@ -671,6 +675,8 @@ final class HintPresenter {
     case .lazySearchButton, .dewAgentButton, .focusModeButton: Metrics.topBarButtonHeight
     // (Dew Agent's Set Up bubble: one line of 12.5 pt with its 6 pt above and below.)
     case .dewAgentSetupPrompt: 27
+    // (The + in the header of Dew Agent's panel: a 15 pt glyph in a plain button.)
+    case .dewAgentNewChat: 20
     case .tidyBroom, .clearButton: WorkspaceActionsRow.height
     // (In the sidebar's bottom bar it's a corner button; in the workspace column, a tile.)
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 24
@@ -701,6 +707,7 @@ final class HintPresenter {
     case .allWorkspacesButton, .quickButton, .sidebarCreateButton, .agentsHubButton, .sharedWithMeButton: 10
     // (The bubble is a capsule.)
     case .dewAgentSetupPrompt: 13.5
+    case .dewAgentNewChat: 8
     }
   }
 

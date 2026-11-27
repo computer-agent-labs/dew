@@ -3,7 +3,7 @@ import DewCore
 
 /// The workspace's title with the workspace row on (Sidebar/WorkspaceRow/WorkspaceRowTitleView.swift's
 /// `WorkspaceRowTitleView` and `WorkspaceTitleBubble`, in AppKit), laid out as a page row: the workspace's icon where a
-/// page's favicon is, then its name, then the pinned extensions and a ⋯.
+/// page's favicon is, then its name and a ⋯ (the pinned extensions are in the top bar's title pill since 2026-11-26).
 /// - The **icon and name** (and the room after them) are the workspaces button: hovering swaps the workspace icon in place
 ///   with a downward chevron without opening the row (nothing moves sideways); a click opens and pins the row and the
 ///   chevron goes back to the icon (a click again closes it). The row's drop falls from the icon's circle. A dot on the
@@ -12,8 +12,6 @@ import DewCore
 ///
 /// It reports its places to `WorkspaceRowController` (`titleLaidOut`) in the column's coordinates (the swipe view's, as
 /// today's named space), and its bubble is the controller's `glyphAnchor`.
-///
-/// The pinned extensions sit between the name and the ⋯ (group 3's cluster, `ExtensionsTitleRowCluster` without its ⋮).
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
   private let app: AppState
@@ -59,11 +57,9 @@ final class TwinWorkspaceRowTitle: NSView {
   /// Each show or hide of the ⋯: a fade-out's end hides it only if nothing showed it since.
   private var moreFadeGeneration = 0
   private var shownFill: Bool?
+  private var shownPressed: Bool?
   private var mouseDownInSwitcher = false
-  /// The workspace's pinned extensions (group 3's), at most three beside the whole name.
-  private var cluster: TwinExtensionTitleCluster?
-  private var clusterMoved: Bool?
-  /// The workspaces button: the icon, the name and the room after them (the title less the ⋯ and the extensions).
+  /// The workspaces button: the icon, the name and the room after them (the title less the ⋯).
   private var switcherFrame: CGRect = .zero
 
   private var row: WorkspaceRowController { app.workspaceRow }
@@ -202,12 +198,10 @@ final class TwinWorkspaceRowTitle: NSView {
     var glassOpacityLight: Double?
     var glassOpacityDark: Double?
     var sidebarShown = true
-    /// The extensions beside the title: the room a temporary or new one takes, and how many pinned ones show for each
-    /// number that fit (`titleInlineLimit(fit:)` for 0…3; more fit counts as 3).
-    var extraIconWidth: CGFloat = 0
-    var inlineLimits: [Int] = []
     /// The tour's Workspaces card names the ⋯: it shows without the pointer, lit (`HintSystem.tourShowsWorkspaceMenu`).
     var tourPointsAtSettings = false
+    /// Visual hover-chevron → click-press cue on the closed title during the Workspaces walkthrough step.
+    var tourTitleCue: HintSystem.WorkspaceTitleCue?
   }
 
   private var shown = Shown()
@@ -228,6 +222,7 @@ final class TwinWorkspaceRowTitle: NSView {
     }
     shown.sidebarShown = app.layout.sidebarVisible
     shown.tourPointsAtSettings = app.hints?.tourShowsWorkspaceMenu(inWindow: app.window?.windowNumber) == true
+    shown.tourTitleCue = app.hints?.tourWorkspaceTitleCue(inWindow: app.window?.windowNumber)
     guard let ws = app.currentWorkspace else { return shown }
     shown.workspace = ws.id
     shown.title = ws.displayTitle
@@ -238,13 +233,6 @@ final class TwinWorkspaceRowTitle: NSView {
     shown.editing = ws.liveState.editingAttribute
     shown.isAgents = ws.isAgents
     shown.othersUnread = app.library.visibleWorkspaces.contains { $0 !== ws && $0.showBadge }
-    if let extensions = app.extensions {
-      shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
-      shown.inlineLimits = (0...3).map { extensions.titleInlineLimit(fit: $0, in: ws.id) }
-      _ = extensions.model.pinnedExtensions(in: ws.id).count
-      _ = extensions.model.newlyInstalledID
-      _ = extensions.openExtensionID(in: ws.id)
-    }
     return shown
   }
 
@@ -254,7 +242,7 @@ final class TwinWorkspaceRowTitle: NSView {
   private var settingsShown: Bool { (hovering || editing != nil || shown.tourPointsAtSettings) && !shown.isAgents }
 
   /// Outside layout, after each change (`.onChange(of: workspace.id)` and the popover's binding): another workspace in the
-  /// column ends the old one's editing and brings its extensions; the settings popover opens or closes with the
+  /// column ends the old one's editing; the settings popover opens or closes with the
   /// attribute; the button's accessibility follows.
   private func sync() {
     guard let id = shown.workspace, let ws = app.currentWorkspace, ws.id == id else { return }
@@ -271,14 +259,6 @@ final class TwinWorkspaceRowTitle: NSView {
         closedAt = nil
       }
       shownWorkspaceID = id
-      cluster?.removeFromSuperview()
-      cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
-      // A new workspace's icons come in place, not sliding from the corner.
-      clusterMoved = nil
-      if let cluster {
-        cluster.sidebarShown = { [weak app] in app?.layout.sidebarVisible ?? true }
-        addSubview(cluster)
-      }
     }
     let wasOpen = app.layout.showingLeftPanelPopover
     settings.update(anchor: self, workspace: ws, sidebarShown: shown.sidebarShown)
@@ -309,16 +289,24 @@ final class TwinWorkspaceRowTitle: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let dark = ColorMath.isDark(appearance)
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.12))
-    // The title's fill (`isHighlighted`): the frame's highlight while hovered (not during a drag) or while its settings are
-    // open, one fill for the whole title.
-    let filled = editing != nil || hovering && !shown.dragging
-    fill.frame = bounds
+    // The title's fill (`isHighlighted`): the frame's highlight while hovered (not during a drag), during the Workspaces
+    // tour hover/click cue, or while its settings are open — one fill for the whole title.
+    let activeCue = !shown.rowVisible && !shown.dragging && editing == nil ? shown.tourTitleCue : nil
+    let tourHovered = activeCue == .hoverChevron || activeCue == .clickPress
+    let tourPressed = activeCue == .clickPress
+    let filled = editing != nil || (hovering || tourHovered) && !shown.dragging
+    Self.place(fill, bounds)
     fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let fillColor = (filled ? shown.frameHighlight : .clear).cgColor(in: appearance)
     if shownFill == nil || shownFill == filled { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: nil) }
     else { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: motion) }
     shownFill = filled
-    // The ⋯ (a page row's action: its whole box the button), the extensions moving over for it.
+    let pressMotion = AnimationPolicy.app(.easeOut(duration: 0.08))
+    let pressedChanged = shownPressed != nil && shownPressed != tourPressed
+    shownPressed = tourPressed
+    let pressTransform = NSValue(caTransform3D: tourPressed ? CATransform3DMakeScale(0.985, 0.96, 1) : CATransform3DIdentity)
+    TwinLayerMotion.replace(fill, "transform", to: pressTransform, animation: pressedChanged ? pressMotion : nil)
+    // The ⋯ (a page row's action: its whole box the button).
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
     // `.padding(.vertical, Metrics.tabPadding)` round the button: its chip and its clicks inside that.
@@ -357,29 +345,8 @@ final class TwinWorkspaceRowTitle: NSView {
       CATransaction.commit()
       more.isEnabledButton = showsMore
     }
-    // The pinned extensions before the ⋯ (moving over for it), as many as fit beside the whole name, at most three; the ⋯'s
-    // room counts though it shows only on hover, so the pointer coming on never takes an icon away.
-    let end = showsMore ? moreFrame.minX : bounds.width - Metrics.tabPadding
-    var clusterWidth: CGFloat = 0
-    if let cluster, !shown.inlineLimits.isEmpty {
-      let hatRoom: CGFloat = shown.isPrivate && !shown.incognitoIcon ? 17 + Self.nameGap - 3 : 0
-      let nameWidth = ceil(NSAttributedString(string: shown.title, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .semibold), .kern: 0.1])
-        .size().width)
-      let used = 2 * Metrics.tabPadding + Metrics.leftIconWidth + Self.nameGap + hatRoom + nameWidth + 4 + Self.moreWidth
-        + shown.extraIconWidth
-      let fit = Int(((bounds.width - used) / 29).rounded(.down))
-      cluster.inlineLimit = shown.inlineLimits[min(max(fit, 0), shown.inlineLimits.count - 1)]
-      cluster.rowWidth = bounds.width
-      cluster.rowHovered = settingsShown
-      let size = cluster.fittingSize
-      clusterWidth = size.width
-      let animated = clusterMoved != nil && clusterMoved != showsMore
-      clusterMoved = showsMore
-      TwinLayerMotion.set(cluster, frame: CGRect(x: end - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height),
-                          animation: animated ? motion : nil)
-    }
-    // The workspaces button: the title less the ⋯ when it shows and the extensions.
-    let trailing = end - clusterWidth
+    // The workspaces button: the title less the ⋯ when it shows.
+    let trailing = showsMore ? moreFrame.minX : bounds.width - Metrics.tabPadding
     let switcher = CGRect(x: Metrics.tabPadding, y: 0, width: max(0, trailing - Metrics.tabPadding), height: bounds.height)
     if switcher != switcherFrame {
       switcherFrame = switcher
@@ -416,8 +383,9 @@ final class TwinWorkspaceRowTitle: NSView {
     // (`showsChevron`, main 472ce392a): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
     // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
-    let showsChevron = hovering && !shown.rowVisible && !shown.dragging && editing == nil
-    let chevronMotion = shownChevron == nil || shownChevron == showsChevron ? nil : motion
+    let showsChevron = (hovering || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
+    let chevronChanged = shownChevron != nil && shownChevron != showsChevron
+    let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
     if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
        let image = TwinSymbols.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
@@ -431,9 +399,12 @@ final class TwinWorkspaceRowTitle: NSView {
                                              width: chevronSize.width, height: chevronSize.height))
     chevron.position = CGPoint(x: chevronPlace.midX, y: chevronPlace.midY)
     let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
+    let pressedChevron = NSValue(caTransform3D: CATransform3DMakeScale(0.88, 0.88, 1))
     let whole = NSValue(caTransform3D: CATransform3DIdentity)
+    let chevronTransform = showsChevron ? (tourPressed ? pressedChevron : whole) : shrunk
+    let chevronTransformMotion = chevronChanged ? motion : (pressedChanged ? pressMotion : nil)
     TwinLayerMotion.set(chevron, "opacity", to: showsChevron ? 1 : 0, animation: chevronMotion)
-    TwinLayerMotion.replace(chevron, "transform", to: showsChevron ? whole : shrunk, animation: chevronMotion)
+    TwinLayerMotion.replace(chevron, "transform", to: chevronTransform, animation: chevronTransformMotion)
     TwinLayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
     TwinLayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron

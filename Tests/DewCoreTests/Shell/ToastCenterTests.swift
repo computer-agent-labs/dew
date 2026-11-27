@@ -8,7 +8,7 @@ final class ToastCenterTests: ShellTestCase {
   // MARK: - Helpers
 
   /// No dismiss handler, no main action: no dismiss button,
-  /// so the 2.5 s delay applies.
+  /// so the 1.5 s delay applies.
   private func makeToast(id: String = UUID().uuidString, sticky: Bool = false) -> Toast {
     Toast(id: id, title: "Test notification", icon: "bell", sticky: sticky, showsDismissButton: sticky)
   }
@@ -107,23 +107,23 @@ final class ToastCenterTests: ShellTestCase {
 
   // MARK: - New: delays
 
-  func testDelayIs2_5sWithoutDismissButton() {
+  func testDelayIs1_5sWithoutDismissButton() {
     let center = makeCenter()
     center.post(makeToast())
 
-    scheduler.advance(by: .milliseconds(2499))
+    scheduler.advance(by: .milliseconds(1499))
     XCTAssertEqual(center.toasts.count, 1)
 
     scheduler.advance(by: .milliseconds(1))
     XCTAssertTrue(center.toasts.isEmpty)
   }
 
-  func testDelayIs3_5sWhenAnyToastHasDismissButton() {
+  func testDelayIs2_5sWhenAnyToastHasDismissButton() {
     let center = makeCenter()
     center.post(makeToast())
     center.post(Toast(title: "With dismiss", showsDismissButton: true))
 
-    scheduler.advance(by: .milliseconds(3499))
+    scheduler.advance(by: .milliseconds(2499))
     XCTAssertEqual(center.toasts.count, 2)
 
     scheduler.advance(by: .milliseconds(1))
@@ -133,10 +133,10 @@ final class ToastCenterTests: ShellTestCase {
   func testDismissalIsScheduledFromTheLastChange() {
     let center = makeCenter()
     center.post(makeToast())
-    scheduler.advance(by: .seconds(2))
+    scheduler.advance(by: .seconds(1))
     center.post(makeToast())
 
-    scheduler.advance(by: .seconds(2))
+    scheduler.advance(by: .seconds(1))
     XCTAssertEqual(center.toasts.count, 2, "second post restarted the timer")
 
     scheduler.advance(by: .milliseconds(500))
@@ -146,14 +146,14 @@ final class ToastCenterTests: ShellTestCase {
   func testUnhoverRestartsTheFullDelay() {
     let center = makeCenter()
     center.post(makeToast())
-    scheduler.advance(by: .seconds(2))
+    scheduler.advance(by: .seconds(1))
 
     center.isHovered = true
     scheduler.advance(by: .seconds(10))
     XCTAssertEqual(center.toasts.count, 1)
 
     center.isHovered = false
-    scheduler.advance(by: .milliseconds(2499))
+    scheduler.advance(by: .milliseconds(1499))
     XCTAssertEqual(center.toasts.count, 1)
     scheduler.advance(by: .milliseconds(1))
     XCTAssertTrue(center.toasts.isEmpty)
@@ -165,7 +165,7 @@ final class ToastCenterTests: ShellTestCase {
     let center = makeCenter()
     center.post(makeToast(sticky: true))
     center.post(makeToast())
-    scheduler.advance(by: .milliseconds(3500))
+    scheduler.advance(by: ToastCenter.dismissDelayWithDismissButton)
     XCTAssertEqual(center.toasts.count, 1, "non-sticky cleared, sticky kept")
 
     let newer = makeToast()
@@ -208,7 +208,7 @@ final class ToastCenterTests: ShellTestCase {
   func testUpdateProgressDoesNotRestartTimer() {
     let center = makeCenter()
     center.post(Toast(id: "dl", title: "Downloading", showsDismissButton: false, progress: 0))
-    scheduler.advance(by: .seconds(2))
+    scheduler.advance(by: .seconds(1))
 
     XCTAssertTrue(center.update(id: "dl") { $0.progress = 0.5 })
     XCTAssertEqual(center.toasts.first?.progress, 0.5)

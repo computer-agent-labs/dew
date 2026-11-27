@@ -4,7 +4,6 @@ import SwiftUI
 struct RecentPagesSwitcherView: View {
   let env: CommandEnvironment
   let maxHeight: CGFloat
-  @Environment(\.colorScheme) private var colorScheme
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -58,9 +57,8 @@ struct RecentPagesSwitcherView: View {
       }
     }
     .padding(8)
-    // The command bar's card: its glass, the near-opaque light fill under it, its 14 pt corners and rim.
+    // The command bar's card: its glass (no solid fill under it in light, as the bar), its 14 pt corners and rim.
     .background(PanelGlass(rimInset: 1))
-    .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
   }
