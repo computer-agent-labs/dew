@@ -397,11 +397,11 @@ private struct NeedsYouButtonRow: View {
 
 extension NeedsYou {
   /// A source's button for a card (design rule A3): the same title, role, list and call, behind the card's checks (the person's
-  /// alone, out of the guard, the same ask still this card's), no key, and its own id (`needsYou.<source's id>`).
+  /// alone, out of the guard, the same ask still this card's), no key, and its own id (`needsYou.<source's id>.<entry>`).
   func cardButton(_ button: ContentModalButton, entry: Entry, host: Host) -> ContentModalButton {
     var copy = button
     copy.shortcutEnabled = false
-    copy.testID = "needsYou." + (button.testID ?? "button.\(button.title)")
+    copy.testID = "needsYou.\(button.testID ?? "button.\(button.title)").\(entry.id)"
     copy.action = { [weak self] in
       guard let self, self.mayAnswer(entry, in: host) else { return }
       button.action()
@@ -440,8 +440,8 @@ private struct NeedsYouPageAskAnswers: View {
 
   var body: some View {
     NeedsYouButtonRow(buttons: [
-      ContentModalButton(title: "Done", role: .mainAction, shortcutEnabled: false, testID: "needsYou.agent.question.done") { answer(done: true) },
-      ContentModalButton(title: "Skip", role: .cancelAction, shortcutEnabled: false, testID: "needsYou.agent.question.cant") { answer(done: false) },
+      ContentModalButton(title: "Done", role: .mainAction, shortcutEnabled: false, testID: "needsYou.agent.question.done.\(entry.id)") { answer(done: true) },
+      ContentModalButton(title: "Skip", role: .cancelAction, shortcutEnabled: false, testID: "needsYou.agent.question.cant.\(entry.id)") { answer(done: false) },
     ])
   }
 
