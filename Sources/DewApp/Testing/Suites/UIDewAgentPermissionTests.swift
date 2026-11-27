@@ -29,7 +29,9 @@ extension UISuites {
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
       permissions.asks = true
       permissions.drawsAttention = false
-      AgentPermissions.waitLimit = 4
+      // Room for the box at the top right to slide in and wait out its double-click guard before a list opens and a row
+      // answers: 4 s ran out mid-answer.
+      AgentPermissions.waitLimit = 10
       var shell = try DewShell(tool: tool, profile: profile, folder: scratch)
       ctx.onCleanup {
         shell.end()
