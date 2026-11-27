@@ -380,7 +380,12 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
           try await ctx.waitUntil("the \(name) card", timeout: 30) { app.modals.all.last.map(shows) == true }
           await ctx.sleep(0.6)  // its appearance
           ctx.capture(w, "webkit-\(name)")
-          app.modals.dismissNewest()  // answered no
+          // That card answered no (another may have come up meanwhile).
+          if let modal = app.modals.all.last(where: shows) {
+            app.modals.remove(id: modal.id)
+            ModalPresenter.answerDefault(modal)
+          }
+          ctx.log("\(name): questions left \(app.modals.all.map(\.id))")
           try await ctx.waitUntil("\(name) card gone", timeout: 10) { !app.modals.all.contains(where: shows) }
         }
         @MainActor func fire(_ script: String) async throws { _ = try await b.evaluateJavaScript("setTimeout(() => { \(script) }, 0); true") }

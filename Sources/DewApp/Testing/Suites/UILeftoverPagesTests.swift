@@ -47,7 +47,14 @@ extension UISuites {
         await ctx.sleep(0.3)
         ctx.capture(w, "leftover-open-app-question")
         ctx.expect(opened.isEmpty, "nothing opened before the answer")
-        await E2EInput.press(.returnKey, in: w)
+        // A card at the top right: no key answers it, its Open <App> does, past its double-click guard.
+        guard case .externalProtocol(let request)? = app.modals.all.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
+          try ctx.fail("no open-app question")
+        }
+        let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.4)
+        let open = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Open \(name)", in: w), "its Open \(name)")
+        await E2EInput.click(at: NSPoint(x: open.midX, y: open.midY), in: w)
         try await ctx.waitUntil("the app link is handed over", timeout: 3) { opened.count == 1 }
         ctx.expectEqual(opened.first?.absoluteString, link, "the page's link")
         try await ctx.waitUntil("the subpage closes", timeout: 3) { ctx.tab(d, child) == nil }
@@ -109,11 +116,14 @@ extension UISuites {
         opened = []
         _ = try await ctx.js(b, "location.href = \(ctx.jsString(link)), true", userGesture: true)
         try await ctx.waitUntil("\"Open <app>?\" asked again", timeout: 5) { asked() }
-        // Esc is its Cancel's shortcut, there once the card is on screen: pressed as the question was only asked, it went
-        // to the window before the card had it.
+        // A card at the top right: Esc answers nothing; its Cancel does, past its double-click guard.
         try await ctx.waitUntil("its Cancel on screen", timeout: 3) { E2EViewFrames.frame("promptModal.button.Cancel", in: w) != nil }
         await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("Esc cancels", timeout: 3) { !asked() }
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.4)
+        ctx.expect(asked(), "Esc answers nothing")
+        let cancel = try ctx.unwrap(E2EViewFrames.frame("promptModal.button.Cancel", in: w), "its Cancel")
+        await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: w)
+        try await ctx.waitUntil("its Cancel cancels", timeout: 3) { !asked() }
         ctx.expect(opened.isEmpty, "nothing opened")
       }
     }
