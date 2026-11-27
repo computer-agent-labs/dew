@@ -23,10 +23,12 @@ struct ContentModalButton: Identifiable {
   var toolTip: String?
   /// What VoiceOver adds after the title ("For this chat").
   var hint: String?
+  /// Off: drawn dimmed, pressing it does nothing (a T3 Code start's Allow until its pickers are verified).
+  var isEnabled = true
   var action: () -> Void
 
   var triggerShortcuts: [String] {
-    guard shortcutEnabled else { return [] }
+    guard shortcutEnabled, isEnabled else { return [] }
     guard keyboardShortcuts.isEmpty else { return keyboardShortcuts }
     switch role {
     case .mainAction: return ["return"]
@@ -262,6 +264,8 @@ struct ContentModalActionButton: View {
       Button(action: button.action) { label }
         .frame(minWidth: minWidth, maxWidth: .infinity)
         .buttonStyle(ActionButtonStyle(button.role))
+        .disabled(!button.isEnabled)
+        .opacity(button.isEnabled ? 1 : 0.45)
         // Pointer action: none — the hover look
         .onHover { hovering = $0 }
         .modifier(ContentModalToolTip(text: button.toolTip, hint: button.hint))

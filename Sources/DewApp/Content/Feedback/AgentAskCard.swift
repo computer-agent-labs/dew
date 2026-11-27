@@ -62,6 +62,8 @@ struct AgentAskCard: View {
   /// Drawn inside another of Dew Agent's cards (a job's row): carved in (`AgentInsetCardWell`), not a second raised glass
   /// inside the first (glass doesn't work for a question dropping down on the job card's glass).
   var inset = false
+  /// Controls of the question's own under its path and before its buttons (a T3 Code start's pickers).
+  var accessory: AnyView?
   let buttons: [ContentModalButton]
 
   struct InlineLink {
@@ -293,6 +295,7 @@ struct AgentAskCard: View {
           .fixedSize(horizontal: false, vertical: true)
           .e2eFrame("agent.ask.note")
       }
+      if let accessory { accessory }
       if !options.isEmpty {
         HStack(alignment: .center, spacing: 8) {
           AskOptionFlow(spacing: 6) {

@@ -16,6 +16,9 @@ final class LoopbackSignIn<Answer: Sendable> {
   private let parse: Parse
   private let couldNotStart: String
   private let timedOut: String
+  /// The browser's page once the answer came, and once it stopped (Apple's and Google's by default; T3 Code's own words
+  /// for its connection, `T3Connection`).
+  private let pages: (finishing: String, stopped: String)?
   private var listener: NWListener?
   private var completion: Completion?
   private var returned: (@MainActor () -> Void)?
@@ -23,10 +26,11 @@ final class LoopbackSignIn<Answer: Sendable> {
   /// The listener's port, once it listens.
   private(set) var port: UInt16?
 
-  init(parse: @escaping Parse, couldNotStart: String, timedOut: String) {
+  init(parse: @escaping Parse, couldNotStart: String, timedOut: String, pages: (finishing: String, stopped: String)? = nil) {
     self.parse = parse
     self.couldNotStart = couldNotStart
     self.timedOut = timedOut
+    self.pages = pages
   }
 
   /// Listens, then hands `open` the page `page` makes for this sign-in's `state` (nil: it can't start). An answer,
@@ -41,10 +45,10 @@ final class LoopbackSignIn<Answer: Sendable> {
     parameters.acceptLocalOnly = true
     guard let listener = try? NWListener(using: parameters) else { return fail(couldNotStart) }
     self.listener = listener
-    let secret = secret, parse = parse
+    let secret = secret, parse = parse, pages = pages
     listener.newConnectionHandler = { [weak self] connection in
       connection.start(queue: .global(qos: .userInitiated))
-      Self.receive(connection, buffer: Data(), secret: secret, parse: parse) { answer in
+      Self.receive(connection, buffer: Data(), secret: secret, parse: parse, pages: pages) { answer in
         Task { @MainActor in
           guard let self, self.completion != nil else { return }
           self.returned?()
@@ -104,6 +108,7 @@ final class LoopbackSignIn<Answer: Sendable> {
   }
 
   private nonisolated static func receive(_ connection: NWConnection, buffer: Data, secret: String, parse: @escaping Parse,
+                                          pages: (finishing: String, stopped: String)?,
                                           answer: @escaping @Sendable (Result<Answer, any Error>) -> Void) {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 16 * 1024) { data, _, done, error in
       var buffer = buffer
@@ -112,10 +117,10 @@ final class LoopbackSignIn<Answer: Sendable> {
         let line = String(decoding: buffer.prefix { $0 != 13 }, as: UTF8.self)
         switch parse(line, secret) {
         case .some(.success(let found)):
-          respond(connection, status: "200 OK", page: AppleReturnPage.finishing)
+          respond(connection, status: "200 OK", page: pages?.finishing ?? AppleReturnPage.finishing)
           answer(.success(found))
         case .some(.failure(let error)):
-          respond(connection, status: "200 OK", page: AppleReturnPage.stopped)
+          respond(connection, status: "200 OK", page: pages?.stopped ?? AppleReturnPage.stopped)
           answer(.failure(error))
         case .none:
           // Not this sign-in's answer (a favicon, a stray request): the sign-in keeps waiting.
@@ -124,7 +129,7 @@ final class LoopbackSignIn<Answer: Sendable> {
       } else if done || error != nil || buffer.count > 32 * 1024 {
         connection.cancel()
       } else {
-        receive(connection, buffer: buffer, secret: secret, parse: parse, answer: answer)
+        receive(connection, buffer: buffer, secret: secret, parse: parse, pages: pages, answer: answer)
       }
     }
   }
