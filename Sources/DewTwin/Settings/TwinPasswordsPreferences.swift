@@ -1088,10 +1088,11 @@ final class TwinPasswordGenerator: NSView {
     objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
     slider.trackFillColor = accent
     addSubview(slider)
-    // The slider's end labels as SwiftUI's `Slider` draws them: the small system font, in the slider's tint
-    // (`.accentColor(theme.accent)` reaches them too).
+    // The slider's end labels as SwiftUI's `Slider` draws them: the label font size, 10 pt ("28" 13 pt wide and "8" 7, as
+    // today's; the small system size, 11, drew them a size bigger), in the slider's tint (`.accentColor(theme.accent)`
+    // reaches them too).
     for l in [minLabel, maxLabel] {
-      l.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+      l.font = .systemFont(ofSize: NSFont.labelFontSize)
       l.textColor = accent
       addSubview(l)
     }
