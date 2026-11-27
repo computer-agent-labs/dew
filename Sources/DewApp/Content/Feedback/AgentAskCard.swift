@@ -275,11 +275,12 @@ struct AgentAskCard: View {
           .textSelection(.enabled)
       }
       if let path {
+        // Whole, however deep: what tells a nested project from its parent is often its last parts (a T3 Code start's
+        // folder is checked here before Allow).
         Text(verbatim: path)
           .font(.system(size: 12))
           .foregroundStyle(.secondary)
-          .lineLimit(8)
-          .truncationMode(.middle)
+          .fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
           .e2eFrame("agent.ask.path")
       }
