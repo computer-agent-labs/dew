@@ -524,8 +524,13 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let f = try ctx.unwrap(ctx.fixtures, "fixtures")
         let down = try ctx.unwrap(f.comebackOrigin, "comeback origin").appending(path: "nav/b.html")
         await f.setComeback(up: false)
+        // Dew's usual card: the fixture is on 127.0.0.1, where the refused local page's card would load the page by itself
+        // the moment its server answers (`UILocalProjectTests`), before the button's click below.
+        let localProjects = app.preferences.localProjects
+        app.preferences.localProjects = false
         ctx.onCleanup {
           await f.setComeback(up: false)
+          app.preferences.localProjects = localProjects
           if let row = app.library.pagePreference(for: down) { row.engine = nil }
         }
         let (tab, b) = try await Self.open(ctx, app, d, w, "/drm/plain.html")
@@ -534,6 +539,18 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         b.load(down)
         try await ctx.waitUntil("the WebKit page's error card", timeout: 20) { tab.liveState.loadState.error != nil }
         ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still the WebKit page")
+        // The card's own retries keep it up and go by Chrome's gaps (1 s, then 5 s): a WebKit try that started cleared the
+        // error, so the card went for a frame and the retries started over at 1 s, every second.
+        let failures = b.state.loadFailureCount
+        let failedAt = Date()
+        try await ctx.waitUntil("the card on screen", timeout: 2) { E2EViewFrames.frame("content.errorPage", in: w) != nil }
+        var cardGone = 0
+        while Date().timeIntervalSince(failedAt) < 4 {
+          if tab.liveState.loadState.error == nil || E2EViewFrames.frame("content.errorPage", in: w) == nil { cardGone += 1 }
+          await ctx.sleep(0.02)
+        }
+        ctx.expectEqual(b.state.loadFailureCount - failures, 1, "one try in the first 4 s (the 1 s one; the next is at 5 s)")
+        ctx.expectEqual(cardGone, 0, "the card stayed up through its try")
         // On screen (its frame is read again below: the card scales in from nothing).
         _ = try await ctx.visibleControl("content.errorPage.openInChromium", in: w, "the card's Open in Chromium", timeout: 5)
         await Self.captureBoth(ctx, app, w, "error-card-open-in-chromium")
@@ -548,7 +565,9 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         // Open in Chromium the person's; scripts refused.
         await Self.agentsGetTheErrorCard(ctx, tab, hidden: "DRM plain", openInChromium: true)
         // The button: the failed address, not the page WebKit still holds (/drm/plain.html: the failed load never
-        // committed), loads in Chromium, now that the server's back.
+        // committed), loads in Chromium, now that the server's back. The card's 5 s try fails first, so the next is 30 s
+        // away and only the click can load it.
+        try await ctx.waitUntil("the card's 5 s try failed", timeout: 10) { b.state.loadFailureCount >= failures + 2 }
         let up = await f.setComeback(up: true)
         ctx.expect(up, "the server is back")
         // The menu has closed and the card is in place: the button's frame now.
@@ -566,6 +585,71 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(app.library.pagePreference(for: down)?.engine, .chromium, "saved for the site, as the page menu's")
         ctx.expect(!app.runtime.webKitRouting.offersChromium(onErrorOf: tab), "a Chromium page: no card exit")
       }
+      s.test("a WebKit page in a mini-window that fails to load shows Dew's card, not the page it had: after a loaded page (refused, a bad host, a refused local page) and as a first load, with Open in Chromium",
+             timeout: 150, requires: web) { ctx in
+        let (app, d, _) = try await Self.setUp(ctx, on: true)
+        let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+        let refused = try ctx.unwrap(f.comebackOrigin, "comeback origin").appending(path: "nav/b.html")
+        let badHost = try ctx.unwrap(f.invalidHostURL, "invalid host")
+        await f.setComeback(up: false)
+        // The first link from another app's tip would cover the card's corner in the pictures.
+        app.tips.markSeen(.miniWindowLinks)
+        let localProjects = app.preferences.localProjects
+        ctx.onCleanup {
+          await f.setComeback(up: false)
+          app.preferences.localProjects = localProjects
+        }
+        // The page's own colour (/drm/plain.html: #123456), low in the page where it has no text.
+        let pageColour = E2ECapture.Pixel(hex: "#123456")
+        @MainActor func pageColourShows(_ b: any BrowserHandle) -> E2ECapture.Pixel? {
+          E2ECapture.pixel(in: b.view, at: NSPoint(x: 40, y: 40))
+        }
+        // Open in Chromium on every card but a bad host's (Chromium couldn't reach it either, `WebKitRouting.notOfferedOn`).
+        @MainActor func cardShows(_ tab: BrowserTab, _ mini: NSWindow, _ name: String, offersChromium: Bool = true) async throws {
+          try await ctx.waitUntil("the load failed (\(name))", timeout: 20) { tab.liveState.loadState.error != nil }
+          ctx.expectEqual(app.runtime.browser(for: tab)?.pageEngine, .webkit, "still the WebKit page (\(name))")
+          try await ctx.waitUntil("the card in the mini-window (\(name))", timeout: 5) {
+            (E2EViewFrames.frame("content.errorPage", in: mini)?.width ?? 0) > 40
+          }
+          await ctx.sleep(0.5)
+          ctx.expectEqual(E2EViewFrames.frame("content.errorPage.openInChromium", in: mini) != nil, offersChromium,
+                          "Open in Chromium on the card (\(name))")
+          let b = try ctx.unwrap(app.runtime.browser(for: tab), "browser (\(name))")
+          let shown = pageColourShows(b)
+          ctx.expect(shown.map { !$0.close(to: pageColour) } ?? false, "the card covers the page WebKit kept (\(name))",
+                     "\(shown.map(String.init(describing:)) ?? "no capture")")
+          await UISuites.captureLightAndDark(ctx, app, mini, "webkit-mini-window-card-\(name)")
+        }
+        // After a loaded page: WebKit keeps it (the failed load never commits); the card goes over it.
+        for (name, target, local) in [("refused", refused, false), ("bad-host", badHost, false), ("refused-local", refused, true)] {
+          app.preferences.localProjects = local
+          let (_, tab, mini) = try await ctx.externalMiniWindow(d, "/drm/plain.html", makeKey: false)
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: tab.id.uuidString), "browser (\(name))")
+          ctx.expectEqual(b.pageEngine, .webkit, "listed: WebKit (\(name))")
+          try await ctx.waitUntil("the page loaded (\(name))", timeout: 20) { !b.state.isLoading && b.state.documentURL != nil }
+          await ctx.sleep(0.5)
+          let before = pageColourShows(b)
+          ctx.expect(before.map { $0.close(to: pageColour) } ?? false, "the page shows first (\(name))", "\(before.map(String.init(describing:)) ?? "no capture")")
+          b.load(target)
+          try await cardShows(tab, mini, name, offersChromium: name != "bad-host")
+          app.actions.removeTab(tab, canUndo: false)
+          await ctx.sleep(0.3)
+        }
+        // A first load that fails: nothing under the card (the mini-window opens on the down address, listed too).
+        app.preferences.localProjects = false
+        let downHost = try ctx.unwrap(refused.host, "host") + ":" + String(try ctx.unwrap(refused.port, "port"))
+        DRMRouteMatcher.e2eHosts.insert(downHost)
+        let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+        let first = refused.appending(queryItems: [URLQueryItem(name: "via", value: "external-\(UUID().uuidString.prefix(8))")])
+        delegate.open(first)
+        try await ctx.waitUntil("the first load's mini-window", timeout: 5) { app.effects.miniWindowTabs.contains { $0.url == first } }
+        let tab = try ctx.unwrap(app.effects.miniWindowTabs.first { $0.url == first }, "the first load's page")
+        ctx.onCleanup { app.actions.removeTab(tab, canUndo: false) }
+        let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: tab.id.uuidString), "mini-window")
+        ctx.env.registerOwnWindow(mini)
+        try await cardShows(tab, mini, "first-load")
+      }
+
       s.test("a WebKit page's error card: Try Again loads the failed address once the server is back, after a failed first load and after a failed link from a loaded page",
              timeout: 120, requires: web) { ctx in
         let (app, d, w) = try await Self.setUp(ctx, on: true)

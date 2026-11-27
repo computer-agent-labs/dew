@@ -421,7 +421,8 @@ final class TwinErrorPage: NSView {
     // Today's card is the area under the band (`.padding(.top, topInset)` outside it): its size decides the game's offer.
     let card = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     cardArea.frame = card
-    let offersGame = popup == nil && RaccoonGame.offered(code: error.code) && RaccoonGame.fits(card.size)
+    let offersGame = popup == nil && RaccoonGame.offered(code: error.code, inMiniWindow: tab.liveState.miniWindowID != nil)
+      && RaccoonGame.fits(card.size)
     // A Peek's or pop-up's warning is always compact, as today's (`PopupCertificateWarningView`).
     let compact = popup != nil || offersGame && (card.height < 420 || card.width < 360)
     showPlay(offersGame)

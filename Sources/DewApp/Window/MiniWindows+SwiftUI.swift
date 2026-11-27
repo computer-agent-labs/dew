@@ -109,9 +109,10 @@ struct MiniWindowRootView: View {
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .offset(x: pageFrame.minX, y: pageFrame.minY)
         }
-        // A Chromium page Dew can't open (blocked, `DewBlockedPages.h`): Dew's card, as in a pane, over Chromium's error
-        // page and its "Your organization doesn't allow…". Other errors keep Chromium's page, which retries by itself.
-        if let error = tab.liveState.loadError, ErrorPageContent.showsInMiniWindow(code: error.code) {
+        // Dew's card, as in a pane (`ErrorPageContent.showsInMiniWindow`): a WebKit page's every failure (WebKit keeps the
+        // page it had), and a Chromium page Dew can't open (blocked, `DewBlockedPages.h`; a certificate warning) over
+        // Chromium's error page. A Chromium page's other errors keep Chromium's page, which retries by itself.
+        if let error = tab.liveState.loadError, ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) {
           ErrorPageView(tab: tab, error: error)
             .id(error)
             .frame(width: pageFrame.width, height: pageFrame.height)

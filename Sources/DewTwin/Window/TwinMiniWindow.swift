@@ -39,9 +39,10 @@ final class TwinMiniWindowRoot: NSView {
   private var slowPage: TwinSlowPageOverlay?
   /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
   private var protectedVideo: TwinProtectedVideoBar?
-  /// A Chromium page Dew can't open (`ErrorPageContent.showsInMiniWindow`): Dew's card (`TwinErrorPage`, as in a pane)
-  /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
-  /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
+  /// Dew's card (`TwinErrorPage`, as in a pane, `ErrorPageContent.showsInMiniWindow`) for a WebKit page's every failure
+  /// (WebKit keeps the page it had) and a Chromium page Dew can't open, over Chromium's error page and its "Your
+  /// organization doesn't allow…": above "Still waiting…" and under the trouble card. A Chromium page's other errors keep
+  /// Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
   /// "Playing in full screen" over the engine's placeholder while its own window shows the page (WebKit's,
   /// `inEngineFullscreenWindow`): in the page's place, right over it (today's `.overlay` on the page), as in a pane.
@@ -275,15 +276,16 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (a blocked page's or a certificate warning's,
-  /// `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
+  /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
+  /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
-    guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
+    guard let error = tab.liveState.loadState.error,
+          ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
     return error
   }
 
-  /// Dew's error card for a blocked page or a certificate warning (made here, never in a layout pass): over "Still
-  /// waiting…", under the trouble card.
+  /// Dew's error card for a WebKit page's failure, a blocked page or a certificate warning (made here, never in a layout
+  /// pass): over "Still waiting…", under the trouble card.
   private func updateErrorPage() {
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
