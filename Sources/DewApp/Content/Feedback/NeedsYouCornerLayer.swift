@@ -2,12 +2,12 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The cards at a window's top right: the window's own page
-/// questions moved there (a site's permission, camera, opening an app, a device, files, an agent's box) and the needs-you
-/// cards, one look, in their own `NSHostingView` beside the window's root, above the modal layer and under the command layer, as the toast layer is
-/// (`ToastLayer`): a card's change lays out only this layer. It takes clicks and hover only inside the cards'
-/// frames (`NeedsYouHitBox`, as `ToastHitBox`), so a page under it gets every click beside them and none through them;
-/// the engine asks it what a page's mouse event is over (`dewLayerOverContent`).
+/// The cards at a window's top right: the window's own page questions moved
+/// there (a site's permission, camera, opening an app, a device, files, an agent's box) and the needs-you cards, one
+/// look, in their own `NSHostingView` beside the window's root, above the modal layer and under the command
+/// layer, as the toast layer is (`ToastLayer`): a card's change lays out only this layer. It takes clicks and
+/// hover only inside the cards' frames (`NeedsYouHitBox`, as `ToastHitBox`), so a page under it gets every click beside
+/// them and none through them; the engine asks it what a page's mouse event is over (`dewLayerOverContent`).
 @MainActor
 enum NeedsYouCornerLayer {
   static func install(root content: NSView, anchor: NSView?, app: AppState) -> NSView? {
