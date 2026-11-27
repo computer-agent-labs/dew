@@ -200,6 +200,10 @@ extension UISuites {
         try await ctx.waitUntil("the corner gives way to the \(name)", timeout: 3) { frame("card", again) == nil }
         app.modals.remove(id: modal.id)
       }
+      // Taken down as Dew's own uncounted no: three dismissals of the fixtures' site would have Chromium stop it asking
+      // (its embargo), and every fixture shares that site with the next tests.
+      if case .permission(let r, _) = again { r.dismissUnseen() }
+      app.modals.remove(id: again.id)
     }
   }
 }
