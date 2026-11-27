@@ -263,7 +263,9 @@ struct HintCardSurface: View {
         ZStack {
           if let backdrop { Image(nsImage: backdrop).resizable().clipShape(shape) }
           FrameGlass(fill: colorScheme != .dark && lightTintDarken > 0 && !palette.incognito
-                       ? palette.background.darken(by: lightTintDarken, invertInDarkMode: false).rotateHue(by: lightTintHueShift)
+                       ? palette.background.darken(by: lightTintDarken, invertInDarkMode: false)
+                         .rotateHue(by: NeedsYouPlacement.lightTintHueShift(on: palette.background.rgba(for: NSAppearance(named: .aqua)!),
+                                                                            lightTintHueShift))
                        : palette.background, shape: shape,
                      fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : colorScheme == .dark ? nil : lightFillOpacity)
         }

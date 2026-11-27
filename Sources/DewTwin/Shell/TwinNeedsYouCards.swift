@@ -112,7 +112,8 @@ final class TwinCornerSurface: NSView {
       ? (colors.incognito ? InkGlass.glassFillOpacity : dark ? Palette.glassFillOpacity(dark: true) : NeedsYouCornerLook.lightFillOpacity)
       : 1
     let tint = liveGlass && !dark && !colors.incognito
-      ? colors.background.darken(by: NeedsYouCornerLook.lightTintDarken, invertInDarkMode: false).rotateHue(by: NeedsYouCornerLook.lightTintHueShift)
+      ? colors.background.darken(by: NeedsYouCornerLook.lightTintDarken, invertInDarkMode: false)
+        .rotateHue(by: NeedsYouPlacement.lightTintHueShift(on: colors.background.rgba(for: NSAppearance(named: .aqua)!), NeedsYouCornerLook.lightTintHueShift))
       : colors.background
     let fill = tint.opacity(alpha).cgColor(in: appearance)
     let lightHairline: CGColor? = (!liveGlass && !dark) ? NSColor.labelColor.opacity(0.3).cgColor(in: appearance) : nil

@@ -73,6 +73,16 @@ public enum RelativeTimeCopy {
 /// bottom inset or the first composer under it (`ToastPlacement`'s areas), whichever is higher.
 public enum NeedsYouPlacement {
   public static let width: CGFloat = 350
+
+  /// How far apart a background's brightest and dimmest channel may be and still count as near-neutral (the light theme's
+  /// warm white is 0.02).
+  public static let neutralSpread = 0.04
+
+  /// The light glass's tint turns `shift` toward cream only on a near-neutral background: a Magic or coloured theme's
+  /// tint keeps its own hue, the glass tinted with the background (the Magic rule).
+  public static func lightTintHueShift(on background: RGBA, _ shift: Double) -> Double {
+    Swift.max(background.r, background.g, background.b) - Swift.min(background.r, background.g, background.b) <= neutralSpread ? shift : 0
+  }
   public static let inset: CGFloat = 12
   public static let gap: CGFloat = 8
 
