@@ -21,10 +21,13 @@ extension DewCommands {
     let tabID: UUID?
   }
 
-  /// Every question open, in every window: the front window's first, the top one of each first.
+  /// Every question open, in every window: the front window's first, the top one of each first (its centred cards, then
+  /// its corner cards, newest first).
   func openQuestions(_ app: AppState) -> [OpenQuestion] {
     questionPresenters(app).flatMap { presenter in
-      presenter.stack.reversed().map { OpenQuestion(modal: $0, presenter: presenter, tabID: presenter.asker(of: $0)) }
+      (presenter.stack.reversed() + presenter.corner.reversed()).map {
+        OpenQuestion(modal: $0, presenter: presenter, tabID: presenter.asker(of: $0))
+      }
     }
   }
 

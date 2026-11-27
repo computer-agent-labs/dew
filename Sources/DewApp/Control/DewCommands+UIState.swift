@@ -54,7 +54,7 @@ extension DewCommands {
       topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
       rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
       commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
-      modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
+      modal: modal, questions: questionPresenters(app).flatMap(\.all).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
       focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
   }

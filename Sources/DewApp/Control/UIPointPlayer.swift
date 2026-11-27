@@ -84,7 +84,8 @@ final class UIPointPlayer {
   func agentName(of key: AgentCallerKey) -> String? { looks[key]?.agent }
 
   static func isAsking(_ app: AppState) -> Bool {
-    let personOnly = app.modals.stack.contains { modal in
+    // Centred or in the corner.
+    let personOnly = app.modals.all.contains { modal in
       if modal.isAgentQuestion || modal.isPermissionPrompt { return true }
       if case .setupPreview = modal { return true }
       return false

@@ -222,7 +222,7 @@ final class NeedsYou {
   var entries: [Entry] { heldEntries + liveAsks().map(\.entry) }
 
   private var heldEntries: [Entry] {
-    held.stack.compactMap { modal in
+    held.all.compactMap { modal in
       guard let info = heldInfo[modal.id] else { return nil }
       return Entry(id: Self.heldEntryID(modal.id), kind: .heldPage, created: info.created, agent: "Dew Agent", task: info.task,
                    need: "\(info.site) wants \(info.wants)", site: (heldTab(info)?.url), tabID: info.tabID, modalID: modal.id)
@@ -312,7 +312,7 @@ final class NeedsYou {
   /// The held page question a card answers, while it's still held.
   func heldModal(_ entry: Entry) -> ModalPresenter.Modal? {
     guard let id = entry.modalID else { return nil }
-    return held.stack.first { $0.id == id }
+    return held.all.first { $0.id == id }
   }
 
   /// What another agent's input hears when it presses a card's answer (as on a page's question, `AgentPresence`).
@@ -400,7 +400,7 @@ final class NeedsYou {
   /// The questions a held question's page asked, in whichever presenter they are now (`automatic`: Dew's own ending).
   private func settleHeld(where matches: (Held) -> Bool) {
     for presenter in presenters {
-      for modal in presenter.stack {
+      for modal in presenter.all {
         guard let info = heldInfo[modal.id], matches(info) else { continue }
         settleAutomatically(modal, from: presenter)
       }
@@ -472,9 +472,9 @@ final class NeedsYou {
     }?.modals
   }
 
-  /// Held questions whose page is on screen now go into that window as its page's card (the centred card).
+  /// Held questions whose page is on screen now go into that window as its page's card, at its top right.
   private func reveal() {
-    for modal in held.stack {
+    for modal in held.all {
       guard let info = heldInfo[modal.id], let tab = heldTab(info), let presenter = shownPresenter(of: tab) else { continue }
       held.remove(id: modal.id)
       presenter.present(modal, for: info.tabID)
@@ -486,7 +486,7 @@ final class NeedsYou {
   /// held kind, of a running job's page, go back to the list unanswered, before the rest are answered.
   func holdQuestions(of tabIDs: Set<UUID>, from presenter: ModalPresenter) {
     guard !tabIDs.isEmpty, let jobs = AppExtras.needsYouAgents, let services else { return }
-    for modal in presenter.stack where Self.holds(modal) && presenter.isPageQuestion(modal) {
+    for modal in presenter.all where Self.holds(modal) && presenter.isPageQuestion(modal) {
       guard let tabID = presenter.asker(of: modal), tabIDs.contains(tabID), let tab = services.library.tab(withID: tabID),
             let job = jobs.runningJobID(of: tab, services: services) else { continue }
       moveToHeld(modal, tab: tab, job: job, from: presenter)
@@ -498,7 +498,7 @@ final class NeedsYou {
   private func holdUnseen() {
     guard let services, let jobs = AppExtras.needsYouAgents else { return }
     for presenter in presenters where presenter !== held {
-      for modal in presenter.stack where Self.holds(modal) && presenter.isPageQuestion(modal) {
+      for modal in presenter.all where Self.holds(modal) && presenter.isPageQuestion(modal) {
         guard let tabID = presenter.asker(of: modal), let tab = services.library.tab(withID: tabID),
               let job = jobs.runningJobID(of: tab, services: services),
               jobs.isUnseenJobPage(tab, services: services) else { continue }
@@ -524,16 +524,20 @@ final class NeedsYou {
     settleAutomatically(modal, from: held)
   }
 
-  /// A held question's ✕ or Don't allow in its card: the person's own answer, as on its page.
-  func answeredInCard(_ modal: ModalPresenter.Modal) {
+  /// A held question's ✕ or an answer in its card: the person's own, as on its page. False: it isn't held any more
+  /// (it moved into its page's window, or ended), so nothing is answered from the card (only once, through its owner).
+  @discardableResult
+  func answeredInCard(_ modal: ModalPresenter.Modal) -> Bool {
+    guard held.owns(modal.id) else { return false }
     held.remove(id: modal.id)
+    return true
   }
 
   // MARK: Keeping up with the screen
 
   /// A window's panes changed (`AppState.refreshDisplayedTabs`): worked out again when there's something to show.
   func panesChanged() {
-    guard !held.stack.isEmpty || !firstSeen.isEmpty else { return }
+    guard !held.all.isEmpty || !firstSeen.isEmpty else { return }
     refreshSoon()
   }
 
@@ -572,7 +576,7 @@ final class NeedsYou {
     reveal()
     holdUnseen()
     // Facts of questions no presenter holds any more (the engine closed one) go.
-    let live = Set(presenters.flatMap(\.stack).map(\.id))
+    let live = Set(presenters.flatMap(\.all).map(\.id))
     for (id, info) in heldInfo where !live.contains(id) {
       heldInfo[id] = nil
       removeNotification(info)

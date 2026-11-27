@@ -102,6 +102,10 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [CGRect(x: 260, y: 600, width: 300, height: 96), .zero]), column.height)
     // A focus-mode window (no top bar): under the pages' own top.
     XCTAssertEqual(NeedsYouPlacement.column(window: window, topBar: .zero, pages: CGRect(x: 8, y: 8, width: 1384, height: 884)).minY, 20)
+    // A mini-window: at its page's top right, 350 wide while the page has room, else its width less 24.
+    XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 600, height: 400)),
+                   CGRect(x: 600 - 12 - 350, y: 42, width: 350, height: 376))
+    XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 300, height: 400)).width, 276)
   }
 
   func testToastDepthAtRest() {

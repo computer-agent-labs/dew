@@ -121,7 +121,11 @@ struct MediaCaptureModalView: View {
 
   /// What macOS keeps from Dew of this request, said under the list: an Allow then opens System Settings on that switch
   /// (`PermissionGuide`) and the site gets it once it's on.
-  private var macOSNote: String? {
+  private var macOSNote: String? { Self.macOSNote(for: request) }
+
+  /// The note for `request` (the corner card's too, `NeedsYouCornerView`).
+  static func macOSNote(for request: any MediaCaptureRequest) -> String? {
+    let isScreenShare = PromptCopy.isScreenShare(request.kinds)
     // The whole request's, not only what is asked here: an Allow leads to System Settings for a camera the site already
     // has, too (`MediaCaptureRequest.macOSTurnedOff`).
     let kinds = request.kinds

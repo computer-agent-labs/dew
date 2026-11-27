@@ -193,6 +193,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       // Defensively mount any overlay whose state became active before this controller attached.
       if !app.toasts.toasts.isEmpty { ensureToastLayer() }
       if app.modals.current != nil { ensureModalLayer() }
+      if !app.modals.corner.isEmpty { ensureCornerLayer() }
       if app.isCommandModalShowing || app.commandSystem?.env.recentPages.isVisible == true { ensureCommandLayer() }
       if app.displayedPrimaryTab?.dewPage == .findTheRaccoon || app.displayedSecondaryTab?.dewPage == .findTheRaccoon {
         ensureRaccoonLayer()

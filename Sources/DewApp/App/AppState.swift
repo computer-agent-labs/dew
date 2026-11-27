@@ -268,7 +268,8 @@ final class AppState {
     self.activeApplet = activeApplet
 
     toasts.onPost = { [weak self] in self?.ensureOverlayLayer?(.toast) }
-    modals.onPresent = { [weak self] in self?.ensureOverlayLayer?(.modal) }
+    // A corner card (a page's permission, an agent's box) shows in the corner layer, not the modal layer.
+    modals.onPresent = { [weak self] corner in self?.ensureOverlayLayer?(corner ? .corner : .modal) }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }

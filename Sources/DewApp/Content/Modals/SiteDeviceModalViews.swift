@@ -37,12 +37,16 @@ struct DeviceChooserModalView: View {
   }
 
   /// Chromium's title names the site by its origin ("http://127.0.0.1:8080 wants to connect"): without the scheme.
-  private var title: String {
+  private var title: String { Self.title(state) }
+
+  static func title(_ state: DeviceChooserState) -> String {
     for scheme in ["https://", "http://"] where state.title.hasPrefix(scheme) { return String(state.title.dropFirst(scheme.count)) }
     return state.title
   }
 
-  private var note: String? {
+  private var note: String? { Self.note(state) }
+
+  static func note(_ state: DeviceChooserState) -> String? {
     if state.notAllowed { return "Bluetooth is off for Dew in System Settings › Privacy & Security › Bluetooth." }
     if state.adapterOff { return "Bluetooth is off on this Mac." }
     return nil
@@ -50,10 +54,21 @@ struct DeviceChooserModalView: View {
 
   /// What the chooser says when it has no list to show (Bluetooth off, nothing found yet): the card's own text, centred
   /// under the title as every Dew prompt's one-line message is (`ContentModalCard`'s `text`).
-  private var message: String? {
-    if let note { return note }
+  private var message: String? { Self.message(state) }
+
+  static func message(_ state: DeviceChooserState) -> String? {
+    if let note = note(state) { return note }
     guard state.options.isEmpty else { return nil }
     return state.isScanning ? state.scanningLabel : state.noOptionsText
+  }
+
+  /// A choice stays on its device when the list changes around it, or the device's signal or pairing does (Chromium
+  /// names repeated devices apart).
+  static func keep(_ selected: Set<Int>, from previous: [DeviceChooserState.Option], in state: DeviceChooserState) -> Set<Int> {
+    Set(selected.compactMap { index in
+      guard index < previous.count else { return nil }
+      return state.options.firstIndex { $0.name == previous[index].name }
+    })
   }
 
   var body: some View {
@@ -98,12 +113,7 @@ struct DeviceChooserModalView: View {
   private func refresh() {
     let previous = state.options
     state = request.state
-    // A choice stays on its device when the list changes around it, or the device's signal or pairing does
-    // (Chromium names repeated devices apart).
-    selected = Set(selected.compactMap { index in
-      guard index < previous.count else { return nil }
-      return state.options.firstIndex { $0.name == previous[index].name }
-    })
+    selected = Self.keep(selected, from: previous, in: state)
   }
 
   /// ↑ / ↓ pick the device above / below (the first or last when none is picked).
@@ -120,6 +130,18 @@ struct DeviceChooserModalView: View {
   }
 
   private func row(_ index: Int, _ option: DeviceChooserState.Option) -> some View {
+    DeviceChooserRow(index: index, option: option, state: state, selected: $selected)
+  }
+}
+
+/// One device in a chooser's list: a click picks it (or adds it, where several may be picked).
+struct DeviceChooserRow: View {
+  let index: Int
+  let option: DeviceChooserState.Option
+  let state: DeviceChooserState
+  @Binding var selected: Set<Int>
+
+  var body: some View {
     let isSelected = selected.contains(index)
     return Button {
       guard !state.isPrompt else { return }
@@ -160,12 +182,12 @@ struct FileAccessModalView: View {
     onDismiss()
   }
 
-  private var site: String { PromptCopy.host(question.origin) }
-  private var name: String { question.files.first?.name ?? "this file" }
-  private var isFolder: Bool { question.files.first?.isDirectory ?? question.isDirectory }
-  private var wantsWrite: Bool { question.files.contains { $0.access != .read } }
+  var site: String { PromptCopy.host(question.origin) }
+  var name: String { question.files.first?.name ?? "this file" }
+  var isFolder: Bool { question.files.first?.isDirectory ?? question.isDirectory }
+  var wantsWrite: Bool { question.files.contains { $0.access != .read } }
 
-  private var title: String {
+  var title: String {
     switch question.kind {
     case .access: return wantsWrite ? "Let \(site) edit \(isFolder ? "files" : "“\(name)”")?" : "Let \(site) view files?"
     case .restore: return "Let \(site) open its files again?"
@@ -174,7 +196,7 @@ struct FileAccessModalView: View {
     }
   }
 
-  private var text: String {
+  var text: String {
     switch question.kind {
     case .access:
       if isFolder && wantsWrite { return "It can make changes to files in “\(name)” until you close its pages." }
@@ -188,7 +210,7 @@ struct FileAccessModalView: View {
     }
   }
 
-  private var buttons: [ContentModalButton] {
+  var buttons: [ContentModalButton] {
     switch question.kind {
     case .access:
       return [ContentModalButton(title: wantsWrite ? "Allow edits" : "Allow", role: .mainAction) { respond(.allow) },
@@ -206,7 +228,7 @@ struct FileAccessModalView: View {
     }
   }
 
-  private var icon: String {
+  var icon: String {
     switch question.kind {
     case .dangerousFile, .restrictedFolder: return "exclamationmark.triangle.fill"
     default: return isFolder ? "folder.fill" : "doc.fill"

@@ -79,20 +79,56 @@ final class ModalPresenter {
     var isPopup: Bool { if case .popup = self { return true } else { return false } }
   }
 
-  private(set) var stack: [Modal] = []
-  var current: Modal? { stack.last }
+  /// Every question this presenter owns, oldest first: the centred ones (`stack`) and the corner ones (`corner`).
+  private(set) var all: [Modal] = []
+  /// The ids of the questions shown at the window's top right instead of centred: decided as each is presented
+  /// (`showsInCorner`).
+  private var cornerIDs: Set<String> = []
+  /// The centred cards, oldest first: what the modal layer draws, its backdrop, mouse shield and keys read.
+  var stack: [Modal] { all.filter { !cornerIDs.contains($0.id) } }
+  /// The cards at the window's top right, oldest first (`NeedsYouCornerView` draws them, newest on top).
+  var corner: [Modal] { all.filter { cornerIDs.contains($0.id) } }
+  /// The centred card on top: a corner card is never "the" modal (no dim, no key handling).
+  var current: Modal? { all.last { !cornerIDs.contains($0.id) } }
   /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`), so a page's questions can
   /// follow it between the main window and its mini-window (`take(for:)`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
 
-  /// Called when a modal is presented so deferred overlay layers can mount on demand.
-  @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+  /// Called when a modal is presented so deferred overlay layers can mount on demand (`corner`: it shows in the corner
+  /// layer, not the modal layer).
+  @ObservationIgnored var onPresent: (@MainActor (_ corner: Bool) -> Void)?
+
+  /// The kinds that show at the top right: a site's permission, camera / microphone, opening another app, a device
+  /// chooser, a question about files, and the agent boxes. A JS dialog, a sign-in, a passkey, a confirmation, a pop-up,
+  /// What's New and the setup preview stay centred.
+  static func movesToCorner(_ modal: Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .agentPermission, .agentSwitch, .agentFiles: return true
+    default: return false
+    }
+  }
+
+  /// `modal` shows in the corner when presented for `tabID`: a kind that moves, not asked while a pop-up of its page is up
+  /// (a pop-up's or Peek's questions stay on their surface).
+  private func showsInCorner(_ modal: Modal, for tabID: UUID?) -> Bool {
+    guard Self.movesToCorner(modal) else { return false }
+    guard let tabID else { return true }
+    return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
+  }
+
+  /// `modal` is one of this presenter's corner cards.
+  func isInCorner(_ modal: Modal) -> Bool { cornerIDs.contains(modal.id) }
+
+  /// `id` is one of this presenter's questions, centred or in the corner (an answer re-checks its question is still open).
+  func owns(_ id: String) -> Bool { all.contains { $0.id == id } }
 
   func present(_ modal: Modal, for tabID: UUID? = nil) {
-    onPresent?()
-    stack.removeAll { $0.id == modal.id }
-    stack.append(modal)
-    askers = askers.filter { id, _ in stack.contains { $0.id == id } }
+    let corner = showsInCorner(modal, for: tabID)
+    onPresent?(corner)
+    all.removeAll { $0.id == modal.id }
+    all.append(modal)
+    if corner { cornerIDs.insert(modal.id) } else { cornerIDs.remove(modal.id) }
+    prune()
     askers[modal.id] = tabID
     // A dialog its page no longer waits for (it went to another site or closed) goes, from wherever it shows now.
     // So do a device chooser and a file question (the page went away, or to another site).
@@ -114,18 +150,40 @@ final class ModalPresenter {
     }
   }
 
+  /// The facts of questions no longer here go.
+  private func prune() {
+    let ids = Set(all.map(\.id))
+    askers = askers.filter { ids.contains($0.key) }
+    cornerIDs.formIntersection(ids)
+  }
+
+  /// The centred card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.
   func dismiss() {
-    guard let top = stack.popLast() else { return }
+    guard let index = all.lastIndex(where: { !cornerIDs.contains($0.id) }) else { return }
+    let top = all.remove(at: index)
+    prune()
+    Self.answerDefault(top)
+  }
+
+  /// The newest question, centred or in the corner, answered its safe default (test clean-ups).
+  func dismissNewest() {
+    guard let top = all.popLast() else { return }
+    prune()
     Self.answerDefault(top)
   }
 
   /// Removes without answering (the answer was already given).
-  func remove(id: String) { stack.removeAll { $0.id == id } }
+  func remove(id: String) {
+    all.removeAll { $0.id == id }
+    prune()
+  }
 
-  /// Removes `tabID`'s questions (all of them for nil) without answering: the caller settles each modal.
+  /// Removes `tabID`'s questions (all of them for nil), centred and corner, without answering: the caller settles each
+  /// modal.
   func take(for tabID: UUID? = nil) -> [Modal] {
-    let taken = stack.filter { tabID == nil || asker(of: $0) == tabID }
-    stack.removeAll { modal in taken.contains { $0.id == modal.id } }
+    let taken = all.filter { tabID == nil || asker(of: $0) == tabID }
+    all.removeAll { modal in taken.contains { $0.id == modal.id } }
+    prune()
     return taken
   }
 
@@ -138,15 +196,16 @@ final class ModalPresenter {
     default: return false
     }
     guard let asker = askers[modal.id] else { return false }
-    return !stack.contains { if case .popup(_, let source) = $0 { return source == asker } else { return false } }
+    return !all.contains { if case .popup(_, let source) = $0 { return source == asker } else { return false } }
   }
 
   /// The page questions (`isPageQuestion`) of these pages (they left the screen: another page or workspace was gone
-  /// to), answered as a click beside them is.
+  /// to), answered as a click beside them is, centred or in the corner.
   func dismissQuestions(of tabIDs: Set<UUID>) {
-    let gone = stack.filter { modal in isPageQuestion(modal) && askers[modal.id].map(tabIDs.contains) == true }
+    let gone = all.filter { modal in isPageQuestion(modal) && askers[modal.id].map(tabIDs.contains) == true }
     guard !gone.isEmpty else { return }
-    stack.removeAll { modal in gone.contains { $0.id == modal.id } }
+    all.removeAll { modal in gone.contains { $0.id == modal.id } }
+    prune()
     gone.forEach(Self.answerDefault)
   }
 
@@ -155,14 +214,15 @@ final class ModalPresenter {
   /// shows again (`AppEffects.unseenPopup(of:)`). Returns whether any went.
   @discardableResult
   func hidePopups(of tabIDs: Set<UUID>) -> Bool {
-    let before = stack.count
-    stack.removeAll { if case .popup(_, let source) = $0 { return tabIDs.contains(source) } else { return false } }
-    return stack.count != before
+    let before = all.count
+    all.removeAll { if case .popup(_, let source) = $0 { return tabIDs.contains(source) } else { return false } }
+    prune()
+    return all.count != before
   }
 
   /// The alert, confirm or prompt `tabID`'s page is waiting on.
   func jsDialog(of tabID: UUID) -> Modal? {
-    stack.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
+    all.first { if case .jsDialog = $0 { return askers[$0.id] == tabID } else { return false } }
   }
 
   /// The page that asked (a popup's: its opener).
@@ -172,17 +232,19 @@ final class ModalPresenter {
   }
 
   func dismissPopup(browserID: BrowserID) {
-    stack.removeAll { if case .popup(let b, _) = $0 { return b.id == browserID } else { return false } }
+    all.removeAll { if case .popup(let b, _) = $0 { return b.id == browserID } else { return false } }
+    prune()
   }
 
   /// `popup` is among these questions.
   func holds(_ popup: any BrowserHandle) -> Bool {
-    stack.contains { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
+    all.contains { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
   }
 
   /// By identity (a closing handle's `id` may already have changed).
   func dismissPopup(_ popup: any BrowserHandle) {
-    stack.removeAll { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
+    all.removeAll { if case .popup(let b, _) = $0 { return b === popup } else { return false } }
+    prune()
   }
 
   /// Dropping a prompt answers the safe default (cancel / deny).

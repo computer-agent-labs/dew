@@ -861,7 +861,7 @@ extension DewCommands {
         items.append(Self.modalName(modal, shown: app.commandSystem?.env.modals.shownPreferencesCategory))
       }
     }
-    items += questionPresenters(app).flatMap(\.stack).map { "question: \(Self.questionName($0))" }
+    items += questionPresenters(app).flatMap(\.all).map { "question: \(Self.questionName($0))" }
     items += app.toasts.visibleToasts.map { "toast: \($0.title)" }
     items += openMenus.map { "menu: \($0.title.isEmpty ? "(untitled)" : $0.title)" }
     return items
@@ -1525,7 +1525,14 @@ extension DewCommands {
     let verb = args.positionals.first?.lowercased()
     let held = app.services.needsYou.held
     // A held question is in no window: never "on top" (an accept mustn't find it by being first).
-    let onTop = open.first { $0.presenter !== held && $0.presenter.current?.id == $0.modal.id }
+    let centred = open.first { $0.presenter !== held && $0.presenter.current?.id == $0.modal.id }
+    // With no centred card up in its window, the newest corner card is on top; a bare `dew dialog ask`
+    // takes the newest one it can put to the person (a device chooser or a file question it can't, `askAboutPrompt`).
+    let corner = open.first { question in
+      question.presenter !== held && question.presenter.current == nil && question.presenter.isInCorner(question.modal)
+        && (verb != "ask" || Self.canPutToPerson(question.modal))
+    }
+    let onTop = centred ?? corner
     // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
@@ -1548,7 +1555,7 @@ extension DewCommands {
       }
       try await requireAgentAccess(toQuestion: top, in: modals)
       // That one, by id, where it is now (it may have moved into its page's window meanwhile).
-      guard modals.stack.contains(where: { $0.id == top.id }) else { throw Failure("it isn't held any more: \(name)") }
+      guard modals.owns(top.id) else { throw Failure("it isn't held any more: \(name)") }
       app.services.needsYou.dismissFromCommandLine(top)
       return Output("dismissed: \(name)")
     }
@@ -1584,7 +1591,7 @@ extension DewCommands {
     // Answering a page's question acts on the page: it waits for a page the person has, and then the question may be
     // theirs to have answered.
     if verb != nil, let asker = modals.asker(of: top), let summary = app.tab(asker), try await waitForPerson(summary) != nil,
-       !modals.stack.contains(where: { $0.id == top.id }) {
+       !modals.owns(top.id) {
       throw Failure("the person answered it while they had the page: \(name)")
     }
     switch verb {
@@ -1628,6 +1635,14 @@ extension DewCommands {
       return Output("pressed \(button.title)")
     default:
       throw Failure("usage: \(Self.dialogUsage)", code: 2)
+    }
+  }
+
+  /// `dew dialog ask` can put this question to the person: a site's permission, camera or microphone (`askAboutPrompt`).
+  static func canPutToPerson(_ modal: ModalPresenter.Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture: return true
+    default: return false
     }
   }
 

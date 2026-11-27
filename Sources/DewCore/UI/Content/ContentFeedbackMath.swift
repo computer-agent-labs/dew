@@ -68,10 +68,6 @@ public enum RelativeTimeCopy {
   }
 }
 
-/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
-/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
-/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
-/// column, not the window.
 /// Where needs-you cards sit: a column at the window's top right,
 /// under the top bar, its trailing edge `inset` inside the pages' (the main and side cards), as tall as reaches the window's
 /// bottom inset or the first composer under it (`ToastPlacement`'s areas), whichever is higher.
@@ -88,6 +84,13 @@ public enum NeedsYouPlacement {
     return CGRect(x: trailing - width, y: top, width: width, height: max(0, size.height - top - inset))
   }
 
+  /// The column in a mini-window: at its page's top right, `inset` inside it, at most the page's width less two
+  /// insets wide.
+  public static func miniWindowColumn(page: CGRect) -> CGRect {
+    let width = min(Self.width, max(0, page.width - 2 * inset))
+    return CGRect(x: page.maxX - inset - width, y: page.minY + inset, width: width, height: max(0, page.height - 2 * inset))
+  }
+
   /// How tall the cards may be in `column`: to its bottom, or `gap` above the top of the highest area under its top
   /// that it would cover (a composer the cards never cover; `scrolling inside when taller`).
   public static func height(in column: CGRect, avoiding: [CGRect]) -> CGFloat {
@@ -97,6 +100,10 @@ public enum NeedsYouPlacement {
   }
 }
 
+/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
+/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
+/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
+/// column, not the window.
 public enum ToastPlacement {
   /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
   /// suggestion chips above it, while they show: one area, so a toast never sits between them).

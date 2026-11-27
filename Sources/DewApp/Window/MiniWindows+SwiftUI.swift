@@ -193,14 +193,11 @@ struct MiniWindowRootView: View {
             .offset(x: pageFrame.minX, y: pageFrame.minY)
             .allowsHitTesting(commandModalShowing)
         }
-        // Needs-you cards at the page's top right while this is the key window: the main window's corner view,
-        // at most the page's width less 24.
-        NeedsYouCornerView(host: .miniWindow(tab.id),
-                           area: CGRect(x: pageFrame.minX, y: pageFrame.minY + NeedsYouCornerView.trailingInset,
-                                        width: pageFrame.width - NeedsYouCornerView.trailingInset,
-                                        height: max(0, pageFrame.height - 2 * NeedsYouCornerView.trailingInset)),
-                           yields: pageQuestionShowing || commandModalShowing,
-                           width: min(NeedsYouCornerView.width, max(0, pageFrame.width - 24)))
+        // The page's own corner cards (a site's permission and co.), and needs-you cards while this is
+        // the key window: the main window's corner view at the page's top right, at most the page's width less 24.
+        let column = NeedsYouPlacement.miniWindowColumn(page: pageFrame)
+        NeedsYouCornerView(host: .miniWindow(tab.id), area: column, yields: pageQuestionShowing || commandModalShowing,
+                           width: column.width, presenter: modals)
           .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
         // own then), so "Copied link" and co. show where the click was.
@@ -214,7 +211,7 @@ struct MiniWindowRootView: View {
         // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
         // Uses the same observable visibility rule as `MiniWindowController.canShowOverlayTip`.
         let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !pageQuestionShowing && !commandModalShowing && !window.showWorkspaceList
-          && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
+          && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty && modals.corner.isEmpty
         if window.showsTip, canShowTip {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)

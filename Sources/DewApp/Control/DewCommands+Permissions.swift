@@ -137,7 +137,7 @@ extension DewCommands {
       try await requireAgentAccess(toSite: AgentSite.site(of: origin))
     }
     // The answer is still wanted (the person may have answered while the agent waited).
-    guard presenter.stack.contains(where: { $0.id == modal.id }) else { throw Failure("that question was answered meanwhile") }
+    guard presenter.owns(modal.id) else { throw Failure("that question was answered meanwhile") }
   }
 
   /// What a window's screenshot shows: its pages (main, and the split screen's side) and the popups and Peeks over them.

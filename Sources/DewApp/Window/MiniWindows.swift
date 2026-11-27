@@ -675,7 +675,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// covered by a prompt, modal, or workspace picker.
   var canShowOverlayTip: Bool {
     guard let tab else { return false }
-    return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList
+    // Nor while a corner card shows over the page's top right.
+    return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList && modals.corner.isEmpty
   }
 
   var isShowingIntroTip: Bool { state.showsTip && canShowOverlayTip }
