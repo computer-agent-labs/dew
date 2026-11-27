@@ -784,7 +784,7 @@ final class NeedsYouBelow: NSView, TwinCornerPart {
     // Why an answer didn't go: the card's own (`problems`), or its outside prompt's lasting row (A11).
     let id = entry.id
     let promptProblem = AppExtras.needsYouAgents?.promptProblem(entry, needsYou: needsYou)
-    let words: () -> String? = { [weak needsYou] in needsYou?.problems[id] ?? promptProblem?() }
+    let words: @MainActor @Sendable () -> String? = { [weak needsYou] in needsYou?.problems[id] ?? promptProblem?() }
     showProblem(here ? words() : nil)
     observation = TwinObservation(value: words, changed: { [weak self] _ in
       guard let self, here else { return }

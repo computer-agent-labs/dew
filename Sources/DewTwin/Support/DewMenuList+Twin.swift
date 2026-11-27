@@ -13,6 +13,15 @@ enum DewMenuList {
   static let maxHeight: CGFloat = 360
   /// The sidebar's pill corners, less the 6 pt the rows sit in from the list's edge.
   static let rowRadius: CGFloat = Metrics.tabRowCornerRadius - 2
+  /// A whole-rows list's widest: a corner card's width.
+  static let wholeRowsMaxWidth: CGFloat = 350
+  /// Room kept from the screen's visible edges.
+  static let screenMargin: CGFloat = 12
+
+  /// A whole-rows list's widest on the screen now: `wholeRowsMaxWidth`, less where the screen's visible frame is narrower.
+  @MainActor static func wholeRowsWidth(on screen: NSScreen? = NSScreen.main) -> CGFloat {
+    min(wholeRowsMaxWidth, (screen?.visibleFrame.width ?? wholeRowsMaxWidth + 2 * screenMargin) - 2 * screenMargin)
+  }
 }
 
 /// The rows Dew's list draws from its items, and how the keys move through them (DewCore's `DewMenuListRows`, which
