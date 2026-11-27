@@ -947,6 +947,9 @@ final class DewPopoverFrameView: NSView {
     } else {
       mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
     }
+    // The glass cuts itself once, by its layers' flips then; cut before the window held them all, it stayed upside down
+    // under a right-way-up content (a pale band over the tip, the body's rounded top a tip's length high).
+    glass.recutIfTurned()
     light.frame = drawn
     edge.frame = drawn
     edge.path = drawnPath
