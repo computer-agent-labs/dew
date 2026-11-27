@@ -583,6 +583,55 @@ extension UISuites {
       _ = w
     }
 
+    // Found in the AppKit app: ⌥⌘N's card opened with its left edge cut straight. The panel's view laid
+    // the card out against the panel's size from before the panel took the card's (the 560 pt it's made at), and nothing
+    // laid it out again, so the card sat past the panel's left edge. The card is whole in the panel at its first showing
+    // (the panel at the size it's made at) and at the next (the size the last one left): the shadow's room left of it,
+    // 12 pt from the panel's top-right corner.
+    s.test("mini-window: ⌥⌘N's card sits whole in its panel, first showing and next, light and dark",
+           requires: [.shellDriver]) { ctx in
+      _ = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let look = NSApp.appearance
+      ctx.onCleanup {
+        delegate.quickSearch.hide()
+        NSApp.appearance = look
+      }
+      let inset = QuickSearchPanel.cornerInset
+      for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearance)
+        await ctx.sleep(0.4)
+        for showing in ["first", "next"] {
+          if showing == "first", let panel = delegate.quickSearch.window {
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: CGSize(width: QuickSearchPanel.barWidth, height: QuickSearchPanel.fieldHeight)),
+                           display: false)
+          }
+          delegate.showQuickSearch(personAsked: true)
+          try await ctx.waitUntil("the bar shows (\(showing), \(name))", timeout: 3) {
+            delegate.quickSearch.isShown && system.env.modals.modal?.isQuickSearch == true
+          }
+          let panel = try ctx.unwrap(delegate.quickSearch.window, "panel")
+          ctx.env.registerOwnWindow(panel)
+          // Its rows in, the panel at the card's size.
+          await ctx.sleep(0.6)
+          let content = try ctx.unwrap(panel.contentView, "the panel's view").bounds
+          let card = try ctx.unwrap(E2EViewFrames.frames("lazySearch.card", in: panel).first, "the card (\(showing), \(name))")
+          let detail = "card \(NSStringFromRect(card)), panel's view \(NSStringFromRect(content)), panel \(NSStringFromRect(panel.frame))"
+          ctx.log("\(showing), \(name): \(detail)")
+          ctx.expect(abs(card.minX - QuickSearchPanel.shadowRoom) < 1, "the shadow's room left of the card (\(showing), \(name))", detail)
+          ctx.expect(abs(content.maxX - inset - card.maxX) < 1 && abs(content.maxY - inset - card.maxY) < 1,
+                     "the card 12 pt from the panel's top-right corner (\(showing), \(name))", detail)
+          ctx.expect(content.insetBy(dx: -0.5, dy: -0.5).contains(card), "the card whole in the panel (\(showing), \(name))", detail)
+          ctx.capture(panel, "quick-search-card-\(showing)-\(name)")
+          delegate.quickSearch.hide()
+          try await ctx.waitUntil("the bar closes (\(showing), \(name))", timeout: 3) {
+            !delegate.quickSearch.isShown && system.env.modals.modal == nil
+          }
+        }
+      }
+    }
+
     s.test("mini-window: ⌥⌘N's bar takes the keyboard over another app without bringing Dew forward; a click away closes it",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
