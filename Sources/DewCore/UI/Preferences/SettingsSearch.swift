@@ -121,7 +121,7 @@ public enum SettingsSearch {
                         keywords: "site card website access", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
-                        subtitle: "Only where you asked Dew to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask.",
+                        subtitle: DewAgentSignInSettings.switchSubtitle,
                         keywords: "login sign in password touch id", revealedBy: "preferences.find.auto-mode"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Let Dew Agent coordinate my agents", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,

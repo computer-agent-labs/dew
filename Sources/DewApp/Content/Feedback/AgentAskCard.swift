@@ -45,6 +45,9 @@ struct AgentAskCard: View {
   var titleFits = false
   /// `ContentModalCard.footer`: a switch row under the buttons.
   var footer: ContentModalSwitch?
+  /// An inline card's quiet line under its buttons: a question about later cards and its two answers (a sign-in card's
+  /// "Let auto mode allow sign-ins you ask for?"). The card's own answer stays its buttons'.
+  var offer: AgentAskOffer?
   /// The card's icon: a raised hand, or a site card's site (its favicon, else a globe).
   var icon: ContentModalIcon = .icon("hand.raised.fill")
   /// The icon's colour when it isn't the agent's (a site card's globe: neutral, the site's own place).
@@ -345,6 +348,7 @@ struct AgentAskCard: View {
         }
         .padding(.top, 4)
       }
+      if let offer { offerLine(offer) }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(bare ? 0 : 14)
@@ -422,6 +426,46 @@ struct AgentAskCard: View {
       .e2eFrame("agent.ask.infoText")
   }
 
+  /// `offer`: under a dashed line, as a ticket's tear (1 pt, 3 on and 3 off, the primary at 10 %), its question (12 pt,
+  /// the primary at 72 %), then at the trailing end its switch (small, the accent while on, as Settings' switches, design rule K21) and its ✕
+  /// (11 pt, the chat's `.tabAction` icon button). The question wraps before the switch moves.
+  // Design exception A5, K3: an offer about later cards is a line of its own, not in Allow's ⌄, and its answers a
+  // switch and a ✕, not a second row of 128 pt buttons (design rule X11).
+  private func offerLine(_ offer: AgentAskOffer) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      AgentAskTearLine()
+        .stroke(Color.primary.opacity(0.1), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        .frame(height: 1)
+        .accessibilityHidden(true)
+      HStack(alignment: .center, spacing: 10) {
+        Text(verbatim: offer.text)
+          .font(.system(size: 12))
+          .foregroundStyle(Color.primary.opacity(0.72))
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .e2eFrame("agent.ask.offer.text")
+        Toggle(isOn: Binding(get: { offer.isOn }, set: { offer.setOn($0) })) {}
+          .toggleStyle(.switch)
+          .controlSize(.small)
+          .tint(palette.accent)
+          .labelsHidden()
+          .dewToolTip(offer.switchHelp ?? "")
+          .accessibilityLabel(offer.text)
+          .accessibilityIdentifier("agent.ask.offer.switch")
+          .e2eFrame("agent.ask.offer.switch")
+        Button(action: offer.dismiss) { Image(systemName: "xmark").font(.system(size: 11)) }
+          .buttonStyle(.tabAction)
+          .dewToolTip(offer.dismissHelp ?? "")
+          .accessibilityLabel(offer.dismissHelp ?? "Dismiss")
+          .accessibilityIdentifier("agent.ask.offer.dismiss")
+          .e2eFrame("agent.ask.offer.dismiss")
+      }
+    }
+    .padding(.top, 2)
+    .accessibilityElement(children: .contain)
+    .e2eFrame("agent.ask.offer")
+  }
+
   /// The card's one button is its way out (Skip), and options answer it.
   private var loneCancel: ContentModalButton? {
     guard inline, !options.isEmpty, buttons.count == 1, buttons[0].role == .cancelAction else { return nil }
@@ -490,6 +534,24 @@ struct AgentInsetCardWell: View {
           .mask(shape)
       }
       .allowsHitTesting(false)
+  }
+}
+
+/// `AgentAskCard.offer`: a question about later cards (12 pt, quiet), its switch and its ✕.
+struct AgentAskOffer {
+  var text: String
+  var isOn: Bool
+  var setOn: (Bool) -> Void
+  var dismiss: () -> Void
+  /// What hovering the switch says (what it turns on), and the ✕.
+  var switchHelp: String?
+  var dismissHelp: String?
+}
+
+/// The offer's tear line: one horizontal line through the middle of its frame, stroked dashed.
+struct AgentAskTearLine: Shape {
+  func path(in rect: CGRect) -> Path {
+    Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) }
   }
 }
 

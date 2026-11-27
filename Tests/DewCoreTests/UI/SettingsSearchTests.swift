@@ -179,6 +179,9 @@ final class SettingsSearchSourceTests: XCTestCase {
       $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewTwin/") || $0.url.path.contains("/DewAgent/AIControls.swift")
         // Preview in the mini-window first: one title for its two rows (`LinkPreviewMode.settingTitle`).
         || $0.url.path.hasSuffix("/Model/LinkRule.swift")
+        // Let auto mode allow sign-ins: one subtitle for the Settings row and the sign-in card's offer
+        // (`DewAgentSignInSettings.switchSubtitle`).
+        || $0.url.path.hasSuffix("/DewAgent/Agent/DewAgentSignInSettings.swift")
     }.map(\.text).joined(separator: "\n")
     // A build without AI has no AI page, so none of its rows (`PreferencesView`'s `isAvailable`).
     for entry in SettingsSearch.entries(available: { DewExtras.hasPrivateFeatures || $0 != .dewAgent }) where !entry.isTab {
