@@ -804,6 +804,21 @@ extension UISuites {
         ctx.expect(freed == nil, "the closed presenter is freed")
         try await ctx.waitUntil("and its panel with it", timeout: 3) { panelsAlive() <= panels }
       }
+
+      // A presenter hears the system's cards itself, not only when its overlay tells it: the overlay's onChange missed the
+      // tour moving on to Ask Dew just after it told the presenter the Workspaces card had gone, and the Ask Dew
+      // card stayed down with the tour waiting on it. Here the overlay says nothing at all after the first look.
+      try await ctx.step("a presenter shows a card it wasn't told of") {
+        hints.startOverForTests()
+        hints.advance(by: 31 * 60, using: true)
+        try await ctx.waitUntil("no card is up", timeout: 3) { hints.card == nil }
+        let extra = HintPresenter()
+        extra.update(app: first, page: NSRect(x: 320, y: 60, width: 900, height: 700))
+        ctx.expect(extra.debugState.hasPrefix("content none"), "nothing to show yet", extra.debugState)
+        bringOverviewCard(hints)
+        try await ctx.waitUntil("it shows the card", timeout: 3) { extra.debugState.hasPrefix("content hint") }
+        extra.close()
+      }
     }
 
     // The card owns the pointer. The bug this guards: the page under it got the pointer's moves through the card,

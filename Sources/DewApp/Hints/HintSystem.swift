@@ -40,7 +40,9 @@ final class HintSystem {
   /// views that show it refresh at once.
   private(set) var contextualRevision = 0
   /// The tour's card, or nil.
-  private(set) var tourCard: TourCardModel?
+  private(set) var tourCard: TourCardModel? {
+    didSet { HintChecks.note("model \(tourCard.map { "\($0.step.rawValue) hidden \($0.hidden) waiting \($0.waiting) anchor \($0.anchor.map { "\($0)" } ?? "-") result \($0.result != nil)" } ?? "nil")") }
+  }
   /// Active scripted hover → click cue on the workspace row title while the Workspaces step opens the switcher.
   private(set) var tourWorkspaceTitleCue: TourWorkspaceTitleCue?
   /// What Lazy Search's own 💡 line says while the tour's first step has it open (the card steps aside for it), over the

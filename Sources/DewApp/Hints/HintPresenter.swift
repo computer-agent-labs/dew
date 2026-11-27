@@ -125,7 +125,22 @@ final class HintPresenter {
     case nil: "none"
     }
     return "content \(shown), stage \(stage), holding \(holding), gliding \(gliding), placement \(placement.map { "\($0.card)" } ?? "none"), "
-      + "panel \(panel.map { "\($0.frame) visible \($0.isVisible) alpha \($0.alphaValue)" } ?? "none")"
+      + "panel \(panel.map { "\($0.frame) visible \($0.isVisible) alpha \($0.alphaValue)" } ?? "none"), "
+      + "restWait \(restWait != nil), wanted \(Self.describe(wanted)); trail: \(HintChecks.trail.joined(separator: " | "))"
+  }
+
+  /// Checks: a card in a few words.
+  private static func describe(_ content: Content?) -> String {
+    switch content {
+    case .tour(let model)?: "tour \(model.step.rawValue)\(model.result == nil ? "" : " result")"
+    case .hint(let model)?: "hint \(model.token)"
+    case nil: "none"
+    }
+  }
+
+  private func note(_ what: @autoclosure () -> String) {
+    guard HintChecks.enabled else { return }
+    HintChecks.note("p\(app?.window?.windowNumber ?? 0) \(what()) [shown \(Self.describe(content)) stage \(stage)]")
   }
   /// Checks: the page's frame in the window (from its top left), as the cards are placed over it.
   var pageArea: CGRect { page }
@@ -134,6 +149,13 @@ final class HintPresenter {
 
   @ObservationIgnored private weak var app: AppState?
   @ObservationIgnored private var page: CGRect = .zero
+  /// The system whose cards this presenter watches itself (`watchCards`), as well as hearing of them from the overlay.
+  @ObservationIgnored private weak var watched: HintSystem?
+  /// Goes up with every watch begun and with `close()`: an older watch still armed (it stays so until the cards next
+  /// change) ends there, so a presenter closed and used again keeps one watch.
+  @ObservationIgnored private var watchGeneration = 0
+  /// Goes up with every card put up and every one taken down: a card's entrance plays for that card only.
+  @ObservationIgnored private var entrances = 0
   @ObservationIgnored private var panel: HintPanel?
   @ObservationIgnored private var hosting: HintHostingView?
   /// Sizes a card before it is placed.
@@ -201,6 +223,8 @@ final class HintPresenter {
   func update(app: AppState, page: CGRect) {
     self.app = app
     self.page = page
+    note("update, wanted \(Self.describe(wanted))")
+    watchCards()
     refreshChrome()
     // The page's frame moves with the sidebar and the window: the card's control is on the move.
     if content != nil {
@@ -213,6 +237,8 @@ final class HintPresenter {
   /// The window's content went away (signed out, the window closed): the card goes with it, at once, and so do its
   /// panel and the panel's view (the next card makes them again).
   func close() {
+    watched = nil
+    watchGeneration += 1
     exit?.cancel()
     restWait?.cancel()
     restWait = nil
@@ -227,6 +253,35 @@ final class HintPresenter {
     panel?.contentView = nil
     hosting = nil
     panel = nil
+  }
+
+  /// Every change of the system's cards is looked at, whatever the overlay passes on. One never came through it: told
+  /// the Workspaces card had gone (Lazy Search over it), the presenter took it down, the tour moved on to Ask Dew a
+  /// moment later, and the overlay passed on nothing more (its card stayed down with the tour waiting on it, about 1 run
+  /// in 4 of the four-playable-steps spec, 2026-11-26; why the overlay didn't isn't known). Nothing else looks while no
+  /// card is up.
+  private func watchCards() {
+    guard let hints = app?.hints, watched !== hints else { return }
+    watched = hints
+    watchGeneration += 1
+    watch(hints, generation: watchGeneration)
+  }
+
+  private func watch(_ hints: HintSystem, generation: Int) {
+    withObservationTracking {
+      _ = hints.card
+      _ = hints.tourCard
+    } onChange: { [weak self, weak hints] in
+      // (Told before the change is made: looked at once it has been.)
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self, let hints, self.watchGeneration == generation else { return }
+          self.watch(hints, generation: generation)
+          self.note("cards changed, wanted \(Self.describe(self.wanted))")
+          self.reconcile()
+        }
+      }
+    }
   }
 
   /// What this window should show now: the tour's card when it's this window's and not hidden, else a hint's.
@@ -265,10 +320,12 @@ final class HintPresenter {
         let wait = Self.tourRest - (ProcessInfo.processInfo.systemUptime - gone)
         if wait > 0 {
           guard restWait == nil else { return }
+          note("rest \(String(format: "%.3f", wait)) before \(Self.describe(next))")
           restWait = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(wait))
             guard let self, !Task.isCancelled else { return }
             self.restWait = nil
+            self.note("rest over, wanted \(Self.describe(self.wanted))")
             self.reconcile()
           }
           return
@@ -319,6 +376,7 @@ final class HintPresenter {
   // MARK: Showing
 
   private func present(_ next: Content) {
+    note("present \(Self.describe(next))")
     guard let app, let window = app.window else { return }
     guard let placement = place(next, in: window) else {
       // Its control isn't in sight: the system hears so, and may offer it another time.
@@ -350,10 +408,13 @@ final class HintPresenter {
       stage = .shown
       return
     }
-    // The card is drawn once as it starts (larger, clear), then comes in.
+    // The card is drawn once as it starts (larger, clear), then comes in. (Not a card that has gone meanwhile, or another
+    // one since: a card taken down in its first moment was left `shown` with nothing up.)
+    entrances += 1
+    let entering = entrances
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(30))
-      guard let self, self.stage == .hidden else { return }
+      guard let self, self.stage == .hidden, self.content != nil, self.entrances == entering else { return }
       // motion: the tip cards' timing is tuned by hand (card, then circle, then arrow), and paced by the tour's own waits
       withAnimation(HintStageEffect.animation(to: .shown)) { self.stage = .shown }
     }
@@ -456,6 +517,7 @@ final class HintPresenter {
   private func glide(to next: Content, _ target: HintPlacement) {
     guard let app, let window = app.window, let panel else { return present(next) }
     endHold()
+    note("glide to \(Self.describe(next))")
     let from = placement ?? target
     // The panel's clear room stays what it is now for as long as this card is up, so the card never shifts inside its
     // panel when its size changes (the room was for its entrance, which is over).
@@ -907,7 +969,10 @@ final class HintPresenter {
     guard window.isVisible, !window.isMiniaturized else { return startTicker(.slow) }
     guard !inFullScreenTransition, !gliding else { return }
     // Between two steps, or if the model was hidden/withdrawn while SwiftUI updates were deferred (e.g. a sheet opening):
-    if holding || wanted == nil { return reconcile() }
+    if holding || wanted == nil {
+      if !holding { note("tick: nothing wanted") }
+      return reconcile()
+    }
     refreshChrome()
     let before = placement
     replace()
@@ -988,6 +1053,7 @@ final class HintPresenter {
   /// Fades the card out, then takes it down.
   private func leave() {
     guard content != nil, !isLeaving else { return }
+    note("leave")
     let animates = app?.preferences.enableAnimations ?? true
     // The tour finished with its last card ("Start browsing", Return, Esc): the light crosses the window as the card goes.
     // (Not when the card only hides for a while: the tour is still on then.)
@@ -1029,6 +1095,8 @@ final class HintPresenter {
 
   /// The card is gone: its panel leaves the window, and whatever the system wants next shows.
   private func takeDown(looksAgain: Bool = true) {
+    note("take down")
+    entrances += 1
     exit = nil
     endHold()
     gliding = false
