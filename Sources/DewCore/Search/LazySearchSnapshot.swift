@@ -311,8 +311,14 @@ public struct LazySearchSnapshot: Sendable {
   /// the lazy search"): with a normal workspace current, private pages (open, pending deletion or closed) and private
   /// workspaces are left out, so no section can list them. With a private workspace current nothing is left out (the
   /// summaries keep `isPrivate` for whatever that view decides to show).
+  /// Either way, pages of a workspace not among `workspaces` (an archived one) are left out of `tabs`.
   static func excludingPrivate(workspaces: [WorkspaceSummary], currentWorkspaceID: UUID?, tabs: [TabSummary], recentlyClosedTabs: [TabSummary])
     -> (workspaces: [WorkspaceSummary], tabs: [TabSummary], recentlyClosedTabs: [TabSummary]) {
+    // An archived workspace's pages aren't open anywhere (`tabs` has them for the Archived Workspaces modal): they come
+    // up as history, like any closed page.
+    let openIDs = Set(workspaces.lazy.filter { $0.archivedAt == nil }.map(\.id))
+    let isOpen: (TabSummary) -> Bool = { $0.workspaceID.map(openIDs.contains) ?? true }
+    let tabs = tabs.allSatisfy(isOpen) ? tabs : tabs.filter(isOpen)
     let hasPrivateWorkspace = workspaces.contains(where: \.isPrivate)
     guard hasPrivateWorkspace || tabs.contains(where: \.isPrivate) || recentlyClosedTabs.contains(where: \.isPrivate) else {
       return (workspaces, tabs, recentlyClosedTabs)

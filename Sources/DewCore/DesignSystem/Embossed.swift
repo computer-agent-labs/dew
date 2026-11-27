@@ -16,11 +16,15 @@ import SwiftUI
 public struct EmbossedEdges: ViewModifier {
   public var isOn = true
   public var cornerRadius: CGFloat = Metrics.tabRowCornerRadius
+  /// Another brightest white for the light than `lightPeak(dark:)`: for a neutral face, where the page rows' 55 % white
+  /// has no tint to lift and reads as nothing in light (Lazy Search's highlighted row).
+  public var peak: Double?
   @Environment(\.colorScheme) private var colorScheme
 
-  public init(isOn: Bool = true, cornerRadius: CGFloat = Metrics.tabRowCornerRadius) {
+  public init(isOn: Bool = true, cornerRadius: CGFloat = Metrics.tabRowCornerRadius, peak: Double? = nil) {
     self.isOn = isOn
     self.cornerRadius = cornerRadius
+    self.peak = peak
   }
 
   /// How far the shadow shows beyond the shape (offset plus blur: under half a level is left 4 pt out): a container that
@@ -57,7 +61,7 @@ public struct EmbossedEdges: ViewModifier {
   public func body(content: Content) -> some View {
     let dark = colorScheme == .dark
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    let peak = Self.lightPeak(dark: dark)
+    let peak = self.peak ?? Self.lightPeak(dark: dark)
     content
       .background {
         if isOn {
@@ -125,8 +129,8 @@ public struct EmbossedEdges: ViewModifier {
 
 public extension View {
   /// `EmbossedEdges` around a rounded rectangle filling the view (10 pt corners, the page rows'), while `isOn`.
-  func embossed(_ isOn: Bool = true, cornerRadius: CGFloat = Metrics.tabRowCornerRadius) -> some View {
-    modifier(EmbossedEdges(isOn: isOn, cornerRadius: cornerRadius))
+  func embossed(_ isOn: Bool = true, cornerRadius: CGFloat = Metrics.tabRowCornerRadius, peak: Double? = nil) -> some View {
+    modifier(EmbossedEdges(isOn: isOn, cornerRadius: cornerRadius, peak: peak))
   }
 }
 

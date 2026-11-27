@@ -289,11 +289,12 @@ public extension View {
   }
 }
 
-/// The page cards' levitation shadow: a soft lift below each card and a faint contact edge all around it, black,
-/// stronger on a dark frame, where black shows less. The lift fades out inside the cards' 8 pt margin: in a light
-/// window under 2 % is left at the window's bottom edge and under 1 % at its right one; in a dark one about 4 % /
-/// 1.6 %, a level or two on a dark frame. One layer for all the window's cards, drawn under them and cut out by all of
-/// them, so a card's shadow never falls on its neighbour, its outline's 1 pt ring or a translucent page.
+/// The page cards' levitation shadow: a soft lift below each card, black, stronger on a dark frame, where black shows
+/// less. No contact line all round the card (design rule G2: downward only). The lift fades out inside the cards'
+/// 8 pt margin: in a light window under 2 % is left at the window's bottom edge and under 1 % at its right one; in a
+/// dark one about 4 % / 1.6 %, a level or two on a dark frame. One layer for all the window's cards, drawn under them
+/// and cut out by all of them, so a card's shadow never falls on its neighbour, its outline's 1 pt ring or a
+/// translucent page.
 ///
 /// Drawn from a slice: the blurred shapes are rendered once for a small card (per radius, appearance and scale) and
 /// stretched to each card's size between their corners (`resizable(capInsets:)`), where the blur is the same all along
@@ -323,8 +324,7 @@ public struct CardLevitationShadow: View {
   }
 
   nonisolated static let lift = Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3)
-  nonisolated static let contact = Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)
-  nonisolated private static let layers = [lift, contact]
+  nonisolated private static let layers = [lift]
   /// How far past a card its shadow reaches: an offset plus three blur radii, where a Gaussian is all but gone.
   nonisolated public static let reach = (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up)
   /// How far into a card from its corner the shadow's edges change along the edge (the corner's curve, blurred and
@@ -448,7 +448,7 @@ public struct CardLevitationShadow: View {
         return true
       }
       guard drawn else { return nil }
-      // Scale to float32 before blurring so low opacities (0.04 / 0.07) avoid 8-bit quantization error.
+      // Scale to float32 before blurring so low opacities (0.07) avoid 8-bit quantization error.
       let opacityScale = Float(dark ? layer.darkOpacity : layer.lightOpacity) / 255.0
       var plane = [Float](repeating: 0, count: count)
       for i in 0..<count {
@@ -557,21 +557,47 @@ public enum OuterShadowSlice {
   public struct Spec: Hashable, Sendable {
     public var primaryOpacity: Double
     public var primaryRadius: CGFloat
+    public var primaryX: CGFloat
     public var primaryY: CGFloat
     public var secondaryOpacity: Double
     public var secondaryRadius: CGFloat
     public var secondaryY: CGFloat
     public var reach: CGFloat
+    /// Nothing above the shape's top edge, and beside it the shadow fades in from nothing over this many points down
+    /// (soft, so no line shows beside the top corners). 0: as it falls, all round.
+    public var topFade: CGFloat
 
-    public init(primaryOpacity: Double, primaryRadius: CGFloat, primaryY: CGFloat,
-                secondaryOpacity: Double, secondaryRadius: CGFloat, secondaryY: CGFloat, reach: CGFloat) {
+    public init(primaryOpacity: Double, primaryRadius: CGFloat, primaryX: CGFloat = 0, primaryY: CGFloat,
+                secondaryOpacity: Double = 0, secondaryRadius: CGFloat = 0, secondaryY: CGFloat = 0, reach: CGFloat,
+                topFade: CGFloat = 0) {
       self.primaryOpacity = primaryOpacity
       self.primaryRadius = primaryRadius
+      self.primaryX = primaryX
       self.primaryY = primaryY
       self.secondaryOpacity = secondaryOpacity
       self.secondaryRadius = secondaryRadius
       self.secondaryY = secondaryY
       self.reach = reach
+      self.topFade = topFade
+    }
+
+    /// A floating panel's shadow (design rule G9): one soft shadow falling under the panel and a
+    /// little right, outside it only. None above it (its blur's tail is faded out from the top edge down, `topFade`),
+    /// never all round, no contact line. Black 14 % light / 38 % dark, blur 12, 2 right and 10 down. `reach`: the room
+    /// the caller leaves past the panel (its own layout's).
+    nonisolated public static func floatingPanel(dark: Bool, reach: CGFloat) -> Spec {
+      Spec(primaryOpacity: dark ? 0.38 : 0.14, primaryRadius: 12, primaryX: 2, primaryY: 10, reach: reach,
+           topFade: floatingPanelTopFade)
+    }
+
+    /// How far down beside a floating panel its shadow fades in from nothing at the top edge.
+    nonisolated public static let floatingPanelTopFade: CGFloat = 16
+
+    /// The glass panel's shadow before 2026-11-25 (all round, with a contact line), kept only for the first-launch
+    /// intro's card, which renders exactly as it did (design rules X8, P4). Never use it for anything else.
+    nonisolated public static func introPanel(dark: Bool, reach: CGFloat) -> Spec {
+      Spec(primaryOpacity: dark ? 0.32 : 0.11, primaryRadius: 16, primaryY: 3,
+           secondaryOpacity: dark ? 0.3 : 0.07, secondaryRadius: 1.5, secondaryY: 0.5, reach: reach)
     }
   }
 
@@ -601,8 +627,7 @@ public enum OuterShadowSlice {
     let side = 2 * extent + 2
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: style)
     let content = shape.fill(Color.black)
-      .shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, y: spec.primaryY)
-      .shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+      .outerShadow(spec)
       .maskedOutside(reach: spec.reach) { shape.fill(Color.black) }
       .frame(width: side, height: side)
       .padding(spec.reach)
@@ -612,6 +637,117 @@ public enum OuterShadowSlice {
     let image = renderer.cgImage
     cache[key] = image
     return image
+  }
+}
+
+extension View {
+  /// `spec`'s shadows on this view (a filled shape), before `maskedOutside` cuts the shape out: what `OuterShadowSlice`
+  /// bakes, and the live fallback where a shape is too small for its slice. No second shadow when it has none; nothing
+  /// above the top edge when it fades in there (`topFade`).
+  @ViewBuilder nonisolated public func outerShadow(_ spec: OuterShadowSlice.Spec) -> some View {
+    let primary = shadow(color: .black.opacity(spec.primaryOpacity), radius: spec.primaryRadius, x: spec.primaryX, y: spec.primaryY)
+    let shadows = Group {
+      if spec.secondaryOpacity > 0 {
+        primary.shadow(color: .black.opacity(spec.secondaryOpacity), radius: spec.secondaryRadius, y: spec.secondaryY)
+      } else {
+        primary
+      }
+    }
+    if spec.topFade > 0 {
+      shadows.shadowFade(ShadowFade(top: spec.topFade), reach: spec.reach)
+    } else {
+      shadows
+    }
+  }
+
+  /// This view, a shadow laid out at its shape's frame and drawing up to `reach` past it, with `fade`'s edges: one mask
+  /// drawing only the fades asked for; this view as it is when none is (`ShadowFade.none`).
+  @ViewBuilder nonisolated public func shadowFade(_ fade: ShadowFade, reach: CGFloat) -> some View {
+    if fade.isNone {
+      self
+    } else {
+      mask {
+        Canvas { context, size in fade.drawMask(in: &context, size: size, reach: reach) }
+          .padding(-reach)
+      }
+    }
+  }
+}
+
+/// Where a shape's shadow stops short of its reach. `top`: nothing above the top edge, and beside the shape it fades in
+/// from nothing over that many points down. `leading`, `bottom`, `trailing`: the room past that edge before something
+/// cuts the shadow off (a window's edge): it fades to nothing within it, following the edges' rounded corners
+/// (`cornerRadius`: a window's own where two of them meet), so it never ends in a hard line. nil, or room as far as the
+/// shadow reaches: as it falls.
+public struct ShadowFade: Hashable, Sendable {
+  public var top: CGFloat?
+  public var leading: CGFloat?
+  public var bottom: CGFloat?
+  public var trailing: CGFloat?
+  /// The corner radius where two limited edges meet (a window's corner); 0: square.
+  public var cornerRadius: CGFloat
+
+  public init(top: CGFloat? = nil, leading: CGFloat? = nil, bottom: CGFloat? = nil, trailing: CGFloat? = nil,
+              cornerRadius: CGFloat = 0) {
+    self.top = top
+    self.leading = leading
+    self.bottom = bottom
+    self.trailing = trailing
+    self.cornerRadius = cornerRadius
+  }
+
+  /// No fades: the shadow as it falls.
+  public static let none = ShadowFade()
+
+  public var isNone: Bool { top == nil && leading == nil && bottom == nil && trailing == nil }
+
+  /// Only the room under `reach` (the rest needs no fade); a gap of nothing fades within a quarter point.
+  public func within(reach: CGFloat) -> ShadowFade {
+    func room(_ value: CGFloat?) -> CGFloat? { value.flatMap { $0 < reach ? max(0.25, $0) : nil } }
+    return ShadowFade(top: top, leading: room(leading), bottom: room(bottom), trailing: room(trailing), cornerRadius: cornerRadius)
+  }
+
+  /// The mask over the shape's frame grown by `reach` (`size`), the shape at (`reach`, `reach`): the top fade-in as a
+  /// gradient, then each limited edge's room as a rectangle feathered inward on that edge alone, so it is nothing at
+  /// the room's edge and whole at the shape's (Gaussian: 0.6 of that edge's own gap in, a fifth of it across): one
+  /// edge with no gap never sharpens another's fade. Where a rounded corner joins two limited edges (`cornerRadius`, a
+  /// window's corner) they are one rounded rectangle, feathered by the narrower of the two.
+  func drawMask(in context: inout GraphicsContext, size: CGSize, reach: CGFloat) {
+    let whole = CGRect(origin: .zero, size: size)
+    if let top {
+      let start = reach / max(size.height, 1), span = top / max(size.height, 1)
+      let ease: [CGFloat] = [0, 0.156, 0.5, 0.844, 1]
+      let stops = ease.enumerated().map { Gradient.Stop(color: .black.opacity($1), location: start + span * CGFloat($0) / 4) }
+      context.fill(Path(whole), with: .linearGradient(Gradient(stops: stops), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+    } else {
+      context.fill(Path(whole), with: .color(.black))
+    }
+    // Past an edge with no limit the room runs well off the mask, so nothing there fades.
+    let outside = size.width + size.height + 2 * reach
+    /// The room, feathered: each limited edge moved in by 0.6 of its own gap.
+    func room(leading: CGFloat?, bottom: CGFloat?, trailing: CGFloat?) -> CGRect {
+      let minX = leading.map { reach - $0 + 0.6 * $0 } ?? -outside
+      let maxX = trailing.map { size.width - reach + $0 - 0.6 * $0 } ?? size.width + outside
+      let maxY = bottom.map { size.height - reach + $0 - 0.6 * $0 } ?? size.height + outside
+      return CGRect(x: minX, y: -outside, width: max(0, maxX - minX), height: max(0, maxY + outside))
+    }
+    func limit(_ rect: CGRect, blur: CGFloat, cornerRadius: CGFloat = 0) {
+      context.drawLayer { layer in
+        layer.addFilter(.blur(radius: blur))
+        let path = cornerRadius > 0 ? Path(roundedRect: rect, cornerRadius: cornerRadius, style: .continuous) : Path(rect)
+        layer.fill(path, with: .color(.black))
+      }
+    }
+    context.blendMode = .destinationIn
+    let limited = [leading, bottom, trailing].compactMap { $0 }
+    if cornerRadius > 0, bottom != nil, limited.count >= 2, let narrowest = limited.min() {
+      limit(room(leading: leading, bottom: bottom, trailing: trailing), blur: 0.2 * narrowest,
+            cornerRadius: max(0, cornerRadius - 0.6 * narrowest))
+      return
+    }
+    if let leading { limit(room(leading: leading, bottom: nil, trailing: nil), blur: 0.2 * leading) }
+    if let bottom { limit(room(leading: nil, bottom: bottom, trailing: nil), blur: 0.2 * bottom) }
+    if let trailing { limit(room(leading: nil, bottom: nil, trailing: trailing), blur: 0.2 * trailing) }
   }
 }
 

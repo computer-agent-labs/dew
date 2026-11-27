@@ -31,6 +31,10 @@ extension UISuites {
       try await ctx.waitUntil("the Undo toast shows", timeout: 3) {
         E2EViewFrames.frame("toast.action", in: w) != nil && app.toasts.visibleToasts.contains { $0.action?.title == "Undo" }
       }
+      // Held: it would go by itself 1.5 s after it came, about when the click below lands if the hover doesn't register.
+      let held = app.toasts.toasts.filter { $0.title == BrowserActions.markedAsDoneTitle }.map(\.id)
+      for id in held { app.toasts.update(id: id) { $0.sticky = true } }
+      ctx.onCleanup { for id in held { app.toasts.dismiss(id: id) } }
       // Look up the toast layer after the first toast posts (overlay layers install lazily on demand).
       let host = ToastHostingView.find(in: content.superview ?? content)
       ctx.expect(inRoot ? host == nil : host != nil, inRoot ? "no toast layer: the stack is in the root" : "the toast stack has its own layer")
@@ -40,8 +44,7 @@ extension UISuites {
       // The posted hover does not register as the stack's hover in front runs on a test Mac, with this layer or with the
       // toasts in the root (DEW_TOASTS_IN_ROOT=1) alike, so it is logged here, not required: pausing on hover is not what
       // this layer changes.
-      // Short: when the hover doesn't register, the toast's own auto-dismiss (ToastCenter.dismissDelay, 2.5 s) keeps
-      // running, and a 2 s wait plus the settle put the Undo click after it (the card already gone).
+      // Short to keep the run quick (the toast is held above, so the click can't come after it went).
       let paused = await ctx.poll(timeout: 0.6) { app.toasts.isHovered }
       ctx.log("hovering the card paused the stack: \(paused)")
       await ctx.sleep(0.4)   // the fan-out settles

@@ -1,9 +1,10 @@
 import AppKit
 import DewCore
 
-/// Group 3's views for the shell's slots (App/ExtensionsSlots.swift's `ExtensionsTitleRowCluster`, `ExtensionsSettingsSlot`
-/// and `ExtensionsSideSlot`; RootView.swift's anchored popup layer; TopBarView.swift's side-panel title; PaneCards.swift's
-/// side panel and page overlays). Each is nil where today's shows nothing (no extensions system, no passwords).
+/// Group 3's views for the shell's slots (the title pill's `pillCluster`; App/ExtensionsSlots.swift's
+/// `ExtensionsSettingsSlot` and `ExtensionsSideSlot`; RootView.swift's anchored popup layer; TopBarView.swift's side-panel
+/// title; PaneCards.swift's side panel and page overlays). Each is nil where today's shows nothing (no extensions system, no
+/// passwords).
 @MainActor
 enum Group3Shell {
   /// The right panel's `.extensions`, `.modal(.extensionPopup)` and `.modal(.extensionSidePanel(id))` views.
@@ -24,12 +25,11 @@ enum Group3Shell {
     return TwinExtensionSidePanelTitle(app: app, system: extensions, extensionID: id)
   }
 
-  /// A workspace title row's pinned extensions; set its `rowWidth` and `rowHovered`.
-  static func titleCluster(app: AppState, workspace: Workspace, overflowMenu: Bool = true) -> TwinExtensionTitleCluster? {
+  /// The workspace's pinned extensions in the main page's title pill (`ExtensionsSystem.pillCluster`); set its
+  /// `workspaceID` to the one in front.
+  static func pillCluster(app: AppState, workspaceID: UUID) -> TwinExtensionPillCluster? {
     guard let extensions = app.extensions else { return nil }
-    let cluster = TwinExtensionTitleCluster(app: app, system: extensions, workspaceID: workspace.id)
-    cluster.overflowMenu = overflowMenu
-    return cluster
+    return TwinExtensionPillCluster(app: app, system: extensions, workspaceID: workspaceID)
   }
 
   /// The workspace settings popover's "Extensions" section; its height at a width is `height(width:)`.

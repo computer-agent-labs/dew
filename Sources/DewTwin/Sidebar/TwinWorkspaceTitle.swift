@@ -13,7 +13,8 @@ import DewCore
 /// The ⋯ says "Workspace settings" in a tooltip while its settings aren't open; it slides in from 6 pt as it fades.
 ///
 /// To accessibility, as today's: the title a button ("Incognito" before the name in an incognito workspace) that opens the
-/// settings, the pinned extensions, then the ⋯ ("Workspace settings", `workspaceTitle.more`).
+/// settings, then the ⋯ ("Workspace settings", `workspaceTitle.more`). Its pinned extensions are in the top bar's title pill
+/// since 2026-11-26 (`TwinExtensionPillCluster`).
 ///
 /// It names the workspace the column lists.
 @MainActor
@@ -44,8 +45,6 @@ final class TwinWorkspaceTitle: NSView {
   private var observation: TwinObservation?
   private let settings: TwinWorkspaceSettingsPresenter
   private var shownWorkspaceID: UUID?
-  /// The workspace's pinned extensions after the title (group 3's cluster; `ExtensionsTitleRowCluster`), no ⋮ menu.
-  private var cluster: TwinExtensionTitleCluster?
   /// Closed by a click on this title (the popover's own outside click): that click doesn't open it again.
   private var closedAt: Date?
   /// The ⋯ shown at the last layout (its slide and fade run on a change).
@@ -138,10 +137,6 @@ final class TwinWorkspaceTitle: NSView {
     var dragging = false
     /// The sidebar on screen (`\.sidebarShown`): the settings open only then.
     var sidebarShown = true
-    /// The extensions beside the title: the room a temporary or new one takes, and how many pinned ones show for each
-    /// number that fit (`titleInlineLimit(fit:)` for 0…3; more fit counts as 3).
-    var extraIconWidth: CGFloat = 0
-    var inlineLimits: [Int] = []
   }
 
   private var shown = Shown()
@@ -161,16 +156,11 @@ final class TwinWorkspaceTitle: NSView {
     shown.editing = ws.liveState.editingAttribute != nil
     shown.editingAttribute = ws.liveState.editingAttribute
     shown.isAgents = ws.isAgents
-    if let extensions = app.extensions {
-      shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
-      shown.inlineLimits = (0...3).map { extensions.titleInlineLimit(fit: $0, in: ws.id) }
-      _ = extensions.model.newlyInstalledID
-    }
     return shown
   }
 
   /// Outside layout, after each change: the column shows another workspace (the popover closes, the one it was open for
-  /// no longer edited; its extensions), and the settings popover opens or closes with the attribute.
+  /// no longer edited), and the settings popover opens or closes with the attribute.
   private func syncWorkspace() {
     if shownWorkspaceID != shown.workspace {
       // A click that closed the old one's settings doesn't swallow the next workspace's, unless that click cancelled it
@@ -185,18 +175,6 @@ final class TwinWorkspaceTitle: NSView {
         closedAt = nil
       }
       shownWorkspaceID = shown.workspace
-      cluster?.removeFromSuperview()
-      cluster = nil
-      if let ws = shownWorkspace {
-        cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
-        if let cluster {
-          // Today's ghost follows `\.sidebarShown`: the layout's observable sidebarVisible (what the shell's geometry reads), not
-          // the sidebar's stored flag, which no observation sees change (the "New extension!" popover stayed up
-          // beside a hidden floating sidebar, and one installed while hidden never showed).
-          cluster.sidebarShown = { [weak app] in app?.layout.sidebarVisible ?? true }
-          addSubview(cluster, positioned: .below, relativeTo: moreHost)
-        }
-      }
       redraw()
     }
     titleButton.setAccessibilityLabel((shown.isPrivate ? "Incognito, " : "") + shown.title)
@@ -289,22 +267,7 @@ final class TwinWorkspaceTitle: NSView {
     let moreWidth: CGFloat = showsMore ? Metrics.leftIconWidth : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
-    // The pinned icons that fit beside the whole title, at most three (`inlineExtensions`); the ⋯'s room counts though it
-    // only shows on hover.
-    var clusterWidth: CGFloat = 0
-    if let cluster, !shown.inlineLimits.isEmpty {
-      let wholeTitle = hatWidth + ceil(textSize.width) + (iconWidth > 0 ? 5 + iconWidth : 0)
-      let used = Metrics.tabContentInset - 1 + wholeTitle + 4 + Metrics.tabPadding + Metrics.leftIconWidth + shown.extraIconWidth
-      let fit = Int(((bounds.width - used) / 29).rounded(.down))
-      cluster.inlineLimit = shown.inlineLimits[min(max(fit, 0), shown.inlineLimits.count - 1)]
-      cluster.rowWidth = bounds.width
-      cluster.rowHovered = showsMore
-      let size = cluster.fittingSize
-      clusterWidth = size.width
-      cluster.frame = CGRect(x: bounds.width - Metrics.tabPadding - moreWidth - size.width, y: (bounds.height - size.height) / 2,
-                             width: size.width, height: size.height)
-    }
-    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
+    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
     // The label draws its text 2 pt in from its frame (`TwinLabel`): framed 2 pt early, the name starts where today's
     // does (it was 2 px right).
@@ -316,8 +279,8 @@ final class TwinWorkspaceTitle: NSView {
       let origin = CGPoint(x: title.frame.maxX + 2 - 1 + 5, y: TwinPixel.round((bounds.height - box) / 2, scale: scale))
       icon.frame = TwinPixel.origin(iconFrame.offsetBy(dx: origin.x, dy: origin.y), scale: scale)
     }
-    // The title's button: the hat, the name and the icon, up to the extensions.
-    titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth - clusterWidth), height: bounds.height)
+    // The title's button: the hat, the name and the icon, up to the ⋯.
+    titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth), height: bounds.height)
     // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
     if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
