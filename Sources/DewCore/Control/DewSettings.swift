@@ -140,6 +140,8 @@ public enum DewSettings {
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
           keywords: "localhost dev server folder project port"),
+    .bool("local-projects-keep-servers", section: "Websites", title: "Keep dev servers running when Dew quits",
+          .localProjectsKeepServers, keywords: "localhost dev server npm run dev start stop quit"),
     // Pages & Links
     // Here so Dew Agent's Help can change it, not guess Set waypoints… and say it can't change the preview.
     DewSetting("link-preview", section: "Pages & Links", title: "Preview in the mini-window first",
@@ -321,7 +323,14 @@ public enum DewSettings {
   /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
   /// (`CommandContext.themeLockedByIncognito`).
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
-    ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
+    if isHidden(key, env: env) { return "it's only for the accounts trying it." }
+    return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
+  }
+
+  /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`). Not
+  /// in Settings or Lazy Search, and `dew settings set` refuses it.
+  public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
+    key == "classic-sidebar" && !env.context.showsClassicSidebar
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
@@ -338,6 +347,7 @@ public enum DewSettings {
   @discardableResult
   public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
     let (setting, normalized) = try check(key, value)
+    if isHidden(setting.key, env: env) { throw DewSettingError.unavailable(key: setting.key, reason: "it's only for the accounts trying it.") }
     try setting.set(env, normalized)
     return setting.get(env)
   }

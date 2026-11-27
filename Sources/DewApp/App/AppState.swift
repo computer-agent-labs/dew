@@ -1004,7 +1004,7 @@ final class AppState {
       hints?.settingsChanged()
     case .showLinksOnHover, .enableAutomaticPageSuspension, .pagePreviews,
          .showUrlInTitleBar, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks, .suggestions, .automaticPageWidthFit:
+         .peekLockedPageLinks, .suggestions, .automaticPageWidthFit, .localProjectsKeepServers:
       break
     case .localProjects:
       services.localProjects.settingChanged()

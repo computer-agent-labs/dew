@@ -289,13 +289,14 @@ struct ShortcutRemapRow: View {
 
   /// One shortcut's keycaps in a box you click to record new keys (empty: an unassigned slot).
   ///
-  /// A key that's off (a single key while "Single-key shortcuts" is off, Traditional only) is the same chip, dimmed as
+  /// A key that's off (a single key while "Single-key shortcuts" is off, Traditional only, or under "Always the website",
+  /// where it never runs over a page: `ShortcutStore.isOffOverPages`) is the same chip, dimmed as
   /// macOS dims a menu item it can't use, and says why on hover and to VoiceOver (square caps read as
   /// more prominent than the working keys beside them, and nothing said they were off).
   private func keys(_ shortcut: Shortcut?) -> some View {
     let tokens = shortcut.map(store.keycaps(for:)) ?? []
     let isConflicting = shortcut.map { !store.commands(sharing: $0, with: command.id).isEmpty } ?? false
-    let offReason = shortcut.flatMap(store.offReason)
+    let offReason = shortcut.flatMap { store.offReason($0, for: command.id) }
     let off = offReason != nil
     let chip = HStack(spacing: 2) {
       if tokens.isEmpty {

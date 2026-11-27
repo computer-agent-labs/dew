@@ -66,6 +66,7 @@ struct CommandModalLayer: View {
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .modifier(ModalPanelShadow(drawnByCard: ownShadow))
+          .environment(\.panelShadowRoom, sideRoom(barWidth: dimensions.width))
           .lazySearchSideTip(model: bar.model, hints: shown ? (system.env.context as? AppState)?.hints : nil,
                              barWidth: dimensions.width.map { min($0, windowSize.width) } ?? 660,
                              barTopOffset: barTopOffset, windowSize: windowSize)
@@ -91,6 +92,8 @@ struct CommandModalLayer: View {
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .modifier(ModalPanelShadow(drawnByCard: ownShadow))
+          // Only Lazy Search fills its frame's width; another modal's card may be narrower than its frame.
+          .environment(\.panelShadowRoom, modal.isLazySearch ? sideRoom(barWidth: dimensions.width) : .none)
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       }
@@ -98,6 +101,15 @@ struct CommandModalLayer: View {
     .frame(width: windowSize.width, height: windowSize.height, alignment: .top)
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
+  }
+
+  /// The room Lazy Search's centred card leaves at the window's sides, where its shadow fades out (`panelShadowRoom`) instead of
+  /// ending at the window's edge: in a narrow window the bar comes within its shadow's reach of the sides, or fills
+  /// the window. Nothing moves or resizes for it. None for a card without a set width.
+  private func sideRoom(barWidth: CGFloat?) -> ShadowFade {
+    guard let barWidth else { return .none }
+    let gap = max(0, (windowSize.width - min(barWidth, windowSize.width)) / 2)
+    return ShadowFade(leading: gap, trailing: gap)
   }
 
   // MARK: The kept command bar

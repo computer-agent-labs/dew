@@ -53,10 +53,40 @@ struct ErrorPageView: View {
 
   var body: some View {
     // A refused local page with a project: Open in the person's terminal (and Copy its command) in place of the action.
+    // A refused local page: the server Dew runs for it (coming up, or ended), Start with its own script, or Open in the
+    // person's terminal (and Copy its command), in place of the action.
+    let failed = error.failedURL ?? tab.url
+    let run = local == nil ? nil : app.localProjects.serverRun(for: failed)
+    let plan = local == nil || run != nil ? nil : app.localProjects.startPlan(for: failed)
     let folder = local?.folder
     ErrorCardView(content: content, compact: compact, mainStyle: tab.displayInSideView ? .mainAlt : .main,
-                  showsAction: folder == nil, perform: perform) {
-      if let folder {
+                  showsAction: run == nil && plan == nil && folder == nil, perform: perform) {
+      if let run {
+        // Dew started it: it's coming up (the page loads when its port answers), or it ended.
+        Text(DevServerLogDrawer.status(run, starting: true))
+          .font(.callout).foregroundStyle(.secondary)
+          .accessibilityIdentifier("content.errorPage.serverStatus")
+        ContentNavigationButton(title: run.isRunning ? "Show log" : "Start again", style: tab.displayInSideView ? .mainAlt : .main) {
+          if run.isRunning { app.localProjects.servers.drawers.insert(tab.id) } else { app.localProjects.restart(run.folder, toasts: app.toasts) }
+        }
+        .accessibilityIdentifier("content.errorPage.serverAction")
+        .e2eFrame("content.errorPage.serverAction")
+      } else if let plan {
+        // Its own script in its folder, the first time after the person sees the command.
+        DevServerStartButton(plan: plan, tab: tab) { start in
+          VStack(spacing: compact ? 6 : 10) {
+            ContentNavigationButton(title: "Start", style: tab.displayInSideView ? .mainAlt : .main, action: start)
+              .accessibilityIdentifier("content.errorPage.start")
+              .e2eFrame("content.errorPage.start")
+            if let command = local?.command {
+              ContentNavigationButton(title: "Copy “\(command)”", style: .cancelOn(palette.background)) { copy(command) }
+                .accessibilityIdentifier("content.errorPage.copyCommand")
+                .e2eFrame("content.errorPage.copyCommand")
+            }
+          }
+        }
+        .frame(maxWidth: 360)
+      } else if let folder {
         // The project's folder in the person's terminal; its command to paste there.
         ContentNavigationButton(title: "Open in \(terminalName)", style: tab.displayInSideView ? .mainAlt : .main) {
           openTerminal(folder)
