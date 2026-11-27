@@ -630,7 +630,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func browser(_ browser: DewBrowser, requestsPermission request: DewPermissionRequest) {
-    guard let delegate else { request.respond(with: .deny, remember: false); return }
+    // No delegate (a spare handle, an old one after an engine swap): Dew's own no, uncounted (`dismissUnseen`).
+    guard let delegate else { request.dismissUnseen(); return }
     delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request))
   }
 

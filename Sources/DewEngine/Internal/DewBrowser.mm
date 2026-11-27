@@ -6994,14 +6994,15 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 }
 
 - (void)onPermissionRequest:(DewPermissionRequest*)request {
+  // Kept first, so Chrome closing it reaches it (`onDismissPermissionPrompt`) even on Dew's own no below.
+  [_pendingPermissions addObject:request];
+  if (_pendingPermissions.count > 20) {
+    [_pendingPermissions removeObjectAtIndex:0];
+  }
   id<DewBrowserDelegate> d = self.delegate;
   if (!d) {
     [request dismissUnseen];
     return;
-  }
-  [_pendingPermissions addObject:request];
-  if (_pendingPermissions.count > 20) {
-    [_pendingPermissions removeObjectAtIndex:0];
   }
   [d browser:self requestsPermission:request];
 }
