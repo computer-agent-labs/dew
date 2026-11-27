@@ -171,11 +171,12 @@ struct NeedsYouCornerView: View {
         }
         .scrollDisabled(height <= limit)
         .frame(width: width, height: min(height, limit), alignment: .top)
-        // What of the column shows: cards scrolled out of it take no clicks (G).
+        // What of the column can show: a card scrolled below it takes no clicks (G). The column's room, not the scroll
+        // view's measured frame, which can trail what's drawn by a row.
+        // (A background's preference adds to the cards' rather than replacing them.)
         .background {
-          GeometryReader { proxy in
-            Color.clear.preference(key: FramesKey.self, value: Frames(viewport: proxy.frame(in: .named(Self.coordinateSpace))))
-          }
+          Color.clear.preference(key: FramesKey.self,
+                                 value: Frames(viewport: CGRect(x: max(0, area.maxX - width), y: area.minY, width: width, height: limit)))
         }
         // Moved by padding, not an offset, so the frames that take clicks move with what's drawn.
         .padding(.top, area.minY)
