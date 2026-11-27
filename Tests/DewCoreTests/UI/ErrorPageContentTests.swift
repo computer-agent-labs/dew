@@ -261,7 +261,8 @@ final class ErrorPageContentTests: XCTestCase {
 
   /// What an agent reads in the place of Dew's error card (`AgentErrorCard.readout`): the card's title and text, and its
   /// buttons as commands (Try Again `dew reload`, Go Back `dew back`, Edit Link `dew navigate`); the person's own buttons
-  /// (Open in Chromium, a local page's Open in Terminal and Copy) with no command; while it tries again, `dew wait`.
+  /// (Open in Chromium, a local page's Start, Show log, Start again, Open in Terminal and Copy) with no command; while it
+  /// tries again, `dew wait`.
   func testAnAgentReadsEveryCardWithItsButtonsAsCommands() {
     func card(_ code: Int, _ url: String = "https://www.example.com/a") -> AgentErrorCard {
       AgentErrorCard(error: LoadError(code: code, description: "ERR", failedURL: URL(string: url)!))
@@ -285,6 +286,16 @@ final class ErrorPageContentTests: XCTestCase {
     let refused = card(-102, "http://localhost:3000/").readout(canGoBack: true, noWayPast: false, extras: .init(local: local))
     XCTAssertEqual(refused.title, local.title, "the local page's own card")
     XCTAssertEqual(commands(refused), ["dew reload", nil, nil], "Open in Terminal and Copy are the person's")
+    // Where Dew can run the project, the card's Start (and Copy), or its server's Show log or Start again, in Open in
+    // Terminal's place: the person's, as no `dew` command starts a project.
+    for (server, buttons) in [(LocalProjectCopy.Refused.Server.start, ["Try Again", "Start", "Copy “bun run dev”"]),
+                              (.running, ["Try Again", "Show log"]), (.ended, ["Try Again", "Start again"])] {
+      var offered = local
+      offered.server = server
+      let readout = card(-102, "http://localhost:3000/").readout(canGoBack: true, noWayPast: false, extras: .init(local: offered))
+      XCTAssertEqual(readout.waysOut.map(\.button), buttons, "\(server)")
+      XCTAssertEqual(commands(readout), ["dew reload"] + Array(repeating: nil, count: buttons.count - 1), "\(server): the person's")
+    }
 
     let retrying = AgentErrorCard(error: card(-102).error, loading: true)
     XCTAssertEqual(commands(retrying.readout(canGoBack: true, noWayPast: false)), ["dew wait"], "trying again: wait, no second try")
