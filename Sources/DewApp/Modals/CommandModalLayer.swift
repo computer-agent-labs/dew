@@ -769,6 +769,8 @@ struct CommandModalContent: View {
                            signIn: { close in AnyView(SignInModalView(close: close)) })
         // Account's member card: the app icon they picked, kept current as the Dock's is (pick and Mac mode).
         .environment(\.memberCardLogo, AnyView(DewLogoImage()))
+        // Settings › Shortcuts' keys as Lazy Search's glass keycaps (2026-11-27).
+        .environment(\.glassKeys) { AnyView(BarKeys(tokens: $0, emphasized: true)) }
 
     case .preferencesList:
       if let sites = system.sitePreferences {

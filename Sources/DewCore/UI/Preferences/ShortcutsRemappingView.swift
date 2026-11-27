@@ -199,6 +199,7 @@ struct ShortcutRemapRow: View {
   /// Command titles by id, for naming what a clashing key is shared with (empty while nothing clashes).
   let titles: [CommandID: String]
   @State private var hovered = false
+  @Environment(\.glassKeys) private var glassKeys
 
   private var active: Bool { hovered || recording?.id == command.id }
 
@@ -287,7 +288,8 @@ struct ShortcutRemapRow: View {
     }
   }
 
-  /// One shortcut's keycaps in a box you click to record new keys (empty: an unassigned slot).
+  /// One shortcut's keys in a box you click to record new keys (empty: an unassigned slot): the glass keycaps of Lazy
+  /// Search (`glassKeys`; 2026-11-27: every shortcut here in our keycap design), a cap per key in macOS's order.
   ///
   /// A key that's off (a single key while "Single-key shortcuts" is off, Traditional only, or under "Always the website",
   /// where it never runs over a page: `ShortcutStore.isOffOverPages`) is the same chip, dimmed as
@@ -302,19 +304,20 @@ struct ShortcutRemapRow: View {
       if tokens.isEmpty {
         Text("").font(.system(size: 16, weight: .semibold, design: .rounded)).foregroundColor(.secondary)
       }
-      // Neutral key glyphs in a neutral chip: the accent is for switches and the selected tab.
-      // One tight line, "⇧⌘K" as a menu sets it, not a square cap per key.
+      // Neutral keys in a neutral chip: the accent is for switches and the selected tab.
       if let offReason {
-        KeycapText(tokens: tokens, size: 16)
+        keyFace(tokens)
           .opacity(0.4)
           .accessibilityElement(children: .ignore)
           .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(tokens) + ", off"))
           .accessibilityHint(Text(verbatim: offReason))
       } else {
-        KeycapText(tokens: tokens, size: 16)
+        keyFace(tokens)
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(Text(verbatim: KeycapView.spokenKeys(tokens)))
       }
     }
-    .padding(.horizontal, 8)
+    .padding(.horizontal, glassKeys == nil ? 8 : 4)
     .frame(minWidth: 28)
     .frame(height: 26)
     .background(isRecording(shortcut) ? theme.accent.opacity(0.3) : active ? theme.accent.opacity(off ? 0.08 : 0.15)
@@ -328,7 +331,18 @@ struct ShortcutRemapRow: View {
     .onTapGesture { env.keyboard.recording = (command.id, shortcut) }
     .dewPopover(isPresented: Binding(get: { isRecording(shortcut) }, set: { if !$0, isRecording(shortcut) { env.keyboard.recording = nil } }),
              arrowEdge: .top) {
-      RecordingShortcutPopover(env: env)
+      RecordingShortcutPopover(env: env, glassKeys: glassKeys)
+    }
+  }
+
+  /// The keys: the glass keycaps where the app gives them (`glassKeys`), else one tight line, "⇧⌘K".
+  @ViewBuilder private func keyFace(_ tokens: [String]) -> some View {
+    if tokens.isEmpty {
+      EmptyView()
+    } else if let glassKeys {
+      glassKeys(ShortcutModifiers.menuOrdered(tokens))
+    } else {
+      KeycapText(tokens: tokens, size: 16)
     }
   }
 }
@@ -337,6 +351,8 @@ struct ShortcutRemapRow: View {
 /// (⌘Q: `ShortcutStore.refusal`), in the warning style of a clashing row, while it goes on recording.
 struct RecordingShortcutPopover: View {
   let env: CommandEnvironment
+  /// The rows' glass keycaps (`ShortcutRemapRow.glassKeys`), passed in: the popover's content is hosted on its own.
+  var glassKeys: GlassKeys? = nil
   var body: some View {
     let flags = env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
     VStack(spacing: 8) {
@@ -344,7 +360,9 @@ struct RecordingShortcutPopover: View {
       // One slot under the title (empty while no key is held): the held keys, then the refusal, 8 apart, so the note
       // sits 8 under the title, not 16 under an empty keycap row.
       VStack(spacing: 8) {
-        if !flags.isEmpty {
+        if !flags.isEmpty, let glassKeys {
+          glassKeys(ShortcutModifiers.menuOrdered(flags))
+        } else if !flags.isEmpty {
           HStack(spacing: 2) {
             ForEach(ShortcutModifiers.menuOrdered(flags), id: \.self) { flag in
               KeycapView(token: flag, size: 18, style: flags.contains("shift") ? .secondary : .primary)

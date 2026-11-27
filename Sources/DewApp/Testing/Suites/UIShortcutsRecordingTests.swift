@@ -349,6 +349,58 @@ extension UISuites {
       ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.deleteWorkspace.rawValue)", in: w) != nil, "the row names Close window")
     }
 
+    // Every letter typed in Search shortcuts lands: the AppKit page built its search row again on each letter, which took
+    // the field out of the window and the keys from it after the first one.
+    s.test("shortcuts: typing in Search shortcuts keeps the keys in the field, every letter lands and filters the list",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the search field", timeout: 5) { UIAnchors.frame("preferences.shortcuts.search", in: w) != nil }
+      let field = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.search", in: w), "the search field")
+      await E2EInput.click(at: NSPoint(x: field.minX + 40, y: field.midY), in: w)
+      @MainActor func typed() -> String? { (w.firstResponder as? NSTextView)?.string }
+      try await ctx.waitUntil("the field has the keys", timeout: 2) { typed() != nil }
+      await E2EInput.type("close", in: w, interval: 0.15)
+      try await ctx.waitUntil("all five letters in the field", timeout: 2) { typed() == "close" }
+      ctx.expect(typed() == "close", "every letter lands in the field", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      // Filtered: every row in sight matches "close" (the list is lazy, so a count before and after says nothing: the
+      // Options group fills most of the first screen).
+      let prefix = "preferences.shortcuts.row."
+      let commands = Dictionary(env.shortcutSettingsCommands().map { ($0.id.rawValue, $0) }, uniquingKeysWith: { a, _ in a })
+      /// The rows in sight that don't match `query` (nil: no row in sight).
+      @MainActor func unmatched(_ query: String) -> [String]? {
+        let ids = UIAnchors.ids(prefix: prefix, in: w).map { String($0.dropFirst(prefix.count)) }
+        guard !ids.isEmpty else { return nil }
+        return ids.filter { id in
+          guard let command = commands[id] else { return false }
+          let haystack = (command.row.title + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " ")).lowercased()
+          return !haystack.split(separator: " ").contains { $0.hasPrefix(query) }
+        }
+      }
+      try? await ctx.waitUntil("only rows matching \"close\" show", timeout: 2) { unmatched("close")?.isEmpty == true }
+      ctx.expect(unmatched("close")?.isEmpty == true, "only rows matching \"close\" show", "also shown: \(unmatched("close")?.joined(separator: ", ") ?? "no rows")")
+      _ = ctx.capture(w, "shortcuts-search-typed")
+      // Its ✕ empties the field, which keeps the keys, and the next words land as the first did.
+      await E2EInput.click(at: NSPoint(x: field.maxX - 14, y: field.midY), in: w)
+      try? await ctx.waitUntil("the ✕ empties the field", timeout: 2) { typed() == "" }
+      ctx.expect(typed() == "", "the ✕ empties the field and it keeps the keys", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      await E2EInput.type("page", in: w, interval: 0.15)
+      try? await ctx.waitUntil("\"page\" in the field", timeout: 2) { typed() == "page" }
+      ctx.expect(typed() == "page", "typing again after the ✕ lands", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      try? await ctx.waitUntil("only rows matching \"page\" show", timeout: 2) { unmatched("page")?.isEmpty == true }
+      ctx.expect(unmatched("page")?.isEmpty == true, "only rows matching \"page\" show", "also shown: \(unmatched("page")?.joined(separator: ", ") ?? "no rows")")
+      // The keys of a page of rows, for the look (the field emptied, the list scrolled past the Options group).
+      if let list = UIAnchors.frame("preferences.shortcuts.list", in: w) {
+        await E2EInput.click(at: NSPoint(x: field.maxX - 14, y: field.midY), in: w)
+        await E2EInput.smoothScroll(dy: -420, at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.3)
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "shortcuts-keycaps")
+      }
+    }
+
     // ⌘Q quits before any shortcut runs, so a command recorded on it never ran. The recording refuses it and says why
     // (the key itself: `KeyEventPipelineTests.testRecordingRefusesTheQuitKeys`; here the popover and the store in the app).
     s.test("shortcuts: recording ⌘Q in Settings › Shortcuts is refused, says why and keeps the command's keys", requires: [.shellDriver]) { ctx in
