@@ -743,7 +743,11 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: false)
+    // The page comes back into a pane of that window (its workspace's main or side page there): its questions stay with
+    // it, shown there, not answered as at a pane leave.
+    let workspace = target.currentWorkspace
+    let shown = workspace != nil && tab.workspace === workspace && (workspace?.primaryTab === tab || workspace?.secondaryTab === tab)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: shown)
   }
 
   /// `tab`'s pop-up, open but shown nowhere: its mini-window closed with the close light while it showed
