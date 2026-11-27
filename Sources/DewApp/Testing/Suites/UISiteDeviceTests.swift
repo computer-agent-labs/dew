@@ -183,7 +183,7 @@ extension UISuites {
 
       // 7b. A site asking to open its files again lists every one before it offers every visit (in a well
       // that scrolls inside the card), and its three answers sit in one row: this time, with every visit in its list.
-      let restore = StandInFileQuestion(kind: .restore, files: (1...7).map {
+      let restore = StandInFileQuestion(kind: .restore, files: (1...12).map {
         FileAccessFile(path: "/Users/e2e/Notes/Chapter \($0).md", name: "Chapter \($0).md", isDirectory: false, access: .read)
       })
       let restoring = ModalPresenter.Modal.fileAccess(restore)
@@ -193,7 +193,7 @@ extension UISuites {
       let well = try ctx.unwrap(E2EViewFrames.frame("promptModal.fileAccess.files", in: w), "its list of files")
       let restoreCard = try ctx.unwrap(frame("card", restoring), "its card")
       ctx.expect(restoreCard.contains(well), "the list inside the card", "\(well) in \(restoreCard)")
-      // Seven 12 pt lines need more than the well's 160: it scrolls inside, not cut at the body's end.
+      // Twelve 12 pt lines need more than the well's 160: it scrolls inside, not cut at the body's end.
       ctx.expect(well.height >= 150 && well.height <= 161, "the list at the well's full height, scrolling inside", "\(well.height)")
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this time", in: w) != nil
                    && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil, "this time and Don't allow in its row")
