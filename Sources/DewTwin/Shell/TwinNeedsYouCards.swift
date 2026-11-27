@@ -488,7 +488,7 @@ enum TwinCornerCards {
     let needsYou = app.services.needsYou
     // A permission's task on a line of its own, cut alone, and what it needs whole under it.
     let split = entry.keepsNeedWhole
-    let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split ? entry.needLine : nil)
+    let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split ? entry.need : nil)
     let card = TwinCornerCard(app: app, id: entry.id, icon: .symbol("hand.raised.fill"), title: entry.title,
                               body: split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : 3,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below) { [weak needsYou] in

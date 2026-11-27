@@ -336,7 +336,7 @@ struct NeedsYouCard: View {
                       close()
                     },
                     trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: split ? 1 : 3,
-                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.needLine : nil, needInk: ink.body)))
+                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.need : nil, needInk: ink.body)))
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
