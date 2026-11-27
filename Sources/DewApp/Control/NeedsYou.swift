@@ -30,15 +30,6 @@ final class NeedsYou {
     case askHuman
   }
 
-  /// The page questions a running job's unseen page holds for the person. Each is on only once an E2E shows the
-  /// engine keeps it open while it's held (`DewAgentTests`, the hidden pages' test); the rest are turned down as
-  /// before (`AppEffects.turnedDownForJob`).
-  enum HeldKind: String, CaseIterable, Sendable {
-    case sitePermission, camera, openApp, fileAccess
-  }
-
-  static var heldKinds: Set<HeldKind> = [.sitePermission, .camera]
-
   /// One card.
   struct Entry: Identifiable, Equatable {
     let id: String
@@ -89,6 +80,8 @@ final class NeedsYou {
     let modalID: String
     let tabID: UUID
     let jobID: UUID
+    /// Its page's document when it asked: a click after the page moved on answers nothing.
+    let document: Int
     let created: Date
     let site: String
     /// What it asked, for the worker and the card ("asked for your location").
@@ -99,11 +92,14 @@ final class NeedsYou {
     /// Settled by Dew (navigation, close, Stop, the job ending, `dew dialog dismiss`): the worker isn't told an answer.
     var automatic = false
     var notification: String?
+    /// Whether its notification was weighed: once per ask, when it's held and no card can show it.
+    var weighed = false
 
-    init(modalID: String, tabID: UUID, jobID: UUID, site: String, wants: String, task: String?) {
+    init(modalID: String, tabID: UUID, jobID: UUID, document: Int, site: String, wants: String, task: String?) {
       self.modalID = modalID
       self.tabID = tabID
       self.jobID = jobID
+      self.document = document
       self.created = Date()
       self.site = site
       self.wants = wants
@@ -138,6 +134,14 @@ final class NeedsYou {
 
   /// The notification decisions made (E2E: "card, no notification"), newest last: the ask and whether one went up.
   @ObservationIgnored private(set) var gateLog: [(id: String, posts: Bool)] = []
+
+  /// When each card last came up or moved (its place in its column, its window): its answers wait the double-click
+  /// interval after (as Chromium's bubbles), so a click meant for what was there doesn't answer it.
+  @ObservationIgnored private var placedAt: [String: Date] = [:]
+  /// `dew dialog ask`s waiting on a question that goes back to the list (`moveToHeld`): each ends at once, unanswered.
+  @ObservationIgnored private var heldWaiters: [String: @MainActor () -> Void] = [:]
+  /// What `revision` last stood for: the host and the cards it shows.
+  @ObservationIgnored private var shownSignature: [String] = []
 
   @ObservationIgnored private var observers: [NSObjectProtocol] = []
   /// The chats' asks being watched (`watchAsks`): a new one mounts its window's corner layer and picks the host.
@@ -206,8 +210,25 @@ final class NeedsYou {
     return services?.windows?.open.first { ObjectIdentifier($0) == id }
   }
 
-  /// A card can show now: Dew is active and a window can show it. Then no notification goes up for that ask.
-  var canShowCards: Bool { pickHost() != nil }
+  /// A card can show now: Dew is active, a window can show it, and nothing there hides the corner (a centred card,
+  /// the command layer: it gives way to them). Then no notification goes up for that ask.
+  var canShowCards: Bool { pickHost().map { !yields($0) } ?? false }
+
+  /// Something centred is up in `host`, or its sign-in card or setup: the corner gives way, its hit areas included.
+  func yields(_ host: Host) -> Bool {
+    switch host {
+    case .window:
+      guard let app = window(of: host) else { return true }
+      if app.requiresSignIn || app.onboarding != nil || app.showsWelcomeCard { return true }
+      if app.modals.current != nil { return true }
+      if let commands = app.commandSystem, CommandModalLayer.showsContent(commands.env.modals) { return true }
+      return false
+    case .miniWindow(let tabID):
+      guard let miniWindows = services?.miniWindows else { return true }
+      if miniWindows.modals(for: tabID)?.current != nil || miniWindows.prompt(for: tabID)?.request != nil { return true }
+      return services?.windows?.active?.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tabID) } ?? false
+    }
+  }
 
   /// The gate every needs-you notification goes through: false while a card can show it. Recorded for tests.
   func notifies(_ id: String) -> Bool {
@@ -273,6 +294,11 @@ final class NeedsYou {
     }
   }
 
+  /// Their ids only (`askIDs`).
+  func pageAskIDs() -> [String] {
+    AgentPresence.shared.questions.values.filter { !$0.forPrompt }.map { "askHuman.\($0.id.uuidString)" }
+  }
+
   /// The chat in Agents that can answer `question`, in Dew's own build.
   func answeringThread(_ question: AgentPresence.Question, in app: AppState) -> UUID? {
     AppExtras.needsYouAgents?.answeringThread(question, app: app)
@@ -315,6 +341,31 @@ final class NeedsYou {
     return held.stack.first { $0.id == id }
   }
 
+  /// A card came up or moved in `host`'s column (`ids`, top first, after `old`): those whose place changed wait the
+  /// guard again.
+  func placed(_ ids: [String], after old: [String]) {
+    let now = Date()
+    for id in NeedsYouPlacement.moved(from: old, to: ids) { placedAt[id] = now }
+    placedAt = placedAt.filter { ids.contains($0.key) || now.timeIntervalSince($0.value) < 5 }
+  }
+
+  /// In the guard after its card came up or moved: a press answers nothing.
+  func inGuard(_ id: String) -> Bool {
+    placedAt[id].map { Date().timeIntervalSince($0) < NSEvent.doubleClickInterval } ?? false
+  }
+
+  /// A press on `entry`'s card in `host` may answer now: out of its guard, the same ask still shown there and,
+  /// for a held question, still held for the same page document of the same running job. Re-checked by id when the
+  /// click is handled, so one queued while the ask moved (into a window, another card on top) answers nothing.
+  func answerable(_ entry: Entry, in host: Host) -> Bool {
+    guard !inGuard(entry.id), cards(for: host).contains(where: { $0.id == entry.id }) else { return false }
+    guard let modalID = entry.modalID else { return true }
+    guard heldModal(entry) != nil, let info = heldInfo[modalID], info.tabID == entry.tabID, let tab = heldTab(info),
+          tab.liveState.documentGeneration == info.document,
+          let services, AppExtras.needsYouAgents?.runningJobID(of: tab, services: services) == info.jobID else { return false }
+    return true
+  }
+
   /// What another agent's input hears when it presses a card's answer (as on a page's question, `AgentPresence`).
   static let onlyYouAnswer = "Only you can answer this."
 
@@ -334,39 +385,44 @@ final class NeedsYou {
 
   // MARK: Held page questions
 
-  /// The held kind of a page question, whether or not it's on.
-  static func heldKind(_ modal: ModalPresenter.Modal) -> HeldKind? {
+  /// The page questions a running job's unseen page holds for the person: a site permission and the camera or
+  /// microphone, which the engine keeps open while held (`DewAgentTests`, the hidden pages' test). The rest are
+  /// turned down (`AppEffects.turnedDownForJob`).
+  static func holds(_ modal: ModalPresenter.Modal) -> Bool {
     switch modal {
-    case .permission: return .sitePermission
-    case .mediaCapture(let request, _, _): return PromptCopy.isScreenShare(request.kinds) ? nil : .camera
-    case .externalProtocol: return .openApp
-    case .fileAccess(let question): return question.kind == .access ? .fileAccess : nil
-    default: return nil
+    case .permission: return true
+    case .mediaCapture(let request, _, _): return !PromptCopy.isScreenShare(request.kinds)
+    default: return false
     }
   }
 
-  static func holds(_ modal: ModalPresenter.Modal) -> Bool { heldKind(modal).map(heldKinds.contains) ?? false }
+  /// Who asks: the asking request's origin (an embedded frame asks for its own, D), else its page's site.
+  static func asker(_ modal: ModalPresenter.Modal, tab: BrowserTab) -> String {
+    let origin: URL?
+    switch modal {
+    case .permission(let request, _): origin = request.origin
+    case .mediaCapture(let request, _, _): origin = request.origin
+    default: origin = nil
+    }
+    if let origin, origin.host() != nil { return PromptCopy.host(origin) }
+    return tab.url.map(PromptCopy.host) ?? "The page"
+  }
 
   /// A running job's unseen page asks something it holds: held for the person instead of turned down, its worker
   /// told once. False: not held (the caller turns it down or shows it).
   func hold(_ modal: ModalPresenter.Modal, for tab: BrowserTab) -> Bool {
     guard Self.holds(modal), let jobs = AppExtras.needsYouAgents, let services,
           let job = jobs.runningJobID(of: tab, services: services), jobs.isUnseenJobPage(tab, services: services),
-          let wants = modal.promptWants ?? Self.openAppWants(modal) else { return false }
-    let site = tab.url?.host(percentEncoded: false) ?? "The page"
-    let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, site: site, wants: wants, task: jobs.jobTask(of: tab, services: services))
+          let wants = modal.promptWants else { return false }
+    let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, document: tab.liveState.documentGeneration,
+                    site: Self.asker(modal, tab: tab), wants: wants, task: jobs.jobTask(of: tab, services: services))
     heldInfo[modal.id] = info
     held.present(modal, for: tab.id)
     watch(modal, info)
-    jobs.tellWorker(of: tab, "\(site) \(info.asked); Dew asked the person. Carry on; you'll hear the answer.", services: services)
-    if notifies(Self.heldEntryID(modal.id)) { post(info) }
+    jobs.tellWorker(of: tab, "\(info.site) \(info.asked); Dew asked the person. Carry on; you'll hear the answer.", services: services)
+    weigh(info)
     refresh()
     return true
-  }
-
-  static func openAppWants(_ modal: ModalPresenter.Modal) -> String? {
-    guard case .externalProtocol = modal else { return nil }
-    return "to open another app"
   }
 
   private func heldTab(_ info: Held) -> BrowserTab? { services?.library.tab(withID: info.tabID) }
@@ -374,11 +430,14 @@ final class NeedsYou {
   /// The person's answer, once, to the worker if its job still runs; an automatic ending tells it nothing.
   private func watch(_ modal: ModalPresenter.Modal, _ info: Held) {
     let id = modal.id
+    weak let permission = modal.watchedPrompt as? WatchedPermissionRequest
     modal.watchedPrompt?.whenAnswered { [weak self] outcome in
       guard let self, let info = self.heldInfo.removeValue(forKey: id) else { return }
       self.removeNotification(info)
       self.held.remove(id: id)
-      self.revision += 1
+      self.refreshSoon()
+      // Chromium closed it (the asking frame went away): Dew's ending, nobody answered (B).
+      if permission?.closedByEngine == true { info.automatic = true }
       guard !info.automatic, let tab = self.heldTab(info), let services = self.services else { return }
       let said: String
       switch outcome {
@@ -416,12 +475,10 @@ final class NeedsYou {
     switch modal {
     case .permission(let request, _): request.dismissUnseen()
     case .mediaCapture(let request, _, _): request.respond(allowed: [], remember: false)
-    case .externalProtocol(let request): request.respond(open: false, remember: false)
-    case .fileAccess(let question): question.respond(.dismiss)
     default: ModalPresenter.answerDefault(modal)
     }
     if let info, heldInfo.removeValue(forKey: modal.id) != nil { removeNotification(info) }
-    revision += 1
+    refreshSoon()
   }
 
   /// The page navigated or closed (`AppEffects.pageQuestionsEnded`): its held questions end, wherever they are.
@@ -493,6 +550,13 @@ final class NeedsYou {
     }
   }
 
+  /// A window or mini-window is closing with its questions: a running job's pages' held kinds go back to the
+  /// list unanswered first, so the caller's answering the rest no never counts as the person's; their workers aren't
+  /// told again.
+  func windowClosing(_ presenter: ModalPresenter) {
+    holdQuestions(of: Set(presenter.stack.compactMap(presenter.asker(of:))), from: presenter)
+  }
+
   /// A window or mini-window off screen now (minimised, another Space, Dew hidden): its running jobs' pages' held-kind
   /// questions go back to the list, as at a pane leave.
   private func holdUnseen() {
@@ -509,15 +573,25 @@ final class NeedsYou {
 
   private func moveToHeld(_ modal: ModalPresenter.Modal, tab: BrowserTab, job: UUID, from presenter: ModalPresenter) {
     presenter.remove(id: modal.id)
-    if heldInfo[modal.id] == nil, let wants = modal.promptWants ?? Self.openAppWants(modal) {
+    if heldInfo[modal.id] == nil, let wants = modal.promptWants {
       // Asked while its page showed: the worker wasn't told it was held, and isn't now; its answer still reaches it.
-      let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, site: tab.url?.host(percentEncoded: false) ?? "The page",
-                      wants: wants, task: services.flatMap { AppExtras.needsYouAgents?.jobTask(of: tab, services: $0) })
+      let info = Held(modalID: modal.id, tabID: tab.id, jobID: job, document: tab.liveState.documentGeneration,
+                      site: Self.asker(modal, tab: tab), wants: wants,
+                      task: services.flatMap { AppExtras.needsYouAgents?.jobTask(of: tab, services: $0) })
       heldInfo[modal.id] = info
       watch(modal, info)
     }
     held.present(modal, for: tab.id)
+    // A `dew dialog ask` waiting on it ends now, unanswered (I).
+    heldWaiters.removeValue(forKey: modal.id)?()
+    if let info = heldInfo[modal.id] { weigh(info) }
+    refreshSoon()
   }
+
+  /// `dew dialog ask`'s wait on a page question: `handler` once if it goes back to the list (`moveToHeld`).
+  func whenHeld(_ modalID: String, _ handler: @escaping @MainActor () -> Void) { heldWaiters[modalID] = handler }
+
+  func stopWaiting(_ modalID: String) { heldWaiters[modalID] = nil }
 
   /// `dew dialog dismiss` on a held question: automatic, so through `dismissUnseen`; never an allow.
   func dismissFromCommandLine(_ modal: ModalPresenter.Modal) {
@@ -542,13 +616,23 @@ final class NeedsYou {
     guard !watchingAsks else { return }
     watchingAsks = true
     withObservationTracking {
-      _ = liveAsks().map(\.entry.id)
+      _ = askIDs()
     } onChange: { [weak self] in
       Task { @MainActor [weak self] in
         self?.watchingAsks = false
         self?.refreshSoon()
       }
     }
+  }
+
+  /// The chats' asks' ids only, from their sources (`watchAsks`): a title or a streaming reply doesn't work them out
+  /// again.
+  private func askIDs() -> [String] {
+    var ids: [String] = []
+    // The agents' asks (`NeedsYouAgentExtras`).
+    ids += AppExtras.needsYouAgents?.askIDs(self) ?? []
+    ids += pageAskIDs()
+    return ids
   }
 
   /// Worked out again on the next turn (several window notifications arrive for one change).
@@ -566,7 +650,6 @@ final class NeedsYou {
   /// those that don't, the chats' asks whose answer surface came on screen gone.
   func refresh() {
     watchAsks()
-    revision += 1
     let picked = pickHost()
     if host != picked { host = picked }
     reveal()
@@ -581,7 +664,33 @@ final class NeedsYou {
     let liveIDs = Set(liveAsks().map(\.entry.id))
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
     closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
+    // What's on screen changed what shows (M): the cards are worked out again only then, not on every window notification.
+    let shown = shownNow()
+    if shown != shownSignature {
+      shownSignature = shown
+      revision += 1
+    }
+    // A held question no card can show now (minimised, another Space, Dew hidden, a centred card up) gets its
+    // notification weighed, once (E).
+    if !canShowCards { held.stack.compactMap { heldInfo[$0.id] }.forEach(weigh) }
     if let host, !cards(for: host).isEmpty, let window = window(of: host) { window.ensureOverlayLayer?(.corner) }
+  }
+
+  /// The host and the cards it would show, as ids (`revision`'s signature).
+  private func shownNow() -> [String] {
+    let asks = liveAsks().filter { !$0.reach.isOnScreen() }.map(\.entry.id)
+    let host = host.map { "\($0)" } ?? "none"
+    return [host] + (held.stack.map { Self.heldEntryID($0.id) } + asks).filter { !closedByPerson.contains($0) }.sorted()
+  }
+
+  /// A held question's notification, weighed once: it goes up when no card can show it.
+  private func weigh(_ info: Held) {
+    guard !info.weighed, heldInfo[info.modalID] === info else { return }
+    let posts = notifies(Self.heldEntryID(info.modalID))
+    // While a card can show it, it's weighed again when that changes (`refresh`); once up, never again.
+    guard posts else { return }
+    info.weighed = true
+    post(info)
   }
 
   // MARK: Notifications

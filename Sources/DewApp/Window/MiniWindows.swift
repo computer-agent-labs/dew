@@ -731,6 +731,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// this window's questions); the pop-up itself follows the page: to the main window when it shows the page there,
   /// else it stays open with the page, unseen, and shows again when the page does (`AppEffects.unseenPopup(of:)`).
   private func settlePagePrompts() {
+    // Closing instead: a running job's page's held kind goes back to the needs-you list unanswered.
+    if promptsHandOff == nil { app.services.needsYou.windowClosing(modals) }
     for modal in modals.take() {
       if let promptsHandOff {
         if case .confirmation = modal { continue }

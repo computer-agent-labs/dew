@@ -100,6 +100,7 @@ final class ModalPresenter {
     switch modal {
     case .jsDialog(let request, _): request.onEngineCancel = { [weak self] in self?.remove(id: id) }
     case .deviceChooser(let request): request.onClose = { [weak self] in self?.remove(id: id) }
+    case .permission(let request, _): request.onClose = { [weak self] in self?.remove(id: id) }
     case .fileAccess(let question): question.onClose = { [weak self] in self?.remove(id: id) }
     // A passkey the page got shows "Signed in" / "Passkey saved" for a moment first (its card reads `didSucceed`).
     case .passkey(let request):
@@ -890,9 +891,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     miniWindows.modals(for: tab.id)?.dismissQuestions(of: [tab.id])
   }
   func present(externalProtocol: any ExternalProtocolRequest, for tab: BrowserTab?) {
-    if let tab, NeedsYou.heldKinds.contains(.openApp), needsYou.hold(.externalProtocol(WatchedExternalProtocolRequest(externalProtocol)), for: tab) {
-      return
-    }
     if let tab, turnedDownForJob(tab, "link to open another app") { externalProtocol.respond(open: false, remember: false); return }
     modals(for: tab).present(.externalProtocol(externalProtocol), for: tab?.id)
   }
@@ -915,10 +913,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(fileAccess: any FileAccessQuestion, for tab: BrowserTab?) {
-    if let tab, fileAccess.kind == .access, NeedsYou.heldKinds.contains(.fileAccess),
-       needsYou.hold(.fileAccess(WatchedFileAccessQuestion(fileAccess)), for: tab) {
-      return
-    }
     if let tab, turnedDownForJob(tab, "ask for the person's files") { fileAccess.respond(.dismiss); return }
     modals(for: tab).present(.fileAccess(fileAccess), for: tab?.id)
   }

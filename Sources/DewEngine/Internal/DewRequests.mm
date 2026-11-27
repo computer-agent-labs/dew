@@ -584,6 +584,11 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
     _prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
     _prompt = nullptr;
   }
+  void (^closed)(void) = _onEngineClose;
+  _onEngineClose = nil;
+  if (closed) {
+    dispatch_async(dispatch_get_main_queue(), closed);
+  }
 }
 
 // Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone)
@@ -667,6 +672,8 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
 }
 
 - (void)dealloc {
+  // Dropped unanswered: nobody shows it any more, so nobody is told.
+  _onEngineClose = nil;
   [self dismissFromEngine];
 }
 @end

@@ -1113,7 +1113,14 @@ public final class MockPermissionRequest: PermissionRequest {
   public private(set) var remembered = false
   /// Answered by Dew with nobody looking (`dismissUnseen`): a dismissal that doesn't count toward the site's block.
   public private(set) var dismissedUnseen = false
+  public var onClose: (@MainActor () -> Void)?
   init(origin: URL?, kinds: Set<PermissionKind>) { self.origin = origin; self.kinds = kinds }
+  /// The engine closed it unanswered (the asking frame went away), as Chromium's `OnDismissPermissionPrompt`.
+  public func simulateEngineClose() {
+    guard decision == nil else { return }
+    decision = .dismiss
+    onClose?()
+  }
   /// A request no page made (UI scenarios, tests).
   public static func make(origin: URL?, kinds: Set<PermissionKind>) -> MockPermissionRequest { .init(origin: origin, kinds: kinds) }
   public func dismissUnseen() {

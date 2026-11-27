@@ -68,10 +68,6 @@ public enum RelativeTimeCopy {
   }
 }
 
-/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
-/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
-/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
-/// column, not the window.
 /// Where needs-you cards sit: a column at the window's top right,
 /// under the top bar, its trailing edge `inset` inside the pages' (the main and side cards), as tall as reaches the window's
 /// bottom inset or the first composer under it (`ToastPlacement`'s areas), whichever is higher.
@@ -95,8 +91,24 @@ public enum NeedsYouPlacement {
       .map { $0.minY - gap }.min() ?? column.maxY
     return max(0, min(bottom, column.maxY) - column.minY)
   }
+
+  /// What of each card's frame takes clicks: its part inside the column's `viewport` (what the scroll view shows), none
+  /// for a card scrolled out of it (a click below the clamped stack reaches the page).
+  public static func visible(_ frames: [CGRect], in viewport: CGRect) -> [CGRect] {
+    frames.map { $0.intersection(viewport) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+  }
+
+  /// The cards whose place changed between two orders of a column (top first): new ones, and ones another card moved
+  /// (one came up above, the list reordered). Their answers wait the double-click guard again.
+  public static func moved<ID: Hashable>(from old: [ID], to new: [ID]) -> [ID] {
+    new.enumerated().filter { index, id in old.firstIndex(of: id) != index }.map(\.element)
+  }
 }
 
+/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
+/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
+/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
+/// column, not the window.
 public enum ToastPlacement {
   /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
   /// suggestion chips above it, while they show: one area, so a toast never sits between them).

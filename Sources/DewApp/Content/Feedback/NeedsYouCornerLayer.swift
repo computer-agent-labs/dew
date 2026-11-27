@@ -89,13 +89,8 @@ struct NeedsYouLayerRoot: View {
   }
 
   /// A centred card (a page's question, What's New, an agent's box), the command bar's modals, the sign-in card or
-  /// setup: the corner gives way, its input and hit areas included.
-  private var yields: Bool {
-    if app.requiresSignIn || app.onboarding != nil || app.showsWelcomeCard { return true }
-    if app.modals.current != nil { return true }
-    if let commands = app.commandSystem, CommandModalLayer.showsContent(commands.env.modals) { return true }
-    return false
-  }
+  /// setup: the corner gives way, its input and hit areas included. The notification gates use the same rule.
+  private var yields: Bool { app.services.needsYou.yields(app.services.needsYou.host(of: app)) }
 }
 
 /// The cards for one host (a window's layer, or a mini-window's page, `MiniWindows+SwiftUI`): at most 3, newest on top,
@@ -141,12 +136,14 @@ struct NeedsYouCornerView: View {
     let shown = expanded ? all : Array(all.prefix(Self.shownAtOnce))
     let more = all.count - shown.count
     let limit = Self.maxHeight(area: area, avoiding: avoiding, width: width)
+    // What of the column shows: cards scrolled out of it take no clicks (G).
+    let viewport = CGRect(x: max(0, area.maxX - width), y: area.minY, width: width, height: min(height, limit))
     ZStack(alignment: .topLeading) {
       if !all.isEmpty {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(alignment: .trailing, spacing: Self.gap) {
             ForEach(shown) { entry in
-              NeedsYouCard(entry: entry)
+              NeedsYouCard(entry: entry, host: host)
                 .frame(width: width)
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -166,11 +163,15 @@ struct NeedsYouCornerView: View {
         .padding(.top, area.minY)
         .padding(.leading, max(0, area.maxX - width))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .transformPreference(FramesKey.self) { rects in rects = NeedsYouPlacement.visible(rects, in: viewport) }
       }
     }
     .animationWrapper(.spring(response: 0.4, dampingFraction: 0.85), value: shown.map(\.id))
     .accessibilityIdentifier("needsYou.stack")
     .onChange(of: all.count) { _, count in if count <= Self.shownAtOnce { expanded = false } }
+    // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C).
+    .onAppear { app.services.needsYou.placed(shown.map(\.id), after: []) }
+    .onChange(of: shown.map(\.id)) { old, new in app.services.needsYou.placed(new, after: old) }
   }
 }
 
@@ -203,16 +204,16 @@ private struct NeedsYouMoreRow: View {
 /// and ✕ . Every control is the person's alone.
 struct NeedsYouCard: View {
   let entry: NeedsYou.Entry
+  /// The window it shows in: a press re-checks its ask is still this card's there (C).
+  let host: NeedsYou.Host
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  /// When it came up or last moved: answers ignore presses for the double-click interval after (as Chromium's
-  /// bubbles), so a click meant for what was there doesn't answer it.
-  @State private var appeared = Date()
 
   private var needsYou: NeedsYou { app.services.needsYou }
 
-  /// A press now answers (the guard's over).
-  private var answers: Bool { Date().timeIntervalSince(appeared) >= NSEvent.doubleClickInterval }
+  /// A press now answers: out of the guard after the card came up or last moved, and its ask still this card's, by id,
+  /// when the click is handled (`NeedsYou.answerable`).
+  private var answers: Bool { needsYou.answerable(entry, in: host) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
@@ -276,7 +277,6 @@ struct NeedsYouCard: View {
     .accessibilityIdentifier("needsYou.card.\(entry.id)")
     .e2eFrame("needsYou.card.\(entry.id)")
     .reportsNeedsYouFrame()
-    .onAppear { appeared = Date() }
   }
 
   private var icon: String {
@@ -311,40 +311,40 @@ struct NeedsYouCard: View {
   }
 }
 
-/// A held page question's answers, in the card: what it asks (the page card's rows, file names and scope, the app it
-/// opens) and its buttons, with "Remember for this site" where the page's card has it.
+/// A held page question's answers, in the card: what it asks (the page card's rows, the camera card's macOS note) and its
+/// buttons, with "Remember for this site" where the page's card has it.
 private struct NeedsYouHeldAnswers: View {
   let modal: ModalPresenter.Modal
   let answers: () -> Bool
   let done: () -> Void
   @State private var remember = false
 
+  /// "Remember for this site": the person's alone, like every control here .
+  private var rememberToggle: Binding<Bool> {
+    Binding(get: { remember }, set: { value in
+      if AgentInput.refuse(AgentPresence.onlyYouAnswer) { return }
+      remember = value
+    })
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       switch modal {
       case .permission(let request, _):
         let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? $remember : nil)
+        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? rememberToggle : nil)
         buttons(allow: copy.allowTitle, refuse: copy.refuseTitle) { allow in
           request.respond(allow ? .allow : copy.refusal, remember: copy.remember(allow: allow, toggle: remember))
         }
       case .mediaCapture(let request, _, let isPrivate):
         let copy = PromptCopy.mediaAnswers(screenShare: PromptCopy.isScreenShare(request.kinds), canAllowOnce: request.canAllowOnce,
                                            isPrivate: isPrivate)
-        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? $remember : nil)
+        // The centred camera card's System Settings note (D).
+        PermissionRowsView(rows: PromptCopy.rows(for: request.kinds), remember: copy.asksRemember ? rememberToggle : nil,
+                           note: MediaCaptureModalView.macOSNote(for: request))
         buttons(allow: copy.allowTitle, refuse: copy.refuseTitle) { allow in
           request.respond(allowed: allow ? request.kinds : [], remember: copy.remember(allow: allow, toggle: remember))
         }
-      case .externalProtocol(let request):
-        let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
-        Toggle("Always allow opening \(name)", isOn: $remember).toggleStyle(.checkbox)
-        buttons(allow: "Open \(name)", refuse: "Cancel") { open in request.respond(open: open, remember: remember) }
-      case .fileAccess(let question):
-        let write = question.files.contains { $0.access != .read }
-        if let name = question.files.first?.name {
-          Text(verbatim: name).font(.callout).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-        }
-        buttons(allow: write ? "Allow edits" : "Allow", refuse: "Don't allow") { allow in question.respond(allow ? .allow : .deny) }
       default:
         EmptyView()
       }
@@ -397,7 +397,8 @@ private struct NeedsYouAgentAsk: View {
 }
 
 private extension View {
-  /// The frame that takes clicks (`NeedsYouHitBox`, the layer's coordinates).
+  /// The frame that takes clicks (`NeedsYouHitBox`, the layer's coordinates), cut to what the column shows
+  /// (`NeedsYouCornerView`'s viewport).
   func reportsNeedsYouFrame() -> some View {
     background {
       GeometryReader { proxy in

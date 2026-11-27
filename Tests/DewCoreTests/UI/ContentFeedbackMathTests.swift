@@ -102,6 +102,25 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [CGRect(x: 260, y: 600, width: 300, height: 96), .zero]), column.height)
     // A focus-mode window (no top bar): under the pages' own top.
     XCTAssertEqual(NeedsYouPlacement.column(window: window, topBar: .zero, pages: CGRect(x: 8, y: 8, width: 1384, height: 884)).minY, 20)
+    // Opened past the room there is (G): clicks land only on what the column shows; a card scrolled out takes none, so
+    // a click below the clamped stack reaches the page.
+    let viewport = CGRect(x: 1030, y: 56, width: 350, height: 300)
+    let cards = [CGRect(x: 1030, y: 56, width: 350, height: 120), CGRect(x: 1030, y: 184, width: 350, height: 120),
+                 CGRect(x: 1030, y: 312, width: 350, height: 120), CGRect(x: 1030, y: 440, width: 350, height: 120)]
+    XCTAssertEqual(NeedsYouPlacement.visible(cards, in: viewport),
+                   [cards[0], cards[1], CGRect(x: 1030, y: 312, width: 350, height: 44)])
+  }
+
+  func testNeedsYouCardsMovedUnderThePointerWaitTheirGuardAgain() {
+    // A card's answers wait the double-click interval after it came up or moved, not only after it first did.
+    // A new one on top moves the rest down: every card restarts.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b"], to: ["c", "a", "b"]), ["c", "a", "b"])
+    // One gone from below: the ones above stay put and keep their guard's end.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["a", "b"]), [])
+    // Reordered: the two that swapped restart.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["b", "a", "c"]), ["b", "a"])
+    // Shown somewhere new (another window's column, from nothing): all of them.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: [], to: ["a", "b"]), ["a", "b"])
   }
 
   func testToastDepthAtRest() {
