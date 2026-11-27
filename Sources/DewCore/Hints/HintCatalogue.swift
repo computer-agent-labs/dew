@@ -416,7 +416,7 @@ public enum HintCatalogue {
       mastery: [.quickOpened, .agentsHubOpened, .sharedWithMeOpened], byUse: 60 * 60,
       netNeeds: .flag(.regularWorkspace), repeatsStep: .workspaces,
       copy: HintCopy(icon: "rectangle.3.group", title: "Your workspaces vs Dew’s",
-                     body: "Quick, Agents, and Shared with me down here come with Dew. Your own workspaces live up top.")),
+                     body: "Quick, Agents, and Shared with me live below. Click your workspace name up top to see all your workspaces.")),
     // Shared with me: appears the first time a shared page or routed external link unhides the tile.
     HintDefinition(
       id: .sharedWithMe, priority: 4, style: .card, anchor: .sharedWithMeButton, on: [.sharedPageArrived],
@@ -511,7 +511,7 @@ public enum HintCatalogue {
   /// Column-mode adaptation for `.workspace` tip copy (leads with Quick/Agents/Shared with me since the card points below).
   public static func workspaceTipBody(row: Bool) -> String {
     row
-      ? "Quick, Agents, and Shared with me down here come with Dew. Your own workspaces live up top."
+      ? "Quick, Agents, and Shared with me live below. Click your workspace name up top to see all your workspaces."
       : "Quick, Agents, and Shared with me here come with Dew. Your own workspaces live in the sidebar."
   }
 }
@@ -636,7 +636,7 @@ public enum TourScript {
 
   /// `setup`: what Set Up with Dew would sort, for its card ("your 214 pages and 1,300 bookmarks").
   public static func copy(_ step: TourStep, cohort: TourCohort, dewAgent: Bool = true, row: Bool = false,
-                          setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
+                          rowOpen: Bool = true, setup: SetupCounts? = nil, dewAgentAvailability: AskDewAvailability? = nil,
                           hasPracticePages: Bool = true, awayInQuick: Bool = false,
                           quickInOtherWindow: Bool = false, otherLocalWorkspace: Bool = false,
                           newChat: Bool = false) -> TourCopy {
@@ -668,9 +668,6 @@ public enum TourScript {
       return TourCopy(subtitle: "", title: "Workspaces", body: body, bodyWithoutKey: body,
                       command: nil, anchor: .workspaceRow)
     case .workspaces:
-      let own = row
-        ? "Your workspaces live up here ({more} edits)."
-        : "Your workspaces live here ({more} edits)."
       let awayTitle = awayInQuick ? "Quick" : "Workspaces"
       let away: String
       let awayWithoutKey: String
@@ -683,6 +680,17 @@ public enum TourScript {
         awayWithoutKey = "That's another workspace \(whereOwn), while Quick and Agents live below. Click your starting workspace to go back."
       }
       let demo = "This is Quick, Dew's scratchpad (Agents and Shared with me live down here too)."
+      if row && !rowOpen {
+        let openBody = cohort == .imported
+          ? "Your spaces came over as workspaces. Click your workspace name to see them all, or {more} to edit it."
+          : "Keep each project in its own workspace. Click your workspace name to see them all, or {more} to edit it."
+        return TourCopy(subtitle: "", title: awayTitle, body: openBody, bodyWithoutKey: openBody,
+                        bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
+                        command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
+      }
+      let own = row
+        ? "Switch between your workspaces here."
+        : "Your workspaces live here ({more} edits)."
       if quickInOtherWindow {
         let fallback = otherLocalWorkspace
           ? "Quick and Agents below come with Dew. Switch workspaces or click Next."
@@ -692,9 +700,10 @@ public enum TourScript {
                         bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                         command: nil, command2: .previousWorkspace, anchor: .workspaceRow)
       }
+      let scratchpad = row ? "for a scratchpad." : "for Dew's scratchpad."
       return TourCopy(subtitle: "", title: awayTitle,
-                      body: "\(own) Press {keys} or click Quick below for Dew's scratchpad.",
-                      bodyWithoutKey: "\(own) Click Quick below for Dew's scratchpad.",
+                      body: "\(own) Press {keys} or click Quick below \(scratchpad)",
+                      bodyWithoutKey: "\(own) Click Quick below \(scratchpad)",
                       bodyAway: away, bodyAwayWithoutKey: awayWithoutKey, bodyDemo: demo,
                       command: .goToQuick, command2: .previousWorkspace, anchor: .workspaceRow)
     case .split:

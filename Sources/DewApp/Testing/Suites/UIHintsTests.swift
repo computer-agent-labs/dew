@@ -1212,8 +1212,47 @@ extension UISuites {
         ctx.expectEqual(hints.tourCard?.stepCount, totalDots, "of \(totalDots)")
         ctx.expectEqual(hints.tourCard?.anchor, .workspaceRow, "rings your workspaces up top")
         let spoken = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-        ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "leads with your workspaces and names Quick", spoken)
+        let expectsDropDown = app.workspaceRow.isOn
         try await wait(ctx, hints, "Workspaces card on screen") { onCard(w, "tour.card.skip") != nil }
+        if expectsDropDown {
+          // Beat 1: switcher starts closed, workspace header shows hover highlight + downward chevron and is circled first.
+          ctx.expect(spoken.contains("Click your workspace name to see them all"), "Beat 1 asks to click the workspace name", spoken)
+          ctx.expect(!app.workspaceRow.isVisible, "Beat 1 starts with workspace switcher closed")
+          ctx.expectEqual(hints.tourWorkspaceTitleCue(inWindow: w.windowNumber), .hoverChevron, "Beat 1 highlights workspace header with downward chevron")
+          try await ctx.waitUntil("Beat 1 renders downward chevron on closed title", timeout: 3) {
+            E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+          }
+          // Clicking the workspace name opens the switcher, clears the chevron, and advances cleanly to Beat 2 circling the row.
+          app.workspaceRow.iconClicked()
+          try await wait(ctx, hints, "Beat 2 opens workspace row and updates card copy", timeout: 4) {
+            app.workspaceRow.isInteractive
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == true
+              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
+          }
+          let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
+          ctx.expect(beat2.contains("Quick"), "Beat 2 introduces Quick scratchpad", beat2)
+          // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
+          // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
+          app.workspaceRow.dismiss()
+          try await wait(ctx, hints, "closing workspace row restores Beat 1 header cue", timeout: 4) {
+            !app.workspaceRow.isVisible
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == false
+              && hints.tourWorkspaceTitleCue(inWindow: w.windowNumber) == .hoverChevron
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) != nil
+          }
+          app.workspaceRow.iconClicked()
+          try await wait(ctx, hints, "reopening workspace row restores Beat 2", timeout: 4) {
+            app.workspaceRow.isInteractive
+              && E2EViewFrames.frame("workspaceRow.chevron", in: w) == nil
+              && hints.tourCard?.hidden == false
+              && hints.tourCard?.rowOpen == true
+          }
+        } else {
+          ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "column mode names workspaces and Quick", spoken)
+        }
 
         // An automated switch does not count as hopping.
         let quick = app.actions.ensureQuick()
@@ -2088,6 +2127,19 @@ extension UISuites {
           }
         case .workspaces where way == .own:
           if app.currentWorkspace?.isQuick != true {
+            if app.workspaceRow.isOn && !app.workspaceRow.isVisible
+                && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
+              await filmCard(ctx, film, app, hints, w, next: "click workspace name to open row")
+              try await filmPress(ctx, film, app, hints, w, "click-workspaceName", moments: [0.15, 0.5, 1.0]) {
+                if let f = HintAnchors.visibleFrame(.workspaceRow, in: w) {
+                  film.video?.click(at: NSPoint(x: f.midX, y: f.midY))
+                  await E2EInput.click(at: NSPoint(x: f.midX, y: f.midY), in: w)
+                } else {
+                  app.workspaceRow.iconClicked()
+                }
+              }
+              _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
+            }
             await filmCard(ctx, film, app, hints, w, next: "Quick's key (Q)")
             try await filmPress(ctx, film, app, hints, w, "key-goToQuick", moments: [0.15, 0.5, 1.0]) {
               env.run(.goToQuick, keyboardShortcut: true)
@@ -2105,6 +2157,12 @@ extension UISuites {
             try await filmPress(ctx, film, app, hints, w, "key-back-\(back)", moments: [0.15, 0.5, 1.0, 2.0]) { try await pressKey(ctx, env, w, back, film: film.video) }
           }
         case .workspaces:
+          if app.workspaceRow.isOn && !app.workspaceRow.isVisible
+              && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("see them all") {
+            await filmCard(ctx, film, app, hints, w, next: "Show me (open workspace row)")
+            try await showMe("showMe-openRow", moments: [0.15, 0.5, 1.0, 1.6])
+            _ = await ctx.poll(timeout: 4) { app.workspaceRow.isInteractive && hints.tourCard?.hidden == false }
+          }
           await filmCard(ctx, film, app, hints, w, next: hopKeyDuringShowMe ? "Show me, then back while away" : "Show me")
           if hopKeyDuringShowMe {
             try await filmPress(ctx, film, app, hints, w, "showMe", moments: [0.15, 0.6]) { try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film.video) }

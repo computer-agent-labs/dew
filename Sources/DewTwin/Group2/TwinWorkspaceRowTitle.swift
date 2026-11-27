@@ -57,6 +57,7 @@ final class TwinWorkspaceRowTitle: NSView {
   /// Each show or hide of the ⋯: a fade-out's end hides it only if nothing showed it since.
   private var moreFadeGeneration = 0
   private var shownFill: Bool?
+  private var shownPressed: Bool?
   private var mouseDownInSwitcher = false
   /// The workspaces button: the icon, the name and the room after them (the title less the ⋯).
   private var switcherFrame: CGRect = .zero
@@ -199,6 +200,8 @@ final class TwinWorkspaceRowTitle: NSView {
     var sidebarShown = true
     /// The tour's Workspaces card names the ⋯: it shows without the pointer, lit (`HintSystem.tourShowsWorkspaceMenu`).
     var tourPointsAtSettings = false
+    /// Visual hover-chevron → click-press cue on the closed title during the Workspaces walkthrough step.
+    var tourTitleCue: HintSystem.WorkspaceTitleCue?
   }
 
   private var shown = Shown()
@@ -219,6 +222,7 @@ final class TwinWorkspaceRowTitle: NSView {
     }
     shown.sidebarShown = app.layout.sidebarVisible
     shown.tourPointsAtSettings = app.hints?.tourShowsWorkspaceMenu(inWindow: app.window?.windowNumber) == true
+    shown.tourTitleCue = app.hints?.tourWorkspaceTitleCue(inWindow: app.window?.windowNumber)
     guard let ws = app.currentWorkspace else { return shown }
     shown.workspace = ws.id
     shown.title = ws.displayTitle
@@ -285,15 +289,23 @@ final class TwinWorkspaceRowTitle: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let dark = ColorMath.isDark(appearance)
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.12))
-    // The title's fill (`isHighlighted`): the frame's highlight while hovered (not during a drag) or while its settings are
-    // open, one fill for the whole title.
-    let filled = editing != nil || hovering && !shown.dragging
-    fill.frame = bounds
+    // The title's fill (`isHighlighted`): the frame's highlight while hovered (not during a drag), during the Workspaces
+    // tour hover/click cue, or while its settings are open — one fill for the whole title.
+    let activeCue = !shown.rowVisible && !shown.dragging && editing == nil ? shown.tourTitleCue : nil
+    let tourHovered = activeCue == .hoverChevron || activeCue == .clickPress
+    let tourPressed = activeCue == .clickPress
+    let filled = editing != nil || (hovering || tourHovered) && !shown.dragging
+    Self.place(fill, bounds)
     fill.cornerRadius = min(Metrics.tabRowCornerRadius, bounds.height / 2)
     let fillColor = (filled ? shown.frameHighlight : .clear).cgColor(in: appearance)
     if shownFill == nil || shownFill == filled { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: nil) }
     else { TwinLayerMotion.replace(fill, "backgroundColor", to: fillColor, animation: motion) }
     shownFill = filled
+    let pressMotion = AnimationPolicy.app(.easeOut(duration: 0.08))
+    let pressedChanged = shownPressed != nil && shownPressed != tourPressed
+    shownPressed = tourPressed
+    let pressTransform = NSValue(caTransform3D: tourPressed ? CATransform3DMakeScale(0.985, 0.96, 1) : CATransform3DIdentity)
+    TwinLayerMotion.replace(fill, "transform", to: pressTransform, animation: pressedChanged ? pressMotion : nil)
     // The ⋯ (a page row's action: its whole box the button).
     let showsMore = settingsShown
     let moreFrame = CGRect(x: bounds.width - Metrics.tabPadding - Self.moreWidth, y: 0, width: Self.moreWidth, height: bounds.height)
@@ -371,8 +383,9 @@ final class TwinWorkspaceRowTitle: NSView {
     // (`showsChevron`, main 472ce392a): chevron.down, 12 pt semibold, primary at 75 %, centred in the icon's slot; the icon
     // fades to 0 and shrinks to 80 %, the chevron fades in from 80 % (`.transition(.opacity.combined(with: .scale(0.8)))`),
     // on the 0.12 s ease. The row open (`row.isVisible`), it's the icon again.
-    let showsChevron = hovering && !shown.rowVisible && !shown.dragging && editing == nil
-    let chevronMotion = shownChevron == nil || shownChevron == showsChevron ? nil : motion
+    let showsChevron = (hovering || activeCue != nil) && !shown.rowVisible && !shown.dragging && editing == nil
+    let chevronChanged = shownChevron != nil && shownChevron != showsChevron
+    let chevronMotion = chevronChanged ? motion : nil
     shownChevron = showsChevron
     if drawnChevron?.appearance != appearance.name || drawnChevron?.scale != scale,
        let image = TwinSymbols.image("chevron.down", pointSize: 12, weight: .semibold, color: NSColor.labelColor.opacity(0.75),
@@ -386,9 +399,12 @@ final class TwinWorkspaceRowTitle: NSView {
                                              width: chevronSize.width, height: chevronSize.height))
     chevron.position = CGPoint(x: chevronPlace.midX, y: chevronPlace.midY)
     let shrunk = NSValue(caTransform3D: CATransform3DMakeScale(0.8, 0.8, 1))
+    let pressedChevron = NSValue(caTransform3D: CATransform3DMakeScale(0.88, 0.88, 1))
     let whole = NSValue(caTransform3D: CATransform3DIdentity)
+    let chevronTransform = showsChevron ? (tourPressed ? pressedChevron : whole) : shrunk
+    let chevronTransformMotion = chevronChanged ? motion : (pressedChanged ? pressMotion : nil)
     TwinLayerMotion.set(chevron, "opacity", to: showsChevron ? 1 : 0, animation: chevronMotion)
-    TwinLayerMotion.replace(chevron, "transform", to: showsChevron ? whole : shrunk, animation: chevronMotion)
+    TwinLayerMotion.replace(chevron, "transform", to: chevronTransform, animation: chevronTransformMotion)
     TwinLayerMotion.set(icon, "opacity", to: showsChevron ? 0 : 1, animation: chevronMotion)
     TwinLayerMotion.replace(icon, "transform", to: showsChevron ? shrunk : whole, animation: chevronMotion)
     chevronMark.isHidden = !showsChevron

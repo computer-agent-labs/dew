@@ -148,7 +148,7 @@ final class HintPresenter {
   /// control going out of sight and back (Dew Agent's panel closed and opened, a tile scrolled out of the column).
   private enum Said: Equatable {
     case hint(epoch: Int, token: Int)
-    case tour(TourStep, asks: HintAnchorID?, away: Bool)
+    case tour(TourStep, asks: HintAnchorID?, away: Bool, rowOpen: Bool)
   }
   @ObservationIgnored private var said: Said?
   @ObservationIgnored private var exit: Task<Void, Never>?
@@ -366,7 +366,7 @@ final class HintPresenter {
   private func announceOnce(_ next: Content) {
     let saying: Said = switch next {
     case .hint(let model): .hint(epoch: endedEpoch, token: model.token)
-    case .tour(let model): .tour(model.step, asks: model.asks, away: model.away)
+    case .tour(let model): .tour(model.step, asks: model.asks, away: model.away, rowOpen: model.rowOpen)
     }
     guard saying != said else { return }
     said = saying
@@ -400,7 +400,7 @@ final class HintPresenter {
     if let holdStart, ProcessInfo.processInfo.systemUptime - holdStart > Self.holdLimit { return false }
     guard let card = hints.tourCard else { return hints.tourStep != nil && hints.tourStep != shown.step }
     guard card.windowNumber == app.window?.windowNumber, card.hidden, card.waiting else { return false }
-    return card.step != shown.step || card.title != shown.title || card.bodyParts != shown.bodyParts
+    return card.step != shown.step || card.title != shown.title || card.bodyParts != shown.bodyParts || card.waitingForWorkspaceRow
   }
 
   /// Holds the card where it is, its buttons faded, until the next step's card (`next`) has a place that has stayed
