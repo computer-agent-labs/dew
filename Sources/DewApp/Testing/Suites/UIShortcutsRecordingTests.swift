@@ -501,6 +501,25 @@ extension UISuites {
       try await ctx.waitUntil("⇧W's tooltip goes", timeout: 2) { shown()?.rows.first?.title != reason }
       await ctx.sleep(0.8)
       ctx.expect(shown() == nil, "no tooltip on ⌃W", shown()?.rows.first?.title ?? "")
+
+      // Single keys on, "Always the website": ⇧W still never runs while a page has the keyboard, and its chip says so
+      // (`ShortcutStore.isOffOverPages`); ⌃W runs after the page, and stays as it is.
+      env.settings.settings.enableSingleKeyShortcuts = true
+      env.settings.settings.shortcutPreference = .preferWebsite
+      let overPages = try ctx.unwrap(store.offReason(shiftW, for: .createPrivateWorkspace), "⇧W is off over pages")
+      ctx.expect(overPages.hasPrefix("Off while a page has the keyboard"), "the reason says where it's off", overPages)
+      ctx.expect(store.offReason(keys[onIndex], for: .createPrivateWorkspace) == nil, "⌃W works")
+      await E2EInput.hover(to: NSPoint(x: list.midX, y: list.maxY + 4), in: w)
+      await ctx.sleep(0.5)
+      captureRow("shortcuts-off-over-pages-row")
+      await E2EInput.hover(to: NSPoint(x: row.minX + 40, y: row.midY), in: w)
+      await ctx.sleep(0.5)
+      let pageChip = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.keys.\(CommandID.createPrivateWorkspace.rawValue).\(offIndex)", in: w),
+                                    "⇧W's chip")
+      await E2EInput.hover(to: NSPoint(x: pageChip.midX, y: pageChip.midY), in: w)
+      try await ctx.waitUntil("hovering ⇧W says it's off over pages", timeout: 3) { shown()?.rows.first?.title == overPages }
+      await ctx.sleep(0.3)
+      captureRow("shortcuts-off-over-pages-tooltip", tip: shown())
     }
   }
 }

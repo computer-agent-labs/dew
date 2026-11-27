@@ -129,7 +129,8 @@ final class TwinTabRow: NSView {
   // MARK: Rename's Save / Cancel and the nudge (each made the first time it shows)
   private var save: TwinRenameButton?
   private var nudge: TwinLabel?
-  private let nudgeShimmer = CAGradientLayer()
+  /// Still: its frame and points move only by the sweep (a bounds change from zero would play as a stretch).
+  private let nudgeShimmer = TwinStillGradientLayer()
   private var nudgeShown = false
   private var titleBrightness: CGFloat?
   private var lastPill: CGRect?
@@ -1827,7 +1828,6 @@ final class TwinTabRow: NSView {
       renameWidth = max(0, save.frame.minX - 5 - textX)
     }
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
-    layoutTitleShimmer(on: shown.dewAgentShimmer)
     layoutNudge(textX: textX, pillRect: pillRect, end: contentEnd, appearance: appearance)
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
     let children = shown.visibleChildren
@@ -1848,6 +1848,8 @@ final class TwinTabRow: NSView {
     titleRoom = title.frame.width
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
     TwinLaunchTally.end("tabRow.textFit", fitTally)
+    // After the fit: the mask is the words' own width, as the SwiftUI Text's, and the band's slant follows it.
+    layoutTitleShimmer(on: shown.dewAgentShimmer)
     if let count = countLabel, countShows {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)
@@ -2421,8 +2423,9 @@ final class TwinTabRow: NSView {
       return
     }
     let nudge = self.nudge ?? makeNudge()
-    let color = (shown.sideView ? shown.accentAlt : shown.accent).opacity(0.8)
-    if nudge.textColor != color { nudge.textColor = color }
+    // `.foregroundColor(.primary.opacity(0.8)).colorMultiply(accent)`: the accent in dark mode, black in light.
+    let color = NSColor(cgColor: Self.nudgeColor(accent: shown.sideView ? shown.accentAlt : shown.accent).cgColor(in: appearance))
+    if let color, nudge.textColor != color { nudge.textColor = color }
     let ns = nudge.intrinsicContentSize
     let th = title.frame.height
     let block = th + ns.height
@@ -2433,16 +2436,23 @@ final class TwinTabRow: NSView {
       if shows {
         nudge.isHidden = false
         nudge.layer?.opacity = 0
-        startShimmer()
       }
       TwinLayerMotion.set(nudge.layer!, "opacity", to: shows ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
-      nudgeShown = shows
     } else {
       title.frame.origin.y = titleY
     }
     nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, end - textX + 4)), height: ns.height)
     if !shows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
     nudgeShimmer.frame = nudge.bounds
+    // After the frame: the band's slant follows the words' size (`TwinShimmerBand`).
+    if shows, !nudgeShown { startShimmer() }
+    nudgeShown = shows
+  }
+
+  /// The rename nudge's colour: `.primary.opacity(0.8)` times the accent (SwiftUI's `colorMultiply`), so white × accent
+  /// in dark mode and black in light mode, at 80 % of the label colour's own alpha.
+  static func nudgeColor(accent: NSColor) -> NSColor {
+    NSColor.labelColor.opacity(0.8).multiplied(by: accent)
   }
 
   /// The title's shimmer after Dew Agent names the page, made the first time.
@@ -2459,7 +2469,7 @@ final class TwinTabRow: NSView {
     let mask = titleShimmer ?? {
       let mask = CAGradientLayer()
       mask.actions = ["startPoint": NSNull(), "endPoint": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
-      mask.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
+      mask.colors = TwinShimmerBand.colors
       titleShimmer = mask
       return mask
     }()
@@ -2471,43 +2481,36 @@ final class TwinTabRow: NSView {
       if titleLayer.mask === mask { titleLayer.mask = nil }
       return
     }
-    // Where the band rests once it has swept (`moved`).
-    mask.startPoint = CGPoint(x: 1, y: 1)
-    mask.endPoint = CGPoint(x: 1.3, y: 1.3)
+    // Rests where the band ends once it has swept (`moved`).
+    let sweeps = TwinShimmerBand.sweep(mask)
     titleLayer.mask = mask
     guard AnimationPolicy.app.enabled else { return }
-    for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
-      let sweep = CABasicAnimation(keyPath: key)
-      sweep.fromValue = NSValue(point: from)
-      sweep.toValue = NSValue(point: to)
+    for sweep in sweeps {
       // A single sweep: at the app's length, its delay too (today's `animationWrapper`); the nudge's repeating one below
       // keeps its period (`loop: true`).
       sweep.duration = Motion.duration(1)
       sweep.beginTime = CACurrentMediaTime() + Motion.duration(0.1)
       sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       sweep.fillMode = .backwards
-      mask.add(sweep, forKey: key)
+      mask.add(sweep, forKey: sweep.keyPath)
     }
   }
 
   /// `shimmering(.linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))`: a band at full strength over
-  /// the words at 30 %, sweeping from the top left to the bottom right.
+  /// the words at 30 %, sweeping left to right as today's stands (`TwinShimmerBand`), then resting past the end.
   private func startShimmer() {
-    nudgeShimmer.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
-    nudgeShimmer.startPoint = CGPoint(x: 1, y: 1)
-    nudgeShimmer.endPoint = CGPoint(x: 1.3, y: 1.3)
+    nudgeShimmer.colors = TwinShimmerBand.colors
+    nudgeShimmer.removeAllAnimations()
+    let sweeps = TwinShimmerBand.sweep(nudgeShimmer)
     nudge?.layer?.mask = nudgeShimmer
     guard AnimationPolicy.app.enabled else { return }
-    for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
-      let sweep = CABasicAnimation(keyPath: key)
-      sweep.fromValue = NSValue(point: from)
-      sweep.toValue = NSValue(point: to)
+    for sweep in sweeps {
       sweep.duration = 1.25  // motion: as designed — a repeating sweep (loop: true)
       sweep.beginTime = CACurrentMediaTime() + 0.25  // motion: as designed — a repeating sweep
       sweep.repeatCount = 2
       sweep.autoreverses = true
       sweep.fillMode = .backwards
-      nudgeShimmer.add(sweep, forKey: key)
+      nudgeShimmer.add(sweep, forKey: sweep.keyPath)
     }
   }
 

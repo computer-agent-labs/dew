@@ -27,6 +27,10 @@ public final class DewAccount {
     /// The server's: setup finished on some Mac, and a synced library (`DewUser`); nil from a server before the flag.
     public var setupFinished: Bool?
     public var hasSyncedLibrary: Bool?
+    /// The server's test-cohort flags for the account (`DewFlag`), as of its last answer: kept with the profile so a
+    /// launch shows what the account has before its check-in. Nil: no answer since this build (a profile cached before
+    /// flags).
+    public var flags: [String]?
 
     public init(userID: String? = nil, email: String, name: String = "", signInMethod: DewSignInMethod? = nil) {
       self.userID = userID
@@ -36,7 +40,7 @@ public final class DewAccount {
     }
 
     enum CodingKeys: String, CodingKey, CaseIterable {
-      case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump, setupFinished, hasSyncedLibrary
+      case userID, email, name, signInMethod, profileURL, providers, createdAt, lastDump, setupFinished, hasSyncedLibrary, flags
     }
 
     public init(from decoder: any Decoder) throws {
@@ -50,6 +54,7 @@ public final class DewAccount {
       accountMarks = AccountMarks.decode(decoder, besides: CodingKeys.self)
       setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
       hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
+      flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
       createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
       lastDump = try? c.decodeIfPresent(DewDumpProperties.self, forKey: .lastDump)
     }
@@ -67,7 +72,10 @@ public final class DewAccount {
       try c.encodeIfPresent(lastDump, forKey: .lastDump)
       try c.encodeIfPresent(setupFinished, forKey: .setupFinished)
       try c.encodeIfPresent(hasSyncedLibrary, forKey: .hasSyncedLibrary)
+      try c.encodeIfPresent(flags, forKey: .flags)
     }
+
+    public func has(_ flag: DewFlag) -> Bool { flags?.contains(flag.rawValue) == true }
 
     /// A djb2 variant: picks the avatar colour from the email.
     public static func strHash(_ string: String) -> Int {
@@ -661,6 +669,8 @@ public final class DewAccount {
     if let createdAt = user.createdAt { p.createdAt = createdAt }
     p.setupFinished = user.setupFinished
     p.hasSyncedLibrary = user.hasSyncedLibrary
+    // Every answer says: one without them is a server that has none.
+    p.flags = user.flags ?? []
   }
 
   /// The account as the server answered for `token`'s session, kept here (nothing when another session took over).
@@ -735,4 +745,20 @@ public final class DewAccount {
 public struct AccountDataUnavailableError: LocalizedError, Equatable, Sendable {
   public init() {}
   public var errorDescription: String? { DewAccount.dataUnavailableMessage }
+}
+
+/// The server's test-cohort flags the app knows: what an account in a cohort sees before
+/// everyone. A flag decides what the app shows, never what the account may do.
+public enum DewFlag: String, Sendable, CaseIterable {
+  /// Settings › Advanced › "Classic sidebar" (`Preferences.classicSidebarShown`).
+  case classicSidebar = "classic_sidebar"
+}
+
+extension DewAccount {
+  /// The signed-in account's flags as the Mac last stored them (`profileDefaultsKey`), for a launch before the account
+  /// is made. Empty when signed out; nil while not known (a profile cached before flags).
+  public static func storedFlags(in defaults: UserDefaults) -> Set<String>? {
+    guard let data = defaults.data(forKey: profileDefaultsKey), let profile = try? JSONDecoder().decode(Profile.self, from: data) else { return [] }
+    return profile.flags.map(Set.init)
+  }
 }

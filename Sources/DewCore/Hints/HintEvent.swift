@@ -252,6 +252,9 @@ public enum HintAnchorID: String, Codable, Sendable, CaseIterable {
   case practiceDoneButton, homeWorkspaceTile
   /// Dew Agent's Set Up with Dew bubble (`DewAgentSuggestionBubbles`): the tour's Set Up with Dew step points at it.
   case dewAgentSetupPrompt
+  /// The + (New chat) in the header of Dew Agent's panel on a chat: Set Up with Dew's card rings it while that chat has
+  /// something in it, so its prompts (Set Up's among them) come back in a new one.
+  case dewAgentNewChat
 }
 
 /// What the app is like at the moment an event arrives.

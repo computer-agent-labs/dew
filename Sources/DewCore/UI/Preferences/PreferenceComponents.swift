@@ -169,8 +169,6 @@ public struct PrefPickerRow<Selection: Hashable, Content: View>: View {
 
 /// 13 pt search field with a magnifier and a clear button.
 public struct PrefSearchField: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
   public let placeholder: String
   @Binding public var text: String
   public var cornerRadius: CGFloat = 5
@@ -226,7 +224,9 @@ public struct PrefSearchField: View {
     .padding(5)
     .padding(.leading, 3)
     .padding(.vertical, 3)
-    .background(theme.background.highlighted(.low))
+    // The primary at 7 %, as Settings' own search box: the theme's background a step lighter read as a peach or blue
+    // slab on Settings' glass under Magic (2026-11-26).
+    .background(Color.primary.opacity(0.07))
     .smoothCornerRadius(cornerRadius)
   }
 }

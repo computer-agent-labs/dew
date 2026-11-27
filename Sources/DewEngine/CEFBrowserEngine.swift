@@ -15,6 +15,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
   private var handles: [Int: CEFBrowserHandle] = [:]  // handleIdentifier -> wrapper (alive until closed)
   private var pendingUnparentedBrowsers: [(CEFBrowserHandle, OpenDisposition)] = []
+  private var pageFitsWaitingForResizeEnd: Set<Int> = []
   private var resizeEndMonitor: Any?
   private var downloads: [Int: CEFDownloadItem] = [:]
   private(set) lazy var extensionsController = CEFExtensionsController(engine: self)
@@ -45,13 +46,13 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     if let h = handles[native.handleIdentifier] { return h }
     let h = CEFBrowserHandle(core: native, engine: self)
     handles[native.handleIdentifier] = h
-    if h.supportsPageWidthFit { observePageWidthFitResizeEnd() }
     return h
   }
 
   func existingHandle(for native: DewBrowser) -> CEFBrowserHandle? { handles[native.handleIdentifier] }
 
   func handleClosed(_ h: CEFBrowserHandle) {
+    waitForPageWidthFitResizeEnd(h, waiting: false)
     handles[h.core.handleIdentifier] = nil
     pendingUnparentedBrowsers.removeAll { $0.0 === h }
   }
@@ -66,6 +67,17 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   var liveHandles: [CEFBrowserHandle] { Array(handles.values) }
+
+  func waitForPageWidthFitResizeEnd(_ handle: CEFBrowserHandle, waiting: Bool) {
+    let id = handle.core.handleIdentifier
+    if waiting {
+      pageFitsWaitingForResizeEnd.insert(id)
+      observePageWidthFitResizeEnd()
+    } else {
+      pageFitsWaitingForResizeEnd.remove(id)
+      if pageFitsWaitingForResizeEnd.isEmpty { stopObservingPageWidthFitResizeEnd() }
+    }
+  }
 
   private func observePageWidthFitResizeEnd() {
     guard resizeEndMonitor == nil else { return }
@@ -86,7 +98,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   }
 
   private func pageWidthFitResizeEnded() {
-    for handle in handles.values { handle.pageWidthFitResizeInputEnded() }
+    for id in pageFitsWaitingForResizeEnd { handles[id]?.pageWidthFitResizeInputEnded() }
   }
 
   private func stopObservingPageWidthFitResizeEnd() {
