@@ -207,10 +207,12 @@ enum TwinAgentDialogs {
       // Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
       var extra: TwinAgentDialogDropdown?
       if question.allowsLastingAnswers && question.allowsEverySite {
+        // The person's alone, wherever it's drawn (a corner card's included: H).
+        let only = AgentPermissionModalView.onlyYou
         extra = TwinAgentDialogDropdown(app: app, title: wide ? "Every site" : "This site", id: "agentPermission.scope", label: "Where", items: [
-          TwinAgentDialogDropdown.item("This site", checked: !wide) { everySite = false; refresh() },
-          TwinAgentDialogDropdown.item("Every site", checked: wide) { everySite = true; refresh() },
-        ])
+          TwinAgentDialogDropdown.item("This site", checked: !wide) { if !AgentInput.refuse(only) { everySite = false; refresh() } },
+          TwinAgentDialogDropdown.item("Every site", checked: wide) { if !AgentInput.refuse(only) { everySite = true; refresh() } },
+        ], personOnly: only)
       }
       // Every site chosen: the title says what would be granted.
       card.show(icon: TwinAgentAskIcon.icon(for: question.agent), iconColor: TwinAgentAskIcon.colour(for: question.agent),
@@ -665,12 +667,15 @@ final class TwinAgentDialogDropdown: NSView {
   private let chevron = TwinStillLayer()
   private var list: TwinDewMenuList?
   private var closedAt: Date?
+  /// Another agent's input can't open it (`AgentInput.refuse`, with these words).
+  private let personOnly: String?
 
-  init(app: AppState, title: String, id: String, label: String, items: [DewMenuItem]) {
+  init(app: AppState, title: String, id: String, label: String, items: [DewMenuItem], personOnly: String? = nil) {
     self.app = app
     self.id = id
     self.label = label
     self.items = items
+    self.personOnly = personOnly
     super.init(frame: .zero)
     wantsLayer = true
     fill.cornerRadius = 8
@@ -735,6 +740,7 @@ final class TwinAgentDialogDropdown: NSView {
   }
 
   private func open() {
+    if let personOnly, AgentInput.refuse(personOnly) { return }
     if let list, list.isShown {
       list.close()
       return

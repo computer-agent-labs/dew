@@ -1147,7 +1147,8 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { _ = app.backend?.account.isSignedIn }, changed: { _ in
       guard app.enforcesAccountGate else { return }
       if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-      while app.modals.current != nil { app.modals.dismiss() }
+      // Centred and corner cards alike.
+      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       if app.requiresSignIn {
         for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
       }
