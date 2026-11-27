@@ -131,6 +131,9 @@ final class NeedsYou {
   /// they're worked out again.
   private(set) var revision = 0
 
+  /// The windows' corner layers (`NeedsYouCornerLayer`): a control in one holding the keyboard is a card's.
+  @ObservationIgnored let cornerLayers = NSHashTable<NSView>.weakObjects()
+
   /// Each window's card frames, in its window's top-left coordinates (`dew ui` input landing there is refused).
   @ObservationIgnored var cardFrames: [Host: [CGRect]] = [:]
 

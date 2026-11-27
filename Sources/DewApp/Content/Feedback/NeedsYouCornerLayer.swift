@@ -20,6 +20,7 @@ enum NeedsYouCornerLayer {
     host.autoresizingMask = [.width, .height]
     host.identifier = .dewLayerOverContent
     frameView.addSubview(host, positioned: .above, relativeTo: anchor ?? content)
+    app.services.needsYou.cornerLayers.add(host)
     return host
   }
 }
