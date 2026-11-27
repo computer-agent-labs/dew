@@ -1099,12 +1099,13 @@ struct NeedsYouGoToArrow: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(NeedsYouPlateStyle())
-    // The ✕'s line height (22): the squircle reaches 1 past it each way.
-    .padding(.vertical, -1)
     .dewToolTip("Go to it")
     .accessibilityLabel("Go to it")
     .accessibilityIdentifier(id)
+    // Its whole 24 x 24 squircle, before the line takes it at the ✕'s height.
     .e2eFrame(id)
+    // The ✕'s line height (22): the squircle reaches 1 past it each way.
+    .padding(.vertical, -1)
   }
 }
 
