@@ -328,13 +328,15 @@ struct NeedsYouCard: View {
   var body: some View {
     let ink = self.ink
     let shape = HintCardShape(side: nil, tip: nil)
-    HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(entry.line)], ink: ink,
+    // A permission's task on a line of its own, cut alone, and what it needs whole under it.
+    let split = entry.keepsNeedWhole
+    HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(split ? "\(entry.task ?? ""):" : entry.line)], ink: ink,
                     gotIt: {
                       guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
                       close()
                     },
-                    trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: 3,
-                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers })))
+                    trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: split ? 1 : 3,
+                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.needLine : nil, needInk: ink.body)))
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -390,6 +392,9 @@ private struct NeedsYouCardBelow: View {
   let entry: NeedsYou.Entry
   let host: NeedsYou.Host
   let answers: () -> Bool
+  /// What it needs, whole, right under its task's line (`Entry.keepsNeedWhole`).
+  var need: String? = nil
+  var needInk: Color = .primary
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
@@ -398,6 +403,15 @@ private struct NeedsYouCardBelow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
+      if let need {
+        // The body's own 12 pt words, 2 pt under the task's line, never cut.
+        Text(verbatim: need)
+          .font(.system(size: 12))
+          .foregroundStyle(needInk)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.top, -6)
+          .e2eFrame("needsYou.need.\(entry.id)")
+      }
       content
       if let problem = needsYou.problems[entry.id] {
         // Design rule K27: one line under what failed, in the failure colour, 13 regular.

@@ -485,8 +485,11 @@ enum TwinCornerCards {
   /// answers where they can be given here (design rule A3) and Go to it.
   static func needsYou(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> TwinCornerCard {
     let needsYou = app.services.needsYou
-    let below = NeedsYouBelow(app: app, entry: entry, host: host)
-    let card = TwinCornerCard(app: app, id: entry.id, icon: .symbol("hand.raised.fill"), title: entry.title, body: entry.line, bodyLines: 3,
+    // A permission's task on a line of its own, cut alone, and what it needs whole under it.
+    let split = entry.keepsNeedWhole
+    let below = NeedsYouBelow(app: app, entry: entry, host: host, need: split ? entry.needLine : nil)
+    let card = TwinCornerCard(app: app, id: entry.id, icon: .symbol("hand.raised.fill"), title: entry.title,
+                              body: split ? "\(entry.task ?? ""):" : entry.line, bodyLines: split ? 1 : 3,
                               closeID: "needsYou.dismiss.\(entry.id)", below: below) { [weak needsYou] in
       guard let needsYou, !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
       if let modal = needsYou.heldModal(entry) {
@@ -657,7 +660,7 @@ final class NeedsYouBelow: NSView, TwinCornerPart {
   private let goTo: TwinCornerTextAction
   private var observation: TwinObservation?
 
-  init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) {
+  init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host, need: String? = nil) {
     let needsYou = app.services.needsYou
     problem = TwinCornerText("", font: .systemFont(ofSize: 13), color: .alert)
     problem.setAccessibilityIdentifier("needsYou.problem.\(entry.id)")
@@ -667,9 +670,15 @@ final class NeedsYouBelow: NSView, TwinCornerPart {
       needsYou.goTo(entry)
     }
     var parts: [any TwinCornerPart] = []
+    if let need {
+      // The body's own 12 pt words, 2 pt under the task's line, never cut.
+      let words = TwinCornerText(TwinCornerCard.bodyWords(need, ink: NeedsYouCornerLook.ink(TwinPaletteColors(app.palette)).body))
+      E2EViewFramesTwin.tag(words, "needsYou.need.\(entry.id)")
+      parts.append(words)
+    }
     if let content = Self.content(app: app, entry: entry, host: host) { parts.append(content) }
     parts += [problem, goTo]
-    stack = TwinCornerStack(parts, spacing: 8, top: 3)
+    stack = TwinCornerStack(parts, spacing: 8, top: need == nil ? 3 : -3)
     super.init(frame: .zero)
     addSubview(stack)
     showProblem(needsYou.problems[entry.id])
