@@ -408,9 +408,18 @@ public final class BrowserLibrary {
     Self.workspaceToOpen(on: profile, among: workspaces, current: currentWorkspace)
   }
 
+  /// `workspaceToOpen(on:)` for the engine's profile a page was made in (an extension's tab, `TabRuntime.unparented`).
+  public func workspaceToOpen(onEngineProfile profile: ProfileKind) -> Workspace? {
+    Self.workspaceToOpen(onEngineProfile: profile, among: workspaces, current: currentWorkspace)
+  }
+
   static func workspaceToOpen(on profile: BrowserProfile, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
+    workspaceToOpen(onEngineProfile: profile.engineProfile, among: workspaces, current: current)
+  }
+
+  static func workspaceToOpen(onEngineProfile profile: ProfileKind, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
     let candidates = workspaces.filter {
-      !$0.isPrivate && !$0.isBuiltIn && $0.persistentProfile == profile.engineProfile
+      !$0.isPrivate && !$0.isBuiltIn && $0.persistentProfile == profile
     }
     if let current, candidates.contains(current) { return current }
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }

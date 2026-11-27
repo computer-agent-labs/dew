@@ -3473,8 +3473,9 @@ public final class TabRuntime {
   }
 
   /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an
-  /// extension of a kept profile created while a private workspace is current). The child closes and the page loads
-  /// its URL in its own off-the-record context when shown, so a private page never runs in a kept profile.
+  /// extension of a separate profile no normal workspace is on created while a private workspace is current: any other
+  /// kept profile's goes to a normal workspace, `unparented`). The child closes and the page loads its URL in its own
+  /// off-the-record context when shown, so a private page never runs in a kept profile.
   private func adopt(_ child: any BrowserHandle, for tab: BrowserTab) {
     guard !tab.isPrivatePage || child.profile.isIncognito else {
       child.close(force: true)
@@ -4037,8 +4038,12 @@ public final class TabRuntime {
     // current one if it is, else the most recently used; one created in a private page's context (an extension acting
     // on it) to that page's workspace. Never to a normal workspace (it would be saved and synced): with that page gone,
     // to the workspace it was closed from, else to a private workspace, a new one if there is none. One in a kept
-    // profile that lands in a private workspace (the shared profile's extensions, a shared applet's, while it's current)
-    // loads its URL off the record there (`adopt`).
+    // profile (the shared profile's extensions, while a private workspace is current) is never a private page: it's the
+    // extension's own tab, and the extension reaches it by its id (Dashlane's security check: `tabs.sendMessage` to the
+    // tab it created), which an off-the-record copy wouldn't have. It goes, with Chrome's browser, to the workspace on
+    // its profile used last, else (the shared profile) Quick, as Chrome opens a tab of an extension not allowed in
+    // Incognito in a normal window, and as a shared applet's links do (`BrowserActions.workspace(forLinksOf:)`). Only
+    // with no such workspace (a separate profile none is on) does it load its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
@@ -4060,9 +4065,15 @@ public final class TabRuntime {
     case .shared:
       break
     }
+    if workspace?.isPrivate == true, !browser.profile.isIncognito {
+      workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
+    }
     let foreground = disposition != .newBackgroundTab
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground) {
+    // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
+    let here = workspace == nil || workspace === library.currentWorkspace
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
       adopt(browser, for: tab)
+      if foreground, !here { actions.goToTab(tab, userInitiated: false) }
       if foreground { host?.flushDisplayedTabsImmediately() }
     }
   }

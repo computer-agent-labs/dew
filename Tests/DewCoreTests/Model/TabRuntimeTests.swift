@@ -3029,19 +3029,77 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.browser(for: adopted) === popup)
   }
 
-  func testChromeCreatedTabInTheSharedProfileIsOffTheRecordInAPrivateWorkspace() throws {
+  /// An extension's tab (`chrome.tabs.create`) while a private workspace is current keeps Chrome's browser, so the
+  /// extension still reaches it by its id (Dashlane's security check messages the tab it created): never a private page,
+  /// it goes to the workspace on its profile used last, switched to unless opened in the background.
+  func testChromeCreatedTabInAKeptProfileLeavesAPrivateWorkspaceWithItsBrowser() throws {
     let priv = actions.createWorkspace(title: "P", icon: "p", isPrivate: true, goTo: true)
-    let before = Set(engine.browsers.keys)
-    engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .shared)
-    let page = try XCTUnwrap(priv.tabs.first { $0.url?.host() == "ext.example" })
-    XCTAssertTrue(page.isPrivatePage)
-    XCTAssertNil(runtime.browser(for: page), "the shared profile's browser isn't kept by a private page")
-    XCTAssertEqual(Set(engine.browsers.keys), before, "it's closed")
-    XCTAssertEqual(runtime.ensureBrowser(for: page)?.profile, .incognito(id: page.id.uuidString))
-    // In a normal workspace it's kept, as before.
+    let ext = engine.simulateUnparentedBrowser(url: URL(string: "https://ext.example")!, profile: .shared)
+    XCTAssertFalse(priv.tabs.contains { $0.url?.host() == "ext.example" }, "never a private page")
+    let page = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext.example" })
+    XCTAssertTrue(runtime.browser(for: page) === ext, "Chrome's browser is kept: the extension's tab id stays valid")
+    XCTAssertTrue(engine.browsers[ext.id] === ext)
+    XCTAssertTrue(library.currentWorkspace === ws, "switched to")
+    XCTAssertTrue(ws.primaryTab === page)
+
+    // Its popup window over a private page (a password manager's "Open vault" window from its toolbar popup there): not
+    // shown over the private page in its kept profile, but a page like its tabs, with its browser, in the normal
+    // workspace, switched to.
+    actions.goToWorkspace(priv)
+    let privatePageInFront = try XCTUnwrap(actions.createTab(in: priv, url: URL(string: "https://p.com")!, switchToTab: true))
+    host.focusedWindowPage = privatePageInFront
+    let popupsBefore = host.popups.count
+    let window = engine.simulateUnparentedBrowser(url: URL(string: "chrome-extension://pm/vault.html")!, profile: .shared, disposition: .newPopup)
+    XCTAssertEqual(host.popups.count, popupsBefore, "not over the private page")
+    XCTAssertFalse(priv.tabs.contains { $0.url?.scheme == "chrome-extension" })
+    let vault = try XCTUnwrap(ws.tabs.first { $0.url?.scheme == "chrome-extension" })
+    XCTAssertTrue(runtime.browser(for: vault) === window)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    host.focusedWindowPage = nil
+
+    // In the background: there too, the private workspace stays current.
+    actions.goToWorkspace(priv)
+    let behind = engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, profile: .shared, disposition: .newBackgroundTab)
+    let back = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext2.example" })
+    XCTAssertTrue(runtime.browser(for: back) === behind)
+    XCTAssertTrue(library.currentWorkspace === priv)
+
+    // A separate profile's extension: its own workspace, not the current private one.
+    let separate = actions.createWorkspace(title: "S", icon: "s", ownProfile: true, goTo: false)
+    let isolated = engine.simulateUnparentedBrowser(url: URL(string: "https://ext3.example")!, profile: .isolated(id: separate.id.uuidString))
+    let own = try XCTUnwrap(separate.tabs.first { $0.url?.host() == "ext3.example" })
+    XCTAssertTrue(runtime.browser(for: own) === isolated)
+    XCTAssertTrue(library.currentWorkspace === separate)
+
+    // A separate profile no normal workspace is on (its workspace deleted): the one case left that lands in the private
+    // workspace, where a private page never keeps a browser that isn't off the record (`adopt`): it's closed and the page
+    // loads its URL in its own context.
+    let gone = actions.createWorkspace(title: "G", icon: "g", ownProfile: true, goTo: false)
+    let goneProfile = ProfileKind.isolated(id: gone.id.uuidString)
+    actions.deleteWorkspace(gone, undoable: false)
+    actions.goToWorkspace(priv)
+    let orphan = engine.simulateUnparentedBrowser(url: URL(string: "https://ext6.example")!, profile: goneProfile)
+    let privatePage = try XCTUnwrap(priv.tabs.first { $0.url?.host() == "ext6.example" })
+    XCTAssertTrue(privatePage.isPrivatePage)
+    XCTAssertNil(runtime.browser(for: privatePage), "the kept profile's browser isn't kept by a private page")
+    XCTAssertTrue(orphan.isClosed)
+    XCTAssertNil(engine.browsers[orphan.id], "it's closed")
+    XCTAssertEqual(runtime.ensureBrowser(for: privatePage)?.profile, .incognito(id: privatePage.id.uuidString))
+
+    // No normal workspace on the shared profile: Quick, where pages without a home go.
+    actions.goToWorkspace(priv)
+    ws.profileID = UUID()
+    let homeless = engine.simulateUnparentedBrowser(url: URL(string: "https://ext4.example")!, profile: .shared)
+    let quick = try XCTUnwrap(library.workspaces.first(where: \.isQuick))
+    let inQuick = try XCTUnwrap(quick.tabs.first { $0.url?.host() == "ext4.example" })
+    XCTAssertTrue(runtime.browser(for: inQuick) === homeless)
+    XCTAssertFalse(priv.tabs.contains { $0.url?.host() == "ext4.example" })
+
+    // In a normal workspace it's kept there, as before.
+    ws.profileID = nil
     actions.goToWorkspace(ws)
-    engine.simulateUnparentedBrowser(url: URL(string: "https://ext2.example")!, profile: .shared)
-    let normal = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext2.example" })
+    engine.simulateUnparentedBrowser(url: URL(string: "https://ext5.example")!, profile: .shared)
+    let normal = try XCTUnwrap(ws.tabs.first { $0.url?.host() == "ext5.example" })
     XCTAssertEqual(runtime.browser(for: normal)?.profile, .shared)
   }
 
