@@ -283,7 +283,6 @@ extension UISuites {
       // A page that leaves its pane while its alert is up and is answered elsewhere comes back to
       // fit its pane: what its old pane kept for it is over.
       try await ctx.step("a side page's alert, popped out and answered in its mini-window, the page back as the side page in a wider panel: it fits its pane, unfilled") {
-        let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
         _ = try await ctx.js(side, "(setTimeout(function () { alert('Hello again') }, 0), 1)")
         try await ctx.waitUntil("the side page's alert shows", timeout: 6) { alertUp() }
         try await ctx.waitUntil("the panel grows for the card", timeout: 4) { !atPersonsWidth() }
@@ -302,13 +301,17 @@ extension UISuites {
         try await ctx.waitUntil("the page back as the side page", timeout: 8) {
           side.view.window === w && app.displayedSecondaryTab === sideTab && app.rightPanel.temporaryWidth == nil
         }
+        // The pane it's in now: the split's side pane is sometimes built afresh on the way back (SwiftUI's identity for it
+        // across the panel's open), the one it left out of the window at its old size. Back in the same one, that one's
+        // kept size is over (the re-review's case); in a new one there's none.
+        let back = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container, back")
         app.rightPanel.width = RightPanelState.minWidth + 120
-        try await ctx.waitUntil("its pane at the wider width", timeout: 4) { container.currentPageSize.width > 250 }
+        try await ctx.waitUntil("its pane at the wider width", timeout: 4) { back.currentPageSize.width > 250 }
         try await Task.sleep(for: .milliseconds(800))
-        ctx.expect(side.view.superview === container, "back in the same side pane", "\(String(describing: side.view.superview))")
-        ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "back, the side page fits its pane",
-                   "page \(side.view.frame.width), pane \(container.currentPageSize.width)")
-        ctx.expect(container.layer?.backgroundColor == nil, "back, the pane isn't filled", "\(String(describing: container.layer?.backgroundColor))")
+        ctx.expect(side.view.superview === back, "still in that pane", "\(String(describing: side.view.superview))")
+        ctx.expect(abs(side.view.frame.width - back.currentPageSize.width) < 0.5, "back, the side page fits its pane",
+                   "page \(side.view.frame.width), pane \(back.currentPageSize.width)")
+        ctx.expect(back.layer?.backgroundColor == nil, "back, the pane isn't filled", "\(String(describing: back.layer?.backgroundColor))")
         app.rightPanel.width = RightPanelState.minWidth
         try await ctx.waitUntil("the side pane at its narrowest again", timeout: 4) { atPersonsWidth() && pane().width < 200 }
       }
