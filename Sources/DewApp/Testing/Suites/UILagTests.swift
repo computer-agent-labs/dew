@@ -72,7 +72,7 @@ extension UISuites {
 
     // The 1-in-20 tile click the perf study saw: a page of the shown workspace asked for a site permission as it showed,
     // and the question's backdrop, over the whole window, took the click (it only answered the question).
-    s.test("lag: a page's permission question doesn't take a click on a workspace tile; leaving the page answers it", timeout: 120,
+    s.test("lag: a page's permission question doesn't take a click on a workspace tile or the page; leaving the page answers it", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -90,12 +90,15 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
 
-      // A click beside the question, on the page: it answers the question, as before (nothing else happens).
+      // A click beside the question, on the page: the page takes it and the question stays (a corner card has no
+      // backdrop); its ✕ answers it.
       try await ask()
       let page = b.view.convert(b.view.bounds, to: nil)
-      await E2EInput.click(at: NSPoint(x: page.maxX - 60, y: page.minY + 60), in: w)
-      try await ctx.waitUntil("a click on the page answers the question", timeout: 3) { !asked() }
+      await E2EInput.click(at: NSPoint(x: page.minX + 60, y: page.minY + 60), in: w)
+      await ctx.sleep(0.5)
+      ctx.expect(asked(), "a click on the page answers nothing")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
+      app.modals.dismissNewest()
 
       // A click on another workspace's tile: it goes there, and the question of the page left behind is answered.
       try await ask()
@@ -121,8 +124,8 @@ extension UISuites {
       ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left is gone (row click)")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
-      // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
-      // backdrop there: a click on that part of the page answers the question, as before. Asked from the fixtures' other
+      // The sidebar hidden (focus mode): it's still laid out, over the page's left part: a click on that part of the
+      // page reaches the page and answers nothing (no backdrop); leaving the page answers it. Asked from the fixtures' other
       // origin: the three questions above were each answered "not now", and after three Chrome stops the site asking
       // (its embargo), so a fourth from this origin would never show.
       try await ctx.clickRow(d, w, asking["q"])
@@ -138,8 +141,10 @@ extension UISuites {
       let focused = b.view.convert(b.view.bounds, to: nil)
       // Inside where the sidebar would be at any width (210–350 pt).
       await E2EInput.click(at: NSPoint(x: max(focused.minX + 20, 100), y: focused.midY), in: w)
-      try await ctx.waitUntil("with the sidebar hidden, a click where it would be answers the question", timeout: 3) { !asked() }
+      await ctx.sleep(0.5)
+      ctx.expect(asked(), "with the sidebar hidden, a click where it would be answers nothing")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
+      app.modals.dismissNewest()
     }
 
     s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one",
