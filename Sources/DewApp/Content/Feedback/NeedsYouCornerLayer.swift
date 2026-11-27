@@ -90,7 +90,7 @@ struct NeedsYouLayerRoot: View {
     !app.rightPanel.showing || app.rightPanel.sideViewType == .sideWebView || app.rightPanel.sideViewType == .home
   }
 
-  /// A centred card (a page's question, What's New, an agent's box), the command bar's modals, the sign-in card or
+  /// A centred card (a dialog, a sign-in, a passkey, a pop-up, What's New), the command bar's modals, the sign-in card or
   /// setup: the corner gives way, its input and hit areas included.
   private var yields: Bool {
     if app.requiresSignIn || app.onboarding != nil || app.showsWelcomeCard { return true }
