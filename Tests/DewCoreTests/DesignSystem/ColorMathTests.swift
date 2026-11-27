@@ -1,4 +1,4 @@
-import SwiftUI
+import AppKit
 import XCTest
 @testable import DewCore
 
@@ -39,11 +39,11 @@ final class ColorMathTests: XCTestCase {
   }
 
   func testDynamicHighlightedResolvesPerAppearance() {
-    let low = Color.staticBackground.highlighted(.low)
+    let low = NSColor.staticBackground.highlighted(.low)
     assertHex(low.rgba(for: Appearances.light), "FFF2E8")
     assertHex(low.rgba(for: Appearances.dark), "232630")
     // Chained dynamic operations resolve in the same appearance.
-    assertHex(Color.staticBackground.highlighted(.low).highlighted(.low).rgba(for: Appearances.dark), zeroDark.highlighted(.low).highlighted(.low).hex)
+    assertHex(NSColor.staticBackground.highlighted(.low).highlighted(.low).rgba(for: Appearances.dark), zeroDark.highlighted(.low).highlighted(.low).hex)
   }
 
   func testLightenInvertsInDarkMode() {
@@ -53,9 +53,9 @@ final class ColorMathTests: XCTestCase {
     XCTAssertEqual(base.lighten(by: 10, isDark: true, invertInDarkMode: false).hsluv.lightness, 60, accuracy: 0.01)
     XCTAssertEqual(base.darken(by: 60).hsluv.lightness, 0, accuracy: 0.01)
 
-    let dynamic = Color(rgba: base).lighten(by: 10)
-    XCTAssertEqual(dynamic.hsluv(for: Appearances.light).lightness, 60, accuracy: 0.05)
-    XCTAssertEqual(dynamic.hsluv(for: Appearances.dark).lightness, 40, accuracy: 0.05)
+    let dynamic = NSColor(themeRGBA: base).lighten(by: 10)
+    XCTAssertEqual(dynamic.rgba(for: Appearances.light).hsluv.lightness, 60, accuracy: 0.05)
+    XCTAssertEqual(dynamic.rgba(for: Appearances.dark).hsluv.lightness, 40, accuracy: 0.05)
   }
 
   func testHueAndSaturationOperations() {
@@ -149,9 +149,9 @@ final class ColorMathTests: XCTestCase {
     let blue = RGBA(hex: "3B5998")!
     XCTAssertEqual(blue.monoChromeSafe(isDark: true), blue)
 
-    let dynamic = Color(rgba: RGBA(hex: "000000")!).monoChromeSafe
-    XCTAssertEqual(dynamic.hsluv(for: Appearances.dark).lightness, 75, accuracy: 0.05)
-    XCTAssertEqual(dynamic.hsluv(for: Appearances.light).lightness, 25, accuracy: 0.05)
+    let dynamic = NSColor(themeRGBA: RGBA(hex: "000000")!).monoChromeSafe
+    XCTAssertEqual(dynamic.rgba(for: Appearances.dark).hsluv.lightness, 75, accuracy: 0.05)
+    XCTAssertEqual(dynamic.rgba(for: Appearances.light).hsluv.lightness, 25, accuracy: 0.05)
   }
 
   func testPrefersLightScheme() {
@@ -159,7 +159,7 @@ final class ColorMathTests: XCTestCase {
     XCTAssertFalse(zeroDark.prefersLightScheme)
     XCTAssertTrue(RGBA(hsluv: HSLuvColor(hue: 0, saturation: 0, lightness: 49.6)).prefersLightScheme)
     XCTAssertFalse(RGBA(hsluv: HSLuvColor(hue: 0, saturation: 0, lightness: 49.4)).prefersLightScheme)
-    XCTAssertEqual(Color.staticBackground.preferredColorScheme(for: Appearances.dark), .dark)
+    XCTAssertEqual(NSColor.staticBackground.preferredColorScheme(for: Appearances.dark), .dark)
   }
 
   // MARK: hex

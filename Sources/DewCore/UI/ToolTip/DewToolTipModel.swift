@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 // The tooltip's model (DewToolTip.swift has its views): what a tooltip says, where its control is, and one control's
-// tooltip state. SwiftUI-free so the AppKit twin shares them.
+// tooltip state. SwiftUI-free so the AppKit twin (docs/app-ui.md) shares them.
 
 /// One tooltip row: a title, an SF Symbol before it, and its shortcut as key caps.
 public struct DewToolTip: Identifiable, Equatable, Sendable {
@@ -57,8 +57,6 @@ final class DewToolTipSession {
   @ObservationIgnored var layer = DewToolTipLayer.base
   /// Its control is inside a row (`dewToolTipLane`).
   @ObservationIgnored var inLane = false
-  /// A panel can float over its control (`dewToolTipUnderPanel`).
-  @ObservationIgnored var underPanel = false
   /// Takes its bubble off the screen now (`DewToolTipAnchor.Coordinator`).
   @ObservationIgnored var closeNow: (() -> Void)?
   /// This window moved or changed size: whether that took the control from under the pointer

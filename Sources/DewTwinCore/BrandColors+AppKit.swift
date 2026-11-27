@@ -1,6 +1,6 @@
 import AppKit
 
-// The AppKit twin's side of the brand colours (BrandColors+SwiftUI.swift's, on NSColor).
+// The AppKit twin's side of the brand colours (BrandColors+SwiftUI.swift's, on NSColor; docs/app-ui.md).
 
 public extension BrandColor {
   var color: NSColor { nsColor }
@@ -55,8 +55,6 @@ public extension NSColor {
   static let star = Swatch.yellow
   static let dewAgent = Swatch.fig
   static let mildDanger = Swatch.raspberry
-  /// `lightModeOnlyShadow` @ 18%: black shadow in light mode, invisible in dark mode.
-  static let heavyShadow = BrandColor.lightModeOnlyShadow.nsColor.opacity(0.18)
   static let brandOrange = Swatch.orange
   static let brandPurple = Swatch.purple
   static let brandRed = Swatch.red

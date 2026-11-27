@@ -3,20 +3,15 @@ import AppKit
 /// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
 /// real posted events.
 ///
-/// Views tag themselves with `.uiAnchor("id")` (what guides may point at, in every build) or `.e2eFrame("id")` (what
-/// E2E tests click, under `--e2e` only; both in UIAnchors+SwiftUI.swift, so the AppKit twin
-/// shares this registry without SwiftUI). Either installs a background `NSView` that takes no clicks and doesn't affect
-/// layout; the view's window frame is read only when asked.
+/// The app's views tag themselves (`E2EViewFramesTwin.tag` / `anchor`): an id guides may point at (in the catalogue) in
+/// every build, any other for E2E tests only, under `--e2e`. Either installs a background `NSView` that takes no clicks
+/// and doesn't affect layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
 /// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalogue`.
 ///
 /// `uiAnchor`s are on in every build (this was `E2EViewFrames`, under `--e2e` only). `--ui-anchors=off` (or
 /// the older `--e2e-frames=off`) leaves them out, for measuring their cost and for perf runs that compare against builds
 /// from before.
-///
-/// In DewCore so the views that live here (Preferences, the link pill, …) can be tagged too. The accessibility tree
-/// is no substitute: SwiftUI builds its accessibility elements for assistive clients only, and a walk of the window's
-/// accessibility children finds none of the identifiers.
 @MainActor
 public enum UIAnchors {
   /// `.uiAnchor`s are installed. `--ui-anchors=off` with `--e2e` turns only these off: `.e2eFrame`s stay, so an E2E test
@@ -57,7 +52,7 @@ public enum UIAnchors {
   /// test always finds the real control.
   public static let previewIdentifier = "e2e.preview"
 
-  /// Records `view` under `id` (a SwiftUI probe, or an AppKit view of the AppKit twin).
+  /// Records `view` under `id` (a SwiftUI probe, or an AppKit view of the AppKit twin, docs/app-ui.md).
   public static func register(_ view: NSView, id: String) {
     var ancestor = view.superview
     while let a = ancestor {
@@ -145,15 +140,6 @@ public enum UIAnchors {
   /// Ids currently tagged in `window` with the given prefix (diagnostics).
   public static func ids(prefix: String, in window: NSWindow) -> [String] {
     views.keys.filter { $0.hasPrefix(prefix) && frame($0, in: window) != nil }.sorted()
-  }
-}
-
-final class UIAnchorProbeView: NSView {
-  var id = ""
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if window != nil { UIAnchors.register(self, id: id) } else { UIAnchors.unregister(self, id: id) }
   }
 }
 

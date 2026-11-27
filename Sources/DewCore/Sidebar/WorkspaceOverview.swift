@@ -251,8 +251,6 @@ public enum WorkspaceOverview {
     public var inView: [Int]
     /// The scrollable room (content less strip); 0 when everything fits.
     public var room: CGFloat
-    /// `offset` as a fraction of `room` (0 when there's none): the x of a unit point the strip opens anchored at.
-    public var anchorX: CGFloat { room > 0 ? offset / room : 0 }
   }
 
   /// `count` cards of `cardWidth`, `spacing` apart, `inset` inside the strip's content at each end, in a strip

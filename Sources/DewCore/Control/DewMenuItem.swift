@@ -1,13 +1,12 @@
 import AppKit
 
-/// A menu item's role (SwiftUI's `ButtonRole` for the ones Dew's menus use; DewMenuItem+SwiftUI.swift maps it).
+/// A menu item's role (`TwinMenus` draws a destructive one in the danger colour).
 public enum DewMenuRole: Sendable {
   case destructive, cancel
 }
 
-/// One item of a `.button`-style SwiftUI `Menu` that `dew ui` lists and picks from without opening it
-/// (`DewBackgroundMenus`). SwiftUI builds such a menu's items only as it opens, so the menu is drawn from these
-/// (`DewMenuContent`, DewMenuItem+SwiftUI.swift) and the same list goes to `.opensMenu(_:)`: what `dew` lists is
+/// One item of a menu that `dew ui` lists and picks from without opening it (`DewBackgroundMenus`): the menu is drawn
+/// from these (the AppKit app's `TwinMenus`) and the same list goes to `NSView.opensMenu(_:)`, so what `dew` lists is
 /// what the menu shows.
 public struct DewMenuItem {
   public enum Kind {
@@ -41,52 +40,4 @@ public struct DewMenuItem {
   }
 
   public static var divider: DewMenuItem { DewMenuItem(title: "", kind: .divider) }
-
-  /// Builds a native `NSMenu` from `DewMenuItem`s (matching `DewMenuContent` and AppKit's `TwinMenus`), used by
-  /// on-demand menu buttons so items are constructed fresh on every click with zero work while closed.
-  @MainActor
-  public static func nsMenu(_ items: [DewMenuItem]) -> NSMenu {
-    let menu = NSMenu()
-    menu.autoenablesItems = false
-    append(items, to: menu)
-    return menu
-  }
-
-  @MainActor
-  private static func append(_ items: [DewMenuItem], to menu: NSMenu) {
-    for item in items {
-      switch item.kind {
-      case .divider:
-        menu.addItem(.separator())
-      case .section(let children):
-        if !item.title.isEmpty { menu.addItem(NSMenuItem.sectionHeader(title: item.title)) }
-        append(children, to: menu)
-      case .submenu(let children):
-        let entry = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-        entry.image = item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-        entry.isEnabled = item.enabled
-        entry.submenu = nsMenu(children)
-        menu.addItem(entry)
-      case .action(let perform):
-        let target = DewMenuItemActionTarget(perform)
-        let entry = NSMenuItem(title: item.title, action: #selector(DewMenuItemActionTarget.run), keyEquivalent: "")
-        entry.target = target
-        entry.representedObject = target
-        entry.image = item.image ?? item.systemImage.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-        entry.state = item.checked ? .on : .off
-        entry.isEnabled = item.enabled
-        if item.role == .destructive {
-          entry.attributedTitle = NSAttributedString(string: item.title, attributes: [.foregroundColor: NSColor.systemRed])
-        }
-        menu.addItem(entry)
-      }
-    }
-  }
-}
-
-@MainActor
-private final class DewMenuItemActionTarget: NSObject {
-  let perform: @MainActor () -> Void
-  init(_ perform: @escaping @MainActor () -> Void) { self.perform = perform }
-  @objc func run() { perform() }
 }

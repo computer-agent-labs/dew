@@ -1,9 +1,9 @@
 import Foundation
 
 /// Settings' search: every row of the Settings window a
-/// person may look for, by the words on screen, so typing in the title row's field lists them and a pick jumps to the row.
-/// SwiftUI-free, so the AppKit app reads the same list. `UIAnchorCatalogueTests` checks each label
-/// and subtitle is written in the Settings sources, and that every row there is here or on `unsearched`.
+/// person may look for, by the words on screen, so typing in the title row's field lists them and a pick jumps to the
+/// row. `SettingsSearchSourceTests` checks each label and subtitle is written in the Settings sources, and that every
+/// row there is here or on `unsearched`.
 public struct SettingsSearchEntry: Equatable, Sendable {
   /// What the row's view is tagged (`.uiAnchor`): `settings.<key>` for a setting `dew settings` knows, else
   /// `preferences.find.<id>`; a tab's own entry is `preferences.category.<name>`.
@@ -172,8 +172,8 @@ public enum SettingsSearch {
                         subtitle: "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."),
   ]
 
-  /// The `preferences.find.<id>` part for a row titled `title` (the rows with no setting key, which no
-  /// `.uiAnchor("settings.<key>")` tags): rows tag themselves by their title, in both apps.
+  /// The `preferences.find.<id>` part for a row titled `title` (the rows with no setting key, so no `settings.<key>`
+  /// anchor): rows tag themselves by their title (`E2EViewFramesTwin.settingAnchor(forRowTitle:)`).
   public static func rowAnchor(forTitle title: String) -> String? {
     rowAnchors[title]
   }

@@ -1196,19 +1196,9 @@ public final class LazySearchModel {
     return leavingHistoryURLs.contains(url)
   }
 
-  public func isHistorySlidOut(_ option: LazySearchOption) -> Bool {
-    guard case .historyVisit(let url) = option.action else { return false }
-    return slidOutHistoryURLs.contains(url)
-  }
-
   public func isHistoryGapClosed(_ option: LazySearchOption) -> Bool {
     guard case .historyVisit(let url) = option.action else { return false }
     return gapClosedHistoryURLs.contains(url)
-  }
-
-  public func isHistoryPicked(_ option: LazySearchOption) -> Bool {
-    guard case .historyVisit(let url) = option.action else { return false }
-    return historyPicks.contains(url)
   }
 
   /// The box in a History row's icon place, or ⌘-click.

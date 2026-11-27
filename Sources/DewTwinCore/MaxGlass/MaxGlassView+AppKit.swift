@@ -1,8 +1,8 @@
 // The AppKit twin's port of DewCore's MaxGlass/MaxGlassView.swift:
-// that file imports SwiftUI, so the twin leaves it out (scripts/twin-sources.py). Word for word but its SwiftUI side
+// that file imported SwiftUI and is gone with the SwiftUI app (2026-11-27). Word for word but its SwiftUI side
 // (`MaxGlassBackground`, its representable, `MaxGlassOutline.init(_:)`): a free path is a closure giving a CGPath, and
 // the view and the outline are public, for the twin's app target.
-// A change there is ported here by hand.
+// This is now the only copy.
 import AppKit
 import QuartzCore
 

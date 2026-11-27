@@ -1,7 +1,7 @@
 // The AppKit twin's port of the small-glass pieces in DewCore's DesignSystem/Surfaces.swift and
 // MaxGlass/MaxGlassView.swift: `NSWindow.addChildPanel` (word for word), `MaxGlassRimView`, the AppKit side of
-// `MaxGlassRimOverlay` (the contact rim is out of both apps). Both files import SwiftUI, so the twin leaves them out (scripts/twin-sources.py). A change there
-// is ported here by hand.
+// `MaxGlassRimOverlay` (the contact rim is out of both apps). Both files imported SwiftUI and are gone with the SwiftUI
+// app (2026-11-27); this is now the only copy.
 import AppKit
 
 public extension NSWindow {

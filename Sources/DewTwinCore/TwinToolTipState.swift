@@ -1,6 +1,6 @@
 import AppKit
 
-/// One control's tooltip state for the AppKit twin's tooltips: today's `DewToolTipSession` and
+/// One control's tooltip state for the AppKit twin's tooltips (docs/app-ui.md): today's `DewToolTipSession` and
 /// `DewToolTipCenter` (timing, warm windows, dismissal on clicks, keys, scrolls and window moves), behind a public face
 /// for the app module. The twin draws the bubble (`TwinToolTip`); everything about when it shows is today's.
 @MainActor

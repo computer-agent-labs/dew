@@ -145,12 +145,6 @@ public enum Motion {
   /// 1 (Normal) unless a developer chose a speed; the app sets it from the preference.
   public nonisolated(unsafe) static var developerFactor: Double = 1
 
-  /// Developer mode's Slow motion for SwiftUI's own animations (today's app): they run on SwiftUI's clock, not the
-  /// window's layer clock Slow motion slows (`DeveloperWindowClock`), so `Motion.scaled` stretches them by this too. 1
-  /// unless Slow motion is set. Nothing on the layer clock takes it (`duration`, `response`, the AppKit app's moves): the
-  /// window's clock slows those already. A SwiftUI animation under way keeps its length; the next one takes it.
-  public nonisolated(unsafe) static var developerClockFactor: Double = 1
-
   /// The app's own factor: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
   public static var designFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
 

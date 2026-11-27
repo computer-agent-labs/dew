@@ -28,7 +28,7 @@ extension CustomTheme.Appearance {
   }
 }
 
-/// The app theme (the AppKit twin's: today's Palette.swift with NSColor outputs), without the singleton and Combine
+/// The app theme (the AppKit twin's: today's Palette.swift with NSColor outputs, docs/app-ui.md), without the singleton and Combine
 /// plumbing: the owner feeds it the active page's colours (`apply(page:)`), the wallpaper
 /// (`apply(wallpaper:)`) and a few UI states, and views read the resulting colours. The twin's views observe it.
 ///

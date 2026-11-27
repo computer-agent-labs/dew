@@ -1,6 +1,6 @@
 import AppKit
 
-// The twin's side of the contrast maths (Contrast+SwiftUI.swift's, on NSColor).
+// The twin's side of the contrast maths (Contrast+SwiftUI.swift's, on NSColor; docs/app-ui.md).
 
 public extension NSColor {
   /// This ink, to be drawn at `opacity`, where it reads on `fill` (`minimum`, text by default); else with its lightness

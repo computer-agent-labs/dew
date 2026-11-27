@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-// The AppKit twin's stand-in for SwiftUI's `Animation` and `withAppAnimation`: the same
+// The AppKit twin's stand-in for SwiftUI's `Animation` and `withAppAnimation` (docs/app-ui.md): the same
 // names and call shapes, so the shared files (`withAppAnimation(.fastSnap) { … }`) compile unchanged without SwiftUI. An
 // animation here is only its curve's numbers; the twin's views turn it into a Core Animation animation
 // (`caAnimation(keyPath:)`), and `TwinMotion.current` says which one a state change happened under.
@@ -54,8 +54,6 @@ public struct Animation: Equatable, Sendable {
   /// SwiftUI's `.snappy`: 0.5 s, bounce 0.15.
   public static var snappy: Animation { spring(duration: 0.5, bounce: 0.15) }
   public static func snappy(duration: Double = 0.5, extraBounce: Double = 0) -> Animation { spring(duration: duration, bounce: 0.15 + extraBounce) }
-  /// SwiftUI's `.bouncy`: 0.5 s, bounce 0.3.
-  public static var bouncy: Animation { spring(duration: 0.5, bounce: 0.3) }
   /// SwiftUI's `.default` (since macOS 14 a smooth spring; checked against today's app's template).
   public static var `default`: Animation { smooth }
 
@@ -176,12 +174,6 @@ public func withAppAnimation<Result>(_ animation: Animation? = .default, _ body:
 public func withAnimationCompletion(_ animation: Animation?, _ body: () -> Void, completion: @escaping @Sendable () -> Void) {
   TwinMotion.with(animation, body)
   DispatchQueue.main.asyncAfter(deadline: .now() + (animation?.duration ?? 0)) { completion() }
-}
-
-/// `withAnimation` gated by an `AnimationPolicy`.
-@MainActor
-public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation: Animation? = .default, _ body: () throws -> Result) rethrows -> Result {
-  try TwinMotion.with(policy(animation), body)
 }
 
 // MARK: - Core Animation

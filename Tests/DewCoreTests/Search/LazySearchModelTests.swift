@@ -32,6 +32,11 @@ final class LazySearchModelTests: XCTestCase {
     model.sections.first { $0.title == section }?.options ?? []
   }
   private func isSearch(_ option: LazySearchOption?) -> Bool { if case .search = option?.action { return true }; return false }
+  /// A History row is slid out (`slidOutHistoryURLs`, which the AppKit list reads).
+  private func isSlidOut(_ model: LazySearchModel, _ option: LazySearchOption) -> Bool {
+    guard case .historyVisit(let url) = option.action else { return false }
+    return model.slidOutHistoryURLs.contains(url)
+  }
   private func isGoTo(_ option: LazySearchOption?) -> Bool { if case .goTo = option?.action { return true }; return false }
   private func searchRow(_ model: LazySearchModel) -> LazySearchOption? { model.flatOptions.first { isSearch($0) } }
   private func isJump(_ option: LazySearchOption?, to tab: UUID) -> Bool {
@@ -1941,7 +1946,7 @@ final class LazySearchModelTests: XCTestCase {
     model.removeHighlightedHistory()
     XCTAssertEqual(lastAction, "removeHistory(1)", "history changes at once")
     let row = model.flatOptions[1]
-    XCTAssertTrue(model.isHistorySlidOut(row), "it slides out first")
+    XCTAssertTrue(isSlidOut(model, row), "it slides out first")
     XCTAssertFalse(model.isHistoryGapClosed(row), "its gap is still open")
     XCTAssertEqual(model.highlightPastClosingRows, 2, "the next row has the highlight already")
     steps.advance(by: .milliseconds(50))
@@ -1962,12 +1967,12 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertFalse(model.flatOptions.contains { $0.title == "Page B" }, "it left")
     context.undoRemoveHistory()
     let back = try XCTUnwrap(model.flatOptions.first { $0.title == "Page B" }, "listed at once")
-    XCTAssertTrue(model.isHistoryGapClosed(back) && model.isHistorySlidOut(back), "starts with no gap, slid out")
+    XCTAssertTrue(model.isHistoryGapClosed(back) && isSlidOut(model, back), "starts with no gap, slid out")
     steps.advance(by: .milliseconds(20))
     XCTAssertFalse(model.isHistoryGapClosed(back), "its gap opens first")
-    XCTAssertTrue(model.isHistorySlidOut(back))
+    XCTAssertTrue(isSlidOut(model, back))
     steps.advance(by: .milliseconds(50))
-    XCTAssertFalse(model.isHistorySlidOut(back), "then it slides in")
+    XCTAssertFalse(isSlidOut(model, back), "then it slides in")
   }
 
   func testUndoMidSlideKeepsTheRow() async throws {
@@ -2016,7 +2021,7 @@ final class LazySearchModelTests: XCTestCase {
     model.removeHighlightedHistory()
     // Undo's own steps (0.05 s each) would have slid it back in by now.
     steps.advance(by: .milliseconds(200))
-    XCTAssertTrue(model.isHistorySlidOut(model.flatOptions[1]), "the new removal keeps it slid out")
+    XCTAssertTrue(isSlidOut(model, model.flatOptions[1]), "the new removal keeps it slid out")
   }
 
   func testAHiddenPickStillRemovesItsLookAlikes() {

@@ -139,7 +139,6 @@ final class MaxGlassProductTests: XCTestCase {
   func testTheProductHasNoMeasuringSwitches() {
     XCTAssertFalse(MaxGlass.strict)
     XCTAssertNil(MaxGlass.proofFile)
-    XCTAssertFalse(MaxGlass.glowAlways)
     XCTAssertTrue(MaxGlass.tests.isEmpty)
     XCTAssertNil(MaxGlass.colourAsked)
   }

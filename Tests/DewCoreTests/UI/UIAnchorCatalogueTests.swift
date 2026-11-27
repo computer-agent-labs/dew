@@ -1,47 +1,15 @@
 import XCTest
 @testable import DewCore
 
-/// `UIAnchors.catalogue` against the sources: what guides may point at is still tagged with `.uiAnchor`, every
-/// `.uiAnchor` is described (anything else is `.e2eFrame`, for tests only), and every setting has its `settings.<key>`
-/// anchor (or says where it's changed instead).
+/// `UIAnchors.catalogue`: its descriptions, what agents may point at, every setting's place (or where it's changed
+/// instead), renames and closest names. That the AppKit app's controls carry these anchors on screen is the E2E's
+/// (`ui/anchors`).
 @MainActor
 final class UIAnchorCatalogueTests: XCTestCase {
-  /// One `.uiAnchor("…")` / `.e2eFrame("…")` in `Sources/`: its fixed part, whether more follows it
-  /// (`"tabRow.lock.\(id)"`), and whether it's a guide's `.uiAnchor` (on in every build) or a test's `.e2eFrame`.
-  struct Tag: Hashable {
-    let fixed: String
-    let varies: Bool
-    var guide = true
-    var shown: String { varies ? fixed + "…" : fixed }
-  }
-
   static var repositoryRoot: URL {
     URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent()
   }
-
-  /// Every string-literal anchor in the app's sources, comments left out.
-  static let tags: Set<Tag> = {
-    let regex = try! NSRegularExpression(pattern: #"\.(uiAnchor|e2eFrame)\("((?:[^"\\]|\\.)*)""#)
-    var tags = Set<Tag>()
-    let sources = repositoryRoot.appendingPathComponent("Sources")
-    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-    for file in files where file.pathExtension == "swift" {
-      guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-      for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-        let line = String(line)
-        guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
-        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
-          guard let kind = Range(match.range(at: 1), in: line), let range = Range(match.range(at: 2), in: line) else { continue }
-          let literal = String(line[range])
-          let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
-          guard !fixed.isEmpty else { continue }
-          tags.insert(Tag(fixed: fixed, varies: fixed != literal, guide: line[kind] == "uiAnchor"))
-        }
-      }
-    }
-    return tags
-  }()
 
   /// Sources, and Private/Sources when the checkout has it (docs/public-repo.md): one app's code, in two trees.
   static let sourceFiles: [(url: URL, text: String)] = {
@@ -51,75 +19,12 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
     return files.filter { $0.pathExtension == "swift" }.compactMap { url in (try? String(contentsOf: url, encoding: .utf8)).map { (url, $0) } }
   }()
-  static var sourceText: String { sourceFiles.map(\.text).joined(separator: "\n") }
-
-  /// An app source sets `UIAnchors.resolvers["<prefix>"]`.
-  static func resolverRegistered(_ prefix: String) -> Bool {
-    let needle = "UIAnchors.resolvers[\"\(prefix)\"] ="
-    let sources = repositoryRoot.appendingPathComponent("Sources")
-    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-    return files.contains { $0.pathExtension == "swift" && ((try? String(contentsOf: $0, encoding: .utf8))?.contains(needle) ?? false) }
-  }
-
-  func testTheSourcesAreRead() {
-    XCTAssertGreaterThan(Self.tags.count, 200, "the scan finds the app's anchors")
-    XCTAssertTrue(Self.tags.contains(Tag(fixed: "topbar.lazySearch", varies: false)))
-    XCTAssertTrue(Self.tags.contains(Tag(fixed: "tabRow.lock.", varies: true)))
-    XCTAssertTrue(Self.tags.contains(Tag(fixed: "setup.card", varies: false, guide: false)), "test-only tags are read too")
-  }
-
-  /// A guide can only point at what's there, in every build: an entry whose control was renamed or removed, or is
-  /// tagged for tests only (`.e2eFrame`), fails here.
-  func testEveryEntryIsStillTagged() {
-    let featureAnchors = Set(AIFeature.synced.map { "settings.\($0.settingKey)" })
-    for entry in UIAnchors.catalogue {
-      let tagged = Self.tags.contains { tag in
-        tag.guide && (entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id)
-      } || (featureAnchors.contains(entry.id) && Self.tags.contains(Tag(fixed: "settings.", varies: true)))
-        || (entry.isPattern && UIAnchors.resolvedPrefixes.contains(entry.prefix) && Self.resolverRegistered(entry.prefix))
-      XCTAssertTrue(tagged, "\(entry.id) is in the catalogue but nothing in Sources/ is tagged .uiAnchor with it")
-    }
-  }
-
-  /// Every anchor that's on in every build is described for guides: an undescribed one is cost with no use. A control
-  /// only tests click takes `.e2eFrame`.
-  func testEveryUIAnchorIsDescribed() {
-    let catalogued = UIAnchors.catalogue
-    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where tag.guide && tag.fixed.hasPrefix("settings.") {
-      if tag.varies {
-        // The AI features' switches: only the synced ones are settings (Use your files isn't).
-        XCTAssertEqual(tag.fixed, "settings.", "\(tag.shown): only the AI features' row builds a settings. id")
-        XCTAssertTrue(Self.sourceText.contains(#".uiAnchor("settings.\(feature.settingKey)", when: feature.syncs)"#),
-                      "the AI features' row tags only the synced features")
-      } else {
-        XCTAssertNotNil(UIAnchors.describe(tag.fixed), "\(tag.shown) is a .uiAnchor with no description in the catalogue")
-      }
-    }
-    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where tag.guide && !tag.fixed.hasPrefix("settings.") {
-      let described = catalogued.contains { entry in
-        entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
-      }
-      XCTAssertTrue(described, "\(tag.shown) is a .uiAnchor with no description in UIAnchors.shellAnchors (or make it .e2eFrame)")
-    }
-  }
 
   /// Every setting `dew settings` and Dew Agent change can be pointed at where the person changes it.
   func testEverySettingHasItsAnchorOrSaysWhereItsChanged() {
     let keys = Set(DewSettings.all.map(\.key))
-    // The AI features' switches are one row each, tagged `settings.\(feature.settingKey)` in DewAgentPreferencesView.
-    let featureKeys = Set(AIFeature.synced.map(\.settingKey))
-    let featuresTagged = Self.tags.contains(Tag(fixed: "settings.", varies: true))
-    for key in keys.sorted() {
-      let tagged = Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false)) || (featureKeys.contains(key) && featuresTagged)
-      XCTAssertFalse(Self.tags.contains(Tag(fixed: "settings.\(key)", varies: false, guide: false)), "settings.\(key) is a guide's anchor: .uiAnchor")
-      if let elsewhere = UIAnchors.settingsWithoutAnchor[key] {
-        XCTAssertFalse(tagged, "\(key) has settings.\(key) now: take it out of settingsWithoutAnchor")
-        XCTAssertFalse(elsewhere.isEmpty)
-      } else {
-        XCTAssertTrue(tagged, "no control is tagged settings.\(key)")
-      }
-    }
-    for key in UIAnchors.settingsWithoutAnchor.keys {
+    for (key, elsewhere) in UIAnchors.settingsWithoutAnchor {
+      XCTAssertFalse(elsewhere.isEmpty, key)
       XCTAssertTrue(keys.contains(key), "settingsWithoutAnchor names \(key), which isn't a setting")
     }
     // Where it is, as Dew Agent tells the person (`whereToChange`): their words, never an anchor id, a key or a tool.
@@ -129,76 +34,10 @@ final class UIAnchorCatalogueTests: XCTestCase {
         XCTAssertFalse(place.contains(leak), "\(setting.key)'s place \"\(place)\" has \"\(leak)\" in it")
       }
     }
-    // No anchor names a setting that doesn't exist.
-    for tag in Self.tags where tag.fixed.hasPrefix("settings.") && !tag.varies {
-      XCTAssertTrue(keys.contains(String(tag.fixed.dropFirst("settings.".count))), "\(tag.shown) names no setting")
-    }
   }
 
-  /// The Settings window's switches and pickers that aren't settings `dew settings` and Dew Agent know, and why. A row
-  /// Help doesn't know is one Dew Agent guesses at: the mini-window preview had no entry, so Dew Agent named Set waypoints…
-  /// and said it couldn't change it (2026-11-25). A row that's a setting is one by its label (`UIAnchors.settingPlaces`).
-  static let rowsWithoutSetting: [String: String] = [
-    // Rows named in code, not by a literal, by their file: the same name in another file is checked like any row.
-    "DewAgentPreferencesView.swift: feature.title": "the AI features' switches: ai-<feature> settings, by UIAnchors.place(for:)",
-    "ShortcutsRemappingView.swift: searchFromAnyAppTitle": "Search from anywhere (search-from-any-app), its title naming the keys",
-    "LinkRulesSection.swift: LinkPreviewMode.settingTitle": "Preview in the mini-window first (link-preview), on Pages & Links and in Waypoints' footer",
-    "SettingsDefaultPicker.swift: title": "SettingsDefaultPicker's own picker: its callers' rows are checked",
-    "AdvancedPreferencesView.swift: row.title": "Advanced's agent connections (an app per row): agents' access, the person's",
-    // Not settings, on purpose.
-    "Nightly updates": "published builds with a nightly feed only: which updates the person gets is theirs",
-    "Ad blocker": "an extension picked or installed (SettingsDefaultPicker), the person's",
-    "Password manager": "passwords: out of Dew Agent's reach",
-    "Auto mode": "what Dew Agent does without asking: the person's",
-    "Let auto mode allow sign-ins": "which sign-ins Dew Agent may allow without asking: the person's (sealed, DewAgentSignInSettings)",
-    "DewAgentPreferencesView.swift: AISettingsSheets.AutoMode.sitesTitle": "which sites auto mode decides: the person's",
-    "Let Dew Agent coordinate my agents": "agents' access: the person's",
-    "MCP server for all agents": "agents' access: the person's",
-    "Hindsight": "what Hindsight keeps of the pages read: the person's; off deletes what it kept",
-    "Keep pages for": "Hindsight: a shorter time deletes kept text at once",
-    "Also keep …": "Hindsight's kinds of pages: the person's",
-    "Other links open in": "one of the person's workspaces, kept in the site preferences' default row, which CommandEnvironment can't reach; the Links from other apps page says where it is",
-    // Not settings yet.
-    "Fit pages that are slightly too wide": "added on main after this test; becoming a setting is a follow-up",
-  ]
-
-  /// Every switch and picker in Settings (`SettingsToggle`, `SettingsPicker`, `SettingsDefaultPicker` in
-  /// `UI/Preferences`) is a setting, by its label, or on `rowsWithoutSetting`.
-  func testEverySettingsRowIsASettingOrSaysWhyNot() {
-    let regex = try! NSRegularExpression(pattern: #"\bSettings(?:Toggle|Picker|DefaultPicker)\(\s*("(?:[^"\\]|\\.)*"|[A-Za-z_][A-Za-z0-9_.]*)"#)
-    let labels = Set(UIAnchors.settingPlaces.values.map(\.label))
-    var seen = Set<String>()
-    for file in Self.sourceFiles where file.url.path.contains("/UI/Preferences/") {
-      for line in file.text.components(separatedBy: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
-        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
-          guard let range = Range(match.range(at: 1), in: line) else { continue }
-          var title = String(line[range])
-          if title.hasPrefix("\"") {
-            title = String(title.dropFirst().dropLast())
-            if let cut = title.range(of: "\\(") { title = title[..<cut.lowerBound].trimmingCharacters(in: .whitespaces) + " …" }
-          } else {
-            title = "\(file.url.lastPathComponent): \(title)"
-          }
-          seen.insert(title)
-          XCTAssertTrue(labels.contains(title) || Self.rowsWithoutSetting[title] != nil,
-                        "Settings' \"\(title)\" (\(file.url.lastPathComponent)) isn't a setting: add it to DewSettings and UIAnchors.settingPlaces, or to rowsWithoutSetting with why not")
-        }
-      }
-    }
-    XCTAssertGreaterThan(seen.count, 30, "the scan finds Settings' rows")
-    for title in Self.rowsWithoutSetting.keys {
-      XCTAssertTrue(seen.contains(title), "rowsWithoutSetting names \"\(title)\", which no Settings row has now")
-      XCTAssertFalse(labels.contains(title), "\(title) is a setting now: take it out of rowsWithoutSetting")
-    }
-  }
-
-  /// Settings whose row and `settingPlaces` both take the label from one constant (`LinkPreviewMode.settingTitle`, a
-  /// row in two places), so it can't drift and isn't written in the anchor's file.
-  static let labelsByConstant: Set<String> = ["link-preview"]
-
-  /// A setting's anchor says where the person finds it, by the label they see: every anchored setting has a place, and
-  /// each label is written in the sources (a renamed row fails here). That each row is in its section is the E2E's
-  /// (`ui/anchors`).
+  /// A setting's anchor says where the person finds it, by the label they see: every anchored setting has a place. That
+  /// each row is in its section is the E2E's (`ui/anchors`).
   func testEverySettingsPlaceIsOnScreen() {
     let keys = Set(DewSettings.all.map(\.key))
     for setting in DewSettings.all where UIAnchors.settingsWithoutAnchor[setting.key] == nil {
@@ -207,15 +46,75 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for key in UIAnchors.settingPlaces.keys {
       XCTAssertTrue(keys.contains(key), "settingPlaces names \(key), which isn't a setting")
     }
-    // Each label is the tagged control's own: written, outside a comment, in the file that tags `.uiAnchor("settings.<key>")`.
-    for (key, place) in UIAnchors.settingPlaces.sorted(by: { $0.key < $1.key }) where !Self.labelsByConstant.contains(key) {
-      let anchor = #".uiAnchor("settings.\#(key)""#
-      let file = Self.sourceFiles.first { $0.text.contains(anchor) }
-      guard let file else { XCTFail("nothing is tagged settings.\(key)"); continue }
-      let lines = file.text.components(separatedBy: "\n")
-      XCTAssertTrue(lines.contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("\"\(place.label)") },
-                    "\(key)'s label \"\(place.label)\" isn't the tagged control's: not in \(file.url.lastPathComponent), the file with its anchor")
+  }
+
+  /// A string literal in the app's code (Sources/DewTwin, Sources/DewApp), comments left out: its fixed part and whether
+  /// an interpolation follows it (`"tabRow.lock.\(id)"`).
+  struct Literal: Hashable {
+    let fixed: String
+    let varies: Bool
+  }
+
+  static let appLiterals: Set<Literal> = {
+    let regex = try! NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
+    var out = Set<Literal>()
+    for file in sourceFiles where file.url.path.contains("/Sources/DewTwin/") || file.url.path.contains("/Sources/DewApp/") {
+      for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+        let line = String(line)
+        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+          guard let range = Range(match.range(at: 1), in: line) else { continue }
+          let literal = String(line[range])
+          let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
+          if !fixed.isEmpty { out.insert(Literal(fixed: fixed, varies: fixed != literal)) }
+        }
+      }
     }
+    return out
+  }()
+
+  /// A guide can only point at what's there: every shell entry of the catalogue is still written in the app's code, as
+  /// the id a view is tagged with (`E2EViewFramesTwin.tag` / `anchor`), a pattern's fixed part before its interpolation,
+  /// or a resolver's prefix (`UIAnchors.resolvers`); a pattern built from a name has the name written too. An entry whose control was renamed or removed fails here. Settings'
+  /// anchors come from their rows' titles (`E2EViewFramesTwin.settingAnchor(forRowTitle:)`, `settingPlaces`, above).
+  func testEveryShellEntryIsStillInTheAppsCode() {
+    XCTAssertGreaterThan(Self.appLiterals.count, 1000, "the app's sources were read")
+    let resolvers = UIAnchors.resolvedPrefixes.filter { prefix in
+      Self.sourceFiles.contains { $0.text.contains("UIAnchors.resolvers[\"\(prefix)\"] =") }
+    }
+    for entry in UIAnchors.shellAnchors {
+      let written = entry.isPattern
+        ? resolvers.contains(entry.prefix) || Self.appLiterals.contains { literal in
+            // `"tabRow.lock.\(id)"`, or built from a name (`"tabRow.\(name).\(id)"` with `"lock"` among the names).
+            literal.varies && (literal.fixed == entry.prefix || entry.prefix.hasPrefix(literal.fixed)
+              && Self.appLiterals.contains(Literal(fixed: String(entry.prefix.dropFirst(literal.fixed.count).dropLast()), varies: false)))
+          }
+        : Self.appLiterals.contains(Literal(fixed: entry.id, varies: false))
+      XCTAssertTrue(written, "\(entry.id) is in UIAnchors.shellAnchors but no view in the app's code is tagged with it")
+    }
+  }
+
+  /// Every id the app's code tags a view with in every build (`E2EViewFramesTwin.anchor(_:"…")`, today's `.uiAnchor`) is
+  /// described for guides: an undescribed one is cost with no use (a control only tests click takes `tag`).
+  func testEveryAnchorTheAppPlacesIsDescribed() {
+    let regex = try! NSRegularExpression(pattern: #"E2EViewFramesTwin\.anchor\([^,]+,\s*"((?:[^"\\]|\\.)*)""#)
+    var found = 0
+    for file in Self.sourceFiles where file.url.path.contains("/Sources/DewTwin/") || file.url.path.contains("/Sources/DewApp/") {
+      for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
+        let line = String(line)
+        for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
+          guard let range = Range(match.range(at: 1), in: line) else { continue }
+          let literal = String(line[range])
+          let fixed = literal.range(of: "\\(").map { String(literal[..<$0.lowerBound]) } ?? literal
+          found += 1
+          // A pattern built from a name (`"tabRow.\(name).\(id)"`) is described when an entry's fixed part starts with its.
+          let described = UIAnchors.catalogue.contains { entry in
+            entry.isPattern ? fixed != literal && entry.prefix.hasPrefix(fixed) : fixed == literal && literal == entry.id
+          }
+          XCTAssertTrue(described, "\(literal) (\(file.url.lastPathComponent)) is anchored in every build with no description in the catalogue (or make it a tag)")
+        }
+      }
+    }
+    XCTAssertGreaterThan(found, 8, "the scan finds the app's anchors")
   }
 
   func testDescriptionsAreOneShortLineEach() {
@@ -260,16 +159,12 @@ final class UIAnchorCatalogueTests: XCTestCase {
   }
 
   /// What agents may point at (`dew point --ui`): never a control only the person answers, nor the switch that lets
-  /// agents in. Each person-only tag is in the sources, so a renamed one breaks here, not quietly.
+  /// agents in.
   func testAgentsNeverPointAtWhatOnlyThePersonAnswers() {
     for entry in UIAnchors.catalogue {
       for prefix in UIAnchors.personOnlyPrefixes {
         XCTAssertFalse(entry.prefix.hasPrefix(prefix), "\(entry.id) is an anchor, but only the person answers \(prefix)…")
       }
-    }
-    for prefix in UIAnchors.personOnlyPrefixes {
-      XCTAssertTrue(Self.tags.contains { $0.fixed.hasPrefix(prefix) || prefix.hasPrefix($0.fixed) && !$0.fixed.isEmpty },
-                    "nothing in Sources/ is tagged \(prefix)…: was it renamed?")
     }
     XCTAssertFalse(UIAnchors.isPointable("settings.command-line"), "Allow agents: guides may box it, agents may not")
     XCTAssertNotNil(UIAnchors.describe("settings.command-line"))

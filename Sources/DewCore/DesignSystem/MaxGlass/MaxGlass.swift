@@ -76,15 +76,6 @@ public enum MaxGlass {
   public static let mode: Mode = .own
   #endif
   public static let filter: Filter = value("--dew-glass-filter=").flatMap(Filter.init(rawValue:)) ?? .own
-  /// Measurement only (`DEW_SHELL_AGENT_GLOW_ALWAYS=1`): the agent glow
-  /// shows round the shown page with no agent at work, so the glass under a glow can be measured without driving one (a
-  /// release build asks before an agent may drive a page). Never set in normal use.
-  #if DEW_MAX_GLASS_LAB
-  public static let glowAlways = ProcessInfo.processInfo.environment["DEW_SHELL_AGENT_GLOW_ALWAYS"] == "1"
-  #else
-  public static let glowAlways = false
-  #endif
-
   /// The backdrop the twin starts with (`MaxGlassBackdrop.shared` holds the one showing now).
   public static let initialBackdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
 
@@ -127,7 +118,7 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let flat = MaxGlassRecipe.isSupported ? "" : " flat=unsupported"
     return "DewMaxGlass=1 build=\(build) glass=\(mode.rawValue)\(flat) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + fillLabel + colourLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
+      + fillLabel + colourLabel + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 

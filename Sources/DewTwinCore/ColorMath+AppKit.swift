@@ -1,6 +1,6 @@
 import AppKit
 
-// The AppKit twin's side of the theme colour maths: ColorMath+SwiftUI.swift's `Color` operations
+// The AppKit twin's side of the theme colour maths (docs/app-ui.md): ColorMath+SwiftUI.swift's `Color` operations
 // on `NSColor`, the same dynamic providers and the same memoised operations, so a colour resolves to the same components
 // in either app. SwiftUI's `ColorScheme`, as a plain value with the same cases.
 

@@ -497,20 +497,17 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(middle.room, 5092, accuracy: 0.001)
     // Card 10's centre is 28 + 10 × 294 + 140 = 3,108; less half the strip, 562: 2,546.
     XCTAssertEqual(middle.offset, 2546, accuracy: 0.001)
-    XCTAssertEqual(middle.anchorX, 2546 / 5092, accuracy: 0.0001)
     XCTAssertEqual(middle.inView, [8, 9, 10, 11, 12], "the card centred and the ones partly shown each side")
     let first = open(0)
     XCTAssertEqual(first.offset, 0, "the first card can't be centred: the strip starts at its start")
     XCTAssertEqual(first.inView, [0, 1, 2, 3])
     let last = open(20)
     XCTAssertEqual(last.offset, 5092, accuracy: 0.001, "the last card: the strip at its end")
-    XCTAssertEqual(last.anchorX, 1, accuracy: 0.0001)
     XCTAssertEqual(last.inView, [17, 18, 19, 20])
     // Everything fits: no room to scroll.
     let few = open(1, count: 3)
     XCTAssertEqual(few.room, 0)
     XCTAssertEqual(few.offset, 0)
-    XCTAssertEqual(few.anchorX, 0)
     XCTAssertEqual(few.inView, [0, 1, 2])
     XCTAssertEqual(open(0, count: 0).inView, [])
   }

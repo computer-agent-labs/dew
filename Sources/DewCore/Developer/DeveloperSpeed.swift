@@ -5,9 +5,9 @@ import Foundation
 /// - **Animation speed** scales Dew's own designed moves (`Motion.developerFactor`, design rule M1): every move through
 ///   `withAppAnimation`, `AnimationPolicy`, `Motion.duration` / `Motion.response` / `Motion.scaled`. Loop periods and
 ///   waits keep theirs (design rule M1), and the first-launch intro takes none of it (design rule P4).
-/// - **Slow motion** slows the whole clock: Core Animation on every Dew window (its root layer's `speed`), SwiftUI's own
-///   animations in today's app (`Motion.developerClockFactor`), and the Chromium pages' CSS and Web Animations (the
-///   protocol's `Animation.setPlaybackRate`), only while it's set.
+/// - **Slow motion** slows the whole clock: Core Animation on every Dew window (its root layer's `speed`), which every
+///   move of Dew's runs on, and the Chromium pages' CSS and Web Animations (the protocol's `Animation.setPlaybackRate`),
+///   only while it's set. Nothing in `Motion` takes it: the window's clock slows the moves already.
 public enum DeveloperSpeed: String, CaseIterable, Sendable {
   case tenTimesSlower = "10x-slower"
   case fourTimesSlower = "4x-slower"
@@ -55,14 +55,11 @@ public enum DeveloperSpeed: String, CaseIterable, Sendable {
     public func commandID(_ speed: DeveloperSpeed) -> CommandID { CommandID(rawValue: "developer.\(rawValue).\(speed.rawValue)") }
   }
 
-  /// Animation speed and Slow motion's SwiftUI part, as the preferences read now (Normal while developer mode is off):
-  /// `Motion.developerFactor` and `Motion.developerClockFactor`. Slow motion's layer clock and pages are the app's
-  /// (`DeveloperTools`).
+  /// Animation speed, as the preferences read now (Normal while developer mode is off): `Motion.developerFactor`. Slow
+  /// motion's layer clock and pages are the app's (`DeveloperTools`).
   @MainActor public static func applyMotionFactors(_ preferences: Preferences) {
     let factor = preferences.developerAnimationSpeed.lengthFactor
     if Motion.developerFactor != factor { Motion.developerFactor = factor }
-    let clock = preferences.developerSlowMotion.lengthFactor
-    if Motion.developerClockFactor != clock { Motion.developerClockFactor = clock }
   }
 
   /// The Developer menu's note while either isn't Normal ("Animations 4× slower · Slow motion 2× slower"); nil at Normal.
