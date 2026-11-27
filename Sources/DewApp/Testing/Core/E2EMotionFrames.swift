@@ -259,12 +259,15 @@ extension E2EContext {
   /// to `artifacts/<name>/`), and the part of the window the view tagged `id` ends in (read after the last frame) compared
   /// between `probe` ms in and the last frame. Mid-fade or mid-move it differs; a change that snapped shows its end at
   /// `probe` already. `probe` sits early in the motion: at the default `Motion.factor` a 0.2 s fade has played 0.15 s.
+  /// `steady`: a part that comes with the change but doesn't move (window points, read after the last frame), such as the
+  /// card under a bar that slides in: in every frame after the first through `probe` it's at its end already (the first
+  /// may still be drawing a page in it). One that moves in from elsewhere isn't.
   /// Returns the share of that part's pixels that differ.
   @discardableResult
   func expectMotion(_ window: NSWindow, _ name: String, of id: String, _ what: String, fade: E2EFade? = nil, probe: Int = 45,
-                    frames: [Int] = [0, 15, 30, 45, 60, 90, 120, 150, 200, 300, 450],
+                    frames: [Int] = [0, 15, 30, 45, 60, 90, 120, 150, 200, 300, 450], steady: (() -> NSRect?)? = nil,
                     action: () async throws -> Void) async throws -> Double {
-    try await expectMotion(window, name, at: nil, of: id, what, fade: fade, probe: probe, frames: frames, action: action)
+    try await expectMotion(window, name, at: nil, of: id, what, fade: fade, probe: probe, frames: frames, steady: steady, action: action)
   }
 
   /// `expectMotion` over a part of the window known before the change (`rect`, window points): a view that leaves, read
@@ -272,7 +275,7 @@ extension E2EContext {
   @discardableResult
   func expectMotion(_ window: NSWindow, _ name: String, at rect: NSRect?, of id: String? = nil, _ what: String, fade: E2EFade? = nil,
                     probe: Int = 45, frames: [Int] = [0, 15, 30, 45, 60, 90, 120, 150, 200, 300, 450],
-                    action: () async throws -> Void) async throws -> Double {
+                    steady: (() -> NSRect?)? = nil, action: () async throws -> Void) async throws -> Double {
     var images: [Int: CGImage] = [:]
     var shown: Double?
     var probed = false
@@ -301,6 +304,16 @@ extension E2EContext {
     log(String(format: "motion %@: %.1f %% of its part differs at %d ms from the last frame", name, share * 100, probe))
     expect(share > 0.02, "\(what) animates: at \(probe) ms its part of the window isn't at its end yet",
            String(format: "%.1f %% of %@'s pixels differ from the last frame", share * 100, id ?? "its part"))
+    if let steady {
+      let part = E2EMotionFrames.pixels(of: try unwrap(steady(), "\(what): the part that stays put, on screen"), in: end, window)
+      let early = all.filter { $0 > (all.first ?? 0) && $0 <= probe }
+      let moved = early.map { ms in (ms, images[ms].map { E2EMotionFrames.difference($0, end, in: part) } ?? 1) }
+      let worst = moved.max { $0.1 < $1.1 }
+      log("motion \(name): the steady part differs from the last frame by "
+          + moved.map { String(format: "%.1f %% at %d ms", $0.1 * 100, $0.0) }.joined(separator: ", "))
+      expect((worst?.1 ?? 1) < 0.02, "\(what): what comes with it shows in place at once (at its end from \(early.first ?? probe) ms)",
+             worst.map { String(format: "%.1f %% of its pixels differ from the last frame at %d ms", $0.1 * 100, $0.0) } ?? "no frames")
+    }
     return share
   }
 }

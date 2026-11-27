@@ -613,6 +613,7 @@ struct PopupModalContainer: View {
         }
         .panelOverlay(showOverlay: true, cornerRadius: radius)
         .withElevation(.high)
+        .e2eFrame(isBehind ? "popup.waiting.card" : "popup.card")
     }
     .offset(y: isBehind ? -Self.behindOffset : 0)
     .animationWrapper(.easeInOut(duration: 0.2), value: isBehind)

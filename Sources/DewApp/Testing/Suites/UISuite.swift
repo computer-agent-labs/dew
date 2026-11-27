@@ -1320,6 +1320,8 @@ final class UISuites: E2ESuiteProvider {
       addSidePageNextTurnTests(s)
       // MARK: A pop-up popped out from a Side page is a Side subpage (UISidePopupPopOutTests.swift)
       addSidePopupPopOutTests(s)
+      // MARK: A pop-up's card shows in place; its action bar slides in (UIPopupCardTests.swift)
+      addPopupCardTests(s)
 
       // MARK: A workspace switch hides the page left behind after the window's commit (UISwitchTurnTests.swift)
       addSwitchTurnTests(s)

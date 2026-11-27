@@ -998,10 +998,10 @@ final class TwinPeekButtons: NSView {
 
 /// A pop-up's card (ShellChrome.swift's `PresentedModalView` and `PopupModalContainer`, PromptModalViews.swift's
 /// `PopupActionBar`, in AppKit): the page in a card rounded like the page cards, with the panel outline and the high
-/// elevation, its size the one an extension's window asked for within the window (else 548 × 548), and above it at
-/// its right the action bar (done · pop out · send to split screen, 25 × 30 pt each, hairlines between, on the panel
-/// glass, an 8 pt squircle: main c3964acb8), sliding up 40 pt and in over 0.5 s. A pop-up waiting under another shows its
-/// top edge 24 pt above the front one, dimmed 22 %, with no bar.
+/// elevation, its size the one an extension's window asked for within the window (else 548 × 548), shown in place at
+/// once, and above it at its right the action bar (done · pop out · send to split screen, each a top bar button 35 pt
+/// wide, a faint divider between, on the panel glass, an 8 pt squircle: main c3964acb8), sliding up 40 pt and in over
+/// 0.5 s. A pop-up waiting under another shows its top edge 24 pt above the front one, dimmed 22 %, with no bar.
 @MainActor
 final class TwinPopupStack: NSView {
   private let app: AppState
@@ -1121,8 +1121,16 @@ final class TwinPopupStack: NSView {
       // Centred, each on its own width (`ZStack(alignment: .top)` centres them across).
       let x = ((bounds.width - size.width) / 2).rounded()
       let frame = CGRect(x: x, y: (top + ActionBar.height + 8 - (behind ? Self.behindOffset : 0)).rounded(), width: size.width, height: size.height)
-      TwinLayerMotion.set(card, frame: frame, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
-      card.show(behind: behind, cornerRadius: radius, held: shown.held.contains(handle.id))
+      // `.animationWrapper(.easeInOut(duration: 0.2), value: isBehind)`: a card moves on that curve only as it goes behind
+      // another or comes back to the front. A new card shows where it ends, at once (it grew there from the window's top
+      // left, its frame animated from zero), and a window resize moves it with the window. A change that comes while it's
+      // still moving (an extension's window taking the size it asked for as the sign-in pop-up slides behind it) joins
+      // the move on the same curve rather than stopping it: today's offset slides on while the size changes.
+      let curve = AnimationPolicy.app(.easeInOut(duration: 0.2))
+      let flipped = card.shownBehind.map { $0 != behind } == true
+      let motion = flipped || card.isMoving ? curve : nil
+      TwinLayerMotion.set(card, frame: frame, animation: motion)
+      card.show(behind: behind, cornerRadius: radius, held: shown.held.contains(handle.id), motion: flipped ? curve : nil)
     }
     if let frontCard = cards[front.id] { addSubview(frontCard, positioned: .below, relativeTo: bar) }
     let barSize = bar.fittingSize
@@ -1205,8 +1213,19 @@ final class TwinPopupStack: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// `held`: the presenter still holds its page (read outside layout by the stack).
-    func show(behind: Bool, cornerRadius: CGFloat, held: Bool) {
+    /// Whether it was last shown behind another pop-up; nil: not shown yet.
+    private(set) var shownBehind: Bool?
+
+    /// Its frame is still moving on a curve (`TwinLayerMotion`'s additive `twin.position.…` / `twin.bounds.size.…`
+    /// animations, gone once they end), on the layer's own clock.
+    var isMoving: Bool {
+      layer?.animationKeys()?.contains { $0.hasPrefix("twin.position.") || $0.hasPrefix("twin.bounds.size.") } == true
+    }
+
+    /// `held`: the presenter still holds its page (read outside layout by the stack). `motion`: the curve its dim moves
+    /// on (going behind or coming to the front), else at once.
+    func show(behind: Bool, cornerRadius: CGFloat, held: Bool, motion: Animation?) {
+      shownBehind = behind
       let appearance = effectiveAppearance
       page.frame = bounds
       page.layer?.cornerRadius = cornerRadius
@@ -1226,8 +1245,10 @@ final class TwinPopupStack: NSView {
       outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
       dim.frame = bounds
       dim.cornerRadius = cornerRadius
-      TwinLayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
-      if behind { setAccessibilityIdentifier("popup.waiting") }
+      TwinLayerMotion.set(dim, "opacity", to: behind ? 1 : 0, animation: motion)
+      // Back to the front, it's the pop-up's card again (`popup.waiting` stayed on it).
+      setAccessibilityIdentifier(behind ? "popup.waiting" : "popup.card")
+      E2EViewFramesTwin.tag(self, behind ? "popup.waiting.card" : "popup.card")
       suggestions?.frame = bounds
       suggestions?.isHidden = behind
     }
@@ -1277,7 +1298,23 @@ final class TwinPopupStack: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
-    override var fittingSize: NSSize { NSSize(width: 3 * 25 + 2, height: Self.height) }
+    /// Each button is `TopBarButtonStyle`'s around a 25 × 30 pt label: 5 pt more on each side, at most 35 pt wide and
+    /// 28 pt tall (`Metrics.topBarButton…`), centred in the 30 pt bar; a 1 pt divider between two (it was 25 pt a button:
+    /// the glyphs crowded the dividers, the bar 30 pt narrower than today's).
+    static let buttonWidth = Metrics.topBarButtonMaxWidth
+    override var fittingSize: NSSize { NSSize(width: 3 * Self.buttonWidth + 2, height: Self.height) }
+
+    /// `Divider().padding(.vertical, 5).opacity(0.5)`: the separator colour at half its own alpha, in the bar's appearance
+    /// (`withAlphaComponent(0.5)` set it to 50 %, several times the separator's own: strong lines where today's are faint).
+    private func paintDividers() {
+      let color = NSColor.separatorColor.opacity(0.5).cgColor(in: effectiveAppearance)
+      for d in dividers { d.backgroundColor = color }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      paintDividers()
+    }
 
     func show(done: @escaping () -> Void, popOut: @escaping () -> Void, sendToSide: @escaping () -> Void, entrance: BrowserID) {
       self.done.action = done
@@ -1285,16 +1322,16 @@ final class TwinPopupStack: NSView {
       side.action = sendToSide
       glass.frame = bounds
       var x: CGFloat = 0
+      let buttonHeight = Metrics.topBarButtonHeight
       for (index, button) in [self.done, self.popOut, side].enumerated() {
-        button.frame = CGRect(x: x, y: 0, width: 25, height: Self.height)
-        x += 25
+        button.frame = CGRect(x: x, y: ((Self.height - buttonHeight) / 2).rounded(), width: Self.buttonWidth, height: buttonHeight)
+        x += Self.buttonWidth
         if index < 2 {
           dividers[index].frame = CGRect(x: x, y: 5, width: 1, height: Self.height - 10)
-          // `Divider().opacity(0.5)`: the separator's own alpha halved (a multiply), not set to 50 % (parity check, 27 Nov).
-          dividers[index].backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: effectiveAppearance)
           x += 1
         }
       }
+      paintDividers()
       // `onAppear`: up 40 pt and in, 0.5 s ease in and out, once per pop-up.
       guard entrance != self.entrance, let layer else { return }
       self.entrance = entrance
