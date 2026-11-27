@@ -806,6 +806,8 @@ final class TwinPromptCard: NSView {
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { setPressed(true) }
     // Pointer action: none — a button
