@@ -4,14 +4,16 @@ import DewCore
 /// The floating sidebar panel's header (TopBar/TopBarView.swift's `TopBarLeftSegment(floating: true)`, in AppKit): the
 /// stoplights and the sidebar toggle exactly where the top bar has them on the band under the panel (23 pt from the
 /// window's edge, 15 in full screen without the stoplights), 10 pt apart (the stoplights 5 more), and the sidebar's row
-/// ("Your buttons": Lazy Search by default) at the panel's end, 8 pt in, folding into its "…" when short of room; on the
-/// window's drag surface, whose hover keeps the panel open. Customized here while the panel shows.
+/// ("Your buttons": Ask Dew and Lazy Search by default) at the panel's end, 8 pt in, folding into its "…" when short of
+/// room; on the window's drag surface, whose hover keeps the panel open. Customized here while the panel shows.
 @MainActor
 final class TwinPanelHeader: NSView {
   private let app: AppState
   private let lights: TwinTrafficLights
   private let sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
   private let lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
+  /// Ask Dew at home in the row (`TopBarDewAgentButton`, its default place since 2026-11-26).
+  private let dewAgent: TwinTopBarButton
   private let chrome = TopBarChromeNSView()
   private let row: TwinButtonCluster
   private let rowProbe = TwinAnchorHost()
@@ -33,11 +35,12 @@ final class TwinPanelHeader: NSView {
       guard isHiddenWhenOut != oldValue else { return }
       row.editable = panelShown && !isHiddenWhenOut
       needsLayout = true
-      for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch")] {
+      for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch"), (dewAgent, "topbar.dewAgent")] {
         if isHiddenWhenOut { E2EViewFramesTwin.untag(button) } else { E2EViewFramesTwin.tag(button, id) }
       }
-      // (Its Lazy Search is one Tips can point at only while it shows, as its E2E frame.)
+      // (Its Lazy Search and Ask Dew are ones Tips can point at only while it shows, as their E2E frames.)
       HintAnchors.tag(lazySearch, .lazySearchButton, when: !isHiddenWhenOut)
+      tagDewAgent()
     }
   }
 
@@ -59,7 +62,8 @@ final class TwinPanelHeader: NSView {
   init(app: AppState) {
     self.app = app
     lights = TwinTrafficLights(app: app)
-    row = TwinButtonCluster(place: .sidebar, app: app, home: [.lazySearch: lazySearch])
+    dewAgent = TwinDewAgentButton.make(app: app)
+    row = TwinButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent, .lazySearch: lazySearch])
     row.editable = false
     super.init(frame: .zero)
     wantsLayer = true
@@ -110,14 +114,19 @@ final class TwinPanelHeader: NSView {
         guard let app else { return [] }
         return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
       },
+      TwinDewAgentButton.toolTip(on: dewAgent, app: app),
     ]
     shown = readShown()
     chrome.alwaysShowTopBar = shown.alwaysShowTopBar
+    tagDewAgent()
     observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       let wasFullScreen = self.shown.fullScreen
+      let wasDewAgent = (self.shown.dewAgentActive, self.shown.rewording)
       self.shown = self.readShown()
       self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
+      self.tagDewAgent()
+      if wasDewAgent != (self.shown.dewAgentActive, self.shown.rewording) { self.needsLayout = true }
       guard self.shown.fullScreen != wasFullScreen else { return }
       // Entering or leaving full screen takes the stoplights away or brings them back: the buttons after them glide.
       self.layoutMotion = AnimationPolicy.app(.fastSnap)
@@ -130,16 +139,28 @@ final class TwinPanelHeader: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Full screen and "Always show top bar", read in the observation and kept (`layout()` reads only these).
+  /// Full screen, "Always show top bar" and Ask Dew's (its chat showing, a reword running, its place), read in the
+  /// observation and kept (`layout()` reads only these).
   private struct Shown: Equatable {
     var fullScreen = false
     var alwaysShowTopBar = true
+    var dewAgentActive = false
+    var rewording = false
+    var dewAgentInSidebar = true
   }
 
   private var shown = Shown()
 
   private func readShown() -> Shown {
-    Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar)
+    Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
+          dewAgentActive: app.rightPanel.showing && app.rightPanel.sideViewType == .assistant,
+          rewording: app.mainPaneTab?.liveState.isDewAgentRewording == true,
+          dewAgentInSidebar: app.preferences.buttonLayout.place(of: .dewAgent) == .sidebar)
+  }
+
+  /// Tips point at its Ask Dew while it shows and the row has it.
+  private func tagDewAgent() {
+    HintAnchors.tag(dewAgent, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar)
   }
 
   override var isFlipped: Bool { true }
@@ -167,6 +188,7 @@ final class TwinPanelHeader: NSView {
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + 5 + 10
     }
+    TwinDewAgentButton.show(dewAgent, active: shown.dewAgentActive, rewording: shown.rewording, ink: nil, appearance: effectiveAppearance)
     row.layoutMotion = layoutMotion
     _ = TwinTopBar.placeSidebarRow(toggle: sidebarToggle, row: row, probe: rowProbe, x: x, rowTop: rowTop, width: bounds.width,
                                    bandRoom: 0, put: put)

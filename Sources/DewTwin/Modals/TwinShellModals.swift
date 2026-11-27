@@ -719,7 +719,9 @@ final class TwinPeekButtons: NSView {
   private var store: ShortcutStore? { app.commandSystem?.env.shortcuts }
 
   private func keys(_ id: CommandID, preferring preferred: Shortcut? = nil) -> [String] {
-    guard let store, let shortcuts = store.popupMapping[id]?.filter({ !store.isDisabled($0) }) else { return [] }
+    // Left out when off: single keys turned off, or a key the page keeps under "Always the website" (`hintShortcut`).
+    guard let store, let shortcuts = store.popupMapping[id]?.filter({ !store.isDisabled($0) && !store.isOffOverPages($0, for: id) })
+    else { return [] }
     return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycaps(for:)) ?? []
   }
 

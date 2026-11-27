@@ -118,6 +118,7 @@ public final class CommandEnvironment {
     modals.miniWindowTabID = { [weak self] in self?.context.miniWindowTabID }
     modals.bringBrowserWindowForward = { [weak self] in self?.context.bringWindowForwardFromMiniWindow() }
     modals.returnToMiniWindow = { [weak self] in self?.context.returnToMiniWindow($0) }
+    shortcuts.commandRunsOverPages = { [weak self] id in self.map { $0.isGlobal(id) || $0.isLayerBehind(id) } ?? false }
   }
 
   /// Commands act on `context` from now on (another browser window became the active one).

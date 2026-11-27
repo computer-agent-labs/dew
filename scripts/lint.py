@@ -39,12 +39,26 @@
    regenerated), no twin file imports SwiftUI, no open type, and every commit that changes a file the twin leaves out
    has its line in the twin's ledger (`ported in`, `n/a: <why>` or `pending`). Nothing on a main without the
    twin, or on the twin's own branch (its gate is `--check --strict`).
-9. No label ends in "…". A button, menu item, picker choice,
-   command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
-   `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
-   it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
-   Two kinds keep it: words the person finishes, a
-   question's start ("How do I…"), and a list that goes on ("Search by website, username, label…").
+9. Not run by `make lint` (run it by hand after adding icons, ~4 s): every SF Symbol the sources draw is on the twin's
+   outline tables' name list (`tools/twin-symbols/names.py --check`),
+   so a symbol main starts drawing can't miss TwinSymbolOutlines-26/27.txt unseen (the AppKit twin would draw it as
+   AppKit's bitmap, on macOS 27 a point off SwiftUI's frame; 25 such names slipped in between 19 and 26 Nov). Scanned:
+   the code (not comments or multi-line strings) of every .swift under Sources/DewCore, DewShared, DewTwinCore, DewApp
+   and DewTwin, plus names.py's built set (`"\\(n).circle.fill"` …). An SF Symbol is a name in macOS 26's own names and
+   aliases (tools/twin-symbols/sf-symbols-26.txt.gz). Many are English words ("pause", "return", "left"), so a one-word
+   name counts only where it is drawn: the value of a symbol call site (`systemName:`, `systemSymbolName:`,
+   `systemImage:`, `symbol:`, `icon:`, `.symbol(`, `TwinSymbols.image(`, a `…Symbol(` initializer …, either ternary
+   branch), beside a dotted symbol in a list, ternary or dictionary's values, or returned from a property or function
+   named for a symbol, icon, glyph or image; a dotted name counts anywhere in code. Not seen: names put together at run
+   time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
+   new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
+   without remaking the tables. Checked for the checkout's own tools.
+10. No label ends in "…". A button, menu item, picker choice,
+    command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
+    `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
+    it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
+    Two kinds keep it: words the person finishes, a question's start ("How do I…"), and a list that goes on
+    ("Search by website, username, label…").
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -418,11 +432,25 @@ def twin_ledger(root):
     return ["twin: " + (line[len("error: "):] if line.startswith("error: ") else line) for line in lines]
 
 
+def twin_symbols(root):
+    """Rule 9: every SF Symbol named in Sources is on the twin's outline tables' name list (the checkout's own
+    tools/twin-symbols/names.py --check; nothing without it)."""
+    script = os.path.join(root, "tools", "twin-symbols", "names.py")
+    if not os.path.exists(script):
+        return []
+    proc = subprocess.run([sys.executable, script, "--check", root], capture_output=True, text=True)
+    if proc.returncode == 0:
+        return []
+    lines = [line for line in (proc.stdout + proc.stderr).splitlines() if line.strip()] or [f"exit {proc.returncode}"]
+    return ["twin symbols: " + line for line in lines]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out, no label ending in an ellipsis).")
+                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
+                                                 "no label ending in an ellipsis).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
@@ -438,6 +466,8 @@ def main(argv=None):
             print(f"note: {KNOWN} lists Sources/{rel}: {code[:80]}, which is gone or fixed now: take it off the list")
     problems += drm_routes(args.root)
     problems += twin_ledger(args.root)
+    # Rule 9 isn't run here: a source-text scan can't tell every drawn symbol from a word (it can still err both
+    # ways), a false failure would block other PRs, and it costs ~4 s a run.
     for problem in problems:
         print(f"lint: {problem}")
     ok = not new and not problems

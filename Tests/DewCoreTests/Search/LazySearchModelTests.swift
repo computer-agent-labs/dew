@@ -429,16 +429,24 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertFalse(top(google).contains("jump"), "a search's results aren't the site")
   }
 
-  /// A page of an archived workspace would open as a copy here, so it's no page to jump to; a port left out is the
+  /// A page of an archived workspace would open as a copy here, so it's no open page to jump to or duplicate; a port left out is the
   /// site's usual one; an address open as typed beats a newer page of the site whose path differs only in case.
   func testTheJumpRowSkipsArchivedPagesAndKeepsPortsAndCase() {
     let archived = WorkspaceSummary(title: "Old", icon: "archivebox", archivedAt: Date(), tabCount: 1)
-    context.workspaces.append(archived)
+    context.archivedWorkspaces.append(archived)  // as the app has it: not among `workspaces`
     context.tabs.append(TabSummary(workspaceID: archived.id, title: "Docs", url: URL(string: "https://docs.example.com/a"),
                                    lastAccessed: Date()))
     let model = makeModel()
     model.searchText = "docs.example.com"
     XCTAssertEqual(top(model), ["go"], "archived: nothing to jump to")
+    // Nor an open page anywhere else: its history row says Go and opens a new page.
+    context.history.append(HistoryEntry(url: URL(string: "https://docs.example.com/a")!, lastVisitTitle: "Docs", visitScore: 400))
+    let byTitle = makeModel()
+    byTitle.searchText = "docs"
+    let docs = byTitle.flatOptions.first { $0.title == "Docs" }
+    XCTAssertEqual(docs?.action, .historyItem(url: URL(string: "https://docs.example.com/a")!, openTabID: nil, pendingDeletion: false))
+    XCTAssertNil(docs?.secondaryAction, "no Duplicate")
+    XCTAssertEqual(byTitle.verb(for: docs), "Go")
 
     context.tabs.append(TabSummary(workspaceID: context.workspaces[0].id, title: "Dev", url: URL(string: "http://localhost:3000/"),
                                    lastAccessed: Date()))

@@ -1497,6 +1497,47 @@ extension CommandTrackSuites {
       }
       await d.e2eCloseTab(id: pageID)
     }
+
+    // ⌘ arrows in a page's field move the caret, and Dew runs nothing after: Chromium reports the move handled. The second
+    // pass matches arrow keys whatever fn macOS gives them, so without that ⌘← would toggle the sidebar and ⌘↓ switch
+    // workspace as the caret moved. Real key events.
+    s.test("arrows: ⌘← and ⌘↓ in a page's input, textarea and contenteditable move the caret, and Dew runs nothing after",
+           timeout: 90, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = system.env
+      let saved = env.settings.settings
+      ctx.onCleanup { env.settings.settings = saved; env.shortcuts.rebuild() }
+      env.setMappingMode(.traditional)
+      env.settings.settings.shortcutPreference = .preferWebsite
+      env.shortcuts.rebuild()
+      let tree = try await ctx.workspace(d, "Arrows in fields", tree: [("fields", [])], urls: [try ctx.fixture("/keyboard/arrows.html")])
+      await d.e2eSelectTab(id: tree["fields"])
+      let b = try await ctx.readyBrowser(d, w, tree["fields"])
+      let marker: CommandID = "e2eArrowsInFieldsMarker"
+      // Field, caret placed at, ⌘← lands at, ⌘↓ lands at (offsets in the field's text).
+      for (field, at, lineStart, textEnd) in [("line", 6, 0, 16), ("area", 15, 11, 33), ("ce", 3, 10, 31)] {
+        for (name, key, expected) in [("⌘←", E2EInput.Key.leftArrow, lineStart), ("⌘↓", .downArrow, textEnd)] {
+          try await ctx.focusField(field, in: b, window: w)
+          _ = try await ctx.js(b, "window.__place('\(field)', \(at))")
+          try await ctx.waitUntil("#\(field) has the keyboard", timeout: 4) {
+            let snapshot = system.resolver.snapshot(for: w)
+            return snapshot.responder == .webContent(.primary) && snapshot.editableFocused
+          }
+          let left = app.layout.showLeftPanel
+          env.run(marker)
+          await E2EInput.press(key, modifiers: .command, in: w)
+          try await ctx.waitForJS(b, "window.__probe().caret === '\(expected):\(expected)'", timeout: 3)
+          await ctx.sleep(0.5)
+          ctx.expectEqual(env.lastExecutedCommandID, marker, "#\(field) \(name): Dew ran nothing after the page")
+          ctx.expectEqual(app.layout.showLeftPanel, left, "#\(field) \(name): the sidebar stayed")
+          ctx.expectEqual(d.e2eCurrentWorkspaceID(), tree.ws, "#\(field) \(name): the workspace stayed")
+          if app.layout.showLeftPanel != left { app.layout.showLeftPanel = left }
+          if d.e2eCurrentWorkspaceID() != tree.ws { await d.e2eSelectWorkspace(id: tree.ws) }
+        }
+      }
+    }
   }
 
   /// The page's engine visibility just before and just after Core Animation's commit, on each main run loop pass.

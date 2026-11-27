@@ -88,7 +88,7 @@ struct SidebarContainer: View {
       if panel != nil { FloatingSidebarBackground(cornerRadius: layout.cornerRadius) }
     }
     .background {
-      if panel != nil { FloatingSidebarShadow(cornerRadius: layout.cornerRadius) }
+      if panel != nil { FloatingSidebarShadow(cornerRadius: layout.cornerRadius, windowCornerRadius: app.layout.windowCornerRadius) }
     }
     .offset(y: frame.minY)
     .transaction(value: placement) { if !wasShown { $0.animation = nil } }

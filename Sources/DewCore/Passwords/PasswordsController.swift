@@ -8,8 +8,9 @@ import Observation
 ///
 /// Security rules (bodies are untrusted, `origin` / `isMainFrame` come from the engine):
 /// - nothing happens unless Dew is the default password manager (`isActive`);
-/// - logins are saved for the host of the frame that submitted them (never a host named by the page), and only asked
-///   about while the store can save (`PasswordStore.canSave`: an account owns the open data);
+/// - logins are saved for the host of the frame that submitted them, or an update for the host of the saved login it
+///   updates (never a host named by the page), and only asked about while the store can save (`PasswordStore.canSave`:
+///   an account owns the open data) and none of the site's saved logins already has them (`pendingSave`);
 /// - suggestions / fills only for http(s) frames of the same site as the tab's main frame, with logins of that site;
 ///   a fill targets the exact frame origin and token that reported the field, and needs a user action (click / ⏎ on a
 ///   suggestion, or the credentials modal), after the app's authentication (Touch ID / password).
@@ -89,6 +90,8 @@ public final class PasswordsController {
 
   /// Evaluate JS in a tab's main frame.
   @ObservationIgnored public var runScript: (UUID, String) -> Void = { _, _ in }
+  /// The same, waiting for its JSON-encoded answer (nil: none, or the page couldn't run it): Dew Agent's sign-in.
+  @ObservationIgnored public var evaluate: (UUID, String) async -> String? = { _, _ in nil }
   /// Current main-frame URL of a tab.
   @ObservationIgnored public var mainFrameURL: (UUID) -> URL? = { _ in nil }
   /// A row was chosen (click / ⏎): the app authenticates, then calls `fill(tabID:credential:)` — or opens the
@@ -225,15 +228,44 @@ public final class PasswordsController {
          now().timeIntervalSince(recent.date) < 600 {
         username = recent.username
       }
-      guard !username.isEmpty, declined[tabID]?.contains(SavedCredential(host: frameHost, username: username).id) != true else { return true }
-      let existing = try? store.password(host: frameHost, username: username)
-      if existing == password { return true }
-      let pending = PendingSave(host: frameHost, username: username, password: password, isUpdate: existing != nil)
-      if pendingSaves[tabID] == pending { return true }
+      guard !username.isEmpty, let pending = pendingSave(frameHost: frameHost, username: username, password: password),
+            declined[tabID]?.contains(SavedCredential(host: pending.host, username: pending.username).id) != true,
+            pendingSaves[tabID] != pending else { return true }
       pendingSaves[tabID] = pending
       onPendingSave(tabID, pending)
     }
     return true
+  }
+
+  /// What a login sent from `frameHost` asks, or nil when nothing (also when the store won't say: a refused read, where
+  /// a save would likely fail too).
+  /// - The frame's host's own login with this username decides when there is one: it's the one Dew lists first and fills
+  ///   there. The same password asks nothing; another offers to update it, whatever the site's other hosts hold (a stale
+  ///   copy there would otherwise keep being filled).
+  /// - Otherwise the site's logins decide, the ones Dew suggests and fills there (`credentials(forPageHost:)`, any host
+  ///   of the site), so a login saved for `example.com` and sent from `login.example.com` is already saved: nil when one
+  ///   has this username (case and surrounding spaces aside) and this password; a changed password updates the one with
+  ///   this exact username, under its host; else it's a new login, saved for the frame's host.
+  private func pendingSave(frameHost: String, username: String, password: String) -> PendingSave? {
+    func saved(_ credential: SavedCredential) throws -> String? {
+      try store.password(host: credential.host, username: credential.username)
+    }
+    do {
+      if let own = try saved(SavedCredential(host: frameHost, username: username)) {
+        return own == password ? nil : PendingSave(host: frameHost, username: username, password: password, isUpdate: true)
+      }
+      let key = Self.usernameKey(username)
+      var update: SavedCredential?
+      for credential in credentials(forPageHost: frameHost) where credential.host != frameHost || credential.username != username {
+        guard Self.usernameKey(credential.username) == key, let saved = try saved(credential) else { continue }
+        if saved == password { return nil }
+        if update == nil, credential.username == username { update = credential }
+      }
+      if let update { return PendingSave(host: update.host, username: username, password: password, isUpdate: true) }
+      return PendingSave(host: frameHost, username: username, password: password, isUpdate: false)
+    } catch {
+      return nil
+    }
   }
 
   // MARK: Suggestions
@@ -305,6 +337,82 @@ public final class PasswordsController {
     guard let password = try? store.password(host: credential.host, username: credential.username) else { throw FillError.missingPassword }
     runScript(tabID, PasswordsPageScript.dispatchScript(.fill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
                                                               username: credential.username, password: password)))
+  }
+
+  /// What Dew Agent's sign-in came to (`agentFill`).
+  public enum AgentFillOutcome: Equatable, Sendable {
+    /// Filled: the password too, or only a first step's username; and sent, or not (no form, or its button does more
+    /// than sign in: `AgentFill.button`).
+    case filled(password: Bool, submitted: Bool)
+    /// A sign-in form inside a frame of the page took it; what it did there can't come back (the page after shows it).
+    case sentToFrame
+    case noLoginField
+    /// The form does more than sign in (a sign-up, an email change, a new password): nothing filled.
+    case notLogin
+    /// Not a secure page, or the form, the page and the login aren't one site.
+    case otherSite
+    /// The store wouldn't give the password (a locked Keychain, a refused prompt).
+    case unavailable
+  }
+
+  public struct AgentFill: Equatable, Sendable {
+    public var outcome: AgentFillOutcome
+    /// The password read for it, to take out of what Dew Agent reads afterwards; nil when none was read.
+    public var password: String?
+    /// The form's submit button, as it reads, when Dew left it unpressed because it does more than sign in.
+    public var button: String?
+    public init(_ outcome: AgentFillOutcome, password: String? = nil, button: String? = nil) {
+      self.outcome = outcome; self.password = password; self.button = button
+    }
+  }
+
+  /// A page Dew Agent may sign in on: https, or a page on this Mac (localhost, 127.x, ::1), which browsers count as secure.
+  nonisolated public static func isSecureForAgent(_ url: URL?) -> Bool {
+    guard let url, let scheme = url.scheme?.lowercased() else { return false }
+    if scheme == "https" { return true }
+    guard scheme == "http", let host = url.host?.lowercased() else { return false }
+    return host == "localhost" || host.hasSuffix(".localhost") || host == "::1" || host == "[::1]" || host.hasPrefix("127.")
+  }
+
+  /// Dew Agent's sign-in (`DewAgentSignIn.swift`; the person allowed it in the chat and proved it's them first): the person's
+  /// fill's rules (the page, the form's frame and the login one site by the Public Suffix List, the exact frame and
+  /// token that reported the form) plus a secure page and frame; then the form is sent. With no form reported yet (a
+  /// first step with only a username), the top frame's own form, found by the page script. Works while Dew is the
+  /// default password manager only.
+  public func agentFill(tabID: UUID, credential: SavedCredential) async -> AgentFill {
+    guard isActive else { return AgentFill(.unavailable) }
+    guard let pageURL = mainFrameURL(tabID), Self.isSecureForAgent(pageURL), let pageOrigin = Self.originString(pageURL),
+          let pageHost = SiteMatching.host(of: pageURL), SiteMatching.samePasswordSite(credential.host, pageHost) else { return AgentFill(.otherSite) }
+    var target = (token: "", frameOrigin: pageOrigin)
+    if let reported = fillTarget(tabID) {
+      guard let frameURL = URL(string: reported.frameOrigin), Self.isSecureForAgent(frameURL), let frameHost = SiteMatching.host(of: frameURL),
+            SiteMatching.samePasswordSite(pageHost, frameHost) else { return AgentFill(.otherSite) }
+      target = reported
+    }
+    guard let password = try? store.password(host: credential.host, username: credential.username) else {
+      return AgentFill(.unavailable)
+    }
+    let script = PasswordsPageScript.dispatchScript(.agentFill(origin: target.frameOrigin, pageOrigin: pageOrigin, token: target.token,
+                                                               username: credential.username, password: password))
+    guard let answer = await evaluate(tabID, script) else { return AgentFill(.noLoginField, password: password) }
+    let (outcome, button) = Self.agentFillOutcome(answer)
+    return AgentFill(outcome, password: password, button: button)
+  }
+
+  /// The page script's answer to an agent fill (JSON): what it filled and sent, and the button it left unpressed;
+  /// "relayed" when a sub-frame took it, whose answer can't come back.
+  nonisolated static func agentFillOutcome(_ answer: String) -> (AgentFillOutcome, String?) {
+    guard let data = answer.data(using: .utf8), let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else {
+      return (.noLoginField, nil)
+    }
+    if value as? String == "relayed" { return (.sentToFrame, nil) }
+    guard let filled = value as? [String: Any] else { return (.noLoginField, nil) }
+    if filled["notLogin"] as? Bool == true { return (.notLogin, nil) }
+    let user = filled["user"] as? Bool ?? false, pass = filled["pass"] as? Bool ?? false
+    guard user || pass else { return (.noLoginField, nil) }
+    let submitted = filled["submitted"] as? Bool ?? false
+    let button = (filled["button"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(80)) }
+    return (.filled(password: pass, submitted: submitted), submitted ? nil : button)
   }
 
   /// Whether the tab has a login field that can take `credential` (the credentials modal's "Fill main page").
@@ -387,6 +495,12 @@ public final class PasswordsController {
     pendingSaves[successor] = pending
     if wasPrompted { promptedSave = (successor, pending.host, pending.username) }
     return pending
+  }
+
+  /// A username as the "already saved?" check compares it: sites take an email in any case, and an imported login can
+  /// keep spaces the page's field trims.
+  nonisolated static func usernameKey(_ username: String) -> String {
+    username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
   }
 
   static func originString(_ url: URL) -> String? {

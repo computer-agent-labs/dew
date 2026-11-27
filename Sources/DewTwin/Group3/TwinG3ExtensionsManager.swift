@@ -328,7 +328,7 @@ final class TwinExtensionsManager: NSView {
          "You can download extensions directly from the Chrome Extension Store, except ad-blockers (because it's already built-in!)."),
         ("👌", "Workspace-specific",
          "Choose which workspaces to activate your extensions in. They're installed in every workspace; each profile keeps their sign-in separate."),
-        ("📌", "Pinned", "Pin any extension to easily access it from your left panel."),
+        ("📌", "Pinned", "Pin any extension to easily access it from your top bar."),
       ] {
         let head = twinG3Label("")
         head.attributedStringValue = twinG3Markdown("\(emoji) **\(title)**", font: TwinG3Fonts.rounded(15, .regular), color: .labelColor)
@@ -1445,7 +1445,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
       let pinned = look.pinned
       pin.show(symbol: "pin.fill", color: pinned ? look.accent.opacity(pinHovered ? 0.7 : 1)
                : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.6 : hovered ? 0.3 : 0.12))
-      if pinTip == nil { pinTip = TwinToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to left panel" }) }
+      if pinTip == nil { pinTip = TwinToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to top bar" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")
       pin.frame = CGRect(x: bounds.width - 3 - 22, y: 3, width: 22, height: 22)
     }
@@ -1538,7 +1538,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
       items.append(.button("Options", enabled: info.optionsURL != nil) { system.openOptions(info.id) })
       items.append(.divider)
       let pinned = model.isPinned(info.id, in: workspaceID)
-      items.append(.button("Pin to left panel", checked: pinned) { model.setPinned(info.id, in: workspaceID, pinned: !pinned) })
+      items.append(.button("Pin to top bar", checked: pinned) { model.setPinned(info.id, in: workspaceID, pinned: !pinned) })
     }
     if !global || !enabled {
       items.append(.button("Activate in all workspaces") {

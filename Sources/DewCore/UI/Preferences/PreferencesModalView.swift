@@ -662,6 +662,10 @@ struct PagesAndLinksPreferencesView: View {
                        subtitle: "On localhost pages, Dew reads which folder serves them. Nothing leaves your Mac.",
                        isOn: pref(.localProjects))
           .uiAnchor("settings.local-projects")
+        SettingsToggle("Keep dev servers running when Dew quits",
+                       subtitle: "Servers Dew starts stop when Dew quits, unless this is on.",
+                       isOn: pref(.localProjectsKeepServers))
+          .uiAnchor("settings.local-projects-keep-servers")
       }
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       if ctx.boolPreference(.classicSidebar) {

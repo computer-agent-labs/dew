@@ -14,6 +14,12 @@ import QuartzCore
 /// Every motion it adds shows its start until it begins (`startsShown`): the model is already at the end, and a frame the
 /// render server drew before the motion's begin time showed that end for a frame or two, then jumped back to the start.
 ///
+/// The new value and its motion go in one transaction, committed together: set in a begin/commit of its own with no
+/// transaction open yet in that turn (nothing else changed a layer first), the value went to the screen at once and its
+/// motion a frame later, so that frame showed the end. Lazy Search's close: the dim gone for a frame, then back at 85 %
+/// and fading (found 26 Nov; `ui/lazy search: the dim lifts once*`). The open didn't (its `isHidden = false` had opened
+/// the turn's transaction first). A view's frame needs no transaction of its own: AppKit sets it in the turn's.
+///
 /// `gated`: whether "Enable animations" off makes the change instant. Today's `animationWrapper` reads the policy, but a raw
 /// `withAnimation`, `.animation(_:value:)` or a transition's own animation never does, and a root without the policy in its
 /// environment (the permission guide's hosting view) has it on: those sites pass `gated: false` to keep moving with
@@ -44,10 +50,10 @@ enum TwinLayerMotion {
     // Unchanged: a motion under way goes on (an update that changes nothing here never ends a slide, as in SwiftUI).
     guard oldBounds.size != newBounds.size || oldPosition != newPosition else { return }
     CATransaction.begin()
+    defer { CATransaction.commit() }
     CATransaction.setDisableActions(true)
     layer.bounds = newBounds
     layer.position = newPosition
-    CATransaction.commit()
     guard let animation = runs(animation, gated: gated) else {
       stop(layer, "bounds.size")
       stop(layer, "position")
@@ -110,9 +116,9 @@ enum TwinLayerMotion {
     if let current = layer.path, current == path { return }
     let from = (layer.presentation() ?? layer).path
     CATransaction.begin()
+    defer { CATransaction.commit() }
     CATransaction.setDisableActions(true)
     layer.path = path
-    CATransaction.commit()
     guard let animation = runs(animation, gated: gated), let from, from != path else {
       layer.removeAnimation(forKey: "twin.path")
       return
@@ -133,9 +139,9 @@ enum TwinLayerMotion {
     // no animation cut a fade short).
     guard old != value else { return }
     CATransaction.begin()
+    defer { CATransaction.commit() }
     CATransaction.setDisableActions(true)
     layer.setValue(value, forKeyPath: keyPath)
-    CATransaction.commit()
     guard let animation = runs(animation, gated: gated) else {
       stop(layer, keyPath)
       return
@@ -150,9 +156,9 @@ enum TwinLayerMotion {
     if let current = layer.value(forKeyPath: keyPath) as AnyObject?, current.isEqual(value) { return }
     let shown = layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
     CATransaction.begin()
+    defer { CATransaction.commit() }
     CATransaction.setDisableActions(true)
     layer.setValue(value, forKeyPath: keyPath)
-    CATransaction.commit()
     guard let animation = runs(animation, gated: gated), let shown else {
       layer.removeAnimation(forKey: "twin.\(keyPath)")
       return
@@ -173,13 +179,15 @@ enum TwinLayerMotion {
   /// hidden before it, only the layer fades in (today's insertion). With no animation, or animations off while `gated`,
   /// only `change` runs and a fade of the layer's opacity stops.
   static func crossfade(_ layer: CALayer, animation: Animation?, gated: Bool = true, _ change: () -> Void) {
+    // The change and both fades in one transaction, as the setters above (the type's note).
+    CATransaction.begin()
+    defer { CATransaction.commit() }
     guard let animation = runs(animation, gated: gated), let superlayer = layer.superlayer else {
       change()
       stop(layer, "opacity")
       return
     }
     let shownOpacity = CGFloat(layer.isHidden || layer.contents == nil ? 0 : (layer.presentation() ?? layer).opacity)
-    CATransaction.begin()
     CATransaction.setDisableActions(true)
     if shownOpacity > 0 {
       let ghost = TwinStillLayer()
@@ -199,7 +207,6 @@ enum TwinLayerMotion {
       CATransaction.commit()
     }
     change()
-    CATransaction.commit()
     stop(layer, "opacity")
     if !layer.isHidden, layer.opacity > 0 {
       add(animation, to: layer, keyPath: "opacity", delta: -CGFloat(layer.opacity), zero: CGFloat(0))

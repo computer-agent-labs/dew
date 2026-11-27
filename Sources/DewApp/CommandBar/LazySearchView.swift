@@ -101,8 +101,7 @@ struct LazySearchView: View {
     // The whole panel, field and results as tall as they are: a guide's card keeps clear of it.
     .uiAnchor("commandBar.panel")
     .background(PanelGlass(rimInset: 1, reportsFrame: !drawsOwnShadow))
-    // Light mode: a near-opaque fill under the glass, so the page behind doesn't show through as a seam.
-    .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
+    // Our glass in light mode too, not solid: the near-opaque fill once under it is gone.
     // Rows scrolled past the bottom drew under the rounded border: the keycaps of the row after the last visible one
     // showed below the panel (dogfood, 2026-11-06).
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

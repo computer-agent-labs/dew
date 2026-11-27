@@ -659,9 +659,9 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
     }
     guard popover == nil else { return }
     let picker = TwinIconPicker(app: app, sections: false, hasDefault: true, width: 270, selected: selected, onPick: pick)
-    let controller = NSViewController()
-    controller.view = picker
     picker.frame = CGRect(x: 0, y: 0, width: 270, height: picker.popoverHeight)
+    // On the frame's frost, as today's `dewPopover` gives content with no fill of its own (`DewPopoverFallbackFill`).
+    let controller = DewPopoverFallbackFill.controller(picker, app: app)
     let popover = DewPopover()
     // a folder or divider row: a click on it closes the picker and goes on (today's anchorClickPassesThrough).
     popover.anchorClickOnlyCloses = false
