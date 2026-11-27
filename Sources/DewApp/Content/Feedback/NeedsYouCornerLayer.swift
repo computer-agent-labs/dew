@@ -328,15 +328,18 @@ struct NeedsYouCard: View {
   var body: some View {
     let ink = self.ink
     let shape = HintCardShape(side: nil, tip: nil)
-    // A permission's task on a line of its own, cut alone, and what it needs whole under it.
+    // A permission's task on a line of its own, cut alone, and what it needs whole under it. A T3
+    // Code thread's: its name, then "Waiting for you in T3 Code" in the quiet ink.
     let split = entry.keepsNeedWhole
-    HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(split ? "\(entry.task ?? ""):" : entry.line)], ink: ink,
+    let t3 = entry.kind == .t3Box
+    HintA2StripBody(icon: icon, title: entry.title, bodyParts: [.text(t3 ? entry.task ?? "" : split ? "\(entry.task ?? ""):" : entry.line)], ink: ink,
                     gotIt: {
                       guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
                       close()
                     },
                     trailing: .close(label: "Dismiss", id: "needsYou.dismiss.\(entry.id)"), bodyLineLimit: split ? 1 : 3,
-                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split ? entry.need : nil, needInk: ink.body)))
+                    below: AnyView(NeedsYouCardBelow(entry: entry, host: host, answers: { answers }, need: split || t3 ? entry.need : nil,
+                                                     needInk: t3 ? ink.quietLabel : ink.body)))
       .padding(.horizontal, Self.insets.width)
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -422,10 +425,13 @@ private struct NeedsYouCardBelow: View {
           .accessibilityIdentifier("needsYou.problem.\(entry.id)")
           .e2eFrame("needsYou.problem.\(entry.id)")
       }
-      ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)",
-                      ink: NeedsYouCard.accentInk(palette, increasedContrast: contrast == .increased)) {
-        guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-        needsYou.goTo(entry)
+      // A T3 Code thread's card has one button, Open T3: no Go to it.
+      if entry.kind != .t3Box {
+        ToastActionPill(action: Toast.Action(title: "Go to it", perform: {}), testID: "needsYou.goTo.\(entry.id)",
+                        ink: NeedsYouCard.accentInk(palette, increasedContrast: contrast == .increased)) {
+          guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
+          needsYou.goTo(entry)
+        }
       }
     }
     .padding(.top, 3)

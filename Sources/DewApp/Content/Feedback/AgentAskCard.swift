@@ -17,6 +17,8 @@ struct AgentAskCard: View {
   var url: URL?
   /// A path on the Mac to show in full under the text (a folder Dew Agent asks to read).
   var path: String?
+  /// A quiet line under the text, in the path's grey (a "T3 Code needs you" box's "Waiting for you in T3 Code").
+  var note: String?
   /// A message the step would send (Dew Agent's to another agent): the main thing to read, so whole, at the body's size and
   /// full contrast, in a box of its own that scrolls past about ten lines.
   var message: String?
@@ -283,6 +285,13 @@ struct AgentAskCard: View {
           .fixedSize(horizontal: false, vertical: true)
           .textSelection(.enabled)
           .e2eFrame("agent.ask.path")
+      }
+      if let note, !note.isEmpty {
+        Text(verbatim: note)
+          .font(.system(size: 12))
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+          .e2eFrame("agent.ask.note")
       }
       if !options.isEmpty {
         HStack(alignment: .center, spacing: 8) {

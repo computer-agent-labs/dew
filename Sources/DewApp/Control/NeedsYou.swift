@@ -30,6 +30,8 @@ final class NeedsYou {
     case askHuman
     /// Another Mac's agent's `dew ask-human` in its synced chat (Done and Skip, no field).
     case remoteAsk
+    /// A T3 Code thread waiting for the person, in a Dew Agent chat that watches or read it: answered in T3 Code, so Open T3 only.
+    case t3Box
   }
 
   /// One card.
@@ -59,6 +61,8 @@ final class NeedsYou {
     var notice = false
     /// `dew ask-human --reply`: a reply field with Done and Skip.
     var allowsReply = false
+    /// A T3 Code thread's box (`t3Box`): its name is the task, "Waiting for you in T3 Code" the need.
+    var t3Box: SourceValue?
 
     var title: String { "\(agent) needs you" }
     var line: String {
