@@ -7,6 +7,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class DewBrowser;
 
+typedef NS_ENUM(NSInteger, DewPageWidthFitReading) {
+  DewPageWidthFitReadingUnavailable,
+  DewPageWidthFitReadingLocked,
+  DewPageWidthFitReadingMeasured,
+  DewPageWidthFitReadingTimedOut,
+};
+
 NS_SWIFT_UI_ACTOR
 @protocol DewBrowserDelegate <NSObject>
 - (void)browser:(DewBrowser*)browser didChangeState:(DewStateFields)fields;
@@ -60,6 +67,8 @@ NS_SWIFT_UI_ACTOR
 @optional
 /// A committed content-view resize or a change in whether the browser is shown.
 - (void)browserPageWidthFitViewportChanged:(DewBrowser*)browser;
+- (void)browserPageWidthFitRendererLayoutChanged:(DewBrowser*)browser;
+- (void)browserPageWidthFitMotionEnded:(DewBrowser*)browser;
 /// Chromium released temporary fit at navigation or in response to another zoom.
 - (void)browser:(DewBrowser*)browser didEndPageWidthFitForManualZoom:(BOOL)manualZoom;
 /// A device chooser (Chromium patch 0018); unimplemented → cancelled.
@@ -224,7 +233,17 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL supportsPageWidthFit;
 @property(nonatomic, readonly) BOOL pageWidthFitVisible;
 @property(nonatomic, readonly) NSSize pageWidthFitViewport;
+@property(nonatomic, readonly) BOOL pageWidthFitGeometryInMotion;
 - (BOOL)setPageWidthFitFactor:(double)factor;
+/// The renderer samples at idle after the load. Width-query comparison is only needed on a fitted shrink.
+- (void)samplePageWidthFitWithSize:(NSSize)size
+                    expectedScale:(double)scale
+                       actualWidth:(int)actualWidth
+              previousFittedWidth:(int)previousWidth
+                            fitted:(BOOL)fitted
+                        completion:(void (^ _Nullable)(DewPageWidthFitReading, int, int, int, double, BOOL))completion
+    NS_SWIFT_NAME(samplePageWidthFit(size:expectedScale:actualWidth:previousFittedWidth:fitted:completion:));
+- (void)stopPageWidthFitObservation;
 /// Chromium auto-resize (hosted extension popups): the page lays out between these sizes and reports the size it
 /// wants in `autoSize`. Calling it again applies new bounds.
 - (void)enableAutoResizeMin:(NSSize)min max:(NSSize)max;

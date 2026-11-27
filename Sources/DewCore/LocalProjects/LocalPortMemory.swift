@@ -97,3 +97,45 @@ public final class LocalPortMemory {
     if let data = try? JSONEncoder().encode(projects) { defaults.set(data, forKey: Self.projectsKey) }
   }
 }
+
+/// The guarded folders a card's first open is reading (`LocalPortMemory.firstOpen`: macOS may be asking), until that
+/// address's look settles, whatever it found: read or refused, the card that asked opens again; anything else (the server
+/// stopped during the prompt, the process table didn't answer) just ends it, so a later look can't open a card nobody
+/// asked for. One that never settles goes after `expireAfter`.
+public struct GuardedFirstReads: Equatable {
+  public struct Asked: Equatable {
+    public var tab: UUID?
+    public var address: String
+    public var started: Date
+  }
+
+  /// By folder path.
+  public private(set) var asked: [String: Asked] = [:]
+  public static let expireAfter: TimeInterval = 120
+
+  public init() {}
+
+  public mutating func begin(folder: String, tab: UUID?, address: String, at now: Date = Date()) {
+    asked[folder] = Asked(tab: tab, address: address, started: now)
+  }
+
+  public func isAsking(_ folder: String) -> Bool { asked[folder] != nil }
+
+  /// `address`'s look settled with `state` (nil: it had no answer): every first read for it is over. The page and folder
+  /// whose card opens again when the folder was read or refused.
+  public mutating func settled(address: String, state: LocalProjectState?) -> (tab: UUID, folder: String)? {
+    let mine = asked.filter { $0.value.address == address }
+    for folder in mine.keys { asked[folder] = nil }
+    guard case .found(let found)? = state, found.guardedPlace == nil,
+          let tab = mine[found.project.folder.path]?.tab else { return nil }
+    return (tab, found.project.folder.path)
+  }
+
+  /// Reads started longer than `expireAfter` ago go; their folders.
+  @discardableResult
+  public mutating func expire(now: Date = Date()) -> [String] {
+    let old = asked.filter { now.timeIntervalSince($0.value.started) >= Self.expireAfter }.map(\.key)
+    for folder in old { asked[folder] = nil }
+    return old
+  }
+}

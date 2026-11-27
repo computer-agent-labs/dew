@@ -11,7 +11,7 @@ public struct DewArguments: Sendable, Equatable {
   /// Options that take a value (`--tab 2`, `--tab=2`), and their one-letter forms.
   public static let valueOptions: Set<String> = ["tab", "workspace", "window", "output", "timeout", "selector", "limit", "at", "into", "icon",
                                                  "max-chars", "offset", "level", "since", "body-limit", "session", "agent",
-                                                 "expect", "note", "id", "for", "point", "in", "after"]
+                                                 "expect", "note", "id", "for", "point", "in", "after", "folder"]
   static let shortForms: [Character: String] = ["o": "output", "t": "tab", "w": "workspace", "s": "selector", "n": "limit"]
   /// Options that take none. Anything else is refused rather than dropped: `dew type --hello` or a misspelt `--sumbit` mustn't
   /// quietly do something else. Text that starts with `--` goes after a `--`.

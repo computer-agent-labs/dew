@@ -16,7 +16,8 @@ extension DewCommands {
     if args.has("page") || args[option: "tab"] != nil {
       if args.has("cursor"), args.has("full") { throw Failure("--cursor draws on what's in view, not with --full", code: 2) }
       let summary = try tab(args[option: "tab"])
-      try await requireAgentAccess(to: summary)
+      // An error card's picture is the card's (`pageImage`): nothing of the site's to ask for.
+      if errorCard(on: summary) == nil { try await requireAgentAccess(to: summary) }
       image = try await pageImage(summary, full: args.has("full"))
       what = "page \(Self.shortID(summary.id))"
       // The agent's pointer and what agents point out are Dew's, over the page: only on request.
@@ -120,6 +121,21 @@ extension DewCommands {
 
   /// One page, as Chromium draws it (`Page.captureScreenshot`); `full`: the whole document, not just what's in view.
   func pageImage(_ summary: TabSummary, full: Bool) async throws -> CGImage {
+    // Showing Dew's error card or a certificate warning: a picture of it, at the page's size, never what's under it
+    // (another site's page on WebKit, Chromium's own error page).
+    if let warning = errorCard(on: summary) {
+      if warning.leaving { throw Failure(warning.refusal) }
+      let app = try app
+      let view = try? app.runtime.browser(for: browserTab(summary))?.view
+      let size = view.map(\.bounds.size).flatMap { $0.width >= 100 && $0.height >= 100 ? $0 : nil } ?? CGSize(width: 1280, height: 800)
+      let appearance = view?.window?.effectiveAppearance ?? NSApp.effectiveAppearance
+      let side = (try? browserTab(summary))?.displayInSideView == true
+      guard let image = errorCardReadout(warning, on: summary).picture(size: size, appearance: appearance,
+                                                                                colours: Self.warningColours(app.palette, side: side)) else {
+        throw Failure("couldn't draw the page's \(warning.isCertificate ? "certificate warning" : "error card")")
+      }
+      return image
+    }
     // Frozen by its alert, it answers nothing. (A window screenshot, which shows the alert, goes on without this picture.)
     if let question = pageDialog(of: summary) { throw Failure("the page is waiting on its dialog, so it can't draw: \(question) (dew dialog accept or dismiss answers it)") }
     let browser = try await browser(summary)

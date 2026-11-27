@@ -3,7 +3,7 @@ import Foundation
 // MARK: - Scheduling
 //
 // Shell state has a handful of short, cancellable delays (override-mode sidebar reveal 0.08 s,
-// toast auto-dismiss 2.5/3.5 s, "Clear all" reveal 0.4 s, right-panel two-step open 10 ms).
+// toast auto-dismiss 1.5/2.5 s, "Clear all" reveal 0.4 s, right-panel two-step open 10 ms).
 // A `Task { try? await Task.sleep(...); action }` would not do: the `try?` swallows `CancellationError`, so
 // `cancel()` would make the action run immediately instead of suppressing it.
 //

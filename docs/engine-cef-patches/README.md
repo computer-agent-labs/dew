@@ -4,16 +4,23 @@ The release engine is CEF 158.0.3 (commit `8c29be2`, branch 8127), Chromium 158.
 applies every `*.patch` here, in name order, to the tree `../cef-chromium-build-158` next to the main checkout. Dew's
 releases are built only with an official engine that holds exactly this list.
 
-Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, pending 0050 on
+Patches may stack: a later patch may edit lines an earlier one added (0044 and 0047 sit on 0022's, 0050 on
 0009's). So whether a patch is "already applied" isn't asked patch by patch. `scripts/engine-source-state.py` takes the
 files the patches touch as they were before Dew's patches (their HEAD, plus CEF's own patches), replays the list on a
 temp copy one patch at a time, in name order, and finds the step the tree's files equal: all of them is applied, an
 earlier step means the rest still have to go on (`build-codec-cef.sh` applies them), and no step at all is a patch
 applied twice or a change outside the list. Nothing is reversed, so an identical block elsewhere in a file can't
-mislead it. Dew's official engine builds use the same replay. A patch only has to
-apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch that
-turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest applied,
-which is why some notes below say a patch keeps out of another's hunks.
+mislead it. Dew's official engine builds use the same replay, in a fresh tree and in an incremental one
+when the list changes: that one is moved to the new list's replay, never by reversing a patch. A patch only
+has to apply in name order after the ones before it. Not supported, and refused by name: git copy patches, and a patch
+that turns a directory into a file or back. Before 2026-11-26 each patch had to reverse on its own with the rest
+applied, which is why some notes below say a patch keeps out of another's hunks.
+
+A tree that holds an older list is at no point of a new one when a patch joins with a lower number than patches the
+tree already has (0024 and 0025 sort before 0028), so `build-codec-cef.sh` on it stops: `--official` at once, a dev
+build after a warning, when its patch-by-patch fallback reaches a stacked hunk (0044 and 0047 rewrote 0022's).
+Rebuild such a tree from the files as they were before Dew's patches (their HEAD plus CEF's own patches), or let the
+train's incremental tree move to the new list by replay.
 
 `pending/` holds patches that are on main but not in the release engine yet.
 
@@ -113,5 +120,74 @@ a 158 engine without 0035.
 | 0032 extension-prompts-in-embedder | new here | Chrome asks Dew instead of making its extension confirmation dialogs: installs (the Web Store's, a dropped .crx), re-enables with new permissions, an extension's `permissions.request` (`ExtensionInstallPrompt::ShowConfirmation()`, after Chrome's test auto-confirm) and removals (`ExtensionUninstallDialogImpl::Show()` / `Close()`), plus `cef/libcef/browser/chrome/extensions/dew_extension_prompts.{h,cc}` (in `cef/BUILD.gn` after the views files, clear of 0014's and 0016's lines) with `dew_extension_prompts_set_handler`, `_answer` and the marker `dew_extension_prompts_v1`. A prompt the app can't ask is aborted, never accepted; without a handler Chrome's dialogs show as in Chrome. With every release engine carrying it, the app's acceptor (which held Chrome's dialogs at alpha 0.02 and pressed their buttons) is gone: on an engine without the marker Chrome's own dialogs ask the person, and release packaging refuses a 158+ engine without this patch in its list. Its dev engine had 0028 too. |
 
 0026 v2 joined the 158 release engine (2026-11-21): engine `4C4C44E5-5555-3144-A199-8A63CF1B6616` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`), the same CEF and Chromium as above and the same 29 patches as `4C4C4474`, with 0026's text replaced by v2 (README row 0026), built `--official` with every patch here applied in name order (59,444 steps in a clone of the warm 158 tree; source state `c2264ebc…`, source inputs `967edd89…`, 205,125 files). Checked: the Info.plist list is the 29 names (0026 keeps its name); `nm -gU` is 4474's 2,819 exports plus `dew_native_form_signal_v2` and `dew_native_form_signal_v2_stats`, none missing, v1's export kept; the framework holds no `DEW_ENGINE_FORM_SIGNAL` string (the engine reads no environment); the dSYM UUID matches; only the framework, three dylibs, the Info.plist and the two records differ from 4474's dist.
+
+The ones that waited in `pending/` and joined the 158 release engine together (2026-11-26):
+engine `4C4C44CA-5555-3144-A102-5A647A7D6BB3` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order (the first official
+engine with stacked patches: 0050 edits after 0009's exports, and the check replays the list in order). None changes
+a feature default or touches os_crypt, the cookie store's code or profile storage. The app looks up
+their exports and falls back without them, as each story says; 0025 has none.
+
+- `0024-certificate-error-strict.patch` (no Continue anyway on certificate errors for hosts that only allow secure
+  connections, as Chrome does). One file, `cef/libcef/browser/certificate_query.cc`: CEF passes Chrome's
+  `strict_enforcement` (HSTS from the preload list or the site's header) to `AllowCertificateError` and ignored it,
+  handing every main-frame error to the client with a callback that can continue. Now a strict error's callback turns
+  `Continue()` into a deny, and two exports: `dew_certificate_error_is_strict_v1()` (true while the client's
+  `OnCertificateError` runs for a strict error, UI thread) and `dew_hsts_active_v1(profile_path, host, context,
+  done)` (`NetworkContext::IsHSTSActiveForHost` for the loaded profile at that cache path; for an empty path, a private
+  page's, or a profile not loaded, the preload list's answer only, from `GetHSTSState`'s static fields, so no other
+  profile's sites leak in; `done` runs once on the UI thread, false if the network service goes away). Dew's side: a Chromium page's card
+  has no Continue anyway for a strict error, and a WebKit page asks the second export before its card.
+  Without the exports, every error offers Continue anyway as
+  before. Chromium pages get it from engine `4C4C44CA` on. Built first as a 158 dev engine.
+
+- `0025-folder-pickers-ask-for-a-folder.patch` (a site's folder picker asks Dew for a folder).
+  File System Access's `showDirectoryPicker()` opens `ui::SelectFileDialog::SELECT_FOLDER`, and CEF 158's
+  `SelectFileToFileChooserParams` (`cef/libcef/browser/file_dialog_manager.cc`) had no case for it: the mode stayed
+  `kOpen`, Dew was asked for a file (`FILE_DIALOG_OPEN`) and its panel couldn't choose a folder. Two `case` lines map
+  SELECT_FOLDER and SELECT_EXISTING_FOLDER to `kUploadFolder`, beside SELECT_UPLOAD_FOLDER, the one folder mode
+  `MaybeRunDelegate` passes on as `FILE_DIALOG_OPEN_FOLDER`. The client's one folder path reaches the picker as is (the
+  upload-folder expansion into files is only on the `<input webkitdirectory>` path). No export, no other patch touches
+  the file, and no Dew change: without 0025 the folder picker stays a file open, as before. It took 0025, a number
+  no patch had used.
+
+- `0036-clear-website-data.patch` adds a website-data inventory and remover scoped to a loaded regular profile. The
+  inventory uses Chromium's browsing-data model to find cookies, Local Storage and quota-managed site storage,
+  including for closed sites with no cookies. A selected-site clear uses the same site key as the inventory and deletes
+  that site's cookies and DOM storage across its origins. The clear callback reports cookie completion separately so a
+  partial clear can still sync deliberate cookie removal. Older engines keep the cookie inventory and best-effort
+  clearing, with limited coverage shown in Settings. The real-engine gate is `website-data-clear` with and without the
+  patch, plus `sync-cookie-wipe` for cookie propagation. The exports stay at the end of `chrome_browser_context.cc`,
+  outside 0010's patch context. (That was needed when each patch had to reverse on its own; since 2026-11-26 patches
+  may stack, and the check replays the whole list in order on the files as they were before Dew's patches; see the
+  top of this README.)
+
+- `0038-site-notifications-through-usernotifications.patch` (sites' banners from Dew reach macOS). Chromium 158 posts a site's banners from the browser process through `NSUserNotificationCenter`, and usernoted
+  refuses that API from an app that has used `UNUserNotificationCenter`, as Dew's own notifications do ("Legacy client …
+  connecting to modern client. You can't mix modern clients with legacy clients", then "Denying message" for every
+  post): a published Dew lost every site banner from its second launch on. Two files under
+  `chrome/services/mac_notifications/`. `mac_notification_provider_impl.mm`: in the browser process (no `--type`) the
+  provider binds Chromium's own `MacNotificationServiceUN` (upstream's, used for installed web apps' shims) on
+  `[UNUserNotificationCenter currentNotificationCenter]` instead of `MacNotificationServiceNS`; the "Alerts" helper, its
+  own bundle, keeps `NSUserNotificationCenter`. It also exports `dew_mac_notifications_un_v1` (returns 1).
+  `mac_notification_service_un.mm`, for the centre it now shares with Dew: the centre has one delegate per process, so
+  when the centre's delegate answers `-dew_addChromiumNotificationDelegate:` the service hands it its own delegate
+  instead of taking the centre's (and `-dew_removeChromiumNotificationDelegate:` at its end; otherwise as upstream);
+  delivered notifications without Chromium's id in their user info (Dew's own) are left out of
+  `GetDisplayedNotifications` and the start-up list; and `CloseAllNotifications` removes only Chromium's (by
+  identifier), not every delivered notification. The service still never asks macOS for permission by itself (upstream's
+  `RequestPermission` is only for shims): Dew asks at launch while macOS hasn't been asked for it (as
+  Chrome does). Dew's side: with the export, `AgentNotifications` becomes the centre's delegate before
+  `CefInitialize` and passes on responses and presentations for sites' notifications (`NotificationCenterSharing`, by
+  Chromium's notification id in the user info; a click on a site's banner also brings Dew forward, which Chromium's UN
+  service asks macOS not to do); without it nothing changes (banners stay on `NSUserNotificationCenter`). Built and
+  checked on a 158 dev engine, run on macOS 27.2.1.
+
+- `0050-temporary-page-fit-zoom.patch` exports `dew_page_fit_zoom_v1` for one main frame's temporary layout
+  zoom. It uses Chromium's temporary zoom map without changing controller mode or any origin's zoom. The controller
+  keeps reporting the site's ordinary zoom to Chrome and extensions. Navigation, manual zoom, or an extension
+  taking control releases the temporary entry. Dew only offers fitting with the export, and checks actual renderer
+  layout before confirming a fit. The `ui/page width fit*` spec checks the right edge, an inner scroller, Actual Size
+  and another tab on the same origin, including a fresh navigation while the first page is fitted.
 
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.

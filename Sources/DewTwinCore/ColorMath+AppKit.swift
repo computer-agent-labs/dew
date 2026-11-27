@@ -130,6 +130,23 @@ extension NSColor {
     }
   }
 
+  /// SwiftUI's `colorMultiply(_:)` on a view drawn in this colour: each component, alpha too, times `other`'s, both as
+  /// the appearance draws them. White × a colour is that colour; black × anything stays black.
+  public func multiplied(by other: NSColor) -> NSColor {
+    let source = self, tint = other
+    return .dynamic { appearance in
+      var a = source, b = tint
+      appearance.performAsCurrentDrawingAppearance {
+        a = source.usingColorSpace(.extendedSRGB) ?? source
+        b = tint.usingColorSpace(.extendedSRGB) ?? tint
+      }
+      guard a.colorSpace == .extendedSRGB, b.colorSpace == .extendedSRGB else { return source }
+      return NSColor(colorSpace: .extendedSRGB,
+                     components: [a.redComponent * b.redComponent, a.greenComponent * b.greenComponent,
+                                  a.blueComponent * b.blueComponent, a.alphaComponent * b.alphaComponent], count: 4)
+    }
+  }
+
   /// This colour as `appearance` draws it (a `CGColor` for a layer, which doesn't follow the appearance by itself).
   ///
   /// A colour outside sRGB (the brand's Display P3 swatches: raspberry, mandarin, fig, and the accents made from them)

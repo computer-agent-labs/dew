@@ -20,6 +20,9 @@ extension PopoverGlassProbe {
     NSHostingView(rootView: PopoverGlassStandInView(state: state, host: host, commands: commands)
       .environment(app).environment(app.palette))
   }
+
+  /// None here: SwiftUI cuts the content to the bubble itself (`clipShape`), with no layer chain to count.
+  static func shortChainCut() -> PopoverShortChainCut? { nil }
 }
 
 /// A spot that shows one of three popovers with their own content and the call their sites make (`.dewPopover` there).

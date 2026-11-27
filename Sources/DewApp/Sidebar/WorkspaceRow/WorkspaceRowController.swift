@@ -36,6 +36,8 @@ final class WorkspaceRowController {
 
   /// The title's icon is raised (hovered, or the row is out).
   private(set) var bubbleRaised = false
+  /// The row's live phase (`hidden`, `opening`, `open`, `closing`), mirrored for observers such as Tips.
+  private(set) var phase: WorkspaceRowState.Phase = .hidden
   /// The row is on screen (opening, open or closing): it takes the clicks over its frame meanwhile (a shield while it
   /// moves).
   private(set) var isVisible = false
@@ -513,7 +515,7 @@ final class WorkspaceRowController {
         app.releasePresentation(fade: false)
         if onCover { return true }
       }
-      if let p = sidebarPoint(event) { pressed(at: p) } else if state.isVisible { dismiss() }
+      if let p = sidebarPoint(event) { pressed(at: p) } else if state.isVisible, !(event.window is HintPanel) { dismiss() }
       return false
     case .leftMouseUp, .rightMouseUp:
       pointerPressed = false
@@ -611,8 +613,8 @@ final class WorkspaceRowController {
     apply()
   }
 
-  /// Opens the row and pins it, as a click on the workspace's name does; a row already pinned stays (the tour's
-  /// Workspaces steps: "Show me", and the card that comes with the row open).
+  /// Opens the row and pins it, as a click on the workspace's name does; a row already pinned stays (used by the
+  /// walkthrough's Workspaces Beat 1 "Show me" and away-hop cards).
   func pinOpen() {
     guard isOn, !state.has(.pinned) else { return }
     state.add(.pinned)
@@ -1222,6 +1224,7 @@ final class WorkspaceRowController {
     let visible = state.isVisible
     let raised = (bubble ?? debugBubble) || visible
     if bubbleRaised != raised { bubbleRaised = raised }
+    if phase != state.phase { phase = state.phase }
     if isVisible != visible { isVisible = visible }
     if isInteractive != state.isInteractive { isInteractive = state.isInteractive }
     let idle = state.isInteractive && !app.sidebar.isDragging && openMenus == 0

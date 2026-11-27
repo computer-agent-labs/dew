@@ -36,6 +36,7 @@ public enum LazySearchSettings {
     "peek-locked-page-links": "peek locked",
     "link-preview": "mini-window miniwindow preview links other apps external",
     "local-projects": "localhost dev server project folder port",
+    "local-projects-keep-servers": "localhost dev server npm run dev start stop quit",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",
     "shortcut-mapping": "shortcut shortcuts keyboard mapping modern traditional",
@@ -93,6 +94,8 @@ public enum LazySearchSettings {
         pool.contains { $0 == word || (word.count >= 3 && $0.hasPrefix(word)) }
       }
       guard words.allSatisfy({ has(titleWords, $0) || has(otherWords, $0) }) else { continue }
+      // Not a switch this account doesn't have (`DewSettings.isHidden`).
+      if DewSettings.isHidden(setting.key, env: env) { continue }
       let now = setting.get(env)
       var target: String?
       var verb = "Open"

@@ -112,3 +112,49 @@ struct EmbossedCardBackground: View {
     .embossed(cornerRadius: cornerRadius)
   }
 }
+
+/// The bottom of a key, on Lazy Search's highlighted row and the selected page rows (2026-11-25), from the
+/// landing page's keys (site.css `.btn.light` / `.btn`: its bottom rim, half the page's 3 pt
+/// depth, in light and dark): the key's side showing below the face (slate in light, black in dark); in light a line
+/// pressed in along the face's bottom, in dark nothing on the face (it stays flat). It goes under the page rows' emboss
+/// (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom. The side is
+/// drawn outside the face only, so glass never shows it through.
+struct KeyEdge: ViewModifier {
+  /// Off, the content is left alone (same identity, so turning it on or off doesn't restart the content's animations).
+  var isOn = true
+  var cornerRadius: CGFloat
+  /// How far the side shows below the face (the landing page's is 3).
+  var depth: CGFloat = 1.5
+  @Environment(\.colorScheme) private var colorScheme
+
+  func body(content: Content) -> some View {
+    let dark = colorScheme == .dark
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    content
+      .overlay {
+        // Light only. Dark draws nothing on the face: a white foot there joined the emboss's light round the right end
+        // into one rim, and a fade toward the bottom lost to a flat face.
+        if isOn && !dark {
+          shape.fill(Color.black.opacity(0.06))
+            .maskedOutside(reach: 4) { shape.offset(y: -2) }
+            .clipShape(shape)
+            .allowsHitTesting(false)
+        }
+      }
+      .background {
+        if isOn {
+          shape.fill(dark ? Color.black.opacity(0.55) : Color(red: 30 / 255, green: 40 / 255, blue: 70 / 255).opacity(0.24))
+            .offset(y: depth)
+            .maskedOutside(reach: depth + 2) { shape }
+            .allowsHitTesting(false)
+        }
+      }
+  }
+}
+
+extension View {
+  /// `KeyEdge`: a key's side and pressed foot under a raised face; pair it with `embossed`.
+  func keyEdge(_ isOn: Bool = true, cornerRadius: CGFloat, depth: CGFloat = 1.5) -> some View {
+    modifier(KeyEdge(isOn: isOn, cornerRadius: cornerRadius, depth: depth))
+  }
+}
