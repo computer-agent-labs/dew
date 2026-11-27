@@ -473,6 +473,9 @@ extension DewCommands {
     // The person may have taken that page to another site meanwhile.
     if waited != nil { try await requireAgentAccess(at: point, in: window) }
     try requireNoAgentQuestion()
+    // Not over a card at the top right, nor while one of its controls has the keyboard: a scroll there could move its
+    // answers under the person, as a click or a key there is refused.
+    try requireNoNeedsYouCard(at: point, in: window)
     // Posted through the queue: not the person's scroll if it lands on a page an agent is acting on.
     WindowInput.asDew { WindowInput.scroll(dy: -dy, at: point, in: window) }
     try? await Task.sleep(for: .milliseconds(150))
