@@ -153,7 +153,7 @@ extension AppDelegate {
       app?.reconcileAccountOnboarding()
       app?.offerSigmaOSDataIfNeeded()
       // Classic sidebar's switch: the account's flag, as the server says now.
-      if let app, let flags = backend?.account.profile?.flags { AppDelegate.showClassicSidebar(flags.contains(DewFlag.classicSidebar.rawValue), app: app) }
+      if let app, let profile = backend?.account.profile { AppDelegate.showClassicSidebar(profile.has(.classicSidebar), app: app) }
     }
     // Signed out (a session the server ended keeps this data open): no account, no switch.
     let signedOut = backend.account.onSignedOut

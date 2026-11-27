@@ -84,8 +84,8 @@ final class DewAccountTests: XCTestCase {
   }
 
   /// The server's test-cohort flags ride on the profile and its cached copy, so a launch knows them before the check-in;
-  /// a profile cached before flags says it doesn't know; an answer without them (a server from before) keeps the last
-  /// ones; signed out, the Mac has none.
+  /// a profile cached before flags says it doesn't know; an answer without them is a server that has none; signed out,
+  /// the Mac has none.
   func testCohortFlagsAreKeptWithTheProfile() async throws {
     defaults.set(try JSONEncoder().encode(DewAccount.Profile(email: "ann@x.com")), forKey: DewAccount.profileDefaultsKey)
     XCTAssertNil(DewAccount.storedFlags(in: defaults), "cached before flags: not known")
@@ -95,13 +95,15 @@ final class DewAccountTests: XCTestCase {
     await a.submitCode("123456")
     XCTAssertEqual(a.profile?.has(.classicSidebar), true)
     XCTAssertEqual(DewAccount.storedFlags(in: defaults), ["classic_sidebar", "some_new_flag"])
-    serve(userFields: [:])
-    await a.checkIn()
-    XCTAssertEqual(a.profile?.has(.classicSidebar), true, "an answer without flags keeps them")
     serve(userFields: ["flags": []])
     await a.checkIn()
     XCTAssertEqual(a.profile?.has(.classicSidebar), false, "taken out of the cohort")
     XCTAssertEqual(DewAccount.storedFlags(in: defaults), [])
+    serve(userFields: ["flags": ["classic_sidebar"]])
+    await a.checkIn()
+    serve(userFields: [:])
+    await a.checkIn()
+    XCTAssertEqual(DewAccount.storedFlags(in: defaults), [], "an answer without flags: none, not unknown")
     serve(userFields: ["flags": ["classic_sidebar"]])
     await a.checkIn()
     a.logOut(notifyServer: false)

@@ -27,9 +27,9 @@ public final class DewAccount {
     /// The server's: setup finished on some Mac, and a synced library (`DewUser`); nil from a server before the flag.
     public var setupFinished: Bool?
     public var hasSyncedLibrary: Bool?
-    /// The server's test-cohort flags for the account (`DewFlag`), as of the last answer that had them: kept with the
-    /// profile so a launch shows what the account has before its check-in. Nil: no answer with flags yet (a profile
-    /// cached before them, or a server from before).
+    /// The server's test-cohort flags for the account (`DewFlag`), as of its last answer: kept with the profile so a
+    /// launch shows what the account has before its check-in. Nil: no answer since this build (a profile cached before
+    /// flags).
     public var flags: [String]?
 
     public init(userID: String? = nil, email: String, name: String = "", signInMethod: DewSignInMethod? = nil) {
@@ -669,7 +669,8 @@ public final class DewAccount {
     if let createdAt = user.createdAt { p.createdAt = createdAt }
     p.setupFinished = user.setupFinished
     p.hasSyncedLibrary = user.hasSyncedLibrary
-    if let flags = user.flags { p.flags = flags }
+    // Every answer says: one without them is a server that has none.
+    p.flags = user.flags ?? []
   }
 
   /// The account as the server answered for `token`'s session, kept here (nothing when another session took over).

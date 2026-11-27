@@ -22,7 +22,7 @@ public struct DewUser: Decodable, Sendable, Equatable {
   public var setupFinished: Bool?
   /// The account's live sync has a workspace: a library a new Mac gets by syncing. Nil: a server from before.
   public var hasSyncedLibrary: Bool?
-  /// The server's test-cohort flags for this account (`DewFlag`). Nil: an answer without them (a server from before).
+  /// The server's test-cohort flags for this account (`DewFlag`). Nil: an answer without them (a server from before: none).
   public var flags: [String]?
 
   enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags }
