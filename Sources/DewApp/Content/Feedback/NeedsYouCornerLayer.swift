@@ -293,6 +293,8 @@ struct NeedsYouCard: View {
   /// ✕: a held question's is the person's own dismissal, as on its page; a chat's ask's only hides its card.
   private func close() {
     if let modal = needsYou.heldModal(entry) {
+      // An answer: not in the guard after the card came up.
+      guard answers else { return }
       needsYou.answeredInCard(modal)
       ModalPresenter.answerDefault(modal)
     } else {
