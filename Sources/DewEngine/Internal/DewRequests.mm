@@ -650,11 +650,12 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
     }
     prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
     // The design rests on Chrome counting inside `Continue` (CEF runs the callback at once once it's attached). If an
-    // engine update ever posts it instead, the count would land after the put-back: say so in the log.
+    // engine update ever posts it instead, the count would land after the put-back. An unchanged record also means a
+    // kind or origin Chrome doesn't count, so the log only says what it saw.
     CefRefPtr<CefValue> after = context->GetWebsiteSetting(site, CefString(), type);
     CefRefPtr<CefValue> expected = zeroed ? zeroed : before;
     if ((!after && !expected) || (after && expected && after->IsEqual(expected))) {
-      Log("uncounted dismiss: Chrome did not count in the task (prompt %llu)", (unsigned long long)request.promptId);
+      Log("uncounted dismiss: the site's record didn't change in the task (prompt %llu)", (unsigned long long)request.promptId);
     }
     // nullptr: the site had no record; setting none removes the one this dismissal made.
     context->SetWebsiteSetting(site, CefString(), type, before);
