@@ -58,9 +58,8 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
-  /// The Search from any app strip (⌥⌘N) at the window's bottom left, and its 6 s fade (paused while hovered).
+  /// The Search from any app strip (⌥⌘N) at the window's bottom left (it never times out).
   private var searchTip: TwinSidebarTipCard?
-  private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
   /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
@@ -340,7 +339,7 @@ final class TwinMiniWindowRoot: NSView {
       let view = TwinSidebarTipCard(app: app, model: model, gotIt: { [weak app, weak state] in
         state?.offersSearchTip = false
         app?.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-      }, onHover: { [weak self] inside in self?.searchTipHovered(inside) })
+      }, turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
       // `.shadow(color: .black.opacity(0.22), radius: 14, y: 6)`.
       view.layer?.shadowColor = NSColor.black.cgColor
       view.layer?.shadowOpacity = 0.22
@@ -352,29 +351,13 @@ final class TwinMiniWindowRoot: NSView {
       // motion: the strip fades in (`.transition(.opacity)`)
       TwinLayerMotion.set(view.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
       needsLayout = true
-      searchTipHovered(false)
     } else if model == nil, let view = searchTip {
       searchTip = nil
-      searchTipFade?.cancel()
-      searchTipFade = nil
       // motion: the strip fades out (`.transition(.opacity)`)
       let motion = AnimationPolicy.app(.easeInOut(duration: 0.35))
       TwinLayerMotion.set(view.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.4)) { [weak view] in view?.removeFromSuperview() }
     }
-  }
-
-  /// Untouched for 6 s the strip goes (as the sidebar's footer strip does); never while hovered or under VoiceOver.
-  private func searchTipHovered(_ inside: Bool) {
-    searchTipFade?.cancel()
-    searchTipFade = nil
-    guard !inside, searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self, self.searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-      self.state.offersSearchTip = false
-    }
-    searchTipFade = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
   }
 
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
