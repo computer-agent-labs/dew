@@ -620,6 +620,8 @@ enum HintArt {
     var fill: [CGFloat]
     var hairline: [CGFloat]
     var scale: CGFloat
+    var darkRim: [CGFloat]
+    var outline: [CGFloat]
   }
   private static var surfaces: [SurfaceKey: CGImage] = [:]
   /// How far past the card its surface's picture reaches (the emboss's shadow).
@@ -628,10 +630,15 @@ enum HintArt {
   /// The card's surface (`HintCardSurface` with `HintEmboss`): the fill in the card's shape, the quiet shadow outside it
   /// (down and a little right), an optional light-mode solid hairline (`lightHairline`), and the thin light just inside
   /// its top edge and right side, the tip left unlit. Drawn `surfaceReach` past the card all round.
+  /// A needs-you card (`HintCardSurface(outline:darkOutline:)`): `darkRim` its dark hairline as design rule G7's card
+  /// outline (1 pt primary 5 %: 2 pt cut to the shape) instead of the tips' 16 % 1.5 pt, and `lightOutline` that outline
+  /// in light glass (2 pt cut to the shape, over the light).
   static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat,
-                      lightHairline: CGColor? = nil) -> CGImage? {
+                      lightHairline: CGColor? = nil, darkRim: (opacity: CGFloat, width: CGFloat) = (0.16, 1.5),
+                      lightOutline: CGColor? = nil) -> CGImage? {
     let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark,
-                         fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale)
+                         fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale,
+                         darkRim: [darkRim.opacity, darkRim.width], outline: lightOutline?.components ?? [])
     if let cached = surfaces[key] { return cached }
     let reach = surfaceReach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -658,8 +665,8 @@ enum HintArt {
       context.addPath(outline)
       context.clip()
       context.addPath(outline)
-      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
-      context.setLineWidth(1.5)
+      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: darkRim.opacity))
+      context.setLineWidth(darkRim.width)
       context.strokePath()
       context.restoreGState()
     } else if let lightHairline {
@@ -699,6 +706,17 @@ enum HintArt {
       context.drawLinearGradient(gradient, start: card.origin, end: CGPoint(x: card.maxX, y: card.maxY), options: [])
     }
     context.restoreGState()
+    if !dark, let lightOutline {
+      // Design rule G7's outline over the glass, 2 pt cut to the shape (1 pt shows inside), as the card's last layer.
+      context.saveGState()
+      context.addPath(outline)
+      context.clip()
+      context.addPath(outline)
+      context.setStrokeColor(lightOutline)
+      context.setLineWidth(2)
+      context.strokePath()
+      context.restoreGState()
+    }
     guard let image = context.makeImage() else { return nil }
     if surfaces.count >= 16 { surfaces.removeAll() }
     surfaces[key] = image

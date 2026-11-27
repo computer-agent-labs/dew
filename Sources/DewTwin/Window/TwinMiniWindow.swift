@@ -73,6 +73,10 @@ final class TwinMiniWindowRoot: NSView {
   private let toasts: TwinToasts
   /// Command modals presented while this was the key mini-window, over the page (clipped to its corners).
   private var commandModals: TwinModalLayer?
+  /// The page's own corner cards (a site's permission and co.), and needs-you cards while this is the key
+  /// window: the main window's column at the page's top right, at most the page's width less 24 (MiniWindowRootView's
+  /// `NeedsYouCornerView`), over the command modals, under the toasts.
+  private let corner: TwinNeedsYouColumn
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
@@ -95,6 +99,7 @@ final class TwinMiniWindowRoot: NSView {
     trouble = TwinPageTroubleOverlay(app: app, tab: tab)
     let state = controller.state
     toasts = TwinToasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
+    corner = TwinNeedsYouColumn(app: app, host: .miniWindow(tab.id), presenter: controller.modals, width: NeedsYouPlacement.width)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -126,6 +131,7 @@ final class TwinMiniWindowRoot: NSView {
       addSubview(layer)
       commandModals = layer
     }
+    addSubview(corner)
     addSubview(toasts)
     // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlurLayer`, over
     // everything in today's root, the command modals and toasts too).
@@ -176,6 +182,8 @@ final class TwinMiniWindowRoot: NSView {
     r.add(app.layout.windowCornerRadius)
     r.add(app.palette.resolvedColorScheme)
     r.add(app.showsStandInDesktop)
+    // A corner card over the page's top right hides the tips (`canShowOverlayTip`).
+    r.add(cornerShows)
     return r
   }
 
@@ -204,6 +212,9 @@ final class TwinMiniWindowRoot: NSView {
   /// "Open subpage?" or a question of the page.
   private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
 
+  /// A card at the page's top right: one of its own questions there, or a needs-you card while this is the key window.
+  private var cornerShows: Bool { !modals.corner.isEmpty || !app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty }
+
   /// A command modal presented while this was the key mini-window shows over its page.
   private var commandModalShowing: Bool {
     app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
@@ -231,6 +242,8 @@ final class TwinMiniWindowRoot: NSView {
     updateErrorPage()
     updateEngineFullscreenCard()
     updateTip(question: question)
+    // The corner gives way to a question over the page and to a command modal.
+    corner.set(yields: question, namesPages: false)
     needsLayout = true
   }
 
@@ -310,7 +323,7 @@ final class TwinMiniWindowRoot: NSView {
   /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state
-    let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList
+    let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList && !cornerShows
     let showsTip = state.showsTip && canShowTip
     if showsTip, tip == nil {
       let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
@@ -558,6 +571,9 @@ final class TwinMiniWindowRoot: NSView {
       commandModals.frame = page
       commandModals.layer?.cornerRadius = max(0, radius - inset)
     }
+    corner.frame = bounds
+    let column = NeedsYouPlacement.miniWindowColumn(page: page)
+    corner.place(area: column, width: column.width, avoiding: [])
     if let popups = question as? TwinPopupStack, let front = popupFront {
       popups.frame = questionLayer.bounds
       popups.show(front: front.handle, sourceTabID: front.sourceID)

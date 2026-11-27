@@ -71,6 +71,10 @@ final class TwinRootView: NSView {
   private let hintOverlay: HintOverlayView
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
+  /// The cards at the window's top right (`TwinNeedsYouLayer`): over the page questions' layer, under the
+  /// command modals, the not-key dim and the toasts, as today's corner layer sits beside its root. Made on demand
+  /// (`installCornerLayer`, from `MainWindowController.ensureOverlayLayer(.corner)`), held by the window's controller.
+  private weak var cornerLayer: TwinNeedsYouLayer?
   /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
@@ -193,6 +197,16 @@ final class TwinRootView: NSView {
     updateStandInDesktops()
     updatePresence()
     prepareSideView()
+  }
+
+  /// The corner layer, made once, right above the page questions' layer (`MainWindowController.makeCornerLayer`).
+  func installCornerLayer() -> NSView {
+    if let cornerLayer { return cornerLayer }
+    let layer = TwinNeedsYouLayer(app: app)
+    addSubview(layer, positioned: .above, relativeTo: shellModals)
+    layer.place(size: bounds.size)
+    cornerLayer = layer
+    return layer
   }
 
   /// The split's side view, made for its type while the panel shows one (`TwinSideViews.prepare`), outside layout.
@@ -745,6 +759,8 @@ final class TwinRootView: NSView {
     }
     shellModals.isHidden = presence.requiresSignIn
     if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
+    // The corner's cards place themselves from the shell's geometry (their own observation): only the size here.
+    step("cornerLayer") { cornerLayer?.place(size: bounds.size) }
     step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
     // ToastStackView, over the modal layer, under the not-key dim: in its own layer, which lays its changes out itself
     // (`ToastLayer`, kept in the root: see `toastLayer`); with `AppState.toastsInRoot` here, with the shell.

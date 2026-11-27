@@ -27,6 +27,10 @@ extension MainWindowController {
     // Today's marks (only with DEW_LAUNCH_MARKS=1): the twin has no root value apart from its view, so the value
     // is "made" as the view starts and the view ("hosting") once it's made.
     LaunchMarks.mark("root.rootValueMade")
+    // The needs-you cards' own layer, in the root, made on demand (`ensureOverlayLayer(.corner)`).
+    if makeCornerLayer == nil { makeCornerLayer = { root, _, _ in (root as? TwinRootView)?.installCornerLayer() } }
+    // Pages' permission cards and agents' boxes go to that layer, as in today's app.
+    ModalPresenter.hasCorner = true
     let root = TwinRootView(app: app)
     LaunchMarks.mark("root.hostingMade")
     return root
