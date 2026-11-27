@@ -95,8 +95,17 @@ extension DewCommands {
   /// running job's unseen pages', `NeedsYou.held`: listed and safely dismissed only).
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
     let windows = [app] + app.allWindows.filter { $0 !== app }
-    return windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
-      + [app.services.needsYou.held]
+    let all = windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    // Front first by the windows' order on screen: the key mini-window's own
+    // questions before the active main window's; then any window not on screen, as before.
+    var ordered: [ModalPresenter] = []
+    for window in NSApp?.orderedWindows ?? [] {
+      let presenter = app.effects.miniWindows.tabID(for: window).flatMap { app.effects.miniWindows.modals(for: $0) }
+        ?? windows.first { $0.window === window }?.modals
+      if let presenter, !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
+    }
+    for presenter in all where !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
+    return ordered + [app.services.needsYou.held]
   }
 
   static func uiPage(_ t: TabSummary) -> DewUIState.Page {
