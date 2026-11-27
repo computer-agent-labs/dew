@@ -322,6 +322,7 @@ extension DewCommands {
     AgentHoverPointer.moved(to: point, in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoNeedsYouCard(at: point, in: window)
     try requireNoPause()
     return (point, x, y)
   }
@@ -469,6 +470,7 @@ extension DewCommands {
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoNeedsYouCard(at: nil, in: window)
     try requireNoPause()
     guard let field = window.firstResponder as? NSTextView else {
       throw Failure("nothing in Dew's own UI is taking typing (dew ui click a field first; dew type types into pages)")
@@ -483,6 +485,7 @@ extension DewCommands {
     try await requireAgentAccessForKeys(in: window)
     try requireNoAgentQuestion()
     try requireNoPermissionQuestion(in: window)
+    try requireNoNeedsYouCard(at: nil, in: window)
     try requireNoPause()
     let combos = text.split(separator: " ").map(String.init)
     let shortcuts = combos.compactMap(DewKeys.parse)

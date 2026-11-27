@@ -104,10 +104,10 @@ struct NeedsYouCornerView: View {
   @State private var expanded = false
   @State private var height: CGFloat = 0
 
-  static let width: CGFloat = 350
-  static let gap: CGFloat = 8
+  static let width = NeedsYouPlacement.width
+  static let gap = NeedsYouPlacement.gap
   static let shownAtOnce = 3
-  static let trailingInset: CGFloat = 12
+  static let trailingInset = NeedsYouPlacement.inset
   static let coordinateSpace = "dew.needsYouLayer"
 
   struct FramesKey: PreferenceKey {
@@ -117,16 +117,12 @@ struct NeedsYouCornerView: View {
 
   /// The column's place in a window: under the top bar, its trailing edge 12 inside the pages' (main and side card).
   static func area(geometry: ShellGeometry, size: CGSize) -> CGRect {
-    let trailing = max(geometry.mainCard.maxX, geometry.sideCard?.maxX ?? 0) - trailingInset
-    let top = max(geometry.topBar.maxY, geometry.mainCard.minY) + trailingInset
-    return CGRect(x: trailing - width, y: top, width: width, height: max(0, size.height - top - trailingInset))
+    NeedsYouPlacement.column(window: size, topBar: geometry.topBar, pages: geometry.mainCard.union(geometry.sideCard ?? geometry.mainCard))
   }
 
   /// How tall the column may be: down to the window's bottom inset, or above the first composer under it.
   static func maxHeight(area: CGRect, avoiding: [CGRect], width: CGFloat) -> CGFloat {
-    let column = CGRect(x: area.maxX - width, y: area.minY, width: width, height: area.height)
-    let bottom = avoiding.filter { $0.intersects(column) && $0.minY > area.minY }.map { $0.minY - gap }.min() ?? area.maxY
-    return max(0, bottom - area.minY)
+    NeedsYouPlacement.height(in: CGRect(x: area.maxX - width, y: area.minY, width: width, height: area.height), avoiding: avoiding)
   }
 
   private var cards: [NeedsYou.Entry] { yields ? [] : app.services.needsYou.cards(for: host) }

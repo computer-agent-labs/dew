@@ -86,6 +86,24 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(ToastPlacement.centreX(in: window, areas: edge), 1400 - 175 - 8)
   }
 
+  func testNeedsYouCardsSitTopRightUnderTheTopBarAndClearOfComposers() {
+    // The column's top below the top bar, 12 inside the pages' trailing edge, 350 wide.
+    let window = CGSize(width: 1400, height: 900)
+    let topBar = CGRect(x: 0, y: 0, width: 1400, height: 44)
+    let pages = CGRect(x: 260, y: 44, width: 1132, height: 848)
+    let column = NeedsYouPlacement.column(window: window, topBar: topBar, pages: pages)
+    XCTAssertEqual(column, CGRect(x: 1392 - 12 - 350, y: 56, width: 350, height: 900 - 56 - 12))
+    // Nothing under it: down to the window's bottom inset.
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: []), column.height)
+    // The hub's composer under the column: the cards stop 8 above its top, and scroll inside past that.
+    let composer = CGRect(x: 420, y: 790, width: 1000, height: 96)
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [composer]), 790 - 8 - 56)
+    // A composer beside the column (Dew Agent's side panel on the left) or an empty frame changes nothing.
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [CGRect(x: 260, y: 600, width: 300, height: 96), .zero]), column.height)
+    // A focus-mode window (no top bar): under the pages' own top.
+    XCTAssertEqual(NeedsYouPlacement.column(window: window, topBar: .zero, pages: CGRect(x: 8, y: 8, width: 1384, height: 884)).minY, 20)
+  }
+
   func testToastDepthAtRest() {
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
     XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)

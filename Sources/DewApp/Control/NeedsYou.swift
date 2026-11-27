@@ -507,7 +507,7 @@ final class NeedsYou {
 
   // MARK: Notifications
 
-  static let heldAskKey = "dewHeldAsk"
+  nonisolated static let heldAskKey = "dewHeldAsk"
 
   /// "Dew Agent needs you", where notifications are already allowed (not dev or test launches); its click shows the question.
   private func post(_ info: Held) {

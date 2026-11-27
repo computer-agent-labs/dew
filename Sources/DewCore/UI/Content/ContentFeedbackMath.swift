@@ -72,6 +72,31 @@ public enum RelativeTimeCopy {
 /// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
 /// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
 /// column, not the window.
+/// Where needs-you cards sit: a column at the window's top right,
+/// under the top bar, its trailing edge `inset` inside the pages' (the main and side cards), as tall as reaches the window's
+/// bottom inset or the first composer under it (`ToastPlacement`'s areas), whichever is higher.
+public enum NeedsYouPlacement {
+  public static let width: CGFloat = 350
+  public static let inset: CGFloat = 12
+  public static let gap: CGFloat = 8
+
+  /// The column's frame (top-left origin): `width` wide at the top right of `pages`, below `topBar`'s bottom, down to
+  /// `inset` above the window's bottom.
+  public static func column(window size: CGSize, topBar: CGRect, pages: CGRect, width: CGFloat = width) -> CGRect {
+    let top = max(topBar.maxY, pages.minY) + inset
+    let trailing = pages.maxX - inset
+    return CGRect(x: trailing - width, y: top, width: width, height: max(0, size.height - top - inset))
+  }
+
+  /// How tall the cards may be in `column`: to its bottom, or `gap` above the top of the highest area under its top
+  /// that it would cover (a composer the cards never cover; `scrolling inside when taller`).
+  public static func height(in column: CGRect, avoiding: [CGRect]) -> CGFloat {
+    let bottom = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(column) && $0.minY > column.minY }
+      .map { $0.minY - gap }.min() ?? column.maxY
+    return max(0, min(bottom, column.maxY) - column.minY)
+  }
+}
+
 public enum ToastPlacement {
   /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
   /// suggestion chips above it, while they show: one area, so a toast never sits between them).

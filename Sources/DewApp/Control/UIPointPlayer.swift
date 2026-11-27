@@ -92,7 +92,9 @@ final class UIPointPlayer {
     // An agent's question on a page (`dew ask-human`; a notice has nothing to press) and a sheet on the window (a file
     // picker, an alert) are the person's to answer too.
     let pageAsks = AgentPresence.shared.questions.values.contains { !$0.isNotice }
-    return personOnly || pageAsks || app.window?.attachedSheet != nil || AgentPresence.shared.dewAgentIsAsking?() == true
+    // A needs-you card shown in this window.
+    let needsYou = !app.services.needsYou.cards(for: app.services.needsYou.host(of: app)).isEmpty
+    return personOnly || pageAsks || needsYou || app.window?.attachedSheet != nil || AgentPresence.shared.dewAgentIsAsking?() == true
   }
 
   // MARK: Running
