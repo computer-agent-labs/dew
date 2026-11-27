@@ -256,6 +256,9 @@ final class TwinCornerCard: NSView {
   let id: String
   let app: AppState
   private let surface: TwinCornerSurface
+  /// The icon's layer, in a view of its own over the surface (a raw sublayer of the card's layer would sit under its
+  /// subviews' layers, the glass included).
+  private let iconView = HintLayerView()
   private let iconLayer = TwinStillLayer()
   private let icon: Icon
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
@@ -292,7 +295,8 @@ final class TwinCornerCard: NSView {
     addSubview(surface)
     iconLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     iconLayer.contentsGravity = .resizeAspect
-    layer?.addSublayer(iconLayer)
+    iconView.layer?.addSublayer(iconLayer)
+    addSubview(iconView)
     self.title.font = TwinSignInFonts.display(13.5, bold: true)
     self.title.stringValue = title
     self.title.maximumNumberOfLines = titleLines
@@ -401,6 +405,7 @@ final class TwinCornerCard: NSView {
   override func layout() {
     super.layout()
     surface.frame = bounds
+    iconView.frame = bounds
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let x = NeedsYouCornerLook.insets.width

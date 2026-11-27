@@ -74,6 +74,7 @@ final class TwinNeedsYouLayer: NSView {
     column.frame = CGRect(origin: .zero, size: size.width > 0 ? size : bounds.size)
     column.place(area: now.area, width: NeedsYouPlacement.width, avoiding: now.avoiding)
     column.set(yields: now.yields, namesPages: now.namesPages)
+    TwinNeedsYouColumn.log("layer inputs: area \(now.area) yields \(now.yields) size \(size)")
   }
 
   override func layout() {
@@ -260,7 +261,32 @@ final class TwinNeedsYouColumn: NSView {
     }
     if ids.count <= Self.shownAtOnce { expanded = false }
     order = ids
+    // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C): at
+    // once, as the list changes, not at the next layout pass (a window the display cycle skips still guards).
+    notePlaced(shownNow().shown)
+    Self.log("relayout \(host) (needsYou's \(String(describing: needsYou.host))): \(ids) yields \(yields) area \(area) width \(width); corner \(presenter?.corner.count ?? -1), entries \(needsYou.entries.map(\.id))")
     needsLayout = true
+  }
+
+  /// `DEW_CORNER_LOG=1`: what the column does, to stderr (diagnosing the AppKit port; off by default).
+  private static let logs = ProcessInfo.processInfo.environment["DEW_CORNER_LOG"] == "1"
+  static func log(_ line: @autoclosure () -> String) {
+    guard logs else { return }
+    FileHandle.standardError.write(Data("[corner] \(line())\n".utf8))
+  }
+
+  /// Which cards show now, at their measured heights: at most 3, fewer when they don't fit the room.
+  private func shownNow() -> (shown: [String], heights: [CGFloat], fitting: Int) {
+    let heights = order.map { cards[$0]?.height(width: width) ?? 0 }
+    let fitting = NeedsYouPlacement.shownCount(heights: Array(heights.prefix(Self.shownAtOnce)).map { Optional($0) }, total: order.count,
+                                               room: limit - Self.shadowReach, most: Self.shownAtOnce, moreRow: Self.moreRowHeight)
+    return (expanded ? order : Array(order.prefix(fitting)), heights, fitting)
+  }
+
+  private func notePlaced(_ shown: [String]) {
+    guard shown != shownIDs else { return }
+    needsYou.placed(shown, after: shownIDs)
+    shownIDs = shown
   }
 
   /// A card's part changed its height: laid out again.
@@ -273,11 +299,8 @@ final class TwinNeedsYouColumn: NSView {
   override func layout() {
     super.layout()
     let limit = self.limit
-    let heights = order.map { cards[$0]?.height(width: width) ?? 0 }
     // Each card with its own answers (design rule A1): at most 3, fewer when they don't fit the room, the rest behind "+N more".
-    let fitting = NeedsYouPlacement.shownCount(heights: Array(heights.prefix(Self.shownAtOnce)).map { Optional($0) }, total: order.count,
-                                               room: limit - Self.shadowReach, most: Self.shownAtOnce, moreRow: Self.moreRowHeight)
-    let shown = expanded ? order : Array(order.prefix(fitting))
+    let (shown, heights, fitting) = shownNow()
     let hidden = order.count - shown.count
     let showsMore = hidden > 0 || (expanded && order.count > fitting)
     var y: CGFloat = 0
@@ -309,12 +332,9 @@ final class TwinNeedsYouColumn: NSView {
     let origin = CGPoint(x: max(0, area.maxX - width), y: area.minY)
     scroll.frame = CGRect(x: origin.x, y: origin.y, width: width + Self.shadowReach, height: max(0, viewHeight))
     document.frame = CGRect(x: 0, y: 0, width: width + Self.shadowReach, height: max(contentHeight, viewHeight))
-    // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C).
-    if shown != shownIDs {
-      needsYou.placed(shown, after: shownIDs)
-      shownIDs = shown
-    }
+    notePlaced(shown)
     reportFrames()
+    Self.log("layout \(host): shown \(shown) rects \(rects) in window \(window != nil)")
   }
 
   /// What of the column can show: a card scrolled below it takes no clicks (G). The column's room, not the scroll view's
