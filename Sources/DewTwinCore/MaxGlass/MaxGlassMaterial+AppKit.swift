@@ -71,7 +71,11 @@ public final class MaxGlassMaterialView: NSView {
   public var material: MaxGlassMaterial { didSet { if material != oldValue { apply() } } }
   public let behindWindow: Bool
   /// Its shape (the system views took a mask image for rounded corners; a free path takes a mask layer).
-  public var outline: MaxGlassOutline = .rect(radius: 0, continuous: true) { didSet { needsLayout = true } }
+  public var outline: MaxGlassOutline = .rect(radius: 0, continuous: true) {
+    didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
+  }
+  private var cutChanged = true
+  private var laidOutBounds: CGRect?
   /// Takes no clicks (the Dew Agent report's glass).
   public var passesClicks = false
 
@@ -109,12 +113,12 @@ public final class MaxGlassMaterialView: NSView {
   /// again.
   public override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
-    if case .path = outline { needsLayout = true }
+    if case .path = outline { cutChanged = true; needsLayout = true }
   }
 
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if case .path = outline { needsLayout = true }
+    if case .path = outline { cutChanged = true; needsLayout = true }
   }
 
   public override func viewDidChangeEffectiveAppearance() {
@@ -124,9 +128,14 @@ public final class MaxGlassMaterialView: NSView {
 
   public override func layout() {
     super.layout()
+    guard cutChanged || laidOutBounds != bounds else { return }
+    cutChanged = false
+    laidOutBounds = bounds
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for layer in [backdrop, fill, tone] { layer.frame = bounds }
+    backdrop.frame = bounds
+    fill.frame = bounds
+    tone.frame = bounds
     if case let .path(shape) = outline {
       // A free path: cut by a mask (its corner radius alone would draw it as a plain rectangle), the right way up
       // whatever the layers above flip (`MaxGlassOutline.mask`, as `MaxGlassView` cuts it; the twin's closure, top-left based).

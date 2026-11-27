@@ -86,25 +86,50 @@ public final class MaxGlassView: NSView {
   let ownerObservers = MaxGlassObservers()
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
   /// ended, and back on at once when it's unparked (the same update that starts the slide in).
+  private var suppressingParkedDidSet = false
   public var parked = false {
     didSet {
-      guard parked != oldValue else { return }
-      parkWork?.cancel()
-      parkWork = nil
-      if parked {
-        let work = DispatchWorkItem { [weak self] in
-          MainActor.assumeIsolated {
-            guard let self, self.parked else { return }
-            self.backdropOff = true
-            self.updateEnabled()
-          }
-        }
-        parkWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
-      } else {
-        backdropOff = false
-        updateEnabled()
+      guard !suppressingParkedDidSet, parked != oldValue else { return }
+      applyParked(immediately: false)
+    }
+  }
+
+  /// Sets `parked`, turning the backdrop off immediately when the caller (`TwinSidebar`) has already waited out the
+  /// slide-out animation instead of adding a second 0.5 s delay.
+  public func setParked(_ parked: Bool, immediately: Bool) {
+    if self.parked == parked {
+      if parked, immediately, !backdropOff {
+        applyParked(immediately: true)
       }
+      return
+    }
+    suppressingParkedDidSet = true
+    self.parked = parked
+    suppressingParkedDidSet = false
+    applyParked(immediately: parked && immediately)
+  }
+
+  private func applyParked(immediately: Bool) {
+    parkWork?.cancel()
+    parkWork = nil
+    if parked {
+      if immediately {
+        backdropOff = true
+        updateEnabled()
+        return
+      }
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.parked else { return }
+          self.backdropOff = true
+          self.updateEnabled()
+        }
+      }
+      parkWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    } else {
+      backdropOff = false
+      updateEnabled()
     }
   }
   private var parkWork: DispatchWorkItem?

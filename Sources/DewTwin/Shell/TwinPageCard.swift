@@ -1289,6 +1289,16 @@ final class TwinPageCard: NSView {
     (page.tab == nil || page.isNativePage) && (page.dewPage != nil || !page.incognito) && page.dewPage != .findTheRaccoon
   }
 
+  /// Writes the New Page wallpaper palette ahead of `TwinRootView.catchUpForCommandBar()`'s first update flush when
+  /// this card is about to show a New Page backdrop, so every palette observer updates in flush #1 instead of forcing a
+  /// second full-window flush and layout pass. Reverted automatically in `showNewPage` if no backdrop appears.
+  func prepareNewPagePaletteAhead() {
+    guard newPage == nil, !paletteAhead, !isHiddenOrHasHiddenAncestor, awaitsPage else { return }
+    let incoming = readPageInputs()
+    guard Self.showsNewPage(incoming) else { return }
+    if TwinNewPage.writePalette(app) { paletteAhead = true }
+  }
+
   /// The pane's page changed and this card doesn't show it yet (its update, or the root's layout that places it, is still
   /// to run). Read outside layout: a key opening the command bar brings the window up to date first
   /// (`TwinRootView.catchUpForCommandBar`). A hidden or leaving side card waits for nothing.
