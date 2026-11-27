@@ -586,16 +586,14 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
 // Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone)
 // and blocks the site's asks of that kind for 7 days once a kind's count reaches 3, counts left over from an ended block
 // included (`PermissionRequestManager::RecordActionAndGetEmbargoStatus` → `PermissionDecisionAutoBlocker::
-// RecordDismissAndEmbargo`, which reads the record, adds one and writes it back when the dismissal is handled; an Ignore
-// counts too, 4 to a block). Dew's own no to a page nobody sees is no dismissal of the person's. Every kind's count in the
-// site's record is first set to 0, so Chrome's +1 never reaches a block and nothing is announced to the page; the record
-// is then put back as it was. Chrome handles the answer at once (given after OnShowPermissionPrompt returned) or in a task
-// it posts to the UI thread (given inside it): the put-back follows at once in the first case (the record already moved)
-// and in a task posted right after Chrome's in the second, so nothing runs between Chrome's count and the put-back. One
-// site's (per request context) uncounted dismissals go one at a time: a second waits for the first's put-back, so each
-// reads the site's true record. A private profile's record is the regular one's until it has its own (inherited in
-// incognito): the asking browser's context is left out there (DewClient), and its no is a plain one, counted only in that
-// private session.
+// RecordDismissAndEmbargo`, which reads the record, adds one and writes it back as the dismissal is handled; an Ignore
+// counts too, 4 to a block). Dew's own no to a page nobody sees is no dismissal of the person's. It runs in a UI task of
+// its own, after OnShowPermissionPrompt has returned and CEF has attached the callback, so `Continue` has Chrome count at
+// once, inside the task: the site's record is read, every kind's count in it set to 0 (Chrome's +1 never reaches a
+// block, so nothing is blocked or announced to the page), the ask dismissed, and the record put back as it was, with
+// nothing else running in between (`GetWebsiteSetting`/`SetWebsiteSetting` act at once on the UI thread). A private
+// profile reads the regular one's record until it has its own (inherited in incognito): putting it back keeps that copy
+// for the private session, which then doesn't see later changes from regular windows.
 static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   if (!record || record->GetType() != VTYPE_DICTIONARY) {
     return nullptr;
@@ -622,49 +620,6 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   return value;
 }
 
-static bool SameRecord(CefRefPtr<CefValue> a, CefRefPtr<CefValue> b) {
-  return (!a && !b) || (a && b && a->IsEqual(b));
-}
-
-// Sites with an uncounted dismissal under way, each with the ones waiting for its put-back.
-static NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* UncountedDismissalsUnderWay() {
-  static NSMutableDictionary* underWay = [NSMutableDictionary dictionary];
-  return underWay;
-}
-
-static void DismissUncounted(CefRefPtr<CefRequestContext> context, NSString* origin,
-                             CefRefPtr<CefPermissionPromptCallback> prompt) {
-  NSString* key = [NSString stringWithFormat:@"%p %@", context.get(), origin];
-  NSMutableDictionary<NSString*, NSMutableArray<void (^)(void)>*>* underWay = UncountedDismissalsUnderWay();
-  if (NSMutableArray* waiting = underWay[key]) {
-    [waiting addObject:[^{ DismissUncounted(context, origin, prompt); } copy]];
-    return;
-  }
-  underWay[key] = [NSMutableArray array];
-  CefString site(origin.UTF8String);
-  const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
-  CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
-  CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before);
-  if (zeroed) {
-    context->SetWebsiteSetting(site, CefString(), type, zeroed);
-  }
-  prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
-  void (^putBack)(void) = ^{
-    // nullptr: the site had no record; setting none removes the one this dismissal made.
-    context->SetWebsiteSetting(site, CefString(), type, before);
-    NSMutableArray<void (^)(void)>* next = UncountedDismissalsUnderWay()[key];
-    [UncountedDismissalsUnderWay() removeObjectForKey:key];
-    for (void (^waiting)(void) in next) {
-      waiting();
-    }
-  };
-  if (!SameRecord(context->GetWebsiteSetting(site, CefString(), type), zeroed ? zeroed : before)) {
-    putBack();
-  } else {
-    CefPostTask(TID_UI, new DewPermissionBlockTask(putBack));
-  }
-}
-
 - (void)dismissUnseen {
   if (_hasResponded) {
     return;
@@ -676,7 +631,19 @@ static void DismissUncounted(CefRefPtr<CefRequestContext> context, NSString* ori
   _hasResponded = YES;
   CefRefPtr<CefPermissionPromptCallback> prompt = _prompt;
   _prompt = nullptr;
-  DismissUncounted(_context, _origin.absoluteString, prompt);
+  CefRefPtr<CefRequestContext> context = _context;
+  CefString site(_origin.absoluteString.UTF8String);
+  CefPostTask(TID_UI, new DewPermissionBlockTask(^{
+    const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
+    CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
+    if (CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before)) {
+      context->SetWebsiteSetting(site, CefString(), type, zeroed);
+    }
+    // Gone meanwhile (the page navigated or closed): nothing to answer or count.
+    prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+    // nullptr: the site had no record; setting none removes the one this dismissal made.
+    context->SetWebsiteSetting(site, CefString(), type, before);
+  }));
 }
 
 - (void)dealloc {
