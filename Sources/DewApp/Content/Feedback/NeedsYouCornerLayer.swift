@@ -383,7 +383,8 @@ private struct NeedsYouButtonRow: View {
             if button.role == .mainAction {
               ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false)
             } else {
-              AgentDialogDecline(button: button, fills: true)
+              // A dialog button's height alone in its row too (a Skip under chips), as the main one's.
+              AgentDialogDecline(button: button, fills: true).frame(height: 40)
             }
           }
         }
