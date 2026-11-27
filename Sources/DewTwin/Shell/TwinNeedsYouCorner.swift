@@ -208,9 +208,11 @@ final class TwinNeedsYouColumn: NSView {
   private var needsYou: NeedsYou { app.services.needsYou }
 
   private func items() -> [Item] {
-    guard !yields else { return [] }
+    // Read whether or not it yields: the column's observation tracks what this reads, and a pass that read nothing
+    // (given way to a centred card) would leave it watching nothing once the centred card went.
     let pages = (presenter?.corner ?? []).reversed().map { Item(id: TwinCornerCards.pageGuardID($0), page: $0) }
-    return pages + needsYou.cards(for: host).map { Item(id: $0.id, entry: $0) }
+    let all = pages + needsYou.cards(for: host).map { Item(id: $0.id, entry: $0) }
+    return yields ? [] : all
   }
 
   /// What a card is made for: its question or ask, and what its answers are drawn from (the live ask behind it).
