@@ -247,6 +247,8 @@ struct HintCardSurface: View {
   /// page in its tint, not with a wash or a shadow (a needs-you card, design rule C11: the corner cards' climb). 0: the
   /// theme's own, as every tip.
   var lightTintDarken: Double = 0
+  /// Dark glass's hairline as design rule G7's card outline (1 pt primary 5 %) instead of the tips' 16 % rim (a needs-you card).
+  var darkOutline = false
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -265,7 +267,7 @@ struct HintCardSurface: View {
         .opacity(stage == .hidden ? 0 : 1)
         .animation(nil, value: stage)
         Color.clear
-          .modifier(HintEmboss(shape: shape))
+          .modifier(HintEmboss(shape: shape, darkRim: darkOutline ? (0.05, 2) : (0.16, 1.5)))
           .modifier(HintAppears(stage: stage))
         if outline, colorScheme != .dark {
           shape.stroke(Color.primary.opacity(0.05), lineWidth: 2)
@@ -309,6 +311,10 @@ struct HintAppears: ViewModifier {
 /// modifier draws a plain rounded rectangle, so its light would cut across a tip's foot.
 struct HintEmboss: ViewModifier {
   let shape: HintCardShape
+  /// The dark card's hairline round its whole outline: white this strong (the tips' 16 %), 1.5 pt cut to 0.75 inside;
+  /// a needs-you card's is design rule G7's outline, 1 pt at 5 % (`HintCardSurface.darkOutline`), so it doesn't read as a light
+  /// ring round the card and the emboss's light stays the top and right's (design rule G2; the corner cards' climb).
+  var darkRim: (opacity: Double, width: CGFloat) = (0.16, 1.5)
   @Environment(\.colorScheme) private var colorScheme
 
   /// The tip's part of the card (and a hair of the edge it stands on): left without the light. On so small a shape
@@ -346,7 +352,7 @@ struct HintEmboss: ViewModifier {
       .overlay {
         if dark {
           // Crisp hairline around the full outline, tail included, so dark cards and pointers separate cleanly from a dark sidebar.
-          shape.stroke(Color.white.opacity(0.16), lineWidth: 1.5)
+          shape.stroke(Color.white.opacity(darkRim.opacity), lineWidth: darkRim.width)
             .clipShape(shape)
         }
       }

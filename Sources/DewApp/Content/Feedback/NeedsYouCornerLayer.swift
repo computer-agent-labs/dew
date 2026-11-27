@@ -274,7 +274,7 @@ private struct NeedsYouMoreRow: View {
         .padding(.horizontal, 12)
         // The cards' own surface (the floating tip card's), so the column reads as one family.
         .background { HintCardSurface(shape: HintCardShape(side: nil, tip: nil), outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
-                                                lightTintDarken: NeedsYouCard.lightTintDarken) }
+                                                lightTintDarken: NeedsYouCard.lightTintDarken, darkOutline: true) }
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
@@ -304,9 +304,9 @@ struct NeedsYouCard: View {
   /// design rule C10 over a busy page and the card's step off a white page, both fixed in the tint (design rule C11; the corner cards' climb, where 0.85 left the card at about 1.03:1 on white).
   static let lightFillOpacity = 0.92
   /// The tint's step under the theme's in light mode: on a white page the theme's own tint (near white) left the card
-  /// at about 1.02:1 even at 0.92; 4 levels set it off the page in the glass itself (design rule C11), design rule G7's outline and the emboss
-  /// as they are, no shadow (design rule G17).
-  static let lightTintDarken = 4.0
+  /// at about 1.02:1 even at 0.92; 3 levels set it off the page in the glass itself (design rule C11), a warm cream (4
+  /// read peach), design rule G7's outline and the emboss as they are, no shadow (design rule G17).
+  static let lightTintDarken = 3.0
   /// The accent ink's contrast on the theme's background (the ✋, Go to it): over a busy page the composed glass is darker
   /// than the background itself, so 5 there keeps text at 4.5 on the card (design rule C10, fixed in the ink: design rule C11).
   static let accentInkContrast = 5.0
@@ -336,7 +336,7 @@ struct NeedsYouCard: View {
       .padding(.vertical, Self.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: Self.lightFillOpacity,
-                                                lightTintDarken: Self.lightTintDarken) }
+                                                lightTintDarken: Self.lightTintDarken, darkOutline: true) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("needsYou.card.\(entry.id)")
@@ -604,7 +604,7 @@ struct CornerPageCard: View {
       .padding(.vertical, NeedsYouCard.insets.height)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background { HintCardSurface(shape: shape, outline: true, lightFillOpacity: NeedsYouCard.lightFillOpacity,
-                                                lightTintDarken: NeedsYouCard.lightTintDarken) }
+                                                lightTintDarken: NeedsYouCard.lightTintDarken, darkOutline: true) }
       .contentShape(shape)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier(Self.accessibilityID(modal))
@@ -619,7 +619,7 @@ struct CornerPageCard: View {
       } else {
         // The rows of what it asks only where its line introduces them ("would like to:"); a line that says it whole
         // isn't said again under it.
-        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: Self.text(modal)?.hasSuffix(":") ?? true,
+        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: text?.hasSuffix(":") ?? true,
                       answers: { answers }, settle: settle)
       }
     }
@@ -647,11 +647,14 @@ struct CornerPageCard: View {
       if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
       return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)).line
     }
-    // Split view: which page asks leads its line ("White: This website would like to …"), as a needs-you card's task
-    // leads its own, not a line of its own.
-    guard let text = Self.text(modal) else { return namesPage ? page.map { "On \($0.titleForTabRow)" } : nil }
-    if namesPage, let page { return "\(page.titleForTabRow): \(text)" }
-    return text
+    // Split view: which page asks leads its line, named once ("On White, this website would like to:", with the rows of
+    // what it asks under it), not a line of its own.
+    guard namesPage, let page else { return Self.text(modal) }
+    let on = "On \(page.titleForTabRow)"
+    switch modal {
+    case .permission, .mediaCapture: return "\(on), this website would like to:"
+    default: return Self.text(modal).map { "\(on): \($0)" } ?? on
+    }
   }
 
   private func close() {
@@ -756,16 +759,15 @@ struct CornerAnswers: View {
       switch modal {
       case .permission(let request, _):
         let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-        PermissionRowsView(rows: listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
-                           bodyInk: ink)
+        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil)
         row([button(copy.refuseTitle, role: .cancelAction) { request.respond(copy.refusal, remember: copy.remember(allow: false, toggle: remember)) },
              button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: remember)) }])
       case .mediaCapture(let request, _, let isPrivate):
         let copy = PromptCopy.mediaAnswers(screenShare: PromptCopy.isScreenShare(request.kinds), canAllowOnce: request.canAllowOnce,
                                            isPrivate: isPrivate)
         // The centred camera card's System Settings note (D).
-        PermissionRowsView(rows: listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
-                           note: MediaCaptureModalView.macOSNote(for: request), bodyInk: ink)
+        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], remember: copy.asksRemember ? rememberToggle : nil,
+                 note: MediaCaptureModalView.macOSNote(for: request))
         row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: remember)) },
              button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: remember)) }])
       case .externalProtocol(let request):
@@ -783,7 +785,17 @@ struct CornerAnswers: View {
         EmptyView()
       }
     }
+    // The card's line to its first row of answers: 10, as a page card's line to its rows.
+    .padding(.top, listsKinds ? 0 : 2)
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// The rows of what it asks, Remember and the macOS note, only when there's one of them: an empty list would add a
+  /// second gap between the card's line and its buttons (18 pt on a held card, 10 on a page's).
+  @ViewBuilder private func rowsView(_ rows: [PromptCopy.Row], remember: Binding<Bool>?, note: String? = nil) -> some View {
+    if !rows.isEmpty || remember != nil || note != nil {
+      PermissionRowsView(rows: rows, remember: remember, note: note, bodyInk: ink)
+    }
   }
 
   /// A site's question about files: the file it names, or every file it opened before in a well that scrolls inside the
