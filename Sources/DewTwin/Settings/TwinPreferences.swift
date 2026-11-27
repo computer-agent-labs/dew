@@ -976,6 +976,9 @@ enum TwinGeneralPreferences {
                            control: .toggle(id: nil, disabled: YouTubeVideoCodec.hardwareDecodesAV1, disabledValue: false,
                                             get: { ctx.boolPreference(.preferHardwareVideoOnYouTube) },
                                             set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
+          TwinSettings.Row(title: "Preload top sites while typing",
+                           subtitle: "Starts loading your top match in Lazy Search before you press Return. Off in private browsing.",
+                           control: pref(.preloadTopSites)),
         ]),
         TwinSettings.Group(title: "Experimental", footer: nil, rows: [
         ] + (ctx.showsClassicSidebar ? [

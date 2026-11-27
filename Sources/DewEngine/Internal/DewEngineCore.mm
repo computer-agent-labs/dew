@@ -2565,7 +2565,11 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                            }
                            CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
                            if (info) {
-                             info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                             info->SetBool("shown", browser.isVisible);  // the renderer's print hold, from the first document
+                             // Seed true for armed spares so the first preload renderer mutes notifications before any
+                             // script runs (same creation-time extra_info pattern as `shown`); adoption clears it
+                             // permanently via `setSpeculativePreload(false)` + `OnFrameAttached`.
+                             info->SetBool("speculativePreload", browser.speculativePreload || emptySpare);
                              browser.scriptsVersionAtCreate = s->_scriptsVersion;
                            }
                            [browser createWithURL:url extraInfo:info];

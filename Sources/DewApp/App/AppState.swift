@@ -1051,6 +1051,8 @@ final class AppState {
       // YouTube pages loaded from now on get the script (or no longer do).
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+    case .preloadTopSites:
+      if !preferences.preloadTopSites { runtime.cancelSparePreload() }
     case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
       // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)

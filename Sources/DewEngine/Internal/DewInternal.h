@@ -43,6 +43,7 @@
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
+#define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
 // Browser → main frame [ticket, query, scale, viewport width, height, actual width, fitted, previous fitted CSS width].
@@ -595,6 +596,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Seeds the initial ghost window size (points) before `_hostView` is attached to a pane.
 - (void)setInitialSize:(NSSize)size;
 - (void)setEmptySpare:(BOOL)emptySpare;
+- (BOOL)needsSpeculativePreloadSync;
+- (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame;
 /// Adopts a popup BrowserView created by Chromium (keeps window.opener).
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).

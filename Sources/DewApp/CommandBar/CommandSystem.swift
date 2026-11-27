@@ -97,6 +97,7 @@ final class CommandSystem {
         // interactions pay 0 ms and 0 MB RAM while typing a URL/search gets a warm spare browser.
         let delay: Duration? = request.createLastTab ? nil : .milliseconds(150)
         app.runtime.armSpareBrowser(for: ws.profileKind(forPage: UUID()), preferredSize: size, after: delay)
+        self.watchModelForPreload(model, session: modalID, app: app, workspace: ws)
       }
     }
     // Tips: the bar that just closed held a few words and nothing was picked (its model outlives it until the next one).
@@ -105,6 +106,7 @@ final class CommandSystem {
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
     env.modalDismissing = { [weak self] modal, next in
       if case .lazySearch = modal {
+        self?.cancelCommandPreload()
         (self?.env.context as? AppState)?.runtime.disarmSpareBrowserAfterDelay()
       }
       if modal == .workspaceOverview, next == nil { self?.hideModalLayerUntilCommitted() }
@@ -177,7 +179,41 @@ final class CommandSystem {
     viewWarmUp.cancel()
     historyRewarm.cancel()
     shelvesRewarm.cancel()
+    cancelCommandPreload()
     env.context.shelfLibrary?.onShelvesChange = nil
+  }
+
+  private var commandPreloadTask: Task<Void, Never>?
+
+  private func cancelCommandPreload() {
+    commandPreloadTask?.cancel()
+    commandPreloadTask = nil
+  }
+
+  /// Watches Lazy Search's highlighted match with a short typing debounce (~95 ms) and preloads high-confidence
+  /// `https://` destinations into `TabRuntime`'s hidden muted spare browser.
+  private func watchModelForPreload(_ model: LazySearchModel, session: UUID, app: AppState, workspace: Workspace) {
+    cancelCommandPreload()
+    let schedule: @MainActor () -> Void = { [weak self, weak model, weak app, weak workspace] in
+      guard let self else { return }
+      self.commandPreloadTask?.cancel()
+      self.commandPreloadTask = Task { @MainActor [weak self, weak model, weak app, weak workspace] in
+        try? await Task.sleep(for: .milliseconds(95))
+        guard !Task.isCancelled, let self, let model, let app, let workspace else { return }
+        guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else { return }
+        guard let url = CommandBarPreloadPolicy.candidate(
+          for: model,
+          preloadEnabled: app.preferences.preloadTopSites,
+          targetWorkspaceIsPrivate: workspace.isPrivate
+        ) else { return }
+        let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: model.openInSide)
+        app.runtime.preloadInSpareBrowser(url: url,
+                                          for: workspace.profileKind(forPage: UUID()),
+                                          preferredSize: size)
+      }
+    }
+    model.onHighlightOrOptionsChanged = schedule
+    schedule()
   }
 
   /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history

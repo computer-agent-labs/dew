@@ -77,7 +77,14 @@ public final class LazySearchModel {
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
   public var lockedModifiers: LazySearchModifiers
-  public var highlightedIndex = 0
+  public var highlightedIndex = 0 {
+    didSet {
+      if highlightedIndex != oldValue { onHighlightOrOptionsChanged?() }
+    }
+  }
+  /// Invoked when the highlighted option or built results change (used by `CommandSystem` for debounced
+  /// spare-browser preloading). Never observed by views.
+  @ObservationIgnored public var onHighlightOrOptionsChanged: (@MainActor () -> Void)?
   /// Site Search: "yt" then Tab (or "yt ") searches YouTube directly.
   public private(set) var siteSearch: SiteSearch?
   /// Counts each entry into a mode by Tab or its row (a site's search, an app's places, an agent's reply, every
@@ -909,7 +916,8 @@ public final class LazySearchModel {
       if opensInMiniWindow {
         ctx.openInMiniWindow(url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
+                                                        commandBarPreloadUpgrade: false))
       }
       finish()
 
@@ -923,7 +931,8 @@ public final class LazySearchModel {
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
         ctx.navigate(tabID: tabID, to: url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
+                                                        commandBarPreloadUpgrade: false))
       }
       finish()
 
@@ -1003,6 +1012,11 @@ public final class LazySearchModel {
       ctx.omniboxInputEntered(extensionID: extensionID, text: string, currentTab: here, inSide: side)
       finish()
     }
+  }
+
+  /// True when submitting `option` jumps to an existing applet or live page instead of creating a new tab.
+  public func reusesExistingAppTarget(_ option: LazySearchOption) -> Bool {
+    appTarget(option) != nil
   }
 
   /// Where a row of an app's scope opens with no modifier, for Enter and its action text (`verb(for:)`): the app's applet
@@ -1142,8 +1156,11 @@ public final class LazySearchModel {
         ctx.navigate(tabID: tabID, to: url)
       }
     } else {
+      let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
       ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
-                                                      workspaceID: targetWorkspaceID))
+                                                      workspaceID: targetWorkspaceID,
+                                                      commandBarPreloadUpgrade: allowHTTPSUpgrade))
     }
   }
 
@@ -1586,6 +1603,7 @@ public final class LazySearchModel {
     lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
     lastRecomputedOpenInSide = openInSide
     lastRecomputedKeepsPageText = keepsPageText
+    onHighlightOrOptionsChanged?()
   }
 
   // Builder accessors.

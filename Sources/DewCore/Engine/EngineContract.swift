@@ -754,6 +754,8 @@ public struct PageCapabilities: Sendable, Equatable {
   /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
   /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
   func setNotificationsMuted(_ muted: Bool)
+  /// Enables strict navigation policy routing (including ordinary http/https subframes) while a hidden spare preloads.
+  func setSpeculativePreload(_ enabled: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
@@ -872,6 +874,9 @@ public extension BrowserHandle {
 
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest)
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest)
+  /// True when a hidden preloaded / loaded-ahead page must not automatically activate preapproved camera or microphone
+  /// capture before the user actually navigates to it.
+  func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool
   /// Before a camera / microphone request the engine doesn't answer from its own settings is refused (blocked for the
   /// site, e.g. by the default) or asked: true when the app's own settings for the site answered it. They may also just
   /// write some of its kinds' settings (false): the engine then reads them again and asks only what is undecided.

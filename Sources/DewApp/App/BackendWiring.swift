@@ -142,6 +142,10 @@ extension AppDelegate {
       }
       return true
     }
+    app.runtime.isInterceptedURL = { [weak app] url in
+      guard let apiBase = app?.backend?.config.apiBase else { return false }
+      return DewMagicLink.parse(url, apiBase: apiBase) != nil
+    }
     // Dew Agent's features on this backend (rewording, Rename downloads, the chat, Tidy) and billing's pages.
     AppExtras.backendWiring?.backendWired(backend, app: app, env: env)
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },

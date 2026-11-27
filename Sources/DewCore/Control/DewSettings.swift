@@ -187,6 +187,7 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
+    .bool("preload-top-sites", section: "Advanced", title: "Preload top sites while typing", .preloadTopSites),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),

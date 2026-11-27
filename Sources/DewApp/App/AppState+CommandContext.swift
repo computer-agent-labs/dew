@@ -184,6 +184,9 @@ extension AppState: CommandContext {
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
+    if let allowHTTPSUpgrade = options.commandBarPreloadUpgrade {
+      runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
+    }
     if options.switchToTab, ws === currentWorkspace { refreshDisplayedTabs(immediately: true) }
     return tab.id
   }

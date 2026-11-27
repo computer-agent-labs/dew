@@ -55,6 +55,7 @@ constexpr char kMsgEdited[] = "dew.edited";
 constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
+constexpr char kMsgSpeculativePreload[] = "dew.speculative";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
@@ -644,6 +645,56 @@ constexpr char kKeptWindowSetUp[] = R"JS((function (setUp) {
   Promise.resolve().then(go);
 }))JS";
 
+// Suppresses web notifications in a hidden preloading spare browser before any page script executes, even when the
+// site has saved notification permission or the app setting is `.all` / `.currentWorkspace`. Controlled solely by
+// `DEW_MSG_SPECULATIVE_PRELOAD` (never `shown`), so adoption permanently clears it and background tabs keep working.
+constexpr char kSpareNotificationMute[] = R"JS((function (isSpeculativePreload) {
+  try {
+    const win = window;
+    const wrapped = new WeakSet();
+    const listened = new WeakSet();
+    const wrap = () => {
+      const Native = win.Notification;
+      if (typeof Native === 'function' && !wrapped.has(Native)) {
+        const ET = win.EventTarget || EventTarget;
+        const Wrapped = new Proxy(Native, {
+          construct(target, args, newTarget) {
+            if (isSpeculativePreload()) {
+              const opts = args[1] || {};
+              const inert = new ET();
+              Object.assign(inert, {
+                title: String(args[0] ?? ''), body: opts.body || '', tag: opts.tag || '',
+                data: opts.data ?? null, icon: opts.icon || '',
+                onclick: null, onclose: null, onerror: null, onshow: null, close() {}
+              });
+              return inert;
+            }
+            return Reflect.construct(target, args, newTarget === Wrapped ? target : newTarget);
+          }
+        });
+        wrapped.add(Wrapped);
+        try { Object.defineProperty(win, 'Notification', { value: Wrapped, writable: true, configurable: true }); } catch (e) {}
+      }
+      const Reg = win.ServiceWorkerRegistration;
+      const show = Reg && Reg.prototype && Reg.prototype.showNotification;
+      if (typeof show === 'function' && !wrapped.has(show)) {
+        const wrappedShow = function (...args) {
+          if (isSpeculativePreload()) return Promise.resolve();
+          return Reflect.apply(show, this, args);
+        };
+        wrapped.add(wrappedShow);
+        try { Reg.prototype.showNotification = wrappedShow; } catch (e) {}
+      }
+      if (document && document.readyState === 'loading' && !listened.has(document)) {
+        listened.add(document);
+        document.addEventListener('DOMContentLoaded', wrap, { once: true });
+      }
+    };
+    wrap();
+    return wrap;
+  } catch (e) {}
+}))JS";
+
 struct BrowserData {
   int version = -1;
   std::shared_ptr<const std::vector<UserScript>> scripts = EmptyScripts();
@@ -658,6 +709,9 @@ struct BrowserData {
   std::string popup_target_title;
   // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
   int shown = -1;
+  // Active hidden command-bar preload: -1 not told, 0 false (normal / adopted tab), 1 true (speculatively preloading).
+  // Synced via `DEW_MSG_SPECULATIVE_PRELOAD` and never coupled to `shown`, so backgrounded adopted tabs keep notifications.
+  int speculative_preload = -1;
   // WebKit routing is on: the media observer's EME hooks report protected playback's failures. -1 not told, 0 / 1: the
   // browser's "dew.drmwatch" (sent at each frame attach and on a toggle) wins over the page's creation-time extra_info.
   int drm_watch = -1;
@@ -3879,6 +3933,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     if (browser && frame) {
+      auto bit = browsers_.find(browser->GetIdentifier());
+      if (bit != browsers_.end() && bit->second.speculative_preload == 1) {
+        const std::string url = frame->GetURL().ToString();
+        if (IsWeb(url) || IsBlankFrameOfWebPage(frame)) {
+          CefRefPtr<CefV8Context> context = frame->GetV8Context();
+          if (context && context->IsValid() && context->Enter()) {
+            InstallSpareNotificationMute(browser, frame, context);
+            context->Exit();
+          }
+        }
+      }
       SetUpKeptWindowDocument(browser, frame);
     }
     if (!browser || !frame || !frame->IsMain()) {
@@ -3922,6 +3987,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (extra_info->HasKey("shown") && d.shown < 0) {
         d.shown = extra_info->GetBool("shown") ? 1 : 0;  // a later "dew.shown" here is newer
       }
+      if (extra_info->HasKey("speculativePreload") && d.speculative_preload < 0) {
+        d.speculative_preload = extra_info->GetBool("speculativePreload") ? 1 : 0;  // a later "dew.speculative" wins
+      }
       if (extra_info->HasKey("popupTargetPrivate")) {
         d.popup_target_private = extra_info->GetBool("popupTargetPrivate");
         d.popup_target_url = extra_info->GetString("popupTargetURL").ToString();
@@ -3948,6 +4016,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     auto keeper = frame ? passkey_keepers_.find(frame->GetIdentifier().ToString()) : passkey_keepers_.end();
     if (keeper != passkey_keepers_.end() && keeper->second->IsSame(context)) {
       passkey_keepers_.erase(keeper);
+    }
+    auto spare_notif = frame ? spare_notif_mutes_.find(frame->GetIdentifier().ToString()) : spare_notif_mutes_.end();
+    if (spare_notif != spare_notif_mutes_.end() && spare_notif->second.context->IsSame(context)) {
+      spare_notif_mutes_.erase(spare_notif);
     }
     // The document's media control goes with it too: a button pressed for a page that just left does nothing.
     auto control = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
@@ -4182,6 +4254,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it == browsers_.end()) {
       return;
     }
+    if (it->second.speculative_preload == 1 && (is_web || is_blank_of_web)) {
+      InstallSpareNotificationMute(browser, frame, context);
+    }
     if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
       CefRefPtr<CefV8Value> target = CefV8Value::CreateObject(nullptr, nullptr);
       target->SetValue("tab", CefV8Value::CreateInt(it->second.popup_target_tab), V8_PROPERTY_ATTRIBUTE_NONE);
@@ -4344,6 +4419,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (frame && message->GetArgumentList()->GetBool(0)) {
         PageShownChanged(frame);
       }
+      return true;
+    }
+    if (name == kMsgSpeculativePreload) {
+      browsers_[browser->GetIdentifier()].speculative_preload = message->GetArgumentList()->GetBool(0) ? 1 : 0;
       return true;
     }
     if (name == kMsgMediaControl) {
@@ -4718,6 +4797,32 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     factory->ExecuteFunction(nullptr, {config, state});
   }
 
+  // Installs or re-runs `kSpareNotificationMute` in this V8 context, reusing one per-context wrapper closure and
+  // `WeakSet` across `OnContextCreated`, `OnLoadStart`, and `DOMContentLoaded` so wrapper identities stay stable.
+  void InstallSpareNotificationMute(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    const std::string key = frame->GetIdentifier().ToString();
+    auto existing = spare_notif_mutes_.find(key);
+    if (existing != spare_notif_mutes_.end() && existing->second.context->IsSame(context)) {
+      existing->second.wrap->ExecuteFunction(nullptr, {});
+      return;
+    }
+    CefRefPtr<CefV8Value> factory;
+    CefRefPtr<CefV8Exception> exc;
+    if (!context->Eval(kSpareNotificationMute, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
+      return;
+    }
+    const int browser_id = browser->GetIdentifier();
+    CefRefPtr<PrintHoldNative> check = new PrintHoldNative([this, browser_id](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+      auto it = browsers_.find(browser_id);
+      const bool active = it != browsers_.end() && it->second.speculative_preload == 1;
+      return CefV8Value::CreateBool(active);
+    });
+    CefRefPtr<CefV8Value> wrap = factory->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("isSpeculativePreload", check)});
+    if (wrap && wrap->IsFunction()) {
+      spare_notif_mutes_[key] = {context, wrap};
+    }
+  }
+
   // Installs the lightweight lazy passkey trap (`kPasskeyKeeper`) at commit / context creation, deferring full
   // `kPasskeyGate` compilation and 5 Proxy stand-ins until the page touches WebAuthn APIs.
   void InstallPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context, bool allow_deferred) {
@@ -5038,6 +5143,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // Per frame, the document (context) that has the passkey stand-ins (kPasskeyGate).
   std::map<std::string, CefRefPtr<CefV8Context>> passkey_gates_;
   std::map<std::string, CefRefPtr<CefV8Context>> passkey_keepers_;
+  // Per frame, the spare-preload notification wrapper (kSpareNotificationMute) sharing one WeakSet per V8 context.
+  struct SpareNotifMute {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> wrap;
+  };
+  std::map<std::string, SpareNotifMute> spare_notif_mutes_;
   // Per frame, its document's media control (kMediaObserver): that document's context and the function to call.
   struct MediaControl {
     CefRefPtr<CefV8Context> context;

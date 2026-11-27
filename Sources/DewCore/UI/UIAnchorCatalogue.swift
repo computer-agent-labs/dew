@@ -132,6 +132,7 @@ extension UIAnchors {
     "fade-unloaded-icons": SettingPlace("Fade icons of unloaded pages", .advanced),
     "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
     "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
+    "preload-top-sites": SettingPlace("Preload top sites while typing", .advanced),
     "classic-sidebar": SettingPlace("Classic sidebar", .advanced),
     "play-protected-video-with-webkit": SettingPlace("Play protected video with WebKit", .advanced),
     "ai": SettingPlace("AI", .dewAgent),

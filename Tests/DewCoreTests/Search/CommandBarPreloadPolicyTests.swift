@@ -1,0 +1,267 @@
+import AppKit
+import XCTest
+@testable import DewCore
+
+@MainActor
+final class CommandBarPreloadPolicyTests: XCTestCase {
+  private var context: PreviewCommandContext!
+  private var env: CommandEnvironment!
+
+  override func setUp() async throws {
+    context = PreviewCommandContext.sample()
+    env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+  }
+
+  private func makeModel(_ request: LazySearchRequest = LazySearchRequest()) -> LazySearchModel {
+    env.modals.present(.lazySearch(request))
+    return LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+  }
+
+  func testTypedKnownAndExplicitDomainsPreloadAsHTTPS() {
+    let model = makeModel()
+    model.searchText = "youtube.com"
+    let candidate = CommandBarPreloadPolicy.candidate(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(candidate?.absoluteString, "https://youtube.com",
+                   "bare typed website upgrades to HTTPS for speculative preload")
+
+    model.searchText = "en.wikipedia.org/wiki/Swift"
+    let wiki = CommandBarPreloadPolicy.candidate(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(wiki?.absoluteString, "https://en.wikipedia.org/wiki/Swift")
+  }
+
+  func testSafetyGatesBlockPrivateToggleOffSearchLocalAndMutatingURLs() {
+    let model = makeModel()
+    model.searchText = "youtube.com"
+    XCTAssertNil(CommandBarPreloadPolicy.candidate(for: model, preloadEnabled: false, targetWorkspaceIsPrivate: false),
+                 "Settings toggle off disables preloading")
+    XCTAssertNil(CommandBarPreloadPolicy.candidate(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: true),
+                 "private workspace disables preloading")
+
+    let privateModel = makeModel(LazySearchRequest(isPrivate: true))
+    privateModel.searchText = "youtube.com"
+    XCTAssertNil(CommandBarPreloadPolicy.candidate(for: privateModel, preloadEnabled: true, targetWorkspaceIsPrivate: false),
+                 "private request disables preloading")
+
+    // Search queries must never be speculatively fetched.
+    model.searchText = "best espresso grinder"
+    XCTAssertNil(CommandBarPreloadPolicy.candidate(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false),
+                 "search queries never preload")
+
+    // Explicit cleartext HTTP, localhost, LAN IPs, credentials, and mutating endpoints are rejected.
+    let domains: Set<String> = ["example.com", "localhost", "192.168.1.1"]
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "http://example.com")!, typedText: "http://example.com", fromHistory: false, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://localhost:3000/app")!, typedText: "localhost:3000/app", fromHistory: false, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://127.0.0.1:8080/")!, typedText: "127.0.0.1:8080", fromHistory: false, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://192.168.1.1/admin")!, typedText: "192.168.1.1/admin", fromHistory: false, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://example.com/account/logout")!, typedText: "example.com/account/logout", fromHistory: true, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://example.com/checkout")!, typedText: "example.com/checkout", fromHistory: true, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://user:pass@example.com/")!, typedText: "example.com", fromHistory: true, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://[::ffff:127.0.0.1]/")!, typedText: "[::ffff:127.0.0.1]", fromHistory: true, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://100.64.1.5/")!, typedText: "100.64.1.5", fromHistory: true, knownDomains: domains))
+    XCTAssertNil(CommandBarPreloadPolicy.safePreloadURL(from: URL(string: "https://example.com/auth?token=abc")!, typedText: "example.com/auth?token=abc", fromHistory: true, knownDomains: domains))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "http://example.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://192.168.1.1/login")!))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")!))
+    // Token-boundary matching avoids false positives on words containing unsafe substrings (`buyer`, `postcode=`)
+    // while still blocking unsafe query values and compound logout paths (`?task=user.logout`, `Special:UserLogout`).
+    XCTAssertTrue(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://shop.example.com/buyer-guide?postcode=94107")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://shop.example.com/buy/item?code=abc")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://example.com/index.php?task=user.logout")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://example.com/index.php?task=user.log-out")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://example.com/index.php?task=user_log_out")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://example.com/?next=/account/delete")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://en.wikipedia.org/wiki/Special:UserLogout")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://app.example.com/#/logout")!))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSafePreloadRedirectURL(URL(string: "https://en.wikipedia.org/wiki/Swift#History")!))
+  }
+
+  func testExactMatchingAndDeliberateHTTPSUpgradeAndVerifiedRedirects() {
+    let preloaded = URL(string: "https://youtube.com")!
+    let redirected = URL(string: "https://www.youtube.com/")!
+    let bareSearchNav = URL(string: "http://youtube.com")!
+
+    // Bare typed host: deliberate http -> https upgrade matches ONLY when allowHTTPSUpgrade is true.
+    XCTAssertTrue(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: nil,
+                                                           targetURL: bareSearchNav, allowHTTPSUpgrade: true))
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: nil,
+                                                            targetURL: bareSearchNav, allowHTTPSUpgrade: false))
+
+    // Verified redirect via committedURL matches the redirected target; unverified www mismatch does not.
+    XCTAssertTrue(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: redirected,
+                                                           targetURL: redirected, allowHTTPSUpgrade: true))
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: nil,
+                                                            targetURL: redirected, allowHTTPSUpgrade: true))
+
+    // Distinct non-root trailing slashes must NOT be folded (`/docs` != `/docs/`).
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/docs")!,
+                                                            committedURL: nil,
+                                                            targetURL: URL(string: "https://example.com/docs/")!))
+    XCTAssertTrue(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/docs")!,
+                                                           committedURL: URL(string: "https://example.com/docs/")!,
+                                                           targetURL: URL(string: "https://example.com/docs/")!))
+
+    // Different host never matches.
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: redirected,
+                                                            targetURL: URL(string: "https://en.wikipedia.org/")!))
+    // Non-HTTP(S) target URLs must never match `nil == nil` even while the spare's committedURL is still `about:blank`.
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: URL(string: "about:blank")!,
+                                                            targetURL: URL(string: "file:///tmp/test.html")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded, committedURL: URL(string: "about:blank")!,
+                                                            targetURL: URL(string: "about:blank")!))
+    // Distinct `#fragment` targets / SPA hash routes must not collide with the base page.
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/doc")!,
+                                                            committedURL: URL(string: "https://example.com/doc")!,
+                                                            targetURL: URL(string: "https://example.com/doc#section")!))
+    XCTAssertTrue(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/doc#section")!,
+                                                           committedURL: URL(string: "https://example.com/doc#section")!,
+                                                           targetURL: URL(string: "https://example.com/doc#section")!))
+    // Credentialed submissions must never adopt an anonymous preload.
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/")!,
+                                                            committedURL: URL(string: "https://example.com/")!,
+                                                            targetURL: URL(string: "https://user:pass@example.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/")!,
+                                                            committedURL: URL(string: "https://example.com/")!,
+                                                            targetURL: URL(string: "https://user@example.com/")!))
+  }
+
+  func testTabRuntimeAdoptsPreloadedSpareOnlyForCommandBarSubmissionAndFiresCallbacksOnce() {
+    let saved = TabRuntime.allowMockSpareForTesting
+    TabRuntime.allowMockSpareForTesting = true
+    defer { TabRuntime.allowMockSpareForTesting = saved }
+
+    let engine = MockBrowserEngine(loadDuration: .zero)
+    let library = BrowserLibrary()
+    let defaults = UserDefaults(suiteName: "preload-test-\(UUID())")!
+    let preferences = Preferences(defaults: defaults)
+    let actions = BrowserActions(library: library, preferences: preferences)
+    let workspace = actions.createWorkspace(title: "Main", icon: "globe")
+    let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: nil)
+
+    var loadStartedCount = 0
+    var loadFinishedCount = 0
+    runtime.onDocumentLoadStarted = { _ in loadStartedCount += 1 }
+    runtime.onDocumentLoaded = { _ in loadFinishedCount += 1 }
+
+    let profile = workspace.profileKind(forPage: UUID())
+    let preloadURL = URL(string: "https://youtube.com")!
+    runtime.preloadInSpareBrowser(url: preloadURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertEqual(engine.browsers.count, 1, "creates one hidden spare browser")
+    let spareHandle = try! XCTUnwrap(engine.browsers.values.first)
+    XCTAssertEqual(spareHandle.loadedURLs, [preloadURL], "spare preloads the candidate URL once")
+    XCTAssertTrue(spareHandle.state.isMuted, "preloaded spare starts audio-muted")
+    XCTAssertTrue(spareHandle.speculativePreload, "preloaded spare enables strict subframe policy")
+    XCTAssertTrue(spareHandle.notificationsMuted, "preloaded spare starts notification-muted")
+
+    // Unrelated tab creation (without bindCommandBarSubmission) must NOT claim or close the preloaded spare.
+    let unrelatedTab = actions.createTab(in: workspace, url: URL(string: "http://youtube.com")!, switchToTab: true)!
+    let unrelatedHandle = runtime.ensureBrowser(for: unrelatedTab)
+    XCTAssertFalse(unrelatedHandle === spareHandle, "unrelated tab creation cannot claim a command-bar preloaded spare")
+    XCTAssertFalse(spareHandle.isClosed, "unrelated tab creation leaves an active command-bar preload undisturbed")
+
+    // Command-bar submission of bare `youtube.com` (`SearchNavigation` yields `http://youtube.com`, allowHTTPSUpgrade: true)
+    // adopts the finished spare without reloading, restores flags, and fires start/load callbacks once — even after an
+    // SPA pushState route change + late subframe load-end.
+    let spaRoute = URL(string: "https://youtube.com/feed/subscriptions")!
+    spareHandle.simulateSPARouteChange(to: spaRoute)
+    loadStartedCount = 0
+    loadFinishedCount = 0
+    let submittedURL = URL(string: "http://youtube.com")!
+    let tab = actions.createTab(in: workspace, url: submittedURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: tab.id, url: submittedURL, allowHTTPSUpgrade: true)
+    let adopted = runtime.ensureBrowser(for: tab)
+    XCTAssertTrue(adopted === spareHandle, "adopts the preloaded spare browser for matching command-bar submission")
+    XCTAssertEqual(spareHandle.loadedURLs.count, 1, "matching preload skips calling load(url) a second time")
+    XCTAssertFalse(spareHandle.state.isMuted, "adopted tab unmutes to match tab state")
+    XCTAssertFalse(spareHandle.speculativePreload, "adoption clears speculativePreload flag")
+    XCTAssertFalse(spareHandle.notificationsMuted, "adoption restores effective notification policy")
+    XCTAssertTrue(tab.liveState.startedFirstLoad, "committed finished preload drops pre-paint cover")
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil), "finished preload reports loaded state")
+    XCTAssertEqual(loadStartedCount, 1, "onDocumentLoadStarted fires once on adoption of a committed preload")
+    XCTAssertEqual(loadFinishedCount, 1, "onDocumentLoaded fires once (not twice) for a finished preload")
+    spareHandle.simulateLateLoadingEndNotification()
+    XCTAssertEqual(loadFinishedCount, 1, "late subframe load-end after SPA pushState does not double-fire onDocumentLoaded")
+
+    // Explicit `http://` submission (`allowHTTPSUpgrade: false`) must NOT claim an earlier HTTPS preload and discards it.
+    runtime.preloadInSpareBrowser(url: preloadURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let explicitHTTPSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    let explicitHTTPTab = actions.createTab(in: workspace, url: submittedURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: explicitHTTPTab.id, url: submittedURL, allowHTTPSUpgrade: false)
+    let explicitHTTPBrowser = runtime.ensureBrowser(for: explicitHTTPTab)
+    XCTAssertFalse(explicitHTTPBrowser === explicitHTTPSpare, "explicit http:// submission never reuses an https:// preload")
+    XCTAssertTrue(explicitHTTPSpare.isClosed, "rejected spare on explicit http:// submission is closed")
+
+    // Regression guard: adopting an in-flight uncommitted spare with stale `mainContentLoadedAt` and
+    // active `navigationPendingSince` must keep the pre-paint cover, keep `navigationPendingSince` (slow-page UI), and
+    // fire no history visit or load callbacks until commit.
+    loadStartedCount = 0
+    loadFinishedCount = 0
+    var visitsRecorded = 0
+    runtime.onVisitRecorded = { _, _ in visitsRecorded += 1 }
+    let pendingURL = URL(string: "https://pending.test/")!
+    runtime.preloadInSpareBrowser(url: pendingURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let uncommittedSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    uncommittedSpare.simulatePreCommitState(url: pendingURL)
+    let pendingTab = actions.createTab(in: workspace, url: pendingURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: pendingTab.id, url: pendingURL, allowHTTPSUpgrade: false)
+    let adoptedPending = runtime.ensureBrowser(for: pendingTab)
+    XCTAssertTrue(adoptedPending === uncommittedSpare)
+    XCTAssertFalse(pendingTab.liveState.startedFirstLoad, "uncommitted preload keeps pre-paint cover until real commit")
+    XCTAssertNotNil(pendingTab.liveState.navigationPendingSince, "uncommitted preload preserves navigationPendingSince for slow-page UI")
+    XCTAssertEqual(pendingTab.liveState.loadState, .loading(0.1), "uncommitted preload reports loading state")
+    XCTAssertEqual(visitsRecorded, 0, "uncommitted preload records no history visit")
+    XCTAssertEqual(loadStartedCount, 0, "uncommitted preload does not fire onDocumentLoadStarted")
+    XCTAssertEqual(loadFinishedCount, 0, "uncommitted preload does not fire onDocumentLoaded")
+
+    // Regression guard: a preload that ends without committing a document (e.g. HTTP 204) must be rejected and
+    // closed instead of being adopted and leaving the tab stuck in `.loading(0)`.
+    runtime.preloadInSpareBrowser(url: pendingURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let noContentSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    noContentSpare.simulateUncommittedLoadEnd()
+    let noContentTab = actions.createTab(in: workspace, url: pendingURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: noContentTab.id, url: pendingURL, allowHTTPSUpgrade: false)
+    let noContentBrowser = runtime.ensureBrowser(for: noContentTab)
+    XCTAssertFalse(noContentBrowser === noContentSpare, "preload that ended without committing a document is not adopted")
+    XCTAssertTrue(noContentSpare.isClosed, "rejected uncommitted-end spare is closed")
+
+    // A tainted spare (e.g. preapproved media capture while hidden) must be discarded instead of reused.
+    let wikiURL = URL(string: "https://en.wikipedia.org/wiki/Main_Page")!
+    runtime.preloadInSpareBrowser(url: wikiURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let secondSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    XCTAssertTrue(secondSpare.delegate?.browserSuppressesPreapprovedMedia(secondSpare) == true,
+                  "hidden spare suppresses preapproved camera/mic capture and taints itself")
+    let secondTab = actions.createTab(in: workspace, url: wikiURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: secondTab.id, url: wikiURL, allowHTTPSUpgrade: false)
+    let fresh = runtime.ensureBrowser(for: secondTab)
+    XCTAssertFalse(fresh === secondSpare, "tainted spare is discarded in favour of a clean visible browser")
+    XCTAssertTrue(secondSpare.isClosed, "tainted spare is closed")
+
+    // Submitting a different URL than the preloaded one must discard and close the preloaded spare.
+    let ghURL = URL(string: "https://github.com/")!
+    runtime.preloadInSpareBrowser(url: ghURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let thirdSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    let otherURL = URL(string: "https://example.org/")!
+    let otherTab = actions.createTab(in: workspace, url: otherURL, switchToTab: true)!
+    runtime.bindCommandBarSubmission(tabID: otherTab.id, url: otherURL, allowHTTPSUpgrade: false)
+    let otherBrowser = runtime.ensureBrowser(for: otherTab)
+    XCTAssertFalse(otherBrowser === thirdSpare, "mismatched preloaded spare is not reused")
+    XCTAssertTrue(thirdSpare.isClosed, "mismatched preloaded spare is closed")
+
+    // Unsafe redirect, POST request, unsafe iframe, and intercepted sign-in URL all cancel and taint the spare.
+    runtime.isInterceptedURL = { $0.path.hasPrefix("/magic-signin") }
+    for request in [
+      NavigationRequest(url: URL(string: "http://127.0.0.1:8080/secret")!, isMainFrame: true, userGesture: false, isRedirect: true, transition: "link"),
+      NavigationRequest(url: URL(string: "https://github.com/submit")!, isMainFrame: true, userGesture: false, isRedirect: false, transition: "form", method: "POST", hasBody: true),
+      NavigationRequest(url: URL(string: "http://tracker.example.com/frame")!, isMainFrame: false, userGesture: false, isRedirect: false, transition: "link"),
+      NavigationRequest(url: URL(string: "https://app.dew.dev/magic-signin")!, isMainFrame: true, userGesture: false, isRedirect: true, transition: "link"),
+    ] {
+      runtime.preloadInSpareBrowser(url: ghURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+      let candidateSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+      XCTAssertEqual(candidateSpare.delegate?.browser(candidateSpare, decidePolicyFor: request), .cancel)
+      let checkTab = actions.createTab(in: workspace, url: ghURL, switchToTab: true)!
+      runtime.bindCommandBarSubmission(tabID: checkTab.id, url: ghURL, allowHTTPSUpgrade: false)
+      let checkBrowser = runtime.ensureBrowser(for: checkTab)
+      XCTAssertFalse(checkBrowser === candidateSpare, "spare tainted by blocked request is discarded")
+      XCTAssertTrue(candidateSpare.isClosed, "tainted spare is closed")
+    }
+  }
+}
