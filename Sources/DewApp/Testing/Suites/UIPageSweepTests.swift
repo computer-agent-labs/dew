@@ -184,7 +184,7 @@ extension UISuites {
       ctx.expectEqual(DewEngineBootstrap.diagnostics(page)["pageWidthFitObserving"] as? Bool, false,
                       "the new, clean document has no active width observer")
 
-      let viewport = try ctx.unwrap(try await ctx.js(page, "document.scrollingElement.clientWidth").double, "fixture viewport")
+      let viewport = try ctx.unwrap(try await ctx.js(page, "innerWidth").double, "fixture viewport")
       let frame = w.frame
       let shrink: CGFloat = 120
       let breakpoint = (viewport + (viewport - Double(shrink)) / 0.95) / 2
