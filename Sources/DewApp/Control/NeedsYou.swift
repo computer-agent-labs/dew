@@ -28,6 +28,8 @@ final class NeedsYou {
     case chatAsk
     /// `dew ask-human` on a page.
     case askHuman
+    /// Another Mac's agent's `dew ask-human` in its synced chat (Done and Skip, no field).
+    case remoteAsk
   }
 
   /// One card.
@@ -365,6 +367,8 @@ final class NeedsYou {
   }
 
   // MARK: Answering in a card
+
+  static func remoteAskID(_ request: UUID) -> String { "remoteAsk.\(request.uuidString)" }
 
   /// A press on one of `entry`'s answers in `host` may go now: the person's (another agent's is refused), out of
   /// the guard, and its exact ask still this card's there. The source's own call checks its request again.
