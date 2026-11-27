@@ -778,6 +778,10 @@ final class TwinTabRow: NSView {
 
   private func setPressed(_ on: Bool, animation: Animation?) {
     pressed = on
+    if on, shown.pill.fill == .none {
+      inputs?.refreshIfStale()
+      shown.frameHighlight = inputs?.frameHighlight ?? app.palette.frameHighlight
+    }
     guard let layer else { return }
     let t = on ? CATransform3DMakeTranslation(Self.pressTravel.width, Self.pressTravel.height, 0) : CATransform3DIdentity
     TwinLayerMotion.replace(layer, "sublayerTransform", to: NSValue(caTransform3D: t), animation: animation)
@@ -908,6 +912,7 @@ final class TwinTabRow: NSView {
     }
     pressRelease?.cancel()
     pressRelease = nil
+    slotHand?.setActive(false)
     if pressed { setPressed(false, animation: nil) }
   }
 
@@ -1005,9 +1010,8 @@ final class TwinTabRow: NSView {
     }
     observation?.cancel()
     progressObservation?.cancel()
-    let changed: @MainActor (Animation?) -> Void = { [weak self] _ in
-      guard let self else { return }
-      let now = Shown(self)
+    let onChange: @MainActor (Shown?, Animation?) -> Void = { [weak self] next, _ in
+      guard let self, let now = next else { return }
       if TwinCounts.isOn { Self.countChanges(from: self.shown, to: now) }
       // Only the title changed (a running page renames itself over and over): the title alone is set and measured again,
       // the row's pill, emboss, slot and actions are left as they are.
@@ -1026,16 +1030,17 @@ final class TwinTabRow: NSView {
     // (the observation's own comparison value, then once again for that), as before.
     var first: Shown?
     if inputs != nil {
-      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, first: { first = $0 }, changed: changed)
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, first: { first = $0 }, onChange: onChange)
     } else {
-      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: changed)
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, onChange: onChange)
     }
     // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
     // each step moves the fill on its spring, as the row's layout did, without laying the row out (today's
     // `TabRowLoadFill`). `DEW_LOADING_SPRING_EVERY_TICK=1`: each step lays the row out, as before.
-    progressObservation = TwinObservation(value: { [weak self] in self?.loadFill }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.takeLoadFill(self.loadFill)
+    var firstFill: LoadFill?
+    progressObservation = TwinObservation(value: { [weak self] in self?.loadFill }, first: { firstFill = $0 }, onChange: { [weak self] fill, _ in
+      guard let self, let fill else { return }
+      self.takeLoadFill(fill)
       if TabRowView.loadingSpringEveryTick {
         self.needsLayout = true
       } else {
@@ -1049,7 +1054,7 @@ final class TwinTabRow: NSView {
       syncRename()
       needsLayout = true
     }
-    let fill = loadFill
+    let fill = firstFill ?? loadFill
     if fill != LoadFill(progress: fillProgress, shows: fillShows) {
       takeLoadFill(fill)
       moveLoadFill()
@@ -1201,7 +1206,7 @@ final class TwinTabRow: NSView {
       case .tint: return opaque ? base : neutralPage ?? base.opacity(0.25)
       case .hover: return neutral ? frameHighlight : base.opacity(0.25 * 2 / 3)
       case .grey: return frameHighlight
-      case .none: return frameHighlight.opacity(0)
+      case .none: return .clear
       }
     }
 
@@ -1255,23 +1260,6 @@ final class TwinTabRow: NSView {
         activeInList = active
       }
       highlighted = row.isHighlighted
-      if let common {
-        accent = common.accent
-        accentAlt = common.accentAlt
-        frameHighlight = common.frameHighlight
-        neutral = common.neutralPage != nil
-        neutralPage = common.neutralPage
-        magicScheme = common.magicScheme
-      } else {
-        let palette = app.palette
-        accent = palette.accent
-        accentAlt = palette.accentAlt
-        frameHighlight = palette.frameHighlight
-        let selection = palette.neutralSelection
-        neutral = selection != nil
-        neutralPage = selection?.page
-        magicScheme = app.preferences.colorScheme == .magic
-      }
       sideSection = row.section == .side
       self.dragged = dragged
       if let inputs {
@@ -1361,6 +1349,31 @@ final class TwinTabRow: NSView {
       pair = TwinPairShown(tab: tab, app: app, drawOnly: row.drawOnly, pill: pill, hovered: hovered, space: space,
                            renamingTabID: common.map(\.renamingTabID),
                            splitShowsSide: { preview ? workspace?.secondaryTab != nil : row.windowSplitShowsSide })
+      // Only subscribe to palette accents / highlight when this row actually renders with them; inactive, unhovered
+      // rows with `.none` pill fill draw no palette colour, so Magic colour flips never wake them.
+      let needsAccent = pill.fill == .tint || pill.fill == .hover || activeInList || highlighted || dragged || renaming
+        || attachTarget || pair != nil
+      let needsHighlight = pill.fill == .hover || pill.fill == .grey || row.pressed || pair != nil
+      magicScheme = common?.magicScheme ?? (app.preferences.colorScheme == .magic)
+      if needsAccent {
+        if let inputs {
+          let pal = inputs.palette
+          accent = pal.accent
+          accentAlt = pal.accentAlt
+          neutral = pal.neutralPage != nil
+          neutralPage = pal.neutralPage
+        } else {
+          let palette = app.palette
+          accent = palette.accent
+          accentAlt = palette.accentAlt
+          let selection = palette.neutralSelection
+          neutral = selection != nil
+          neutralPage = selection?.page
+        }
+      }
+      if needsHighlight {
+        frameHighlight = inputs?.frameHighlight ?? app.palette.frameHighlight
+      }
     }
   }
 
@@ -1424,6 +1437,8 @@ final class TwinTabRow: NSView {
       // Dew is unseen takes its new look at once even when the row is laid out only once Dew shows again.
       if shown.faviconActive != oldValue.faviconActive { faviconChangedUnseen = !UnseenRowFade.plays }
       if Self.anchorsActions(shown) != Self.anchorsActions(oldValue) { anchorActions() }
+      // Always sync SlotHand with the current row's hover state (reuse clears SlotHand before a hovered->hovered handoff).
+      slotHand?.setActive(shown.hovered)
       guard shown.hovered != oldValue.hovered else { return }
       for tip in slotTips + actionTips + [titleTip, backAfterTip].compactMap({ $0 }) { tip.rowHoveredChanged() }
     }
@@ -2225,29 +2240,35 @@ final class TwinTabRow: NSView {
   /// The row's own pointer as the pointer moves on it (`TwinPointer` sets the pointing hand as it comes in): the open hand
   /// over the slot's face (`openHandRect`), the pointing hand elsewhere on the pill. A button of the row's (the slot's ←,
   /// the actions, Save) or the rename field under the pointer keeps its own, as SwiftUI's innermost pointer style wins.
-  fileprivate func movedPointer(at windowPoint: NSPoint) {
-    guard let content = window?.contentView else { return }
+  fileprivate func movedPointer(at windowPoint: NSPoint, forceCursorSet: Bool = false) {
+    let point = convert(windowPoint, from: nil)
+    guard bounds.contains(point), let content = window?.contentView else { return }
     let root = content.superview ?? content
     guard let hit = root.hitTest(root.superview?.convert(windowPoint, from: nil) ?? windowPoint) else { return }
-    let own: [NSView?] = [moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton, selectButton, backAfter,
-                          save, renameField]
     var next: NSView? = hit
     while let candidate = next, candidate !== self {
-      if own.contains(where: { $0 === candidate }) || pairHalf?.ownsPointer(candidate) == true { return }
+      if candidate === moreButton || candidate === lockButton || candidate === doneButton || candidate === audioButton
+        || candidate === miniButton || candidate === caretButton || candidate === backButton || candidate === selectButton
+        || candidate === backAfter || candidate === save || candidate === renameField
+        || pairHalf?.ownsPointer(candidate) == true {
+        return
+      }
       next = candidate.superview
     }
     guard next === self else { return }
-    let point = convert(windowPoint, from: nil)
-    (openHandRect?.contains(point) == true ? NSCursor.openHand : NSCursor.pointingHand).set()
+    let desired: NSCursor = openHandRect?.contains(point) == true ? .openHand : .pointingHand
+    if forceCursorSet || NSCursor.current !== desired {
+      desired.set()
+    }
   }
 
   /// `movedPointer` where the pointer is now, without a move (the open hand's rect changed in layout under it). Nothing
   /// while the app isn't active (the slot's tracking area, `.activeInActiveApp`, wouldn't set it either) or another
   /// window is over the pointer.
   private func refreshPointer() {
-    guard NSApp.isActive, let window, window.isVisible,
-          NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return }
-    movedPointer(at: window.mouseLocationOutsideOfEventStream)
+    guard NSApp.isActive, let window, window.isVisible else { return }
+    guard NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return }
+    movedPointer(at: window.mouseLocationOutsideOfEventStream, forceCursorSet: true)
   }
   private var backAfterTip: TwinToolTip?
   private var backAfterShown: Bool?
@@ -2441,9 +2462,11 @@ final class TwinTabRow: NSView {
       return
     }
     let nudge = self.nudge ?? makeNudge()
-    // `.foregroundColor(.primary.opacity(0.8)).colorMultiply(accent)`: the accent in dark mode, black in light.
-    let color = NSColor(cgColor: Self.nudgeColor(accent: shown.sideView ? shown.accentAlt : shown.accent).cgColor(in: appearance))
-    if let color, nudge.textColor != color { nudge.textColor = color }
+    if shows {
+      // `.foregroundColor(.primary.opacity(0.8)).colorMultiply(accent)`: the accent in dark mode, black in light.
+      let color = NSColor(cgColor: Self.nudgeColor(accent: shown.sideView ? shown.accentAlt : shown.accent).cgColor(in: appearance))
+      if let color, nudge.textColor != color { nudge.textColor = color }
+    }
     let ns = nudge.intrinsicContentSize
     let th = title.frame.height
     let block = th + ns.height
@@ -2826,15 +2849,30 @@ extension TwinTabRow: NSTextFieldDelegate {
 }
 
 /// `TwinTabRow`'s pointer as it moves on the row (its open hand over the icon slot).
+/// Its `.mouseMoved` tracking area is attached only while the row is hovered so unhovered rows don't add 30-50
+/// redundant `.mouseMoved` tracking areas to the window.
 @MainActor
 private final class SlotHand: NSResponder {
   private weak var row: TwinTabRow?
+  private var trackingArea: NSTrackingArea?
 
   init(on row: TwinTabRow) {
     self.row = row
     super.init()
-    // Pointer action: none — the pointer's look
-    row.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
+  }
+
+  func setActive(_ active: Bool) {
+    guard let row else { return }
+    if active {
+      guard trackingArea == nil else { return }
+      // Pointer action: none — the pointer's look
+      let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self)
+      row.addTrackingArea(area)
+      trackingArea = area
+    } else if let area = trackingArea {
+      row.removeTrackingArea(area)
+      trackingArea = nil
+    }
   }
 
   @available(*, unavailable)

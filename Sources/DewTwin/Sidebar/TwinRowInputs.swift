@@ -26,18 +26,22 @@ import ObjectiveC
 /// rows read the window's inputs themselves, and read what they show once more on reuse, as before.
 @MainActor @Observable
 final class TwinRowInputs {
-  /// What every page row reads, the same for all of them.
+  /// What every page row reads, the same for all of them (settings, rename and keyboard mode — rare writes).
   struct Common: Equatable {
-    var accent = NSColor.clear
-    var accentAlt = NSColor.clear
-    var frameHighlight = NSColor.clear
-    var neutralPage: NSColor?
     var magicScheme = false
     var onlyColorLoadedTabIcons = false
     var lockedSectionEnabled = false
     var renamingTabID: UUID?
     /// `FullKeyboardAccess.shared.isOn`.
     var keyboardNavigation = false
+  }
+
+  /// Palette accents read only by rows that draw an accent pill, pair, drag/attach outline, rename or active dots.
+  /// Split from `Common` so Magic-mode page colour updates never wake inactive, unhovered rows.
+  struct PaletteColors: Equatable {
+    var accent = NSColor.clear
+    var accentAlt = NSColor.clear
+    var neutralPage: NSColor?
   }
 
   /// The applet and the split (the pill, the shown page, the load fill).
@@ -55,6 +59,8 @@ final class TwinRowInputs {
   }
 
   private(set) var common = Common()
+  private(set) var palette = PaletteColors()
+  private(set) var frameHighlight = NSColor.clear
   private(set) var pane = Pane()
   private(set) var isDragging = false
   private(set) var drag: Drag?
@@ -162,6 +168,8 @@ final class TwinRowInputs {
       }
     }
     if common != now.common { common = now.common }
+    if palette != now.palette { palette = now.palette }
+    if frameHighlight != now.frameHighlight { frameHighlight = now.frameHighlight }
     if pane != now.pane { pane = now.pane }
     let dragEnded = isDragging && !now.isDragging
     if isDragging != now.isDragging { isDragging = now.isDragging }
@@ -177,25 +185,24 @@ final class TwinRowInputs {
   }
 
   /// The sources, read as `TwinTabRow.Shown` reads them.
-  private static func sources(_ app: AppState) -> (common: Common, pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool,
+  private static func sources(_ app: AppState) -> (common: Common, palette: PaletteColors, frameHighlight: NSColor,
+                                                   pane: Pane, isDragging: Bool, drag: Drag?, hoveringCleanUp: Bool,
                                                    attachTargetID: UUID?) {
-    let palette = app.palette
+    let appPalette = app.palette
     var common = Common()
-    common.accent = palette.accent
-    common.accentAlt = palette.accentAlt
-    common.frameHighlight = palette.frameHighlight
-    common.neutralPage = palette.neutralSelection?.page
     common.magicScheme = app.preferences.colorScheme == .magic
     common.onlyColorLoadedTabIcons = app.preferences.onlyColorLoadedTabIcons
     common.lockedSectionEnabled = app.preferences.lockedSectionEnabled
     common.renamingTabID = app.sidebar.renamingTabID
     common.keyboardNavigation = FullKeyboardAccess.shared.isOn
+    let palette = PaletteColors(accent: appPalette.accent, accentAlt: appPalette.accentAlt, neutralPage: appPalette.neutralSelection?.page)
+    let frameHighlight = appPalette.frameHighlight
     let pane = Pane(appletOpen: app.activeApplet != nil, splitShowsSide: app.splitScreenShowsSideTab)
     let session = app.sidebar.tabDrag
     let drag = session.map {
       Drag(lit: $0.draggedPosition != nil && ($0.attachTarget == nil || TabRowView.pairHoldKeepsSlotLit), subTab: $0.draggedIsSubTab)
     }
-    return (common, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
+    return (common, palette, frameHighlight, pane, app.sidebar.isDragging, drag, app.sidebar.hoveringCleanUp, session?.attachTarget?.id)
   }
 }
 

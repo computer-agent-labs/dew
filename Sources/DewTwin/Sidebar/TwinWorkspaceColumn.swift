@@ -58,10 +58,13 @@ final class TwinWorkspaceColumn: NSView {
     /// `SidebarUIState.dropFramesLive`: a drag is on (or `DEW_DROP_FRAMES_ALWAYS=1`), so the drop frames follow.
     var framesLive = false
     var plusColors = NewWorkspaceTile.Colors()
+    /// Selection tile colour while a workspace tile is dragged, so an unselected tile becoming a placeholder paints
+    /// cleanly on frame 1 without reading `app.palette` inside `layout()`.
+    var placeholderTileColor: NSColor?
 
     init() {}
 
-    @MainActor init(_ app: AppState) {
+    @MainActor init(_ app: AppState, plusHovered: Bool = false) {
       // The workspaces this window's sidebar draws (`app.drawnWorkspaces`: the visible ones, the person's then Dew's own).
       let visible = app.drawnWorkspaces
       let unprojected = visible.filter { !$0.isSpecial }
@@ -74,7 +77,13 @@ final class TwinWorkspaceColumn: NSView {
       plusLit = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
       sidebarDragging = app.sidebar.isDragging
       framesLive = app.sidebar.dropFramesLive
-      plusColors = NewWorkspaceTile.Colors(app.palette)
+      // Only subscribe to palette colours when the "+" chip or pulse glyph actually renders with them.
+      if plusHovered || plusLit || self.unprojected.isEmpty {
+        plusColors = NewWorkspaceTile.Colors(app.palette)
+      }
+      if dragging != nil {
+        placeholderTileColor = app.palette.neutralSelection?.tile ?? app.palette.accentTileSelection
+      }
     }
   }
 
@@ -116,17 +125,28 @@ final class TwinWorkspaceColumn: NSView {
     HintAnchors.tag(column, .workspaceRow)
     column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
+    plus.onHoverChanged = { [weak self] _ in
+      self?.restartObservation()
+    }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
       guard let self else { return [] }
       let has = self.app.drawnWorkspaces.contains { !$0.isSpecial }
       return [DewToolTip("\(has ? "New" : "Create your first") workspace", shortcut: self.app.keycaps(.createWorkspace))]
     }
-    shown = Shown(app)
+    shown = Shown(app, plusHovered: plus.isHovering)
     sync()
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
+    startObservation()
+  }
+
+  private func startObservation() {
+    observation?.cancel()
+    observation = TwinObservation(value: { [weak self] in
+      guard let self else { return Shown() }
+      return Shown(self.app, plusHovered: self.plus.isHovering)
+    }, onChange: { [weak self] next, _ in
       guard let self else { return }
       let wasLive = self.shown.framesLive
-      self.shown = Shown(self.app)
+      self.shown = next
       // A drag starts: every frame is written once, moved or not (today's `onChange(of: live ? frame : nil)` sees nil
       // become the frame), then they follow.
       if self.shown.framesLive, !wasLive {
@@ -136,6 +156,21 @@ final class TwinWorkspaceColumn: NSView {
       self.sync()
       self.needsLayout = true
     })
+  }
+
+  private func restartObservation() {
+    let next = Shown(app, plusHovered: plus.isHovering)
+    let wasLive = shown.framesLive
+    if next != shown {
+      shown = next
+      if shown.framesLive, !wasLive {
+        writeAllOnce = true
+        scheduleDropFrames()
+      }
+      sync()
+      needsLayout = true
+    }
+    startObservation()
   }
 
   /// Outside layout, after each change: a tile made for each new workspace (its observations start here, not inside
@@ -221,6 +256,7 @@ final class TwinWorkspaceColumn: NSView {
       }
       if tile.number != number { tile.number = number; tile.needsLayout = true }
       tile.isPlaceholder = shown.dragging == id
+      tile.placeholderColor = tile.isPlaceholder ? shown.placeholderTileColor : nil
     }
     // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the scrolling VStack's −3 cancels the first one's,
     // so the first tile's top is the column's (the visible part's top: `workspaceListViewport`, which tests centre on).
@@ -254,10 +290,28 @@ final class TwinWorkspaceColumn: NSView {
       bottom -= Metrics.workspaceTilePitch
       place(id, special: true, y: bottom + 3)
     }
-    scheduleDropFrames()
+    if needsDropFrameRegistration { scheduleDropFrames() }
   }
 
   private var dropFramesPending = false
+  /// Regular workspace IDs last written to `dropFrames.scrollingWorkspaceIDs`.
+  private var reportedScrollingIDs: Set<UUID>?
+
+  /// Avoids posting a `DispatchQueue.main.async` wakeup on every steady-state layout (palette flips, page switches,
+  /// sidebar resize) when no drag is live and every visible target is already registered.
+  private var needsDropFrameRegistration: Bool {
+    guard !isHidden, window != nil else { return false }
+    if shown.framesLive || writeAllOnce { return true }
+    if reportedViewport == nil { return true }
+    if plus.isHidden {
+      if reportedPlus != nil { return true }
+    } else if reportedPlus == nil {
+      return true
+    }
+    if reportedScrollingIDs != Set(shown.regular) { return true }
+    for (id, tile) in tiles where tile.superview != nil && reportedTiles[id] == nil { return true }
+    return false
+  }
 
   /// The drop frames go to the drag controller just after this layout, not inside it (`dropFrames` is app state:
   /// reading it to write it would join AppKit's layout tracking), as today's geometry readers' `onChange` write them.
@@ -283,6 +337,7 @@ final class TwinWorkspaceColumn: NSView {
     reportedTiles = [:]
     reportedViewport = nil
     reportedPlus = nil
+    reportedScrollingIDs = nil
   }
 
   /// The drag controller's targets (WorkspaceTileButton's, WorkspaceListView's and NewWorkspaceButton's geometry
@@ -315,6 +370,7 @@ final class TwinWorkspaceColumn: NSView {
       changed = true
     }
     let scrolling = Set(shown.regular)
+    reportedScrollingIDs = scrolling
     if frames.scrollingWorkspaceIDs != scrolling {
       frames.scrollingWorkspaceIDs = scrolling
       changed = true
@@ -380,7 +436,20 @@ final class TwinWorkspaceColumn: NSView {
     /// ⌘ held: the number ⌘ and it takes (1…9).
     var number: Int?
     /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
-    var isPlaceholder = false { didSet { if isPlaceholder != oldValue { needsLayout = true } } }
+    var isPlaceholder = false {
+      didSet {
+        guard isPlaceholder != oldValue else { return }
+        // `TwinWorkspaceColumn.layout()` updates `isPlaceholder`; defer observation refresh outside layout.
+        localObserveLater.startSoon { [weak self] in
+          guard let self else { return }
+          self.refreshForLocalState()
+          self.needsLayout = true
+        }
+        needsLayout = true
+      }
+    }
+    var placeholderColor: NSColor?
+    private let localObserveLater = TwinObserveLater()
     /// Made since the column last laid out (it fades in at its place).
     var isNew = false
     private var mouseDownPoint: CGPoint?
@@ -463,20 +532,52 @@ final class TwinWorkspaceColumn: NSView {
         // person is lit, not grayed.
         grayedOut = workspace.isGrayedOut && !workspace.agentsNeedYou
         glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
-        glyphInk = SpecialWorkspaceGlyph.ink(for: workspace, accent: app.palette.accent)
+        glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: workspace, accent: app.palette.accent) : .clear
         let icon: WorkspaceIcon = workspace.workspaceIcon
         workspaceIcon = icon
         loaded = TwinWorkspaceIcon.loadedImage(icon)
         elsewhere = app.isShownInAnotherWindow(workspace)
+        // Subscribe only to palette colours this tile actually draws, so Magic palette flips never wake idle tiles.
+        let needsTile = selected || dropTarget || tile.isPlaceholder
+        let needsHighlight = tile.hovering && !sidebarDragging && !needsTile
+        let hasCornerBadge = isPrivate && !incognitoIcon
+        let needsAccent = showBadge || agentsNeedYou || hasCornerBadge
+        let needsBackground = agentsNeedYou || hasCornerBadge
         let palette = app.palette
-        self.tile = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
-        frameHighlight = palette.frameHighlight
-        accent = palette.accent
-        background = palette.background
+        if needsTile {
+          self.tile = palette.neutralSelection?.tile ?? palette.accentTileSelection
+        }
+        if needsHighlight { frameHighlight = palette.frameHighlight }
+        if needsAccent { accent = palette.accent }
+        if needsBackground { background = palette.background }
       }
     }
 
     private var shown = Shown()
+
+    private func startObservations() {
+      labelWatch?.cancel()
+      labelWatch = TwinObservation(value: { [weak self] in self?.workspace.displayTitle ?? "" }, onChange: { [weak self] title, _ in
+        self?.setAccessibilityLabel(title)
+      })
+      observation?.cancel()
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, onChange: { [weak self] next, _ in
+        guard let self else { return }
+        self.shown = next
+        self.needsLayout = true
+      })
+    }
+
+    private func refreshForLocalState() {
+      let next = Shown(self)
+      if next != shown { shown = next }
+      observation?.cancel()
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, onChange: { [weak self] next, _ in
+        guard let self else { return }
+        self.shown = next
+        self.needsLayout = true
+      })
+    }
 
     init(app: AppState, workspace: Workspace) {
       let launchTally = TwinLaunchTally.begin()
@@ -523,17 +624,8 @@ final class TwinWorkspaceColumn: NSView {
       // On the tile, the clickable element a client outside the app finds and presses (today's id on the tile's Button);
       // the ⌘ switcher's copy has none (`isSidebarTile`).
       setAccessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
-      // Its name to accessibility follows a rename.
-      labelWatch = TwinObservation(value: { [weak self] in self?.workspace.displayTitle ?? "" }, changed: { [weak self] _ in
-        guard let self else { return }
-        self.setAccessibilityLabel(self.workspace.displayTitle)
-      })
       shown = Shown(self)
-      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
-        guard let self else { return }
-        self.shown = Shown(self)
-        self.needsLayout = true
-      })
+      startObservations()
     }
 
     @available(*, unavailable)
@@ -557,7 +649,7 @@ final class TwinWorkspaceColumn: NSView {
       let selected = shown.selected
       let dropTarget = shown.dropTarget
       let hovered = hovering && !shown.sidebarDragging
-      let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
+      let color = isPlaceholder ? (placeholderColor ?? shown.tile) : (selected || dropTarget ? shown.tile : shown.frameHighlight)
       TwinShapes.fill(fill, bounds, radius: 10)
       fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
@@ -748,6 +840,7 @@ final class TwinWorkspaceColumn: NSView {
     // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       hovering = true
+      refreshForLocalState()
       needsLayout = true
     }
 
@@ -755,12 +848,17 @@ final class TwinWorkspaceColumn: NSView {
     func resetHover() {
       guard hovering else { return }
       hovering = false
+      // May run inside `TwinWorkspaceSwitcherHUD.layout()`: defer observation refresh outside layout.
+      localObserveLater.startSoon { [weak self] in
+        self?.refreshForLocalState()
+      }
       needsLayout = true
     }
 
     // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) {
       hovering = false
+      refreshForLocalState()
       needsLayout = true
     }
 
@@ -859,6 +957,9 @@ final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
   /// Called as the pointer first comes onto it (a tooltip made on first hover), then dropped.
   var onFirstHover: ((NSEvent) -> Void)?
+  /// Called when pointer hover toggles so `TwinWorkspaceColumn` only subscribes to palette colours while needed.
+  var onHoverChanged: ((Bool) -> Void)?
+  var isHovering: Bool { hovering }
 
   /// The palette's colours it draws in.
   struct Colors: Equatable {
@@ -988,6 +1089,7 @@ final class NewWorkspaceTile: NSView {
   // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     hovering = true
+    onHoverChanged?(true)
     needsLayout = true
     if let first = onFirstHover {
       onFirstHover = nil
@@ -995,7 +1097,11 @@ final class NewWorkspaceTile: NSView {
     }
   }
   // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    onHoverChanged?(false)
+    needsLayout = true
+  }
   /// A SwiftUI `Button`: VoiceOver's press runs it.
   override func accessibilityPerformPress() -> Bool {
     guard let action else { return false }

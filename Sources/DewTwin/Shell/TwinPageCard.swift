@@ -45,9 +45,20 @@ final class TwinPageCard: NSView {
     // Hidden (at once, or at the fade's end): a hold not ended by a fade ends now (stored values only: the root hides it
     // in its layout pass).
     if !leaving, held.any { settle() }
+    if pane == .side {
+      visualObserveLater.cancel()
+      pauseVisualObservations()
+    }
   }
   override func viewDidUnhide() {
     super.viewDidUnhide()
+    if pane == .side {
+      // Start outside AppKit's layout pass (`viewDidUnhide` can run inside `TwinRootView.layoutShell`, port rule 1).
+      visualObserveLater.startSoon { [weak self] in
+        guard let self, !self.isHiddenOrHasHiddenAncestor else { return }
+        self.resumeVisualObservations()
+      }
+    }
     // Shown again: the root's next pass places the card, which makes the page it held back while hidden (`attach`).
     superview?.needsLayout = true
   }
@@ -259,7 +270,7 @@ final class TwinPageCard: NSView {
     var away: Bool { miniWindow || fullscreenWindow }
   }
 
-  private struct CoverInputs {
+  private struct CoverInputs: Equatable {
     var hold: AppState.PresentationHold?
     var fades: Bool
     var background: NSColor?
@@ -271,12 +282,12 @@ final class TwinPageCard: NSView {
     var pageID: UUID?
   }
 
-  private struct EdgeInputs {
+  private struct EdgeInputs: Equatable {
     var typing: Bool
     var accent: NSColor?
   }
 
-  private struct HaloInputs {
+  private struct HaloInputs: Equatable {
     var tabID: UUID?
     var shows = false
     var fieldFocused = false
@@ -317,18 +328,6 @@ final class TwinPageCard: NSView {
     addSubview(drawerLayer, positioned: .above, relativeTo: reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
-    coverObservation = TwinObservation(value: { [weak self] in
-      var r = TwinReads()
-      guard let self else { return r }
-      r.add(self.app.presentationHold)
-      r.add(self.app.presentationRevealFades)
-      r.add(self.app.palette.background)
-      return r
-    }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.coverInputs = self.readCoverInputs()
-      self.updateCover()
-    })
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
@@ -339,59 +338,113 @@ final class TwinPageCard: NSView {
       self.updatePage(animated: motion != nil)
     })
     page = readPageInputs()
+    startVisualObservations()
+  }
+
+  private var visualObservationsPaused = false
+  private let visualObserveLater = TwinObserveLater()
+
+  private func startVisualObservations() {
+    visualObservationsPaused = false
+    coverObservation?.cancel()
+    coverObservation = TwinObservation(value: { [weak self] in
+      self?.readCoverInputs() ?? CoverInputs(hold: nil, fades: true, background: nil)
+    }, onChange: { [weak self] next, _ in
+      guard let self else { return }
+      self.coverInputs = next
+      self.updateCover()
+    })
     // The band's tint, re-measured from the page while it runs, and the page it's for: laid out again only when it's
     // another tint or another page (today's `ToolbarBandFill` takes the page on every update: a page after another of the
     // same tint is the band's page, so its first re-tint fades, as within a page).
+    bandObservation?.cancel()
     bandObservation = TwinObservation(value: { [weak self] () -> BandWatch in
       guard let self else { return BandWatch() }
       let tint = self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
       return BandWatch(tint: tint, pageID: self.liveTab?.id)
-    }, changed: { [weak self] _ in
+    }, onChange: { [weak self] next, _ in
       guard let self else { return }
+      let nextTint = next.tint ?? self.readTint()
       guard !self.holdsChange() else {
-        self.held.band = (self.readTint(), self.liveTab?.id)
+        self.held.band = (nextTint, next.pageID)
         return
       }
-      self.tint = self.readTint()
-      self.updateBand(pageID: self.liveTab?.id)
+      self.tint = nextTint
+      self.updateBand(pageID: next.pageID)
     })
     tint = readTint()
-    prePaintObservation = TwinObservation(value: { [weak self] in self?.app.palette.titleBar }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.page.titleBar = self.app.palette.titleBar
-      self.prePaint?.color = self.app.palette.titleBar
-    })
+    if prePaint != nil || (page.tab != nil && !page.startedFirstLoad) {
+      page.titleBar = app.palette.titleBar
+      startPrePaintObservation()
+    }
+    edgesObservation?.cancel()
     edgesObservation = TwinObservation(value: { [weak self] in
-      var r = TwinReads()
-      r.add(TypingLook.current == .ring ? self?.isTyping : false)
-      r.add(self?.app.palette.accent)
-      return r
-    }, changed: { [weak self] _ in
+      self?.readEdgeInputs() ?? EdgeInputs(typing: false, accent: nil)
+    }, onChange: { [weak self] next, _ in
       guard let self else { return }
-      self.edgeInputs = self.readEdgeInputs()
+      self.edgeInputs = next
       self.updateEdges()
     })
     coverInputs = readCoverInputs()
     edgeInputs = readEdgeInputs()
     if halo != nil {
       // Its own observation (PaneTypingHalo's own small body): a focus change runs only this, not the card's edges.
+      haloObservation?.cancel()
       haloObservation = TwinObservation(value: { [weak self] in
-        var r = TwinReads()
-        guard let self else { return r }
-        let i = self.readHaloInputs()
-        r.add(i.tabID)
-        r.add(i.shows)
-        r.add(i.fieldFocused)
-        r.add(i.accent)
-        r.add(i.look.peakOpacity)
-        return r
-      }, changed: { [weak self] _ in
+        self?.readHaloInputs() ?? HaloInputs()
+      }, onChange: { [weak self] next, _ in
         guard let self else { return }
-        self.haloInputs = self.readHaloInputs()
+        self.haloInputs = next
         self.updateHalo()
       })
       haloInputs = readHaloInputs()
     }
+  }
+
+  private func pauseVisualObservations() {
+    guard !visualObservationsPaused else { return }
+    visualObservationsPaused = true
+    // Keep `coverObservation`, `bandObservation` and `edgesObservation` live so reopening a side card never draws a
+    // stale tint, light/dark fade or typing ring; pause only the pre-paint and halo observers while hidden.
+    prePaintObservation?.cancel(); prePaintObservation = nil
+    haloObservation?.cancel(); haloObservation = nil
+  }
+
+  private func resumeVisualObservations() {
+    guard visualObservationsPaused else { return }
+    visualObservationsPaused = false
+    if prePaint != nil || (page.tab != nil && !page.startedFirstLoad) {
+      let titleBar = app.palette.titleBar
+      page.titleBar = titleBar
+      prePaint?.color = titleBar
+      startPrePaintObservation()
+    }
+    if halo != nil {
+      haloObservation?.cancel()
+      haloObservation = TwinObservation(value: { [weak self] in
+        self?.readHaloInputs() ?? HaloInputs()
+      }, onChange: { [weak self] next, _ in
+        guard let self else { return }
+        self.haloInputs = next
+        self.updateHalo()
+      })
+      haloInputs = readHaloInputs()
+    }
+    updateHalo()
+  }
+
+  private func startPrePaintObservation() {
+    guard prePaintObservation == nil, !visualObservationsPaused else { return }
+    prePaintObservation = TwinObservation(value: { [weak self] in self?.app.palette.titleBar }, onChange: { [weak self] next, _ in
+      guard let self else { return }
+      self.page.titleBar = next
+      self.prePaint?.color = next ?? .clear
+    })
+  }
+
+  private func stopPrePaintObservation() {
+    prePaintObservation?.cancel()
+    prePaintObservation = nil
   }
 
   @available(*, unavailable)
@@ -438,23 +491,39 @@ final class TwinPageCard: NSView {
   }
 
   private func readCoverInputs() -> CoverInputs {
-    CoverInputs(hold: app.presentationHold, fades: app.presentationRevealFades, background: app.palette.background)
+    let hold = app.presentationHold
+    let fades = app.presentationRevealFades
+    // Only subscribe to `palette.background` while a presentation hold without its own cover colour is active.
+    let background: NSColor? = (hold != nil && hold?.cover == nil) ? app.palette.background : nil
+    return CoverInputs(hold: hold, fades: fades, background: background)
   }
 
   /// The held ring only with `DEW_TYPING_LOOK=ring` (PaneCard's `typing`): by default the edges don't read the focus.
   private func readEdgeInputs() -> EdgeInputs {
-    EdgeInputs(typing: TypingLook.current == .ring && isTyping, accent: app.palette.accent)
+    let typing = TypingLook.current == .ring && isTyping
+    return EdgeInputs(typing: typing, accent: typing ? app.palette.accent : nil)
   }
 
   /// PaneTypingHalo's reads, in its order: the look's setting and pane first, then the field's focus.
+  /// Always keep `fieldFocused` tracked so disabling/re-enabling the indicator or switching split-pane focus never
+  /// resets `TypingHaloView.wasFocused` and triggers a false pulse; skip `palette.accent` / `resolvedColorScheme` when
+  /// not showing (preserving the last look/accent while a pulse fades out) so non-focused panes never wake on Magic
+  /// palette flips.
   private func readHaloInputs() -> HaloInputs {
     let tab = liveTab
     var i = HaloInputs()
     i.tabID = tab?.id
-    i.shows = app.showsTypingIndicator && Self.isFocusedPane(tab)
+    let showsIndicator = app.showsTypingIndicator
+    let shows = showsIndicator && Self.isFocusedPane(tab)
+    i.shows = shows
     i.fieldFocused = tab?.liveState.isEditableFocused == true
-    i.accent = app.palette.accent
-    i.look = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
+    if shows {
+      i.accent = app.palette.accent
+      i.look = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
+    } else {
+      i.accent = haloInputs.accent
+      i.look = haloInputs.look
+    }
     return i
   }
 
@@ -531,6 +600,7 @@ final class TwinPageCard: NSView {
       page.tab = tab
       page.startedFirstLoad = false
       page.titleBar = app.palette.titleBar
+      startPrePaintObservation()
       showPrePaint(tab)
     }
     attach.update(tab, runtime: app.runtime, owned: true, frame: contentInClip, containerSize: bounds.size, animated: false) { b in
@@ -1049,6 +1119,7 @@ final class TwinPageCard: NSView {
     if let view = prePaint {
       view.removeFromSuperview()
       prePaint = nil
+      stopPrePaintObservation()
     }
   }
 
@@ -1058,12 +1129,22 @@ final class TwinPageCard: NSView {
     guard tab != nil, !page.startedFirstLoad else {
       prePaint?.removeFromSuperview()
       prePaint = nil
+      stopPrePaintObservation()
       return
     }
     let view = prePaint ?? {
       let view = TwinPrePaintCover()
       addSubview(view, positioned: .above, relativeTo: container)
       prePaint = view
+      if prePaintObservation == nil, !visualObservationsPaused {
+        visualObserveLater.startSoon { [weak self] in
+          guard let self, self.prePaint != nil, !self.visualObservationsPaused else { return }
+          let titleBar = self.app.palette.titleBar
+          self.page.titleBar = titleBar
+          self.prePaint?.color = titleBar
+          self.startPrePaintObservation()
+        }
+      }
       return view
     }()
     if let titleBar = page.titleBar { view.color = titleBar }
@@ -1164,12 +1245,23 @@ final class TwinPageCard: NSView {
     // What it shows from now (or once the hold ends) is what it compares the next change with (`TwinObservation.resync`).
     defer { observation?.resync() }
     guard !holdsChange() else {
-      held.page = readPageInputs()
+      let heldPage = readPageInputs()
+      held.page = heldPage
+      if heldPage.tab != nil, !heldPage.startedFirstLoad { startPrePaintObservation() }
       return
     }
     let incoming = readPageInputs()
     let comesIn = incoming.tab !== page.tab
     page = incoming
+    if pane == .side, !isHiddenOrHasHiddenAncestor, visualObservationsPaused, incoming.tab != nil {
+      visualObserveLater.cancel()
+      resumeVisualObservations()
+    }
+    if incoming.tab != nil, !incoming.startedFirstLoad {
+      startPrePaintObservation()
+    } else {
+      stopPrePaintObservation()
+    }
     // Another page comes in while the root lays out this turn (a workspace switch, which may move the page's top too: the
     // top bar docked on one and floating on the other): it joins at the root's `place`, at the frame of the layout it
     // comes in with, as today's BrowserHostView is updated after SwiftUI's layout. Shown here, it joined at the old
