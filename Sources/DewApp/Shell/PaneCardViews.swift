@@ -469,6 +469,10 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// Optional hook for AppKit-twin panes (`TwinPageCard`) to dismiss their pre-paint cover synchronously on first load.
   var onHidePreFirstLoadCover: (@MainActor (UUID) -> Void)?
 
+  /// The page's size in the layout `show` was given: where its container's motion (a spring, its last frames a fraction
+  /// of a point off) ends.
+  var layoutPageSize: CGSize { pageSize(in: targetSize ?? bounds.size) }
+
   var currentPageSize: CGSize {
     CGSize(width: max(0, bounds.width - pageInsets.left - pageInsets.right),
            height: max(0, bounds.height - pageInsets.top - pageInsets.bottom))

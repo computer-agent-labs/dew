@@ -34,12 +34,15 @@ extension AppState {
     return widest + 2 * PopupCardMetrics.margin + sidePageInset(side)
   }
 
-  /// How much narrower the side page is than the panel (the window's margin, the card's edge): read off the page while
-  /// the panel is at the person's width and settled, kept for while it's grown (`sidePageInsetSeen`).
+  /// How much narrower the side page is than the panel (the window's margin, the card's edge): read off the page's
+  /// layout while the panel is at the person's width, kept for while it's grown (`sidePageInsetSeen`). The layout's, not
+  /// the page's own: a card that came up as the pane's spring ended read a point off (199 of a 200 pt panel), and the
+  /// panel grew a point short of its card.
   private func sidePageInset(_ side: BrowserTab) -> CGFloat {
     if rightPanel.temporaryWidth == nil, rightPanel.width == rightPanel.contentWidth,
-       let page = runtime.browser(for: side)?.view, page.window != nil {
-      let inset = rightPanel.width - page.bounds.width
+       let page = runtime.browser(for: side)?.view, page.window != nil,
+       let container = page.superview as? BrowserContainerView {
+      let inset = rightPanel.width - container.layoutPageSize.width
       if inset >= 0, inset <= 4 * ShellGeometry.margin { sidePageInsetSeen = inset }
     }
     return sidePageInsetSeen ?? (isFullScreen && focus.focusMode ? 0 : ShellGeometry.margin) + 2
