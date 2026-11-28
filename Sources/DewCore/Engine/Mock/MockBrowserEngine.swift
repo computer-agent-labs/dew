@@ -1165,6 +1165,8 @@ public final class MockPermissionRequest: PermissionRequest {
   public let kinds: Set<PermissionKind>
   /// What a test says the engine can grant once (`PermissionRequest.canAllowOnce`).
   public var canAllowOnce = false
+  /// The page that asks, when it isn't the requesting origin's (`PermissionRequest.pageURL`).
+  public var pageURL: URL?
   public private(set) var decision: PermissionDecision?
   public private(set) var remembered = false
   /// Answered by Dew with nobody looking (`dismissUnseen`): a dismissal that doesn't count toward the site's block.

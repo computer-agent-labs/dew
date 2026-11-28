@@ -215,6 +215,12 @@ public final class TabRuntime {
   private var activeDownloads: [Int: any DownloadItem] = [:]
   /// Popup browsers (modal) keyed by browser id → source tab id.
   private var popups: [BrowserID: UUID] = [:]
+  /// When to offer "Allow third-party cookies on this site". The days it showed per site are kept
+  /// (never a private page's).
+  private lazy var cookieNudge = ThirdPartyCookieNudge(shownAt: savedCookieNudges())
+  /// The page each pop-up came from, for the nudge, until the pop-up's browser closes (`popups` can go first: a pop-up
+  /// closing itself is let go by `closePopup`).
+  private var cookieNudgePopups: [BrowserID: UUID] = [:]
   private var popupHandles: [BrowserID: any BrowserHandle] = [:] {
     didSet {
       guard let onPopupGone else { return }
@@ -1453,11 +1459,13 @@ public final class TabRuntime {
   }
   /// A crashed page reloads as `reloadCrashed` does (in place; a crash within `crashRetryWindow` of it is a crash again);
   /// a page stuck since its last report (its card showing, or waited on), as the card's Reload does (a plain reload can't
-  /// commit in the stuck renderer).
-  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false, startsHidden: Bool? = nil) {
+  /// commit in the stuck renderer). `byPerson`: the person's own reload (⌘R, the reload button), which the third-party
+  /// cookie nudge counts (`ThirdPartyCookieNudge`); Dew's own reloads (a sign-in's, a setting's) don't.
+  public func reload(_ tab: BrowserTab, ignoringCache: Bool = false, startsHidden: Bool? = nil, byPerson: Bool = false) {
     if tab.liveState.trouble == .notResponding || hangSpells[tab.id] != nil { reloadUnresponsivePage(tab); return }
     if tab.liveState.isCrashed, browsers[tab.id] != nil { reloadCrashed(tab); return }
     crashReloads[tab.id] = nil
+    if byPerson { cookieNudge.reloaded(page: tab.id, at: Date()) }
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
     guard let b = browsers[tab.id] else { ensureBrowser(for: tab, startsHidden: hidden); return }
     // A page whose browser is in another cookie jar than its workspace's (moved from a workspace
@@ -1553,6 +1561,9 @@ public final class TabRuntime {
     postedPopups.remove(id)
     pendingPosts[id] = nil
     popupLocks[id] = nil
+    // The page sees its pop-up gone now (`window.closed`) and may ask for its cookies at once: the nudge counts the close
+    // here, before the browser's own close comes (`didClose`).
+    if let sourceID = cookieNudgePopups.removeValue(forKey: id) { cookieNudge.popupClosed(page: sourceID, at: Date()) }
     guard let sourceID = popups.removeValue(forKey: id) else { return }
     popupHandles[id] = nil
     findTab(sourceID)?.liveState.forgetPopup(id)
@@ -2308,6 +2319,53 @@ public final class TabRuntime {
         browser.setUserAgentOverride(wanted) { [weak browser] in browser?.reload(ignoringCache: false) }
       }
     }
+  }
+
+  // MARK: Third-party cookies per site (patch 0054)
+
+  /// Third-party cookies on `site`'s site changed: its open pages reload, so their frames see it.
+  public func reloadPages(onSiteOf site: URL) {
+    guard let host = SiteMatching.host(of: site) else { return }
+    let target = SiteMatching.registrableSite(of: host)
+    for (id, _) in browsers {
+      guard let tab = findTab(id), let tabHost = SiteMatching.host(of: tab.url),
+            SiteMatching.registrableSite(of: tabHost) == target else { continue }
+      reload(tab)
+    }
+  }
+
+  /// A frame of `browser`'s page was refused its cookies: offer to allow them on the page's site when the refusal looks
+  /// like a broken sign-in (`ThirdPartyCookieNudge`): a toast with the one action, which allows them and reloads.
+  /// Refusals that reached a page, and the last one's reason (diagnostics, E2E).
+  public private(set) var storageAccessRefusalsSeen = 0
+  public private(set) var lastStorageAccessRefusal: StorageAccessRefusal?
+
+  fileprivate func storageAccessRefused(_ browser: any BrowserHandle, topLevelSite: String, reason: StorageAccessRefusal) {
+    storageAccessRefusalsSeen += 1
+    lastStorageAccessRefusal = reason
+    guard let tab = tab(for: browser), let url = browsers[tab.id]?.state.url ?? tab.url, let host = SiteMatching.host(of: url),
+          engine.supportsThirdPartyCookiesPerSite, !engine.areThirdPartyCookiesAllowed(onSite: url, profile: browser.profile),
+          let trigger = cookieNudge.refused(page: tab.id, site: topLevelSite, reason: reason, at: Date()) else { return }
+    if !isPrivate(tab) { saveCookieNudges(cookieNudge.shownAt) }
+    let copy = ThirdPartyCookieNudge.copy(trigger, host: SiteMatching.registrableSite(of: host))
+    let profile = browser.profile
+    actions.fx.present(toast: ActionToast(title: copy.title, subtitle: copy.text, icon: "eye.slash", sticky: true, actionTitle: copy.action) { [weak self] in
+      guard let self else { return }
+      self.engine.setThirdPartyCookies(true, onSite: url, profile: profile)
+      self.reloadPages(onSiteOf: url)
+    })
+  }
+
+  private static let cookieNudgeKey = "thirdPartyCookieNudgeShown"
+
+  private func savedCookieNudges() -> [String: Date] {
+    let saved = preferences.store.dictionary(forKey: Self.cookieNudgeKey) as? [String: Double] ?? [:]
+    return saved.mapValues { Date(timeIntervalSince1970: $0) }.filter { Date().timeIntervalSince($0.value) < ThirdPartyCookieNudge.quietPeriod }
+  }
+
+  private func saveCookieNudges(_ shown: [String: Date]) {
+    let recent = shown.filter { Date().timeIntervalSince($0.value) < ThirdPartyCookieNudge.quietPeriod }
+    preferences.store.set(recent.mapValues(\.timeIntervalSince1970), forKey: Self.cookieNudgeKey)
   }
 
   // MARK: Camera / microphone from a site's row
@@ -3352,14 +3410,17 @@ public final class TabRuntime {
     let url = child.state.url ?? URL(string: "about:blank")!
     let authorizing = authorizationOpens.remove(registeredID(of: browser)) != nil
       || disposition == .newForegroundTab && LeftoverPages.isAuthorizationPage(url)
+    let byClick = clickedOpens.remove(registeredID(of: browser)) != nil
     // A click of the person's on a link of a page (not a sign-in's window, nor a page opening one by itself).
-    let clicked = clickedOpens.remove(registeredID(of: browser)) != nil && !authorizing && source != nil
+    let clicked = byClick && !authorizing && source != nil
     if let source, opensInPeek(disposition, from: browser, source: source) {
       // An identity provider's sign-in (Google's account picker) shows in the sign-in pop-up, as a site's own would,
       // followed as a Peek is: signed in, it closes and its page is signed in.
       if authorizing {
         didOpenChild(browser, child: child, disposition: .newPopup, features: features)
         guard popups[registeredID(of: child)] != nil else { return }
+        // A sign-in pop-up as a page's own is: patch 0054's login pop-up rule (the engine arms only pop-up windows).
+        if byClick, let opener = browser.state.url ?? source.url { child.watchAsLoginPopup(openedFrom: opener) }
         signInLinkPopups.insert(registeredID(of: child))
         followSignIn(child, openedBy: source, isPopup: false, followsOwnSite: true)
         return
@@ -3378,6 +3439,7 @@ public final class TabRuntime {
     case .newPopup:
       guard let source else { fallthrough }
       popups[child.id] = source.id
+      cookieNudgePopups[child.id] = source.id
       popupHandles[child.id] = child
       child.delegate = delegateProxy
       source.liveState.popupBrowserID = child.id
@@ -3589,6 +3651,7 @@ public final class TabRuntime {
     signedInPages[registered] = nil
     peekFinds[registered] = nil
     forgetCertificateWarning(registered)
+    if let sourceID = cookieNudgePopups.removeValue(forKey: registered) { cookieNudge.popupClosed(page: sourceID, at: Date()) }
     if let sourceID = popups.removeValue(forKey: registered) {
       popupHandles[registered] = nil
       findTab(sourceID)?.liveState.forgetPopup(registered)
@@ -3598,6 +3661,7 @@ public final class TabRuntime {
     guard let id = tabIDByBrowser.removeValue(forKey: registered) else { return }
     if browsers[id]?.id == browser.id {
       browsers[id] = nil
+      cookieNudge.forget(page: id)
       editableTabs.remove(id)
       typedTabs.remove(id)
       hiddenSince[id] = nil
@@ -4462,6 +4526,10 @@ public final class TabRuntime {
     }
     func browserDidRequestClose(_ browser: any BrowserHandle) { runtime?.requestClose(browser) }
     func browserDidClose(_ browser: any BrowserHandle) { runtime?.didClose(browser) }
+    func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+                 reason: StorageAccessRefusal) {
+      runtime?.storageAccessRefused(browser, topLevelSite: topLevelSite, reason: reason)
+    }
     func browser(_ browser: any BrowserHandle, didReceiveScriptMessage name: String, body: String, origin: URL?, isMainFrame: Bool) {
       guard let runtime else { return }
       guard let tab = runtime.tab(for: browser) else {

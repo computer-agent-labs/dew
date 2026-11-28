@@ -16,10 +16,14 @@ public protocol SitePreferenceStore: AnyObject {
   /// The row an edit of `host` changes, `current` being the row the editor shows: `current`, or a new row (added)
   /// when `current` is the default row.
   func row(forEditing current: PagePreference, host: String) -> PagePreference
+  /// Third-party cookies on `site`'s site changed (patch 0054): its open pages reload, so
+  /// their frames see it at once.
+  func thirdPartyCookiesDidChange(on site: URL)
 }
 
 extension SitePreferenceStore {
   public func didChange(_ preference: PagePreference?, contentSettings: [ContentSettingWrite]) { didChange(preference) }
+  public func thirdPartyCookiesDidChange(on site: URL) {}
 
   public func row(forEditing current: PagePreference, host: String) -> PagePreference {
     guard current.isDefault else { return current }
@@ -58,10 +62,13 @@ public struct ContentSettingWrite: Sendable, Equatable {
 public final class LibrarySitePreferenceStore: SitePreferenceStore {
   public let library: BrowserLibrary
   public var onChange: (PagePreference?) -> Void
+  /// `thirdPartyCookiesDidChange(on:)`: the app reloads the site's open pages.
+  public var onThirdPartyCookiesChange: (URL) -> Void = { _ in }
   public init(library: BrowserLibrary, onChange: @escaping (PagePreference?) -> Void = { _ in }) {
     self.library = library
     self.onChange = onChange
   }
+  public func thirdPartyCookiesDidChange(on site: URL) { onThirdPartyCookiesChange(site) }
   public var defaultPreference: PagePreference { library.defaultPagePreference }
   public var sitePreferences: [PagePreference] { library.pagePreferencesArray }
   public func add(_ preference: PagePreference) { library.addPagePreference(preference) }
@@ -78,6 +85,9 @@ public final class PrivateSitePreferenceStore: SitePreferenceStore {
   public let library: BrowserLibrary
   /// The row and the content settings an edit wrote (every open private page's profile needs them).
   public var onChange: (PagePreference?, [ContentSettingWrite]) -> Void
+  /// `thirdPartyCookiesDidChange(on:)`: the app reloads the site's open pages.
+  public var onThirdPartyCookiesChange: (URL) -> Void = { _ in }
+  public func thirdPartyCookiesDidChange(on site: URL) { onThirdPartyCookiesChange(site) }
 
   public init(library: BrowserLibrary, onChange: @escaping (PagePreference?, [ContentSettingWrite]) -> Void = { _, _ in }) {
     self.library = library
@@ -368,6 +378,57 @@ public final class SitePreferenceEditor {
     _ = revision
     return !SitePreferenceRules.matchesDefault(preference, defaultPreference: defaultPreference)
       || SitePermissionKind.allCases.contains { answeredPermission($0) != nil }
+      || thirdPartyCookiesAllowed
+  }
+
+  // MARK: Third-party cookies on this site (patch 0054)
+
+  /// The page's site, for third-party cookies: its own origin when known, else https://<host>.
+  private var cookieSiteURL: URL? { pageOrigin ?? host.flatMap { URL(string: "https://\($0)/") } }
+  /// Where the site's allow and grants live: the page's own profile (a private page's, a "separate cookies" workspace's).
+  private var cookieProfile: ProfileKind { pageProfile ?? profile }
+
+  /// A site's editor with an engine that can allow third-party cookies on one site. The view also hides the row while
+  /// third-party cookies are on everywhere.
+  public var supportsThirdPartyCookies: Bool {
+    host != nil && cookieSiteURL != nil && engine?.supportsThirdPartyCookiesPerSite == true
+  }
+
+  /// Third-party cookies allowed while this site is the page ("Allowed"), not blocked ("Blocked").
+  public var thirdPartyCookiesAllowed: Bool {
+    _ = revision
+    guard supportsThirdPartyCookies, let engine, let site = cookieSiteURL else { return false }
+    return engine.areThirdPartyCookiesAllowed(onSite: site, profile: cookieProfile)
+  }
+
+  /// Allows or blocks them on this site; the site's open pages reload.
+  public func setThirdPartyCookiesAllowed(_ allowed: Bool) {
+    guard supportsThirdPartyCookies, let engine, let site = cookieSiteURL, allowed != thirdPartyCookiesAllowed else { return }
+    engine.setThirdPartyCookies(allowed, onSite: site, profile: cookieProfile)
+    store.thirdPartyCookiesDidChange(on: site)
+    revision += 1
+  }
+
+  /// The embedded sites a login pop-up (or a storage-access prompt) let use their cookies here, until when.
+  public var storageAccessGrants: [StorageAccessGrant] {
+    _ = revision
+    guard supportsThirdPartyCookies, let engine, let site = cookieSiteURL else { return [] }
+    return engine.storageAccessGrants(onSite: site, profile: cookieProfile)
+  }
+
+  public func removeStorageAccessGrant(_ grant: StorageAccessGrant) {
+    guard let engine, let site = cookieSiteURL else { return }
+    engine.revokeStorageAccess(for: grant.site, onSite: site, profile: cookieProfile)
+    revision += 1
+  }
+
+  /// "google.com can use its cookies here until 27 Dec" (no date when it's kept until removed).
+  public static func grantLine(_ grant: StorageAccessGrant, now: Date = Date(), locale: Locale = .current) -> String {
+    let host = URL(string: grant.site)?.host() ?? grant.site
+    guard let expires = grant.expires else { return "\(host) can use its cookies here" }
+    let sameYear = Calendar.current.component(.year, from: expires) == Calendar.current.component(.year, from: now)
+    let style = Date.FormatStyle(locale: locale).day().month(.abbreviated)
+    return "\(host) can use its cookies here until \(expires.formatted(sameYear ? style : style.year()))"
   }
 
   // MARK: Edits
@@ -402,6 +463,7 @@ public final class SitePreferenceEditor {
     target.popOutSetting = reference.popOutSetting
     target.openInWorkspace = reference.openInWorkspace
     finishEdit(setting: Set(ContentSettingKind.allCases))  // prompts' camera / microphone answers too
+    if thirdPartyCookiesAllowed { setThirdPartyCookiesAllowed(false) }  // the site's own allow (Chromium's, not the row's)
   }
 
   /// `setting`: the content settings the edit is about. Only those are written: rewriting another one would undo what

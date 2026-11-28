@@ -346,6 +346,9 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
   /// An Allow without `remember` lasts this visit only (Chrome's "Allow this time": location). False: Chrome can't grant
   /// a kind of it once (notifications, clipboard) or the engine can't, and an Allow is kept for the site.
   var canAllowOnce: Bool { get }
+  /// The page that asks (its main frame), when it isn't the requesting origin's: a frame's storage access names the site
+  /// it's on.
+  var pageURL: URL? { get }
   func respond(_ decision: PermissionDecision, remember: Bool)
   /// Dew's own no to a question nobody saw (a page no window shows): `respond(.dismiss, remember: false)`, except that
   /// it never adds to the site's count of turned-down asks (Chromium blocks a site's asks of a kind for 7 days after
@@ -365,6 +368,7 @@ public extension PermissionRequest {
   }
   /// No count to keep apart (WebKit, mocks): a plain dismissal.
   func dismissUnseen() { respond(.dismiss, remember: false) }
+  var pageURL: URL? { nil }
 }
 
 public struct FindResult: Sendable, Equatable {
@@ -806,6 +810,10 @@ public struct PageCapabilities: Sendable, Equatable {
   /// Closes the page's own Picture in Picture, a video's (in any of its frames) and a document's, and never opens one:
   /// the player card's ✕. Nothing when it has none.
   func exitPictureInPicture()
+  /// Patch 0054's login pop-up rule for this page, a sign-in a click on `openerURL`'s page opened as a page (Dew's sign-in
+  /// pop-up): a click or key in it while it shows another site gives that site storage access on the opener's site, as
+  /// for a pop-up window, which the engine arms by itself. No-op on an engine without the rule.
+  func watchAsLoginPopup(openedFrom openerURL: URL)
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
@@ -913,6 +921,14 @@ public extension BrowserHandle {
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion)
   /// A passkey request that needs the person: a phone or a security key (Chromium patch 0029). Default: cancelled.
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest)
+  /// A frame of this page asked for its cookies (`requestStorageAccess()`) and the engine refused without asking: `site`
+  /// is the frame's schemeful site ("https://google.com"), `topLevelSite` the page's (pending patch 0054). Default:
+  /// nothing.
+  func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+               reason: StorageAccessRefusal)
+  /// A login pop-up this page opened gave `site` its cookies on `topLevelSite` for a while (patch 0054's pop-up rule).
+  /// Default: nothing.
+  func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String)
   /// Chromium wants this browser brought to front (the app decides: switch tab/workspace, activate app, or ignore).
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason)
   /// Hovered link URL (nil when hover ends) — "Preview URL when hovering".
@@ -1180,6 +1196,25 @@ public enum ContentSettingKind: String, Sendable, CaseIterable {
 }
 public enum ContentSettingValue: Sendable { case `default`, allow, block, ask }
 
+/// An embedded site's storage-access grant on a top-level site (pending patch 0054): `site` is the embedded schemeful
+/// site ("https://google.com"); `expires` nil when it's kept until removed.
+public struct StorageAccessGrant: Sendable, Equatable {
+  public let site: String
+  public let expires: Date?
+  public init(site: String, expires: Date?) { self.site = site; self.expires = expires }
+}
+
+/// Why the engine refused a frame's `requestStorageAccess()` without asking.
+public enum StorageAccessRefusal: Int, Sendable {
+  case other = 0
+  /// Cookies are blocked for the frame's site.
+  case cookiesBlocked = 1
+  /// The frame asked without a click in it (Google's sign-in frame after a pop-up).
+  case noClick = 2
+  /// The frame's site was never visited as a page.
+  case neverVisited = 3
+}
+
 // MARK: User scripts
 
 /// JavaScript injected by Dew into pages (main world). Scripts may call
@@ -1324,6 +1359,19 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
   /// cookies"). Applied to the profiles already loaded and to every profile created later.
   func setThirdPartyCookiesAllowed(_ allowed: Bool)
+  /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
+  var supportsThirdPartyCookiesPerSite: Bool { get }
+  /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.
+  /// false when it couldn't (no patch; a private profile with no page open).
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool
+  /// The schemeful sites ("https://fancode.com") where they're allowed by a site exception.
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String]
+  /// The embedded sites that may use their cookies on `site`'s site for a while (a login pop-up's grant, or a prompt's).
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant]
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool
   /// Page colour scheme in every existing and future profile, including incognito.
   func setColorScheme(_ scheme: BrowserColorScheme)
   /// Default of a content setting for every site in every profile (Preferences › Websites › Default, "Notifications

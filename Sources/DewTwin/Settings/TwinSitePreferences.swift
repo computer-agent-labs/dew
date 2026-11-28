@@ -56,17 +56,11 @@ enum TwinWebsitePreferences {
                                      control: .picker(id: nil, titles: settings.map(Self.workspacesTitle),
                                                       selected: { settings.firstIndex(of: ctx.notificationSetting) ?? 0 },
                                                       pick: { ctx.notificationSetting = settings[$0] })))
-      across.append(TwinSettings.Row(title: "Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+      across.append(TwinSettings.Row(title: "Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams.",
                                      control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.allowThirdPartyCookies) },
                                                       set: { value in
+                                                        // Applies at once (Chrome's cookie_controls_mode is live): no restart to ask for.
                                                         ctx.setBoolPreference(.allowThirdPartyCookies, value)
-                                                        // Asked over Settings (sub-views are sheets): Later closes the question.
-                                                        if let sheets = TwinPreferences.sheets(for: env) {
-                                                          sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
-                                                        } else {
-                                                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
-                                                                                         large: false))
-                                                        }
                                                       })))
       var each: [TwinSettings.Row] = []
       if let list {
@@ -164,7 +158,9 @@ final class TwinSitePreferencesList: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var hosts: [String] { sites.store.sitePreferences.compactMap(\.host) }
+  private var hosts: [String] {
+    sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
+  }
 
   /// `hosts`, with the chosen site kept in its place once its row went away (`SitePreferencesListView.listedHosts`).
   private var listedHosts: [String] {
@@ -482,6 +478,8 @@ final class TwinSitePreferencesView: NSView {
   /// their state builds them again.
   private var websiteData: (start: Int, site: String, profileID: UUID?)?
   private var shownTweaks: [UUID] = []
+  /// The storage-access grants shown under "Third-party cookies" (a grant gone or added builds the rows again).
+  private var shownGrants: [String] = []
   private let favicon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let reset = TwinStandardButton()
@@ -505,6 +503,8 @@ final class TwinSitePreferencesView: NSView {
     case wrapped(NSTextField)
     /// Buttons at the end, 8 pt apart (Website data's Cancel and Clear data).
     case buttons([(TwinStandardButton, NSTextField)])
+    /// A grey 11 pt line that wraps, with a button at the end (a login pop-up's grant and its Remove).
+    case note(NSTextField, TwinStandardButton, NSTextField)
   }
 
   init(editor: SitePreferenceEditor, env: CommandEnvironment, app: AppState, showsWebsiteData: Bool = false, tabID: UUID? = nil) {
@@ -562,7 +562,9 @@ final class TwinSitePreferencesView: NSView {
     canReset = editor.canReset
     needsLayout = true
     let ids = tweakLibrary.flatMap { library in editor.host.map { library.pageTweaks(forHost: $0).map(\.id) } } ?? []
-    guard ids != shownTweaks, !editor.isPrivate else { refresh(); return }
+    let grants = showsThirdPartyCookies ? editor.storageAccessGrants.map(\.site) : []
+    guard (ids != shownTweaks && !editor.isPrivate) || grants != shownGrants else { refresh(); return }
+    defer { heightChanged?() }
     for item in items { remove(item) }
     items = []
     build()
@@ -579,6 +581,7 @@ final class TwinSitePreferencesView: NSView {
     case let .trailing(l, b, _): l?.removeFromSuperview(); b.removeFromSuperview()
     case let .wrapped(l): l.removeFromSuperview()
     case let .buttons(pairs): for (b, _) in pairs { b.removeFromSuperview() }
+    case let .note(l, b, _): l.removeFromSuperview(); b.removeFromSuperview()
     }
   }
 
@@ -821,6 +824,8 @@ final class TwinSitePreferencesView: NSView {
     row("Load page as", control: popup(agents.map { $0 ?? "Dew" }, selected: agents.firstIndex(of: editor.userAgent) ?? 0, label: "Load page as") { [editor] in
       editor.setUserAgent(agents[$0])
     }, width: 120)
+    shownGrants = []
+    if showsThirdPartyCookies { buildThirdPartyCookies() }
     if let tabID, let host = editor.host, let library = tweakLibrary { buildTweaks(library: library, host: host, tabID: tabID) }
     if showsWebsiteData, let site = editor.twinWebsiteDataSite, let profile = editor.websiteDataProfile, let profileID = Self.profileID(of: profile) {
       section("Website data")
@@ -828,6 +833,36 @@ final class TwinSitePreferencesView: NSView {
       buildWebsiteData(site: site, profileID: profileID)
     }
     refresh()
+  }
+
+  /// Third-party cookies on this site (`thirdPartyCookiesControls`; pending patch 0054;
+  /// 2026-11-27): only while they're blocked everywhere, on an engine that can allow them on one site.
+  private var showsThirdPartyCookies: Bool {
+    editor.supportsThirdPartyCookies && !env.context.boolPreference(.allowThirdPartyCookies)
+  }
+
+  /// "Third-party cookies [Blocked / Allowed]", then a line per embedded site a login pop-up let use its cookies here,
+  /// with Remove.
+  private func buildThirdPartyCookies() {
+    let picker = popup(["Blocked", "Allowed"], selected: editor.thirdPartyCookiesAllowed ? 1 : 0, label: "Third-party cookies") { [editor] in
+      editor.setThirdPartyCookiesAllowed($0 == 1)
+    }
+    E2EViewFramesTwin.tag(picker, "sitePreferences.thirdPartyCookies")
+    row("Third-party cookies", control: picker, width: 120)
+    let grants = editor.storageAccessGrants
+    shownGrants = grants.map(\.site)
+    for grant in grants {
+      let label = TwinWrapLabel(wrappingLabelWithString: SitePreferenceEditor.grantLine(grant))
+      label.font = TwinSettings.subtitleFont
+      label.textColor = .secondaryLabelColor
+      addSubview(label)
+      E2EViewFramesTwin.tag(label, "sitePreferences.storageAccessGrant")
+      let (button, buttonLabel) = slimButton("Remove", color: .secondaryLabelColor, id: "sitePreferences.storageAccessGrant.remove") { [editor] in
+        editor.removeStorageAccessGrant(grant)
+      }
+      button.setAccessibilityLabel("Remove \(URL(string: grant.site)?.host() ?? grant.site)")
+      items.append(.note(label, button, buttonLabel))
+    }
   }
 
   /// The values again after an edit (Reset puts every control back).
@@ -847,6 +882,7 @@ final class TwinSitePreferencesView: NSView {
       switch popup.accessibilityLabel() {
       case "Zoom": popup.show(selected: zooms.firstIndex(of: editor.zoomPercent) ?? 5)
       case "Load page as": popup.show(selected: agents.firstIndex(of: editor.userAgent) ?? 0)
+      case "Third-party cookies": popup.show(selected: editor.thirdPartyCookiesAllowed ? 1 : 0)
       default:
         if let kind = SitePermissionKind.allCases.first(where: { $0.rawValue == popup.accessibilityLabel() }) {
           popup.show(selected: kind.options.firstIndex(of: editor.permission(kind)) ?? 0)
@@ -866,8 +902,15 @@ final class TwinSitePreferencesView: NSView {
     case let .trailing(label, _, buttonLabel):
       return max(label.map { ceil($0.intrinsicContentSize.height) } ?? 0, buttonLabel.intrinsicContentSize.height + 4)
     case let .buttons(pairs): return pairs.map { $0.1.intrinsicContentSize.height + 4 }.max() ?? 0
-    case .section, .row, .wrapped: return 0
+    case .section, .row, .wrapped, .note: return 0
     }
+  }
+
+  /// A `.note`'s button size (`slimButton`'s, as a trailing button's) and its line's height beside it across `width`.
+  private func noteMetrics(_ label: NSTextField, _ buttonLabel: NSTextField, width: CGFloat) -> (button: CGSize, height: CGFloat) {
+    let bl = buttonLabel.intrinsicContentSize
+    let bs = CGSize(width: bl.width - 4 + 6 + 20, height: bl.height + 4)
+    return (bs, max(wrappedHeight(label, width: max(0, width - bs.width - 8)), bs.height))
   }
 
   /// A wrapping line's height across `width` (the row's inner width).
@@ -885,6 +928,7 @@ final class TwinSitePreferencesView: NSView {
       case let .row(_, control, _): h += 10 + max(26, control.intrinsicContentSize.height)
       case .tweak, .text, .trailing, .buttons: h += 10 + itemHeight(item)
       case let .wrapped(label): h += 10 + wrappedHeight(label, width: width - 28)
+      case let .note(label, _, buttonLabel): h += 10 + noteMetrics(label, buttonLabel, width: width - 28).height
       }
     }
     // Rows under one section title are 10 pt apart too (one VStack's spacing): counted above.
@@ -988,6 +1032,17 @@ final class TwinSitePreferencesView: NSView {
         y += 10
         let h = wrappedHeight(label, width: inner)
         label.frame = CGRect(x: 14 - 2, y: y, width: inner + 4, height: h)
+        y += h
+      case let .note(label, button, buttonLabel):
+        y += 10
+        let (bs, h) = noteMetrics(label, buttonLabel, width: inner)
+        button.frame = CGRect(x: 14 + inner - bs.width, y: y + (h - bs.height) / 2, width: bs.width, height: bs.height)
+        let bl = buttonLabel.intrinsicContentSize
+        buttonLabel.frame = CGRect(x: (bs.width - bl.width) / 2, y: 2, width: bl.width, height: bl.height)
+        buttonLabel.textColor = .labelColor
+        let lw = max(0, inner - bs.width - 8)
+        let lh = wrappedHeight(label, width: lw)
+        label.frame = CGRect(x: 14 - 2, y: y + (h - lh) / 2, width: lw + 4, height: lh)
         y += h
       case let .buttons(pairs):
         // 10 pt in either side of the title (no extra 3 pt: these have no padding of their own), right to left.

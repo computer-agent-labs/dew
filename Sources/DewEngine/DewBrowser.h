@@ -77,6 +77,15 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
 /// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
+/// A frame of this page asked for its cookies (`requestStorageAccess()`) and Chromium refused without asking (pending
+/// patch 0054): `site` is the frame's schemeful site, `topLevelSite` the page's. `reason` 1: cookies blocked for that
+/// site, 2: no click in the frame, 3: the site was never visited as a page.
+- (void)browser:(DewBrowser*)browser
+    storageAccessRefusedForSite:(NSString*)site
+                         onSite:(NSString*)topLevelSite
+                         reason:(NSInteger)reason;
+/// A login pop-up this page opened gave `site` its cookies on `topLevelSite` for a while (patch 0054's pop-up rule).
+- (void)browser:(DewBrowser*)browser storageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -211,6 +220,11 @@ NS_SWIFT_UI_ACTOR
 /// Frames that don't answer within half a second are left out; none when the browser has no page.
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>* pids))completion;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
+/// Patch 0054's login pop-up rule for this page, opened by a click on `openerURL`'s page: a click or key in it while it
+/// shows another site gives that site storage access on the opener's site. The engine arms pop-up windows a click
+/// opened by itself; Dew arms its own sign-in pop-up (an identity provider's page a click opened as a page). Once; no-op
+/// without the patch.
+- (void)watchAsLoginPopupOpenedFrom:(NSURL*)openerURL NS_SWIFT_NAME(watchAsLoginPopup(openedFrom:));
 /// Loads the failed page again with its error kept until a document commits or the next failure replaces it (Chrome's
 /// error page retry). Nothing without an error.
 - (void)retryFailedLoad;

@@ -136,6 +136,35 @@ public final class AccountScopedEngine: BrowserEngine {
     wrapped.setThirdPartyCookiesAllowed(allowed)
   }
 
+  public var supportsThirdPartyCookiesPerSite: Bool { wrapped.supportsThirdPartyCookiesPerSite }
+
+  @discardableResult
+  public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.setThirdPartyCookies(allowed, onSite: site, profile: profile)
+  }
+
+  public func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.areThirdPartyCookiesAllowed(onSite: site, profile: profile)
+  }
+
+  public func thirdPartyCookieSites(profile: ProfileKind) -> [String] {
+    guard !refuse() else { return [] }
+    return wrapped.thirdPartyCookieSites(profile: profile)
+  }
+
+  public func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    guard !refuse() else { return [] }
+    return wrapped.storageAccessGrants(onSite: site, profile: profile)
+  }
+
+  @discardableResult
+  public func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    guard !refuse() else { return false }
+    return wrapped.revokeStorageAccess(for: embeddedSite, onSite: site, profile: profile)
+  }
+
   public func setColorScheme(_ scheme: BrowserColorScheme) {
     guard !refuse() else { return }
     wrapped.setColorScheme(scheme)

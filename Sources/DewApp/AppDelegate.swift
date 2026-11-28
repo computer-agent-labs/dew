@@ -1543,18 +1543,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // extensions. Setup installs them itself.
     if !needsOnboarding { app.extensions?.installDefaultsAtLaunch() }
     if !automatedRun { onboarding.resumeWalkthroughIfWaiting() }
-    commands.sitePreferences = SitePreferencesHost(
-      store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
-        // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
-        app?.runtime.sitePreferenceDidChange(host: preference?.host)
-        // The default row is every site's default in the engine.
-        if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
-      },
-      engine: app.engine,
-      // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
-      privateStore: PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
-        app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
-      })
+    let siteStore = LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
+      // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.
+      app?.runtime.sitePreferenceDidChange(host: preference?.host)
+      // The default row is every site's default in the engine.
+      if preference == nil { app?.enginePreferences.applyDefaultContentSettings() }
+    }
+    // A private page's edits: kept in memory, re-applied to the open private pages they cover (nothing to save).
+    let privateSiteStore = PrivateSitePreferenceStore(library: app.library) { [weak app] preference, contentSettings in
+      app?.runtime.sitePreferenceDidChange(host: preference?.host, privateContentSettings: contentSettings)
+    }
+    // Third-party cookies allowed or blocked on a site: its open pages reload.
+    siteStore.onThirdPartyCookiesChange = { [weak app] site in app?.runtime.reloadPages(onSiteOf: site) }
+    privateSiteStore.onThirdPartyCookiesChange = { [weak app] site in app?.runtime.reloadPages(onSiteOf: site) }
+    commands.sitePreferences = SitePreferencesHost(store: siteStore, engine: app.engine, privateStore: privateSiteStore)
     return commands
   }
 

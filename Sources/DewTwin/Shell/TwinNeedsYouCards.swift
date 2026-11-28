@@ -959,7 +959,7 @@ enum TwinCornerAnswers {
     var parts: [any TwinCornerPart] = []
     switch modal {
     case .permission(let request, _):
-      if let list = rows(listsKinds ? PromptCopy.rows(for: request.kinds) : []) { parts.append(part(list)) }
+      if let list = rows(listsKinds ? PromptCopy.rows(for: request.kinds, pageURL: request.pageURL) : []) { parts.append(part(list)) }
       if request.canAllowOnce {
         // Design rule A10: Don't allow asks again next visit, Never allow (its ⌄) is the lasting block (R7-1); Allow once, with Always
         // allow in its ⌄.

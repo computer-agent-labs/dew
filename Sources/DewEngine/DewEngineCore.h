@@ -499,4 +499,44 @@ NS_SWIFT_UI_ACTOR
 - (NSArray<DewBrowser*>*)allBrowsers;
 @end
 
+/// An embedded site's storage-access grant on a top-level site (pending Chromium patch 0054): `site` is the embedded
+/// schemeful site ("https://google.com"), `expires` when Chromium drops it (nil: kept until removed).
+@interface DewStorageAccessGrant : NSObject
+@property(nonatomic, readonly, copy) NSString* site;
+@property(nonatomic, readonly, nullable) NSDate* expires;
+- (instancetype)initWithSite:(NSString*)site expires:(nullable NSDate*)expires NS_DESIGNATED_INITIALIZER;
+- (instancetype)init NS_UNAVAILABLE;
+@end
+
+/// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054). Third-party cookies stay
+/// blocked by default. Without the patch's exports, `supportsThirdPartyCookiesPerSite` is NO, setters
+/// return NO and readers return nothing.
+@interface DewEngineCore (ThirdPartyCookies)
+@property(nonatomic, readonly) BOOL supportsThirdPartyCookiesPerSite;
+/// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or resets that. A private
+/// page's profile is reached through one of its open pages (NO when none is open).
+- (BOOL)setThirdPartyCookies:(BOOL)allowed
+                      onSite:(NSURL*)site
+                     profile:(DewProfileKind)kind
+                   profileID:(nullable NSString*)profileID NS_SWIFT_NAME(setThirdPartyCookies(_:onSite:profile:profileID:));
+- (BOOL)thirdPartyCookiesAllowedOnSite:(NSURL*)site
+                               profile:(DewProfileKind)kind
+                             profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(thirdPartyCookiesAllowed(onSite:profile:profileID:));
+/// The schemeful sites ("https://fancode.com") where third-party cookies are allowed by a site exception.
+- (NSArray<NSString*>*)thirdPartyCookieSitesForProfile:(DewProfileKind)kind
+                                             profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(thirdPartyCookieSites(for:profileID:));
+/// The storage-access grants on `site`'s site (a login pop-up's, or a prompt's), unexpired.
+- (NSArray<DewStorageAccessGrant*>*)storageAccessGrantsOnSite:(NSURL*)site
+                                                     profile:(DewProfileKind)kind
+                                                   profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(storageAccessGrants(onSite:profile:profileID:));
+- (BOOL)revokeStorageAccessForSite:(NSString*)embeddedSite
+                            onSite:(NSURL*)site
+                           profile:(DewProfileKind)kind
+                         profileID:(nullable NSString*)profileID
+    NS_SWIFT_NAME(revokeStorageAccess(forSite:onSite:profile:profileID:));
+@end
+
 NS_ASSUME_NONNULL_END

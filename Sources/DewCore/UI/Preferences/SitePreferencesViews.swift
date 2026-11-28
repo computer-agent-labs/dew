@@ -69,16 +69,11 @@ struct WebsitePreferencesView: View {
                        selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 }),
                        choices: WebNotificationSetting.allCases.map { DewChoice(Self.workspacesTitle($0), $0) })
         .uiAnchor("settings.notifications")
-        SettingsToggle("Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+        SettingsToggle("Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams.",
                        isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
+                         // Applies at once (Chrome's cookie_controls_mode is live): no restart to ask for.
                          ctx.setBoolPreference(.allowThirdPartyCookies, value)
                          revision += 1
-                         if let sheets {
-                           sheets.ask("preferencesChanged", AlertCatalogue.preferencesChangedQuestion(env: env))
-                         } else {
-                           env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
-                                                          large: false))
-                         }
                        }))
           .uiAnchor("settings.third-party-cookies")
       }
@@ -204,6 +199,9 @@ public struct SitePreferencesView: View {
                        choices: [DewChoice("Dew", nil)] + SiteUserAgent.titles.map { DewChoice($0, $0 as String?) })
         .frame(width: 120)
       }
+      if showsThirdPartyCookies {
+        thirdPartyCookiesControls
+      }
 
       if let tabID, let host = editor.host, let library = env?.context.tweakLibrary {
         tweaksSection(library: library, host: host, tabID: tabID)
@@ -216,6 +214,37 @@ public struct SitePreferencesView: View {
     }
     .padding(.horizontal, 14)
     .padding(.vertical, 12)
+  }
+
+  /// Third-party cookies on this site (pending patch 0054; 2026-11-27): only while they're
+  /// blocked everywhere, on an engine that can allow them on one site.
+  private var showsThirdPartyCookies: Bool {
+    editor.supportsThirdPartyCookies && env?.context.boolPreference(.allowThirdPartyCookies) != true
+  }
+
+  /// "Third-party cookies [Blocked / Allowed]", then a line per embedded site a login pop-up let use its cookies here.
+  @ViewBuilder private var thirdPartyCookiesControls: some View {
+    row(icon: "eye.slash", title: "Third-party cookies") {
+      DewPopUpPicker("Third-party cookies", selection: Binding(get: { editor.thirdPartyCookiesAllowed },
+                                                               set: { editor.setThirdPartyCookiesAllowed($0) }),
+                     choices: [DewChoice("Blocked", false), DewChoice("Allowed", true)])
+      .frame(width: 120)
+      .e2eFrame("sitePreferences.thirdPartyCookies")
+    }
+    ForEach(editor.storageAccessGrants, id: \.site) { grant in
+      HStack(alignment: .center, spacing: 8) {
+        Text(SitePreferenceEditor.grantLine(grant))
+          .font(SettingsMetrics.subtitleFont)
+          .foregroundColor(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer()
+        Button { editor.removeStorageAccessGrant(grant) } label: { Text("Remove").font(.callout) }
+          .buttonStyle(.simple(.secondary, slim: true))
+          .accessibilityLabel("Remove \(URL(string: grant.site)?.host() ?? grant.site)")
+          .e2eFrame("sitePreferences.storageAccessGrant.remove")
+      }
+      .e2eFrame("sitePreferences.storageAccessGrant")
+    }
   }
 
   @ViewBuilder private func websiteDataControls(site: String, profileID: UUID?) -> some View {
@@ -377,7 +406,7 @@ struct SitePreferencesListView: View {
 
   private var hosts: [String] {
     _ = revision
-    return sites.store.sitePreferences.compactMap(\.host)
+    return sites.listedHosts(thirdPartyCookiesBlockedEverywhere: !env.context.boolPreference(.allowThirdPartyCookies))
   }
 
   private var listedHosts: [String] { Self.listedHosts(hosts, kept: kept, selected: selected) }

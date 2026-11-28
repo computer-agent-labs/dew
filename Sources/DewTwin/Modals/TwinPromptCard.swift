@@ -1005,7 +1005,7 @@ enum TwinPrompts {
       // Kinds Chrome can grant once (location): Allow / Don't allow and "Remember for this site" (off: this visit only,
       // Chrome's "Allow this time"). Kinds it can't (notifications, clipboard): "Always allow" / "Not now" (PromptCopy.Answers).
       let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: answers.asksRemember, note: nil)
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds, pageURL: request.pageURL), remember: answers.asksRemember, note: nil)
       let respond = { (allow: Bool) in
         request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: rows.remember))
         dismiss()

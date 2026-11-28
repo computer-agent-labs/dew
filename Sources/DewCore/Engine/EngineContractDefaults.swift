@@ -25,6 +25,9 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) { request.dismiss() }
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) { question.respond(.dismiss) }
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) { request.perform(.cancel) }
+  func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+               reason: StorageAccessRefusal) {}
+  func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String) {}
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}
@@ -63,6 +66,14 @@ public extension BrowserEngine {
   func flushCookies(profile: ProfileKind) async {}
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
+  var supportsThirdPartyCookiesPerSite: Bool { false }
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool { false }
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool { false }
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String] { [] }
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] { [] }
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
   func setProtectedPlaybackWatch(_ on: Bool) {}
@@ -144,6 +155,8 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserHandle {
   func exitPictureInPicture() {}
+  /// An engine without a login pop-up rule (patch 0054's): nothing to arm.
+  func watchAsLoginPopup(openedFrom openerURL: URL) {}
   /// A page that's shown when asked: the same as `focusContent()`.
   func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
   /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).

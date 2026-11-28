@@ -1095,6 +1095,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 static NSSize g_lastActiveHostSize = {0, 0};
 static const char kHostWindowLastVisiblePageAt = 0;
 
+static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
+
 @implementation DewBrowser {
   NSString* _policyMethod;  // the request decidePolicyForURL: is asking about (policyMethod, policyHasBody)
   BOOL _policyHasBody;
@@ -1247,6 +1249,11 @@ static const char kHostWindowLastVisiblePageAt = 0;
   NSString* _findSession;
   BOOL _findSessionMatchCase;
   BOOL _closeRequestedByApp;
+  // Patch 0054's login pop-up rule, narrowed: the opener site's grants before this pop-up opened, the
+  // grants this pop-up created (embedded site → top-level site), and whether it went back to that top-level site after.
+  NSSet<NSString*>* _loginPopupPriorGrants;
+  NSMutableDictionary<NSString*, NSString*>* _loginPopupFreshGrants;
+  BOOL _loginPopupReturned;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
   BOOL _ghostVisible;
@@ -3602,6 +3609,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self registerDevToolsObserver];
   }
   [_engine browserCreated:self];
+  if (NSURL* openerURL = self.loginPopupOpenerURL) {
+    dew::WatchLoginPopup(browser->GetIdentifier(), openerURL);
+  }
   [self runAfterCreate];
   if (_pendingClose) {
     [self close:_pendingCloseForce];
@@ -3642,6 +3652,24 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+- (void)watchAsLoginPopupOpenedFrom:(NSURL*)openerURL {
+  if (!openerURL || self.loginPopupOpenerURL || _closed) {
+    return;
+  }
+  self.loginPopupOpenerURL = openerURL;
+  DewEngineCore* engine = _engine;
+  if (engine.supportsThirdPartyCookiesPerSite) {
+    NSMutableSet<NSString*>* prior = [NSMutableSet set];
+    for (DewStorageAccessGrant* g in [engine storageAccessGrantsOnSite:openerURL profile:_profileKind profileID:_profileIdentifier]) {
+      [prior addObject:g.site];
+    }
+    _loginPopupPriorGrants = prior;
+  }
+  if (_cefBrowser) {
+    dew::WatchLoginPopup(_cefBrowser->GetIdentifier(), openerURL);  // else -onAfterCreated: arms it
+  }
+}
+
 - (void)whenCreated:(void (^)(void))op {
   // A closed browser is never created again: the op runs now, finds no browser and answers its caller (an evaluate,
   // a DevTools call) instead of waiting for good.
@@ -3665,6 +3693,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self failLangSamples];
   [self stopPageWidthFitObservation];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
+  [self endLoginPopupGrants];
   _closed = YES;
   [self updateLoadingPumpCount];
   _pendingInitialURL = nil;
@@ -4342,6 +4371,12 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 - (void)onAddressChange:(NSURL*)url {
   if ([url.absoluteString hasPrefix:@"chrome-error://"]) {
     return;
+  }
+  // A login pop-up back on its opener's site after its grant: it finished like a sign-in (patch 0054).
+  for (NSString* topLevelSite in _loginPopupFreshGrants.allValues) {
+    if (DewURLIsOnSite(url, topLevelSite)) {
+      _loginPopupReturned = YES;
+    }
   }
   if (_keepsLoadedURL) {
     if ([url.absoluteString isEqualToString:@"about:blank"]) {
@@ -7138,11 +7173,68 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                                               internal:_internal];
   child.opener = self;
   child->_url = url;
+  // Patch 0054's login pop-up rule: only a pop-up window (opened with a window's features) a click opened, from a page
+  // of a site. A tab, a window or a Peek a click opened (target=_blank, ⌘-click) is a page of its own: never armed here
+  // (Dew's sign-in pop-up arms its own: -watchAsLoginPopupOpenedFrom:).
+  if (gesture && disposition == DewDispositionNewPopup) {
+    [child watchAsLoginPopupOpenedFrom:self.url];
+  }
   [engine registerBrowser:child];
   client = child.client;
   extraInfo = [engine makeExtraInfo];
   _pendingPopups[popupId] = PendingPopup{child, disposition, features};
   return DewOpenDecisionAllow;
+}
+
+- (void)onStorageAccessRefusedForSite:(NSString*)site onSite:(NSString*)topLevelSite reason:(NSInteger)reason {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!self.isClosed && [d respondsToSelector:@selector(browser:storageAccessRefusedForSite:onSite:reason:)]) {
+    [d browser:self storageAccessRefusedForSite:site onSite:topLevelSite reason:reason];
+  }
+}
+
+// `url` is on `site` ("https://fancode.com", a schemeful site): the same scheme, and its host or a subdomain of it.
+static BOOL DewURLIsOnSite(NSURL* url, NSString* site) {
+  NSURL* s = [NSURL URLWithString:site];
+  NSString* host = url.host.lowercaseString;
+  NSString* siteHost = s.host.lowercaseString;
+  return host.length && siteHost.length && [url.scheme.lowercaseString isEqualToString:s.scheme.lowercaseString] &&
+         ([host isEqualToString:siteHost] || [host hasSuffix:[@"." stringByAppendingString:siteHost]]);
+}
+
+- (void)onLoginPopupGrantedSite:(NSString*)site onSite:(NSString*)topLevelSite {
+  if ([_loginPopupPriorGrants containsObject:site]) {
+    return;  // there before this pop-up (now extended): never this pop-up's to take back
+  }
+  if (!_loginPopupFreshGrants) {
+    _loginPopupFreshGrants = [NSMutableDictionary dictionary];
+  }
+  _loginPopupFreshGrants[site] = topLevelSite;
+}
+
+/// The pop-up closed. A sign-in pop-up closes itself (window.close(), or its opener's popup.close()) or goes back to the
+/// opener's site (an OAuth callback); an ad or "subscribe" pop-up is closed by the person or by Dew. Then the grants
+/// this pop-up created are taken back; ones it only extended stay.
+- (void)endLoginPopupGrants {
+  NSDictionary<NSString*, NSString*>* fresh = [_loginPopupFreshGrants copy];
+  _loginPopupFreshGrants = nil;
+  if (!fresh.count || !_closeRequestedByApp || _loginPopupReturned) {
+    return;
+  }
+  for (NSString* site in fresh) {
+    NSURL* topLevel = [NSURL URLWithString:fresh[site]];
+    if (topLevel) {
+      BOOL removed = [_engine revokeStorageAccessForSite:site onSite:topLevel profile:_profileKind profileID:_profileIdentifier];
+      dew::Log("login pop-up closed by the app before it finished: its storage-access grant %s", removed ? "removed" : "not removed");
+    }
+  }
+}
+
+- (void)onStorageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!self.isClosed && [d respondsToSelector:@selector(browser:storageAccessGrantedToSite:onSite:)]) {
+    [d browser:self storageAccessGrantedToSite:site onSite:topLevelSite];
+  }
 }
 
 - (void)onBeforePopupAborted:(int)popupId {

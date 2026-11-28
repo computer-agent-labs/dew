@@ -315,6 +315,35 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
+  var supportsThirdPartyCookiesPerSite: Bool { core.supportsThirdPartyCookiesPerSite }
+
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.setThirdPartyCookies(allowed, onSite: site, profile: pk, profileID: id)
+  }
+
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.thirdPartyCookiesAllowed(onSite: site, profile: pk, profileID: id)
+  }
+
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String] {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.thirdPartyCookieSites(for: pk, profileID: id)
+  }
+
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.storageAccessGrants(onSite: site, profile: pk, profileID: id).map { StorageAccessGrant(site: $0.site, expires: $0.expires) }
+  }
+
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    let (pk, id) = Self.coreProfile(profile)
+    return core.revokeStorageAccess(forSite: embeddedSite, onSite: site, profile: pk, profileID: id)
+  }
+
   func setColorScheme(_ scheme: BrowserColorScheme) {
     switch scheme {
     case .system: core.setColorScheme(.system)

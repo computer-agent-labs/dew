@@ -9,7 +9,8 @@ import UserNotifications
 @MainActor
 final class CEFPermissionRequest: PermissionRequest {
   let core: DewPermissionRequest
-  init(core: DewPermissionRequest) { self.core = core }
+  let pageURL: URL?
+  init(core: DewPermissionRequest, pageURL: URL? = nil) { self.core = core; self.pageURL = pageURL }
   var origin: URL? { core.origin }
   var kinds: Set<PermissionKind> {
     var s = Set<PermissionKind>()

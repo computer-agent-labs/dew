@@ -801,7 +801,7 @@ struct CornerAnswers: View {
     VStack(alignment: .leading, spacing: 10) {
       switch modal {
       case .permission(let request, _):
-        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [])
+        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds, pageURL: request.pageURL) : [])
         if request.canAllowOnce {
           // Design rule A10: Don't allow asks again next visit, Never allow (its ⌄) is the lasting block (R7-1); Allow once, with
           // Always allow in its ⌄. No Remember row (design rule K5).

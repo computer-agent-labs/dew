@@ -149,6 +149,12 @@ const ExtensionClickExports& ExtensionClickPatch();
 void InstallExtensionPopupHandler();
 // The loaded CEF framework's image, for the Dew patches' exports (null if it isn't loaded).
 void* FrameworkImage();
+// Pending patch 0054 (DewThirdPartyCookies.mm): all its exports are there.
+bool ThirdPartyCookiesPerSiteSupported();
+// Registers the refused-storage-access signal with patch 0054 (once; no-op without it). After CefInitialize.
+void InstallStorageAccessSignals();
+// Patch 0054's login pop-up rule for a pop-up opened by a click on a page at `openerURL` (no-op without the patch).
+void WatchLoginPopup(int popupBrowserID, NSURL* _Nullable openerURL);
 // Registers the engine's device chooser and question handlers with Chromium patch 0018 (logs its absence). After
 // CefInitialize.
 void InstallSiteQuestionHandlers();
@@ -660,6 +666,14 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// (-webStoreInstallRequested:), or a dropped .crx.
 - (void)chromeAsksInstall:(DewChromeExtensionPrompt*)prompt;
 @property(nonatomic, weak, nullable) DewBrowser* opener;
+/// A pop-up opened by a click: its opener's page address then, for patch 0054's login pop-up rule (armed once the
+/// pop-up's browser exists).
+@property(nonatomic, copy, nullable) NSURL* loginPopupOpenerURL;
+// Patch 0054 signals (DewThirdPartyCookies.mm), on the main thread.
+- (void)onStorageAccessRefusedForSite:(NSString*)site onSite:(NSString*)topLevelSite reason:(NSInteger)reason;
+- (void)onStorageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite;
+/// This pop-up's click wrote that grant (its opener's page hears `onStorageAccessGrantedToSite:onSite:`).
+- (void)onLoginPopupGrantedSite:(NSString*)site onSite:(NSString*)topLevelSite;
 
 // Called by dew::Client (UI thread).
 - (void)onAfterCreated:(CefRefPtr<CefBrowser>)browser;

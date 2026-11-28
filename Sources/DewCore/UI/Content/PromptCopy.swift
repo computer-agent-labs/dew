@@ -62,6 +62,16 @@ public enum PromptCopy {
     permissionOrder.filter(kinds.contains).map(row(for:))
   }
 
+  /// The rows for a page's request: a frame's storage access names the site it's on ("Use its cookies and site data on
+  /// fancode.com").
+  public static func rows(for kinds: Set<PermissionKind>, pageURL: URL?) -> [Row] {
+    rows(for: kinds).map { row in
+      guard row == Self.row(for: .storageAccess), let host = SiteMatching.host(of: pageURL) else { return row }
+      let site = SiteMatching.registrableSite(of: host)
+      return Row(icon: row.icon, label: "Use its cookies and site data on \(site)", detail: row.detail)
+    }
+  }
+
   public static func rows(for kinds: Set<MediaCaptureKind>) -> [Row] {
     var result: [Row] = []
     if kinds.contains(.camera) { result.append(row(for: .camera)) }

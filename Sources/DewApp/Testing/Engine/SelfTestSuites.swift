@@ -2476,6 +2476,209 @@ extension SelfTestRunner {
     check("cookie-readback", bh?.domain == host && bh?.isSecure == true && bh?.sameSitePolicy?.rawValue == "none" && bh?.isSessionOnly == true
             && bs?.isHTTPOnly == true && bs?.sameSitePolicy == .sameSiteStrict && bs?.isSessionOnly == false,
           back.map { "\($0.name)@\($0.domain) s=\($0.isSecure) h=\($0.isHTTPOnly) ss=\($0.sameSitePolicy?.rawValue ?? "-") sess=\($0.isSessionOnly)" }.joined(separator: "; "))
+    await thirdPartyCookiesPerSite()
+  }
+
+  /// Third-party cookies per site and the login pop-up rule (pending Chromium patch 0054), with third-party
+  /// cookies blocked: a localhost frame on a 127.0.0.1 page (two sites) can't see its own cookie, and its
+  /// requestStorageAccess() without a click is refused and reported. A click in a pop-up the page opened by a click, while
+  /// it shows localhost, grants localhost storage access on 127.0.0.1 for 30 days: the frame's next requestStorageAccess()
+  /// resolves without a click and sees the cookie. Removing the grant refuses it again. "Allow on this site" for 127.0.0.1
+  /// lets the frame see its cookie with no call at all; reset blocks it again. A pop-up opened without a click grants
+  /// nothing. Not run on an engine without the patch.
+  func thirdPartyCookiesPerSite() async {
+    guard engine.supportsThirdPartyCookiesPerSite else {
+      notes.append("third-party cookies per site: engine without patch 0054, not run")
+      return
+    }
+    engine.setThirdPartyCookiesAllowed(false)
+    let embeddedHost = altFixtures.host ?? "localhost"
+    let embeddedSite = "http://\(embeddedHost)"
+    let topLevelSite = "http://\(fixtures.host ?? "127.0.0.1")"
+    let page = fixture("basic.html")
+    let cookie = HTTPCookie(properties: [.domain: embeddedHost, .path: "/", .name: "tpc", .value: "1", .secure: "TRUE",
+                                         .sameSitePolicy: "none", .expires: Date().addingTimeInterval(3600)])!
+    let set = await engine.setCookies([cookie], profile: .shared)
+    let frame = altFixture("tpc-frame.html").absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    let t = harness.newTab(url: fixture("tpc-top.html?frame=" + frame))
+    _ = await waitLoaded(t.handle)
+    /// The frame's answer to "read" or "rsa": {cookie, has, rsa}.
+    func ask(_ cmd: String) async -> [String: Any] {
+      guard let outer = await eval(t.handle, "ask('\(cmd)')"),
+            let inner = try? JSONSerialization.jsonObject(with: Data(outer.utf8), options: .fragmentsAllowed) as? String,
+            let answer = try? JSONSerialization.jsonObject(with: Data(inner.utf8)) as? [String: Any] else { return [:] }
+      return answer
+    }
+    func reloadPage() async {
+      t.handle.reload(ignoringCache: false)
+      _ = await waitLoaded(t.handle)
+    }
+
+    let blocked = await ask("read")
+    check("tpc-blocked-by-default", set == 1 && blocked["cookie"] as? Bool == false, "set \(set), frame \(blocked)")
+    let refusedBefore = harness.storageAccessRefusals.count
+    let noClick = await ask("rsa")
+    let refused = await waitUntil(3) { self.harness.storageAccessRefusals.count > refusedBefore }
+    let refusal = harness.storageAccessRefusals.last
+    check("tpc-refused-without-click-reported",
+          noClick["rsa"] as? String == "denied" && refused && refusal?.site == embeddedSite && refusal?.topLevelSite == topLevelSite
+            && refusal?.reason == .noClick,
+          "frame \(noClick), signal \(String(describing: refusal))")
+
+    // A pop-up opened without a click: a click in it grants nothing.
+    let quiet = harness.childOpens.count
+    _ = await eval(t.handle, "openPopup('\(altFixture("basic.html").absoluteString)')")
+    if await waitUntil(6, { self.harness.childOpens.count > quiet }), let popup = harness.childOpens.last?.child {
+      _ = await waitLoaded(popup)
+      _ = await eval(popup, "document.body.click(); true", gesture: true)
+      await sleepSeconds(1)
+      check("tpc-popup-without-click-no-grant", engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty,
+            "grants \(engine.storageAccessGrants(onSite: page, profile: .shared))")
+      popup.close(force: true)
+      _ = await waitUntil(5) { self.harness.closedIDs.contains(popup.id) }
+    } else {
+      check("tpc-popup-without-click-no-grant", false, "no pop-up opened")
+    }
+
+    // A page of its own a click opened (not a pop-up window): a click in it grants nothing, though it shows localhost.
+    // window.open without a window's features, then a target=_blank link.
+    for (name, way, open) in [("tpc-tab-opened-by-click-no-grant", "window.open without features", { _ = await self.eval(t.handle, "openTab('\(self.altFixture("basic.html").absoluteString)')", gesture: true) }),
+                        ("tpc-link-opened-page-no-grant", "a target=_blank link", {
+                          _ = await self.eval(t.handle, "setLink('\(self.altFixture("basic.html").absoluteString)')")
+                          await self.clickElement(t.handle, "#tl")
+                        })] as [(String, String, () async -> Void)] {
+      let opens = harness.childOpens.count
+      await open()
+      if await waitUntil(6, { self.harness.childOpens.count > opens }), let opened = harness.childOpens.last {
+        _ = await waitLoaded(opened.child)
+        _ = await eval(opened.child, "document.body.click(); true", gesture: true)
+        await sleepSeconds(1)
+        check(name, opened.disposition != .newPopup && engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty,
+              "\(way): \(opened.disposition), grants \(engine.storageAccessGrants(onSite: page, profile: .shared))")
+        opened.child.close(force: true)
+        _ = await waitUntil(5) { self.harness.closedIDs.contains(opened.child.id) }
+      } else {
+        check(name, false, "\(way): no page opened")
+      }
+    }
+
+    // The login pop-up rule: opened by a click, then a click in it while it shows localhost.
+    func grants() -> [StorageAccessGrant] { engine.storageAccessGrants(onSite: page, profile: .shared) }
+    /// A pop-up opened by a click on the page, at `url`, loaded.
+    func clickOpenedPopup(_ url: URL) async -> (any BrowserHandle)? {
+      let opens = harness.childOpens.count
+      _ = await eval(t.handle, "openPopup('\(url.absoluteString)')", gesture: true)
+      guard await waitUntil(6, { self.harness.childOpens.count > opens }), let popup = harness.childOpens.last?.child else { return nil }
+      _ = await waitLoaded(popup)
+      return popup
+    }
+    func closed(_ popup: any BrowserHandle) async -> Bool { await waitUntil(5) { self.harness.closedIDs.contains(popup.id) } }
+
+    let signalsBefore = harness.storageAccessGrantSignals.count
+    guard let popup = await clickOpenedPopup(altFixture("basic.html")) else {
+      check("tpc-popup-grant", false, "no pop-up opened")
+      harness.closeTab(t)
+      return
+    }
+    let noGrantYet = grants().isEmpty
+    _ = await eval(popup, "document.body.click(); true", gesture: true)
+    let granted = await waitUntil(5) { !grants().isEmpty }
+    let grant = grants().first
+    let days = (grant?.expires?.timeIntervalSinceNow ?? 0) / 86_400
+    let signal = harness.storageAccessGrantSignals.count > signalsBefore ? harness.storageAccessGrantSignals.last : nil
+    check("tpc-popup-grant",
+          noGrantYet && granted && grant?.site == embeddedSite && days > 29.9 && days < 30.1
+            && signal?.site == embeddedSite && signal?.topLevelSite == topLevelSite,
+          "grant \(String(describing: grant)) (\(String(format: "%.2f", days)) days), signal \(String(describing: signal))")
+    // A sign-in pop-up closes itself: the grant stays.
+    _ = await eval(popup, "window.close(); true")
+    let selfClosed = await closed(popup)
+    await sleepSeconds(0.5)
+    check("tpc-popup-closes-itself-keeps-grant", selfClosed && grants().first?.site == embeddedSite,
+          "closed \(selfClosed), grants \(grants())")
+
+    let afterGrant = await ask("rsa")
+    check("tpc-popup-grant-lets-frame-in", afterGrant["rsa"] as? String == "ok" && afterGrant["cookie"] as? Bool == true,
+          "frame \(afterGrant)")
+
+    // A grant there before the pop-up (only extended by its click) stays when the app closes the pop-up.
+    if let extending = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(extending, "document.body.click(); true", gesture: true)
+      await sleepSeconds(0.5)
+      extending.close(force: true)
+      let wasClosed = await closed(extending)
+      await sleepSeconds(0.5)
+      check("tpc-popup-extended-grant-stays", wasClosed && grants().first?.site == embeddedSite, "grants \(grants())")
+    } else {
+      check("tpc-popup-extended-grant-stays", false, "no pop-up opened")
+    }
+
+    let revoked = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    await reloadPage()
+    let afterRevoke = await ask("rsa")
+    check("tpc-grant-removed", revoked && engine.storageAccessGrants(onSite: page, profile: .shared).isEmpty
+            && afterRevoke["rsa"] as? String == "denied" && afterRevoke["cookie"] as? Bool == false,
+          "revoked \(revoked), frame \(afterRevoke)")
+
+    // A pop-up the person closes (the app closes it) before it went back to the opener's site: the grant it made goes.
+    if let ad = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(ad, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      ad.close(force: true)
+      let wasClosed = await closed(ad)
+      let gone = await waitUntil(3) { grants().isEmpty }
+      check("tpc-popup-closed-by-person-removes-grant", made && wasClosed && gone, "made \(made), grants \(grants())")
+    } else {
+      check("tpc-popup-closed-by-person-removes-grant", false, "no pop-up opened")
+    }
+    // One that went back to the opener's site after the click (an OAuth callback) finished like a sign-in: it stays.
+    if let oauth = await clickOpenedPopup(altFixture("basic.html")) {
+      _ = await eval(oauth, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      oauth.load(fixture("basic2.html"))
+      _ = await waitLoaded(oauth)
+      oauth.close(force: true)
+      let wasClosed = await closed(oauth)
+      await sleepSeconds(0.5)
+      check("tpc-popup-back-on-opener-keeps-grant", made && wasClosed && grants().first?.site == embeddedSite,
+            "made \(made), grants \(grants())")
+      _ = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    } else {
+      check("tpc-popup-back-on-opener-keeps-grant", false, "no pop-up opened")
+    }
+    // A pop-up a click in the embedded frame opened (Google's sign-in button is a google.com frame on the site): the
+    // grant is on the top-level page's site, not on the frame's (the frame's would make it localhost on localhost: none).
+    let fromFrameOpens = harness.childOpens.count
+    _ = await ask("arm \(altFixture("basic.html").absoluteString)")
+    await clickElement(t.handle, "#f")
+    if await waitUntil(6, { self.harness.childOpens.count > fromFrameOpens }), let fromFrame = harness.childOpens.last?.child {
+      _ = await waitLoaded(fromFrame)
+      _ = await eval(fromFrame, "document.body.click(); true", gesture: true)
+      let made = await waitUntil(5) { !grants().isEmpty }
+      _ = await eval(fromFrame, "window.close(); true")
+      let wasClosed = await closed(fromFrame)
+      check("tpc-popup-from-frame-grant-on-top-level-site", made && wasClosed && grants().first?.site == embeddedSite,
+            "made \(made), closed \(wasClosed), grants on \(topLevelSite) \(grants())")
+      _ = engine.revokeStorageAccess(for: embeddedSite, onSite: page, profile: .shared)
+    } else {
+      check("tpc-popup-from-frame-grant-on-top-level-site", false, "no pop-up opened from the frame")
+    }
+
+    // "Allow on this site" (Chrome's user bypass): the frame sees its cookie without asking; reset blocks it again.
+    let allowedSet = engine.setThirdPartyCookies(true, onSite: page, profile: .shared)
+    await reloadPage()
+    let allowed = await ask("read")
+    check("tpc-site-allow",
+          allowedSet && engine.areThirdPartyCookiesAllowed(onSite: page, profile: .shared)
+            && engine.thirdPartyCookieSites(profile: .shared).contains(topLevelSite) && allowed["cookie"] as? Bool == true,
+          "set \(allowedSet), sites \(engine.thirdPartyCookieSites(profile: .shared)), frame \(allowed)")
+    let reset = engine.setThirdPartyCookies(false, onSite: page, profile: .shared)
+    await reloadPage()
+    let afterReset = await ask("read")
+    check("tpc-site-reset", reset && !engine.areThirdPartyCookiesAllowed(onSite: page, profile: .shared)
+            && afterReset["cookie"] as? Bool == false,
+          "reset \(reset), frame \(afterReset)")
+    harness.closeTab(t)
   }
   // MARK: cookieimport (docs/cookies.md: WebKit store → model → Chromium, shared + isolated profile, read back)
 

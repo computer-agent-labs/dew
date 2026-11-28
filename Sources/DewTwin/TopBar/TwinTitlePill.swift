@@ -253,7 +253,7 @@ final class TwinTitlePill: NSView {
     }
     reload.action = { [weak self] in
       guard let self, let tab = self.tab else { return }
-      tab.liveState.displaysLoading ? self.app.runtime.stop(tab) : self.app.runtime.reload(tab)
+      tab.liveState.displaysLoading ? self.app.runtime.stop(tab) : self.app.runtime.reload(tab, byPerson: true)
     }
     copyLink.action = { [weak self] in self?.copyLinkNow() }
     translator.highlighted = true

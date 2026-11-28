@@ -1423,7 +1423,7 @@ struct TitleBarPill: View {
         let loading = tab.liveState.displaysLoading
         return (loading ? "xmark" : "arrow.clockwise",
                 DewToolTip(loading ? "Stop loading" : "Reload page", shortcut: app.keycaps(.reloadPage)),
-                { loading ? app.runtime.stop(tab) : app.runtime.reload(tab) })
+                { loading ? app.runtime.stop(tab) : app.runtime.reload(tab, byPerson: true) })
       case .widthFit:
         let title = DewToolTip.pageWidthFitTitle(tab.liveState.pageWidthFitFactor ?? 1)
         return ("arrow.left.and.right", DewToolTip(title, shortcut: app.keycaps(.zoomReset)),

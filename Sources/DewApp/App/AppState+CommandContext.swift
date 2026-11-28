@@ -369,7 +369,12 @@ extension AppState: CommandContext {
 
   // MARK: Actions: web content
 
-  func reload(_ tabID: UUID, ignoringCache: Bool) { findTab(tabID).map { runtime.reload($0, ignoringCache: ignoringCache) } }
+  func reload(_ tabID: UUID, ignoringCache: Bool) { reload(tabID, ignoringCache: ignoringCache, byPerson: true) }
+  /// `byPerson` false: an agent's or a script's reload (`dew reload`, AppleScript), which the third-party cookie nudge
+  /// doesn't count as the person's.
+  func reload(_ tabID: UUID, ignoringCache: Bool, byPerson: Bool) {
+    findTab(tabID).map { runtime.reload($0, ignoringCache: ignoringCache, byPerson: byPerson) }
+  }
   func goBack(_ tabID: UUID) { findTab(tabID).map { runtime.goBack($0) } }
   func goForward(_ tabID: UUID) { findTab(tabID).map { runtime.goForward($0) } }
 

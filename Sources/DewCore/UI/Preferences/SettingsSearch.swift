@@ -72,7 +72,7 @@ public enum SettingsSearch {
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
                            keywords: "alerts"),
-    "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
+    "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",
                                  keywords: "privacy tracking"),
     // Shortcuts
     "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys classic traditional modern"),  // Old name: Classic's, still searched for

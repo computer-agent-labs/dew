@@ -209,6 +209,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
+  func watchAsLoginPopup(openedFrom openerURL: URL) { core.watchAsLoginPopup(openedFrom: openerURL) }
   func retryFailedLoad() { core.retryFailedLoad() }
   func stopLoading() { core.stopLoading() }
 
@@ -516,7 +517,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, requestsPermission request: DewPermissionRequest) {
     // No delegate (a spare handle, an old one after an engine swap): Dew's own no, uncounted (`dismissUnseen`).
     guard let delegate else { request.dismissUnseen(); return }
-    delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request))
+    delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request, pageURL: browser.url))
   }
 
   @objc(browser:requestsDeviceChooser:)
@@ -529,6 +530,16 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, requestsPasskey request: DewPasskeyRequest) {
     guard let delegate else { request.performAction(0, index: 0); return }
     delegate.browser(self, requestsPasskey: CEFPasskeyRequest(core: request))
+  }
+
+  @objc(browser:storageAccessRefusedForSite:onSite:reason:)
+  func browser(_ browser: DewBrowser, storageAccessRefusedForSite site: String, onSite topLevelSite: String, reason: Int) {
+    delegate?.browser(self, storageAccessRefusedFor: site, on: topLevelSite, reason: StorageAccessRefusal(rawValue: reason) ?? .other)
+  }
+
+  @objc(browser:storageAccessGrantedToSite:onSite:)
+  func browser(_ browser: DewBrowser, storageAccessGrantedToSite site: String, onSite topLevelSite: String) {
+    delegate?.browser(self, storageAccessGrantedTo: site, on: topLevelSite)
   }
 
   @objc(browser:asksSiteQuestion:)

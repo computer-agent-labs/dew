@@ -64,7 +64,7 @@ struct PermissionModalView: View {
 
   @State private var remember = false
 
-  private var rows: [PromptCopy.Row] { PromptCopy.rows(for: request.kinds) }
+  private var rows: [PromptCopy.Row] { PromptCopy.rows(for: request.kinds, pageURL: request.pageURL) }
 
   private var answers: PromptCopy.Answers { PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce) }
 

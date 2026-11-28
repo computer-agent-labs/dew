@@ -420,6 +420,8 @@ void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   // Extension action changes (setIcon, setBadgeText, …) of this page's profile reach the app (patch 0013; once per
   // profile).
   WatchExtensionActions(browser->GetIdentifier());
+  // A frame's refused requestStorageAccess() reaches its page (patch 0054; once, a no-op without it).
+  InstallStorageAccessSignals();
   if (kind_ == Kind::kDefault) {
     if (![[DewEngineCore current] browserForCefIdentifier:browser->GetIdentifier()]) {
       [[DewEngineCore current] adoptUnparentedBrowser:browser];
