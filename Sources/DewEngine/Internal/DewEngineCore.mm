@@ -1735,6 +1735,10 @@ void DewActivateApp(void) {
   return !_shutDown && !_quitting && [_initializedContextKeys containsObject:key];
 }
 
+- (BOOL)holdsPageFocus {
+  return dew::DewPageFocusHeld();
+}
+
 - (BOOL)canDiscardPages {
   const dew::PageDiscardExports& e = dew::PageDiscard();
   return !_shutDown && e.supported && e.supported();

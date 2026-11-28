@@ -151,7 +151,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.title = "Dew"
     window.setStandardButtonsHidden(true)
     window.acceptsResponder = { [weak app] responder in
-      guard let app, app.isAnyModalShowing, let responder else { return true }
+      guard let app, let responder else { return true }
+      // A page activated for Chromium after the commit while one of Dew's fields has the keys (a rename, with another
+      // page shown by `dew select` or an agent): Chromium's focus restore for it would end that field's editing, and
+      // AppKit ends it before asking the page. The page doesn't get the keys then; Chromium is still told.
+      if app.engine.holdsPageFocus, app.webArea(containing: responder) != nil { return false }
+      guard app.isAnyModalShowing else { return true }
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
       // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
       return app.webArea(containing: responder) == nil

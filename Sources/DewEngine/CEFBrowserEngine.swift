@@ -29,6 +29,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
 
   var versionDescription: String { core.versionDescription }
   var canDiscardPages: Bool { core.canDiscardPages }
+  var holdsPageFocus: Bool { core.holdsPageFocus }
   var canKeepPopupsInPage: Bool { core.canKeepPopupsInPage }
   var extensionsSeePrivatePages: Bool { core.extensionsSeePrivatePages }
   var canReadPageContent: Bool { core.canReadPageContent }

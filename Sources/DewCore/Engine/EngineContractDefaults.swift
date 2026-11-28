@@ -68,6 +68,7 @@ public extension BrowserEngine {
   func setProtectedPlaybackWatch(_ on: Bool) {}
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
+  var holdsPageFocus: Bool { false }
   var canKeepPopupsInPage: Bool { false }
   var extensionsSeePrivatePages: Bool { false }
   var canReadPageContent: Bool { false }

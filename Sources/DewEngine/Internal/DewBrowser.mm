@@ -707,6 +707,16 @@ static BOOL RWHVShielded(NSView* rwhv) {
   return owner && [owner ignoresMouseMoves];
 }
 
+// Up around `-makeChromeLastActive`'s synthetic activation while one of Dew's text fields has the keys
+// (`DewPageFocusHeld`, `-[DewEngineCore holdsPageFocus]`): Chromium restores focus to the page as its widget activates
+// (`[window makeFirstResponder:]` on the page's view), and AppKit ends the field's editing (a sidebar rename) before it
+// asks the page. The window's own gate refuses the page then (`MainWindow.acceptsResponder`), before anything resigns.
+static BOOL gPageFocusHeld = NO;
+
+BOOL dew::DewPageFocusHeld(void) {
+  return gPageFocusHeld;
+}
+
 static void InstallRWHVHooks(Class cls) {
   SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
   Hook(cls, ignoreSel, ^id(IMP orig) {
@@ -3338,8 +3348,19 @@ static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
   NSResponder* hostResponder = host.firstResponder;
   const BOOL pageHadFocus = host && host.isKeyWindow && [hostResponder isKindOfClass:NSView.class] &&
                             [(NSView*)hostResponder isDescendantOf:_hostView];
+  // One of Dew's own fields is being edited (a rename, the address): since the activation runs after the commit, the page's
+  // view is already in the window, so Chromium's focus restore would take the keys and end the edit (making the field
+  // first responder again afterwards doesn't bring the edit back). The page's focus is held for these two calls: the
+  // window's gate refuses it (`DewPageFocusHeld`). Chromium still activates now.
+  const BOOL dewFieldEditing = [hostResponder isKindOfClass:NSTextView.class] &&
+                               ![(NSView*)hostResponder isDescendantOf:_hostView];
+  const BOOL heldBefore = gPageFocusHeld;
+  if (dewFieldEditing) {
+    gPageFocusHeld = YES;
+  }
   [delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:ghost]];
   [delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:ghost]];
+  gPageFocusHeld = heldBefore;
   // Chrome may restore focus to the page on first activation; Dew decides about focus (focusContent).
   if (host && hostResponder && host.firstResponder != hostResponder &&
       (!_wantsFocus || [hostResponder isKindOfClass:NSTextView.class])) {

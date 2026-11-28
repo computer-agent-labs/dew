@@ -1258,6 +1258,9 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
   /// closing its browser and reopens at its URL only.
   var canDiscardPages: Bool { get }
+  /// The engine is activating a page for Chromium while one of the app's text fields has the keys (`DewEngineCore
+  /// holdsPageFocus`): a page taking the keys now would end that field's editing, so the window refuses it.
+  var holdsPageFocus: Bool { get }
   /// Pages can draw `<select>` and other popups themselves (`BrowserHandle.keepPopupsInPage`); without it a `<select>`
   /// opens a native menu.
   var canKeepPopupsInPage: Bool { get }

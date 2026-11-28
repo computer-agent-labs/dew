@@ -341,6 +341,9 @@ NS_SWIFT_UI_ACTOR
 - (void)shutdownWithCompletion:(void (^)(void))completion;
 /// Startup self-check of the private Chromium view classes it depends on (empty == OK).
 @property(nonatomic, readonly, copy) NSArray<NSString*>* selfCheckFailures;
+/// A page's synthetic activation is running while one of Dew's text fields has the keys: Chromium's focus restore for it
+/// asks the window to give the page the keys, which would end the field's editing. The window refuses it while this is YES.
+@property(nonatomic, readonly) BOOL holdsPageFocus;
 /// Hidden pages can be freed in place, keeping their history (Chromium patch 0009 with WebContentsDiscard on).
 @property(nonatomic, readonly) BOOL canDiscardPages;
 /// Pages can draw <select> and other popups themselves instead of a native menu (Chromium patch 0011).

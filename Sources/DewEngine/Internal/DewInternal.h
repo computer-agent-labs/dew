@@ -87,6 +87,9 @@ bool LaunchMarksOn();
 // private-workspace one) and the ms they took on the main thread.
 void LaunchNoteContextMade(double ms);
 NSDictionary* LaunchEngineStats();
+// A page's synthetic activation is running while one of Dew's text fields has the keys (`-[DewBrowser makeChromeLastActive]`):
+// the window refuses the page's focus for it (`-[DewEngineCore holdsPageFocus]`).
+BOOL DewPageFocusHeld(void);
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
 // Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
