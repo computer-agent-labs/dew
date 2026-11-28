@@ -4,7 +4,23 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: nothing.
+Waiting now:
+
+- `0052-extensions-see-private-pages.patch`. Each private
+  page has an off-the-record profile of its own (CEF's unique OTR profile of the shared or a separate profile, 0010),
+  and Chrome's tabs and windows APIs only showed an extension its profile's primary OTR profile, so no extension saw a
+  private page: tabs.sendMessage and scripting to one failed, and a tab it opened from one had an id it couldn't
+  follow. With the patch, an extension allowed in incognito sees them as Chrome's sees every Incognito tab:
+  `ExtensionTabUtil::IsPrivatePageProfileOf` (a CEF-unique OTR profile whose original profile is the extension's)
+  counts in `GetTabById`, `GetControllerInProfileWithId`, `GetGroupById`, `GetSplitById`,
+  `GetAllActiveWebContentsForContext` and `windows_util::CanOperateOnWindow`, beside the primary OTR profile, and only
+  when the caller includes incognito. tabs.query and the "current window" already took any OTR child
+  (`IsSameOrParent`, `GetOriginalProfile`). DevTools', captive portal and guest OTR profiles stay out. Three files
+  (`extension_tab_util.{h,cc}`, `api/tabs/windows_util.cc`); no other patch touches them. One export,
+  `dew_extension_private_pages_v1()` (returns 1): with it the engine gives a private page's extension popup the
+  real page instead of the shim's stand-in, and the shim sends the popup's `tabs.create` without a window to the
+  page's window (Chrome's popup in an Incognito window opens its tabs there). Without the export the app keeps the
+  stand-in, as before.
 
 Before 2026-11-26: 0024 (no way past an HSTS host's certificate error), 0025 (folder pickers ask for a folder), 0036
 (website data inventory and clearing), 0038 (site notifications through UserNotifications) and 0050 (temporary page-fit

@@ -25,7 +25,7 @@ final class QuickWorkspaceTests: XCTestCase {
 
   // MARK: One Quick, first of Dew's own
 
-  func testEnsureQuickMakesOneQuickBeforeSharedWithMe() {
+  func testEnsureQuickMakesOneVisibleJunkDrawer() {
     let quick = actions.ensureQuick()
     XCTAssertTrue(actions.ensureQuick() === quick)
     XCTAssertTrue(library.ensureQuick() === quick)
@@ -34,17 +34,13 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(quick.title, Workspace.quickTitle)
     XCTAssertEqual(quick.icon, Workspace.quickIcon)
 
-    let shared = actions.ensureSharedWithMe()
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
-    XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, quick.id, shared.id],
-                   "the person's, then Quick, then Shared with me (Quick on the left, Shared with me on the right)")
-    XCTAssertEqual([home.specialRank, quick.specialRank, shared.specialRank], [0, 1, 3], "the agent workspace's 2 between them")
+    XCTAssertEqual(library.workspaces.map(\.id), [home.id, work.id, quick.id])
     XCTAssertTrue(quick.isSpecial)
     XCTAssertTrue(library.visibleWorkspaces.contains(quick), "in the sidebar, empty and in no window")
     XCTAssertTrue(quick.isGrayedOut, "grayed out while empty")
     Fixture.tab("https://a.example", in: quick)
     XCTAssertFalse(quick.isGrayedOut)
-    XCTAssertFalse(shared.isGrayedOut, "Shared with me hides instead")
   }
 
   /// Its name, icon, profile, privacy and place are Dew's: put back as Dew has them, from the archive too.
@@ -297,7 +293,7 @@ final class QuickWorkspaceTests: XCTestCase {
       let page = Fixture.tab("https://page\(enabled ? 1 : 2).example", in: quick)
       actions.toggleLock(page, notify: false)
       XCTAssertFalse(page.locked, "Lock, LockedSection.isEnabled \(enabled)")
-      XCTAssertEqual(effects.toasts.last?.title, "Lock is off in Quick")
+      XCTAssertEqual(effects.toasts.last?.title, "Lock is off in \(Workspace.quickTitle)")
       XCTAssertEqual(effects.toasts.last?.subtitle, BrowserActions.moveOutOfQuickFirst)
       actions.lockTabs([page], locked: true)
       XCTAssertFalse(page.locked, "Lock all, LockedSection.isEnabled \(enabled)")
@@ -503,7 +499,8 @@ final class QuickWorkspaceTests: XCTestCase {
   }
 
   /// Another Mac's Quick record: its order and pinned extensions are taken (two Macs then agree, not sending it back and
-  /// forth), and only a field that's Dew's (its name here) gets this Mac's record back.
+  /// forth); `title` and `icon` differences across builds never ping-pong, while Dew's structural fields (such as
+  /// `incognito`) get this Mac's record back.
   func testAnotherMacsQuickRecordIsTakenForItsOrderAndSentBackOnlyForDewsFields() {
     let quick = actions.ensureQuick()
     let applier = LiveSyncApplier(sources: LiveSyncSources(library: library))
@@ -515,7 +512,11 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(LiveSyncRecords.workspaceRecord(quick, in: library)?["order"], fields["order"])
     fields["title"] = .string("Renamed")
     let (_, renamed) = applier.apply(LiveApplyPlan(upserts: [key: fields]))
-    XCTAssertEqual(renamed.republish, [Workspace.quickWorkspaceId])
+    XCTAssertTrue(renamed.republish.isEmpty, "title differences across builds must not ping-pong")
+    XCTAssertEqual(quick.title, Workspace.quickTitle)
+    fields["incognito"] = .bool(true)
+    let (_, invalid) = applier.apply(LiveApplyPlan(upserts: [key: fields]))
+    XCTAssertEqual(invalid.republish, [Workspace.quickWorkspaceId])
     XCTAssertEqual(quick.title, Workspace.quickTitle)
     XCTAssertTrue(library.workspaces.last === quick)
   }
@@ -545,26 +546,20 @@ final class QuickWorkspaceTests: XCTestCase {
   // MARK: Stepping past it
 
   /// ⌘↓ / ⌘↑ and the row's swipes step through one list, every workspace with a tile, Dew's own too: an empty Quick, an
-  /// idle Agents, and Shared with me while it shows (before, a grayed Quick or Agents was passed over).
+  /// idle Agent hub. The swipes and ⌘ arrows always follow each other, and a grayed Quick or Agents isn't passed over.
   func testNextAndPreviousStepOntoDewsOwnWorkspaces() {
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     let quick = actions.ensureQuick()
     let agents = actions.ensureAgents()
-    let shared = actions.ensureSharedWithMe()
     XCTAssertTrue(quick.isGrayedOut && agents.isGrayedOut, "an empty Quick, an idle Agents")
     library.currentWorkspace = home
     var down: [Workspace] = []
     for _ in 0..<4 { actions.goToNextWorkspace(); down.append(library.currentWorkspace!) }
-    XCTAssertEqual(down.map(\.id), [work, quick, agents, home].map(\.id), "⌘↓: no tile, no stop for Shared with me")
+    XCTAssertEqual(down.map(\.id), [work, quick, agents, home].map(\.id), "⌘↓ wraps after Agent hub")
     XCTAssertTrue(quick.tabs.isEmpty, "passing through Quick makes no page")
     var up: [Workspace] = []
     for _ in 0..<4 { actions.goToPreviousWorkspace(); up.append(library.currentWorkspace!) }
     XCTAssertEqual(up.map(\.id), [agents, quick, work, home].map(\.id), "⌘↑ the other way")
-
-    _ = Fixture.tab("https://shared.example", in: shared)
-    actions.goToWorkspace(agents)
-    actions.goToNextWorkspace()
-    XCTAssertTrue(library.currentWorkspace === shared, "shown, Shared with me is stepped onto")
   }
 
   /// Last accessed with nothing used before (where a window goes when its workspace goes away) steps onto an empty
@@ -585,10 +580,9 @@ final class QuickWorkspaceTests: XCTestCase {
   func testNumbersOfRegularWorkspacesDontMoveWithQuick() {
     let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
     let play = actions.createWorkspace(title: "Play", icon: "🎲", goTo: false)
-    let shared = actions.ensureSharedWithMe()
-    Fixture.tab("https://shared.example", in: shared)
     let quick = actions.ensureQuick()
-    for (number, expected) in [(1, home!), (2, work), (3, play), (4, quick), (5, shared)] {
+    let agents = actions.ensureAgents()
+    for (number, expected) in [(1, home!), (2, work), (3, play), (4, quick), (5, agents)] {
       actions.goToWorkspace(number: number)
       XCTAssertTrue(library.currentWorkspace === expected, "⌘\(number)")
     }

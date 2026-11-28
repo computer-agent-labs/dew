@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// "Continue with Apple": Apple's web flow for the Services ID `com.example.backend.web` with `response_mode=form_post`
+/// "Continue with Apple": Apple's web flow for the Services ID `com.dewbrowser.web` with `response_mode=form_post`
 /// to the registered redirect; the app intercepts that post (it never leaves the Mac) and hands the ID token to Dew's
 /// server, which checks it with Apple's keys, its audience and the nonce.
 public enum AppleSignInResponse {

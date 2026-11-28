@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import IOSurface
@@ -62,6 +65,19 @@ enum PixelScreen {
     try? await ctx.waitUntil("the 2x screen", timeout: 5) { retina?.screen != nil }
     if let screen = retina?.screen { ctx.log("pixel 2x: \(NSStringFromRect(screen.frame)) at \(screen.backingScaleFactor)x") }
     return retina?.screen
+  }
+}
+
+private final class Once: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<CGImage?, Never>?
+  init(_ continuation: CheckedContinuation<CGImage?, Never>) { self.continuation = continuation }
+  func finish(_ image: CGImage?) {
+    lock.lock()
+    let c = continuation
+    continuation = nil
+    lock.unlock()
+    c?.resume(returning: image)
   }
 }
 
@@ -257,18 +273,6 @@ enum PixelShell {
     let sel = NSSelectorFromString("copyImageInRect:options:completionQueue:handler:")
     guard let layer = target, layer.responds(to: sel) else { ctx.log("rb backdrop \(what): no RenderBox layer"); return }
     typealias CopyImage = @convention(c) (AnyObject, Selector, CGRect, AnyObject?, AnyObject, AnyObject) -> Void
-    final class Once: @unchecked Sendable {
-      private let lock = NSLock()
-      private var continuation: CheckedContinuation<CGImage?, Never>?
-      init(_ continuation: CheckedContinuation<CGImage?, Never>) { self.continuation = continuation }
-      func finish(_ image: CGImage?) {
-        lock.lock()
-        let c = continuation
-        continuation = nil
-        lock.unlock()
-        c?.resume(returning: image)
-      }
-    }
     let image: CGImage? = await withCheckedContinuation { (done: CheckedContinuation<CGImage?, Never>) in
       let once = Once(done)
       let handler: @convention(block) (AnyObject?) -> Void = { object in

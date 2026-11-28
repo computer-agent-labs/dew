@@ -406,7 +406,7 @@ public struct SetupPreviewSpec: Equatable, Sendable {
   }
 }
 
-/// Browse in peace's shortcut cards: a new page is Space in Modern (Lazy Search, which opens it) and ⌘T in Traditional,
+/// Browse in peace's shortcut cards: a new page is Space in Modern (Lazy Search, which opens it) and ⌘T in Classic,
 /// each the key that mode's hints show (`ShortcutStore.hintShortcut`).
 public enum SetupShortcutExample {
   public static let does = "New page"

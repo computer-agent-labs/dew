@@ -378,6 +378,29 @@ struct SidebarTextField: NSViewRepresentable {
 
 // MARK: - Icons (`IconView` + `IconViewPrime`)
 
+/// A workspace's icon beside its name or in a list (the sidebar's title, a swipe's title, the overview, the top bar's
+/// crumb, Mission Control, Open in, Profiles): Dew's own workspaces draw their tile's glyph (`SpecialWorkspaceGlyph`), still
+/// and in the text's ink, at `glyphSize`; the person's draw `icon` (the Agent hub's title still showed
+/// the Dew Agent sparkle it had before the hub got its own icon).
+struct WorkspaceIconOrGlyph<Icon: View>: View {
+  let workspace: Workspace
+  let glyphSize: CGFloat
+  @ViewBuilder let icon: () -> Icon
+
+  var body: some View {
+    if let glyph = SpecialWorkspaceGlyph.glyph(for: workspace) {
+      SpringGlyph(design: glyph.design, open: false, size: glyphSize)
+        // A new design is a new glyph, not the old one's parts moving into it.
+        .id(glyph)
+        .frame(width: glyphSize, height: glyphSize)
+        // Its name is written beside it or read by the row.
+        .accessibilityHidden(true)
+    } else {
+      icon()
+    }
+  }
+}
+
 /// `IconViewPrime` for workspace icons: resolves the loaded image through the environment's `FaviconLoader`, then
 /// draws `WorkspaceIconGlyph` (DewCore).
 struct SidebarIconView: View {

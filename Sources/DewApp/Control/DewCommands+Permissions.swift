@@ -73,7 +73,13 @@ extension DewCommands {
     // over, never a dialog in the front window instead.
     let thread = try askThread()
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, notice: { notice($0) }) })
+    // Dew Agent's own read after a step (`DewAgentAutomaticRead`) never asks: what the person said before, or nothing.
+    let automatic = AgentPermissions.isDewAgent(caller) && AppExtras.commandLine?.automaticRead == true
+    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, asksPerson: !automatic,
+                                                                      notice: { notice($0) }) })
+    if automatic, outcome != .allowed {
+      throw Failure("not read: Dew reads a page after a step only where Dew Agent may already \(wants)", code: Self.notAllowedCode)
+    }
     if AgentPermissions.isDewAgent(caller), let refusal = AppExtras.commandLine?.dewAgentRefusal(outcome, wants: wants, site: site) {
       throw refusal
     }

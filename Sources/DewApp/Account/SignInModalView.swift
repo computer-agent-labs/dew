@@ -5,12 +5,12 @@ import DewCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// `.signIn` — "Continue with Google", "Continue with Apple", "or", email → "Continue with email"; then "Check your
-/// email": the email's 6-digit code (typed here), or its link (opened in any page in Dew, or dropped on the window). A new
-/// account without a name is asked "How should we call you?" once signed in.
+/// `.signIn`: "Continue with Google", "Continue with Apple", "or", the email and its arrow; then "Check your email": the
+/// email's 6-digit code (typed here), or its link (opened in any page in Dew, or dropped on the window). A new account
+/// without a name is asked "What should we call you?" once signed in.
 ///
-/// `welcomeWindow`: the signed-out window's sign-in card instead (`SignInCard`), with the
-/// same flows and steps in its left column.
+/// `welcomeWindow`: the signed-out window's sign-in card (`SignInCard`). The modal in the
+/// app is that card's column on its own (2026-11-27), with the same pieces, flows and steps.
 struct SignInModalView: View {
   var welcomeWindow = false
   /// The window's corners, for the card (the card is the window).
@@ -57,31 +57,92 @@ struct SignInModalView: View {
     }
   }
 
+  // MARK: The modal
+  // In the app, the card's column on its own: the logo at the top, the ways to sign in or the email's step in the
+  // middle, the footer at the bottom, in the card's pieces, on the dialogs' panel glass with the sign-in's neutral
+  // frost over it (design rule C8).
+
+  /// A window too short for the whole card (Dew's go down to 380 pt) has the step on its own, without the logo and the
+  /// footer (design rule S2: the lesser parts hidden cleanly).
   private var modalBody: some View {
-    VStack(spacing: 0) {
+    ViewThatFits(in: .vertical) {
+      modalCard(compact: false)
+      modalCard(compact: true)
+    }
+  }
+
+  private func modalCard(compact: Bool) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if !compact {
+        SignInLogo()
+        Spacer(minLength: 24)
+      }
       if let account {
-        content(account)
+        modalColumn(account)
       } else {
-        Text("Dew isn't available in this build.").foregroundColor(.secondary).padding(30)
+        Text("Dew isn't available in this build.").font(.system(size: 14)).foregroundStyle(.secondary)
+      }
+      if !compact {
+        Spacer(minLength: 24)
+        SignInFooter(open: openPrivacyPolicy)
       }
     }
-    .frame(width: 432)
-    .background {  // the Lazy Search glass from macOS 26, like the dialogs (2026-10-29)
-      if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { theme.background }
+    .frame(width: SignInCardMetrics.columnWidth, alignment: .leading)
+    .padding(.horizontal, SignInModalMetrics.inset)
+    .padding(.vertical, compact ? SignInModalMetrics.compactInset : SignInModalMetrics.verticalInset)
+    .frame(height: compact ? nil : SignInModalMetrics.height)
+    .background {  // the dialogs' panel glass (K8), the sign-in's neutral frost over it (C8, as the card's)
+      if LiquidGlass.isAvailable {
+        ZStack {
+          PanelGlass(cornerRadius: SignInModalMetrics.cornerRadius, rimInset: 1)
+          if SetupGlassLook.neutral { SetupNeutralFrost(cornerRadius: SignInModalMetrics.cornerRadius) }
+        }
+      } else {
+        theme.background
+      }
     }
-    .panelOverlay(showOverlay: true, cornerRadius: 18)
+    .panelOverlay(showOverlay: true, cornerRadius: SignInModalMetrics.cornerRadius)
     .e2eFrame("signin.modal")
   }
 
   @ViewBuilder
-  private func content(_ account: DewAccount) -> some View {
+  private func modalColumn(_ account: DewAccount) -> some View {
     switch account.signInStep {
-    case .waitingForCode(let email): waiting(account, email: email)
-    case .confirmLink(let email, _): confirmLink(account, email: email)
-    case .askForName: askForName(account)
+    case .waitingForCode(let email): cardWaiting(account, email: email)
+    case .confirmLink(let email, _): cardConfirmLink(account, email: email)
+    case .askForName: cardAskForName(account)
     default:
-      if account.isSignedIn, let profile = account.profile { signedIn(profile) } else { welcome(account) }
+      if account.isSignedIn, let profile = account.profile {
+        modalSignedIn(profile)
+      } else {
+        VStack(alignment: .leading, spacing: 0) {
+          SignInStepTitle(text: "Sign in to Dew").padding(.bottom, 10)
+          SignInStepText(text: "Sync your workspaces and pages across your Macs, and use Dew Agent.").padding(.bottom, 20)
+          cardActions(account)
+        }
+        .onAppear { focusedField = .email }
+      }
     }
+  }
+
+  /// Opened while signed in: who, and Done.
+  private func modalSignedIn(_ profile: DewAccount.Profile) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SignInStepTitle(text: "You're signed in").padding(.bottom, 10)
+      SignInStepText(text: profile.email).padding(.bottom, 20)
+      Button("Done") { if let close { close() } else { env?.modals.dismiss() } }
+        .buttonStyle(SignInCardButtonStyle(.primary))
+        .keyboardShortcut(.defaultAction)
+        .e2eFrame("signin.done")
+    }
+  }
+
+  /// In the app, the policy opens in a page of its own (signed out on first launch, the default browser), with the modal
+  /// and Settings under it out of its way.
+  private func openPrivacyPolicy() {
+    env?.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
+    close?()
+    env?.modals.dismiss()
   }
 
   // MARK: The signed-out window's card
@@ -178,7 +239,7 @@ struct SignInModalView: View {
       if providers.isWorking {
         HStack(spacing: 10) {
           LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari"
-            : providers.appleWebView != nil ? "Finish signing in with Apple" : "Waiting for Google")
+            : providers.isSigningInWithApple ? "Finish signing in with Apple" : "Waiting for Google")
           Button("Cancel") { providers.cancel() }
             .buttonStyle(.dewPlain)
             .foregroundStyle(.secondary)
@@ -251,7 +312,13 @@ struct SignInModalView: View {
   private func cardConfirmLink(_ account: DewAccount, email: String) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       SignInStepTitle(text: "Sign in to Dew?").padding(.bottom, 10)
-      Text("A sign-in link for **\(email)** was opened. Only continue if you asked for this link.")
+      Group {
+        if account.isSignedIn, let current = account.profile?.email, current.lowercased() != email.lowercased() {
+          Text("A sign-in link for **\(email)** was opened. You're signed in as \(current); continuing switches accounts.")
+        } else {
+          Text("A sign-in link for **\(email)** was opened. Only continue if you asked for this link.")
+        }
+      }
         .font(.system(size: 14))
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -277,7 +344,12 @@ struct SignInModalView: View {
         confirmEnabled = true
       }
       .e2eFrame("signin.confirmLink")
-      Button("Cancel") { account.resetSignIn() }
+      Button("Cancel") {
+        account.resetSignIn()
+        // In the app the modal ends with it (on the signed-out window the card stays).
+        guard !welcomeWindow else { return }
+        if let close { close() } else if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismissCancelled() }
+      }
         .buttonStyle(SignInCardButtonStyle(.secondary))
         .keyboardShortcut(.cancelAction)
         .padding(.top, 9)
@@ -322,133 +394,6 @@ struct SignInModalView: View {
     }
   }
 
-  // MARK: Welcome
-
-  private func welcome(_ account: DewAccount) -> some View {
-    let working = account.signInStep == .working || providers.isWorking
-    return VStack(spacing: 16) {
-      VStack(spacing: 10) {
-        DewMarkImage(size: 44)
-        Text("Sign in to Dew").font(.title2).fontWeight(.semibold)
-        Text("Sync your workspaces and pages across your Macs, and use Dew Agent.")
-          .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center)
-      }
-      .padding(.bottom, 4)
-
-      VStack(spacing: 8) {
-        providerButton("Continue with Google", icon: "g.circle.fill", id: "signin.google", disabled: working) { signInWithGoogle(account) }
-        providerButton("Continue with Apple", icon: "apple.logo", id: "signin.apple", disabled: working) { signInWithApple(account) }
-      }
-
-      HStack(spacing: 8) {
-        Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1)
-        Text("or").font(.callout).foregroundColor(.secondary)
-        Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1)
-      }
-
-      VStack(spacing: 8) {
-        TextField("Email", text: $email)
-          .contentSpaciousTextField(inModal: true)
-          .focused($focusedField, equals: .email)
-          .onSubmit { continueWithEmail(account) }
-          .disabled(working)
-          .e2eFrame("signin.email")
-        Button { continueWithEmail(account) } label: {
-          Text("Continue with email").frame(maxWidth: .infinity)
-        }
-        .buttonStyle(ActionButtonStyle(.mainAction))
-        .disabled(working || !DewAccount.isValidEmail(email.trimmingCharacters(in: .whitespaces)))
-        .e2eFrame("signin.continueEmail")
-      }
-
-      status(account)
-
-      HStack(spacing: 4) {
-        Text("© Computer Agent Labs, Inc. –").foregroundColor(.secondary.opacity(0.6))
-        Button("Privacy Policy") {
-          env?.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
-          env?.modals.dismiss()
-        }
-        .buttonStyle(.dewPlain)
-        .foregroundColor(.secondary)
-        .underline()
-      }
-      .font(.caption)
-    }
-    .padding(30)
-    .onAppear { focusedField = .email }
-  }
-
-  @ViewBuilder
-  private func status(_ account: DewAccount) -> some View {
-    if providers.isWorking && providers.appleWebView == nil {
-      HStack {
-        LoadingEllipsisText(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : "Loading").font(.callout)
-        Button("Cancel") { providers.cancel() }.buttonStyle(.basic)
-      }
-    }
-    switch account.signInStep {
-    case .working:
-      LoadingEllipsisText(text: "Loading").font(.callout)
-    case .failed(let message):
-      Label(message, systemImage: "exclamationmark.triangle.fill")
-        .font(.callout)
-        .foregroundColor(.alert)
-        .multilineTextAlignment(.leading)
-        .fixedSize(horizontal: false, vertical: true)
-        .e2eFrame("signin.error")
-    default:
-      if let reason = account.signedOutReason {
-        Text(reason).font(.callout).foregroundColor(.secondary).e2eFrame("signin.reason")
-      }
-    }
-  }
-
-  private func providerButton(_ title: String, icon: String, id: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      HStack(spacing: 8) {
-        Image(systemName: icon).font(.system(size: 15, weight: .medium))
-        Text(title)
-      }
-      .frame(maxWidth: .infinity)
-    }
-    .buttonStyle(ActionButtonStyle(.secondaryAction))
-    .disabled(disabled)
-    .e2eFrame(id)
-  }
-
-  // MARK: Waiting for the code
-
-  private func waiting(_ account: DewAccount, email: String) -> some View {
-    VStack(spacing: 14) {
-      Image(systemName: "envelope.fill").font(.system(size: 40)).foregroundColor(theme.accent)
-      Text("Check your email").font(.title3).fontWeight(.semibold)
-      Text("We sent a 6-digit code to \(email). Type it here, or open the email's link in Dew.")
-        .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-      codeField(account)
-        .contentSpaciousTextField(inModal: true)
-      Button { submitCode(account) } label: { Text("Sign in").frame(maxWidth: .infinity) }
-        .buttonStyle(ActionButtonStyle(.mainAction))
-        .disabled(!codeComplete || account.isSubmittingCode)
-        .e2eFrame("signin.codeSubmit")
-      codeStatus(account)
-        .font(.callout)
-      HStack(spacing: 14) {
-        Button("Open Mail") { openMail() }.e2eFrame("signin.openMail")
-        Button("Send a new code") { code = ""; Task { await account.resendCode() } }.e2eFrame("signin.resend")
-        Button("Use a different email") { code = ""; account.resetSignIn() }
-          .keyboardShortcut(.cancelAction)
-          .e2eFrame("signin.back")
-      }
-      .disabled(account.isSubmittingCode)
-      .buttonStyle(.dewPlain)
-      .font(.callout)
-      .foregroundColor(.secondary)
-    }
-    .padding(30)
-    .onAppear { focusedField = .code }
-  }
-
   /// Six digits; the sixth signs in by itself.
   private func codeField(_ account: DewAccount) -> some View {
     TextField(text: $code, prompt: Text("6-digit code")) { EmptyView() }
@@ -490,74 +435,6 @@ struct SignInModalView: View {
     return AlertCatalogue.downloadsStop(app.activeDownloadCount)
   }
 
-  private func confirmLink(_ account: DewAccount, email: String) -> some View {
-    VStack(spacing: 14) {
-      Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 40)).foregroundColor(theme.accent)
-      Text("Sign in to Dew?").font(.title3).fontWeight(.semibold)
-      Group {
-        if account.isSignedIn, let current = account.profile?.email, current.lowercased() != email.lowercased() {
-          Text("A sign-in link for **\(email)** was opened. You're signed in as \(current); continuing switches accounts.")
-        } else {
-          Text("A sign-in link for **\(email)** was opened. Only continue if you asked for this link.")
-        }
-      }
-      .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-      if let line = downloadsStop(for: email) {
-        Text(line)
-          .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-          .e2eFrame("signin.downloadsStop")
-      }
-      // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
-      Button {
-        Task { if await account.confirmPendingLink() { finishSignIn() } }
-      } label: {
-        Text("Sign in as \(email)").lineLimit(1).frame(maxWidth: .infinity)
-      }
-      .buttonStyle(ActionButtonStyle(.mainAction))
-      .disabled(!confirmEnabled)
-      .task {
-        confirmEnabled = false
-        try? await Task.sleep(for: .seconds(1))
-        confirmEnabled = true
-      }
-      .e2eFrame("signin.confirmLink")
-      Button("Cancel") {
-        account.resetSignIn()
-        if let close { close() } else if !account.isSignedIn || env?.modals.modal == .signIn { env?.modals.dismissCancelled() }
-      }
-      .buttonStyle(ActionButtonStyle(.cancelAction))
-      .keyboardShortcut(.cancelAction)
-      .e2eFrame("signin.cancelLink")
-    }
-    .padding(30)
-  }
-
-  // MARK: New account
-
-  private func askForName(_ account: DewAccount) -> some View {
-    VStack(spacing: 14) {
-      Image(systemName: "hand.wave.fill").font(.system(size: 40)).foregroundColor(theme.accent)
-      Text("How should we call you?").font(.title3).fontWeight(.semibold)
-      Text("You're in. This name goes on your Dew account.").font(.callout).foregroundColor(.secondary)
-      TextField("Name", text: $name)
-        .contentSpaciousTextField(inModal: true)
-        .focused($focusedField, equals: .name)
-        .onSubmit { submitName(account) }
-        .e2eFrame("signin.name")
-      Button { submitName(account) } label: { Text("Enter").frame(maxWidth: .infinity) }
-        .buttonStyle(ActionButtonStyle(.mainAction))
-        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || account.isSavingName)
-        .e2eFrame("signin.nameSubmit")
-      nameStatus(account)
-        .font(.callout)
-      Button("Skip") { skipName(account) }
-        .buttonStyle(ActionButtonStyle(.cancelAction))
-        .e2eFrame("signin.skipName")
-    }
-    .padding(30)
-    .onAppear { focusedField = .name }
-  }
-
   /// Saving the name, or why it couldn't be saved.
   @ViewBuilder
   private func nameStatus(_ account: DewAccount) -> some View {
@@ -570,20 +447,6 @@ struct SignInModalView: View {
         .fixedSize(horizontal: false, vertical: true)
         .e2eFrame("signin.error")
     }
-  }
-
-  // MARK: Signed in
-
-  private func signedIn(_ profile: DewAccount.Profile) -> some View {
-    VStack(spacing: 14) {
-      Image(systemName: "checkmark.circle.fill").font(.system(size: 40)).foregroundColor(.success)
-      Text("You're signed in").font(.title3).fontWeight(.semibold)
-      Text(profile.email).foregroundColor(.secondary)
-      Button { if let close { close() } else { env?.modals.dismiss() } } label: { Text("Done").frame(maxWidth: .infinity) }
-        .buttonStyle(ActionButtonStyle(.mainAction))
-        .keyboardShortcut(.defaultAction)
-    }
-    .padding(30)
   }
 
   // MARK: Actions

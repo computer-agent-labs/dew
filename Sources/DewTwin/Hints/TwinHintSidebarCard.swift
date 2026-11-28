@@ -3,24 +3,27 @@ import DewCore
 
 /// The tip strip at the sidebar's foot and in a mini-window (Hints/HintSidebarCard.swift's `SidebarTipCardView`, in
 /// AppKit): the strip (`HintStripView`) 11 pt in at the sides and 9 above and below, on the sidebar cards' look
-/// (`EmbossedCardBackground`, `TwinEmbossedCard`), as wide as its place. The pointer over it pauses its fade (`onHover`);
-/// its ✓ is "Got it". "Tip: <title>" to VoiceOver (`sidebar.tipCard`).
+/// (`EmbossedCardBackground`, `TwinEmbossedCard`), as wide as its place. It never times out; its ✓ is "Got it", and
+/// `turnOffTips` gives it the right-click and VoiceOver's "Turn off tips". "Tip: <title>" to VoiceOver
+/// (`sidebar.tipCard`).
 @MainActor
 final class TwinSidebarTipCard: NSView {
   let model: HintCardModel
   private let background: TwinEmbossedCard
   private let strip: HintStripView
-  private let onHover: (Bool) -> Void
-  private var tracking: NSTrackingArea?
-  private var hovering = false
+  private var styleWatch: TwinObservation?
+  private struct Style: Equatable {
+    var background: NSColor
+    var accent: NSColor
+    var contrast: Bool
+  }
 
   override var isFlipped: Bool { true }
 
-  init(app: AppState, model: HintCardModel, gotIt: @escaping () -> Void, onHover: @escaping (Bool) -> Void = { _ in }) {
+  init(app: AppState, model: HintCardModel, gotIt: @escaping () -> Void, turnOffTips: (() -> Void)? = nil) {
     self.model = model
-    self.onHover = onHover
     background = TwinEmbossedCard(app: app)
-    strip = HintStripView(model: model, palette: app.palette, mastered: model.mastered, gotIt: gotIt)
+    strip = HintStripView(model: model, palette: app.palette, mastered: model.mastered, gotIt: gotIt, turnOffTips: turnOffTips)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(background)
@@ -29,7 +32,13 @@ final class TwinSidebarTipCard: NSView {
     setAccessibilityRole(.group)
     setAccessibilityLabel("Tip: \(model.title)")
     setAccessibilityIdentifier("sidebar.tipCard")
+    setAccessibilityCustomActions(strip.accessibilityTurnOff)
     E2EViewFramesTwin.tag(self, "sidebar.tipCard")
+    // Its words' ink (the marked ones in the accent where it reads) follows Magic's colours and Increase contrast, as
+    // today's strip redraws from the palette.
+    let palette = app.palette, flags = MaxGlassDisplay.shared
+    styleWatch = TwinObservation(value: { Style(background: palette.background, accent: palette.accent, contrast: flags.increaseContrast) },
+                                 changed: { [weak self] _ in self?.strip.restyle() })
   }
 
   @available(*, unavailable)
@@ -51,30 +60,13 @@ final class TwinSidebarTipCard: NSView {
     strip.frame = bounds.insetBy(dx: 11, dy: 9)
   }
 
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    // Pointer action: none — pauses the tip's fade while the pointer is over it
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-    addTrackingArea(area)
-    tracking = area
-  }
+  // Pointer action: tip-menu
+  override func menu(for event: NSEvent) -> NSMenu? { strip.turnOffMenu() }
 
-  // Pointer action: none — pauses the tip's fade while the pointer is over it
-  override func mouseEntered(with event: NSEvent) { hover(true) }
-  // Pointer action: none — the fade goes on once the pointer leaves
-  override func mouseExited(with event: NSEvent) { hover(false) }
-
-  /// Gone from its window with the pointer still over it: the hover ends (SwiftUI's `onHover(false)` as the view goes).
-  override func viewWillMove(toWindow newWindow: NSWindow?) {
-    super.viewWillMove(toWindow: newWindow)
-    if newWindow == nil { hover(false) }
-  }
-
-  private func hover(_ inside: Bool) {
-    guard inside != hovering else { return }
-    hovering = inside
-    onHover(inside)
+  // Pointer action: none — a Control-click on the tip opens its menu, as a right-click; other presses go on
+  override func mouseDown(with event: NSEvent) {
+    if strip.popUpTurnOffMenu(event, in: self) { return }
+    super.mouseDown(with: event)
   }
 }
 
@@ -129,12 +121,13 @@ final class TwinLazySearchSideTip: NSView {
     return false
   }
 
-  init(app: AppState, model: HintCardModel, side: HintCardSide?, tipY: CGFloat, gotIt: @escaping () -> Void) {
+  init(app: AppState, model: HintCardModel, side: HintCardSide?, tipY: CGFloat, gotIt: @escaping () -> Void,
+       turnOffTips: (() -> Void)? = nil) {
     self.model = model
     self.side = side
     self.tipY = tipY
     palette = app.palette
-    strip = HintStripView(model: model, palette: app.palette, gotIt: gotIt)
+    strip = HintStripView(model: model, palette: app.palette, gotIt: gotIt, turnOffTips: turnOffTips)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = false
@@ -156,6 +149,7 @@ final class TwinLazySearchSideTip: NSView {
     setAccessibilityRole(.group)
     setAccessibilityLabel("Tip: \(model.title)")
     setAccessibilityIdentifier("lazySearch.sideTip")
+    setAccessibilityCustomActions(strip.accessibilityTurnOff)
     E2EViewFramesTwin.tag(self, "lazySearch.sideTip")
     let flags = MaxGlassDisplay.shared
     increaseContrast = flags.increaseContrast
@@ -297,4 +291,13 @@ final class TwinLazySearchSideTip: NSView {
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  // Pointer action: tip-menu
+  override func menu(for event: NSEvent) -> NSMenu? { strip.turnOffMenu() }
+
+  // Pointer action: none — a Control-click on the tip opens its menu, as a right-click; other presses go on
+  override func mouseDown(with event: NSEvent) {
+    if strip.popUpTurnOffMenu(event, in: self) { return }
+    super.mouseDown(with: event)
+  }
 }

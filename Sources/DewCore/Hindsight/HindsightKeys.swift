@@ -108,6 +108,7 @@ public struct FileHindsightKeyStore: HindsightKeyStore {
 /// data-protection Keychain, this device only, once the app has one.
 public struct KeychainHindsightKeyStore: HindsightKeyStore {
   public static let service = "com.dewbrowser.macos.hindsight"
+  static let label = "Dew Hindsight"
   let account: String
   let keychain: any KeychainItems
 
@@ -136,12 +137,19 @@ public struct KeychainHindsightKeyStore: HindsightKeyStore {
       kSecAttrService as String: Self.service,
       kSecAttrAccount as String: account,
     ]
-    if keychain.hasDataProtectionKeychain { q[kSecUseDataProtectionKeychain as String] = true }
+    if keychain.hasDataProtectionKeychain {
+      q[kSecUseDataProtectionKeychain as String] = true
+      if let group = keychain.accessGroup(DewKeychainGroup.mac) { q[kSecAttrAccessGroup as String] = group }
+    }
     return q
   }
 
   public func load(allowingUI: Bool) throws -> SymmetricKey? {
-    var read = query()
+    try load(query(), allowingUI: allowingUI)
+  }
+
+  private func load(_ query: [String: Any], allowingUI: Bool) throws -> SymmetricKey? {
+    var read = query
     read[kSecReturnData as String] = true
     read[kSecMatchLimit as String] = kSecMatchLimitOne
     // Honoured by the data-protection Keychain. The login keychain ignores it for an access list that needs the person's
@@ -158,18 +166,25 @@ public struct KeychainHindsightKeyStore: HindsightKeyStore {
     }
   }
 
-  public func create() throws -> SymmetricKey {
-    let key = SymmetricKey(size: .bits256)
+  /// The item that keeps `key` (never synchronizable).
+  func newItem(_ key: SymmetricKey) -> [String: Any] {
     var add = query()
     add[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-    add[kSecAttrLabel as String] = "Dew Hindsight"
+    add[kSecAttrLabel as String] = Self.label
     add[kSecAttrSynchronizable as String] = false
     if keychain.hasDataProtectionKeychain { add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly }
-    let added = keychain.add(add)
+    return add
+  }
+
+  public func create() throws -> SymmetricKey {
+    let key = SymmetricKey(size: .bits256)
+    let added = keychain.add(newItem(key))
     if added == errSecDuplicateItem { throw HindsightKeyFailure.exists }
     guard added == errSecSuccess else { throw HindsightKeyFailure.keychain(added) }
     return key
   }
 
-  public func delete() { _ = keychain.delete(query()) }
+  public func delete() {
+    _ = keychain.delete(query())
+  }
 }

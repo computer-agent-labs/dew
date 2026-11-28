@@ -82,7 +82,7 @@ final class MenuBarPatchTests: XCTestCase {
       ("Print on ⌥⇧⌘P", { env.shortcuts.setShortcuts([Shortcut("p", [.command, .option, .shift])], for: .printPage) }),
       ("Print with no shortcut", { env.shortcuts.setShortcuts([], for: .printPage) }),
       ("New Window on ⌃⌘N", { env.shortcuts.setShortcuts([Shortcut("n", [.command, .control])], for: .newWindow) }),
-      ("Traditional", { env.setMappingMode(.traditional) }),
+      ("Classic", { env.setMappingMode(.classic) }),
       ("Modern", { env.setMappingMode(.modern) }),
       ("Zoom In back", { env.shortcuts.setShortcuts([Shortcut("=", .command)], for: .zoomIn) }),
     ]
@@ -115,7 +115,7 @@ final class MenuBarPatchTests: XCTestCase {
 
   /// A shortcut with ⇧ on a letter is its item's key and not the key without ⇧, as AppKit matches them (it reads ⇧ on a
   /// letter from the key's case): File › Close Window (⇧⌘W) showed ⌘W and closed the window on ⌘W. Every command item
-  /// with one, under both mappings (Traditional's are Classic v1's), and the standard items' (Redo ⇧⌘Z, Find Previous ⇧⌘G).
+  /// with one, under both mappings (Classic's are Classic v1's), and the standard items' (Redo ⇧⌘Z, Find Previous ⇧⌘G).
   func testShiftedLetterShortcutsAnswerTheirOwnKeyOnly() {
     _ = NSApplication.shared  // a menu answers no key equivalent until the app exists
     let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
@@ -141,14 +141,14 @@ final class MenuBarPatchTests: XCTestCase {
       XCTAssertTrue(answers(item, shortcut), "\(label): its own key")
       XCTAssertFalse(answers(item, Shortcut(shortcut.key, shortcut.modifiers.subtracting(.shift))), "\(label): not the key without ⇧")
     }
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       env.setMappingMode(mode)
       let shifted = env.menuBarModel().menus.flatMap(\.items).filter { entry in
         guard entry.takesTitleAndShortcut, !entry.handledByPipeline, let shortcut = entry.shortcut else { return false }
         return shortcut.modifiers.contains(.shift) && shortcut.key.character.isLetter
       }
       XCTAssertEqual(shifted.first { $0.id == CommandID.closeWindow.rawValue }?.shortcut, Shortcut("w", [.command, .shift]), "\(mode)")
-      if mode == .traditional {
+      if mode == .classic {
         // Classic v1's File › New Private Window.
         XCTAssertEqual(shifted.first { $0.id == CommandID.newPrivateWindow.rawValue }?.shortcut, Shortcut("n", [.command, .shift]))
       }

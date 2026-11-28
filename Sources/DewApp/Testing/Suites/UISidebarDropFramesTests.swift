@@ -1,5 +1,13 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Steps {
+  var overTile = 0, missed = 0, missedAtOnce = 0, neverTracked = 0
+  var tracked: [(point: CGPoint, target: SidebarDropTarget?)] = []
+}
 
 /// The workspace column's drop targets (tiles, "+", its visible part) follow layout
 /// and scroll only during a drag that can use them, and once as it starts (`SidebarUIState.dropFramesLive`), so
@@ -94,10 +102,6 @@ extension UISuites {
       // the one the event before it found (two or more back when the main thread was busy for a frame), which can be off
       // the tile. So each step waits for the drag controller to have tracked its own event and reads what that event found
       // then (`onDragEventTracked`), before anything tracks again. The at-once read is kept as a log line only.
-      final class Steps {
-        var overTile = 0, missed = 0, missedAtOnce = 0, neverTracked = 0
-        var tracked: [(point: CGPoint, target: SidebarDropTarget?)] = []
-      }
       let steps = Steps()
       let inside = tile.insetBy(dx: 6, dy: 6)
       let dragController: DragController = app.dragController

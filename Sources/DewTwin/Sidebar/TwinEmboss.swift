@@ -27,6 +27,7 @@ final class TwinEmboss {
     var scale: CGFloat
     var circle: Bool
     var circular: Bool
+    var peak: Double?
   }
 
   private var shown: Shown?
@@ -43,12 +44,13 @@ final class TwinEmboss {
   /// `rect`), as SwiftUI's continuous rounded rect comes out at half its side (the update card's restart button); the
   /// continuous path here caps the corners at a third of the side instead. `circular`: the shadow's shape with circular
   /// corners, for a shape SwiftUI draws as a circle (the workspace title's bubble: `.embossed(cornerRadius: 15)` on a 30 pt
-  /// circle). Both off by default.
+  /// circle; measured 20 Nov 2026). Both off by default. `peak`: the light's brightest white instead of the page
+  /// rows' (`EmbossedEdges.peak`: Lazy Search's highlighted row takes full white in light, main 1627ca99b).
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat? = nil, circle: Bool = false,
-              circular: Bool = false) {
+              circular: Bool = false, peak: Double? = nil) {
     let on = isOn && rect.width > 0 && rect.height > 0
     let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale ?? hostScale, circle: circle,
-                    circular: circular)
+                    circular: circular, peak: peak)
     guard now != shown else { return }
     shown = now
     if shadow.isHidden == on { shadow.isHidden = !on }
@@ -69,7 +71,7 @@ final class TwinEmboss {
       shadow.contents = nil
     }
     // The light.
-    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+    if let image = Self.lightImage(size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak) {
       if light.contents as AnyObject? !== image { light.contents = image }
       if light.contentsScale != scale { light.contentsScale = scale }
       light.frame = CGRect(x: rect.minX, y: rect.minY, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
@@ -233,6 +235,7 @@ final class TwinEmboss {
     var cornerRadius: CGFloat
     var dark: Bool
     var scale: CGFloat
+    var peak: Double?
   }
 
   private static var lightImages: [LightKey: CGImage] = [:]
@@ -240,9 +243,10 @@ final class TwinEmboss {
   /// The light for a shape of `size` (its stops follow the size): the 0.75 pt line from the bottom-right corner to the
   /// top-left one with the diagonal stops, and the 1.2 pt arc around the top-right corner with SwiftUI's
   /// `RadialGradient(startRadius: 4, endRadius: 12)` there; the gradient layers and stroke masks of before, drawn once.
-  static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+  /// `peak`: another brightest white than the page rows' (`EmbossedEdges.peak`).
+  static func lightImage(size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat, peak: Double? = nil) -> CGImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
-    let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale)
+    let key = LightKey(width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale, peak: peak)
     if let cached = lightImages[key] { return cached }
     let pixelsW = Int((size.width * scale).rounded(.up)), pixelsH = Int((size.height * scale).rounded(.up))
     guard pixelsW > 0, pixelsH > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -252,7 +256,7 @@ final class TwinEmboss {
     context.translateBy(x: 0, y: CGFloat(pixelsH))
     context.scaleBy(x: scale, y: -scale)
     let bounds = CGRect(origin: .zero, size: size)
-    let peak = dark ? 0.2 : 0.55
+    let peak = peak ?? (dark ? 0.2 : 0.55)
     func white(_ opacity: Double) -> CGColor { CGColor(srgbRed: 1, green: 1, blue: 1, alpha: CGFloat(opacity)) }
     func clip(to path: CGPath, lineWidth: CGFloat) {
       context.addPath(path)
@@ -311,5 +315,151 @@ final class TwinEmboss {
     p.addLine(to: CGPoint(x: r.minX + cr, y: r.minY))
     p.addArc(center: CGPoint(x: r.minX + cr, y: r.minY + cr), radius: cr, startAngle: rad(-90), endAngle: rad(-135), clockwise: true)
     return p
+  }
+}
+
+/// The bottom of a key under a raised face (Rows/Embossed.swift's `KeyEdge`, on Core Animation; main 5994b9436 to
+/// c6be05b32): on Lazy Search's highlighted row and the selected page rows (2026-11-25), from the landing page's keys
+/// (half their 3 pt depth). The key's side shows below the face, outside it only (slate 24 % in light, black 55 % in dark:
+/// the shape moved `depth` down, cut out by the shape), and a line pressed in along the face's bottom (the foot: black,
+/// `EmbossMetrics.keyFootOpacity`; the shape less the shape moved 2 pt up, inside it). In dark the foot is on the page rows
+/// only (`darkFoot`, 2026-11-27); Lazy Search's face stays flat in dark. It goes under the emboss
+/// (`TwinEmboss`), which keeps the light along the top and the shadow: `side` sits over the emboss's shadow and under the
+/// face, `foot` over the face and under the emboss's light.
+///
+/// Both are baked pictures, as the emboss's (port rule 3: no mask at rest), one per size, appearance and scale (cached);
+/// `update` with what it showed last does nothing.
+@MainActor
+final class TwinKeyEdge {
+  let side = TwinStillLayer()
+  let foot = TwinStillLayer()
+
+  /// How far the side shows below the face (`KeyEdge.depth`, the landing page's is 3).
+  static let depth: CGFloat = 1.5
+  /// How far past the shape the pictures reach: the side's depth and its edge's smoothing.
+  private static let margin: CGFloat = 3
+
+  private struct Shown: Equatable {
+    var rect: CGRect
+    var cornerRadius: CGFloat
+    var dark: Bool
+    var isOn: Bool
+    var scale: CGFloat
+    var darkFoot: Bool
+  }
+
+  private var shown: Shown?
+
+  init() {
+    for layer in [side, foot] {
+      layer.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "contentsScale": NSNull(), "hidden": NSNull()]
+    }
+  }
+
+  /// Lays it on `rect` (in the layers' superlayer coordinates, top-down), with `cornerRadius`, in `dark` or light, while
+  /// `isOn` (`KeyEdge.isOn`: off, nothing is drawn). `scale`: the backing scale. `darkFoot`: the foot in dark too
+  /// (`KeyEdge.darkFoot`, the page rows).
+  func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool, isOn: Bool, scale: CGFloat, darkFoot: Bool = false) {
+    let on = isOn && rect.width > 0 && rect.height > 0 && scale > 0
+    let now = Shown(rect: rect, cornerRadius: cornerRadius, dark: dark, isOn: on, scale: scale, darkFoot: darkFoot)
+    guard now != shown else { return }
+    shown = now
+    let footOn = on && (!dark || darkFoot)
+    if side.isHidden == on { side.isHidden = !on }
+    if foot.isHidden == footOn { foot.isHidden = !footOn }
+    guard on else { return }
+    // Sized from the picture (whole pixels), as the emboss's light: a fractional width isn't stretched by part of a pixel.
+    func frame(of image: CGImage) -> CGRect {
+      CGRect(x: rect.minX - Self.margin, y: rect.minY - Self.margin, width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+    }
+    if let image = Self.image(.side, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if side.contents as AnyObject? !== image { side.contents = image }
+      if side.contentsScale != scale { side.contentsScale = scale }
+      side.frame = frame(of: image)
+    } else {
+      side.contents = nil
+    }
+    guard footOn else { return }
+    if let image = Self.image(.foot, size: rect.size, cornerRadius: cornerRadius, dark: dark, scale: scale) {
+      if foot.contents as AnyObject? !== image { foot.contents = image }
+      if foot.contentsScale != scale { foot.contentsScale = scale }
+      foot.frame = frame(of: image)
+    } else {
+      foot.contents = nil
+    }
+  }
+
+  private enum Part: Hashable { case side, foot }
+
+  private struct Key: Hashable {
+    var part: Part
+    var width: CGFloat
+    var height: CGFloat
+    var cornerRadius: CGFloat
+    var dark: Bool
+    var scale: CGFloat
+  }
+
+  private static var images: [Key: CGImage] = [:]
+
+  /// The side: the shape `depth` down times what's outside the shape (`maskedOutside { shape }`). The foot: the shape times
+  /// what's outside the shape 2 pt up (`maskedOutside { shape.offset(y: -2) }`, then `clipShape(shape)`). `margin` past each
+  /// edge. A SwiftUI `.offset` moves a layer, on whole device pixels (as `TwinEmboss`'s shadow): the side's depth goes to
+  /// the nearest pixel.
+  private static func image(_ part: Part, size: CGSize, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = Key(part: part, width: size.width, height: size.height, cornerRadius: cornerRadius, dark: dark, scale: scale)
+    if let cached = images[key] { return cached }
+    let m = margin
+    let pixelsW = Int(((size.width + 2 * m) * scale).rounded(.up)), pixelsH = Int(((size.height + 2 * m) * scale).rounded(.up))
+    guard pixelsW > 0, pixelsH > 0 else { return nil }
+    let count = pixelsW * pixelsH
+    let shape = CGRect(x: m, y: m, width: size.width, height: size.height)
+    func coverage(_ rect: CGRect) -> [Float]? {
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.translateBy(x: 0, y: CGFloat(pixelsH))
+        context.scaleBy(x: scale, y: -scale)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(TwinShapes.continuous(rect, radius: cornerRadius))
+        context.fillPath()
+        return true
+      }
+      return drawn ? mask.map { Float($0) / 255 } : nil
+    }
+    let filled: CGRect, cut: CGRect, color: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)
+    switch part {
+    case .side:
+      filled = shape.offsetBy(dx: 0, dy: (depth * scale).rounded() / scale)
+      cut = shape
+      color = dark ? (0, 0, 0, 0.55) : (30 / 255, 40 / 255, 70 / 255, 0.24)
+    case .foot:
+      filled = shape
+      cut = shape.offsetBy(dx: 0, dy: -(2 * scale).rounded() / scale)
+      color = (0, 0, 0, CGFloat(EmbossMetrics.keyFootOpacity(dark: dark)))
+    }
+    guard let inside = coverage(filled), let outside = coverage(cut) else { return nil }
+    var rgba = [UInt8](repeating: 0, count: count * 4)
+    for i in 0..<count {
+      let alpha = color.a * CGFloat(inside[i] * (1 - outside[i]))
+      guard alpha > 0 else { continue }
+      // Premultiplied.
+      rgba[i * 4] = UInt8((color.r * alpha * 255).rounded())
+      rgba[i * 4 + 1] = UInt8((color.g * alpha * 255).rounded())
+      rgba[i * 4 + 2] = UInt8((color.b * alpha * 255).rounded())
+      rgba[i * 4 + 3] = UInt8((alpha * 255).rounded())
+    }
+    let image = rgba.withUnsafeMutableBytes { bytes -> CGImage? in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: pixelsW, height: pixelsH, bitsPerComponent: 8, bytesPerRow: pixelsW * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
+    if let image {
+      if images.count >= 64 { images.removeAll() }
+      images[key] = image
+    }
+    return image
   }
 }

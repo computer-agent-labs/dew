@@ -8,7 +8,7 @@ public protocol DewTokenStore: Sendable {
   func delete()
 }
 
-/// Generic-password item, service `com.dewbrowser.macos.dew-account`, account = the profile's key (so profiles, and
+/// Generic-password item, service `com.dewbrowser.macos.account`, account = the profile's key (so profiles, and
 /// private test clones of a profile, never share a session). The data-protection keychain when the build can use it,
 /// else the login keychain, chosen up front from the app's entitlements (`KeychainItems.hasDataProtectionKeychain`, as
 /// `KeychainPasswordStore` does): without one, a data-protection read answers "not found", not "missing entitlement".
@@ -22,7 +22,7 @@ public protocol DewTokenStore: Sendable {
 /// first, and a Log out marks that one signed out. Dew updates an item in place only when it can remove neither (say Dew
 /// moved since it wrote its own): reading one Dew updated can ask for the Keychain password.
 public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
-  public static let service = "com.dewbrowser.macos.dew-account"
+  public static let service = "com.dewbrowser.macos.account"
   /// What Dew's own item holds after a Log out that couldn't remove another app's item: signed out, whatever that one holds.
   static let signedOut = "signed-out"
   let account: String
@@ -45,11 +45,22 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
       kSecAttrService as String: Self.service,
       kSecAttrAccount as String: account,
     ]
-    if dataProtection { q[kSecUseDataProtectionKeychain as String] = true }
+    if dataProtection {
+      q[kSecUseDataProtectionKeychain as String] = true
+      if let group = keychain.accessGroup(DewKeychainGroup.mac) { q[kSecAttrAccessGroup as String] = group }
+    }
     return q
   }
 
   public func load() -> String? {
+    if case .stored(let token) = read() { return token }
+    return nil
+  }
+
+  private enum Stored { case none, stored(String?) }
+
+  /// What Dew's own items hold: a token, nil (signed out, or unreadable), or `.none` when there are none.
+  private func read() -> Stored {
     for dp in order() {
       for key in [ownAccount, account] {
         var q = query(account: key, dataProtection: dp)
@@ -58,13 +69,13 @@ public final class KeychainDewTokenStore: DewTokenStore, @unchecked Sendable {
         let (status, result) = keychain.copyMatching(q)
         if status == errSecSuccess, let data = result as? Data {
           let token = String(data: data, encoding: .utf8)
-          return token == Self.signedOut || token?.isEmpty == true ? nil : token
+          return .stored(token == Self.signedOut || token?.isEmpty == true ? nil : token)
         }
         if status == errSecMissingEntitlement { useLoginKeychain(); break }
-        if status != errSecItemNotFound { return nil }
+        if status != errSecItemNotFound { return .stored(nil) }
       }
     }
-    return nil
+    return .none
   }
 
   public func save(_ token: String) throws {

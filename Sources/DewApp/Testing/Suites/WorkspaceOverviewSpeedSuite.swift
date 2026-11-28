@@ -1,6 +1,38 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import Carbon.HIToolbox
 import DewCore
+
+/// The run loop's passes at Core Animation's commit point, from the key on.
+private final class Passes { var times: [TimeInterval] = [] }
+
+/// What one motion of the strip showed.
+private struct OverviewMotion {
+  var frames: [Double] = []
+  var emptyMs: [Double] = []
+  var seenEmpty = 0
+  var built = 0
+  var bodies = 0
+  var hoverChanges = 0
+  var onScreen: (share: Double, longestGap: Double, valid: Bool)?
+  var paceOK = true
+  /// The longest frame: when it ended (ms after the motion's first event), and the card fills and pointer-hold
+  /// changes the state traced inside it.
+  var longestAt: Double = 0
+  var longestFills = 0
+  var longestHolds = 0
+  var fills = 0
+}
+
+/// Follows the cards entering the view during a motion: when each enters, when its first row shows on the view.
+@MainActor private final class Watch {
+  var entered: [UUID: CFTimeInterval] = [:]
+  var shown: Set<UUID> = []
+  var emptyMs: [Double] = []
+  var seenEmpty = 0
+}
 
 /// The Workspaces sheet's speed beside Lazy Search's: its open and close, and scrolling the strip left and right.
 ///
@@ -99,8 +131,6 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         @MainActor func cardRect(_ id: UUID) -> NSRect? {
           E2EViewFrames.visibleFrame("workspaceOverview.card.\(id.uuidString)", in: w)
         }
-        /// The run loop's passes at Core Animation's commit point, from the key on.
-        final class Passes { var times: [TimeInterval] = [] }
         @MainActor func commitObserver(_ passes: Passes) -> CFRunLoopObserver {
           let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
           let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { _, _ in
@@ -396,35 +426,11 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         let pitch = Double(WorkspaceOverviewLayout.cardWidth + WorkspaceOverviewLayout.cardSpacing)
         let stripLength = Double(strip.count) * pitch + 300
 
-        /// What one motion of the strip showed.
-        struct Motion {
-          var frames: [Double] = []
-          var emptyMs: [Double] = []
-          var seenEmpty = 0
-          var built = 0
-          var bodies = 0
-          var hoverChanges = 0
-          var onScreen: (share: Double, longestGap: Double, valid: Bool)?
-          var paceOK = true
-          /// The longest frame: when it ended (ms after the motion's first event), and the card fills and pointer-hold
-          /// changes the state traced inside it.
-          var longestAt: Double = 0
-          var longestFills = 0
-          var longestHolds = 0
-          var fills = 0
-        }
-        /// Follows the cards entering the view during a motion: when each enters, when its first row shows on the view.
-        @MainActor final class Watch {
-          var entered: [UUID: CFTimeInterval] = [:]
-          var shown: Set<UUID> = []
-          var emptyMs: [Double] = []
-          var seenEmpty = 0
-        }
         /// Scrolls the strip by `distance` points (positive: toward its end) at `pace` pt/s with trackpad phases,
         /// watching the cards and the frames; `band` is the strip's band at the cards' names (window coordinates).
         @MainActor func scroll(_ distance: Double, pace: Double, sign: Double, at point: NSPoint, band: NSRect,
-                               state: WorkspaceOverviewState, position: @MainActor () -> Double?) async -> Motion {
-          var motion = Motion()
+                               state: WorkspaceOverviewState, position: @MainActor () -> Double?) async -> OverviewMotion {
+          var motion = OverviewMotion()
           let watch = Watch()
           for id in state.cardsInView() where showsRows(id, state) { watch.shown.insert(id) }
           timer.onTick = { now in
@@ -495,7 +501,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           }
           return motion
         }
-        @MainActor func record(_ name: String, _ motions: [Motion]) {
+        @MainActor func record(_ name: String, _ motions: [OverviewMotion]) {
           let frames = motions.flatMap(\.frames)
           ctx.metric("\(name).frame_ms", samples: frames, keepSamples: false)
           ctx.metric("\(name).longest_frame_ms", samples: motions.map { $0.frames.max() ?? 0 })
@@ -560,7 +566,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
 
         // A round that misses its path or pace is re-run, never for its frame intervals; it stays in the result as
         // rejected; over 1 in 5 rejected: the case is unscorable.
-        var out: [Motion] = [], back: [Motion] = [], rejectedOut: [Motion] = [], rejectedBack: [Motion] = []
+        var out: [OverviewMotion] = [], back: [OverviewMotion] = [], rejectedOut: [OverviewMotion] = [], rejectedBack: [OverviewMotion] = []
         var round = 0
         while out.count < Self.rounds, round < Self.rounds * 2 {
           let fromStart = round % 2 == 0
@@ -613,7 +619,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         if !scorable { ctx.log("wso.scroll: unscorable (\(rejectedOut.count) of \(out.count + rejectedOut.count) rounds rejected)") }
 
         // Extras, three rounds each: a fling; a scroll 50 ms after the open; a reversal before the cards ahead filled.
-        var fling: [Motion] = [], early: [Motion] = [], reversal: [Motion] = []
+        var fling: [OverviewMotion] = [], early: [OverviewMotion] = [], reversal: [OverviewMotion] = []
         for _ in 0..<3 {
           var (state, point, band) = try await freshSheet(on: normal[0])
           fling.append(await scroll(stripLength, pace: 4000, sign: sign, at: point, band: band, state: state) { offset(state) })
@@ -682,9 +688,9 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           let scrollView = try ctx.unwrap(d.e2eSidebarScrollView(), "sidebar scroll view")
           let at = scrollView.convert(NSPoint(x: scrollView.bounds.midX, y: scrollView.bounds.midY), to: nil)
           let band = NSRect(x: at.x - 100, y: at.y - 20, width: 200, height: 40)
-          var motions: [Motion] = []
+          var motions: [OverviewMotion] = []
           for _ in 0..<Self.rounds {
-            var motion = Motion()
+            var motion = OverviewMotion()
             let sampler = E2EScreenSampler(window: w, rect: band, thumbnails: true)
             timer.start(on: content, capacity: 4096)
             let from = CACurrentMediaTime(), t0 = E2EInput.now

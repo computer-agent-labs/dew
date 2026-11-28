@@ -30,6 +30,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   var versionDescription: String { core.versionDescription }
   var canDiscardPages: Bool { core.canDiscardPages }
   var canKeepPopupsInPage: Bool { core.canKeepPopupsInPage }
+  var extensionsSeePrivatePages: Bool { core.extensionsSeePrivatePages }
   var canReadPageContent: Bool { core.canReadPageContent }
 
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle {

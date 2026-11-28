@@ -934,6 +934,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     /// What it draws, handed in by the preview (from its observation): `layout()` reads only this.
     struct Info: Equatable {
       var icon: WorkspaceIcon?
+      var glyph: SpecialWorkspaceGlyph?
       var loaded: NSImage?
       var title = ""
       var isPrivate = false
@@ -941,6 +942,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       init() {}
       @MainActor init(_ ws: Workspace) {
         icon = ws.workspaceIcon
+        glyph = SpecialWorkspaceGlyph.glyph(for: ws)
         loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
         title = ws.displayTitle
         isPrivate = ws.isPrivate
@@ -983,7 +985,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let box = Metrics.workspaceTitleIconSize
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, glyph: ws.glyph, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         drawn.apply(to: icon)

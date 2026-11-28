@@ -24,8 +24,13 @@ public struct DewUser: Decodable, Sendable, Equatable {
   public var hasSyncedLibrary: Bool?
   /// The server's test-cohort flags for this account (`DewFlag`). Nil: an answer without them (a server from before: none).
   public var flags: [String]?
+  /// The update feed the server moves this account's Macs to ("nightly" or "stable"; `NightlyUpdates.applyServerChannel`).
+  /// Nil: none, or a server from before.
+  public var updateChannel: String?
 
-  enum CodingKeys: String, CodingKey, CaseIterable { case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags }
+  enum CodingKeys: String, CodingKey, CaseIterable {
+    case id, email, name, pictureUrl, createdAt, providers, setupFinished, hasSyncedLibrary, flags, updateChannel
+  }
 
   public init(id: String, email: String, name: String = "", pictureURL: URL? = nil, createdAt: Date? = nil, providers: [DewSignInMethod] = [],
               accountMarks: [String: Bool] = [:], syncHead: DewSyncHead? = nil, setupFinished: Bool? = nil, hasSyncedLibrary: Bool? = nil,
@@ -55,6 +60,7 @@ public struct DewUser: Decodable, Sendable, Equatable {
     setupFinished = (try? c.decodeIfPresent(Bool.self, forKey: .setupFinished)) ?? nil
     hasSyncedLibrary = (try? c.decodeIfPresent(Bool.self, forKey: .hasSyncedLibrary)) ?? nil
     flags = (try? c.decodeIfPresent([String].self, forKey: .flags)) ?? nil
+    updateChannel = (try? c.decodeIfPresent(String.self, forKey: .updateChannel)) ?? nil
     syncHead = nil
   }
 

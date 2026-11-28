@@ -97,8 +97,10 @@ struct MissionControlOverlayContent: View {
             .minimumScaleFactor(0.5)
           if let title = lines.workspaceTitle, let workspace = info.workspace {
             HStack(spacing: m.workspaceSize * 0.3) {
-              SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: m.workspaceSize * 0.85),
-                              size: m.workspaceSize, imageCornerRadius: m.workspaceSize * 0.2)
+              WorkspaceIconOrGlyph(workspace: workspace, glyphSize: m.workspaceSize * 0.85 * 4 / 3) {
+                SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: m.workspaceSize * 0.85),
+                                size: m.workspaceSize, imageCornerRadius: m.workspaceSize * 0.2)
+              }
               Text(title)
                 .font(.system(size: m.workspaceSize, weight: .medium))
                 .lineLimit(1)

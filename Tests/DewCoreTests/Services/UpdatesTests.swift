@@ -68,11 +68,23 @@ final class UpdatesTests: XCTestCase {
 
   // MARK: Version
 
-  func testPublishedBuildShowsVersionAndBuild() {
+  func testPublishedBuildShowsItsVersionAndReleaseLabel() {
     let info: [String: Any] = ["CFBundleShortVersionString": "0.0.4", "CFBundleVersion": "5",
                                "SUFeedURL": "https://updates.example.com/appcast.xml", "DewBuildCommit": "abc1234"]
     XCTAssertTrue(AppVersion.isPublished(info: info))
-    XCTAssertEqual(AppVersion.display(info: info), "0.0.4 (5)")
+    // The build number drifts from the version (abandoned publish attempts), so people don't see it; it's still read
+    // on its own for the updater and reports.
+    XCTAssertEqual(AppVersion.display(info: info), "0.0.4")
+    XCTAssertEqual(AppVersion.diagnostic(info: info), "0.0.4 (5)")  // engineers' places keep it
+    // With a published build's label (the version and its attempt): shown beside the version; a malformed one isn't.
+    var labelled = info
+    labelled["DewReleaseLabel"] = "0.0.4.2"
+    XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4 (0.0.4.2)")
+    XCTAssertEqual(AppVersion.diagnostic(info: labelled), "0.0.4 (0.0.4.2, build 5)")
+    for wrong in ["0.0.3.2", "0.0.4", "0.0.4.", "0.0.4.x", "0.0.4.+2", "0.0.4.0", "$(DEW_RELEASE_LABEL)", ""] {
+      labelled["DewReleaseLabel"] = wrong
+      XCTAssertEqual(AppVersion.display(info: labelled), "0.0.4", wrong)
+    }
     XCTAssertEqual(AppVersion.build(info: info), 5)
   }
 
@@ -81,6 +93,7 @@ final class UpdatesTests: XCTestCase {
                    "Development")
     XCTAssertEqual(AppVersion.display(info: ["CFBundleShortVersionString": "0.0.0", "DewBuildCommit": "abc1234"]),
                    "Development (abc1234)")
+    XCTAssertEqual(AppVersion.diagnostic(info: ["CFBundleShortVersionString": "0.0.0", "CFBundleVersion": "0"]), "Development")
     // An unsubstituted build setting counts as empty.
     XCTAssertFalse(AppVersion.isPublished(info: ["SUFeedURL": "$(DEW_UPDATE_FEED_URL)"]))
   }
@@ -415,23 +428,41 @@ final class UpdatesTests: XCTestCase {
 
   private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "UpdatesTests.nightly.\(UUID().uuidString)")! }
 
-  func testNightlyIsOnForAnInstallThatCheckedBefore() {
+  func testNightlyIsOnForAFreshInstallAndKeepsAnInstallsStoredValue() {
     let defaults = freshDefaults()
-    defaults.set(Date(), forKey: "SULastCheckTime")
-    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
-    // Stored, so it doesn't change later.
-    defaults.removeObject(forKey: "SULastCheckTime")
-    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults), "a fresh install: nightly")
+    XCTAssertEqual(defaults.object(forKey: NightlyUpdates.key) as? Bool, true, "stored")
+    // An install from before keeps what it had (a fresh install then was off).
+    let earlier = freshDefaults()
+    earlier.set(false, forKey: NightlyUpdates.key)
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: earlier))
+    XCTAssertFalse(NightlyUpdates.isChosen(defaults: earlier), "installs from before count as not chosen")
   }
 
-  func testNightlyIsOffForAFreshInstallAndStaysOff() {
+  /// The server's channel moves a Mac nobody chose on, both ways, telling the updater; nil or an unknown channel moves
+  /// nothing; once someone flips the switch in Settings, the server never moves it again, even to the same value.
+  func testTheServersChannelMovesOnlyAMacNobodyChoseOn() {
     let defaults = freshDefaults()
+    var told = 0
+    let observer = NotificationCenter.default.addObserver(forName: NightlyUpdates.didChange, object: nil, queue: nil) { _ in told += 1 }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    XCTAssertTrue(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
     XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
-    // Sparkle's first check comes after.
-    defaults.set(Date(), forKey: "SULastCheckTime")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults), "already there")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel(nil, defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("weekly", defaults: defaults))
     XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
-    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
     XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertEqual(told, 2)
+    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "a flip that keeps the value is still a choice")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    NightlyUpdates.set(false, defaults: defaults)
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertEqual(told, 3)
   }
 
   func testTheFeedFollowsTheSwitchOnlyWithABetaFeed() {

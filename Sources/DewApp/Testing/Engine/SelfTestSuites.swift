@@ -1,7 +1,16 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import CoreBluetooth
 import DewCore
 import DewEngine
+
+private final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
+
+private final class WidgetWindowsSeen { var windows: [ObjectIdentifier: NSWindow] = [:] }
+
+@MainActor private final class ModalsSeen { var modals: [String] = []; var timer: Timer? }
 
 // Engine self-test suites. Each check records pass/fail/env-blocked with details; metrics go to the report.
 extension SelfTestRunner {
@@ -651,7 +660,6 @@ extension SelfTestRunner {
     let visibleWidgets = { NSApp.windows.filter { $0.isVisible && $0.alphaValue > 0.01 && $0.className.contains("NativeWidgetMacNSWindow") } }
     let widgetsBefore = Set(visibleWidgets().map(ObjectIdentifier.init))
     let activeForBubble = inputReady()
-    final class WidgetWatch { var seen: [ObjectIdentifier: String] = [:] }
     let watch = WidgetWatch()
     let watcher = Task { @MainActor in
       while !Task.isCancelled {
@@ -1189,9 +1197,8 @@ extension SelfTestRunner {
   /// The Chromium widget windows that show (new, visible) while `body` runs and for `linger` seconds after it, with
   /// their accessible text.
   func widgetsShown(linger: TimeInterval, _ body: () async -> Void) async -> [NSWindow] {
-    final class Seen { var windows: [ObjectIdentifier: NSWindow] = [:] }
     let before = Set(visibleChromiumWidgets().map(ObjectIdentifier.init))
-    let seen = Seen()
+    let seen = WidgetWindowsSeen()
     let watcher = Task { @MainActor in
       while !Task.isCancelled {
         for w in self.visibleChromiumWidgets() where !before.contains(ObjectIdentifier(w)) { seen.windows[ObjectIdentifier(w)] = w }
@@ -1311,8 +1318,7 @@ extension SelfTestRunner {
   /// (from a run-loop timer: a modal session started inside a main-queue job holds Swift tasks until it ends), so a
   /// failing check can't leave the suite waiting.
   func modalsDuring(_ seconds: TimeInterval, _ body: () async -> Void) async -> [String] {
-    @MainActor final class Seen { var modals: [String] = []; var timer: Timer? }
-    let seen = Seen()
+    let seen = ModalsSeen()
     let t0 = Date()
     let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
@@ -1622,6 +1628,99 @@ extension SelfTestRunner {
 
   /// URL of the extension API's `tabs.query({active, lastFocusedWindow})` result. Chrome's tab ids are SessionIDs,
   /// not our BrowserIDs, so tabs are told apart by URL.
+  /// What the probe's content script published on the page as `data-dewprobe-<name>` (nil until it has).
+  func probePublished(_ h: any BrowserHandle, _ name: String, timeout: TimeInterval = 8) async -> [String: Any]? {
+    let attribute = "data-dewprobe-\(name)"
+    _ = await evalWait(h, "!!document.documentElement.getAttribute('\(attribute)')", equals: "true", timeout: timeout)
+    guard let raw = await eval(h, "document.documentElement.getAttribute('\(attribute)')"),
+          let outer = try? JSONSerialization.jsonObject(with: Data(raw.utf8), options: .fragmentsAllowed) as? String,
+          let obj = try? JSONSerialization.jsonObject(with: Data(outer.utf8)) as? [String: Any] else { return nil }
+    return obj
+  }
+
+  /// Asks the probe's content script on `h` for `what` (cs.js's `dewprobe-request`), clearing `name`'s last answer first.
+  func probeRequest(_ h: any BrowserHandle, _ what: String, url: String? = nil, tabId: Int? = nil, answer name: String) async -> [String: Any]? {
+    var fields = "type: 'dewprobe-request', what: \(jsString(what))"
+    if let url { fields += ", url: \(jsString(url))" }
+    if let tabId { fields += ", tabId: \(tabId)" }
+    _ = await eval(h, "document.documentElement.removeAttribute('data-dewprobe-\(name)'); window.postMessage({\(fields)}, '*'); true")
+    return await probePublished(h, name)
+  }
+
+  /// With Chromium patch 0052, an extension allowed in incognito sees a private page as Chrome's sees an Incognito tab:
+  /// its tabs API lists the page and reaches it by id (tabs.sendMessage, scripting), and a tab it
+  /// opens from there, from its service worker or its popup, is made in the page's off-the-record context (`context`,
+  /// the page's own) with an id that stays live, so the extension can follow and message it (Dashlane's security
+  /// check). The probe must be allowed in incognito and its content script running on `page`.
+  func checkExtensionSeesPrivatePage(_ probeID: String, page: HarnessTab, context: String,
+                                     label: String = "incognito-extension") async {
+    let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
+    guard patches.contains(where: { $0.contains("extensions-see-private-pages") }) else {
+      notes.append("profiles: engine without Chromium patch 0052: an extension's tabs API on a private page isn't checked")
+      return
+    }
+    // The page's own context, by its id (a separate profile's private page names that profile as its parent too).
+    func mine(_ kind: ProfileKind?) -> Bool {
+      if case .incognito(let id, _)? = kind { return id == context }
+      return false
+    }
+    // The tabs API: the page is listed, and messages and scripts reach it by its id.
+    let p = await probeFromPage(page.handle)
+    let tabId = (p?["sender"] as? [String: Any])?["tabId"] as? Int
+    let listed = (p?["all"] as? [[String: Any]] ?? []).contains { $0["id"] as? Int == tabId && ($0["url"] as? String)?.contains("inc=ext") == true }
+    let pong = ((p?["sendToTab"] as? [String: Any])?["pong"] as? String) ?? "\(p?["sendToTab"] ?? "nil")"
+    let exec = p?["exec"] as? [Any]
+    check("\(label)-tabs-api-reaches-private-page",
+          (tabId ?? -1) >= 0 && listed && pong.contains("inc=ext") && exec?.isEmpty == false,
+          "tabId=\(tabId.map(String.init) ?? "nil") listed=\(listed) sendMessage=\(pong.prefix(160)) scripting=\(p?["exec"] ?? "nil")")
+
+    // A tab its service worker opens while the private page is Chrome's current window: in the page's context, live.
+    page.handle.activate()
+    await sleepSeconds(0.3)
+    var before = harness.unparented.count
+    let swURL = fixture("basic.html?inc=swcreated").absoluteString
+    let sw = await probeRequest(page.handle, "open-tab", url: swURL, answer: "opentab")
+    let swID = sw?["tabId"] as? Int
+    _ = await waitUntil(8) { self.harness.unparented.count > before }
+    let swMade = harness.unparented.count > before ? harness.unparented.last : nil
+    let swLive = swID != nil ? await probeRequest(page.handle, "tab-url", tabId: swID, answer: "taburl") : nil
+    let swLiveURL = (swLive?["url"] as? String ?? "") + (swLive?["pendingUrl"] as? String ?? "")
+    check("\(label)-worker-tab-in-private-page",
+          mine(swMade?.profile) && swLiveURL.contains("inc=swcreated"),
+          "answer=\(sw ?? [:]) made=\(swMade.map { "\($0.profile)" } ?? "none") tabs.get=\(swLive ?? [:])")
+    swMade?.close(force: true)
+
+    // A tab its popup opens on the private page ("Launch site"): there too, not in the shared profile.
+    _ = await probeRequest(page.handle, "popup-open-tab", url: fixture("basic.html?inc=popupcreated").absoluteString, answer: "popupopentab")
+    before = harness.unparented.count
+    var popupDetail = "no popup"
+    var popupMade: (any BrowserHandle)?
+    var popupLiveURL = ""
+    if let popup = try? await engine.extensions.openAction(probeID, for: page.handle, presentation: .hosted) {
+      let pw = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 360, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+      pw.isReleasedWhenClosed = false
+      popup.view.frame = pw.contentView!.bounds
+      pw.contentView!.addSubview(popup.view)
+      pw.orderFront(nil)
+      popup.setVisible(true)
+      _ = await evalWait(page.handle, "(JSON.parse(document.documentElement.getAttribute('data-dewprobe-popup') || 'null') || {}).created !== undefined", equals: "true", timeout: 10)
+      let result = await probePublished(page.handle, "popup", timeout: 1)
+      let created = result?["created"] as? [String: Any]
+      _ = await waitUntil(8) { self.harness.unparented.count > before }
+      popupMade = harness.unparented.count > before ? harness.unparented.last : nil
+      if let id = created?["id"] as? Int {
+        let live = await probeRequest(page.handle, "tab-url", tabId: id, answer: "taburl")
+        popupLiveURL = (live?["url"] as? String ?? "") + (live?["pendingUrl"] as? String ?? "")
+      }
+      popupDetail = "created=\(created ?? [:]) made=\(popupMade.map { "\($0.profile)" } ?? "none") tabs.get=\(popupLiveURL)"
+      popup.close(force: true)
+      pw.orderOut(nil)
+    }
+    check("\(label)-popup-tab-in-private-page",
+          mine(popupMade?.profile) && popupLiveURL.contains("inc=popupcreated"), popupDetail)
+    popupMade?.close(force: true)
+  }
+
   func lastFocusedTabURL(_ probe: [String: Any]?) -> String? {
     ((probe?["lastFocused"] as? [[String: Any]])?.first?["url"] as? String)
   }
@@ -1863,6 +1962,19 @@ extension SelfTestRunner {
               sampler.problems.isEmpty ? "samples=\(sampler.samples), foreign window never visible with alpha>0 / mouse-enabled / key" : sampler.problems.prefix(6).joined(separator: "; "))
         let paint = await waitPixel(u, x: 600, y: 300, timeout: 4) { self.isGreen($0) }
         check("tabs-create-renders", paint != nil, "paint=\(paint ?? -1)")
+        // A page the engine didn't make has no creation-time protected playback watch: its documents start with the
+        // media keeper, and the watch reaches them afterwards ("dew.drmwatch", at frame attach or when it's turned on).
+        // Web Audio and EME must still work: the full observer wrapped over the keeper called it back without end
+        // (Cloudflare Turnstile failed with 600010 in Dashlane's security-check tab, 27 Nov). The probes wait for the
+        // watch to reach the page (its requestMediaKeySystemAccess wrapper goes in).
+        _ = await eval(u, "(() => { window.__dewRmksa = navigator.requestMediaKeySystemAccess; return 1; })()")
+        harness.engine.setProtectedPlaybackWatch(true)
+        let watched = await evalWait(u, "typeof window.__dewRmksa === 'function' && navigator.requestMediaKeySystemAccess !== window.__dewRmksa", equals: "true", timeout: 4)
+        let webAudio = await eval(u, "(async () => { try { const ac = new OfflineAudioContext(1, 441, 44100); const o = ac.createOscillator(); o.connect(ac.destination); o.start(0); await ac.startRendering(); return 'ok'; } catch (e) { return String(e); } })()")
+        let eme = await eval(u, "(async () => { try { const a = await navigator.requestMediaKeySystemAccess('org.w3.clearkey', [{ initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs=\"vp8\"' }] }]); const keys = await a.createMediaKeys(); keys.createSession(); return 'ok'; } catch (e) { return String(e); } })()")
+        harness.engine.setProtectedPlaybackWatch(false)
+        check("tabs-create-media-after-drm-watch", watched == "true" && webAudio == "\"ok\"" && eme == "\"ok\"",
+              "watched=\(watched ?? "nil") webAudio=\(webAudio ?? "nil") eme=\(eme ?? "nil")")
       } else {
         sampler.stop()
         check("tabs-create-adopted", false, "no didCreateUnparentedBrowser")
@@ -4824,6 +4936,29 @@ extension SelfTestRunner {
         pw.orderOut(nil)
       }
       check("incognito-extension-popup-acts-on-page", popupOK, popupDetail)
+      await checkExtensionSeesPrivatePage(probeID, page: c, context: idC)
+      // 3d. The same on a private page of a workspace with its own profile (patch 0010: an off-the-record child of that
+      //     profile), with the profile's own copy of the extension, allowed there when its popup opens on the page.
+      if DewEngineBootstrap.diagnostics(engine)["offTheRecordOfProfile"] as? Bool == true {
+        let profileID = UUID().uuidString
+        ext.isolatedProfileExtensions = { $0 == profileID ? [probeID] : [] }
+        let synced = DewEngineBootstrap.isolatedExtensionSyncState(engine).count
+        let owner = harness.newTab(url: fixture("basic.html?iso=1"), profile: .isolated(id: profileID), select: false)
+        _ = await waitLoaded(owner.handle)
+        _ = await waitIsolatedSync(after: synced, profileID: profileID, timeout: 120)
+        let idP = UUID().uuidString
+        let pp = harness.newTab(url: fixture("basic.html?inc=ext"), profile: .incognito(id: idP, parent: profileID))
+        _ = await waitLoaded(pp.handle)
+        let opened = try? await ext.openAction(probeID, for: pp.handle, presentation: .hosted)
+        _ = await evalWait(pp.handle, "document.documentElement.getAttribute('data-dewprobe')", equals: "\"cs-ran\"", timeout: 15)
+        opened?.close(force: true)
+        await checkExtensionSeesPrivatePage(probeID, page: pp, context: idP, label: "incognito-extension-separate-profile")
+        pp.handle.close(force: true)
+        owner.handle.close(force: true)
+        ext.isolatedProfileExtensions = nil
+      } else {
+        notes.append("profiles: engine without Chromium patch 0010: an extension on a separate profile's private page isn't checked")
+      }
       c.handle.close(force: true)
       try? await ext.uninstall(probeID)
     }

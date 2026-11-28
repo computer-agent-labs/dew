@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -199,6 +202,11 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           backend.account.logOut()
           px.env.modals.present(.signIn)
           await px.shot("signin-modal/start/\(look.name)")
+          // At Dew's shortest window the step shows on its own, without the logo and the footer.
+          let frame = px.w.frame
+          px.w.setContentSize(NSSize(width: px.w.contentLayoutRect.width, height: Metrics.windowMinSize.height))
+          await px.shot("signin-modal/short-window/\(look.name)")
+          px.w.setFrame(frame, display: true)
           let email = "pixel-\(look.name)@example.com"
           try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Pixel Tester"])
           await backend.account.signIn(email: email)
@@ -331,7 +339,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         } else {
           ctx.log("pixel: no Hindsight in this build")
         }
-        // Shortcuts: the traditional style; then a clash (Go to Quick on New workspace's keys).
+        // Shortcuts: the classic style; then a clash (Go to Quick on New workspace's keys).
         let store = env.shortcuts
         let mode = env.settings.settings.shortcutMappingMode
         ctx.onCleanup {
@@ -340,7 +348,7 @@ final class PixelSettingsSuites: E2ESuiteProvider {
         }
         for look in PixelSettings.looks {
           await px.setLook(look)
-          env.setMappingMode(mode == .modern ? .traditional : .modern)
+          env.setMappingMode(mode == .modern ? .classic : .modern)
           if await px.open(.shortcuts, waitFor: "preferences.shortcuts.list") { await px.shot("shortcuts-style/other/\(look.name)") }
           env.setMappingMode(mode)
           store.setShortcuts(store.shortcuts(for: .createWorkspace), for: .goToQuick)

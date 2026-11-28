@@ -81,10 +81,33 @@ public extension ShortcutMode.Preference {
   }
 }
 
-/// Modern (single-key friendly, default) or Traditional (all browser-classic ⌘ shortcuts).
+/// Modern (single-key friendly, default) or Classic (all browser-classic ⌘ shortcuts).
 public enum ShortcutMappingMode: String, Codable, CaseIterable, Sendable {
-  case modern, traditional
-  public var title: String { rawValue.capitalizingFirstLetter() }
+  case modern
+  /// Saved and synced as the style's old name (Old name: `commands.json`, live sync's `commandsettings` `style`), so
+  /// settings saved under it, and earlier builds on the person's other Macs, keep reading it.
+  case classic = "traditional"
+
+  /// The style's name: what Settings shows (capitalized), `dew settings` and Dew's tools take and give, and the UI's ids.
+  public var name: String {
+    switch self {
+    case .modern: return "modern"
+    case .classic: return "classic"
+    }
+  }
+
+  public var title: String { name.capitalizingFirstLetter() }
+
+  /// A style by its name (`DewSettings.check` has already turned an old name into it).
+  public init?(name: String) {
+    guard let mode = Self.allCases.first(where: { $0.name == name }) else { return nil }
+    self = mode
+  }
+
+  /// The names a style had before, and its name now (Old name: the saved value): what `dew settings` and Dew Agent still
+  /// take (`DewSetting.choiceAliases`), and what an undo list saved under an older name reads as (`HelpSettingChange`).
+  public static let oldNames: [String: String] = Dictionary(uniqueKeysWithValues: allCases.filter { $0.rawValue != $0.name }
+    .map { ($0.rawValue, $0.name) })
 }
 
 /// The override modifier: held, Dew has the keys (`ShortcutModePreference.mode`).

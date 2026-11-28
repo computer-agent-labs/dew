@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import DewCore
 import Foundation
 
@@ -12,7 +15,7 @@ import Foundation
 ///  7 primary/secondary  active pointers point at a valid tab of the right area (or nil)
 ///  8 pending-deletion   done tabs are not in the ordered list
 ///  9 locked-order  the Locked section comes first: no unlocked Main page (not a subpage) before a locked one
-/// 10 special-last  special workspaces come after regular ones, Quick before Shared with me (`Workspace.specialRank`)
+/// 10 special-last  special workspaces come after regular ones, Quick before Agents (`Workspace.specialRank`)
 /// 11 persistence   the tree read back from disk equals the live tree (`persisted(…)`)
 /// 12 quick-settled nothing in Quick is locked
 /// plus: unique (a tab appears once across all workspaces) and parent-exists.
@@ -34,7 +37,6 @@ enum E2ETabInvariants {
     var out: [Violation] = []
     var owner: [String: String] = [:]
     var seenSpecial = false
-    var seenShared = false
     var seenAgents = false
     for ws in workspaces.sorted(by: { $0.index < $1.index }) {
       func v(_ rule: String, _ detail: String) { out.append(Violation(workspace: label(ws), rule: rule, detail: detail)) }
@@ -46,14 +48,12 @@ enum E2ETabInvariants {
         if index[t.id] != nil { v("unique", "tab \(t.id.prefix(8)) appears twice") }
         index[t.id] = i
       }
-      // 10. Special workspaces after regular ones.
+      // 10. Special workspaces after regular ones, Quick before Agents.
       if ws.isSpecial { seenSpecial = true } else if seenSpecial { v("10-special-last", "regular workspace after a special one") }
       let isQuick = ws.id == Workspace.quickWorkspaceId.uuidString
       let isAgents = ws.id == Workspace.agentsWorkspaceId.uuidString
-      if isQuick, seenShared || seenAgents { v("10-special-last", "Quick after Agents or Shared with me") }
-      if isAgents, seenShared { v("10-special-last", "Agents after Shared with me") }
+      if isQuick, seenAgents { v("10-special-last", "Quick after Agents") }
       if isAgents { seenAgents = true }
-      if ws.id == Workspace.sharedWithMeWorkspaceId.uuidString { seenShared = true }
       if isQuick {
         // 12. Nothing locked in Quick.
         for t in tabs where t.isLocked {

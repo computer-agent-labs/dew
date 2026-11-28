@@ -326,6 +326,21 @@ public protocol KeychainItems: Sendable {
   func add(_ attributes: [String: Any]) -> OSStatus
   func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus
   func delete(_ query: [String: Any]) -> OSStatus
+  /// A keychain access group of this app's team by its name (`<team>.<name>`), when the build has one (its provisioning
+  /// profile's); nil otherwise (the default group, or the login keychain).
+  func accessGroup(_ name: String) -> String?
+}
+
+extension KeychainItems {
+  public func accessGroup(_ name: String) -> String? { nil }
+}
+
+/// Dew's keychain access groups on the Mac (`Config/Dew-Distribution.entitlements`): its sessions, auto mode's seal and
+/// Hindsight's keys stay the Mac's own; saved passwords, cards and addresses are shared with the iOS app (and iCloud
+/// Keychain).
+public enum DewKeychainGroup {
+  public static let mac = "com.dewbrowser.macos"
+  public static let shared = "com.dewbrowser.shared"
 }
 
 public struct SystemKeychain: KeychainItems {
@@ -346,7 +361,23 @@ public struct SystemKeychain: KeychainItems {
     #endif
   }
 
+  public func accessGroup(_ name: String) -> String? {
+    #if os(macOS)
+    Self.teamPrefix.map { $0 + name }
+    #else
+    nil
+    #endif
+  }
+
   #if os(macOS)
+  /// "<team>." from the app identifier its provisioning profile gives it.
+  private static let teamPrefix: String? = {
+    guard let task = SecTaskCreateFromSelf(nil),
+          let id = SecTaskCopyValueForEntitlement(task, "com.apple.application-identifier" as CFString, nil) as? String,
+          let dot = id.firstIndex(of: ".") else { return nil }
+    return String(id[...dot])
+  }()
+
   private static let entitled: Bool = {
     guard let task = SecTaskCreateFromSelf(nil) else { return false }
     return accessGroupEntitlements.contains { SecTaskCopyValueForEntitlement(task, $0 as CFString, nil) != nil }

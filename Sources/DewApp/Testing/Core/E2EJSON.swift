@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 /// Loosely-typed JSON value for assertions on page results (`window.__result`) and fixture-server reports.
