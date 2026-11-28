@@ -9,8 +9,8 @@ import DewCore
 /// pt in), then the pages, 45 pt each, scrolling past the window (the highlighted one kept in view): the page's icon (20
 /// pt, a light plate behind a near-black favicon in dark mode), 12 pt, its title (13 pt, one line), "– <workspace icon>
 /// <workspace>" (secondary) when it's in another workspace, then the camera and microphone glyphs while it uses them; 12 pt
-/// in; the highlighted one on the hovered fill (white 9 % dark, black 7 % light, r8). On the command bar's glass (r14, rim 1
-/// pt in), with a near-opaque light fill under it in light mode, the panel's outline and the glass panel's shadow. It
+/// in; the highlighted one on Lazy Search's raised glass key (`TwinLazySearchRaisedRow`). On the command bar's glass (r14,
+/// rim 1 pt in; no solid fill under it in light, main b8c5493dc), the panel's outline and the glass panel's shadow. It
 /// comes and goes at once, as today's (no transition).
 @MainActor
 final class TwinRecentPagesSwitcher: NSView {
@@ -19,7 +19,6 @@ final class TwinRecentPagesSwitcher: NSView {
   private let cardShadow = TwinCardShadow(style: .glassPanel)
   private let card = Card()
   private let clip = Flipped()
-  private let lightFill = TwinStillLayer()
   private let glass: TwinPanelGlass
   private let outline = TwinStillShapeLayer()
   private let header = TwinLabel(labelWithString: "Recent pages")
@@ -49,7 +48,6 @@ final class TwinRecentPagesSwitcher: NSView {
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
     card.addSubview(clip)
-    clip.layer?.addSublayer(lightFill)
     glass.cornerRadius = 14
     glass.rimInset = 1
     clip.addSubview(glass)
@@ -178,8 +176,6 @@ final class TwinRecentPagesSwitcher: NSView {
     // `.clipShape(r14)` then `panelOverlay(cornerRadius: 14)`: clipped 1 pt in (r13), its 1 pt outline 0.5 pt in.
     clip.frame = card.bounds.insetBy(dx: 1, dy: 1)
     clip.layer?.cornerRadius = 13
-    lightFill.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
-    lightFill.backgroundColor = ColorMath.isDark(appearance) ? nil : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     glass.frame = CGRect(x: -1, y: -1, width: frame.width, height: frame.height)
     outline.frame = card.bounds
     outline.path = TwinShapes.continuous(card.bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
@@ -235,7 +231,8 @@ final class TwinRecentPagesSwitcher: NSView {
   final class Row: NSView {
     private let app: AppState
     var tap: (() -> Void)?
-    private let highlight = TwinStillLayer()
+    /// The highlight (`LazySearchHighlight(tint: nil)`), made the first time the row is highlighted.
+    private var raised: TwinLazySearchRaisedRow?
     private let plate = TwinStillLayer()
     private let icon = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
@@ -255,7 +252,6 @@ final class TwinRecentPagesSwitcher: NSView {
       self.app = app
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.addSublayer(highlight)
       layer?.addSublayer(plate)
       for l in [icon, workspaceIcon, camera, microphone] { layer?.addSublayer(l) }
       for label in [title, dash, workspaceTitle] {
@@ -313,9 +309,7 @@ final class TwinRecentPagesSwitcher: NSView {
       let height = bounds.height, width = bounds.width
       setAccessibilitySelected(highlighted)
       // `LazySearchHighlight(tint: nil)` behind the whole row.
-      highlight.isHidden = !highlighted
-      TwinShapes.fill(highlight, bounds, radius: 8)
-      highlight.backgroundColor = (ColorMath.isDark(appearance) ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      TwinLazySearchRaisedRow.place(&raised, in: self, app: app, frame: bounds, on: highlighted)
       var x: CGFloat = 12
       // `CommandRowIcon`: 16 pt in a 20 pt box (17 pt high for a glyph), turned for Safari's compass.
       let rowIcon = page.rowIcon

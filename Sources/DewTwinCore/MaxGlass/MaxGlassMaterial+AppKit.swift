@@ -70,8 +70,12 @@ public enum MaxGlassMaterial: Sendable, Equatable {
 public final class MaxGlassMaterialView: NSView {
   public var material: MaxGlassMaterial { didSet { if material != oldValue { apply() } } }
   public let behindWindow: Bool
-  /// Its shape (the system views took a mask image for rounded corners; a free path takes a mask layer).
-  public var outline: MaxGlassOutline = .rect(radius: 0, continuous: true) { didSet { needsLayout = true } }
+  /// Its shape (the system views took a mask image for rounded corners; the twin has no free-path cut, `MaxGlassOutline`).
+  public var outline: MaxGlassOutline = .rect(radius: 0, continuous: true) {
+    didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
+  }
+  private var cutChanged = true
+  private var laidOutBounds: CGRect?
   /// Takes no clicks (the Dew Agent report's glass).
   public var passesClicks = false
 
@@ -79,8 +83,6 @@ public final class MaxGlassMaterialView: NSView {
   private let backdrop: CALayer
   private let fill = CALayer()
   private let tone = CALayer()
-  /// A free path's cut (`MaxGlassOutline.path`); nil for the corner-radius shapes.
-  private var shapeMask: CAShapeLayer?
 
   public init(material: MaxGlassMaterial, behindWindow: Bool = false) {
     self.material = material
@@ -105,18 +107,6 @@ public final class MaxGlassMaterialView: NSView {
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { passesClicks ? nil : super.hitTest(point) }
 
-  /// Under another superview or in another window the layers above may flip otherwise: a free path's cut is laid out
-  /// again.
-  public override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if case .path = outline { needsLayout = true }
-  }
-
-  public override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    if case .path = outline { needsLayout = true }
-  }
-
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     apply()
@@ -124,25 +114,18 @@ public final class MaxGlassMaterialView: NSView {
 
   public override func layout() {
     super.layout()
+    guard cutChanged || laidOutBounds != bounds else { return }
+    cutChanged = false
+    laidOutBounds = bounds
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for layer in [backdrop, fill, tone] { layer.frame = bounds }
-    if case let .path(shape) = outline {
-      // A free path: cut by a mask (its corner radius alone would draw it as a plain rectangle), the right way up
-      // whatever the layers above flip (`MaxGlassOutline.mask`, as `MaxGlassView` cuts it; the twin's closure, top-left based).
-      root.cornerRadius = 0
-      root.masksToBounds = false
-      let mask = shapeMask ?? CAShapeLayer()
-      mask.frame = bounds
-      mask.path = MaxGlassOutline.mask(shape(bounds), in: bounds, for: root)
-      if shapeMask == nil { shapeMask = mask; root.mask = mask }
-    } else {
-      if shapeMask != nil { root.mask = nil; shapeMask = nil }
-      let (radius, curve) = outline.corner(in: bounds.size)
-      root.cornerRadius = radius
-      root.cornerCurve = curve
-      root.masksToBounds = radius > 0
-    }
+    backdrop.frame = bounds
+    fill.frame = bounds
+    tone.frame = bounds
+    let (radius, curve) = outline.corner(in: bounds.size)
+    root.cornerRadius = radius
+    root.cornerCurve = curve
+    root.masksToBounds = radius > 0
     CATransaction.commit()
   }
 

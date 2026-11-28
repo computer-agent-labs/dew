@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import CoreGraphics
 import DewCore
@@ -57,7 +60,7 @@ final class BackgroundRealInputSuites: E2ESuiteProvider {
   private static func refuseBesideAnotherDew() throws {
     let me = ProcessInfo.processInfo.processIdentifier
     let others = NSWorkspace.shared.runningApplications.filter { app in
-      app.processIdentifier != me && ["com.dewbrowser.", "com.dewbrowser.macos"].contains { app.bundleIdentifier?.hasPrefix($0) == true }
+      app.processIdentifier != me && DewWire.isDew(bundleIdentifier: app.bundleIdentifier)
     }
     guard others.isEmpty else {
       let named = others.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")

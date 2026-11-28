@@ -113,6 +113,7 @@ struct PasswordManagerView: View {
               }
               ForEach(visible) { credential in
                 CredentialRow(credential: credential, isSelected: selection == credential && !creating)
+                  .e2eFrame("passwords.row")
                   .onTapGesture {
                     creating = false
                     selection = selection == credential ? nil : credential
@@ -327,9 +328,11 @@ struct CredentialDetailView: View {
               }
             }
             .buttonStyle(.simple(Color.secondary))
+            .e2eFrame("passwords.detail.cancel")
           }
           Button(editing ? "Save" : "Edit", action: save)
             .buttonStyle(.simple(theme.accent))
+            .e2eFrame("passwords.detail.edit")
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
       }
@@ -337,6 +340,7 @@ struct CredentialDetailView: View {
     .padding(20)
     .background(theme.background)
     .panelOverlay(showShadow: true, showOverlay: true)
+    .e2eFrame("passwords.detail")
     .animationWrapper(.fastSnap, value: status)
     .animationWrapper(.fastSnap, value: editing)
   }

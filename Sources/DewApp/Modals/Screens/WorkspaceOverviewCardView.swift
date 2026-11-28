@@ -174,8 +174,10 @@ struct WorkspaceOverviewCardView: View {
           .lineLimit(1)
           .truncationMode(.tail)
         if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
-          SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                          ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+          WorkspaceIconOrGlyph(workspace: workspace, glyphSize: 14 * 4 / 3) {
+            SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                            ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+          }
             .frame(height: Metrics.workspaceTitleIconSize)
         }
         Spacer(minLength: 0)

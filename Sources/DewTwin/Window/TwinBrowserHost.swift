@@ -350,10 +350,18 @@ final class TwinQuickSearchPanelView: NSView {
     needsLayout = true
   }
 
+  /// The panel takes the bar's size (`QuickSearchPanel.fit`) by setting this view's frame: the bar is placed again from
+  /// the new size's corner.
+  override func setFrameSize(_ newSize: NSSize) {
+    let old = frame.size
+    super.setFrameSize(newSize)
+    if newSize != old { needsLayout = true }
+  }
+
   override func layout() {
     super.layout()
-    barShadow.frame = bounds
     guard let bar, let modal = shownModal else {
+      barShadow.frame = bounds
       barShadow.isHidden = true
       return
     }
@@ -361,14 +369,24 @@ final class TwinQuickSearchPanelView: NSView {
     let width = dimensions.width.map { min($0, QuickSearchPanel.barWidth) } ?? QuickSearchPanel.barWidth
     if bar.frame.width != width { bar.frame.size.width = width; bar.layoutSubtreeIfNeeded() }
     let height = min(dimensions.height ?? bar.fittingHeight, maxHeight)
-    let inset = QuickSearchPanel.cornerInset
-    bar.frame = CGRect(x: bounds.width - inset - width, y: inset, width: width, height: height)
-    barShadow.isHidden = false
-    barShadow.show([TwinCardShadow.Card(rect: bar.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)], animation: nil)
+    // The bar's size goes to the panel first: the panel takes it here (`resized` → `QuickSearchPanel.fit` sets this
+    // view's frame), and the bar is placed from that size's top-right corner. Placed first, from the size the panel had
+    // (the 560 pt it's made at, at the first showing), the bar sat 12 pt past the panel's left edge, cut straight there,
+    // and nothing laid it out again (2026-11-27).
     let size = CGSize(width: width, height: height)
     if reported != size {
       reported = size
       resized(size)
     }
+    barShadow.frame = bounds
+    let inset = QuickSearchPanel.cornerInset
+    bar.frame = CGRect(x: bounds.width - inset - width, y: inset, width: width, height: height)
+    barShadow.isHidden = false
+    // At the screen's corner: its shadow fades out within the room the panel leaves on the right (the corner inset) and
+    // below (`shadowRoom`, less on a short screen); above it there is none (QuickSearchPanelView's `shadowRoom`).
+    // Below: only once the panel has its size (today's nil until both heights are known).
+    let below = bounds.height > 0 ? max(0, bounds.height - inset - height) : nil
+    barShadow.show([TwinCardShadow.Card(rect: bar.frame.insetBy(dx: 1, dy: 1), cornerRadius: 13, coverRadius: 13)],
+                   fade: TwinShadowFade(bottom: below, trailing: inset), animation: nil)
   }
 }

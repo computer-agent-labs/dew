@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// Background mode (`--e2e-background`) keeps Dew in the background even when macOS hands it the front.

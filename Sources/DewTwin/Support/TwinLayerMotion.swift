@@ -149,6 +149,109 @@ enum TwinLayerMotion {
     add(animation, to: layer, keyPath: keyPath, delta: old - value, zero: CGFloat(0))
   }
 
+  /// SwiftUI's default insertion (`.opacity`) for a view just added: from clear to its opacity on `animation`; nothing
+  /// to do without one (or with animations off while `gated`), so it shows at once. Call it after the view is in place.
+  static func fadeIn(_ view: NSView, animation: Animation?, gated: Bool = true) {
+    guard runs(animation, gated: gated) != nil else { return }
+    view.wantsLayer = true
+    guard let layer = view.layer else { return }
+    let full = CGFloat(layer.opacity)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.commit()
+    set(layer, "opacity", to: full, animation: animation, gated: gated)
+  }
+
+  /// SwiftUI's default removal (`.opacity`) for a view leaving its layout. The view goes at once (no clicks, nothing for
+  /// VoiceOver or E2E to find, a quick toggle back makes a new one beside nothing), and a still of it as drawn fades out
+  /// where it was: under `below` when given (today's removed view keeps its place in the stack, under what comes after
+  /// it), else on top. Without an animation (or with animations off while `gated`, or off screen) it just goes.
+  static func fadeOut(_ view: NSView, below: NSView? = nil, animation: Animation?, gated: Bool = true) {
+    guard let animation = runs(animation, gated: gated), let parent = view.superview, let parentLayer = parent.layer,
+          let still = still(of: view) else {
+      view.removeFromSuperview()
+      return
+    }
+    let ghost = ghostLayer(still, of: view)
+    ghost.frame = view.frame
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let below, below.superview === parent, let belowLayer = below.layer, belowLayer.superlayer === parentLayer {
+      parentLayer.insertSublayer(ghost, below: belowLayer)
+    } else {
+      ghost.zPosition = 10_000
+      parentLayer.addSublayer(ghost)
+    }
+    view.removeFromSuperview()
+    CATransaction.commit()
+    fade(ghost, animation: animation, gated: gated)
+  }
+
+  /// A view's contents rebuilt by `change` (rows made again for another mode) on `animation`, the way today's view fades
+  /// what it inserts and removes: the new contents show at once, under a still of the old ones (the view's layer tree as
+  /// drawn, its own fill included) that fades out over them. What is the same in both shows no change; what comes in
+  /// shows through as the still fades; what leaves fades with it. With no animation (or animations off while `gated`, or
+  /// off screen) only `change` runs, laid out at once.
+  static func crossfadeContents(_ view: NSView, animation: Animation?, gated: Bool = true, _ change: () -> Void) {
+    guard let animation = runs(animation, gated: gated), let layer = view.layer, let still = still(of: view) else {
+      change()
+      return
+    }
+    change()
+    view.layoutSubtreeIfNeeded()
+    let ghost = ghostLayer(still, of: view)
+    ghost.frame = layer.bounds
+    // Over every subview's layer, whatever order AppKit keeps them in.
+    ghost.zPosition = 10_000
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.addSublayer(ghost)
+    CATransaction.commit()
+    fade(ghost, animation: animation, gated: gated)
+  }
+
+  /// `view`'s layer tree as drawn now, at its window's scale and in its window's colour space; nil off screen or empty.
+  private static func still(of view: NSView) -> CGImage? {
+    guard let window = view.window, let layer = view.layer, view.bounds.width >= 1, view.bounds.height >= 1 else { return nil }
+    let scale = window.backingScaleFactor
+    let width = Int(ceil(view.bounds.width * scale)), height = Int(ceil(view.bounds.height * scale))
+    let space = window.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue) else { return nil }
+    // Core Animation draws a layer from its top left when the view is flipped, from its bottom left otherwise.
+    if layer.contentsAreFlipped() {
+      context.translateBy(x: 0, y: CGFloat(height))
+      context.scaleBy(x: scale, y: -scale)
+    } else {
+      context.scaleBy(x: scale, y: scale)
+    }
+    (layer.presentation() ?? layer).render(in: context)
+    return context.makeImage()
+  }
+
+  /// A layer showing `still`, shaped as `view`'s own layer (its corners).
+  private static func ghostLayer(_ still: CGImage, of view: NSView) -> CALayer {
+    let ghost = TwinStillLayer()
+    // E2E's `expectMotion` reads a fading still's opacity by this name.
+    ghost.name = "twin.fading"
+    ghost.contents = still
+    ghost.contentsScale = view.window?.backingScaleFactor ?? 2
+    ghost.cornerRadius = view.layer?.cornerRadius ?? 0
+    ghost.cornerCurve = view.layer?.cornerCurve ?? .circular
+    ghost.masksToBounds = true
+    return ghost
+  }
+
+  /// `ghost` faded out on `animation` and gone when its fade ends, in the layer's own time (a held clock holds it too),
+  /// not after a wall-clock delay.
+  private static func fade(_ ghost: CALayer, animation: Animation, gated: Bool) {
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak ghost] in MainActor.assumeIsolated { ghost?.removeFromSuperlayer() } }
+    set(ghost, "opacity", to: 0, animation: animation, gated: gated)
+    CATransaction.commit()
+  }
+
   /// A property that can't add (a colour, a transform's scale): from where it shows now to `value`, replacing a motion
   /// already running (it restarts from the shown value without its speed; SwiftUI's spring keeps the speed).
   static func replace(_ layer: CALayer, _ keyPath: String, to value: Any, animation: Animation?, gated: Bool = true) {

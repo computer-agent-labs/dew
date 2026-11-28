@@ -1,14 +1,17 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
 /// Peek: a link a locked page (or an applet) opens in a new page, or a plain click there to another
 /// site (straight or through the site's own redirect), shows over it instead, in a card with its buttons in a column on its right; so does a ⌘⌥-click on any page. Every way out, with real clicks and keys:
-/// Esc, D (Modern) and ⌘W (Traditional) close it and Undo brings it back; a click beside it closes it; ⌥→ (⌘O in
-/// Traditional) keeps it as a subpage; its split-screen button sends it to the side. ⌘-click and the off switch open a
+/// Esc, D (Modern) and ⌘W (Classic) close it and Undo brings it back; a click beside it closes it; ⌥→ (⌘O in
+/// Classic) keeps it as a subpage; its split-screen button sends it to the side. ⌘-click and the off switch open a
 /// page as before.
 extension UISuites {
   func addPeekTests(_ s: E2ESuite) {
-    s.test("peek: a locked page's link shows in Peek, a plain click to another site too; Esc / D / a click beside close it, Undo brings it back; ⌥→ and ⌘O keep it as a subpage; ⌘W closes it in Traditional; ⌘⌥-click peeks any page (not Chromium's split view); ⌘-click and the off switch open a page",
+    s.test("peek: a locked page's link shows in Peek, a plain click to another site too; Esc / D / a click beside close it, Undo brings it back; ⌥→ and ⌘O keep it as a subpage; ⌘W closes it in Classic; ⌘⌥-click peeks any page (not Chromium's split view); ⌘-click and the off switch open a page",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -151,8 +154,8 @@ extension UISuites {
       await d.e2eSelectTab(id: page)
       try await ctx.waitUntil("back on the locked page", timeout: 4) { ctx.isDisplayed(d, w, page) }
 
-      // 6. Traditional: ⌘W closes it, ⌘O keeps it.
-      system.env.setMappingMode(.traditional)
+      // 6. Classic: ⌘W closes it, ⌘O keeps it.
+      system.env.setMappingMode(.classic)
       _ = try await open("#blank", "⌘W")
       await E2EInput.press("w", modifiers: .command, in: w)
       try await ctx.waitUntil("⌘W: Peek closed, the locked page stays", timeout: 3) { peek() == nil && ctx.order(d, ws).contains(page) }

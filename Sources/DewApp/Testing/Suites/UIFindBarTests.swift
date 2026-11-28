@@ -1,6 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
 
 /// The find bar sits right under the page's toolbar band and reads as part of it. A page's top is sampled a few seconds
 /// after it shows, while the band already has its `theme-color`; the palette has no title-bar colour from that, so a bar
@@ -130,7 +135,6 @@ extension UISuites {
       /// turn while `action`'s motion runs, logged where it changes.
       @MainActor func measure(_ what: String, seconds: TimeInterval, until settled: @escaping @MainActor () -> Bool,
                               _ action: () -> Void) async throws {
-        final class Turns { var lines: [String] = []; var places: [String] = []; var last = "" }
         let turns = Turns()
         let t0 = ProcessInfo.processInfo.systemUptime
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
@@ -358,7 +362,7 @@ extension UISuites {
 
     // ⌘W with the find field typing (⌘W didn't work there): the field is typed in like
     // the page's own, so Dew's ⌘ shortcuts it doesn't use still run, under both mappings (Modern's ⌘W runs as one a
-    // page's field passes on, Traditional's before the field, as Chrome's). ⌘A stays the field's. The page's bar goes
+    // page's field passes on, Classic's before the field, as Chrome's). ⌘A stays the field's. The page's bar goes
     // with the page, and the next page's bar isn't open. Real keys into the field: the app in front.
     s.test("find bar: ⌘W from its field is done with the page, under both mappings; ⌘A selects the field's text", timeout: 60,
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
@@ -445,7 +449,7 @@ extension UISuites {
       ctx.expect(b.liveState.isFinding && fieldEditor() != nil, "b's bar and field stay")
       b.liveState.isFinding = false
 
-      try await doneFromField(b, "b", mapping: .traditional)
+      try await doneFromField(b, "b", mapping: .classic)
       ctx.expect(!c.liveState.pendingDeletion, "the page after them is still there")
     }
 

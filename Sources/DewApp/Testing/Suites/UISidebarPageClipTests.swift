@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Turns { var lines: [String] = []; var worst: CGFloat = 0 }
 
 /// Found: opening or closing the sidebar with ⌘←, the page didn't look masked to its card: it reached
 /// past the top bar until the slide ended. The page's own clip was right; the card's toolbar band was cut back by a mask
@@ -79,7 +84,6 @@ extension UISuites {
 
       /// Records the window while `action` runs and the slide settles; checks every frame.
       @MainActor func measure(_ what: String, _ action: () -> Void) async throws {
-        final class Turns { var lines: [String] = []; var worst: CGFloat = 0 }
         let turns = Turns()
         let t0 = ProcessInfo.processInfo.systemUptime
         var last = ""

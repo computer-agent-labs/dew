@@ -183,7 +183,7 @@ final class SetupPreviewSpecTests: XCTestCase {
       store.rebuild()
       XCTAssertEqual(store.hintShortcut(for: SetupShortcutExample.command(mode)), SetupShortcutExample.shortcut(mode), "\(mode)")
     }
-    XCTAssertNotEqual(SetupShortcutExample.shortcut(.modern), SetupShortcutExample.shortcut(.traditional))
+    XCTAssertNotEqual(SetupShortcutExample.shortcut(.modern), SetupShortcutExample.shortcut(.classic))
   }
 
   func testLongListsFitTheWindow() {

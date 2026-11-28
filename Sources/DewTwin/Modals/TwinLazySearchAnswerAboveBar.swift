@@ -24,7 +24,6 @@ final class TwinLazySearchAnswerAboveBar: NSView {
   private let app: AppState
   private let system: CommandSystem
   private let clip = TwinSettingsPage.Flipped()
-  private let lightFill = NSView()
   private let glass: TwinPanelGlass
   private let outline = TwinStillShapeLayer()
   private let panelShadow = TwinCardShadow(style: .glassPanel)
@@ -74,8 +73,7 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     clip.layer?.cornerCurve = .continuous
     clip.layer?.cornerRadius = 13
     addSubview(clip)
-    lightFill.wantsLayer = true
-    clip.addSubview(lightFill)
+    // The bar's own glass, no solid fill under it in light, as the bar (main aedc30da4).
     glass.cornerRadius = 14
     glass.rimInset = 1
     clip.addSubview(glass)
@@ -83,7 +81,7 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     outline.lineWidth = 1
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
-    row = TwinLazySearch.AnswerRow(owner: nil, aboveBar: .init(
+    row = TwinLazySearch.AnswerRow(owner: nil, app: app, aboveBar: .init(
       choose: { [weak self] in _ = self?.model.copyAnswerAboveBar() },
       toggleCredit: { [weak self] in
         guard let self, let option = self.shown.option else { return }
@@ -164,9 +162,6 @@ final class TwinLazySearchAnswerAboveBar: NSView {
     // `panelOverlay`: clipped 1 pt in (r13), the 1 pt outline on its edge 0.5 pt in; the glass r14 with its rim 1 pt in.
     clip.frame = bounds.insetBy(dx: 1, dy: 1)
     glass.frame = CGRect(x: -1, y: -1, width: size.width, height: size.height)
-    lightFill.frame = glass.frame
-    lightFill.layer?.backgroundColor = ColorMath.isDark(appearance) ? NSColor.clear.cgColor
-      : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.957, alpha: 0.94).cgColor
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)

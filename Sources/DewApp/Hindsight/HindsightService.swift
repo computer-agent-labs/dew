@@ -66,7 +66,7 @@ final class HindsightService: HindsightControlling {
     if AppDelegate.isAutomatedRun || options.dewAPIBase != nil || !LaunchOptions.isProductionIdentity {
       return FileHindsightKeyStore(url: dataDirectory.appendingPathComponent("hindsight.key"))
     }
-    let profileKey = options.userDataDirectory.map(AppDelegate.defaultsSuiteName(forProfile:)) ?? "com.dewbrowser.macos"
+    let profileKey = options.userDataDirectory.map(AppDelegate.defaultsSuiteName(forProfile:)) ?? LaunchOptions.productionBundleIdentifier
     return KeychainHindsightKeyStore(profileKey: profileKey)
   }
 

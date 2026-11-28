@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -16,8 +19,8 @@ import DewCore
 extension UISuites {
   func addLaunchAfterShowTests(_ s: E2ESuite) {
     /// The steps' names in the old order (in the turn, after the show).
-    let oldOrder = ["updates", "commandLine", "pageTweaks", "userCommands", "activate", "scenarios", "pendingURLs",
-                    "resumeImports", "permissionGuide"]
+    let oldOrder = ["updates", "commandLine", "pageTweaks", "localProjects", "userCommands", "activate", "scenarios",
+                    "pendingURLs", "resumeImports", "permissionGuide"]
     let inTurn: Set<String> = ["userCommands", "activate", "pendingURLs"]
 
     /// A page with a browser at `url` (same host and path), in any window or a mini-window.

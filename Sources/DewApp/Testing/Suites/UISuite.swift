@@ -1,6 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private final class Seen { var focused: Bool? }
 
 /// UI-level E2E of the real Dew shell. Everything a test verifies as user behaviour is driven with posted NSEvents
 /// on the real window (row clicks, 120 Hz real-time drags, menu shortcuts); the shell driver (E2EDrivers.shell, an
@@ -939,7 +944,6 @@ final class UISuites: E2ESuiteProvider {
           try await ctx.clickRow(d, w, a["a"])
           try await ctx.waitUntil("page A has the keyboard focus before the switch", timeout: 4) { inside(brA) }
           // Read at the end of the run-loop turn that first shows it (before the run loop sleeps).
-          final class Seen { var focused: Bool? }
           let seen = Seen()
           let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 3_000_001) { _, _ in
             MainActor.assumeIsolated {
@@ -1571,11 +1575,13 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(r["cookie"].string, token, "cookie persisted")
       }
       s.test("relaunch: the previous run's crash summary has the page crash it counted, and Dew itself didn't crash",
-             timeout: 60, requires: [.realEngine]) { ctx in
+             timeout: AppDelegate.previousRunCrashLookDelay + 55, requires: [.realEngine]) { ctx in
         let expected = try ctx.unwrap(ctx.persistedExpected()["pageCrashes"].flatMap { Int($0) }, "phase-1 crash (did persist-write run?)")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-        // The app looks 10 s after launch (for Dew's own crash report).
-        try await ctx.waitUntil("the previous run's summary", timeout: 40, poll: 1) { CrashReports.previousRunSummary(in: app.defaults) != nil }
+        // The app looks `previousRunCrashLookDelay` after its first frame (for Dew's own crash report), then scans.
+        try await ctx.waitUntil("the previous run's summary", timeout: AppDelegate.previousRunCrashLookDelay + 25, poll: 1) {
+          CrashReports.previousRunSummary(in: app.defaults) != nil
+        }
         let summary = try ctx.unwrap(CrashReports.previousRunSummary(in: app.defaults), "summary")
         ctx.log("previous run: page crashes \(summary.pageCrashes), Dew crashed \(summary.appCrashed)")
         ctx.expectEqual(summary.pageCrashes, expected, "the page crash counted by that run")

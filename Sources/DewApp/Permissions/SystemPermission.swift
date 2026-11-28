@@ -13,6 +13,8 @@ enum SystemPermission: Hashable {
   case screenRecording
   /// Full Disk Access (Safari's data).
   case fullDiskAccess
+  /// Accessibility.
+  case accessibility
   /// Files & Folders: another browser's data, the switch named `appName` under Dew.
   case filesAndFolders(appName: String)
 
@@ -34,6 +36,7 @@ enum SystemPermission: Hashable {
     case .microphone: return "Microphone"
     case .screenRecording: return "Screen & System Audio Recording"
     case .fullDiskAccess: return "Full Disk Access"
+    case .accessibility: return "Accessibility"
     case .filesAndFolders: return "Files & Folders"
     }
   }
@@ -47,17 +50,18 @@ enum SystemPermission: Hashable {
     case .microphone: anchor = "Privacy_Microphone"
     case .screenRecording: anchor = "Privacy_ScreenCapture"
     case .fullDiskAccess: anchor = "Privacy_AllFiles"
+    case .accessibility: anchor = "Privacy_Accessibility"
     case .filesAndFolders: anchor = "Privacy_FilesAndFolders"
     }
     return URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?\(anchor)")!
   }
 
   /// The pane's list takes an app dragged in (it has a + under it): Dew may not be listed yet (Full Disk Access never
-  /// lists an app by itself; Screen Recording only once the app asked). Camera, Microphone and Files & Folders list only
+  /// lists an app by itself; Screen Recording and Accessibility only once the app asked). Camera, Microphone and Files & Folders list only
   /// apps that asked, each with its switch.
   var acceptsDrop: Bool {
     switch self {
-    case .fullDiskAccess, .screenRecording: return true
+    case .fullDiskAccess, .screenRecording, .accessibility: return true
     case .camera, .microphone, .filesAndFolders: return false
     }
   }
@@ -91,6 +95,7 @@ enum SystemPermission: Hashable {
     case .camera: return Self.status(AVCaptureDevice.authorizationStatus(for: .video))
     case .microphone: return Self.status(AVCaptureDevice.authorizationStatus(for: .audio))
     case .screenRecording: return CGPreflightScreenCaptureAccess() ? .granted : .denied
+    case .accessibility: return AXIsProcessTrusted() ? .granted : .denied
     case .fullDiskAccess:
       // Every Safari folder there can be read: a folder authorized in the import's open panel opens only itself.
       let folders = BrowserImportLocator().safariFolders(for: Set(ImportBrowser.safari.supportedTypes))

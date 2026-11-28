@@ -79,6 +79,11 @@
       chrome.runtime.sendMessage({type: 'tab-url', tabId: e.data.tabId}, function (resp) { publish('taburl', resp || null); });
       return;
     }
+    if (e.data.what === 'popup-open-tab') {
+      // The next popup opens a tab at e.data.url (popup.js), as a password manager's "Launch site" does.
+      chrome.storage.local.set({popupOpenTab: e.data.url}, function () { publish('popupopentab', true); });
+      return;
+    }
     if (e.data.what === 'set-popup' || e.data.what === 'open-popup') {
       chrome.runtime.sendMessage({type: e.data.what, popup: e.data.popup}, function (resp) { publish(e.data.what, resp || null); });
       return;

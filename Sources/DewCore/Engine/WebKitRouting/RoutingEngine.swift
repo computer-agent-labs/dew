@@ -59,6 +59,7 @@ public final class RoutingEngine: BrowserEngine {
   public var extensions: any ExtensionsController { primary.extensions }
   public var canDiscardPages: Bool { primary.canDiscardPages }
   public var canKeepPopupsInPage: Bool { primary.canKeepPopupsInPage }
+  public var extensionsSeePrivatePages: Bool { primary.extensionsSeePrivatePages }
   public var canReadPageContent: Bool { primary.canReadPageContent }
   public var versionDescription: String { primary.versionDescription }
 

@@ -100,7 +100,7 @@ final class TwinRootView: NSView {
   /// `MaxGlassWallpaperBackground`, first in its stack). macOS 26 on: before it the frame is solid, so none is laid.
   private var maxGlassWallpaper: MaxGlassWallpaperView?
 
-  init(app: AppState) {
+  init(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) {
     self.app = app
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
@@ -131,7 +131,8 @@ final class TwinRootView: NSView {
     hintOverlay = HintOverlayView(app: app)
     state = ShellState(app)
     presence = Presence(app)
-    super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
+    let startSize = initialSize.width > 0 && initialSize.height > 0 ? initialSize : CGSize(width: 1440, height: 900)
+    super.init(frame: NSRect(origin: .zero, size: startSize))
     // Nothing under a modal hovers (today's RootHostingView, 9f504aedd).
     TwinModalHoverGate.install()
     TwinRootView.announceOnce()
@@ -169,6 +170,7 @@ final class TwinRootView: NSView {
     missionControlBlur.frame = bounds
     addSubview(missionControlBlur)
     addSubview(shellModals)
+    app.shellModalLayer = shellModals
     // The toast layer above the not-key dim, as today's (its layer sits beside the root, over everything in it); in the
     // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim, as before.
     if toastLayer != nil {
@@ -429,6 +431,8 @@ final class TwinRootView: NSView {
       mark = now
     }
     if panesBehind { app.settleTwinPanes(); lap("settle") }
+    mainCard.prepareNewPagePaletteAhead()
+    sideCard.prepareNewPagePaletteAhead()
     let cycle = TwinUpdateCycle.shared
     cycle.flush()
     lap("updates")
@@ -1239,6 +1243,35 @@ final class TwinRootView: NSView {
     copyTodaysMinimumSize()
     installMaxGlassWallpaperSoon()
     followIntroForWallpaper()
+    scheduleNewPagePrewarm()
+  }
+
+  private var newPagePrewarmScheduled = false
+
+  /// Pre-renders the New Page `.public` Metal gradient off the main thread once the window has settled so the very
+  /// first `⌘T` hits `TwinNewPage`'s `IOSurface` cache instead of blocking on GPU sync.
+  private func scheduleNewPagePrewarm() {
+    guard !newPagePrewarmScheduled, window != nil,
+          TwinGradientPath.chosen == .public, !TwinGradientPath.timesDraws else { return }
+    newPagePrewarmScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.window, !self.app.isClosed,
+              TwinGradientPath.chosen == .public, !TwinGradientPath.timesDraws else { return }
+        let size = self.mainCard.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        // Built-in themes and art-backed Custom presets render dithered PNGs rather than the Metal gradient, and
+        // constructing their `NewPageBackdrop.Look` synchronously decodes `BackdropArt` PNGs on the main thread.
+        guard self.app.palette.setting == .custom,
+              !CustomTheme.backdropArt.contains(where: { self.app.palette.customTheme.uses($0.preset) }) else { return }
+        let look = NewPageLook.look(self.app.palette)
+        guard look.art == nil else { return }
+        let rect = self.convert(self.mainCard.bounds, from: self.mainCard)
+        let titleBar = self.bounds.height - window.contentLayoutRect.maxY
+        let reach = max(0, min(rect.minY, titleBar)).rounded()
+        TwinNewPage.prewarm(look: look, size: size, scale: window.backingScaleFactor, reach: reach)
+      }
+    }
   }
 
   /// Today's root `NSHostingView` (`sizingOptions = []`) sets the window's `contentMinSize` to 0 × 0 once it's in the

@@ -116,7 +116,7 @@ extension DewCommands {
                      personOnly: personOnlyVerbs[command.name] ?? [], readOnly: readOnlyCommands.contains(command.name),
                      image: imageCommands.contains(command.name), ownBudget: commandsWithOwnBudget.contains(command.name))
     }
-    return DewCatalogue(version: AppVersion.display(), commands: commands, instructions: DewAgentGuide.mcpInstructions(commands),
+    return DewCatalogue(version: AppVersion.diagnostic(), commands: commands, instructions: AppExtras.commandLine?.mcpInstructions(commands) ?? "",
                         exitStatuses: Dictionary(uniqueKeysWithValues: exitStatuses.map { (String($0.key), $0.value) }))
   }
 
