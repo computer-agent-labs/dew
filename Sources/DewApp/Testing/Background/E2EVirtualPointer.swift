@@ -165,6 +165,25 @@ enum E2EVirtualPointer {
     }
   }
 
+  /// For a failing background test: where the pointer is, the window under it, the one that would be key, the app's
+  /// windows front to back, and the tracking areas it's inside (by their owners' classes; never a title).
+  static func describe() -> String {
+    func name(_ w: NSWindow?) -> String {
+      guard let w else { return "none" }
+      return "#\(w.windowNumber) \(Swift.type(of: w)) \(Int(w.frame.minX)),\(Int(w.frame.minY)) \(Int(w.frame.width))x\(Int(w.frame.height))"
+    }
+    let under = NSApp.window(withWindowNumber: windowNumber(at: location, below: 0))
+    let windows = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
+      .filter(\.isVisible).prefix(8)
+      .map { "\(name($0)) level \($0.level.rawValue)\($0.canBecomeKey ? " key-able" : "") alpha \($0.alphaValue)" }
+    let areas = inside.values.compactMap { entry -> String? in
+      guard let view = entry.view.view else { return nil }
+      return "\(Swift.type(of: entry.area.owner ?? view)) in \(Swift.type(of: view))"
+    }
+    return "pointer \(Int(location.x)),\(Int(location.y)); under it \(name(under)); would be key \(name(wouldBeKeyWindow())); "
+      + "windows [\(windows.joined(separator: "; "))]; inside \(areas.count) areas [\(areas.sorted().joined(separator: ", "))]"
+  }
+
   /// The window that would be key with the app in front: its frontmost visible window that can be key.
   private static func wouldBeKeyWindow() -> NSWindow? {
     for number in NSWindow.windowNumbers(options: [.allSpaces]) ?? [] {

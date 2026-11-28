@@ -217,6 +217,18 @@ final class E2EShellAdapter: E2EShellDriving {
     return frame
   }
 
+  /// Why `e2eSidebarRowFrame` has no frame, for a failing wait: the list's workspace, the row's index and place, its
+  /// table's visible part and whether the table is held through a switch.
+  func e2eSidebarRowDiagnosis(tabID: String) -> String {
+    guard let list = app?.dragController.tabList else { return "no tab list" }
+    let shown = list.workspace.map { $0 === library?.currentWorkspace ? "the current workspace" : "another workspace" } ?? "none"
+    guard let i = rowIndex(tabID) else { return "the list shows \(shown); the row isn't in it" }
+    guard let (table, row) = list.place(ofRow: i) else { return "the list shows \(shown); row \(i) has no table" }
+    let held = (table as? TabListNSTableView)?.holdsContent == true
+    return "the list shows \(shown); row \(i) at \(NSStringFromRect(table.rect(ofRow: row))), visible \(NSStringFromRect(table.visibleRect))"
+      + "\(held ? ", held through a switch" : ""), in a window \(table.window != nil)"
+  }
+
   /// The column's drop frames as they are now (`SidebarUIState.e2eDropFrames`).
   private var liveDropFrames: SidebarDropFrames? { app?.e2eDropFrames(in: e2eMainWindow) }
 

@@ -293,6 +293,10 @@ final class E2ERunner {
         reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
       }
     }
+    // Background mode's pointer, for a failure that waited on a hover.
+    if status == .failed || status == .error, E2EBackground.enabled {
+      ctx.log("background pointer: \(E2EVirtualPointer.describe())")
+    }
     // A hover that went to another app's window (`WindowInput.coveredSpots`): what it was for can't have happened.
     if status == .failed || status == .error, !E2EBackground.enabled, WindowInput.coveredSpots.count > coveredBefore {
       let spots = Array(WindowInput.coveredSpots.dropFirst(coveredBefore))
