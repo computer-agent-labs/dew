@@ -283,6 +283,9 @@ final class NeedsYou {
   /// not its chat's "Approve this in Claude Code?"; the call is in the well below.
   static let promptNeed = "wants to run"
 
+  /// Go to it on a Go-to-it-only prompt card in the AppKit app when Dew doesn't know the agent's window: where the person answers it.
+  static func unknownWindowWhy(_ agent: String) -> String { "Answer it in \(agent)'s window. Dew can't open it from here." }
+
   /// The cards `host` shows, newest first: none in another window, none whose answer surface is on screen, none the
   /// person closed.
   func cards(for host: Host) -> [Entry] {

@@ -254,5 +254,7 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(long.main, 200, "a long main answer keeps its words")
     XCTAssertEqual(long.decline, width - 200 - 8, "the way out takes the rest of the row")
     XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: nil, main: 90, in: width).main, 128)
+    let ideal = NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: .infinity)
+    XCTAssertTrue(ideal.decline == 156 && ideal.main == 156, "asked for its ideal size: one width, nothing filled (\(ideal))")
   }
 }
