@@ -129,6 +129,10 @@ public final class TabLiveState {
   public var isMuted = false
   /// Developer mode's "Run this page without Dew" holds for this page (`BrowserState.runsWithoutDew`), for this site.
   public var runsWithoutDewSite: String?
+  /// The screen share this page runs (`BrowserState.screenShare`): its row shows it, with Stop.
+  public var screenShare: ScreenShareState?
+  /// This page is shown in a screen share the page with this id runs: its row shows it, with Stop; never freed meanwhile.
+  public var sharedBy: UUID?
   public var hasVideo = false
   public var isInPictureInPicture = false
   /// What the page is playing (`PageMediaSession`), nil when nothing: the sidebar's player card.

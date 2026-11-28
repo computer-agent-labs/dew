@@ -215,6 +215,17 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isCapturingCamera;
 @property(nonatomic, readonly) BOOL isCapturingMicrophone;
 @property(nonatomic, readonly) BOOL isCapturingScreen;
+/// The screen share this page runs, picked in the app (Chromium patch 0053): its id (0: none), kind (1 one of Dew's
+/// pages, 2 a window, 3 a screen), the shared page's CEF identifier (kind 1) and whether another page can be shared
+/// instead. The newest when it runs several. Told with DewStateFieldCapture.
+@property(nonatomic, readonly) uint64_t screenShareID;
+@property(nonatomic, readonly) NSInteger screenShareKind;
+@property(nonatomic, readonly) NSInteger screenShareBrowser;
+@property(nonatomic, readonly) BOOL screenShareCanSwitch;
+/// Ends the page's screen shares (their tracks end).
+- (void)stopScreenShare;
+/// Shares the page of CEF browser `identifier` instead in the page's share (`screenShareCanSwitch`); NO when it can't.
+- (BOOL)shareInsteadBrowser:(NSInteger)identifier;
 @property(nonatomic, readonly, copy, nullable) NSString* contentMIMEType;
 /// Content size reported by auto-resize (hosted extension popups), or the size Chrome lays out an extension's popup
 /// window at (`chrome.windows.create` / `update` width and height, without its title bar); zero when unknown.

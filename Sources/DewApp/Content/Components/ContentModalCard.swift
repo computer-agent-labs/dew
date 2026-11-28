@@ -76,6 +76,8 @@ struct ContentModalCard<Content: View>: View {
   /// The title in two lines at most, set smaller before it would be cut (Dew Agent's cards, whose names are shortened to
   /// fit and shown whole under it). Off: it wraps in full, as a page's prompt naming its site must.
   var titleFits = false
+  /// The gap above the text (18; the screen share picker's is tighter, `ScreenSharePicker.promptTopPadding`).
+  var textTopPadding: CGFloat = 18
   /// A switch row under the buttons (Dew Agent's site card: "Let auto mode decide sites").
   var footer: ContentModalSwitch?
   @ViewBuilder var content: () -> Content
@@ -91,7 +93,7 @@ struct ContentModalCard<Content: View>: View {
       VStack(spacing: contentSpacing ?? 20) {
         ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
                                 iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0,
-                                width: nil, leading: leading, titleFits: titleFits)
+                                width: nil, leading: leading, titleFits: titleFits, textTopPadding: textTopPadding)
         content().modalCardIdealWidthZero(leading)
       }
       if leading, !buttons.isEmpty {
@@ -213,6 +215,8 @@ struct ContentModalPageContent: View {
   var leading = false
   /// `ContentModalCard.titleFits`.
   var titleFits = false
+  /// `ContentModalCard.textTopPadding`.
+  var textTopPadding: CGFloat = 18
 
   /// The inline icon's 30 pt and the 10 pt after it, before the title.
   private static let inlineIconRoom: CGFloat = 40
@@ -279,7 +283,7 @@ struct ContentModalPageContent: View {
           .font(.body.weight(.regular))
           .fixedSize(horizontal: false, vertical: true)
           .multilineTextAlignment(leading ? .leading : .center)
-          .padding(.top, 18)
+          .padding(.top, textTopPadding)
           .padding(.bottom, textBottomPadding)
           .modalCardIdealWidthZero(leading, alignment: .leading)
       }

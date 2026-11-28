@@ -158,6 +158,10 @@ public extension BrowserHandle {
   func exitPictureInPicture() {}
   /// An engine without a login pop-up rule (patch 0054's): nothing to arm.
   func watchAsLoginPopup(openedFrom openerURL: URL) {}
+  /// Ends the page's screen share (`BrowserState.screenShare`); an engine without the picker has none.
+  func stopScreenShare() {}
+  /// Shares `page` instead in the page's screen share (`ScreenShareState.canSwitch`).
+  func shareInstead(_ page: BrowserID) {}
   /// A page that's shown when asked: the same as `focusContent()`.
   func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
   /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).

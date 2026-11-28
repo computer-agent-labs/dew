@@ -283,6 +283,20 @@ const char* NativeFormSignalFilter();
 // dew_media_allow_once_v1 / dew_media_allowed_once_v1 grant and read camera / microphone one-time grants
 // (OneTimePermissionProvider: in memory, never in prefs, ended by Chrome). All three, or none (an older engine).
 bool AllowOnceSupported();
+// Chromium patch 0053 (docs/engine-cef-patches/pending): screen sharing picked in the app (DewDisplayCapture.mm). All six
+// exports, or none; DEW_ENGINE_NO_SCREEN_SHARE_PICKER=1 turns it off (the earlier card: CEF shares the first screen).
+bool DisplayCaptureSupported();
+// Sets the engine's share handler (after CefInitialize, on the main thread).
+void InstallDisplayCaptureHandler();
+// Inside the client's OnRequestMediaAccessPermission: the getDisplayMedia request being asked (0: not one, no patch).
+uint64_t DisplayCaptureCurrentRequest();
+// The page's hints for request `request` (the export's JSON), nil when gone.
+NSDictionary<NSString*, id>* _Nullable DisplayCaptureHints(uint64_t request);
+// Answers `request` with a source (kind 1 page `pageBrowser`, 2 window, 3 screen): the share's id, 0 when the request
+// was gone or answered, -1 when the engine refused the choice (unknown page, macOS's picker off).
+int64_t DisplayCaptureChoose(uint64_t request, int kind, int pageBrowser, bool sound);
+bool DisplayCaptureStop(uint64_t share);
+bool DisplayCaptureSwitch(uint64_t share, int pageBrowser);
 // Arms prompt `promptId`'s next ACCEPT as this time only; false (nothing changed) without the patch, for a prompt gone,
 // or one with a kind Chrome can't grant once.
 bool ArmPromptAllowOnce(uint64_t promptId);
@@ -793,12 +807,20 @@ extern BOOL DewInternalBrowsersUseAlloy;
                                   method:(NSString*)method
                                  hasBody:(BOOL)hasBody;
 - (void)noteMediaGranted:(DewMediaKinds)kinds;
+// Patch 0053: a screen share this page runs started, switched (`running`) or ended.
+- (void)onScreenShare:(uint64_t)share
+                 kind:(int)kind
+        sharedBrowser:(int)shared
+            canSwitch:(BOOL)canSwitch
+              running:(BOOL)running;
 - (void)recordContextMenuTitles:(NSArray<NSString*>*)titles;
 /// Returns the command id (tag) to auto-select for a test, NSNotFound to show the menu normally.
 - (NSInteger)takeContextMenuAutoSelectForTitles:(NSArray<NSString*>*)titles menu:(NSMenu*)menu;
 @end
 
 @interface DewPromptRequest ()
+// Patch 0053: the engine's id for a getDisplayMedia request the app may answer with a source, and the page's hints.
+- (void)setDisplayCaptureRequest:(uint64_t)request hints:(NSDictionary<NSString*, id>* _Nullable)hints;
 + (instancetype)httpAuthWithOrigin:(NSURL* _Nullable)origin
                              realm:(NSString*)realm
                            isProxy:(BOOL)isProxy

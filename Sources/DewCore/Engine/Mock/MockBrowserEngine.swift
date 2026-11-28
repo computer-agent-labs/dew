@@ -670,6 +670,16 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isInPictureInPicture.toggle()
     notify(.media)
   }
+  /// A screen share the page runs (`BrowserState.screenShare`), as the engine reports it, or none.
+  public func simulateScreenShare(_ share: ScreenShareState?) {
+    state.screenShare = share
+    notify(.capture)
+  }
+  /// `stopScreenShare` asked, and the pages `shareInstead` asked to share.
+  public private(set) var screenShareStops = 0
+  public private(set) var sharedInstead: [BrowserID] = []
+  public func stopScreenShare() { screenShareStops += 1 }
+  public func shareInstead(_ page: BrowserID) { sharedInstead.append(page) }
   /// How many times `exitPictureInPicture` was asked (the player card's ✕).
   public private(set) var pictureInPictureExits = 0
   public func exitPictureInPicture() {
@@ -1217,12 +1227,23 @@ public final class MockMediaCaptureRequest: MediaCaptureRequest {
   public var macOSTurnedOff: Set<MediaCaptureKind> = []
   /// What a test says the engine can grant once (`MediaCaptureRequest.canAllowOnce`).
   public var canAllowOnce = false
+  /// What a test says the page asked a screen share picker for (`MediaCaptureRequest.screenShare`).
+  public var screenShare: ScreenShareOptions?
   public private(set) var allowed: Set<MediaCaptureKind>?
   public private(set) var remembered = false
+  /// The source picked (`share(_:sound:)`) and whether with sound.
+  public private(set) var shared: (source: ScreenShareSource, sound: Bool)?
   public init(origin: URL?, kinds: Set<MediaCaptureKind>, site: URL? = nil) { self.origin = origin; self.kinds = kinds; self.site = site }
   public func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
     guard self.allowed == nil else { return }
     self.allowed = allowed; remembered = remember
+  }
+  @discardableResult
+  public func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    guard allowed == nil else { return false }
+    shared = (source, sound)
+    allowed = sound ? kinds : kinds.subtracting([.screenAudio])
+    return true
   }
 }
 

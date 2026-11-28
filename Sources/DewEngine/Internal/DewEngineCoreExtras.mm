@@ -553,6 +553,10 @@ NSString* WebOrigin(NSString* address) {
   } unavailable:^{ completion(nil); }];
 }
 
++ (BOOL)screenSharePickerSupported {
+  return dew::DisplayCaptureSupported();
+}
+
 + (BOOL)strictCertificateErrorsSupported {
   static const bool supported = dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1") != nullptr &&
                                 dew::EngineExport(FrameworkImage(), "hsts_active_v1") != nullptr;

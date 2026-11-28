@@ -2092,6 +2092,69 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNotNil(runtime.browser(for: form), "typed into for the browser's lifetime")
   }
 
+  /// A page sharing another page: both rows show it (`screenShare`, `sharedBy`), a switch moves the mark, either row's
+  /// Stop reaches the sharing page, "Share this page instead" is offered on other live pages only while the share can
+  /// switch, and the page shown is never freed meanwhile.
+  func testScreenShareMarksStopAndSwitch() async throws {
+    let (closed, tabs) = closedWindowWorkspace(["https://meet.test/", "https://docs.test/", "https://board.test/", "https://idle.test/"])
+    let (meet, docs, board, idle) = (tabs[0], tabs[1], tabs[2], tabs[3])
+    let docsID = mock(docs).id, boardID = mock(board).id
+    XCTAssertNil(runtime.shareInsteadOwner(for: board), "no share running")
+
+    mock(meet).simulateCapture(screen: true)  // the engine's capture state, as a real share has
+    mock(meet).simulateScreenShare(ScreenShareState(id: 7, kind: .page, sharedPage: docsID, canSwitch: true))
+    XCTAssertEqual(meet.liveState.screenShare?.sharedPage, docsID)
+    XCTAssertEqual(docs.liveState.sharedBy, meet.id)
+    XCTAssertTrue(runtime.shareInsteadOwner(for: board) === meet)
+    XCTAssertNil(runtime.shareInsteadOwner(for: docs), "the page shown now")
+    XCTAssertNil(runtime.shareInsteadOwner(for: meet), "the page that shares")
+
+    runtime.stopScreenShare(involving: docs)
+    runtime.stopScreenShare(involving: meet)
+    XCTAssertEqual(mock(meet).screenShareStops, 2, "Stop on either row ends the sharing page's share")
+    runtime.shareInstead(board)
+    XCTAssertEqual(mock(meet).sharedInstead, [boardID])
+
+    // The engine reports the switch: the mark moves.
+    mock(meet).simulateScreenShare(ScreenShareState(id: 7, kind: .page, sharedPage: boardID, canSwitch: true))
+    XCTAssertNil(docs.liveState.sharedBy)
+    XCTAssertEqual(board.liveState.sharedBy, meet.id)
+
+    // Freed with its window's other pages? Not while shown in the share.
+    runtime.releasePagesOfClosedWindow(showing: closed)
+    await waitForClosedWindowRelease()
+    XCTAssertNotNil(runtime.browser(for: board), "shown in a share")
+    XCTAssertNil(runtime.browser(for: idle))
+
+    // The page shown loses its browser (unloaded) and then the engine reports the end: no mark left behind, so it can be
+    // freed and offered again.
+    runtime.unload(board)
+    mock(meet).simulateScreenShare(nil)
+    XCTAssertNil(board.liveState.sharedBy, "the mark goes with the share, its browser gone first")
+    runtime.ensureBrowser(for: board)
+    XCTAssertTrue(runtime.shareInsteadOwner(for: board) == nil, "no share runs")
+
+    // Two meetings share one page: the first to end leaves the mark while the other still shares it.
+    let other = actions.createTab(in: closed, url: URL(string: "https://call.test/")!, switchToTab: false)!
+    runtime.ensureBrowser(for: other)
+    mock(other).simulateCapture(screen: true)
+    let docsNow = try XCTUnwrap(runtime.ensureBrowser(for: docs)).id  // freed with its window above: a new browser
+    mock(meet).simulateScreenShare(ScreenShareState(id: 7, kind: .page, sharedPage: docsNow, canSwitch: true))
+    mock(other).simulateScreenShare(ScreenShareState(id: 8, kind: .page, sharedPage: docsNow, canSwitch: true))
+    XCTAssertNotNil(docs.liveState.sharedBy)
+    mock(meet).simulateScreenShare(nil)
+    XCTAssertEqual(docs.liveState.sharedBy, other.id, "still shown in the other meeting's share")
+    mock(other).simulateScreenShare(nil)
+    XCTAssertNil(docs.liveState.sharedBy)
+
+    // A share that can't switch (a window, or the page turned switching off) offers nothing.
+    mock(meet).simulateScreenShare(ScreenShareState(id: 7, kind: .window))
+    XCTAssertNil(board.liveState.sharedBy)
+    XCTAssertNil(runtime.shareInsteadOwner(for: docs))
+    mock(meet).simulateScreenShare(nil)
+    XCTAssertNil(meet.liveState.screenShare)
+  }
+
   func testTextPastedOrDroppedWithoutAKeyKeepsThePage() async {
     let (closed, tabs) = closedWindowWorkspace(["https://pasted.test/", "https://control.test/"])
     mock(tabs[0]).simulateUserEdit()   // Edit › Paste, a drop, dictation: the page's input event, no key

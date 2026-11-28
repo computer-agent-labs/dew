@@ -419,6 +419,105 @@ extension SelfTestRunner {
 
   // MARK: prompts (dialogs, auth, permissions, media capture, external protocols, downloads, menus, keys)
 
+  /// Patch 0053: getDisplayMedia answered with one of Dew's pages (tab capture: no Screen Recording, no macOS prompt), with
+  /// its sound; the share reports to the page that runs it, Stop ends its track; preferCurrentTab offers only the page
+  /// that asked. A window or a screen needs a click in macOS's picker: a hand check.
+  func checkScreenSharePicker(_ t: HarnessTab) async {
+    guard DewEngineBootstrap.screenSharePicker else {
+      envBlocked("screenshare-page", "no patch 0053 in this engine")
+      return
+    }
+    let shown = harness.newTab(url: fixture("basic2.html"), select: false)
+    _ = await waitLoaded(shown.handle)
+    var options: ScreenShareOptions?
+    harness.mediaHandler = { r in options = r.screenShare; r.share(.page(shown.handle.id), sound: true) }
+    let shared = await eval(t.handle, Self.screenShareJS("{video: true, audio: true}"), gesture: true)
+    let state = t.handle.state.screenShare
+    check("screenshare-page", (shared ?? "").hasPrefix("\"ok:browser:1:") && options?.pageSound == true && options?.thisPageOnly == false
+            && state?.kind == .page && state?.sharedPage == shown.handle.id,
+          "result=\(shared ?? "nil") options=\(String(describing: options)) state=\(String(describing: state))")
+    t.handle.stopScreenShare()
+    let ended = await waitUntil(5) { t.handle.state.screenShare == nil }
+    let track = await eval(t.handle, "window.__share ? window.__share.getVideoTracks()[0].readyState : 'none'")
+    check("screenshare-stop", ended && track == "\"ended\"", "state cleared=\(ended) track=\(track ?? "nil")")
+    // Share this page instead keeps the person's sound choice: shared without sound, the page switched to brings none.
+    harness.mediaHandler = { r in r.share(.page(shown.handle.id), sound: false) }
+    let quiet = await eval(t.handle, Self.screenShareJS("{video: true, audio: true}"), gesture: true)
+    let other = harness.newTab(url: fixture("basic.html"), select: false)
+    _ = await waitLoaded(other.handle)
+    let canSwitch = t.handle.state.screenShare?.canSwitch == true
+    t.handle.shareInstead(other.handle.id)
+    let switched = await waitUntil(5) { t.handle.state.screenShare?.sharedPage == other.handle.id }
+    let afterSwitch = await eval(t.handle, "window.__share.getAudioTracks().length + ':' + window.__share.getVideoTracks()[0].readyState")
+    check("screenshare-switch-keeps-sound-off", (quiet ?? "").hasPrefix("\"ok:browser:0:") && canSwitch && switched
+            && afterSwitch == "\"0:live\"",
+          "result=\(quiet ?? "nil") canSwitch=\(canSwitch) switched=\(switched) after=\(afterSwitch ?? "nil")")
+    t.handle.stopScreenShare()
+    _ = await waitUntil(5) { t.handle.state.screenShare == nil }
+    other.handle.close(force: true)
+    // getUserMedia's "desktop" source can't open a capture with the picker on: refused before any card is asked.
+    var desktopAsked = false
+    harness.mediaHandler = { r in desktopAsked = true; r.respond(allowed: [], remember: false) }
+    let desktop = await eval(t.handle, """
+      navigator.mediaDevices.getUserMedia({video: {mandatory: {chromeMediaSource: 'desktop'}}})
+        .then(s => { s.getTracks().forEach(t => t.stop()); return 'ok'; }, e => 'err:' + e.name)
+      """, gesture: true)
+    check("screenshare-desktop-gum-refused", !desktopAsked && (desktop ?? "").hasPrefix("\"err:"),
+          "result=\(desktop ?? "nil") asked=\(desktopAsked)")
+    // preferCurrentTab: only the page that asked.
+    options = nil
+    harness.mediaHandler = { r in options = r.screenShare; r.share(.page(t.handle.id), sound: false) }
+    let current = await eval(t.handle, Self.screenShareJS("{video: true, preferCurrentTab: true}"), gesture: true)
+    t.handle.stopScreenShare()
+    check("screenshare-this-page", (current ?? "").hasPrefix("\"ok:browser:0:") && options?.thisPageOnly == true,
+          "result=\(current ?? "nil") options=\(String(describing: options))")
+    // A window's sound is only ever its app's: a page asking windowAudio "system" (Blink's default) gets the app's sound
+    // where macOS can give it (15.2: the picker names the window's app), and a silent window where it can't, never the
+    // Mac's; "exclude" gets none. The engine answers the pick with what it reports here (patch 0053's
+    // DewWindowAudio); the pick itself needs a click in macOS's picker.
+    let appSound = ProcessInfo.processInfo.isOperatingSystemAtLeast(
+      OperatingSystemVersion(majorVersion: 15, minorVersion: 2, patchVersion: 0))
+    var windowSound: [String: Bool] = [:]
+    for ask in ["system", "window", "exclude"] {
+      options = nil
+      harness.mediaHandler = { r in options = r.screenShare; r.respond(allowed: [], remember: false) }
+      _ = await eval(t.handle, Self.screenShareJS("{video: true, audio: true, windowAudio: '\(ask)'}"), gesture: true)
+      windowSound[ask] = options?.windowSound
+    }
+    check("screenshare-window-sound-is-the-apps",
+          windowSound["system"] == appSound && windowSound["window"] == appSound && windowSound["exclude"] == false,
+          "windowSound=\(windowSound) macOS 15.2+=\(appSound)")
+    // Refused: NotAllowedError, nothing shared.
+    harness.mediaHandler = { r in r.respond(allowed: [], remember: false) }
+    let refused = await eval(t.handle, Self.screenShareJS("{video: true}"), gesture: true)
+    check("screenshare-refused", refused == "\"err:NotAllowedError\"" && t.handle.state.screenShare == nil, "result=\(refused ?? "nil")")
+    harness.mediaHandler = nil
+    shown.handle.close(force: true)
+  }
+
+  /// Shares with `constraints` and waits for a frame: "ok:<displaySurface>:<audio tracks>:<frames>", or "err:<name>".
+  static func screenShareJS(_ constraints: String) -> String {
+    """
+    (async () => {
+      try {
+        const s = await navigator.mediaDevices.getDisplayMedia(\(constraints));
+        window.__share = s;
+        const v = s.getVideoTracks()[0];
+        const el = document.createElement('video');
+        el.muted = true; el.srcObject = s; document.body.appendChild(el);
+        await el.play();
+        let frames = 0;
+        await new Promise(done => {
+          const tick = () => { frames++; if (frames >= 2) done(); else el.requestVideoFrameCallback(tick); };
+          el.requestVideoFrameCallback(tick);
+          setTimeout(done, 5000);
+        });
+        return 'ok:' + v.getSettings().displaySurface + ':' + s.getAudioTracks().length + ':' + frames;
+      } catch (e) { return 'err:' + e.name; }
+    })()
+    """
+  }
+
   func suitePrompts() async {
     let t = harness.newTab(url: fixture("dialogs.html"))
     _ = await waitLoaded(t.handle)
@@ -617,15 +716,20 @@ extension SelfTestRunner {
     forgetMediaPermission(t.handle)
     var screenKinds: Set<MediaCaptureKind> = []
     harness.mediaHandler = { r in screenKinds = r.kinds; r.respond(allowed: r.kinds, remember: false) }
-    let screen = await eval(t.handle, "screen()", gesture: true)
+    // With the screen share picker (patch 0053) an Allow opens macOS's picker, which needs a click: the shares are checked
+    // by `checkScreenSharePicker` with a page instead.
+    let screen: String? = DewEngineBootstrap.screenSharePicker ? nil : await eval(t.handle, "screen()", gesture: true)
     let hasTCC = CGPreflightScreenCaptureAccess()
-    if hasTCC {
+    if DewEngineBootstrap.screenSharePicker {
+      envBlocked("getdisplaymedia", "patch 0053: a screen is picked in macOS's picker (a click); pages are shared in screenshare-*")
+    } else if hasTCC {
       check("getdisplaymedia", screen == "\"ok:1\"" && screenKinds.contains(.screenVideo), "result=\(screen ?? "nil") kinds=\(screenKinds)")
     } else {
       // Without macOS Screen Recording permission the request flow is still ours; capture itself fails.
       check("getdisplaymedia-request-flow", screenKinds.contains(.screenVideo), "kinds=\(screenKinds) result=\(screen ?? "nil") (no Screen Recording TCC: manual check needed)")
     }
     harness.mediaHandler = nil
+    await checkScreenSharePicker(t)
     harness.permissionHandler = nil
 
     // External protocol → app prompt (never Chrome's dialog), app declines.

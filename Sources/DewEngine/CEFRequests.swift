@@ -179,6 +179,24 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   var macOSTurnedOff: Set<MediaCaptureKind> {
     Self.systemAccessHandler == nil || Self.usesFakeDevices ? [] : Self.turnedOff(Self.kinds(core.mediaKinds))
   }
+  /// A getDisplayMedia request the person picks a source for (Chromium patch 0053): the page's hints. Pages need no macOS
+  /// permission (Chromium draws them), and windows and screens are picked in macOS's own picker, which needs none either.
+  var screenShare: ScreenShareOptions? { core.displayHints.map(ScreenShareOptions.init(engineHints:)) }
+
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    guard core.displayHints != nil else {
+      respond(allowed: sound ? kinds : kinds.subtracting([.screenAudio]), remember: false)
+      return true
+    }
+    core.noteMediaAnswered()
+    switch source {
+    case .page(let page): return core.respondShareKind(1, page: page.rawValue, sound: sound)
+    case .window: return core.respondShareKind(2, page: 0, sound: sound)
+    case .screen: return core.respondShareKind(3, page: 0, sound: sound)
+    }
+  }
+
   /// The app's prompt was shown for this request: its answer may take the user to System Settings
   /// (`systemAccessHandler`). Never without that click (a site allowed already, the site's own row).
   private(set) var askedInApp = false
@@ -216,6 +234,13 @@ final class CEFMediaCaptureRequest: MediaCaptureRequest {
   /// drop kinds macOS denies (the page gets NotAllowedError instead of a hung stream). The site keeps only the person's
   /// answer: a request macOS cut short remembers nothing (an Allow must not become "blocked" for the site).
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool) {
+    // A screen share the picker answers (patch 0053), allowed from elsewhere (`dew dialog`, a test's Allow): the engine
+    // shares only what is picked, so the person picks a screen in macOS's picker (CEF's own first screen can't be opened
+    // with UseSCContentSharingPicker on). A refusal refuses as before.
+    if screenShare != nil, allowed.contains(.screenVideo), !core.hasResponded {
+      share(.screen, sound: allowed.contains(.screenAudio))
+      return
+    }
     core.noteMediaAnswered()
     guard kinds.isSubset(of: allowed) else {
       core.respondMediaAllowed([], remember: remember)  // refused (CEF takes all or nothing): macOS isn't asked

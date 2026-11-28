@@ -241,6 +241,9 @@ public struct BrowserState: Equatable, Sendable {
   public var isCapturingCamera: Bool = false
   public var isCapturingMicrophone: Bool = false
   public var isCapturingScreen: Bool = false
+  /// The screen share this page runs (getDisplayMedia answered with a source the person picked), nil for none. Told with
+  /// `.capture`.
+  public var screenShare: ScreenShareState?
   /// MIME type of the main document (e.g. "application/pdf").
   public var contentMIMEType: String?
   /// The committed document hasn't drawn yet: a WebKit page's view stays hidden (its colour shows) until it has, so an
@@ -683,11 +686,119 @@ public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, micr
   /// in memory, ended by Chrome). False: an Allow is kept for the site (an engine without it, screen sharing).
   var canAllowOnce: Bool { get }
   func respond(allowed: Set<MediaCaptureKind>, remember: Bool)
+  /// A screen share the person picks the source of (Dew's screen share picker); nil: an Allow / Don't allow card (camera,
+  /// microphone, or an engine without the picker).
+  var screenShare: ScreenShareOptions? { get }
+  /// Answers a `screenShare` request with what the person picked; `sound` where `ScreenShareOptions.sound(for:)` offers
+  /// it. A window or a screen is picked next in macOS's picker (its Cancel refuses the page). Refusing is
+  /// `respond(allowed: [], remember: false)`. False: the engine refused the choice (the page is refused).
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool
 }
 
 public extension MediaCaptureRequest {
   var macOSTurnedOff: Set<MediaCaptureKind> { [] }
   var canAllowOnce: Bool { false }
+  var screenShare: ScreenShareOptions? { nil }
+  /// Without a picker (`screenShare` nil): an Allow, as before (the engine picks what is shared).
+  @discardableResult
+  func share(_ source: ScreenShareSource, sound: Bool) -> Bool {
+    respond(allowed: sound ? kinds : kinds.subtracting([.screenAudio]), remember: false)
+    return true
+  }
+}
+
+/// What a screen share shows: one of Dew's pages, a window or a whole screen.
+public enum ScreenShareKind: String, Sendable, Equatable, CaseIterable { case page, window, screen }
+
+/// What the person picked for a screen share: a page (by its browser) or, picked next in macOS's own picker, a window or
+/// a screen.
+public enum ScreenShareSource: Sendable, Equatable {
+  case page(BrowserID)
+  case window
+  case screen
+
+  public var kind: ScreenShareKind {
+    switch self {
+    case .page: return .page
+    case .window: return .window
+    case .screen: return .screen
+    }
+  }
+}
+
+/// A `getDisplayMedia` request the person picks a source for (`MediaCaptureRequest.screenShare`), with what the page
+/// asked for (Chrome's hints: `preferCurrentTab`, `displaySurface`, `selfBrowserSurface`, `monitorTypeSurfaces`,
+/// `systemAudio`, `windowAudio`).
+public struct ScreenShareOptions: Sendable, Equatable {
+  /// The engine can share one of Dew's pages (Chromium); a WebKit page's request offers windows and screens only.
+  public var offersPages: Bool
+  /// `preferCurrentTab`: only the page that asked can be shared.
+  public var thisPageOnly: Bool
+  /// `selfBrowserSurface: "exclude"`: the page that asked isn't offered.
+  public var excludesAskingPage: Bool
+  /// `monitorTypeSurfaces: "exclude"` turns this off.
+  public var offersScreens: Bool
+  /// `displaySurface`: what is chosen when the picker opens.
+  public var preferred: ScreenShareKind?
+  /// The sound each kind can share, where the page asked for sound: the page's own, the window's app (never the Mac's),
+  /// the Mac's.
+  public var pageSound: Bool
+  public var windowSound: Bool
+  public var screenSound: Bool
+  /// The engine shares the Mac's sound with a window or a screen whatever the person picks (a WebKit page asking for
+  /// system audio: WebKit's answer has no sound of its own): no box, the card says so.
+  public var sharesMacSound: Bool
+
+  public init(offersPages: Bool = true, thisPageOnly: Bool = false, excludesAskingPage: Bool = false, offersScreens: Bool = true,
+              preferred: ScreenShareKind? = nil, pageSound: Bool = false, windowSound: Bool = false, screenSound: Bool = false,
+              sharesMacSound: Bool = false) {
+    self.offersPages = offersPages; self.thisPageOnly = thisPageOnly; self.excludesAskingPage = excludesAskingPage
+    self.offersScreens = offersScreens; self.preferred = preferred; self.pageSound = pageSound; self.windowSound = windowSound
+    self.screenSound = screenSound; self.sharesMacSound = sharesMacSound
+  }
+
+  /// From Chromium patch 0053's hints (`dew_display_capture_hints_v1`: thisTab, audio, surface, excludeSelf,
+  /// excludeMonitor, excludeSystemAudio, windowAudio, windowSound, systemAudioSupported). A window's
+  /// sound is only ever its app's: the engine says whether a window share would carry it (`windowSound: "app"`), even
+  /// for a page asking `windowAudio: "system"`, and shares the window silent rather than with the Mac's sound.
+  public init(engineHints hints: [String: Any]) {
+    let flag = { (key: String) in (hints[key] as? Bool) ?? false }
+    let audio = flag("audio")
+    let preferred: ScreenShareKind? = switch hints["surface"] as? String {
+    case "browser": .page
+    case "window": .window
+    case "monitor": .screen
+    default: nil
+    }
+    self.init(offersPages: true, thisPageOnly: flag("thisTab"), excludesAskingPage: flag("excludeSelf"),
+              offersScreens: !flag("excludeMonitor"), preferred: preferred, pageSound: audio,
+              windowSound: audio && hints["windowSound"] as? String == "app",
+              screenSound: audio && !flag("excludeSystemAudio") && flag("systemAudioSupported"))
+  }
+
+  /// Whether `kind` can share sound here.
+  public func sound(for kind: ScreenShareKind) -> Bool {
+    switch kind {
+    case .page: return pageSound
+    case .window: return windowSound
+    case .screen: return screenSound
+    }
+  }
+}
+
+/// A screen share a page runs (`BrowserState.screenShare`): what it shows. The page that shares owns it; the shared page
+/// is told by `sharedPage`.
+public struct ScreenShareState: Sendable, Equatable {
+  public var id: UInt64
+  public var kind: ScreenShareKind
+  /// The page shown, for `.page`.
+  public var sharedPage: BrowserID?
+  /// Another page can be shared instead (`BrowserHandle.shareInstead`): a page share whose page allows switching.
+  public var canSwitch: Bool
+  public init(id: UInt64, kind: ScreenShareKind, sharedPage: BrowserID? = nil, canSwitch: Bool = false) {
+    self.id = id; self.kind = kind; self.sharedPage = sharedPage; self.canSwitch = canSwitch
+  }
 }
 
 public enum ActivationReason: Sendable, Equatable {
@@ -831,6 +942,11 @@ public struct PageCapabilities: Sendable, Equatable {
   /// pop-up): a click or key in it while it shows another site gives that site storage access on the opener's site, as
   /// for a pop-up window, which the engine arms by itself. No-op on an engine without the rule.
   func watchAsLoginPopup(openedFrom openerURL: URL)
+  /// Ends the page's screen share (`BrowserState.screenShare`): its track ends, as with the page's own Stop.
+  func stopScreenShare()
+  /// Shares `page` instead in the page's screen share, where `ScreenShareState.canSwitch` (Chrome's "Share this tab
+  /// instead").
+  func shareInstead(_ page: BrowserID)
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the

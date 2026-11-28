@@ -270,8 +270,6 @@ public struct SettingsToggle: View {
     }
   }
 
-  @Environment(Palette.self) private var palette: Palette?
-  @Environment(\.isEnabled) private var isEnabled
   private let title: String
   private let subtitle: String?
   private let id: String?
@@ -298,19 +296,49 @@ public struct SettingsToggle: View {
   }
 
   public var body: some View {
-    let accent = CommandTheme(palette).accent
     SettingsRow(title, subtitle: note.map { [subtitle, $0].compactMap { $0 }.joined(separator: " ") } ?? subtitle) {
       if let button { SettingsButton(button.title, id: button.id, action: button.action) }
-      Toggle(isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 })) {}
-        .toggleStyle(.switch)
-        .controlSize(.small)
-        .tint(disabled || !isEnabled ? .secondary : accent)
-        .disabled(disabled)
-        .labelsHidden()
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(testID ?? "preferences.toggle.\(id ?? title)")
-        .e2eFrame(testID ?? "preferences.toggle.\(id ?? title)")
+      SettingsSwitch(title, testID: testID ?? "preferences.toggle.\(id ?? title)", disabled: disabled,
+                     isOn: Binding(get: { disabled ? disabledValue : isOn }, set: { isOn = $0 }))
     }
+  }
+}
+
+/// `SettingsToggle`'s switch on its own (design rule K21): small, in the accent, grey while disabled; `label` is what
+/// VoiceOver reads, `testID` its accessibility and E2E id. For a switch in another row (the screen share picker's
+/// sound row).
+public struct SettingsSwitch: View {
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.isEnabled) private var isEnabled
+  private let label: String
+  private let testID: String?
+  private let disabled: Bool
+  @Binding private var isOn: Bool
+
+  public init(_ label: String, testID: String? = nil, disabled: Bool = false, isOn: Binding<Bool>) {
+    self.label = label
+    self.testID = testID
+    self.disabled = disabled
+    _isOn = isOn
+  }
+
+  public var body: some View {
+    Toggle(isOn: $isOn) {}
+      .toggleStyle(.switch)
+      .controlSize(.small)
+      .tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)
+      .disabled(disabled)
+      .labelsHidden()
+      .accessibilityLabel(label)
+      .modifier(SettingsSwitchID(id: testID))
+  }
+}
+
+/// `SettingsSwitch`'s id, only where it has one.
+private struct SettingsSwitchID: ViewModifier {
+  let id: String?
+  func body(content: Content) -> some View {
+    if let id { content.accessibilityIdentifier(id).e2eFrame(id) } else { content }
   }
 }
 

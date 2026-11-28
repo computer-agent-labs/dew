@@ -97,6 +97,8 @@ final class TwinTabRow: NSView {
   private var lockButton: TwinLockToggle?
   private var doneButton: TwinTabActionButton?
   private var audioButton: TwinTabActionButton?
+  /// The screen share's mark, which stops it, or "Share this page instead" under the pointer (`ScreenShareRowButtons`).
+  private var shareButton: TwinTabActionButton?
   private var miniButton: TwinTabActionButton?
   private var actionTips: [TwinToolTip] = []
   private var titleTip: TwinToolTip?
@@ -106,6 +108,7 @@ final class TwinTabRow: NSView {
   private var hoveringDone = false
   private var lockHovered = false
   private var miniHovered = false
+  private var shareHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
   private var lastProgress: Double?
   /// Whether the fill showed the loading when last laid out (`fillShows` then): a row becoming or leaving the shown page
@@ -278,7 +281,7 @@ final class TwinTabRow: NSView {
   // MARK: Controls made on first need
 
   /// The hover's actions, in the order they sit at the pill's end.
-  private enum Action: CaseIterable { case more, lock, done, audio, mini }
+  private enum Action: CaseIterable { case more, lock, done, audio, share, mini }
 
   private func action(_ kind: Action) -> TwinTabActionButton? {
     switch kind {
@@ -286,6 +289,7 @@ final class TwinTabRow: NSView {
     case .lock: return lockButton
     case .done: return doneButton
     case .audio: return audioButton
+    case .share: return shareButton
     case .mini: return miniButton
     }
   }
@@ -366,6 +370,19 @@ final class TwinTabRow: NSView {
         guard let self else { return }
         self.app.runtime.browser(for: self.tab)?.setAudioMuted(!self.tab.liveState.isMuted)
       }
+    case .share:
+      button = TwinTabActionButton(symbol: ScreenSharePicker.sharingIcon, drawOnly: drawOnly)
+      shareButton = button
+      button.action = { [weak self] in
+        guard let self else { return }
+        if self.shown.sharing { self.app.runtime.stopScreenShare(involving: self.tab) } else { self.app.runtime.shareInstead(self.tab) }
+      }
+      button.onHover = { [weak self] on in self?.shareHovered = on; self?.needsLayout = true }
+      tip = { [unowned button, unowned self] in
+        TwinToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
+          [DewToolTip(self?.shown.sharing == false ? ScreenSharePicker.shareInsteadTitle : ScreenSharePicker.stopTitle)]
+        }
+      }
     case .mini:
       button = TwinTabActionButton(symbol: "pip", drawOnly: drawOnly)
       miniButton = button
@@ -388,7 +405,7 @@ final class TwinTabRow: NSView {
     if let tip { addTip(slot: false, tip) }
     if gone, let layer = button.layer {
       shownActions[ObjectIdentifier(button)] = false
-      if kind == .audio || kind == .mini {
+      if kind == .audio || kind == .share || kind == .mini {
         scale(button, in: false, animation: nil)
       } else {
         TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
@@ -401,7 +418,7 @@ final class TwinTabRow: NSView {
       case .more: anchorAction(button, "options", shows: true)
       case .lock: anchorAction(button, "lock", shows: true)
       case .done: anchorAction(button, "done", shows: true)
-      case .audio, .mini: break
+      case .audio, .share, .mini: break
       }
     }
     return button
@@ -636,6 +653,7 @@ final class TwinTabRow: NSView {
       if hoveringDone { setHoveringDone(false) }
       lockHovered = false
       miniHovered = false
+      shareHovered = false
     }
   }
 
@@ -653,12 +671,14 @@ final class TwinTabRow: NSView {
       (.lock, mine && shown.locked),
       (.done, showsDone),
       (.audio, shown.audible || shown.muted),
+      (.share, shown.sharing || shown.shareInstead),
       (.mini, shown.inMiniWindow),
     ] : [
       (.more, long && !renaming),
       (.lock, showsLock && !renaming),
       (.done, showsDone),
       (.audio, (shown.audible || shown.muted) && !renaming),
+      (.share, (shown.sharing || shown.shareInstead) && !renaming),
       (.mini, shown.inMiniWindow && !renaming),
     ]
     // A pair's buttons are their glyphs' own width (`PairHalfActions`' `fixedSize`); the row's are 25 pt each.
@@ -669,6 +689,7 @@ final class TwinTabRow: NSView {
       case .lock: return Self.pairButtonWidth("lock.fill")
       case .done: return Self.pairButtonWidth("checkmark")
       case .audio: return Self.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+      case .share: return Self.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
       case .mini: return Self.pairButtonWidth("pip")
       }
     }
@@ -697,6 +718,18 @@ final class TwinTabRow: NSView {
     audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     miniButton?.shownSymbol = miniHovered ? "pip.exit" : "pip"
+    // The mark turns into the stop glyph under the pointer (`ScreenShareRowButtons`, as the mini-window button does).
+    let stopShows = shareHovered || ScreenSharePicker.scenarioStopHover == tab.id
+    shareButton?.shownSymbol = shown.sharing ? (stopShows ? ScreenSharePicker.stopIcon : ScreenSharePicker.sharingIcon)
+      : ScreenSharePicker.shareInsteadIcon
+    if let shareButton {
+      // `e2eFrame("tabRow.screenShare.stop.<page>")` / `("…instead.<page>")` (`ScreenShareRowButtons`).
+      let id = tab.id.uuidString
+      E2EViewFramesTwin.untag(shareButton, id: "tabRow.screenShare.\(shown.sharing ? "instead" : "stop").\(id)")
+      E2EViewFramesTwin.tag(shareButton, "tabRow.screenShare.\(shown.sharing ? "stop" : "instead").\(id)")
+    }
+    shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
+    shareButton?.setAccessibilityIdentifier(shown.sharing ? "tabRow.screenShare.stop" : "tabRow.screenShare.instead")
     lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
     for (button, shown, w) in items {
       let id = ObjectIdentifier(button)
@@ -712,7 +745,7 @@ final class TwinTabRow: NSView {
         actionHides[id] = nil
         button.isHidden = false
         let animation = was == nil || !lockChanged || pair ? nil : motion
-        if button === audioButton || button === miniButton {
+        if button === audioButton || button === shareButton || button === miniButton {
           scale(button, in: shown, animation: animation)
         } else {
           TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
@@ -1172,6 +1205,10 @@ final class TwinTabRow: NSView {
     var lockAtRest = false
     var audible = false
     var muted = false
+    /// It runs a screen share or is shown in one (`TabLiveState.screenShare`, `sharedBy`): its mark, which stops it.
+    var sharing = false
+    /// Under the pointer, another page shares a page that can switch: "Share this page instead".
+    var shareInstead = false
     var inMiniWindow = false
     var overriddenTitle: String?
     var sideView = false
@@ -1325,6 +1362,9 @@ final class TwinTabRow: NSView {
       lockAtRest = tab.locked && (!lockedSectionOn || !LockedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
+      sharing = tab.liveState.screenShare != nil || tab.liveState.sharedBy != nil
+      // Read here (observed) only under the pointer: another page's share starting or ending updates the button.
+      shareInstead = self.hovered && !sharing && app.runtime.shareInsteadOwner(for: tab) != nil
       inMiniWindow = tab.liveState.miniWindowID != nil
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView

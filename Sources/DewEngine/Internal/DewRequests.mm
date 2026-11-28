@@ -866,6 +866,7 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
   __weak DewBrowser* _mediaBrowser;  // not its request context: a pending answer must not keep a private page's alive
   void (^_externalOpen)(BOOL open, BOOL remember);
   void (^_mediaGranted)(DewMediaKinds kinds);
+  uint64_t _displayRequest;  // patch 0053
 }
 
 - (instancetype)initWithKind:(DewPromptKind)kind {
@@ -1146,6 +1147,32 @@ static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
     _mediaGranted(_mediaKinds);
   }
   _mediaGranted = nil;
+}
+
+- (void)setDisplayCaptureRequest:(uint64_t)request hints:(NSDictionary<NSString*, id>*)hints {
+  _displayRequest = request;
+  _displayHints = request && hints ? [hints copy] : nil;
+}
+
+// Patch 0053: answered with the source the person picked instead of CefMediaAccessCallback (the engine took the
+// request, so the callback's Continue would do nothing). A choice the engine refuses refuses the page.
+- (BOOL)respondShareKind:(NSInteger)kind page:(NSInteger)page sound:(BOOL)sound {
+  if (_kind != DewPromptKindMediaCapture || !_displayRequest || ![self begin]) {
+    return NO;
+  }
+  const int64_t share = dew::DisplayCaptureChoose(_displayRequest, (int)kind, (int)page, sound);
+  if (share < 0 && _media) {
+    _media->Continue(0);
+  }
+  _media = nullptr;
+  _onCancel = nil;
+  if (share > 0 && _mediaGranted) {
+    _mediaGranted(DewMediaScreenVideo | (sound ? DewMediaScreenAudio : 0));
+  }
+  _mediaGranted = nil;
+  Log("screen share request %llu: kind=%ld page=%ld sound=%d -> %lld", (unsigned long long)_displayRequest, (long)kind,
+      (long)page, sound, (long long)share);
+  return share > 0;
 }
 
 - (void)cancel {

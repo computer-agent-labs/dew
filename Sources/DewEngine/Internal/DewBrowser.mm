@@ -1129,6 +1129,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _current;  // activate()d: Chrome's last-active browser
   BOOL _ignoresMouseMoves;
   BOOL _capCamera, _capMic, _capScreen;
+  // Patch 0053: running screen shares by id (in start order): kind, shared browser, can switch.
+  NSMutableArray<NSArray<NSNumber*>*>* _screenShares;
   DewMediaKinds _grantedMedia;
   NSString* _contentMIMEType;
   NSURL* _hoverURL;
@@ -1725,6 +1727,58 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
 }
 - (BOOL)isCapturingScreen {
   return _capScreen;
+}
+- (uint64_t)screenShareID {
+  return _screenShares.lastObject[0].unsignedLongLongValue;
+}
+- (NSInteger)screenShareKind {
+  return _screenShares.lastObject[1].integerValue;
+}
+- (NSInteger)screenShareBrowser {
+  return _screenShares.lastObject[2].integerValue;
+}
+- (BOOL)screenShareCanSwitch {
+  return _screenShares.lastObject[3].boolValue;
+}
+
+- (void)onScreenShare:(uint64_t)share
+                 kind:(int)kind
+        sharedBrowser:(int)shared
+            canSwitch:(BOOL)canSwitch
+              running:(BOOL)running {
+  if (!_screenShares) {
+    _screenShares = [NSMutableArray array];
+  }
+  NSUInteger index = [_screenShares indexOfObjectPassingTest:^BOOL(NSArray<NSNumber*>* entry, NSUInteger, BOOL*) {
+    return entry[0].unsignedLongLongValue == share;
+  }];
+  if (running) {
+    NSArray<NSNumber*>* entry = @[ @(share), @(kind), @(shared), @(canSwitch) ];
+    if (index == NSNotFound) {
+      [_screenShares addObject:entry];
+    } else {
+      _screenShares[index] = entry;
+    }
+  } else if (index != NSNotFound) {
+    [_screenShares removeObjectAtIndex:index];
+  } else {
+    return;
+  }
+  [self notify:DewStateFieldCapture];
+}
+
+- (void)stopScreenShare {
+  for (NSArray<NSNumber*>* entry in [_screenShares copy]) {
+    dew::DisplayCaptureStop(entry[0].unsignedLongLongValue);
+  }
+}
+
+- (BOOL)shareInsteadBrowser:(NSInteger)identifier {
+  NSArray<NSNumber*>* entry = _screenShares.lastObject;
+  if (!entry || !entry[3].boolValue || identifier <= 0 || identifier == entry[2].integerValue) {
+    return NO;
+  }
+  return dew::DisplayCaptureSwitch(entry[0].unsignedLongLongValue, (int)identifier);
 }
 - (NSString*)contentMIMEType {
   return _contentMIMEType;

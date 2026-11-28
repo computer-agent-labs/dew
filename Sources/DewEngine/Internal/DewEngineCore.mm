@@ -1003,6 +1003,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
       }
       Log("engine: hidden autoplay blocking on (patch 0042)");
     }
+    // Chromium patch 0053: a window or a screen to share is picked in macOS's own picker (SCContentSharingPicker), which
+    // needs no Screen Recording permission on macOS 15+ and shows no "bypass the private window picker" alert. Chromium's
+    // UseSCContentSharingPicker gives it a picker to open and makes every window / screen capture go through it, so it is
+    // on exactly when the app picks sources (dew::DisplayCaptureSupported); otherwise CEF's own screen capture stays.
+    if (dew::DisplayCaptureSupported() && !isDisabled("UseSCContentSharingPicker") &&
+        !listed(enabled, "UseSCContentSharingPicker") && !listed(cefEnabled, "UseSCContentSharingPicker")) {
+      enabled += std::string(enabled.empty() ? "" : ",") + "UseSCContentSharingPicker";
+    }
     // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
     // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
     // 158 adds AperitifHelpers, whose helper apps Dew doesn't build, so no child process starts). Chromium keeps a
@@ -1593,6 +1601,7 @@ void DewActivateApp(void) {
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
+  dew::InstallDisplayCaptureHandler();
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
@@ -4345,6 +4354,7 @@ static NSInteger DewFileDescriptorLimit() {
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
     @"nativeMediaHook" : @(dew::NativeMediaHookExported()),
     @"singleProfileBoot" : @(_singleProfileBoot),

@@ -1159,6 +1159,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setScreenShare(nil, of: tab)  // its shares end with its browser
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -1282,6 +1283,7 @@ public final class TabRuntime {
     live.isAudible = false
     live.hasVideo = false
     live.isInPictureInPicture = false
+    setScreenShare(nil, of: tab)
     editableFocusDisplayTasks.removeValue(forKey: tab.id)?.cancel()
     cancelSlowPageCheck(for: tab.id)
     live.isEditableFocused = false
@@ -1798,10 +1800,87 @@ public final class TabRuntime {
     browsers.keys.compactMap(findTab).filter { !$0.isApplet && !$0.liveState.isDiscarded }.map(candidate(for:))
   }
 
+  /// The screen share `tab` runs changed: its row and the shared page's row show it (`TabLiveState.screenShare`,
+  /// `sharedBy`).
+  func setScreenShare(_ share: ScreenShareState?, of tab: BrowserTab) {
+    let changed = tab.liveState.screenShare != share
+    if changed { tab.liveState.screenShare = share }
+    // Every unload and discard comes here: with this page's share as it was and no page marked, there's nothing to do.
+    guard changed || !sharedMarks.isEmpty else { return }
+    refreshSharedMarks()
+  }
+
+  /// Every page's `sharedBy` from the shares running now: a live page shown in a page's share is marked with that page
+  /// (with several, any one of them, so the mark stays while one still shares it); every other page marked before loses
+  /// its mark, also one whose browser has gone (unloaded, closed, moved to the other engine) or that left the library.
+  private func refreshSharedMarks() {
+    // The pages sharing a page, in a fixed order (by id: only these are sorted), the first owning its mark.
+    let sharers = browsers.keys.compactMap { id in findTab(id)?.liveState.screenShare?.sharedPage.map { (id: id, page: $0) } }
+    var owners: [BrowserID: UUID] = [:]
+    for sharer in sharers.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where owners[sharer.page] == nil {
+      owners[sharer.page] = sharer.id
+    }
+    var marked: [UUID: WeakTab] = [:]
+    if !owners.isEmpty {
+      for (id, handle) in browsers {
+        guard let owner = owners[handle.id], let page = findTab(id) else { continue }
+        if page.liveState.sharedBy != owner { page.liveState.sharedBy = owner }
+        marked[id] = WeakTab(page)
+      }
+    }
+    for (id, old) in sharedMarks where marked[id] == nil {
+      if let page = old.tab, page.liveState.sharedBy != nil { page.liveState.sharedBy = nil }
+    }
+    sharedMarks = marked
+  }
+
+  /// The pages `refreshSharedMarks` marked, held weakly (a closed page may come back with ⌘Z, its mark gone).
+  private var sharedMarks: [UUID: WeakTab] = [:]
+  private struct WeakTab {
+    weak var tab: BrowserTab?
+    init(_ tab: BrowserTab) { self.tab = tab }
+  }
+
+  /// The page that runs the screen share `tab` is in: itself while it shares, or the page sharing it.
+  public func screenShareOwner(of tab: BrowserTab) -> BrowserTab? {
+    if tab.liveState.screenShare != nil { return tab }
+    return tab.liveState.sharedBy.flatMap(findTab)
+  }
+
+  /// Ends the screen share `tab` runs or is shown in (its row's mark).
+  public func stopScreenShare(involving tab: BrowserTab) {
+    guard let owner = screenShareOwner(of: tab) else { return }
+    browser(for: owner)?.stopScreenShare()
+  }
+
+  /// The page sharing another page that could share `tab` instead (Chrome's "Share this tab instead"): `tab` is a live
+  /// Chromium page that isn't in a share, of the same kind of profile, and the share's page allows switching.
+  public func shareInsteadOwner(for tab: BrowserTab) -> BrowserTab? {
+    guard tab.liveState.screenShare == nil, tab.liveState.sharedBy == nil, !tab.isApplet, !BrowserTab.isInternal(tab.url),
+          let handle = browser(for: tab), handle.pageEngine == .chromium, !handle.state.isDiscarded else { return nil }
+    let askingIsPrivate = isPrivate(tab)
+    return browsers.keys.lazy.compactMap(findTab).first {
+      $0.liveState.screenShare?.canSwitch == true && $0.id != tab.id && self.isPrivate($0) == askingIsPrivate
+    }
+  }
+
+  /// Shares `tab` instead in the share `shareInsteadOwner(for:)` finds.
+  public func shareInstead(_ tab: BrowserTab) {
+    guard let owner = shareInsteadOwner(for: tab), let page = browser(for: tab) else { return }
+    browser(for: owner)?.shareInstead(page.id)
+  }
+
+  /// The page whose browser is `id`.
+  public func tab(forBrowser id: BrowserID) -> BrowserTab? {
+    browsers.first { $0.value.id == id }.flatMap { findTab($0.key) }
+  }
+
   private func candidate(for tab: BrowserTab) -> SuspensionPolicy.Candidate {
     SuspensionPolicy.Candidate(id: tab.id, lastAccessed: lastUsed(tab), isVisible: visibleTabIDs.contains(tab.id),
                                isPlayingAudio: tab.liveState.isPlayingAudio, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               isCapturingMedia: browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false,
+                               // A page shown in a screen share counts too: freed, its share would end.
+                               isCapturingMedia: tab.liveState.sharedBy != nil
+                                 || (browsers[tab.id].map { $0.state.isCapturingCamera || $0.state.isCapturingMicrophone || $0.state.isCapturingScreen } ?? false),
                                notificationsAlwaysAllowed: library.pagePreference(for: tab.url, isPrivate: isPrivate(tab))?.notifications == .always,
                                hasPopup: tab.liveState.popupBrowserID != nil,
                                hasNonRestorableState: editableTabs.contains(tab.id),
@@ -2933,6 +3012,7 @@ public final class TabRuntime {
       if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }
     }
+    if changed.contains(.capture), live.screenShare != state.screenShare { setScreenShare(state.screenShare, of: tab) }
     if changed.contains(.fullscreen) {
       if live.isFullscreen != state.isFullscreen { live.isFullscreen = state.isFullscreen }
       if !state.isFullscreen, live.fullscreenExitPending { live.fullscreenExitPending = false }

@@ -121,10 +121,12 @@ public enum PromptCopy {
                  : Answers(allowTitle: "Always allow", refuseTitle: "Not now", asksRemember: false)
   }
 
-  /// Camera / microphone (`MediaCaptureRequest.canAllowOnce`), or screen sharing (asked every time; its toggle keeps the
-  /// choice of what to share). On an engine that can't grant once, a private page's Allow lasts as long as its pages.
+  /// Camera / microphone (`MediaCaptureRequest.canAllowOnce`), or screen sharing (asked every time, nothing kept: it
+  /// needs a source picked each time). On an engine that can't grant once, a private page's Allow lasts as long as its
+  /// pages.
   public static func mediaAnswers(screenShare: Bool, canAllowOnce: Bool, isPrivate: Bool) -> Answers {
-    if screenShare || canAllowOnce { return Answers(allowTitle: "Allow", refuseTitle: "Don't allow", asksRemember: true) }
+    if screenShare { return Answers(allowTitle: "Allow", refuseTitle: "Don't allow", asksRemember: false) }
+    if canAllowOnce { return Answers(allowTitle: "Allow", refuseTitle: "Don't allow", asksRemember: true) }
     return Answers(allowTitle: isPrivate ? "Allow" : "Always allow", refuseTitle: "Not now", asksRemember: false)
   }
 

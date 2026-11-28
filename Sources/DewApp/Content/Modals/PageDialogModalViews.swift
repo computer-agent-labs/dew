@@ -87,6 +87,7 @@ struct PermissionModalView: View {
 /// permission until the site's last page closes or goes elsewhere). On an engine that can't grant once, an Allow stays
 /// the site's, so the buttons say so — "Always allow" (on a private page "Allow": it lasts as long as the page) / "Not
 /// now". Screen sharing is asked every time: Don't allow and Allow, neither kept.
+/// With the screen share picker (`ScreenSharePickerView`, Chromium patch 0053) the person picks what to share instead.
 struct MediaCaptureModalView: View {
   let request: any MediaCaptureRequest
   let isPrivate: Bool
@@ -120,6 +121,17 @@ struct MediaCaptureModalView: View {
 
 
   var body: some View {
+    // A screen share the person picks the source of (Chromium patch 0053, a WebKit page's windows and screens).
+    if let picker = (request as? WatchedMediaCaptureRequest)?.picker {
+      // Made again when the picker is (its page shown again with other pages to offer, `PageCards.refreshPicker`).
+      ScreenSharePickerView(request: request, picker: picker, onDismiss: onDismiss)
+        .id(picker.pages.map(\.id))
+    } else {
+      card
+    }
+  }
+
+  private var card: some View {
     ContentModalCard(title: PromptCopy.host(request.origin), icon: .icon(PromptCopy.mediaCaptureIcon(for: request.kinds)),
                      text: "This website would like to:", buttons: buttons, contentSpacing: 12) {
       PermissionRowsView(rows: rows, note: Self.macOSNote(for: request))

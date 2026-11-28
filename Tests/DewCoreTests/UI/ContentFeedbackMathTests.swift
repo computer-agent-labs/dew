@@ -220,7 +220,8 @@ final class ContentFeedbackMathTests: XCTestCase {
       ("camera, private", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: true, isPrivate: true), "Allow", "Don't allow", true, .deny)),
       ("camera, older engine", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: false), "Always allow", "Not now", false, .dismiss)),
       ("camera, older engine, private", (PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: true), "Allow", "Not now", false, .dismiss)),
-      ("screen", (PromptCopy.mediaAnswers(screenShare: true, canAllowOnce: false, isPrivate: false), "Allow", "Don't allow", true, .deny)),
+      // Screen sharing keeps nothing: no "Remember for this site".
+      ("screen", (PromptCopy.mediaAnswers(screenShare: true, canAllowOnce: false, isPrivate: false), "Allow", "Don't allow", false, .dismiss)),
     ]
     for (name, row) in rows {
       XCTAssertEqual(row.answers.allowTitle, row.allow, name)

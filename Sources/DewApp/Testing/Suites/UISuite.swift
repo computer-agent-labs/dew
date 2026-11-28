@@ -1222,6 +1222,7 @@ final class UISuites: E2ESuiteProvider {
       addPromptFocusTests(s)
       addKeyboardHomeTests(s)
       addLeavePageFieldTests(s)
+      addScreenSharePickerTests(s)
 
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)

@@ -131,7 +131,7 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(br.probe.mediaRequests.count, 2, "without asking")
       }
 
-      s.test("screen sharing: asked every time through requestsMediaCapture; Don't allow → NotAllowedError; allowed → a screen track",
+      s.test("screen sharing: asked every time through requestsMediaCapture (the picker without pages); Don't allow → NotAllowedError; allowed → a screen track; A window → a window track",
              timeout: 90, requires: web) { ctx in
         WebKitBrowserEngine.usesMockCaptureDevices = true
         ctx.onCleanup { WebKitBrowserEngine.usesMockCaptureDevices = false }
@@ -144,10 +144,25 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(try await ctx.js(br.handle, share).string, "NotAllowedError", "Don't allow")
         ctx.expectEqual(br.probe.mediaRequests.map(\.kinds), [[.screenVideo]], "asked about the screen")
         ctx.expectEqual(br.probe.allowOnceOffered, [false], "asked every time (no Allow this time)")
+        // Dew's picker without pages (WebKit can't share a Chromium page); no sound asked, so no sound row.
+        let offer = br.probe.screenShareOffers.first ?? nil
+        ctx.expect(offer?.offersPages == false && offer?.sharesMacSound == false, "the picker without pages",
+                   String(describing: offer))
         br.probe.mediaDecision = { $0 }
         try await Self.reload(ctx, br)
         ctx.expectEqual(try await ctx.js(br.handle, share).string, "1:live", "allowed: a screen track")
         ctx.expectEqual(br.probe.mediaRequests.count, 2, "asked again")
+        // A window picked in it: WebKit's window prompt (macOS asks which; the mock devices give one).
+        br.probe.screenShareChoice = .window
+        try await Self.reload(ctx, br)
+        ctx.expectEqual(try await ctx.js(br.handle, share).string, "1:live", "A window: a window track")
+        // Asked with system audio: the card says the Mac's sound goes too (WebKit's answer has no sound of its own).
+        let withSound = "navigator.mediaDevices.getDisplayMedia({video: true, audio: true}).then(s => { s.getTracks().forEach(t => t.stop()); return 'ok' }, e => e.name)"
+        try await Self.reload(ctx, br)
+        ctx.log("with audio: \(try await ctx.js(br.handle, withSound).string ?? "nil")")
+        let soundOffer = br.probe.screenShareOffers.last ?? nil
+        ctx.expectEqual(soundOffer?.sharesMacSound, br.probe.mediaRequests.last?.kinds.contains(.screenAudio),
+                        "the Mac's sound note exactly when WebKit asks for system audio")
       }
 
       s.test("file uploads: <input type=file> asks requestsFileChooser; the page gets the chosen file, or nothing when cancelled",
@@ -405,7 +420,8 @@ final class WebKitPromptsE2ESuites: E2ESuiteProvider {
         }
         if (try? await b.evaluateJavaScript("!!navigator.mediaDevices.getDisplayMedia")) == "true" {
           try await card("screen", { if case .mediaCapture(let r, _, _) = $0 { r.kinds.contains(.screenVideo) } else { false } }) {
-            try await fire("navigator.mediaDevices.getDisplayMedia({video: true}).catch(() => {})")
+            // With sound: WebKit asks for system audio, and the card says the Mac's sound goes too.
+            try await fire("navigator.mediaDevices.getDisplayMedia({video: true, audio: true}).catch(() => {})")
           }
         } else {
           ctx.log("no getDisplayMedia in this Mac's WebKit: no screen card")

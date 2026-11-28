@@ -980,11 +980,33 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   func present(mediaCapture: any MediaCaptureRequest, for tab: BrowserTab?) {
-    let modal = ModalPresenter.Modal.mediaCapture(WatchedMediaCaptureRequest(mediaCapture), tabTitle: tab?.titleForTabRow,
+    let watched = WatchedMediaCaptureRequest(mediaCapture)
+    watched.picker = screenSharePicker(for: mediaCapture, askedBy: tab)
+    let modal = ModalPresenter.Modal.mediaCapture(watched, tabTitle: tab?.titleForTabRow,
                                                   isPrivate: tab.map { app.runtime.isPrivate($0) } ?? false)
     if let tab, needsYou.hold(modal, for: tab) { return }
     if let tab, turnedDownForJob(tab, "ask for the camera or microphone") { mediaCapture.respond(allowed: [], remember: false); return }
     modals(for: tab).present(modal, for: tab?.id)
+  }
+
+  /// A screen share's picker (`MediaCaptureRequest.screenShare`): the open Chromium pages that can be shown, the asking
+  /// page's workspace first, in the sidebar's order. Only live pages (a freed or unloaded one would have to load first),
+  /// in the asking page's kind of profile (a private page shares private pages, a regular one regular pages), not
+  /// Dew's own pages nor applets.
+  func screenSharePicker(for request: any MediaCaptureRequest, askedBy tab: BrowserTab?) -> ScreenSharePicker? {
+    guard let options = request.screenShare else { return nil }
+    let runtime = app.runtime
+    let askingIsPrivate = tab.map { runtime.isPrivate($0) } ?? false
+    var seen = Set<UUID>()
+    let ordered = ((tab?.workspace?.tabs ?? []) + app.library.allTabs).filter { seen.insert($0.id).inserted }
+    let pages = ordered.compactMap { page -> ScreenSharePicker.Page? in
+      guard let handle = runtime.browser(for: page), handle.pageEngine == .chromium, !handle.state.isDiscarded,
+            !page.isApplet, runtime.isPrivate(page) == askingIsPrivate,
+            page.id == tab?.id || !BrowserTab.isInternal(page.url) else { return nil }
+      return ScreenSharePicker.Page(id: page.id, browser: handle.id, title: page.titleForTabRow, host: PromptCopy.host(page.url),
+                                    isAskingPage: page.id == tab?.id)
+    }
+    return ScreenSharePicker(options: options, candidates: pages)
   }
 
   func present(httpAuth: any HTTPAuthRequest, for tab: BrowserTab?) {

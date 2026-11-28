@@ -140,6 +140,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isCapturingCamera = core.isCapturingCamera
     s.isCapturingMicrophone = core.isCapturingMicrophone
     s.isCapturingScreen = core.isCapturingScreen
+    if core.screenShareID != 0, let kind = Self.screenShareKind(core.screenShareKind) {
+      s.screenShare = ScreenShareState(id: core.screenShareID, kind: kind,
+                                       sharedPage: kind == .page ? BrowserID(core.screenShareBrowser) : nil,
+                                       canSwitch: core.screenShareCanSwitch)
+    }
     s.contentMIMEType = core.contentMIMEType
     let auto = core.autoSize
     s.preferredContentSize = auto.width > 0 && auto.height > 0 ? auto : nil
@@ -152,6 +157,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   var addresses: BrowserAddresses {
     BrowserAddresses(url: EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url), document: core.documentURL,
                      pending: core.pendingNavigationURL)
+  }
+
+  static func screenShareKind(_ raw: Int) -> ScreenShareKind? {
+    switch raw {
+    case 1: .page
+    case 2: .window
+    case 3: .screen
+    default: nil
+    }
   }
 
   private var topEdge: PageTopEdge? {
@@ -458,6 +472,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
   func exitPictureInPicture() { core.exitPictureInPicture() }
+  func stopScreenShare() { core.stopScreenShare() }
+  func shareInstead(_ page: BrowserID) { core.shareInsteadBrowser(page.rawValue) }
   func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }
 
   func captureSnapshot() async -> NSImage? {
@@ -669,6 +685,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
     case .mediaCapture:
+      // getUserMedia's "desktop" source (`chromeMediaSource: 'desktop'`, an extension's desktopCapture id) with the screen
+      // share picker on (patch 0053): every screen capture goes through what macOS's picker gives, which such a request
+      // never opens, so its capture can't start. Refused now, before any card or System Settings guide.
+      if request.displayHints == nil, !request.mediaKinds.isDisjoint(with: [.screenVideo, .screenAudio]),
+         DewEngineCore.screenSharePickerSupported() {
+        request.respondMediaAllowed([], remember: false)
+        return
+      }
       let capture = CEFMediaCaptureRequest(core: request)
       // Hidden preloaded / loaded-ahead pages must never silently activate a previously preapproved camera or mic.
       if delegate.browserSuppressesPreapprovedMedia(self) {

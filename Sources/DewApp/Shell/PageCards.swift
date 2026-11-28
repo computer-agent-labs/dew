@@ -255,6 +255,23 @@ enum PageCards {
     }
   }
 
+  /// The screen share picker's answers (Share, Don't allow) wait out its card's answer guard as `answers` do: its id is
+  /// the media question's (`ModalPresenter.Modal.id`).
+  static func answerWaiting(screenShare request: any MediaCaptureRequest) -> Bool {
+    answerWaiting(ModalPresenter.Modal.mediaCapture(request, tabTitle: nil, isPrivate: false).id)
+  }
+
+  /// `tabID`'s screen share picker, still unanswered, shown again (its page came back on screen): the pages to offer as
+  /// they are now. A changed list makes the card again (its list, its pictures, the first choice); the same list keeps
+  /// it as the person left it.
+  static func refreshPicker(_ tabID: UUID, app: AppState) {
+    guard case .mediaCapture(let request, _, _)? = presenters[tabID]?.current,
+          let watched = request as? WatchedMediaCaptureRequest, let old = watched.picker, watched.outcome == nil,
+          let fresh = app.effects.screenSharePicker(for: watched.base, askedBy: app.library.tab(withID: tabID)),
+          fresh != old else { return }
+    watched.picker = fresh
+  }
+
   /// A page's card is up at `windowPoint` in `window` (its layer covers the page): hover stops there, as clicks do.
   static func covers(windowPoint: NSPoint, in window: NSWindow) -> Bool {
     layers.values.joined().contains { entry in
@@ -553,6 +570,7 @@ final class PageCardsLayerView: NSView {
     // window to do it in.
     let attaching = host.superview !== self
     if attaching {
+      PageCards.refreshPicker(tabID, app: app)
       host.removeFromSuperview()
       host.frame = bounds
       addSubview(host)

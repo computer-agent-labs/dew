@@ -30,6 +30,16 @@ Before 2026-11-28: 0052 (extensions allowed in incognito see private pages) move
   (a counter around the IdP pop-up's `OpenURLFromTab`). Exports, `dew_*_v1`: `dew_fedcm_in_embedder_v1` (1) and
   `dew_fedcm_popup_opening_v1` (non-zero inside that call, where CEF asks the embedder's `OnOpenURLFromTab`). No feature
   default changes in the patch. Without the exports the app keeps FedCM off, both sides, as before.
+- `0053-screen-share-picker-in-embedder.patch` (screen sharing picks a page, a window or a screen).
+  One CEF file, `cef/libcef/browser/media_access_query.cc`, after
+  0033's exports there. Six exports, no CEF API change: `dew_display_capture_set_handler_v1`, `_current_v1`,
+  `_hints_v1`, `_choose_v1`, `_stop_v1`, `_switch_v1`. With the handler set, a getDisplayMedia request (preferCurrentTab
+  too) is answered with the source the app picked: a page (tab capture) or a window or a screen picked in macOS's picker
+  (Chromium's native picker; the app turns on `UseSCContentSharingPicker` with the exports). Devices from Chrome's
+  `GetDevicesForDesktopCapture` without its notification UI; a window's sound is always its app's (never the Mac's
+  loopback a `windowAudio: "system"` page gets in Chrome), or none; the stream UI wraps CEF's own (the client's capture state)
+  and Chrome's capture indicator, and reports each share. Without the handler nothing changes. No feature default
+  changes in the engine itself.
 
 - `0056-zero-js-subframe-bootstrap.patch` (depends on `0051` for `blink::DewFormElementIsCandidate`). Moves capture-time broken-link repair (`html_anchor_element.cc`, `hit_test_result.cc`, `event_dispatcher.cc`), trusted-input edit detection + recent input + form-submit / autofocused-input safety net (`event_dispatcher.cc`), print hold (`local_dom_window.cc`, `document.cc`), per-frame native hooks opt-in (`local_dom_window.cc`), and media/EME wake (`html_media_element.cc`, `audio_node.cc`, `media_keys.cc`, `navigator_request_media_key_system_access.cc`, `media_session.cc`) into Blink C++ hooks so clean HTTP subframes run with 0 bytes of Dew JS bootstrap (`window.dew`, `kFrameBootstrap`, Proxies, and capture listeners skipped until lazily armed). Exports `dew_native_broken_link_repair_v1`, `dew_set_trusted_input_callback_v1`, `dew_set_form_submit_callback_v1`, `dew_frame_had_recent_trusted_input_v1`, `dew_native_print_hold_v1`, `dew_set_frame_shown_v1`, `dew_set_frame_native_hooks_v1`, `dew_register_media_wake_v1`, and `dew_capture_media_hooks_v2`. Falls back to the JS bootstrap when absent or disabled via `DEW_ENGINE_NO_NATIVE_BOOTSTRAP=1`.
 Before 2026-11-26: 0024 (no way past an HSTS host's certificate error), 0025 (folder pickers ask for a folder), 0036

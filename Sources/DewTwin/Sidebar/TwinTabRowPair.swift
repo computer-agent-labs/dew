@@ -43,6 +43,10 @@ struct TwinPairShown: Equatable {
   var locked = false
   var audible = false
   var muted = false
+  /// The side page runs a screen share or is shown in one: its mark, which stops it (`ScreenShareRowButtons`).
+  var sharing = false
+  /// Under the pointer, another page shares a page that can switch (read here, observed).
+  var shareInstead = false
   var inMiniWindow = false
   /// The side page has a name of its own (no rename nudge).
   var named = false
@@ -76,6 +80,8 @@ struct TwinPairShown: Equatable {
     locked = side.locked
     audible = side.liveState.isAudible
     muted = side.liveState.isMuted
+    sharing = side.liveState.screenShare != nil || side.liveState.sharedBy != nil
+    shareInstead = hovered && !sharing && app.runtime.shareInsteadOwner(for: side) != nil
     inMiniWindow = side.liveState.miniWindowID != nil
     named = side.overriddenTitle != nil
     let renaming: UUID? = renamingTabID ?? app.sidebar.renamingTabID
@@ -139,6 +145,8 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
   private var lockButton: TwinLockToggle?
   private var doneButton: TwinTabActionButton?
   private var audioButton: TwinTabActionButton?
+  private var shareButton: TwinTabActionButton?
+  private var shareHovered = false
   private var miniButton: TwinTabActionButton?
   private var tips: [TwinToolTip] = []
   private var halfTip: TwinToolTip?
@@ -262,6 +270,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
       (.lock, hovering && !renaming && shown.locked),
       (.done, hovering && !renaming && !shown.locked),
       (.audio, !renaming && (shown.audible || shown.muted)),
+      (.share, !renaming && (shown.sharing || hovering && shown.shareInstead)),
       (.mini, !renaming && shown.inMiniWindow),
     ]
     func width(_ kind: Kind) -> CGFloat {
@@ -270,6 +279,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
       case .lock: return TwinTabRow.pairButtonWidth("lock.fill")
       case .done: return TwinTabRow.pairButtonWidth("checkmark")
       case .audio: return TwinTabRow.pairButtonWidth(shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+      case .share: return TwinTabRow.pairButtonWidth(shown.sharing ? ScreenSharePicker.sharingIcon : ScreenSharePicker.shareInsteadIcon)
       case .mini: return TwinTabRow.pairButtonWidth("pip")
       }
     }
@@ -291,6 +301,16 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
     audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
     audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
+    let stopShows = shareHovered || ScreenSharePicker.scenarioStopHover == side.id
+    shareButton?.shownSymbol = shown.sharing ? (stopShows ? ScreenSharePicker.stopIcon : ScreenSharePicker.sharingIcon)
+      : ScreenSharePicker.shareInsteadIcon
+    if let shareButton {
+      // `e2eFrame("tabRow.screenShare.stop.<page>")` / `("…instead.<page>")` (`ScreenShareRowButtons`).
+      let id = side.id.uuidString
+      E2EViewFramesTwin.untag(shareButton, id: "tabRow.screenShare.\(shown.sharing ? "instead" : "stop").\(id)")
+      E2EViewFramesTwin.tag(shareButton, "tabRow.screenShare.\(shown.sharing ? "stop" : "instead").\(id)")
+    }
+    shareButton?.setAccessibilityLabel(shown.sharing ? ScreenSharePicker.stopTitle : ScreenSharePicker.shareInsteadTitle)
     if !(doneButton.map { !$0.isHidden } ?? false) { hoveringDone = false }
     // The icon 10 pt in (`.padding(.leading, PairTile.gap / 2 + 8)`), centred on whole pixels.
     let scale = window?.backingScaleFactor ?? 2
@@ -377,7 +397,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
 
   // MARK: Buttons (`PairHalfActions`)
 
-  private enum Kind { case more, lock, done, audio, mini }
+  private enum Kind { case more, lock, done, audio, share, mini }
 
   private func existing(_ kind: Kind) -> TwinTabActionButton? {
     switch kind {
@@ -385,6 +405,7 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     case .lock: return lockButton
     case .done: return doneButton
     case .audio: return audioButton
+    case .share: return shareButton
     case .mini: return miniButton
     }
   }
@@ -440,6 +461,15 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
         guard let self else { return }
         self.app.runtime.browser(for: self.side)?.setAudioMuted(!self.side.liveState.isMuted)
       }
+    case .share:
+      button = TwinTabActionButton(symbol: ScreenSharePicker.sharingIcon, drawOnly: drawOnly)
+      shareButton = button
+      button.action = { [weak self] in
+        guard let self else { return }
+        if self.shown.sharing { self.app.runtime.stopScreenShare(involving: self.side) } else { self.app.runtime.shareInstead(self.side) }
+      }
+      button.onHover = { [weak self] on in self?.shareHovered = on; self?.needsLayout = true }
+      tip = { [weak self] in [DewToolTip(self?.shown.sharing == false ? ScreenSharePicker.shareInsteadTitle : ScreenSharePicker.stopTitle)] }
     case .mini:
       button = TwinTabActionButton(symbol: "pip", drawOnly: drawOnly)
       miniButton = button

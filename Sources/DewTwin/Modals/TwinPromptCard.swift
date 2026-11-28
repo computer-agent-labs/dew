@@ -78,6 +78,8 @@ final class TwinPromptCard: NSView {
   /// `ContentModalCard`'s title block keeps its key cap row, empty without keys, so 8 pt always follow a title;
   /// `ModalDialogView`'s has the row (and the 8 pt) only with keys (`keyRowAlways: false`, the command dialogs).
   private let keyRowAlways: Bool
+  /// The gap above the text (18; `ContentModalCard.textTopPadding`).
+  private let textTop: CGFloat
   private var titleCaps: [CALayer] = []
   /// The text as given when it has a link (`[words](url)`): written again in the new accent when the palette's changes,
   /// as today's `Text`'s tint follows it while the card is up.
@@ -113,7 +115,8 @@ final class TwinPromptCard: NSView {
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
        fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], keyRowAlways: Bool = true,
-       emptyButtonRow: Bool = false, identifier: String) {
+       emptyButtonRow: Bool = false, textTop: CGFloat = 18, identifier: String) {
+    self.textTop = textTop
     self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
@@ -533,8 +536,13 @@ final class TwinPromptCard: NSView {
   /// No wider than `room` (what's around it less its margins: a 400 pt mini-window's page less 20 pt each side, a pane's
   /// page less `PageCards.paneCardWidth`'s, `ModalCardWidth.room`): widened no further, and narrower than its own width
   /// where the room is (a page's card in a narrow pane), its title and text wrapping inside and its buttons narrowing.
+  /// The width to take where the card's own doesn't fit its room, for a card with a narrow layout (the screen share
+  /// picker's list alone, `TwinScreenSharePicker`); nil: it narrows to the room.
+  var narrowWidth: CGFloat?
+
   func fit(room: CGFloat) {
-    let width = min(widenedWidth, room)
+    var width = min(widenedWidth, room)
+    if let narrowWidth, room < widenedWidth { width = min(narrowWidth, room) }
     guard width != cardWidth else { return }
     cardWidth = width
     needsLayout = true
@@ -587,7 +595,7 @@ final class TwinPromptCard: NSView {
     // (`ModalDialogView`: only with keys).
     if m.title > 0, keyRowAlways || !titleKeys.isEmpty { h += 8 }
     if !titleKeys.isEmpty { h += keysHeight }
-    if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
+    if m.text > 0 { h += textTop + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
     if m.buttons > 0 || emptyButtonRow { h += 20 + m.buttons }
     return h + 20
@@ -647,7 +655,7 @@ final class TwinPromptCard: NSView {
       y += keysHeight
     }
     if !text.isHidden {
-      y += 18
+      y += textTop
       let textRoom = Self.room(text, column: tw)
       text.frame = leading ? CGRect(x: 18, y: y, width: tw + 4 + textRoom, height: m.text)
         : Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
@@ -1073,6 +1081,31 @@ enum TwinPrompts {
                             text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.permission")
     case .mediaCapture(let request, _, _):
+      // A screen share the person picks the source of (`ScreenSharePickerView`, Chromium patch 0053).
+      if let picker = (request as? WatchedMediaCaptureRequest)?.picker {
+        let width = picker.isThisPageOnly ? TwinPromptCard.width : Metrics.modalWidthWide
+        let content = TwinScreenSharePicker(app: app, picker: picker, width: width - 40)
+        let buttons = [
+          // Each answer waits out the card's answer guard (`PageCards.answerWaiting`), as a site question's answers do.
+          TwinPromptCard.Button(title: ScreenSharePicker.shareTitle, role: .mainAction, testID: "modal.screenShare.share") { [weak content] in
+            guard !PageCards.answerWaiting(screenShare: request), let content, let source = content.source else { return }
+            request.share(source, sound: content.soundOn)
+            dismiss()
+          },
+          TwinPromptCard.Button(title: ScreenSharePicker.refuseTitle, role: .cancelAction, testID: "modal.screenShare.refuse") {
+            guard !PageCards.answerWaiting(screenShare: request) else { return }
+            request.respond(allowed: [], remember: false)
+            dismiss()
+          },
+        ]
+        let card = TwinPromptCard(app: app, title: PromptCopy.host(request.origin), iconSpec: .symbol(ScreenSharePicker.sharingIcon),
+                                  text: picker.isThisPageOnly ? ScreenSharePicker.thisPagePrompt : ScreenSharePicker.prompt,
+                                  buttons: buttons, content: content, contentSpacing: 12, width: width, buttonsSideBySide: true,
+                                  textTop: ScreenSharePicker.promptTopPadding, identifier: "modal.mediaCapture")
+        // Where the wide card doesn't fit (a pane that can't grow to it), the list alone in a skinny card, as today's.
+        if !picker.isThisPageOnly { card.narrowWidth = TwinPromptCard.width }
+        return card
+      }
       // As a permission (`PageCards.answers`); screen sharing: Don't allow and Allow, neither kept.
       let screen = PromptCopy.isScreenShare(request.kinds)
       let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), note: TwinMediaNote.note(for: request, screenShare: screen))
@@ -1095,6 +1128,10 @@ enum TwinPrompts {
     if case .setupPreview(let model) = modal { return "setupPreview.\(model.id)" }
     // Today's own id (each request object's identity) first: a request prints as its type alone, so two prompts of one
     // kind would share a key and the second keep the first's card (ui/permission guide).
+    // A screen share picker made again (its page shown again with other pages, `PageCards.refreshPicker`): a new card.
+    if case .mediaCapture(let request, _, _) = modal, let picker = (request as? WatchedMediaCaptureRequest)?.picker {
+      return "\(modal.id).\(String(describing: modal)).\(picker.pages.map(\.id.uuidString).joined(separator: ","))"
+    }
     return "\(modal.id).\(String(describing: modal))"
   }
 

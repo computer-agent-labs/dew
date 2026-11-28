@@ -6,6 +6,7 @@ import DewCore
 /// - A site's question, an alert, a sign-in box, any prompt card: its own width (`ContentModalCard`, 300 pt); the one
 ///   shown, as laid out: widened to keep its title and its row of buttons on one line, up to 460 pt
 ///   (`PageCards.shownCardWidth`), so the panel grows up to 492 pt.
+/// - The screen share picker: the wide card (590 pt), so the panel grows up to 622 pt for it.
 /// - A pop-up: the width it asked for: an extension's window its size (its card takes it), a page's `window.open` its
 ///   `width=`, up to the standard card's (548 pt). A pop-up that asked for none isn't grown for (it fits the pane,
 ///   `PageCardsRoot`), nor is a Peek.
@@ -71,6 +72,12 @@ extension AppState {
       // standard card, which the width it asked for fits within.
       if let size = runtime.popupContentSize(of: handle) { return max(size.width, PopupCardMetrics.minimum.width) }
       return runtime.popupRequestedWidth(of: handle).map { min($0, Metrics.popupModalSize.width) }
+    }
+    // The screen share picker: the wide card, its list beside the chosen page's picture (the side pane grows to fit
+    // the whole picker; only where the window can't give it does the picker drop its picture column).
+    if case .mediaCapture(let request, _, _) = modal, let picker = (request as? WatchedMediaCaptureRequest)?.picker,
+       !picker.isThisPageOnly {
+      return Metrics.modalWidthWide
     }
     return (shown ? PageCards.shownCardWidth(tabID: page, app: self) : nil) ?? Metrics.modalWidthSkinny
   }

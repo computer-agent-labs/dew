@@ -932,6 +932,12 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
                                                          granted:^(DewMediaKinds granted) {
                                                            [weak noteMediaGranted:granted];
                                                          }];
+  // Patch 0053: a getDisplayMedia request the app answers with the source the person picks (only while asked here).
+  if (kinds & DewMediaScreenVideo) {
+    if (uint64_t display = dew::DisplayCaptureCurrentRequest()) {
+      [req setDisplayCaptureRequest:display hints:dew::DisplayCaptureHints(display)];
+    }
+  }
   [b onPrompt:req];
   return true;
 }

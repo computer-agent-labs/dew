@@ -321,6 +321,8 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
+      screenpicker, screenpickerdark, screenpickerwindow, screenpickerwindowdark, screenpickerthispage, screenpickerthispagedark,
+      screenpickerscreen, screenpickerscreendark, screensharing, screensharingdark, screensharingstop, screensharingstopdark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extsyncadded, extsyncaddedone, extuninstalled, extuninstalledsynced,
       extlaunch, extlaunchdark, swipechain,
@@ -547,6 +549,45 @@ enum UIScenarios {
         // An engine with Chromium patch 0033 grants camera / microphone this visit only; "promptcamoldengine" is one without.
         request.canAllowOnce = !kinds.contains(.screenVideo) && self != .promptcamoldengine
         app.modals.present(.mediaCapture(request, tabTitle: "Meet", isPrivate: false))
+        try? await Task.sleep(for: .milliseconds(500))
+      case .screenpicker, .screenpickerdark, .screenpickerwindow, .screenpickerwindowdark, .screenpickerthispage,
+           .screenpickerthispagedark, .screenpickerscreen, .screenpickerscreendark:
+        // Dew's screen share picker (`ScreenSharePickerView`) for a request like Meet's Present (sound, the asking page
+        // left out): the workspace's pages live, the first asking, a page chosen; A window chosen (displaySurface
+        // "window", no sound of its own: the sound row keeps its place); Entire screen chosen; a page asking for itself
+        // (preferCurrentTab).
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        let pages = Array((ws?.primaryTabs ?? []).prefix(5))
+        for page in pages { app.runtime.ensureBrowser(for: page, startsHidden: true) }
+        let name = rawValue.hasSuffix("dark") ? String(rawValue.dropLast(4)) : rawValue
+        let request = MockMediaCaptureRequest(origin: URL(string: "https://meet.google.com"), kinds: [.screenVideo, .screenAudio])
+        request.screenShare = ScreenShareOptions(thisPageOnly: name == "screenpickerthispage",
+                                                 excludesAskingPage: name != "screenpickerthispage",
+                                                 preferred: name == "screenpickerwindow" ? .window : name == "screenpickerscreen" ? .screen : nil,
+                                                 pageSound: true, screenSound: true)
+        let watched = WatchedMediaCaptureRequest(request)
+        watched.picker = app.effects.screenSharePicker(for: request, askedBy: pages.first)
+        app.modals.present(.mediaCapture(watched, tabTitle: "Meet", isPrivate: false))
+        try? await Task.sleep(for: .milliseconds(800))
+      case .screensharing, .screensharingdark, .screensharingstop, .screensharingstopdark:
+        // While sharing: the first page shares the second (both rows marked, Stop on hover), the fourth under the pointer
+        // offers "Share this page instead". `screensharingstop` and its dark twin: the shared page's mark under the pointer
+        // (its stop glyph).
+        app.preferences.colorScheme = self == .screensharingdark || self == .screensharingstopdark ? .dark : .light
+        app.updatePalette()
+        let pages = Array((ws?.primaryTabs ?? []).prefix(4))
+        for page in pages { app.runtime.ensureBrowser(for: page, startsHidden: true) }
+        if pages.count == 4, let meet = app.runtime.browser(for: pages[0]) as? MockBrowserHandle,
+           let shown = app.runtime.browser(for: pages[1]) {
+          meet.simulateScreenShare(ScreenShareState(id: 1, kind: .page, sharedPage: shown.id, canSwitch: true))
+          if self == .screensharingstop || self == .screensharingstopdark {
+            pages[1].liveState.sidebarHover = .row
+            ScreenSharePicker.scenarioStopHover = pages[1].id
+          } else {
+            pages[3].liveState.sidebarHover = .row
+          }
+        }
         try? await Task.sleep(for: .milliseconds(500))
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
@@ -2166,6 +2207,14 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .screensharing, .screensharingdark, .screensharingstop, .screensharingstopdark:
+        ScreenSharePicker.scenarioStopHover = nil
+        for page in app.currentWorkspace?.primaryTabs ?? [] {
+          (app.runtime.browser(for: page) as? MockBrowserHandle)?.simulateScreenShare(nil)
+          page.liveState.sidebarHover = .none
+        }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .quitdownloads:
         if app.commandSystem?.env.modals.modal == .quitting { app.commandSystem?.env.modals.dismiss() }
         for entry in app.downloads.activeEntries { entry.item?.cancel() }
@@ -2205,7 +2254,9 @@ enum UIScenarios {
         app.updatePalette()
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
            .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
-           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard:
+           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard,
+           .screenpicker, .screenpickerdark, .screenpickerwindow, .screenpickerwindowdark, .screenpickerthispage,
+           .screenpickerthispagedark, .screenpickerscreen, .screenpickerscreendark:
         app.cards.dismissAllInWindow()
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic

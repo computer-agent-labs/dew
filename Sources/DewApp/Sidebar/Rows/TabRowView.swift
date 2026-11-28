@@ -606,6 +606,7 @@ struct TabRowView: View {
           .accessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
           .transition(.scale)
         }
+        ScreenShareRowButtons(tab: tab, hovered: hovered)
         if tab.liveState.miniWindowID != nil {
           MiniWindowButton(tab: tab)
             .transition(.scale)
@@ -1277,6 +1278,7 @@ struct PairHalfActions: View {
         .buttonStyle(.tabIcon)
         .accessibilityLabel(page.liveState.isMuted ? "Unmute page" : "Mute page")
       }
+      ScreenShareRowButtons(tab: page, hovered: hovering)
       if page.liveState.miniWindowID != nil {
         MiniWindowButton(tab: page)
       }
