@@ -46,7 +46,9 @@ struct ErrorPageView: View {
   }
 
   /// The card offers the game: no internet, and room for its button (`RaccoonGame.fits`).
-  private var offersGame: Bool { RaccoonGame.offered(code: error.code) && RaccoonGame.fits(cardSize) }
+  private var offersGame: Bool {
+    RaccoonGame.offered(code: error.code, inMiniWindow: tab.liveState.miniWindowID != nil) && RaccoonGame.fits(cardSize)
+  }
   /// A small card offering the game (a split or side pane, down to 240×200 pt): smaller icon, text and gaps, so its
   /// two buttons fit under the text. Other cards keep the old page's sizes.
   private var compact: Bool { offersGame && (cardSize.height < 420 || cardSize.width < 360) }

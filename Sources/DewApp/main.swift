@@ -148,6 +148,9 @@ if DewInstaller.startedAsOldTool(arguments: CommandLine.arguments) {
 // The permission trial's copy reopened bare (macOS's own "Quit & Reopen"): again, with its trial arguments.
 TrialRelaunch.reopenWithTrialArgumentsIfNeeded()
 var launchOptions = LaunchOptions.parse(CommandLine.arguments).applyingBundleIdentity()
+// Opened from the disk image or App Translocation (`InstallerHandoff`): the copy in Applications opens instead, or Dew asks
+// or offers to move there, before anything below reads the engine's files or touches the data folder.
+MainActor.assumeIsolated { InstallerHandoff.checkBeforeStart(&launchOptions) }
 // Overlap cold disk page-in of the Chromium Embedded Framework and helper binaries with AppKit startup using pure-C
 // `dispatch_async_f` F_RDADVISE read-ahead (zero Swift/ARC allocations across PartitionAlloc's zone swap).
 if !launchOptions.mockEngine, ProcessInfo.processInfo.environment["DEW_NO_CEF_PREFAULT"] != "1" {
@@ -165,7 +168,8 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
 #if DEW_E2E
-  E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  Harness.load()  // the test harness, before anything else asks it (Harness/HarnessHooks.swift)
+  Harness.hooks?.installBackground()  // background test runs: keep every window on the test desktop (before any window exists)
 #endif
   // Which panels may take the Mac's keyboard (`PanelKeyboard`): an agent's input isn't the person's, and a background
   // test run counts as Dew in front (its posted input is the test's "person"; the rule's own tests put Dew behind).
@@ -294,7 +298,7 @@ MainActor.assumeIsolated {
   if launchOptions.engineHarness {
     let engine = makeEngine({})
 #if DEW_E2E
-    EngineHarness.run(engine: engine, options: launchOptions)
+    Harness.hooks?.runEngineHarness(engine: engine, options: launchOptions)
 #endif
   } else if let earlyWindowSavedFrame {
     // Normal GUI main-window launch: enter `app.run()` immediately BEFORE `dlopen(CEF)` / `CefInitialize()`, so
@@ -303,7 +307,7 @@ MainActor.assumeIsolated {
                                earlyWindowSavedFrame: earlyWindowSavedFrame)
     app.delegate = delegate
 #if DEW_E2E
-    E2EHooks.install(options: launchOptions, appDelegate: delegate)
+    Harness.hooks?.install(options: launchOptions, appDelegate: delegate)
 #endif
   } else {
     let engine = makeEngine({})
@@ -311,8 +315,10 @@ MainActor.assumeIsolated {
                                precreatedWindow: nil)
     app.delegate = delegate
 #if DEW_E2E
-    E2EHooks.install(options: launchOptions, appDelegate: delegate)
+    Harness.hooks?.install(options: launchOptions, appDelegate: delegate)
 #endif
   }
+  // Running from Applications with Dew's disk image still mounted: it's ejected, a few seconds in.
+  if !launchOptions.engineHarness { InstallerHandoff.ejectInstallerImagesLater(launchOptions) }
 }
 app.run()

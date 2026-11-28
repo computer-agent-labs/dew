@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -273,8 +276,8 @@ extension UISuites {
         ctx.expect(store.shortcuts(for: id) == before, "Esc keeps the keys", "\(store.shortcuts(for: id).map(\.glyphDescription))")
       }
 
-      // A command with no keys, further down: its one empty box records a new shortcut, in the Traditional style too.
-      for mode in [ShortcutMappingMode.modern, .traditional] {
+      // A command with no keys, further down: its one empty box records a new shortcut, in the Classic style too.
+      for mode in [ShortcutMappingMode.modern, .classic] {
         try await step("record a new shortcut lower in the list (\(mode))") {
           if store.mappingMode != mode { env.setMappingMode(mode) }
           try await toFirstRows()
@@ -304,6 +307,38 @@ extension UISuites {
         }
       }
       ctx.expect(env.keyboard.recording == nil, "nothing records at the end")
+
+      // VoiceOver reads the rows in the list's order, also rows that came into sight after the ones below them: one jump
+      // far down, then back up a little (the AppKit app makes a row as the list reaches it). The AppKit app only: its views
+      // are the accessibility tree; today's app (SwiftUI) builds its tree only for an assistive client, so a walk in
+      // process reads nothing there, and its `LazyVStack` orders its own rows.
+      if E2EMotionFrames.isTwin {
+        try await step("rows in reading order after a jump down and a scroll back up") {
+          try await toFirstRows()
+          E2EInput.scroll(dy: -(list.height * 3), at: center, in: w)
+          try await listAtRest()
+          E2EInput.scroll(dy: list.height * 0.8, at: center, in: w)
+          try await listAtRest()
+          let titles = Set(env.shortcutSettingsCommands().map(\.row.title))
+          let sight = w.convertToScreen(list)
+          var read: [(title: String, top: CGFloat)] = []
+          @MainActor func walk(_ element: any NSAccessibilityProtocol, depth: Int) {
+            guard depth < 40 else { return }
+            let text = (element.accessibilityValue() as? String) ?? element.accessibilityLabel() ?? ""
+            let frame = element.accessibilityFrame()
+            if titles.contains(text), sight.contains(NSPoint(x: frame.midX, y: frame.midY)) { read.append((text, frame.maxY)) }
+            for child in element.accessibilityChildren() ?? [] {
+              if let child = child as? any NSAccessibilityProtocol { walk(child, depth: depth + 1) }
+            }
+          }
+          if let content = w.contentView { walk(content, depth: 0) }
+          ctx.log("read \(read.count) command titles in the list")
+          let inOrder = zip(read, read.dropFirst()).allSatisfy { $0.top > $1.top }
+          ctx.expect(read.count >= 3 && inOrder, "the rows read top to bottom", "\(read.count) read, tops \(read.map { Int($0.top) })")
+        }
+      } else {
+        ctx.log("reading order: AppKit app only (today's SwiftUI builds its accessibility tree only for an assistive client)")
+      }
     }
 
     // Delete workspace on ⇧⌘W, searched "delete" with Show conflicts on, once showed one red row and nothing
@@ -344,6 +379,58 @@ extension UISuites {
       }
       _ = ctx.capture(w, "shortcuts-clash")
       ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.deleteWorkspace.rawValue)", in: w) != nil, "the row names Close window")
+    }
+
+    // Every letter typed in Search shortcuts lands: the AppKit page built its search row again on each letter, which took
+    // the field out of the window and the keys from it after the first one.
+    s.test("shortcuts: typing in Search shortcuts keeps the keys in the field, every letter lands and filters the list",
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      ctx.onCleanup { env.modals.dismiss() }
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the search field", timeout: 5) { UIAnchors.frame("preferences.shortcuts.search", in: w) != nil }
+      let field = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.search", in: w), "the search field")
+      await E2EInput.click(at: NSPoint(x: field.minX + 40, y: field.midY), in: w)
+      @MainActor func typed() -> String? { (w.firstResponder as? NSTextView)?.string }
+      try await ctx.waitUntil("the field has the keys", timeout: 2) { typed() != nil }
+      await E2EInput.type("close", in: w, interval: 0.15)
+      try await ctx.waitUntil("all five letters in the field", timeout: 2) { typed() == "close" }
+      ctx.expect(typed() == "close", "every letter lands in the field", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      // Filtered: every row in sight matches "close" (the list is lazy, so a count before and after says nothing: the
+      // Options group fills most of the first screen).
+      let prefix = "preferences.shortcuts.row."
+      let commands = Dictionary(env.shortcutSettingsCommands().map { ($0.id.rawValue, $0) }, uniquingKeysWith: { a, _ in a })
+      /// The rows in sight that don't match `query` (nil: no row in sight).
+      @MainActor func unmatched(_ query: String) -> [String]? {
+        let ids = UIAnchors.ids(prefix: prefix, in: w).map { String($0.dropFirst(prefix.count)) }
+        guard !ids.isEmpty else { return nil }
+        return ids.filter { id in
+          guard let command = commands[id] else { return false }
+          let haystack = (command.row.title + " " + (command.row.keywords ?? "") + " " + command.shortcutStrings.joined(separator: " ")).lowercased()
+          return !haystack.split(separator: " ").contains { $0.hasPrefix(query) }
+        }
+      }
+      try? await ctx.waitUntil("only rows matching \"close\" show", timeout: 2) { unmatched("close")?.isEmpty == true }
+      ctx.expect(unmatched("close")?.isEmpty == true, "only rows matching \"close\" show", "also shown: \(unmatched("close")?.joined(separator: ", ") ?? "no rows")")
+      _ = ctx.capture(w, "shortcuts-search-typed")
+      // Its ✕ empties the field, which keeps the keys, and the next words land as the first did.
+      await E2EInput.click(at: NSPoint(x: field.maxX - 14, y: field.midY), in: w)
+      try? await ctx.waitUntil("the ✕ empties the field", timeout: 2) { typed() == "" }
+      ctx.expect(typed() == "", "the ✕ empties the field and it keeps the keys", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      await E2EInput.type("page", in: w, interval: 0.15)
+      try? await ctx.waitUntil("\"page\" in the field", timeout: 2) { typed() == "page" }
+      ctx.expect(typed() == "page", "typing again after the ✕ lands", "the field has \(typed().map { "\"\($0)\"" } ?? "no keys")")
+      try? await ctx.waitUntil("only rows matching \"page\" show", timeout: 2) { unmatched("page")?.isEmpty == true }
+      ctx.expect(unmatched("page")?.isEmpty == true, "only rows matching \"page\" show", "also shown: \(unmatched("page")?.joined(separator: ", ") ?? "no rows")")
+      // The keys of a page of rows, for the look (the field emptied, the list scrolled past the Options group).
+      if let list = UIAnchors.frame("preferences.shortcuts.list", in: w) {
+        await E2EInput.click(at: NSPoint(x: field.maxX - 14, y: field.midY), in: w)
+        await E2EInput.smoothScroll(dy: -420, at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.3)
+        await ctx.sleep(0.5)
+        _ = ctx.capture(w, "shortcuts-keycaps")
+      }
     }
 
     // ⌘Q quits before any shortcut runs, so a command recorded on it never ran. The recording refuses it and says why
@@ -411,7 +498,7 @@ extension UISuites {
       ctx.expect(env.keyboard.recordingRefused == nil, "the note goes with the recording")
     }
 
-    // 2026-11-20: on Traditional with single keys off, New incognito workspace's ⇧W showed as two square caps
+    // On Classic with single keys off, New incognito workspace's ⇧W showed as two square caps
     // beside ⌃W and ⇧⌘N, more prominent than its neighbours, and nothing said it was off. It's the same chip, dimmed,
     // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).
     s.test("shortcuts: an off key in Settings › Shortcuts is dimmed and says why on hover", requires: [.shellDriver, .foreground]) { ctx in
@@ -428,12 +515,12 @@ extension UISuites {
         NSApp.appearance = appearance
       }
       NSApp.appearance = NSAppearance(named: .aqua)
-      if store.mappingMode != .traditional { env.setMappingMode(.traditional) }
+      if store.mappingMode != .classic { env.setMappingMode(.classic) }
       env.settings.settings.enableSingleKeyShortcuts = false
       store.resetToDefault(.createPrivateWorkspace)
       let keys = store.shortcuts(for: .createPrivateWorkspace)
       let shiftW = Shortcut("w", .shift)
-      let offIndex = try ctx.unwrap(keys.firstIndex(of: shiftW), "⇧W is New incognito workspace's on Traditional")
+      let offIndex = try ctx.unwrap(keys.firstIndex(of: shiftW), "⇧W is New incognito workspace's on Classic")
       let onIndex = try ctx.unwrap(keys.firstIndex(of: Shortcut("w", .control)), "⌃W is too")
       let reason = try ctx.unwrap(store.offReason(shiftW), "⇧W is off with single keys off")
       ctx.expect(store.offReason(keys[onIndex]) == nil, "⌃W works")

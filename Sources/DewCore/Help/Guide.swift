@@ -238,6 +238,13 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       return DewSettings.helpAccess(key) == .card ? nil : "that setting is the person's to change, not a guide's to point at"
     }
     if anchor == "sidebar.cleanUp" || anchor.hasPrefix("tabRow.done.") { return "it closes pages: a guide doesn't point at that" }
+    // Settings' search rows of AI (Auto mode, its sign-ins, the agents' rows) and of the person's account and passwords,
+    // as UIAnchors.personOnly keeps them from agents' pointing.
+    // Agent access too, wherever its host tab is (`agentAccessHost`).
+    if anchor.hasPrefix("preferences.find."), let row = SettingsSearch.entries().first(where: { $0.anchor == anchor }),
+       row.tab.isSameTab(as: .dewAgent) || row.opens == .agentAccess || UIAnchors.personsSections.contains(row.tab.name) {
+      return "that row is the person's to change, not a guide's to point at"
+    }
     return nil
   }
 

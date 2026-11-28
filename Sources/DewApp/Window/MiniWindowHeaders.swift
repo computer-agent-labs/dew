@@ -265,21 +265,29 @@ private struct MiniWindowTrafficLights: View {
   let tab: BrowserTab
   let isKey: Bool
   @Environment(AppState.self) private var app
+  /// The lights under the pointer, each from AppKit's hover; any one shows all three glyphs, as macOS's stoplights.
+  @State private var hovered: Set<String> = []
 
   var body: some View {
+    let glyphs = !hovered.isEmpty
     HStack(spacing: Metrics.stoplightSpacing) {
-      MiniWindowTrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey,
-                                   identifier: "miniWindow.trafficLights.close") {
+      MiniWindowTrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey, glyphs: glyphs,
+                                   identifier: "miniWindow.trafficLights.close", onHover: hover) {
         app.effects.closeMiniWindow(tab)
       }
-      MiniWindowTrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey,
-                                   identifier: "miniWindow.trafficLights.minimize") {
+      MiniWindowTrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey, glyphs: glyphs,
+                                   identifier: "miniWindow.trafficLights.minimize", onHover: hover) {
         app.effects.miniWindows.window(for: tab.id)?.miniaturize(nil)
       }
       MiniWindowTrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", label: nil, isKey: isKey,
-                                   identifier: "miniWindow.trafficLights.fullScreen", action: nil)
+                                   glyphs: glyphs, identifier: "miniWindow.trafficLights.fullScreen", onHover: hover, action: nil)
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
+    .animationWrapper(.easeInOut(duration: 0.1), value: glyphs)
+  }
+
+  private func hover(_ identifier: String, _ inside: Bool) {
+    if inside { hovered.insert(identifier) } else { hovered.remove(identifier) }
   }
 }
 
@@ -289,10 +297,13 @@ private struct MiniWindowTrafficLightButton: View {
   /// What VoiceOver says (as the browser window's lights); nil for the fig light, whose system zoom button speaks for it.
   let label: String?
   let isKey: Bool
+  /// The glyph shows: the pointer is on one of the three lights (`MiniWindowTrafficLights`).
+  let glyphs: Bool
   let identifier: String
+  /// This light's hover, by its identifier, to the group.
+  let onHover: @MainActor (String, Bool) -> Void
   /// nil: the system's zoom button takes the clicks (`nativeZoomButton`).
   let action: (() -> Void)?
-  @State private var hovered = false
 
   private let size = Metrics.stoplightSize
   private var glyphSize: CGFloat { icon == "minus" ? (size / 2) * 2.squareRoot() : size / 2 }
@@ -304,14 +315,13 @@ private struct MiniWindowTrafficLightButton: View {
           .buttonStyle(.dewPlain)
           // Its glyph from AppKit's hover, as the fig light's (`nativeZoomButton`): SwiftUI's can go dead for a whole
           // mini-window (`MiniWindowHoverSurface`), its pointing hand with it.
-          .overlay(MiniWindowHoverSurface(onHover: { hovered = $0 }))
+          .overlay(MiniWindowHoverSurface(onHover: { onHover(identifier, $0) }))
           .accessibilityLabel(label ?? "")
       } else {
-        light.nativeZoomButton { hovered = $0 }
+        light.nativeZoomButton { onHover(identifier, $0) }
           .accessibilityHidden(true)
       }
     }
-    .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .accessibilityIdentifier(identifier)
     .e2eFrame(identifier)
   }
@@ -323,9 +333,8 @@ private struct MiniWindowTrafficLightButton: View {
       Image(systemName: icon)
         .resizable()
         .font(.system(size: 12, weight: .heavy, design: .rounded))
-        .foregroundStyle(color.opacity(0.5))
-        .opacity(hovered ? 1 : 0)
-        .blendMode(.multiply)
+        .foregroundStyle(Color(nsColor: StoplightGlyph.ink))
+        .opacity(glyphs ? 1 : 0)
         .aspectRatio(contentMode: .fit)
         .frame(width: glyphSize, height: glyphSize)
     }

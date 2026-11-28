@@ -1,6 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import IOKit
+
+private final class TurnEnd: @unchecked Sendable { var time: CFTimeInterval? }
 
 /// What a workspace switch costs the sidebar's list, on made-up workspaces (500 pages and 72, unloaded): per switch,
 /// the main thread's turn from the switch to the end of its Core Animation commit, the row views the list holds and
@@ -140,7 +145,6 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     }
     let cpu0 = E2EPhaseFrameTimer.mainThreadCPUms()
     let t0 = CACurrentMediaTime()
-    final class TurnEnd: @unchecked Sendable { var time: CFTimeInterval? }
     let turnEnd = TurnEnd()
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 3_000_000) { _, _ in
       if turnEnd.time == nil { turnEnd.time = CACurrentMediaTime() }

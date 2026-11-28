@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
@@ -22,7 +25,7 @@ import DewCore
 ///   unignored children AppKit hands an assistive client), without the accessibility server in between.
 /// - `md-<state>.json` / `.txt`: through the modern NSAccessibility getters (`accessibilityRole()`, `accessibilityLabel()`,
 ///   `accessibilityChildren()`…), as the accessibility server reads a view that sets or overrides them. The legacy
-///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (untrusted) its buttons
+///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (aa15a7e10, untrusted) its buttons
 ///   came out AXUnknown with no label or id, today's `TopBarChromeNSView` group too. A view that isn't an element stands for
 ///   its own children; an action is listed where the object has its legacy name or overrides the modern performer. Without
 ///   trust (no `ax-*`), this is the walk to diff; with it, `ax-*` stays the one VoiceOver reads.

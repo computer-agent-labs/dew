@@ -38,9 +38,10 @@ final class TwinPanelHeader: NSView {
       for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch"), (dewAgent, "topbar.dewAgent")] {
         if isHiddenWhenOut { E2EViewFramesTwin.untag(button) } else { E2EViewFramesTwin.tag(button, id) }
       }
-      // (Its Lazy Search and Ask Dew are ones Tips can point at only while it shows, as their E2E frames.)
+      // (Its Lazy Search, Ask Dew and sidebar button are ones Tips can point at only while it shows, as their E2E frames.)
       HintAnchors.tag(lazySearch, .lazySearchButton, when: !isHiddenWhenOut)
       tagDewAgent()
+      HintAnchors.tag(sidebarToggle, .sidebarToggle, when: !isHiddenWhenOut)
     }
   }
 
@@ -71,6 +72,7 @@ final class TwinPanelHeader: NSView {
     row.barProbe = rowProbe
     row.tipsShowWhen = { [weak self] in !(self?.isHiddenWhenOut ?? true) }
     HintAnchors.tag(lazySearch, .lazySearchButton)
+    HintAnchors.tag(sidebarToggle, .sidebarToggle)
     // The row's buttons glide to a new layout (a drop changes it outside `withAnimation`, `ButtonEditing.dragEnded`).
     row.onChange = { [weak self] motion in
       guard let self else { return }

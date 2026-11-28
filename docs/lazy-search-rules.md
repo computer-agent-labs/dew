@@ -145,7 +145,11 @@ the search over the X page being read.)
 
 "yt" then Tab searches YouTube directly. Built in: `yt` YouTube, `wiki` Wikipedia, `maps`, `img`, `amz`, `gh` GitHub,
 `rd` Reddit, `gpt`, `pp` Perplexity, `ddg`, `mail`. Two letters or more, so a one-letter Tab still accepts the grey
-completion. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
+completion. A keyword of the shipped list ("ft", "ebay") and a visited web app's name ("slack") give way to an address
+being completed, shown grey after what's typed or written into the field while Go to is highlighted ("ft" completing to
+ftp.example.org, "slack" to slackware.org): Tab completes it. A search suggestion never does: a keyword Tab opens,
+typed exactly ("ft", "slack", "agents"), completes to a site only, so the engine's "ftx" for "ft" isn't grey, isn't the
+Search row's query and doesn't take Tab or ⏎; "f" or "ftx" typed still gets it. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
 keywords and adds, edits and removes yours; they're saved as `siteSearchShortcuts` in `commands.json` (keyword → address
 with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its address an http(s) one with the
 placeholder; one named as a built-in keyword replaces it. Only Tab (or its row)

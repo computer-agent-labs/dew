@@ -516,7 +516,7 @@ final class TwinProfileRow: NSView, TwinListRow {
       let iconsWidth = n * 22 - (n - 1) * 4
       var x = end - iconsWidth
       for (k, shown) in shownIcons.prefix(icons.count).enumerated() {
-        if let drawn = TwinWorkspaceIcon.draw(shown.icon, loaded: shown.loaded, color: nil, fontSize: 12, weight: .regular, box: 18,
+        if let drawn = TwinWorkspaceIcon.draw(shown.icon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 12, weight: .regular, box: 18,
                                               imageCornerRadius: 4, maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           icons[k].contents = drawn.image
           icons[k].contentsScale = scale
@@ -631,7 +631,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    if let drawn = TwinWorkspaceIcon.draw(shownIcon.icon, loaded: shownIcon.loaded, color: nil, fontSize: 13, weight: .regular, box: 18,
+    if let drawn = TwinWorkspaceIcon.draw(shownIcon.icon, glyph: shownIcon.glyph, loaded: shownIcon.loaded, color: nil, fontSize: 13, weight: .regular, box: 18,
                                           imageCornerRadius: 4, maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.contentsScale = scale
@@ -651,10 +651,13 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
 /// (`TwinWorkspaceIcon.loadedImage`), read together in the row's observation (`TwinWorkspaceIcon.draw(_:loaded:…)`).
 struct TwinShownWorkspaceIcon: Equatable {
   let icon: WorkspaceIcon
+  /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+  let glyph: SpecialWorkspaceGlyph?
   let loaded: NSImage?
 
   @MainActor init(_ workspace: Workspace) {
     icon = workspace.workspaceIcon
+    glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
     loaded = TwinWorkspaceIcon.loadedImage(icon)
   }
 }
