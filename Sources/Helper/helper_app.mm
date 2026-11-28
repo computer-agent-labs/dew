@@ -15,6 +15,7 @@
 //   "dew.hz" at each frame attach and change
 // - Chromium patch 0026's native form signal, on while a page here runs Dew's field scripts → window.dew.nativeFormSignal
 #include "helper_app.h"
+#include "../DewEngine/Internal/DewPatchExports.h"
 
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -326,10 +327,11 @@ bool SkipScript(const std::string& name) {
   return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
 }
 
-// A Dew export of the loaded CEF framework (nullptr if it has none), and how the lookup went in `lookup`.
-void* FrameworkExport(const char* symbol, std::string& lookup) {
+// A Dew export of the loaded CEF framework by its name without the prefix (dew::PatchExport; nullptr if it has
+// none), and how the lookup went in `lookup`.
+void* FrameworkExport(const char* name, std::string& lookup) {
   // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
-  // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+  // the engine does for the other Dew patch exports (DewRequests.mm's FrameworkHandle). Only the framework binary
   // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
   // that image (no such export) would come first in dyld's list. If a no-load reopen gives no handle, a plain reopen
   // with the library loader's own flags, which finds the loaded image.
@@ -363,7 +365,7 @@ void* FrameworkExport(const char* symbol, std::string& lookup) {
       continue;
     }
     dlerror();
-    if (void* found = dlsym(handle, symbol)) {
+    if (void* found = dew::PatchExport(handle, name)) {
       lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
                                                                           : "found by a no-load reopen") +
                (skipped.empty() ? "" : "; skipped before it: " + skipped);
@@ -386,7 +388,7 @@ constexpr char kMsgMainFrameRate[] = "dew.hz";
 void SetMainFrameFullRate(bool full_rate) {
   static const MainFrameFullRateFn fn = [] {
     std::string lookup;
-    return reinterpret_cast<MainFrameFullRateFn>(FrameworkExport("dew_main_frame_full_rate_v1", lookup));
+    return reinterpret_cast<MainFrameFullRateFn>(FrameworkExport("main_frame_full_rate_v1", lookup));
   }();
   if (fn) {
     fn(full_rate ? 1 : 0);
@@ -462,7 +464,7 @@ NativeFormSignalFn NativeFormSignalExport() {
       return nullptr;
     }
     // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
-    // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+    // the engine does for the other Dew patch exports (DewRequests.mm's FrameworkHandle). Only the framework binary
     // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
     // that image (no such export) would come first in dyld's list (seen in a release engine: the old first-match lookup found
     // nothing, so no page got the flag). If a no-load reopen gives no handle, a plain reopen with the library
@@ -497,12 +499,14 @@ NativeFormSignalFn NativeFormSignalExport() {
         continue;
       }
       dlerror();
-      auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
+      auto found = reinterpret_cast<NativeFormSignalFn>(dew::PatchExport(handle, "native_form_signal_v1"));
       if (found) {
-        NativeFormSignalV2Export() = reinterpret_cast<NativeFormSignalV2Fn>(dlsym(handle, "dew_native_form_signal_v2"));
-        NativeFormSignalV3Export() = reinterpret_cast<NativeFormSignalV3Fn>(dlsym(handle, "dew_native_form_signal_v3"));
+        NativeFormSignalV2Export() =
+            reinterpret_cast<NativeFormSignalV2Fn>(dew::PatchExport(handle, "native_form_signal_v2"));
+        NativeFormSignalV3Export() =
+            reinterpret_cast<NativeFormSignalV3Fn>(dew::PatchExport(handle, "native_form_signal_v3"));
         NativeFormSignalV2StatsExport() =
-            reinterpret_cast<NativeFormSignalV2StatsFn>(dlsym(handle, "dew_native_form_signal_v2_stats"));
+            reinterpret_cast<NativeFormSignalV2StatsFn>(dew::PatchExport(handle, "native_form_signal_v2_stats"));
         lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
                                                                             : "found by a no-load reopen") +
                  (skipped.empty() ? "" : "; skipped before it: " + skipped);
@@ -540,7 +544,7 @@ CaptureMediaHookFn CaptureMediaHookExport() {
       if (!handle) {
         continue;
       }
-      if (auto found = reinterpret_cast<CaptureMediaHookFn>(dlsym(handle, "dew_capture_media_hook_v1"))) {
+      if (auto found = reinterpret_cast<CaptureMediaHookFn>(dew::PatchExport(handle, "capture_media_hook_v1"))) {
         return found;
       }
     }
@@ -1922,7 +1926,7 @@ bool NativePasskeyGateActive() {
       return false;
     }
     std::string lookup;
-    return FrameworkExport("dew_native_passkey_gate_v1", lookup) != nullptr;
+    return FrameworkExport("native_passkey_gate_v1", lookup) != nullptr;
   }();
   return active;
 }

@@ -459,6 +459,11 @@ static NSDictionary* CEFInfoDictionary() {
   return cached;
 }
 
+// A Dew patch's switch: dew-NAME.
+static std::string PatchSwitch(const char* name) {
+  return std::string("dew-") + name;
+}
+
 // Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
 NSArray<NSString*>* ChromiumPatches() {
   id v = CEFInfoDictionary()[@"DewChromiumPatches"];
@@ -500,7 +505,8 @@ class App : public CefApp, public CefBrowserProcessHandler {
                                             g_mainFrameFullRate.load(std::memory_order_relaxed) ? "1" : "0");
       }
       if (g_blockHiddenAutoplay.load(std::memory_order_relaxed)) {
-        command_line->AppendSwitch("dew-block-hidden-autoplay");
+        static const std::string blockSwitch = PatchSwitch("block-hidden-autoplay");
+        command_line->AppendSwitch(blockSwitch);
       }
     }
     if (!LaunchMarksOn()) {
@@ -701,9 +707,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
           dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0);
     }
     std::string enabled = "ExtensionServiceWorkerVoter";
+    // Patch 0016's feature.
+    const std::string leaseFeature = "DewExtensionLease";
+    // Whether the engine has the patches' exports (patch 0009's marker, in every release engine).
+    Log("engine: patch exports %s", dew::EngineExport("page_discard_supported") ? "dew_" : "none");
     NSDictionary<NSString*, NSString*>* env = NSProcessInfo.processInfo.environment;
     if (ExtensionLease().lease && ![env[@"DEW_ENGINE_EXTENSION_BROAD_VOTER"] isEqualToString:@"1"]) {
-      enabled = "DewExtensionLease";
+      enabled = leaseFeature;
       const NSInteger seconds = env[@"DEW_ENGINE_EXTENSION_LEASE_SECONDS"].integerValue;
       if (seconds >= 1 && seconds <= 60) {
         enabled += ":seconds/" + std::to_string(seconds);
@@ -861,8 +871,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (dew::HiddenGpuEvictExported() && !getenv("DEW_ENGINE_NO_GPU_EVICT")) {
       const char* customArgs = getenv("DEW_ENGINE_GPU_EVICT_ARGS");
       const std::string evictArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,10");
-      if (!command_line->HasSwitch("dew-evict-hidden-gpu")) {
-        command_line->AppendSwitchWithValue("dew-evict-hidden-gpu", evictArgs);
+      const std::string evictSwitch = PatchSwitch("evict-hidden-gpu");
+      if (!command_line->HasSwitch(evictSwitch)) {
+        command_line->AppendSwitchWithValue(evictSwitch, evictArgs);
       }
       for (const char* feature : {"HideDelegatedFrameHostMac", "NotifyCompositorOfWindowVisibilityOnMacOs",
                                   "VizBufferQueueDiscardOnVisibilityChange"}) {
@@ -870,7 +881,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
           enabled += std::string(enabled.empty() ? "" : ",") + feature;
         }
       }
-      const std::string effectiveArgs = command_line->GetSwitchValue("dew-evict-hidden-gpu").ToString();
+      const std::string effectiveArgs = command_line->GetSwitchValue(evictSwitch).ToString();
       Log("engine: hidden GPU frame eviction on (patch 0036, args=%s)", effectiveArgs.c_str());
     }
     // Upstream Chromium 158 idle throttling & background memory reclamation: shorten hidden-while-loading grace from
@@ -960,19 +971,21 @@ class App : public CefApp, public CefBrowserProcessHandler {
         !getenv("DEW_ENGINE_NO_PARK_COMPOSITOR")) {
       const char* customArgs = getenv("DEW_ENGINE_PARK_COMPOSITOR_ARGS");
       const std::string parkArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,12");
-      if (!command_line->HasSwitch("dew-park-hidden-compositor")) {
-        command_line->AppendSwitchWithValue("dew-park-hidden-compositor", parkArgs);
+      const std::string parkSwitch = PatchSwitch("park-hidden-compositor");
+      if (!command_line->HasSwitch(parkSwitch)) {
+        command_line->AppendSwitchWithValue(parkSwitch, parkArgs);
       }
       Log("engine: hidden compositor parking on (patch 0041, args=%s)",
-          command_line->GetSwitchValue("dew-park-hidden-compositor").ToString().c_str());
+          command_line->GetSwitchValue(parkSwitch).ToString().c_str());
     }
     // Chromium patch 0042: keep Dew's no-gesture autoplay on visible foreground tabs while blocking hidden background
     // tabs from autoplaying media/AudioContext and exempting themselves from background throttling & E-core QoS.
     // Gated on the engine export. Kill switch: DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY=1.
     if (dew::BlockHiddenAutoplayExported() && !getenv("DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY")) {
       g_blockHiddenAutoplay.store(true, std::memory_order_relaxed);
-      if (!command_line->HasSwitch("dew-block-hidden-autoplay")) {
-        command_line->AppendSwitch("dew-block-hidden-autoplay");
+      const std::string blockSwitch = PatchSwitch("block-hidden-autoplay");
+      if (!command_line->HasSwitch(blockSwitch)) {
+        command_line->AppendSwitch(blockSwitch);
       }
       Log("engine: hidden autoplay blocking on (patch 0042)");
     }
@@ -992,7 +1005,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
       auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
-      NSString* mode = on("DewExtensionLease") ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
+      NSString* mode = on(leaseFeature) ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
       SetExtensionPriorityMode(mode);
       Log("engine: extension priority %s", mode.UTF8String);
     }
@@ -1529,7 +1542,7 @@ void DewActivateApp(void) {
   // becomes it before Chromium's service starts, and Chromium shares it (see DewEngineSettings).
   if (settings.notificationCenterDelegate) {
     void* handle = dew::FrameworkImage();
-    if (handle && dlsym(handle, "dew_mac_notifications_un_v1")) {
+    if (handle && dew::EngineExport(handle, "mac_notifications_un_v1")) {
       UNUserNotificationCenter.currentNotificationCenter.delegate = settings.notificationCenterDelegate;
       dew::g_siteNotificationsUseUN = true;
       dew::Log("notifications: sites' banners through UNUserNotificationCenter (patch 0038), app delegate installed");

@@ -4184,7 +4184,7 @@ using PageWidthFitZoom = bool (*)(int, double, void (*)(int, bool));
 
 static PageWidthFitZoom PageWidthFitExport() {
   static auto setter = reinterpret_cast<PageWidthFitZoom>(
-      dlsym(dew::FrameworkImage(), "dew_page_fit_zoom_v1"));
+      dew::EngineExport(dew::FrameworkImage(), "page_fit_zoom_v1"));
   return setter;
 }
 

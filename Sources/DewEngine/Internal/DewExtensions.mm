@@ -62,11 +62,13 @@ static const SidePanelExports& SidePanelPatch() {
     if (!handle) {
       return e;
     }
-    e.setHandlers = (void (*)(void (*)(int, int, const char*, int), void (*)(const char*, int)))dlsym(
-        handle, "dew_extension_side_panel_set_handlers");
-    e.options = (int (*)(int, const char*, char*, size_t, int*))dlsym(handle, "dew_extension_side_panel_options");
-    e.opensOnAction = (int (*)(int, const char*))dlsym(handle, "dew_extension_side_panel_opens_on_action");
-    e.didChange = (bool (*)(int, const char*, int, const char*, bool))dlsym(handle, "dew_extension_side_panel_did_change");
+    e.setHandlers = (void (*)(void (*)(int, int, const char*, int), void (*)(const char*, int)))
+        dew::EngineExport(handle, "extension_side_panel_set_handlers");
+    e.options = (int (*)(int, const char*, char*, size_t, int*))
+        dew::EngineExport(handle, "extension_side_panel_options");
+    e.opensOnAction = (int (*)(int, const char*))dew::EngineExport(handle, "extension_side_panel_opens_on_action");
+    e.didChange = (bool (*)(int, const char*, int, const char*, bool))
+        dew::EngineExport(handle, "extension_side_panel_did_change");
     if (!e.setHandlers || !e.options || !e.opensOnAction || !e.didChange) {
       e = SidePanelExports();
     }
@@ -1357,7 +1359,7 @@ void InstallExtensionPopupHandler() {
 bool ExtensionsSeePrivatePages() {
   static const bool sees = [] {
     void* image = FrameworkImage();
-    const bool found = image && dlsym(image, "dew_extension_private_pages_v1");
+    const bool found = image && dew::EngineExport(image, "extension_private_pages_v1");
     Log("extensions: %s", found ? "allowed in incognito, they see private pages (patch 0052)"
                                 : "private pages are hidden from Chrome's tabs and windows APIs (no patch 0052)");
     return found;

@@ -769,7 +769,8 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
   }
   // Pending patch 0024: a host that only allows secure connections (HSTS) gets no way past the error, as in Chrome.
   // Without the export, every error can be continued past, as before.
-  static const auto isStrict = reinterpret_cast<bool (*)()>(dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1"));
+  static const auto isStrict = reinterpret_cast<bool (*)()>(
+      dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1"));
   const BOOL strict = isStrict && isStrict();
   // The certificate the warning shows: Continue anyway lets through only that one (`TabRuntime.answerCertificateQuestion`).
   NSData* der = nil;

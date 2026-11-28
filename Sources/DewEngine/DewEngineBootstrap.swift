@@ -183,8 +183,7 @@ public enum DewEngineBootstrap {
   @MainActor public static func setForeignLayoutBurstLimitForTesting(_ limit: Int) { DewEngineCore.setForeignLayoutBurstLimitForTesting(limit) }
   /// The app's notification centre delegate (its own notifications'), shared with Chromium's on an engine with patch
   /// 0038 (`EngineOptions.systemNotifications`). It must answer `-dew_addChromiumNotificationDelegate:` and
-  /// `-dew_removeChromiumNotificationDelegate:` and pass on the responses for Chromium's notifications. Set before
-  /// `start`.
+  /// `-dew_removeChromiumNotificationDelegate:` and pass on the responses for Chromium's notifications. Set before `start`.
   @MainActor public static var notificationCenterDelegate: (any NSObjectProtocol & UNUserNotificationCenterDelegate)?
   /// Chromium posts sites' banners through UNUserNotificationCenter this run (patch 0038, app delegate installed).
   @MainActor public static var siteNotificationsUseUserNotifications: Bool { DewEngineCore.siteNotificationsUseUserNotifications() }

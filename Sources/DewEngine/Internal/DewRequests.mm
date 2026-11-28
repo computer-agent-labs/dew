@@ -1,5 +1,6 @@
 // Value objects and one-shot request objects bridging CEF callbacks to the app.
 #import "DewInternal.h"
+#include "DewPatchExports.h"
 
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -43,10 +44,10 @@ const DownloadDangerExports& DangerExports() {
   static const DownloadDangerExports exports = [] {
     DownloadDangerExports e;
     if (void* handle = FrameworkHandle()) {
-      e.guid = (bool (*)(int, uint32_t, char*, size_t))dlsym(handle, "dew_download_guid");
-      e.dangerType = (int (*)(const char*))dlsym(handle, "dew_download_danger_type");
-      e.keep = (bool (*)(const char*))dlsym(handle, "dew_download_keep_dangerous");
-      e.info = (bool (*)(const char*, int64_t*))dlsym(handle, "dew_download_info");
+      e.guid = (bool (*)(int, uint32_t, char*, size_t))dew::EngineExport(handle, "download_guid");
+      e.dangerType = (int (*)(const char*))dew::EngineExport(handle, "download_danger_type");
+      e.keep = (bool (*)(const char*))dew::EngineExport(handle, "download_keep_dangerous");
+      e.info = (bool (*)(const char*, int64_t*))dew::EngineExport(handle, "download_info");
     }
     return e;
   }();
@@ -60,6 +61,14 @@ void* FrameworkImage() {
   return FrameworkHandle();
 }
 
+void* EngineExport(void* image, const char* name) {
+  return PatchExport(image, name);
+}
+
+void* EngineExport(const char* name) {
+  return PatchExport(FrameworkHandle(), name);
+}
+
 bool DownloadDangerSupported() {
   return DangerExports().guid && DangerExports().dangerType && DangerExports().keep && DangerExports().info;
 }
@@ -67,7 +76,7 @@ bool DownloadDangerSupported() {
 bool OffTheRecordOfProfileSupported() {
   static const bool supported = [] {
     void* handle = FrameworkHandle();
-    auto fn = handle ? (bool (*)())dlsym(handle, "dew_off_the_record_of_profile_supported") : nullptr;
+    auto fn = handle ? (bool (*)())dew::EngineExport(handle, "off_the_record_of_profile_supported") : nullptr;
     return fn && fn();
   }();
   return supported;
@@ -76,7 +85,7 @@ bool OffTheRecordOfProfileSupported() {
 bool MainFrameFullRateExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_main_frame_full_rate_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "main_frame_full_rate_v1") != nullptr;
   }();
   return exported;
 }
@@ -84,7 +93,7 @@ bool MainFrameFullRateExported() {
 bool HiddenGpuEvictExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_hidden_gpu_evict_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "hidden_gpu_evict_v1") != nullptr;
   }();
   return exported;
 }
@@ -92,7 +101,7 @@ bool HiddenGpuEvictExported() {
 bool ParkHiddenCompositorExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_park_hidden_compositor_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "park_hidden_compositor_v1") != nullptr;
   }();
   return exported;
 }
@@ -101,7 +110,7 @@ void ReclaimBrowserMemoryIfSupported() {
   using ReclaimFn = void (*)(void);
   static const ReclaimFn fn = []() -> ReclaimFn {
     void* handle = FrameworkHandle();
-    return handle ? reinterpret_cast<ReclaimFn>(dlsym(handle, "dew_reclaim_browser_memory_v1")) : nullptr;
+    return handle ? reinterpret_cast<ReclaimFn>(dew::EngineExport(handle, "reclaim_browser_memory_v1")) : nullptr;
   }();
   if (fn) {
     fn();
@@ -111,7 +120,7 @@ void ReclaimBrowserMemoryIfSupported() {
 bool BlockHiddenAutoplayExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_block_hidden_autoplay_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "block_hidden_autoplay_v1") != nullptr;
   }();
   return exported;
 }
@@ -121,7 +130,8 @@ using PumpScheduleUsSetterFn = int (*)(void (*)(int64_t));
 static PumpScheduleUsSetterFn PumpScheduleUsSetter() {
   static const PumpScheduleUsSetterFn fn = []() -> PumpScheduleUsSetterFn {
     void* handle = FrameworkHandle();
-    return handle ? reinterpret_cast<PumpScheduleUsSetterFn>(dlsym(handle, "dew_set_pump_schedule_us_v1")) : nullptr;
+    return handle ? reinterpret_cast<PumpScheduleUsSetterFn>(
+        dew::EngineExport(handle, "set_pump_schedule_us_v1")) : nullptr;
   }();
   return fn;
 }
@@ -138,7 +148,7 @@ bool InstallPumpScheduleUs(void (*_Nullable fn)(int64_t delay_us)) {
 bool NativeMediaHookExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_capture_media_hook_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "capture_media_hook_v1") != nullptr;
   }();
   return exported;
 }
@@ -149,7 +159,7 @@ static ReleaseGlobalRequestContextFn ReleaseGlobalRequestContextSymbol() {
   static const ReleaseGlobalRequestContextFn fn = []() -> ReleaseGlobalRequestContextFn {
     void* handle = FrameworkHandle();
     return handle ? reinterpret_cast<ReleaseGlobalRequestContextFn>(
-                        dlsym(handle, "dew_release_global_request_context_v1"))
+                        dew::EngineExport(handle, "release_global_request_context_v1"))
                   : nullptr;
   }();
   return fn;
@@ -167,7 +177,7 @@ bool ReleaseGlobalRequestContext() {
 bool NativePasskeyGateExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_native_passkey_gate_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "native_passkey_gate_v1") != nullptr;
   }();
   return exported;
 }
@@ -177,7 +187,7 @@ using CopySurfaceRegionFn = bool (*)(int, int, int, int, int, int, int, int, voi
 static CopySurfaceRegionFn CopySurfaceRegionSymbol() {
   static const CopySurfaceRegionFn fn = []() -> CopySurfaceRegionFn {
     void* handle = FrameworkHandle();
-    return handle ? reinterpret_cast<CopySurfaceRegionFn>(dlsym(handle, "dew_copy_surface_region_v1")) : nullptr;
+    return handle ? reinterpret_cast<CopySurfaceRegionFn>(dew::EngineExport(handle, "copy_surface_region_v1")) : nullptr;
   }();
   return fn;
 }
@@ -214,9 +224,9 @@ static const AllowOnceExports& AllowOnce() {
   static const AllowOnceExports exports = [] {
     AllowOnceExports e;
     if (void* handle = FrameworkHandle()) {
-      e.prompt = (int (*)(uint64_t))dlsym(handle, "dew_permission_prompt_allow_once_v1");
-      e.mediaGrant = (int (*)(int, const char*, uint32_t))dlsym(handle, "dew_media_allow_once_v1");
-      e.mediaGranted = (int (*)(int, const char*))dlsym(handle, "dew_media_allowed_once_v1");
+      e.prompt = (int (*)(uint64_t))dew::EngineExport(handle, "permission_prompt_allow_once_v1");
+      e.mediaGrant = (int (*)(int, const char*, uint32_t))dew::EngineExport(handle, "media_allow_once_v1");
+      e.mediaGranted = (int (*)(int, const char*))dew::EngineExport(handle, "media_allowed_once_v1");
     }
     if (!e.prompt || !e.mediaGrant || !e.mediaGranted) {
       e = AllowOnceExports();
@@ -265,7 +275,7 @@ DewMediaKinds MediaAllowedOnce(CefRefPtr<CefBrowser> browser, const std::string&
 bool NativeFormSignalExported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_native_form_signal_v1") != nullptr;
+    return handle && dew::EngineExport(handle, "native_form_signal_v1") != nullptr;
   }();
   return exported;
 }
@@ -273,7 +283,7 @@ bool NativeFormSignalExported() {
 bool NativeFormSignalV2Exported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_native_form_signal_v2") != nullptr;
+    return handle && dew::EngineExport(handle, "native_form_signal_v2") != nullptr;
   }();
   return exported;
 }
@@ -281,7 +291,7 @@ bool NativeFormSignalV2Exported() {
 bool NativeFormSignalV3Exported() {
   static const bool exported = [] {
     void* handle = FrameworkHandle();
-    return handle && dlsym(handle, "dew_native_form_signal_v3") != nullptr;
+    return handle && dew::EngineExport(handle, "native_form_signal_v3") != nullptr;
   }();
   return exported;
 }
@@ -321,10 +331,10 @@ const PageDiscardExports& PageDiscard() {
     if (!handle) {
       return e;
     }
-    e.supported = (bool (*)())dlsym(handle, "dew_page_discard_supported");
-    e.discard = (int (*)(int))dlsym(handle, "dew_page_discard");
-    e.wasDiscarded = (int (*)(int))dlsym(handle, "dew_page_was_discarded");
-    e.loadIfNecessary = (bool (*)(int))dlsym(handle, "dew_page_load_if_necessary");
+    e.supported = (bool (*)())dew::EngineExport(handle, "page_discard_supported");
+    e.discard = (int (*)(int))dew::EngineExport(handle, "page_discard");
+    e.wasDiscarded = (int (*)(int))dew::EngineExport(handle, "page_was_discarded");
+    e.loadIfNecessary = (bool (*)(int))dew::EngineExport(handle, "page_load_if_necessary");
     if (!e.supported || !e.discard || !e.wasDiscarded || !e.loadIfNecessary) {
       e = PageDiscardExports();
     }
@@ -340,8 +350,8 @@ const PopupsInPageExports& PopupsInPage() {
     if (!handle) {
       return e;
     }
-    e.hold = (int (*)(int))dlsym(handle, "dew_popups_in_page_hold");
-    e.release = (void (*)(int))dlsym(handle, "dew_popups_in_page_release");
+    e.hold = (int (*)(int))dew::EngineExport(handle, "popups_in_page_hold");
+    e.release = (void (*)(int))dew::EngineExport(handle, "popups_in_page_release");
     if (!e.hold || !e.release) {
       e = PopupsInPageExports();
     }
@@ -365,8 +375,8 @@ const ExtensionLeaseExports& ExtensionLease() {
     if (!handle) {
       return e;
     }
-    e.lease = (int (*)(int))dlsym(handle, "dew_extension_lease_v1");
-    e.state = (bool (*)(int*, int*))dlsym(handle, "dew_extension_lease_state_v1");
+    e.lease = (int (*)(int))dew::EngineExport(handle, "extension_lease_v1");
+    e.state = (bool (*)(int*, int*))dew::EngineExport(handle, "extension_lease_state_v1");
     if (!e.lease || !e.state) {
       e = ExtensionLeaseExports();
     }
@@ -379,7 +389,7 @@ const PageContentExports& PageContent() {
   static const PageContentExports exports = [] {
     PageContentExports e;
     if (void* handle = FrameworkHandle()) {
-      e.get = (decltype(e.get))dlsym(handle, "dew_page_content");
+      e.get = (decltype(e.get))dew::EngineExport(handle, "page_content");
     }
     return e;
   }();
@@ -393,11 +403,11 @@ const ExtensionClickExports& ExtensionClickPatch() {
     if (!handle) {
       return e;
     }
-    e.setPopupHandler = (void (*)(bool (*)(int, int, const char*, const char*)))dlsym(
-        handle, "dew_extension_action_set_popup_handler");
-    e.popupShown = (bool (*)(int, bool))dlsym(handle, "dew_extension_action_popup_shown");
-    e.run = (int (*)(int, const char*))dlsym(handle, "dew_extension_action_run");
-    e.popupURL = (bool (*)(int, const char*, char*, size_t))dlsym(handle, "dew_extension_action_popup_url");
+    e.setPopupHandler = (void (*)(bool (*)(int, int, const char*, const char*)))
+        dew::EngineExport(handle, "extension_action_set_popup_handler");
+    e.popupShown = (bool (*)(int, bool))dew::EngineExport(handle, "extension_action_popup_shown");
+    e.run = (int (*)(int, const char*))dew::EngineExport(handle, "extension_action_run");
+    e.popupURL = (bool (*)(int, const char*, char*, size_t))dew::EngineExport(handle, "extension_action_popup_url");
     if (!e.setPopupHandler || !e.popupShown || !e.run || !e.popupURL) {
       e = ExtensionClickExports();
     }
@@ -413,9 +423,9 @@ const ExtensionActionExports& ExtensionAction() {
     if (!handle) {
       return e;
     }
-    e.setCallback = (decltype(e.setCallback))dlsym(handle, "dew_extension_action_set_callback");
-    e.watch = (decltype(e.watch))dlsym(handle, "dew_extension_action_watch");
-    e.state = (decltype(e.state))dlsym(handle, "dew_extension_action_state");
+    e.setCallback = (decltype(e.setCallback))dew::EngineExport(handle, "extension_action_set_callback");
+    e.watch = (decltype(e.watch))dew::EngineExport(handle, "extension_action_watch");
+    e.state = (decltype(e.state))dew::EngineExport(handle, "extension_action_state");
     if (!e.setCallback || !e.watch || !e.state) {
       e = ExtensionActionExports();
     }

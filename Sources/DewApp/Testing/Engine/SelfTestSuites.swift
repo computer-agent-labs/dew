@@ -467,6 +467,7 @@ extension SelfTestRunner {
           "result=\(notif ?? "nil") canAllowOnce=\(notifOnce) log=\(harness.permissionLog)")
     // With `--system-notifications` (macOS's notifications, off in test launches): sites' banners through
     // UNUserNotificationCenter beside Dew's own (patch 0038).
+    notificationDelegateSelectorChecks()
     if harness.options.passthroughSwitches["system-notifications"] != nil { await siteBannerChecks(t) }
     // Chrome's permission page buttons are off (Google Meet's <usermedia>): an Allow through the CEF prompt aborted the app.
     let elements = await eval(t.handle, "['usermedia', 'camera', 'microphone', 'geolocation'].map(n => document.createElement(n).constructor.name).join()")
