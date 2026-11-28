@@ -258,6 +258,29 @@ final class DewPopover: NSObject {
       place()
     }
   }
+  /// `followTheme`'s watch on the theme, while the popover lives.
+  private var themeWatch: TwinObservation?
+
+  /// Today's `dewPopover` takes its anchor's light or dark on every update (`DewPopoverAnchor.update`) and its content
+  /// reads the theme again, so a popover open while the theme changes (light and dark, Magic's colours from the page's
+  /// picture) takes the new look at once. The twin's sites set the look as they show; this keeps it the theme's from now
+  /// on (`appearance`, Increase Contrast's variant where `highContrast` and the Mac asks for it), and runs `changed` after
+  /// each change of the theme, for the site's own fill.
+  func followTheme(_ app: AppState, highContrast: Bool = false, changed: (@MainActor () -> Void)? = nil) {
+    appearance = Self.themeAppearance(dark: TwinPaletteColors(app.palette).resolvedColorScheme == .dark, highContrast: highContrast)
+    themeWatch = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      let now = Self.themeAppearance(dark: colors.resolvedColorScheme == .dark, highContrast: highContrast)
+      if self.appearance?.name != now?.name { self.appearance = now }
+      changed?()
+    }
+  }
+
+  private static func themeAppearance(dark: Bool, highContrast: Bool) -> NSAppearance? {
+    let contrast = highContrast && NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    return NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua))
+  }
+
   /// From `show` until it has closed (through its closing fade).
   private(set) var isShown = false
   /// Its window while it shows.
@@ -1209,6 +1232,19 @@ enum TwinPopoverFill {
     frameView.wantsLayer = true
     if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
     if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+
+  /// `popoverFill(palette.background)`: the theme's background at the frame's glass fill on `frameView` (the content's
+  /// superview), over the tip too, in `appearance` (the popover's own, set this turn; nil: the frame view's).
+  static func theme(_ app: AppState, on frameView: NSView?, appearance: NSAppearance? = nil) {
+    guard let frameView else { return }
+    frameView.wantsLayer = true
+    let appearance = appearance ?? frameView.effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let opacity: Double
+    if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+    let color = app.palette.background.opacity(opacity).cgColor(in: appearance)
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
   }
 
   /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.
