@@ -404,6 +404,9 @@ final class DewSyncSuites: E2ESuiteProvider {
         sync.setAutoSync([], showNotification: false)
       }
 
+      // D, then Z while the close is on its way up (DewSyncUndoCloseTests.swift).
+      Self.addUndoCloseTests(s)
+
       s.test("cookies opt-out: queued sets stay local past 10 seconds and resume only when enabled",
              requires: [.fixtures, .realEngine]) { ctx in
         try Self.refusePrivateRun(ctx)

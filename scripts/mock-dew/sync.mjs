@@ -8,6 +8,8 @@
 //                                      account had and the session hasn't becomes a tombstone (→ {seq, records, tabs})
 //   GET  /__mock/planted?email=E       {dump (the session planted last, or null), downloads (pulls that brought records)}
 //   GET  /__mock/presets               the preset names
+//   POST /__mock/hold-pushes           {email, ms}: this Mac's pushes are merged at once and answered `ms` later (0: at
+//                                      once again), as a slow network leaves a push on its way while the person goes on
 //
 // `/v1/sync/records` merges like the server: per field the later time wins (equal: the larger device id), tombstones,
 // a whole record made after its delete comes back, epochs bumped by DELETE /v1/sync. A change that's too large (16 KB, a
@@ -137,6 +139,8 @@ export function createSyncRoutes(ctx) {
     if (m === 'POST' && path === '/v1/sync/records') {
       const user = ctx.requireUser(req, res); if (!user) return;
       const out = livePush(user, body());
+      const hold = live(user).holdPushesMs || 0;
+      if (hold > 0) await new Promise((resolve) => setTimeout(resolve, hold));
       return sendJSON(res, out.status, out.body);
     }
     if (m === 'GET' && path === '/v1/sync/records') {
@@ -170,6 +174,13 @@ export function createSyncRoutes(ctx) {
         const out = livePush(user, {deviceId: b.deviceId || 'mock-other-mac', after: 0, changes: b.changes || []});
         return sendJSON(res, out.status, out.body);
       }
+    }
+    if (path === '/__mock/hold-pushes' && m === 'POST') {
+      const b = body();
+      const user = state.users.get(String(b.email || '').toLowerCase());
+      if (!user) return sendJSON(res, 404, {error: 'no such user'});
+      live(user).holdPushesMs = Math.max(0, Number(b.ms) || 0);
+      return sendJSON(res, 200, {ok: true, ms: live(user).holdPushesMs});
     }
     if (path === '/__mock/presets' && m === 'GET') return sendJSON(res, 200, {presets: PRESETS});
     if (path === '/__mock/planted' && m === 'GET') {
