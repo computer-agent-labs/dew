@@ -81,6 +81,15 @@
     Two kinds keep it: words the person finishes, a question's start ("How do I…"), and a list that goes on
     ("Search by website, username, label…").
 
+15. Every clear-glass site is listed with its reason: a setting of `maxGlassOverDesktop` or `maxGlassOverFrostedUnderlay`
+   that isn't a literal `false` (an `.environment(…)` over several lines too, an assignment, an argument), and in the
+   AppKit app `overDesktop` / `maxGlassOverDesktop` / `overFrostedUnderlay` and a `.clear` kind made outside the glass's
+   own choice. The lists (CLEAR_OVER_THE_FRAME and the rest, below) hold the file, the type the site sits in and how many
+   sites that type has, so a new site, even in a listed file, is a choice made there; a site over Dew's own content lays
+   a `MaxGlassFrameUnderlay` under itself. Comments and strings aren't sites. Was MaxGlassClearGlassListTests and
+   MaxGlassClearGlassListTwinTests, whose scanners this ports rule for rule. The lists are this checkout's, so checked
+   for its own root only.
+
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
@@ -559,6 +568,247 @@ def animated_panel_writes(rel, lines):
     return found
 
 
+# 14. Clear glass, site by site. Our glass is clear where it's marked `maxGlassOverDesktop` (`MaxGlassModifier`; the
+# AppKit app's `overDesktop`, `TwinMaxGlassView`) in a window lying over the desktop picture: only its fill is drawn, and
+# whatever Dew draws under it reads through at 35 % (light) / 15 % (dark). That's right only where nothing but the frame
+# (or the desktop) can ever be under it. Over Dew's own rows or pages the surface lays the frame's own picture under
+# itself first (`MaxGlassFrameUnderlay`; without it the open workspace row lets the page rows read
+# through) and is clear only where that underlay can show (`MaxGlassFrameUnderlay.canShow`), live glass otherwise.
+# Every site is listed below: (file from Sources, the type it sits in, nested types joined by ".") → (how many sites
+# that type has, why). A new site, even in a file already listed, is a choice made here (a per-file string match
+# would let multiline, conditional and second sites through). On screen: the E2E
+# `glass legibility:` table (UIGlassLegibilityTests), in both apps.
+
+# Today's app (every Sources file outside DewTwin*): sites with only the frame (or the desktop) under their clear glass.
+CLEAR_OVER_THE_FRAME = {
+    ("DewApp/Shell/RootView.swift", "RootView"): (1, "the frame itself, the window's bottom layer"),
+    ("DewApp/Account/SignInCard.swift", "SignInCard"): (1, "the sign-in card is the window, right on the desktop"),
+    ("DewApp/Onboarding/SetupPieces.swift", "SetupCard"): (1, "the setup card is the window, right on the desktop"),
+    ("DewApp/Content/NewPage/NewPageBackgroundView.swift", "IncognitoNewPageView"):
+        (1, "the incognito new page: the page card's own background, on the frame"),
+    ("DewApp/Sidebar/Rows/Embossed.swift", "EmbossedCardBackground"):
+        (1, "the sidebar's cards (update, crash note, now playing): laid in the column, they push the list up; in a "
+            "mini-window there's no picture, so live"),
+    ("DewApp/Sidebar/WorkspaceRow/WorkspaceRowTitleView.swift", "WorkspaceTitleBubbleArtwork"):
+        (1, "the workspace title's circle, round its own icon in the title row"),
+    ("DewApp/Updates/UpdateReadyCard.swift", "EmbossedGlassCircle"): (1, "the update card's arrow, on the card"),
+}
+# Sites that float over Dew's content yet may be clear, because their surface lays the frame's own picture under itself
+# (`MaxGlassFrameUnderlay()` in the file) and is clear only where it can show (`MaxGlassFrameUnderlay.canShow(`).
+CLEAR_OVER_ITS_UNDERLAY = {
+    ("DewApp/Sidebar/WorkspaceRow/WorkspaceRowView.swift", "WorkspaceRowRestBackground"):
+        (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
+}
+# Sites whose glass lies on the new page's frosted picture (`maxGlassOverFrostedUnderlay`) and so draws its fill alone.
+CLEAR_OVER_THE_FROSTED_PICTURE = {
+    ("DewApp/Sidebar/Rows/Embossed.swift", "EmbossedCardBackground"):
+        (1, "cards and chips on a frosted page (Agents' pages, a Dew Agent chat's tab): the picture under them is already "
+            "blurred 28 pt under its veil, and the transcript is masked clear before it reaches the composer (review "
+            "2026-11-25)"),
+}
+# The AppKit app (Sources/DewTwin, DewTwinCore): its glass is kind `.clear` where it's marked
+# `overDesktop` (or `maxGlassOverDesktop` on a `TwinPanelGlass`), or `overFrostedUnderlay`, or a `.clear` kind is made
+# outside the glass's own choice.
+TWIN_CLEAR_OVER_THE_FRAME = {
+    ("DewTwin/Shell/TwinFrameBackground.swift", "TwinFrameBackground"):
+        (2, "the frame itself and its focus glass, the window's bottom layer (today's RootView)"),
+    ("DewTwin/Shell/TwinContentPages.swift", "TwinIncognitoNewPage"):
+        (1, "the incognito new page: the page card's own background, on the frame"),
+    ("DewTwin/Group456/TwinSetupPieces.swift", "TwinSetupCard"):
+        (1, "the setup card is the window, right on the desktop (the shell is hidden under it)"),
+    ("DewTwin/Group456/TwinSignInIntro.swift", "TwinSignInIntroGlass"):
+        (2, "the sign-in card is the window, right on the desktop (its rest and its glass); its dark frost comes in over "
+            "the intro's ripple sheet only during the intro, which stays as it is"),
+    ("DewTwin/Sidebar/TwinUpdateReadyCard.swift", "TwinEmbossedCard"):
+        (2, "the sidebar's embossed cards (update, its restart circle, crash note): laid in the column, they push the list "
+            "up; in a mini-window there's no picture, so live. And over the new page's frosted picture "
+            "(`overFrostedUnderlay`: the Agents hub's cards and chips): the page under it is "
+            "blurred already, and the transcript is masked clear before the composer, so its fill alone (Reduce "
+            "Transparency keeps the flat colour)"),
+    ("DewTwin/Sidebar/TwinNowPlayingCard.swift", "TwinNowPlayingCard"): (1, "the player card, laid in the column under the list"),
+    ("DewTwin/Group2/TwinWorkspaceRowTitle.swift", "TwinWorkspaceRowTitle.Bubble"):
+        (1, "the workspace title's circle, round its own icon in the title row"),
+}
+TWIN_CLEAR_OVER_ITS_UNDERLAY = {
+    ("DewTwin/Group2/TwinWorkspaceRowView.swift", "TwinWorkspaceRowView.RestBackground"):
+        (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
+}
+# The glass's own machinery: not a surface, each read for what it passes on.
+TWIN_GLASS_MACHINERY = {
+    ("DewTwin/Support/TwinGlass.swift", "TwinMaxGlassView"):
+        (3, "the choice itself (`wanted`): no glass for --dew-glass=off, clear for a marked glass in a backed window, and "
+            "clear on a picture the page has already frosted (`overFrostedUnderlay`) unless Reduce Transparency is on"),
+    ("DewTwin/Shell/TwinPanelGlass.swift", "TwinPanelGlass"):
+        (1, "passes the panel's own maxGlassOverDesktop to its glass: its sites are the maxGlassOverDesktop sites listed here"),
+}
+TWIN_ROOTS = ("DewTwin/", "DewTwinCore/")
+
+
+# A comment, a multi-line string or a string, in the order ClearGlassScan.stripped looked for them at each place.
+SWIFT_TOKEN = re.compile(r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|"""[\s\S]*?(?:"""|\Z)|"(?:\\[\s\S]?|[^"\\\n])*(?:["\n]|\Z)')
+
+
+def stripped(text):
+    """`text` with its comments and the insides of its string literals blanked to spaces (newlines kept), so every
+    offset and line stays where it was."""
+    out, at = [], 0
+    for m in SWIFT_TOKEN.finditer(text):
+        start, end = m.span()
+        if text[start] == '"':  # a string keeps its quotes
+            start = start + 1
+            end = max(start, end - 1)
+        out.append(text[at:start])
+        out.append(re.sub(r"[^\n]", " ", text[start:end]))
+        at = end
+    out.append(text[at:])
+    return "".join(out)
+
+
+GLASS_DECLARATION = re.compile(r"\b(class|struct|enum|extension|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_.]*)")
+GLASS_NOT_TYPE_NAMES = {"func", "var", "let", "override", "final", "private", "public", "internal", "fileprivate", "static",
+                        "case", "open", "required", "convenience"}
+
+
+def glass_anchors(s):
+    """A function from an offset in `s` (stripped) to the types around it, outermost first, joined by "." ("(file)" at
+    the top level)."""
+    bodies = []
+    for m in GLASS_DECLARATION.finditer(s):
+        name = m.group(2)
+        if name in GLASS_NOT_TYPE_NAMES:
+            continue
+        start = s.find("{", m.end())
+        if start < 0:
+            continue
+        depth, k = 0, start
+        while k < len(s):
+            if s[k] == "{":
+                depth += 1
+            elif s[k] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            k += 1
+        bodies.append((start, k, name))
+    bodies.sort(key=lambda b: b[0])
+
+    def anchor(at):
+        names = [name for start, end, name in bodies if start < at < end]
+        return ".".join(names) if names else "(file)"
+    return anchor
+
+
+def clear_glass_sites(text, mark="maxGlassOverDesktop"):
+    """Today's app's sites of `mark` in Swift source, in order: (offset, anchor, form). A site is any setting of the
+    mark that isn't a literal `false`: `.environment(\\.<mark>, …)` (over several lines too), `….<mark> = …` (not `==`),
+    or `<mark>: …` as an argument (a property's type, `: Bool`, isn't one)."""
+    s = stripped(text)
+    anchor = glass_anchors(s)
+
+    def value(m):
+        return " ".join(m.group(1).split())
+
+    found = []
+    for pattern, form in ((r"\.environment\(\s*\\\." + mark + r"\s*,\s*([^)]*?)\s*\)", "environment {}"),
+                          (r"\b" + mark + r"\s*=(?!=)\s*([^\n;{}]*)", "= {}"),
+                          (r"\b" + mark + r"\s*:\s*([^\n,)]*)", ": {}")):
+        for m in re.finditer(pattern, s):
+            v = value(m)
+            if v == "false" or (form == ": {}" and v.startswith("Bool")):
+                continue
+            found.append((m.start(), anchor(m.start()), form.format(v)))
+    return sorted(found)
+
+
+TWIN_GLASS_ASSIGNMENT = re.compile(r"\b(overDesktop|maxGlassOverDesktop|overFrostedUnderlay)\s*=(?!=)\s*([^\n;{}]*)")
+TWIN_GLASS_LABEL = re.compile(r"\b(overDesktop|maxGlassOverDesktop)\s*:\s*([^\n,)]*)")
+TWIN_GLASS_KIND = re.compile(r"\bKind\s*\.\s*clear\b|\bkind\s*=\s*\.clear\b")
+TWIN_GLASS_RETURNED = re.compile(r"\breturn\s+\.clear\b")  # inside the glass itself: its choice of kind
+
+
+def twin_clear_glass_sites(text):
+    """The AppKit app's sites in Swift source, in order: (offset, anchor, form). `x.overDesktop = …` (not `==`, over
+    several lines too, `maxGlassOverDesktop` and `overFrostedUnderlay` too), `overDesktop: …` as an argument (a
+    parameter's type, `: Bool`, isn't one), a `.clear` kind named outright, and `return .clear` in `TwinMaxGlassView`."""
+    s = stripped(text)
+    anchor = glass_anchors(s)
+    found = []
+    for m in TWIN_GLASS_ASSIGNMENT.finditer(s):
+        v = m.group(2).strip()
+        if v != "false":
+            found.append((m.start(), anchor(m.start()), f"{m.group(1)} = {v}"))
+    for m in TWIN_GLASS_LABEL.finditer(s):
+        v = m.group(2).strip()
+        if v != "false" and not v.startswith("Bool"):
+            found.append((m.start(), anchor(m.start()), f"{m.group(1)}: {v}"))
+    for m in TWIN_GLASS_KIND.finditer(s):
+        found.append((m.start(), anchor(m.start()), "kind .clear"))
+    for m in TWIN_GLASS_RETURNED.finditer(s):
+        a = anchor(m.start())
+        if "TwinMaxGlassView" in a.split("."):
+            found.append((m.start(), a, "kind .clear"))
+    return sorted(found)
+
+
+def clear_glass(texts, lists=None):
+    """Rule 15 over `texts` ({path from Sources: text}, every .swift file): a site no list holds, a place whose count
+    isn't its listed one, a listed place with no site, and an over-its-underlay place without its underlay. `lists`:
+    (frame, underlay, frosted, twin frame, twin underlay, twin machinery), the module's own by default."""
+    frame, underlay, frosted, twin_frame, twin_underlay, machinery = lists or (
+        CLEAR_OVER_THE_FRAME, CLEAR_OVER_ITS_UNDERLAY, CLEAR_OVER_THE_FROSTED_PICTURE,
+        TWIN_CLEAR_OVER_THE_FRAME, TWIN_CLEAR_OVER_ITS_UNDERLAY, TWIN_GLASS_MACHINERY)
+    found = []
+
+    def check(scan, listed, what, add):
+        sites = collections.defaultdict(list)  # (file, anchor) → [(line, code)]
+        for rel in sorted(texts):
+            text = texts[rel]
+            if not scan[0](rel) or not any(needle in text for needle in scan[2]):
+                continue
+            lines = text.split("\n")
+            for offset, anchor, _ in scan[1](text):
+                line = text.count("\n", 0, offset) + 1
+                sites[(rel, anchor)].append((line, lines[line - 1].strip(WHITESPACES)))
+        for place, at in sorted(sites.items()):
+            rel, anchor = place
+            if place not in listed:
+                for line, code in at:
+                    found.append((rel, line, code, f"{what} in `{anchor}`, a site no list in scripts/lint.py (rule 15) "
+                                  f"holds: {add}"))
+            elif len(at) != listed[place][0]:
+                found.append((rel, at[0][0], at[0][1], f"`{anchor}` has {len(at)} {what} site(s), {listed[place][0]} listed "
+                              f"({listed[place][1]}): a new one is a choice made in scripts/lint.py's list (rule 15)"))
+        for place in sorted(listed):
+            if place not in sites:
+                found.append((place[0], 1, place[0], f"`{place[1]}` no longer sets {what}: take it out of scripts/lint.py's "
+                              "list (rule 15)"))
+
+    def todays(rel):
+        return not rel.startswith("DewTwin")
+
+    def twins(rel):
+        return rel.startswith(TWIN_ROOTS)
+
+    add_clear = ("list it as over the frame only if nothing but the frame can ever be under it, else leave the glass live "
+                 "(glass on glass) or lay a MaxGlassFrameUnderlay under it and list it as over its underlay, and add the "
+                 "surface to the E2E glass legibility table")
+    check((todays, clear_glass_sites, ["maxGlassOverDesktop"]), {**underlay, **frame}, "clear glass", add_clear)
+    check((todays, lambda text: clear_glass_sites(text, "maxGlassOverFrostedUnderlay"), ["maxGlassOverFrostedUnderlay"]), frosted,
+          "glass without its backdrop over a frosted picture",
+          "list it as over the frosted picture only if what's under it is the frosted picture alone")
+    check((twins, twin_clear_glass_sites, ["overDesktop", "OverDesktop", "overFrostedUnderlay", ".clear"]), {**machinery, **twin_underlay, **twin_frame}, "the AppKit app's clear glass",
+          add_clear)
+    for place in sorted({**underlay, **twin_underlay}):
+        text = stripped(texts.get(place[0], ""))
+        for needle, why in (("MaxGlassFrameUnderlay()", "floats over Dew's content with clear glass but lays no "
+                             "MaxGlassFrameUnderlay under it: its rows read through"),
+                            ("MaxGlassFrameUnderlay.canShow(", "must be clear only where its underlay shows "
+                             "(MaxGlassFrameUnderlay.canShow), live glass otherwise")):
+            if needle not in text:
+                found.append((place[0], 1, place[0], f"`{place[1]}` {why}"))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -576,13 +826,20 @@ def load_known(root):
     return known
 
 
-def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
-    """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached."""
+def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
+    """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached.
+    Rule 15's lists describe this script's own checkout, so they're checked there only (or with `glass_lists` given:
+    against those)."""
     sources = os.path.join(root, "Sources")
-    files = swift_files(sources) if os.path.isdir(sources) else []
-    findings, marks = [], 0
+    # Private/Sources (docs/public-repo.md) is the same app's code, laid out the same way: every rule reads it too.
+    trees = [t for t in (sources, os.path.join(root, PRIVATE_SOURCES)) if os.path.isdir(t)]
+    where = {rel: tree for tree in reversed(trees) for rel in swift_files(tree)}
+    files = sorted(where)
+    own = os.path.realpath(root) == os.path.realpath(REPO)
+    findings, marks, texts = [], 0, {}
     for rel in files:
-        lines = read_lines(os.path.join(sources, rel))
+        lines = read_lines(os.path.join(where[rel], rel))
+        texts[rel] = "\n".join(lines)
         findings += tooltips(rel, lines)
         findings += button_menus(rel, lines)
         findings += panel_keys(rel, lines)
@@ -597,8 +854,11 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
-    for rel in text_files(sources) if os.path.isdir(sources) else []:
-        findings += old_style_name(rel, read_lines(os.path.join(sources, rel)))
+    for tree in trees:
+        for rel in text_files(tree):
+            findings += old_style_name(rel, read_lines(os.path.join(tree, rel)))
+    if own or glass_lists is not None:
+        findings += clear_glass(texts, glass_lists)
     problems = []
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
@@ -661,7 +921,7 @@ def main(argv=None):
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
-                                                 "never called Traditional, no label ending in an ellipsis).")
+                                                 "never called Traditional, no label ending in an ellipsis, every clear-glass site listed).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

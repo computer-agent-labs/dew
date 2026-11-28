@@ -2593,9 +2593,9 @@ public extension EnvironmentValues {
   /// through it. Never alone on glass that can lie over Dew's rows or pages: there it lets the text under it read
   /// through, where Apple's nested glass blurs it. Such glass is either live (peeks, cards, menus: no mark),
   /// or lays the frame's own picture under itself first (`MaxGlassFrameUnderlay`: the open workspace row). The list of
-  /// marks and their reasons: `MaxGlassClearGlassListTests`; on screen: the E2E `glass legibility:` table. Any live
-  /// backdrop always on screen in the window would bring WindowServer's cost back, wherever it is and however small
-  /// (an opaque window with glass on its frame still drew 7.68 W against 5.75 W).
+  /// marks and their reasons: `make lint` (scripts/lint.py, rule 15); on screen: the E2E `glass legibility:` table. Any
+  /// live backdrop always on screen in the window would bring WindowServer's cost back, wherever it is and however
+  /// small (an opaque window with glass on its frame still drew 7.68 W against 5.75 W).
   var maxGlassOverDesktop: Bool {
     get { self[OverDesktopKey.self] }
     set { self[OverDesktopKey.self] = newValue }
@@ -2628,7 +2628,7 @@ public extension EnvironmentValues {
   /// nothing of Dew's moving under it but a transcript masked clear before it: the extra backdrop would blur and colour it
   /// twice, so normal glass draws only its fill, keeping Increase Contrast's veil and edge. With
   /// Reduce Transparency, or where our glass can't draw, it keeps the flat colour. Glass on the frame or the desktop uses
-  /// `maxGlassOverDesktop`. Its sites and their reasons: `MaxGlassClearGlassListTests`.
+  /// `maxGlassOverDesktop`. Its sites and their reasons: `make lint` (scripts/lint.py, rule 15).
   var maxGlassOverFrostedUnderlay: Bool {
     get { self[OverFrostedUnderlayKey.self] }
     set { self[OverFrostedUnderlayKey.self] = newValue }

@@ -378,6 +378,131 @@ class LintTests(unittest.TestCase):
                      'rows.append(TwinSettings.Row(title: "Looking for agents…"))', 'TextButton(title: waiting ? "Reading…" : "Send")'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
+    # 15. Clear glass, site by site (MaxGlassClearGlassListTests' and its twin's scanner cases).
+
+    def glass(self, text):
+        return [f"{anchor}: {form}" for _, anchor, form in lint.clear_glass_sites(text)]
+
+    def twin_glass(self, text):
+        return [f"{anchor}: {form}" for _, anchor, form in lint.twin_clear_glass_sites(text)]
+
+    def test_a_clear_glass_mark_on_one_line_or_several_is_a_site(self):
+        self.assertEqual(self.glass("struct A: View {\n  var body: some View { G().environment(\\.maxGlassOverDesktop, true) }\n}\n"),
+                         ["A: environment true"])
+        self.assertEqual(self.glass("struct A {\n  var body: some View {\n    G().environment(\n      \\.maxGlassOverDesktop,\n"
+                                    "      true\n    )\n  }\n}\n"), ["A: environment true"])
+        self.assertEqual(self.twin_glass("final class A {\n  func f() { view.overDesktop = true }\n}\n"), ["A: overDesktop = true"])
+        self.assertEqual(self.twin_glass("final class A {\n  func f() {\n    view.overDesktop =\n      true\n  }\n}\n"),
+                         ["A: overDesktop = true"])
+        self.assertEqual(self.twin_glass("struct B {\n  let g = TwinPanelGlass(app: app,\n    maxGlassOverDesktop:\n      true)\n}\n"),
+                         ["B: maxGlassOverDesktop: true"])
+
+    def test_a_conditional_or_variable_clear_glass_mark_is_a_site(self):
+        self.assertEqual(self.glass("struct A { var body: some View { G().environment(\\.maxGlassOverDesktop, onFrame ? true : false) } }"),
+                         ["A: environment onFrame ? true : false"])
+        self.assertEqual(self.glass("struct A { var body: some View { G().environment(\\.maxGlassOverDesktop, flag) } }"),
+                         ["A: environment flag"])
+        self.assertEqual(self.glass("struct A { func f() { env.maxGlassOverDesktop = isOnFrame } }"), ["A: = isOnFrame"])
+        self.assertEqual(self.glass("struct A { func f() { make(maxGlassOverDesktop: isOnFrame) } }"), ["A: : isOnFrame"])
+        self.assertEqual(self.twin_glass("class A { func f() { view.overDesktop = onFrame ? true : false } }"),
+                         ["A: overDesktop = onFrame ? true : false"])
+        self.assertEqual(self.twin_glass("class A { func f() { glass.maxGlassOverDesktop = flag } }"), ["A: maxGlassOverDesktop = flag"])
+        self.assertEqual(self.twin_glass("class A { func f() { glass.overFrostedUnderlay = frosted } }"),
+                         ["A: overFrostedUnderlay = frosted"])
+        self.assertEqual(self.twin_glass("class A { func f() { make(overDesktop: isOnFrame) } }"), ["A: overDesktop: isOnFrame"])
+
+    def test_false_declarations_reads_comments_and_strings_are_no_clear_glass_sites(self):
+        self.assertEqual(self.glass(
+            "public extension EnvironmentValues {\n  var maxGlassOverDesktop: Bool {\n    get { self[OverDesktopKey.self] }\n"
+            "    set { self[OverDesktopKey.self] = newValue }\n  }\n}\n"
+            "struct A: View {\n  @Environment(\\.maxGlassOverDesktop) private var overDesktop\n  var body: some View {\n"
+            "    G().environment(\\.maxGlassOverDesktop, false)\n    if env.maxGlassOverDesktop == true {}\n"
+            "    // G().environment(\\.maxGlassOverDesktop, true)\n    /* G().environment(\\.maxGlassOverDesktop, true) */\n"
+            "    log(\".environment(\\\\.maxGlassOverDesktop, true)\")\n  }\n}\n"), [])
+        self.assertEqual(self.twin_glass(
+            "final class A {\n  var overDesktop = false { didSet {} }\n  init(overDesktop: Bool = false) {}\n  func f() {\n"
+            "    view.overDesktop = false\n    make(overDesktop: false)\n    if view.overDesktop == true {}\n"
+            "    // view.overDesktop = true\n    /* view.overDesktop = true */\n    log(\"view.overDesktop = true\")\n"
+            "    let js = \"\"\"\n      view.overDesktop = true\n      \"\"\"\n  }\n}\n"), [])
+
+    def test_a_clear_kind_made_outside_the_glass_is_a_site(self):
+        self.assertEqual(self.twin_glass("struct A { func f() { glass.force(TwinMaxGlassView.Kind.clear) } }"), ["A: kind .clear"])
+        self.assertEqual(self.twin_glass("struct A { func f() { kind = .clear } }"), ["A: kind .clear"])
+        # An NSColor `.clear` returned elsewhere is not the glass's kind; inside the glass it's its choice.
+        self.assertEqual(self.twin_glass("struct A { var c: NSColor { return .clear } }"), [])
+        self.assertEqual(self.twin_glass("final class TwinMaxGlassView { var wanted: Kind { return .clear } }"),
+                         ["TwinMaxGlassView: kind .clear"])
+
+    def test_the_anchor_is_the_enclosing_type_and_a_second_site_counts(self):
+        self.assertEqual(self.glass(
+            "struct Outer {\n  struct Inner {\n"
+            "    var body: some View { G().environment(\\.maxGlassOverDesktop, true).environment(\\.maxGlassOverDesktop, a) }\n"
+            "  }\n  var body: some View { G().environment(\\.maxGlassOverDesktop, true) }\n}\n"
+            "extension Outer.Inner { func h() -> some View { G().environment(\\.maxGlassOverDesktop, true) } }\n"),
+            ["Outer.Inner: environment true", "Outer.Inner: environment a", "Outer: environment true", "Outer.Inner: environment true"])
+        self.assertEqual(self.twin_glass(
+            "final class Outer {\n  final class Inner {\n    func f() { a.overDesktop = true; b.overDesktop = true }\n  }\n"
+            "  func g() { c.overDesktop = true }\n}\nextension Outer.Inner { func h() { d.overDesktop = true } }\n"),
+            ["Outer.Inner: overDesktop = true", "Outer.Inner: overDesktop = true", "Outer: overDesktop = true",
+             "Outer.Inner: overDesktop = true"])
+
+    def test_every_clear_glass_site_is_listed_with_its_count(self):
+        frame = {("DewApp/Root.swift", "Root"): (1, "the frame")}
+        underlay = {("DewApp/Row.swift", "Row"): (1, "over its underlay")}
+        frosted = {("DewApp/Card.swift", "Card"): (1, "on the frosted page")}
+        twin = {("DewTwin/TwinRoot.swift", "TwinRoot"): (2, "the frame and its focus glass")}
+        lists = (frame, underlay, frosted, twin, {}, {})
+        self.write("Sources/DewApp/Root.swift", "struct Root { var body: some View { G().environment(\\.maxGlassOverDesktop, true) } }\n")
+        self.write("Sources/DewApp/Row.swift", "struct Row { var body: some View { MaxGlassFrameUnderlay()\n"
+                   "  G().environment(\\.maxGlassOverDesktop, MaxGlassFrameUnderlay.canShow(in: w)) } }\n")
+        self.write("Sources/DewApp/Card.swift", "struct Card { var body: some View { G().environment(\\.maxGlassOverFrostedUnderlay, true) } }\n")
+        self.write("Sources/DewTwin/TwinRoot.swift", "final class TwinRoot {\n  func f() { a.overDesktop = true\n"
+                   "    b.overDesktop = focused }\n}\n")
+        for i in range(lint.MIN_FILES + 1):
+            self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n" if i <= lint.MIN_MARKS else "let x = 1\n")
+
+        def found():
+            new, _, _, problems, _, _ = lint.lint(self.root, glass_lists=lists)
+            self.assertEqual(problems, [])
+            return [(rel, line, why.split(":")[0]) for rel, line, _, why in new]
+        self.assertEqual(found(), [])
+        # Outside this checkout the rule runs only with lists given.
+        self.write("Sources/DewApp/New.swift", "struct New { var body: some View { G().environment(\\.maxGlassOverDesktop, true) } }\n")
+        self.assertEqual(lint.lint(self.root)[0], [])
+        # A new type, a second site in a listed one, a site gone, a frosted site on its own, the AppKit app's.
+        self.assertEqual(found(), [("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds")])
+        self.write("Sources/DewApp/Root.swift", "struct Root { var body: some View {\n  G().environment(\\.maxGlassOverDesktop, true)\n"
+                   "  H().environment(\\.maxGlassOverDesktop, true) } }\n")
+        self.write("Sources/DewApp/Card.swift", "struct Card {}\nstruct Other { func f() { make(maxGlassOverFrostedUnderlay: true) } }\n")
+        self.write("Sources/DewTwin/TwinRoot.swift", "final class TwinRoot {\n  func f() { a.overDesktop = true }\n}\n"
+                   "final class TwinMore { func f() { kind = .clear } }\n")
+        self.assertEqual(sorted(found()), sorted([
+            ("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds"),
+            ("DewApp/Root.swift", 2, "`Root` has 2 clear glass site(s), 1 listed (the frame)"),
+            ("DewApp/Card.swift", 2, "glass without its backdrop over a frosted picture in `Other`, a site no list in "
+                                     "scripts/lint.py (rule 15) holds"),
+            ("DewApp/Card.swift", 1, "`Card` no longer sets glass without its backdrop over a frosted picture"),
+            ("DewTwin/TwinRoot.swift", 2, "`TwinRoot` has 1 the AppKit app's clear glass site(s), 2 listed (the frame and its focus glass)"),
+            ("DewTwin/TwinRoot.swift", 4, "the AppKit app's clear glass in `TwinMore`, a site no list in scripts/lint.py (rule 15) holds"),
+        ]))
+
+    def test_clear_glass_over_dews_content_lays_its_underlay(self):
+        lists = ({}, {("DewApp/Row.swift", "Row"): (1, "over its underlay")}, {}, {}, {}, {})
+        for body, missing in (("MaxGlassFrameUnderlay()\n  G().environment(\\.maxGlassOverDesktop, MaxGlassFrameUnderlay.canShow(in: w))", []),
+                              ("G().environment(\\.maxGlassOverDesktop, MaxGlassFrameUnderlay.canShow(in: w))", ["lays no"]),
+                              # a mention in a comment isn't the underlay
+                              ("// MaxGlassFrameUnderlay()\n  G().environment(\\.maxGlassOverDesktop, MaxGlassFrameUnderlay.canShow(in: w))", ["lays no"]),
+                              ("MaxGlassFrameUnderlay()\n  G().environment(\\.maxGlassOverDesktop, onFrame)", ["clear only where"])):
+            with self.subTest(body=body):
+                found = lint.clear_glass({"DewApp/Row.swift": f"struct Row {{ var body: some View {{\n  {body} }} }}\n"}, lists)
+                self.assertEqual(len(found), len(missing), found)
+                for f, why in zip(found, missing):
+                    self.assertIn(why, f[3])
+
+    def test_this_checkouts_clear_glass_is_listed(self):
+        sources = os.path.join(lint.REPO, "Sources")
+        texts = {rel: "\n".join(lint.read_lines(os.path.join(sources, rel))) for rel in lint.swift_files(sources)}
+        self.assertEqual(lint.clear_glass(texts), [])
 
     def test_reading_too_little_fails(self):
         for i in range(3):

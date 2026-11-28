@@ -102,8 +102,8 @@ TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*
 
 # Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
 # it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
-SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests",
-                "MaxGlassClearGlassListTwinTests", "MotionCoverageTests", "SettingsSearchSourceTests"]
+SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MotionCoverageTests",
+                "SettingsSearchSourceTests"]
 DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
 HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
