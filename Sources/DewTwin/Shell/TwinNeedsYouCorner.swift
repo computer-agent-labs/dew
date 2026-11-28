@@ -278,7 +278,7 @@ final class TwinNeedsYouColumn: NSView {
 
   private func notePlaced(_ shown: [String]) {
     guard shown != shownIDs else { return }
-    needsYou.placed(shown, after: shownIDs)
+    needsYou.placed(shown, after: shownIDs, in: host)
     shownIDs = shown
   }
 

@@ -252,8 +252,8 @@ struct NeedsYouCornerView: View {
       if ids.count <= Self.shownAtOnce { expanded = false }
     }
     // A card that came up or moved (another on top, the list reordered, another window) waits its guard again (C).
-    .onAppear { app.services.needsYou.placed(shown.map(\.id), after: []) }
-    .onChange(of: shown.map(\.id)) { old, new in app.services.needsYou.placed(new, after: old) }
+    .onAppear { app.services.needsYou.placed(shown.map(\.id), after: [], in: host) }
+    .onChange(of: shown.map(\.id)) { old, new in app.services.needsYou.placed(new, after: old, in: host) }
   }
 }
 
