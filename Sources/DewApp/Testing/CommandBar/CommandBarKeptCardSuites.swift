@@ -199,6 +199,9 @@ extension CommandTrackSuites {
 
       // ⌘L opens with the page's address in the field, selected: it must come back the same, and selected.
       try await selectPage()
+      // The command bar's layer goes into the window at its first opening (`MainWindowController.ensureCommandLayer`):
+      // put it there now, empty, so the reading before any opening has the layer's own host as the readings after it do.
+      (w.windowController as? MainWindowController)?.app.ensureOverlayLayer?(.command)
       await ctx.sleep(0.3)
       _ = axElements()
       await ctx.sleep(0.3)
