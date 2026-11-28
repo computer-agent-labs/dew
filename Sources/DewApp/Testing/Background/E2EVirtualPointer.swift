@@ -255,6 +255,7 @@ enum E2EVirtualPointer {
   private static func collect(_ view: NSView, at point: NSPoint, in window: NSWindow, key: NSWindow?,
                               into areas: inout [ObjectIdentifier: (NSTrackingArea, NSView)]) {
     guard !view.isHidden else { return }
+    askForAreas(view, at: point)
     for area in view.trackingAreas where area.owner != nil {
       if area.options.contains(.activeWhenFirstResponder), window.firstResponder !== view { continue }
       if area.options.contains(.activeInKeyWindow), window !== key { continue }
@@ -263,6 +264,30 @@ enum E2EVirtualPointer {
     }
     for sub in view.subviews { collect(sub, at: point, in: window, key: key, into: &areas) }
   }
+
+  /// AppKit asks a view for its tracking areas (`updateTrackingAreas`) as a real pointer comes over its window; none comes
+  /// in background mode, so a view that makes its areas only there (the AppKit app's row ✓ and lock, the icon picker's
+  /// grid) had none, and nothing it shows on hover ever showed. Under the pointer, a view whose class makes its areas there
+  /// and that has none of its own yet is asked, once per view: a view whose areas another object owns (SwiftUI's hosting
+  /// views) isn't asked again on every move, which would remake its areas under the pointer.
+  private static func askForAreas(_ view: NSView, at point: NSPoint) {
+    guard !askedAtPointer.contains(view), !view.trackingAreas.contains(where: { $0.owner === view }), makesItsAreas(type(of: view)),
+          view.convert(view.visibleRect, to: nil).contains(point) else { return }
+    askedAtPointer.add(view)
+    view.updateTrackingAreas()
+  }
+  private static let askedAtPointer = NSHashTable<NSView>.weakObjects()
+
+  /// Whether `cls` makes its tracking areas in its own `updateTrackingAreas` (an override of NSView's).
+  private static func makesItsAreas(_ cls: AnyClass) -> Bool {
+    let key = ObjectIdentifier(cls)
+    if let known = overridesUpdate[key] { return known }
+    let selector = #selector(NSView.updateTrackingAreas)
+    let overrides = class_getMethodImplementation(cls, selector) != class_getMethodImplementation(NSView.self, selector)
+    overridesUpdate[key] = overrides
+    return overrides
+  }
+  private static var overridesUpdate: [ObjectIdentifier: Bool] = [:]
 
   private static func send(_ selector: Selector, _ type: NSEvent.EventType, _ area: NSTrackingArea, in window: NSWindow, event: NSEvent) {
     guard let owner = area.owner as? NSObject, owner.responds(to: selector) else { return }
