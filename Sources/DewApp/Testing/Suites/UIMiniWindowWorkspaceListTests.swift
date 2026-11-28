@@ -6,7 +6,7 @@ import DewCore
 
 /// The link mini-window's "Keep in" ⌄ list, kept built for the window's life (`MiniWindowWorkspaceList`): every
 /// showing starts fresh, its field has the keyboard, ⌄ on an open list closes it for good, and the list goes with its
-/// window. Timing is `UIMiniWindowDropdownPerfTests`.
+/// window. Timing is `UIMiniWindowDropdownPerfTests` (`uiperf-mini-window`, run when named).
 extension UISuites {
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {
     s.test("mini-window: the ⌄ list starts fresh each time, types into its field (m too), and ⌄ again closes it",
@@ -18,7 +18,13 @@ extension UISuites {
       let state = try ctx.unwrap((mini.windowController as? MiniWindowController)?.state, "mini-window state")
       try await ctx.waitUntil("the list is built after the window opens", timeout: 5) { list.isPrepared }
       try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini) != nil }
-      list.onMark = { step in ctx.log("list: \(step)") }
+      // The list stays built for the window's life: no showing builds it again (a SwiftUI popover built a new list on
+      // every click, which lagged).
+      var rebuilds = 0
+      list.onMark = { step in
+        ctx.log("list: \(step)")
+        if step == "prepareOnDemand" { rebuilds += 1 }
+      }
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
       let at = NSPoint(x: chevron.midX, y: chevron.midY)
       let pageBefore = tab.workspace
@@ -118,6 +124,8 @@ extension UISuites {
         list.close()
         try await ctx.waitUntil("closed", timeout: 3) { list.phase == .hidden }
       }
+
+      ctx.expectEqual(rebuilds, 0, "no showing of the list built it again (it's kept built while the window is open)")
 
       // A double-click on the header's empty strip zooms the window once (the strip's own; macOS's title-bar double-click
       // counts none here), and again puts it back.
