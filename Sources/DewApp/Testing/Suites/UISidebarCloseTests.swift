@@ -100,7 +100,7 @@ extension UISuites {
         }
         ctx.expectEqual(panesChanged, 1, "the next page shown once, by one refresh")
       }
-      ctx.expect(drawn > 1, "the closed row still fades out in its place", "\(drawn) row views there at most")
+      ctx.expect(drawn > 1, "the closed row still fades out in its place", "\(drawn) rows there at most")
 
       // Z: the page comes back, in its place, shown.
       await LagInput.press(undo, in: w)
@@ -129,18 +129,41 @@ extension UISuites {
     }
   }
 
-  /// The most row views drawn over a closed row's place at once in the 0.3 s after its row pass (its fading view
-  /// lingers there over the next row sliding up).
+  /// The most rows drawn over a closed row's place at once in the 0.3 s after its row pass: the next row sliding up, and
+  /// the closed row fading out under it. The fading row is a picture of it on the table's layer (`TabListController`'s
+  /// fade-out ghost, animating `dew.fadeOut`) since the list stopped asking NSTableView for its fade; a row view still
+  /// counts, for a list that fades that way.
   @MainActor
   static func sampleClosedPlace(_ table: NSTableView, rect: NSRect) async -> Int {
     CATransaction.flush()
+    let place = rect.insetBy(dx: 0, dy: 2)
     var overlapping = 0
     let t0 = CACurrentMediaTime()
     while CACurrentMediaTime() - t0 < 0.3 {
-      let views = table.subviews.filter { $0 is NSTableRowView && !$0.isHidden && $0.frame.intersects(rect.insetBy(dx: 0, dy: 2)) }
-      overlapping = max(overlapping, views.count)
+      let views = table.subviews.filter { $0 is NSTableRowView && !$0.isHidden && $0.frame.intersects(place) }
+      let fading = (table.layer?.sublayers ?? []).filter {
+        $0.animation(forKey: "dew.fadeOut") != nil && $0.frame.intersects(place) && hasInk($0.contents)
+      }
+      overlapping = max(overlapping, views.count + fading.count)
       try? await Task.sleep(nanoseconds: 4_000_000)
     }
     return overlapping
+  }
+
+  /// A layer's picture has something drawn in it (not an empty or clear image).
+  @MainActor
+  private static func hasInk(_ contents: Any?) -> Bool {
+    guard let contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID else { return false }
+    let image = contents as! CGImage   // swiftlint:disable:this force_cast
+    let width = 32, height = 8
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+      guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                    bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+      return true
+    }
+    return drawn && stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 8 }
   }
 }
