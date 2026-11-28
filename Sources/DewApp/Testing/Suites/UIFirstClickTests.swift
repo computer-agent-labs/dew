@@ -104,7 +104,119 @@ extension UISuites {
 
     // Dew Agent's panel buttons run on a click while Dew's window isn't key (Private/).
     s.addTests(at: "firstClick.dewAgent")
+
+    // The sidebar's New Page row (today's a SwiftUI `Button`; the AppKit app's `TwinCreatePageRow`, its words a `TwinLabel`):
+    // a click on its words while Dew's window isn't key adds the page. A stock label answers yes to the first click and
+    // hands the press to its row, so a label kit that answered for its container instead would turn these words dead.
+    s.test("first click: the sidebar's New Page words add a page on a click while Dew's window isn't key",
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      // A loaded page, not a fresh New Page (the row stands aside for one).
+      let t = try await ctx.workspace(d, "NewPageFirstClick", tree: [("a", [])], urls: [try ctx.fixture("/tab")])
+      try await ctx.clickRow(d, w, t["a"])
+      let decoy = ctx.keyDecoy(for: w)
+      // The row has no E2E frame tag: its button found by identifier through the accessibility API (the pill;
+      // foreground, as accessibility lists no other windows), clicked in its words ("New" just after the ＋ column).
+      var found: NSRect?
+      try await ctx.waitUntil("New Page on screen", timeout: 5) {
+        found = Self.axFrame(identifier: "sidebar.newPage", in: w)
+        return found != nil
+      }
+      let pill = try ctx.unwrap(found, "New Page's frame")
+      let words = NSPoint(x: pill.minX + Metrics.tabContentInset + 25 + 12, y: pill.midY)
+      let before = app.currentWorkspace?.tabs.count ?? 0
+      try await ctx.unkey(w, decoy, before: "New Page")
+      ctx.log("New Page words at \(words): hit \(ctx.hitViewName(w, words)), its answer \(ctx.hitView(w, words)?.acceptsFirstMouse(for: nil) ?? false)")
+      await E2EInput.click(at: words, in: w)
+      try await ctx.waitUntil("New Page's words added a page on the first click", timeout: 3) {
+        (app.currentWorkspace?.tabs.count ?? 0) > before
+      }
+    }
+
+    // Today's tap areas (an `.onTapGesture` in a hosting view, not a `Button`) do nothing with the click that brings Dew's
+    // window forward, and the AppKit app's stand-ins keep AppKit's no to match: the Settings sheet's dim (closes the
+    // sheet), Dew Agent's report outside its card (minimises it) and the minimised card (restores it), and Dew Agent's field box
+    // around the field (focuses it). The next click, with the window key, acts.
+    s.test("first click: tap areas (the Settings sheet's dim, the report's outside and minimised card, Dew Agent's field box) wait for Dew's window to be key",
+           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let decoy = ctx.keyDecoy(for: w)
+      @MainActor func tap(_ area: String, at point: NSPoint, acted: @escaping @MainActor () -> Bool) async throws {
+        try await ctx.unkey(w, decoy, before: area)
+        ctx.log("tap first click \(area) at \(point): hit \(ctx.hitViewName(w, point)), its answer \(ctx.hitView(w, point)?.acceptsFirstMouse(for: nil) ?? false)")
+        await E2EInput.click(at: point, in: w)
+        let acts = await ctx.poll(timeout: 1.0, interval: 0.05) { acted() }
+        ctx.expect(!acts, "\(area): the click into Dew's window while it isn't key does nothing, as today's `.onTapGesture`")
+        // A synthetic click AppKit keeps for activation doesn't bring an inactive app forward: done here, as the real one would.
+        try await ctx.env.ensureForeground(w)
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("Dew's window key after \(area)'s first click", timeout: 3) { w.isKeyWindow }
+        await ctx.sleep(0.3)
+        await E2EInput.click(at: point, in: w)
+        try await ctx.waitUntil("\(area): the next click acts", timeout: 3) { acted() }
+      }
+
+      // The Settings sheet's dim, beside the sheet.
+      let px = try await PixelSettings(ctx)
+      if await px.open(.agentAccess, waitFor: "preferences.sheet.dim"), let dim = UIAnchors.frame("preferences.sheet.dim", in: w) {
+        await ctx.sleep(0.6)
+        try await tap("settings dim", at: NSPoint(x: dim.minX + 12, y: dim.midY)) { UIAnchors.frame("preferences.sheet.dim", in: w) == nil }
+      }
+      px.finish()
+    }
   }
+}
+
+extension UISuites {
+  /// The window frame (bottom-left origin, as `E2EInput` takes points) of the element with accessibility identifier
+  /// `identifier` in this app's tree as an assistive app reads it (foreground: accessibility lists no other windows).
+  @MainActor static func axFrame(identifier: String, in window: NSWindow) -> NSRect? {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func find(_ e: AXUIElement, _ depth: Int) -> AXUIElement? {
+      guard depth < 80 else { return nil }
+      if attr(e, kAXIdentifierAttribute) as? String == identifier { return e }
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+        if let hit = find(child, depth + 1) { return hit }
+      }
+      return nil
+    }
+    guard let e = find(AXUIElementCreateApplication(getpid()), 0),
+          let p = attr(e, kAXPositionAttribute), let z = attr(e, kAXSizeAttribute) else { return nil }
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(z as! AXValue, .cgSize, &size) else { return nil }
+    // Accessibility's screen points run from the main screen's top-left, y down.
+    let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+    let screen = NSRect(x: origin.x, y: mainHeight - origin.y - size.height, width: size.width, height: size.height)
+    return window.convertFromScreen(screen)
+  }
+}
+
+extension E2EContext {
+  /// Another window of the app's, to hold key while a click lands in `w` (`unkey`); ordered out at cleanup.
+  func keyDecoy(for w: NSWindow) -> NSWindow {
+    let decoy = NSWindow(contentRect: NSRect(x: w.frame.minX, y: w.frame.minY, width: 60, height: 40), styleMask: [.titled],
+                         backing: .buffered, defer: false)
+    decoy.isReleasedWhenClosed = false
+    onCleanup { decoy.orderOut(nil) }
+    return decoy
+  }
+
+  /// `w` not key before a click on `what`: Dew put behind when it's in front, `decoy` made key under `w` if `w` still is.
+  func unkey(_ w: NSWindow, _ decoy: NSWindow, before what: String) async throws {
+    if NSApp.isActive { await ActivationWatch.putBehind() }
+    if w.isKeyWindow {
+      decoy.makeKey()
+      decoy.order(.below, relativeTo: w.windowNumber)
+    }
+    try await waitUntil("Dew's window isn't key before \(what)'s click", timeout: 3) { !w.isKeyWindow }
+  }
+
+  /// The view AppKit delivers a mouse-down at `point` (window coordinates) to.
+  func hitView(_ window: NSWindow, _ point: NSPoint) -> NSView? { window.contentView?.superview?.hitTest(point) }
 }
 
 extension E2EContext {

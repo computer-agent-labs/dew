@@ -1217,7 +1217,9 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     }
   }
   private let submit: () -> Void
-  private let arrowBox = NSView()
+  /// Today's arrow is a `Button`: it takes the first click as the row does (the field's well, today's `.onTapGesture`, keeps
+  /// AppKit's no).
+  private let arrowBox: NSView = TwinFirstMouseFromSuperview()
   private var pressed = false
 
   init(field: TwinSignInField, buttonID: String, disabled: Bool, submit: @escaping () -> Void) {

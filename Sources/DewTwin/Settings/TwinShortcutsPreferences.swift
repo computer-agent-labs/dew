@@ -678,13 +678,15 @@ final class TwinBasicButton: NSView {
     TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
   }
 
-  /// Today's `Button` reads its label as its name: its words are no element of their own, and a symbol alone is named by
-  /// the symbol's own description, as SwiftUI's `Image(systemName:)` names itself ("Gear Shape", "Add").
+  /// Today's `Button` reads its label as its name: its words are no element of their own, and a symbol alone is named as
+  /// SwiftUI's `Image(systemName:)` names itself. AppKit's description is that name in another case ("add" → "Add") for
+  /// some symbols on every macOS, and for others only on some (gearshape and questionmark.circle have none on macOS 26.7):
+  /// a symbol button VoiceOver must name sets its label where it's made (Dew Agent's gear, ? and folder).
   override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
   override func accessibilityLabel() -> String? {
     if let label = super.accessibilityLabel(), !label.isEmpty { return label }
     guard let symbol else { return label.stringValue.isEmpty ? nil : label.stringValue }
-    // AppKit's description, in SwiftUI's title case ("Gear shape" → "Gear Shape").
+    // AppKit's description, in SwiftUI's title case ("add" → "Add").
     return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription?.capitalized
   }
 
@@ -1083,8 +1085,8 @@ final class TwinShortcutRemapRow: NSView {
   /// outlined in the alert red at 70 %.
   @MainActor
   final class KeyBox: NSView {
-    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // No first mouse, as today's key box: an `.onTapGesture`, which SwiftUI keeps from the click that makes
+    // the window key (the first-click spec's tap areas).
     private weak var row: TwinShortcutRemapRow?
     let shortcut: Shortcut?
     private let edge = TwinStillShapeLayer()

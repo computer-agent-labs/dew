@@ -130,7 +130,7 @@ final class TwinPreferences: NSView {
 
   override var isFlipped: Bool { true }
   override var fittingSize: NSSize {
-    NSSize(width: 784 + 30, height: 15 + Self.headerHeight + 12 + Self.tabsDrop + Self.tabHeight + 12 + Self.pageHeight + 15)
+    NSSize(width: 784 + 30, height: 15 + Self.headerHeight + 12 + Self.windowSlack + Self.tabHeight + 12 + Self.pageHeight + 15)
   }
 
   /// The title row: as tall as the search field (`SettingsSearchField.height`), the close button centred on it.
@@ -140,11 +140,11 @@ final class TwinPreferences: NSView {
   /// on sits 0.5 pt lower than the text's own sums give, the tabs' icons 1 pt lower still and their names 0.5 pt above
   /// that, and the page 1 pt lower again under the tabs (2.5 pt in all; the page itself matched exactly once moved).
   static let titleDrop: CGFloat = 0.5
-  /// The window's room for a drop under the header (`fittingSize` only). The tabs and page are placed with none: today's sit
-  /// on the sums at 1× and 2× (measured 2026-11-27, macOS 27, foreground at both scales, and macOS 15 and 26
-  /// at 1×: the twin's were 1 pt low with it, the header exact). The window keeps the height it had, so it stays centred
-  /// where the header matches.
-  static let tabsDrop: CGFloat = 1
+  /// 1 pt of the window's height that nothing is placed in (`fittingSize` only): it was a drop under the header, but
+  /// today's tabs and page sit on the sums at 1× and 2× (measured 2026-11-27, macOS 27, foreground at both scales, and
+  /// the macOS 15 and 26 sweeps at 1×: the twin's were 1 pt low with it, the header exact). The window keeps the height it
+  /// had, so it stays centred where the header matches.
+  static let windowSlack: CGFloat = 1
   /// A tab: 7 + its 26 pt glyph + 3 + its name + 5, the name's line 14 pt as SwiftUI lays out the 11 pt text (frames
   /// read in both apps, 19 Nov: today's tabs are 55 pt; the font's own line, 12.96, made them 53.96 and the
   /// page needed a 1 pt drop under them).

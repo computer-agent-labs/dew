@@ -340,8 +340,8 @@ final class TwinPreferencesListModal: NSView {
 /// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
 @MainActor
 final class TwinSitePreferenceRow: NSView {
-  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // No first mouse, as today's site row: an `.onTapGesture`, which SwiftUI keeps from the click that makes
+  // the window key (the first-click spec's tap areas).
   private let app: AppState
   private let host: String
   private let selected: Bool

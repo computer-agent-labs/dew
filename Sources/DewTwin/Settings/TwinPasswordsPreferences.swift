@@ -567,8 +567,8 @@ final class TwinPasswordsLock: NSView {
 /// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinCredentialRow: NSView {
-  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // No first mouse, as today's login row: an `.onTapGesture`, which SwiftUI keeps from the click that makes
+  // the window key (the first-click spec's tap areas).
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void

@@ -320,8 +320,8 @@ final class TwinSettingsSheetLayer: NSView {
 
   /// Black at 12 %, clipped to Settings' shape; a click on it is a click outside the sheet.
   final class Dim: NSView {
-    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // No first mouse, as today's dim: an `.onTapGesture`, which SwiftUI keeps from the click that makes
+    // the window key (the first-click spec's tap areas).
     var tap: (() -> Void)?
     private let fill = TwinStillShapeLayer()
     override init(frame: NSRect) {
