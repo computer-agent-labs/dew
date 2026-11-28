@@ -896,6 +896,18 @@ public final class TabRuntime {
     spare.handle.load(url)
   }
 
+  /// True when the active non-tainted spare browser for `profile` is already preloading (or has committed via safe
+  /// redirect) `url`.
+  public func isPreloadingSpare(matching url: URL, for profile: ProfileKind) -> Bool {
+    guard let spare = spareBrowser, spare.profile == profile,
+          !spare.handle.state.isCrashed, !spare.preloadTainted,
+          let preloaded = spare.preloadedURL else { return false }
+    return CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded,
+                                                    committedURL: spare.handle.state.documentURL,
+                                                    targetURL: url,
+                                                    allowHTTPSUpgrade: false)
+  }
+
   /// Immediately drops a preloaded webpage from the spare browser (e.g. when the user turns off "Preload top sites").
   public func cancelSparePreload() {
     if spareBrowser?.preloadedURL != nil {
@@ -1383,6 +1395,7 @@ public final class TabRuntime {
   // MARK: Navigation
 
   public func navigate(_ tab: BrowserTab, to url: URL, startsHidden: Bool? = nil) {
+    defer { commandBarSubmissions.removeValue(forKey: tab.id) }
     // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))

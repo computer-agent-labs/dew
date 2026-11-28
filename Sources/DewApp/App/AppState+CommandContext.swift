@@ -192,8 +192,15 @@ extension AppState: CommandContext {
   }
 
   func navigate(tabID: UUID, to url: URL) {
+    navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: nil)
+  }
+
+  func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?) {
     guard let tab = findTab(tabID) else { return }
     let hadBrowser = runtime.browser(for: tab) != nil
+    if !hadBrowser, let allowHTTPSUpgrade = commandBarPreloadUpgrade {
+      runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
+    }
     let isDisplayed = displayedPrimaryTab === tab || displayedSecondaryTab === tab
     runtime.navigate(tab, to: url, startsHidden: isDisplayed ? false : nil)
     if !hadBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,

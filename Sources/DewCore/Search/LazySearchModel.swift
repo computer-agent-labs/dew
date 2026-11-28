@@ -73,10 +73,14 @@ public final class LazySearchModel {
   @ObservationIgnored private var textByAgent = false
   /// What the bar opened with, unedited: asked as it is, it isn't the person's question at all. Edited by the person, it's
   /// theirs but not typed (`notTyped`: a job it plans waits for Start).
-  @ObservationIgnored private var textAsOpened = false
+  @ObservationIgnored public private(set) var textAsOpened = false
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
-  public var lockedModifiers: LazySearchModifiers
+  public var lockedModifiers: LazySearchModifiers {
+    didSet {
+      if lockedModifiers != oldValue { onHighlightOrOptionsChanged?() }
+    }
+  }
   public var highlightedIndex = 0 {
     didSet {
       if highlightedIndex != oldValue { onHighlightOrOptionsChanged?() }
@@ -419,6 +423,9 @@ public final class LazySearchModel {
   private func replacedTabID(side: Bool) -> UUID? {
     targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)
   }
+
+  /// Target page ID when Replace (`⌘L` / `⌥`) is active, for preload checks.
+  public var replaceTargetTabID: UUID? { replacedTabID(side: openInSide) }
 
   /// The pages an address opened here could replace: what `dew` asks about before a `javascript:` one runs.
   public var replaceablePageIDs: [UUID] {
@@ -929,7 +936,7 @@ public final class LazySearchModel {
       } else if opensInMiniWindow {
         ctx.openInMiniWindow(url)
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
-        ctx.navigate(tabID: tabID, to: url)
+        ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: false)
       } else {
         ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
                                                         commandBarPreloadUpgrade: false))
@@ -1153,7 +1160,9 @@ public final class LazySearchModel {
       if let current = snapshot.tabByID[tabID]?.url, current.absoluteString == url.absoluteString {
         ctx.reload(tabID, ignoringCache: false)
       } else {
-        ctx.navigate(tabID: tabID, to: url)
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
+        ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: allowHTTPSUpgrade)
       }
     } else {
       let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

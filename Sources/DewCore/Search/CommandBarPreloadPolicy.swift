@@ -5,12 +5,74 @@ import Foundation
 ///
 /// Safety invariants:
 /// - Never runs when `Preferences.preloadTopSites` is off, when `DEW_NO_COMMAND_PRELOAD=1` is set, or in any private
-///   workspace / incognito bar / mini-window bar / Replace (`⌥`) mode / filtered or site-search mode.
+///   workspace / incognito bar / mini-window bar / filtered or site-search mode.
+/// - In Replace (`⌘L` / `⌥`) mode, only runs when the target tab has no live browser yet (e.g. New Page or unloaded
+///   tab) and the destination differs from the tab's current URL, so Back/Forward history is never lost.
 /// - Never sends cleartext `http://`, local/loopback/LAN hosts, credentials in URLs, or mutating paths (`logout`,
 ///   `checkout`, `oauth`, `delete`, etc.).
 /// - Never speculatively executes search-engine queries — only explicit websites or visited history URLs.
 public enum CommandBarPreloadPolicy {
   public static let disabledByEnv = ProcessInfo.processInfo.environment["DEW_NO_COMMAND_PRELOAD"] == "1"
+
+  /// Resolved preload target with confidence-tiered debounce timing.
+  ///
+  /// When `isStable` is true (history match, 3+ char known/autofilled domain, explicit dot host, or pasted full URL),
+  /// subsequent keystrokes that resolve to the same `key` keep the existing deadline instead of resetting the timer.
+  public struct PreloadPlan: Equatable, Sendable {
+    public let url: URL
+    public let key: String
+    public let delayMilliseconds: Int
+    public let isStable: Bool
+
+    public init(url: URL, key: String, delayMilliseconds: Int, isStable: Bool) {
+      self.url = url
+      self.key = key
+      self.delayMilliseconds = delayMilliseconds
+      self.isStable = isStable
+    }
+  }
+
+  /// Pure monotonic-clock scheduler state so typing additional characters of an already-matched URL (e.g. `youtube.com`
+  /// after `you` autocompletes it) does not reset the preload timer on every keystroke, while tentative 1–2 char prefixes
+  /// and half-typed subpaths still cancel cleanly before firing.
+  public struct SchedulerState: Equatable, Sendable {
+    public enum Action: Equatable, Sendable {
+      case cancelPending
+      case keepExisting
+      case schedule(url: URL, key: String, waitMilliseconds: Int)
+    }
+
+    public private(set) var pendingKey: String?
+    public private(set) var pendingDeadlineMs: Int64?
+    public private(set) var pendingIsStable = false
+
+    public init() {}
+
+    public mutating func reset() {
+      pendingKey = nil
+      pendingDeadlineMs = nil
+      pendingIsStable = false
+    }
+
+    public mutating func update(plan: PreloadPlan?, alreadyPreloadingMatch: Bool, nowMs: Int64) -> Action {
+      guard let plan, !alreadyPreloadingMatch else {
+        reset()
+        return .cancelPending
+      }
+      let proposedDeadline = nowMs + Int64(plan.delayMilliseconds)
+      if pendingKey == plan.key, pendingDeadlineMs != nil, pendingIsStable, plan.isStable {
+        return .keepExisting
+      }
+      pendingKey = plan.key
+      pendingDeadlineMs = proposedDeadline
+      pendingIsStable = plan.isStable
+      return .schedule(url: plan.url, key: plan.key, waitMilliseconds: plan.delayMilliseconds)
+    }
+
+    public mutating func markFired(key: String) {
+      if pendingKey == key { reset() }
+    }
+  }
 
   /// Path or query tokens (split on non-alphanumeric separators) that may trigger state changes, sign-out, payments,
   /// or auth flows on GET.
@@ -32,10 +94,23 @@ public enum CommandBarPreloadPolicy {
   /// Returns an `https://` URL to preload in the spare browser for `model`'s current highlighted option, or `nil`
   /// when preloading should not run.
   @MainActor
-  public static func candidate(for model: LazySearchModel, preloadEnabled: Bool, targetWorkspaceIsPrivate: Bool) -> URL? {
+  public static func candidate(for model: LazySearchModel, preloadEnabled: Bool, targetWorkspaceIsPrivate: Bool,
+                               targetTabHasLiveBrowser: Bool = true, targetTabURL: URL? = nil) -> URL? {
+    plan(for: model, preloadEnabled: preloadEnabled, targetWorkspaceIsPrivate: targetWorkspaceIsPrivate,
+         targetTabHasLiveBrowser: targetTabHasLiveBrowser, targetTabURL: targetTabURL)?.url
+  }
+
+  /// Returns the preload plan (URL, exact key, debounce timing, and stability) for `model`'s current highlighted option,
+  /// or `nil` when preloading should not run.
+  @MainActor
+  public static func plan(for model: LazySearchModel, preloadEnabled: Bool, targetWorkspaceIsPrivate: Bool,
+                          targetTabHasLiveBrowser: Bool = true, targetTabURL: URL? = nil) -> PreloadPlan? {
     guard preloadEnabled, !disabledByEnv else { return nil }
     guard !model.isPrivate, !model.opensIntoPrivate, !targetWorkspaceIsPrivate, !model.opensInMiniWindow else { return nil }
-    guard !model.disabled, !model.openHere, model.filterValue == nil, model.siteSearch == nil, model.omniboxExtension == nil else {
+    guard !model.disabled, !model.textAsOpened, model.filterValue == nil, model.siteSearch == nil, model.omniboxExtension == nil else {
+      return nil
+    }
+    if model.openHere, targetTabHasLiveBrowser {
       return nil
     }
     let trimmed = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -67,8 +142,39 @@ public enum CommandBarPreloadPolicy {
       return nil
     }
 
-    guard let rawURL else { return nil }
-    return safePreloadURL(from: rawURL, typedText: trimmed, fromHistory: fromHistory, knownDomains: model.snapshot.domainSet)
+    guard let rawURL,
+          let url = safePreloadURL(from: rawURL, typedText: trimmed, fromHistory: fromHistory, knownDomains: model.snapshot.domainSet),
+          let key = exactMatchKey(url) else { return nil }
+    if model.openHere, let currentURL = targetTabURL, exactMatchKey(currentURL) == key {
+      return nil
+    }
+    let timing = debounceTiming(for: url, typedText: trimmed, fromHistory: fromHistory)
+    return PreloadPlan(url: url, key: key, delayMilliseconds: timing.delayMs, isStable: timing.isStable)
+  }
+
+  /// Confidence-tiered debounce timing for a validated preload URL.
+  public static func debounceTiming(for url: URL, typedText: String, fromHistory: Bool) -> (delayMs: Int, isStable: Bool) {
+    if fromHistory {
+      return (95, true)
+    }
+    let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+    let hasNonRootPathOrQuery = (components?.path.count ?? 0) > 1 || components?.query != nil
+    if hasNonRootPathOrQuery {
+      if typedText.contains("://"), typedText.count >= 12 {
+        return (95, true)
+      }
+      // Typing a subpath (`site.com/w`, `/wa`): wait slightly longer and reset on each new path char so partial 404
+      // paths do not churn the spare browser or consume the 2-replacement budget.
+      return (150, false)
+    }
+    let typedHasDot = typedText.contains(".") && !typedText.hasSuffix(".")
+    if typedText.count >= 3 || typedHasDot {
+      return (95, true)
+    }
+    if typedText.count == 2 {
+      return (160, false)
+    }
+    return (200, false)
   }
 
   /// Validates and normalises `rawURL` into a safe `https://` preload target, or `nil` if rejected.

@@ -88,16 +88,27 @@ final class CommandSystem {
       let model = self.lazySearchModel(modalID: modalID, request: request)
       self.monitor.commandBarPresented()
       if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
-      if (request.createLastTab || request.filter == nil), !request.isPrivate, !request.opensInMiniWindow, request.tabID == nil,
-         request.modifiers?.contains(.here) != true,
-         let app = self.env.context as? AppState, let ws = app.currentWorkspace, !ws.isPrivate {
+      if (request.createLastTab || request.filter == nil), !request.isPrivate, !request.opensInMiniWindow,
+         let app = self.env.context as? AppState,
+         let ws = (request.workspaceID.flatMap { app.library.workspace(withID: $0) } ?? app.currentWorkspace),
+         !ws.isPrivate {
         let inSide = request.modifiers?.contains(.side) == true
-        let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: inSide)
-        // Cmd+T arms right after the bar's first commit; Cmd+K/Space waits 150 ms so quick open/Esc or tab-switch
-        // interactions pay 0 ms and 0 MB RAM while typing a URL/search gets a warm spare browser.
-        let delay: Duration? = request.createLastTab ? nil : .milliseconds(150)
-        app.runtime.armSpareBrowser(for: ws.profileKind(forPage: UUID()), preferredSize: size, after: delay)
-        self.watchModelForPreload(model, session: modalID, app: app, workspace: ws)
+        let replaceTarget: BrowserTab? = {
+          guard request.tabID != nil || request.modifiers?.contains(.here) == true else { return nil }
+          let id = request.tabID ?? (inSide ? app.secondaryTabID : app.primaryTabID)
+          return id.flatMap { app.findTab($0) }
+        }()
+        // Never arm or preload over a tab that already has a live browser (Replace keeps its Back/Forward history).
+        let canArmForRequest = replaceTarget.map { !$0.isPrivate && app.runtime.browser(for: $0) == nil } ?? true
+        if canArmForRequest {
+          let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: inSide)
+          // Cmd+T arms right after the bar's first commit; Cmd+K/Space/Cmd+L-on-New-Page waits 150 ms so quick
+          // open/Esc or tab-switch interactions pay 0 ms and 0 MB RAM while typing a URL gets a warm spare browser.
+          let delay: Duration? = request.createLastTab ? nil : .milliseconds(150)
+          let targetPageID = replaceTarget?.id ?? UUID()
+          app.runtime.armSpareBrowser(for: ws.profileKind(forPage: targetPageID), preferredSize: size, after: delay)
+          self.watchModelForPreload(model, session: modalID, app: app, workspace: ws)
+        }
       }
     }
     // Tips: the bar that just closed held a few words and nothing was picked (its model outlives it until the next one).
@@ -184,32 +195,70 @@ final class CommandSystem {
   }
 
   private var commandPreloadTask: Task<Void, Never>?
+  private var commandPreloadScheduler = CommandBarPreloadPolicy.SchedulerState()
 
   private func cancelCommandPreload() {
     commandPreloadTask?.cancel()
     commandPreloadTask = nil
+    commandPreloadScheduler.reset()
   }
 
-  /// Watches Lazy Search's highlighted match with a short typing debounce (~95 ms) and preloads high-confidence
-  /// `https://` destinations into `TabRuntime`'s hidden muted spare browser.
+  private static func monotonicMilliseconds() -> Int64 {
+    Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
+  }
+
+  /// Watches Lazy Search's highlighted match with a confidence-tiered, non-resetting debounce and preloads
+  /// high-confidence `https://` destinations into `TabRuntime`'s hidden muted spare browser.
   private func watchModelForPreload(_ model: LazySearchModel, session: UUID, app: AppState, workspace: Workspace) {
     cancelCommandPreload()
     let schedule: @MainActor () -> Void = { [weak self, weak model, weak app, weak workspace] in
-      guard let self else { return }
-      self.commandPreloadTask?.cancel()
-      self.commandPreloadTask = Task { @MainActor [weak self, weak model, weak app, weak workspace] in
-        try? await Task.sleep(for: .milliseconds(95))
-        guard !Task.isCancelled, let self, let model, let app, let workspace else { return }
-        guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else { return }
-        guard let url = CommandBarPreloadPolicy.candidate(
-          for: model,
-          preloadEnabled: app.preferences.preloadTopSites,
-          targetWorkspaceIsPrivate: workspace.isPrivate
-        ) else { return }
-        let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: model.openInSide)
-        app.runtime.preloadInSpareBrowser(url: url,
-                                          for: workspace.profileKind(forPage: UUID()),
-                                          preferredSize: size)
+      guard let self, let model, let app, let workspace else { return }
+      guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else {
+        self.cancelCommandPreload()
+        return
+      }
+      let replaceTab = model.openHere ? model.replaceTargetTabID.flatMap { app.findTab($0) } : nil
+      let targetTabHasLiveBrowser = replaceTab.map { app.runtime.browser(for: $0) != nil } ?? true
+      let targetWorkspace = replaceTab?.workspace ?? workspace
+      let plan = CommandBarPreloadPolicy.plan(
+        for: model,
+        preloadEnabled: app.preferences.preloadTopSites,
+        targetWorkspaceIsPrivate: targetWorkspace.isPrivate,
+        targetTabHasLiveBrowser: targetTabHasLiveBrowser,
+        targetTabURL: replaceTab?.url
+      )
+      let profile = targetWorkspace.profileKind(forPage: replaceTab?.id ?? UUID())
+      let alreadyPreloading = plan.map { app.runtime.isPreloadingSpare(matching: $0.url, for: profile) } ?? false
+      let action = self.commandPreloadScheduler.update(plan: plan, alreadyPreloadingMatch: alreadyPreloading,
+                                                       nowMs: Self.monotonicMilliseconds())
+      switch action {
+      case .cancelPending:
+        self.commandPreloadTask?.cancel()
+        self.commandPreloadTask = nil
+      case .keepExisting:
+        return
+      case let .schedule(url, key, waitMs):
+        self.commandPreloadTask?.cancel()
+        self.commandPreloadTask = Task { @MainActor [weak self, weak model, weak app, weak workspace] in
+          if waitMs > 0 { try? await Task.sleep(for: .milliseconds(waitMs)) }
+          guard !Task.isCancelled, let self, let model, let app, let workspace else { return }
+          self.commandPreloadScheduler.markFired(key: key)
+          guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else { return }
+          let liveReplaceTab = model.openHere ? model.replaceTargetTabID.flatMap { app.findTab($0) } : nil
+          let liveHasBrowser = liveReplaceTab.map { app.runtime.browser(for: $0) != nil } ?? true
+          let liveWorkspace = liveReplaceTab?.workspace ?? workspace
+          guard let confirmed = CommandBarPreloadPolicy.plan(
+            for: model,
+            preloadEnabled: app.preferences.preloadTopSites,
+            targetWorkspaceIsPrivate: liveWorkspace.isPrivate,
+            targetTabHasLiveBrowser: liveHasBrowser,
+            targetTabURL: liveReplaceTab?.url
+          ), confirmed.key == key else { return }
+          let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: model.openInSide)
+          app.runtime.preloadInSpareBrowser(url: url,
+                                            for: liveWorkspace.profileKind(forPage: liveReplaceTab?.id ?? UUID()),
+                                            preferredSize: size)
+        }
       }
     }
     model.onHighlightOrOptionsChanged = schedule

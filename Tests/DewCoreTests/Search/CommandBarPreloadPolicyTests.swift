@@ -264,4 +264,153 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
       XCTAssertTrue(candidateSpare.isClosed, "tainted spare is closed")
     }
   }
+
+  func testNonResettingSchedulerAndConfidenceTiersForAutofillAndSubpaths() {
+    // 1. Continuous typing of an autofilled domain (`y` -> `yo` -> `you` -> `yout`...`youtube.com`)
+    // locks in at char 3 (`95 ms`) and NEVER resets on subsequent characters of the same host.
+    let model = makeModel()
+    var scheduler = CommandBarPreloadPolicy.SchedulerState()
+
+    model.searchText = "y"
+    model.setAutocompleteSuggestion("youtube.com")
+    let planY = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(planY?.delayMilliseconds, 200)
+    XCTAssertEqual(planY?.isStable, false)
+    XCTAssertEqual(scheduler.update(plan: planY, alreadyPreloadingMatch: false, nowMs: 0),
+                   .schedule(url: URL(string: "https://youtube.com")!, key: "https://youtube.com/", waitMilliseconds: 200))
+
+    model.searchText = "yo"
+    model.setAutocompleteSuggestion("youtube.com")
+    let planYo = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(planYo?.delayMilliseconds, 160)
+    XCTAssertEqual(planYo?.isStable, false)
+    XCTAssertEqual(scheduler.update(plan: planYo, alreadyPreloadingMatch: false, nowMs: 60),
+                   .schedule(url: URL(string: "https://youtube.com")!, key: "https://youtube.com/", waitMilliseconds: 160))
+
+    model.searchText = "you"
+    model.setAutocompleteSuggestion("youtube.com")
+    let planYou = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(planYou?.delayMilliseconds, 95)
+    XCTAssertEqual(planYou?.isStable, true)
+    XCTAssertEqual(scheduler.update(plan: planYou, alreadyPreloadingMatch: false, nowMs: 120),
+                   .schedule(url: URL(string: "https://youtube.com")!, key: "https://youtube.com/", waitMilliseconds: 95))
+    XCTAssertEqual(scheduler.pendingDeadlineMs, 215)
+
+    // Subsequent matching characters MUST keep the existing 215 ms deadline instead of resetting.
+    model.searchText = "yout"
+    model.setAutocompleteSuggestion("youtube.com")
+    let planYout = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(scheduler.update(plan: planYout, alreadyPreloadingMatch: false, nowMs: 180), .keepExisting)
+    XCTAssertEqual(scheduler.pendingDeadlineMs, 215)
+
+    // Once fired and preloading, further matching characters do not reschedule.
+    scheduler.markFired(key: "https://youtube.com/")
+    model.searchText = "youtube.com"
+    model.setAutocompleteSuggestion(nil)
+    let planFull = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(scheduler.update(plan: planFull, alreadyPreloadingMatch: true, nowMs: 600), .cancelPending)
+
+    // 2. False-prefix words (`git status`) cancel before their 215 ms deadline fires.
+    var falseScheduler = CommandBarPreloadPolicy.SchedulerState()
+    model.searchText = "g"
+    model.setAutocompleteSuggestion("google.com")
+    let pG = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    _ = falseScheduler.update(plan: pG, alreadyPreloadingMatch: false, nowMs: 0)
+    model.searchText = "gi"
+    model.setAutocompleteSuggestion("github.com")
+    let pGi = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    _ = falseScheduler.update(plan: pGi, alreadyPreloadingMatch: false, nowMs: 60)
+    model.searchText = "git"
+    model.setAutocompleteSuggestion("github.com")
+    let pGit = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    _ = falseScheduler.update(plan: pGit, alreadyPreloadingMatch: false, nowMs: 120)
+    XCTAssertEqual(falseScheduler.pendingDeadlineMs, 215)
+    model.searchText = "git "
+    model.setAutocompleteSuggestion(nil)
+    let pGitSpace = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertNil(pGitSpace)
+    XCTAssertEqual(falseScheduler.update(plan: pGitSpace, alreadyPreloadingMatch: false, nowMs: 180), .cancelPending)
+    XCTAssertNil(falseScheduler.pendingDeadlineMs)
+
+    // 3. Non-history subpaths use 150 ms tentative delay so typing `/w`, `/wa` resets instead of preloading 404s;
+    // pasted full `https://...` URLs lock in immediately at 95 ms.
+    let subTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://youtube.com/w")!,
+                                                           typedText: "youtube.com/w", fromHistory: false)
+    XCTAssertEqual(subTiming.delayMs, 150)
+    XCTAssertFalse(subTiming.isStable)
+    let pastedTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://en.wikipedia.org/wiki/Swift")!,
+                                                              typedText: "https://en.wikipedia.org/wiki/Swift", fromHistory: false)
+    XCTAssertEqual(pastedTiming.delayMs, 95)
+    XCTAssertTrue(pastedTiming.isStable)
+  }
+
+  func testCustomHistoryDomainAutofillAndCmdLReplaceOnUnloadedTab() {
+    // 1. Custom domain from user history (not in `defaultDomains`) autocompletes and locks in at 3 chars.
+    context.history = [
+      HistoryEntry(url: URL(string: "https://linear.app/dew/active")!, lastVisitTitle: "Dew Active", visitScore: 20, lastVisit: Date()),
+    ]
+    let model = makeModel()
+    model.searchText = "lin"
+    model.setAutocompleteSuggestion("linear.app")
+    let customPlan = CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false)
+    XCTAssertEqual(customPlan?.url.absoluteString, "https://linear.app")
+    XCTAssertEqual(customPlan?.delayMilliseconds, 95)
+    XCTAssertEqual(customPlan?.isStable, true)
+
+    // 2. Replace (⌘L) mode: unedited prefilled text never preloads; edited text preloads ONLY when the target tab
+    // has no live browser yet (New Page / unloaded tab) and the URL differs from the tab's current URL.
+    let replaceModel = makeModel(LazySearchRequest(text: "https://example.com/", modifiers: .here))
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                              targetTabHasLiveBrowser: false, targetTabURL: URL(string: "https://example.com/")!),
+                 "unedited prefilled Cmd+L text must not preload")
+    replaceModel.searchText = "example.com"
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                              targetTabHasLiveBrowser: false, targetTabURL: URL(string: "https://example.com/")!),
+                 "same URL as target tab reloads rather than preloading")
+    replaceModel.searchText = "youtube.com"
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                              targetTabHasLiveBrowser: true, targetTabURL: URL(string: "https://example.com/")!),
+                 "loaded tab with live browser never preloads on Cmd+L (preserves Back/Forward history)")
+    let unloadedPlan = CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                                    targetTabHasLiveBrowser: false, targetTabURL: BrowserTab.newPageURL)
+    XCTAssertEqual(unloadedPlan?.url.absoluteString, "https://youtube.com",
+                   "Cmd+L on a New Page or unloaded tab preloads the edited target")
+
+    // 3. TabRuntime.navigate adopts a preloaded spare on an unloaded New Page tab and never replaces a live browser.
+    let saved = TabRuntime.allowMockSpareForTesting
+    TabRuntime.allowMockSpareForTesting = true
+    defer { TabRuntime.allowMockSpareForTesting = saved }
+
+    let engine = MockBrowserEngine(loadDuration: .zero)
+    let library = BrowserLibrary()
+    let defaults = UserDefaults(suiteName: "preload-cmdl-test-\(UUID())")!
+    let preferences = Preferences(defaults: defaults)
+    let actions = BrowserActions(library: library, preferences: preferences)
+    let workspace = actions.createWorkspace(title: "Main", icon: "globe")
+    let runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: nil)
+
+    let newPage = actions.createTab(in: workspace, url: BrowserTab.newPageURL, switchToTab: true)!
+    XCTAssertNil(runtime.browser(for: newPage), "New Page starts with no browser")
+    let profile = workspace.profileKind(forPage: newPage.id)
+    let preloadURL = URL(string: "https://youtube.com")!
+    runtime.preloadInSpareBrowser(url: preloadURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertTrue(runtime.isPreloadingSpare(matching: preloadURL, for: profile))
+    let spareHandle = try! XCTUnwrap(engine.browsers.values.first)
+
+    let submitted = URL(string: "http://youtube.com")!
+    runtime.bindCommandBarSubmission(tabID: newPage.id, url: submitted, allowHTTPSUpgrade: true)
+    runtime.navigate(newPage, to: submitted, startsHidden: false)
+    XCTAssertTrue(runtime.browser(for: newPage) === spareHandle,
+                  "Cmd+L navigate on an unloaded New Page adopts the preloaded spare without reloading")
+    XCTAssertEqual(spareHandle.loadedURLs.count, 1)
+    XCTAssertFalse(runtime.isPreloadingSpare(matching: preloadURL, for: profile))
+
+    // Navigating an already-live tab keeps its existing browser (and Back/Forward history) and leaves any spare alone.
+    let otherURL = URL(string: "https://example.org/")!
+    runtime.preloadInSpareBrowser(url: otherURL, for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    let secondSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
+    runtime.navigate(newPage, to: otherURL, startsHidden: false)
+    XCTAssertTrue(runtime.browser(for: newPage) === spareHandle, "live tab keeps its own browser on navigate")
+    XCTAssertFalse(secondSpare.isClosed, "live tab navigate does not steal an unrelated spare")
+  }
 }
