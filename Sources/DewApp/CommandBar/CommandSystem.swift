@@ -214,6 +214,7 @@ final class CommandSystem {
   private func cancelCommandPreload() {
     commandPreloadModel?.onHighlightOrOptionsChanged = nil
     commandPreloadModel = nil
+    env.keyboard.onCommandPreloadModifiersChanged = nil
     commandPreloadTask?.cancel()
     commandPreloadTask = nil
     commandPreloadScheduler.reset()
@@ -315,6 +316,7 @@ final class CommandSystem {
       }
     }
     model.onHighlightOrOptionsChanged = schedule
+    env.keyboard.onCommandPreloadModifiersChanged = schedule
     schedule()
   }
 
@@ -325,6 +327,7 @@ final class CommandSystem {
       if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
       await LazySearchSnapshot.prewarm(env)
       await LazySearchSnapshot.prewarmShelves(env)
+      await Task.detached(priority: .utility) { CommandBarPreloadPolicy.prewarmSearchTemplates() }.value
     }
   }
 

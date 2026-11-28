@@ -115,40 +115,41 @@ public enum CommandBarPreloadPolicy {
 
     let rawURL: URL?
     let fromHistory: Bool
-    let replacesCurrentTab: Bool
     switch option.action {
     case .goTo(let string):
       let cleaned = string.trimmingCharacters(in: .whitespacesAndNewlines)
       guard URL.isWebsite(cleaned) else { return nil }
       rawURL = SearchNavigation.url(for: cleaned, engine: model.snapshot.searchEngine, forceSearch: false)
       fromHistory = false
-      replacesCurrentTab = model.openHere
     case let .historyItem(url, openTabID, _):
       // Already open in a tab: Enter jumps to that tab instead of consuming the spare browser.
       if let tabID = openTabID, model.snapshot.tabByID[tabID] != nil { return nil }
       if let entry = model.snapshot.history.first(where: { $0.url == url }), model.snapshot.linkedTab(of: entry) != nil { return nil }
       rawURL = url
       fromHistory = true
-      replacesCurrentTab = model.openHere
     case .historyVisit(let url):
       // History visits always open a fresh page even when Option (`.here`) is active.
       rawURL = url
       fromHistory = true
-      replacesCurrentTab = false
     case .openInApp(let url, _):
       // Skip when Enter reuses an existing applet or already-open tab instead of creating a new tab.
       guard !model.reusesExistingAppTarget(option) else { return nil }
       rawURL = url
       fromHistory = true
-      replacesCurrentTab = model.openHere
     default:
       return nil
     }
+    let replacesCurrentTab = model.highlightedOptionReplacesCurrentTab
 
     if replacesCurrentTab, targetTabHasLiveBrowser {
       return nil
     }
-    guard let rawURL, !LazySearchScoring.isSearchResultsPage(rawURL) else { return nil }
+    guard let rawURL,
+          !isSearchResultsURL(rawURL,
+                              configuredEngine: model.snapshot.searchEngine,
+                              customTemplates: Array(model.env.settings.settings.siteSearchShortcuts.values)) else {
+      return nil
+    }
     // Check exact reload equality BEFORE upgrading `http://` -> `https://` so submitting `example.com` on an unloaded
     // `http://example.com` tab (which reloads rather than navigates) does not trigger a wasted HTTPS preload.
     if replacesCurrentTab, let currentURL = targetTabURL {
@@ -314,15 +315,14 @@ public enum CommandBarPreloadPolicy {
   }
 
   /// Exact normalised key for `http(s)` URL comparison: rejects credentialed URLs (`user` / `password`), lowercases
-  /// scheme and host, trims trailing `.` on host, drops default ports (`:80` for `http`, `:443` for `https`), and
-  /// normalises only an empty path `""` to `"/"`.
+  /// scheme and host (preserving trailing `.` because `example.com.` is a distinct browser origin from `example.com`),
+  /// drops default ports (`:80` for `http`, `:443` for `https`), and normalises only an empty path `""` to `"/"`.
   /// Preserves scheme, `www.` prefix, non-root trailing `/` (`/docs` vs `/docs/`), query, and non-empty `#fragment`.
   public static func exactMatchKey(_ url: URL) -> String? {
     guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
           components.user == nil, components.password == nil,
           let scheme = components.scheme?.lowercased(), scheme == "http" || scheme == "https",
-          let rawHost = components.host?.lowercased(), !rawHost.isEmpty else { return nil }
-    let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
+          let host = components.host?.lowercased(), !host.isEmpty else { return nil }
     let port: String
     if let p = components.port, !((scheme == "http" && p == 80) || (scheme == "https" && p == 443)) {
       port = ":\(p)"
@@ -333,6 +333,265 @@ public enum CommandBarPreloadPolicy {
     let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
     let fragment = components.percentEncodedFragment.flatMap { $0.isEmpty ? nil : "#\($0)" } ?? ""
     return "\(scheme)://\(host)\(port)\(path)\(query)\(fragment)"
+  }
+
+  /// Pre-parsed search URL template for O(1)-by-host lookup when blocking speculative preloads of search results and
+  /// AI prompt submission URLs.
+  private struct ParsedSearchTemplate: Sendable {
+    enum HostPattern: Sendable {
+      case exact(String)
+      case wildcard([String])
+    }
+
+    enum QueryMatcher: Sendable {
+      case fixedName(name: String, valueSegments: [String])
+      case nameOnly(nameSegments: [String])
+      case nameAndValue(nameSegments: [String], valueSegments: [String])
+    }
+
+    let host: HostPattern
+    let fixedPath: String?
+    let pathSegments: [String]?
+    let queryMatchers: [QueryMatcher]
+    let fragmentSegments: [String]?
+
+    static func stripTrailingDot(_ rawHost: String) -> String {
+      let lower = rawHost.lowercased()
+      return lower.hasSuffix(".") ? String(lower.dropLast()) : lower
+    }
+
+    static func stripHost(_ rawHost: String) -> String {
+      let noDot = stripTrailingDot(rawHost)
+      return noDot.hasPrefix("www.") ? String(noDot.dropFirst(4)) : noDot
+    }
+
+    static func trimTrailingSlash(_ path: String) -> String {
+      path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
+
+    /// Matches `value` against literal `segments` separated by one or more substituted placeholders (`>= 1` char each).
+    private static func matchesSegments(_ value: String, segments: [String]) -> Bool {
+      guard segments.count >= 2 else { return false }
+      let first = segments[0]
+      let last = segments[segments.count - 1]
+      guard value.hasPrefix(first), value.hasSuffix(last) else { return false }
+      guard value.count >= first.count + last.count + (segments.count - 1) else { return false }
+      var cursor = value.index(value.startIndex, offsetBy: first.count)
+      let endLimit = value.index(value.endIndex, offsetBy: -last.count)
+      for mid in segments.dropFirst().dropLast() {
+        guard cursor < endLimit else { return false }
+        let searchStart = value.index(after: cursor)
+        if mid.isEmpty {
+          cursor = searchStart
+        } else {
+          guard searchStart <= endLimit,
+                let found = value.range(of: mid, range: searchStart..<endLimit) else { return false }
+          cursor = found.upperBound
+        }
+      }
+      return cursor < endLimit
+    }
+
+    init?(template: String) {
+      let sentinel = "DEWSEARCHSENTINEL"
+      let sentinelLower = sentinel.lowercased()
+      let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return nil }
+      let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+      let normalizedTemplate = withScheme
+        .replacingOccurrences(of: SearchEngine.placeholder, with: sentinel)
+        .replacingOccurrences(of: SearchEngine.legacyPlaceholder, with: sentinel)
+      guard normalizedTemplate.contains(sentinel),
+            let comps = URLComponents(string: normalizedTemplate),
+            let rawHost = comps.host, !rawHost.isEmpty else { return nil }
+
+      let hostNoDot = Self.stripTrailingDot(rawHost)
+      if hostNoDot.contains(sentinelLower) {
+        let hostSegs = hostNoDot.components(separatedBy: sentinelLower)
+        // Require at least one non-empty literal host segment so a bare `https://%s/` template cannot block all sites.
+        guard hostSegs.contains(where: { !$0.isEmpty }) else { return nil }
+        self.host = .wildcard(hostSegs)
+      } else {
+        self.host = .exact(Self.stripHost(rawHost))
+      }
+
+      let tplPath = comps.path.lowercased()
+      if tplPath.contains(sentinelLower) {
+        self.fixedPath = nil
+        self.pathSegments = tplPath.components(separatedBy: sentinelLower)
+      } else {
+        let normalizedPath = Self.trimTrailingSlash(tplPath.isEmpty ? "/" : tplPath)
+        self.fixedPath = normalizedPath == "/" ? nil : normalizedPath
+        self.pathSegments = nil
+      }
+
+      var qMatchers: [QueryMatcher] = []
+      if let items = comps.queryItems {
+        for item in items {
+          let lowerName = item.name.lowercased()
+          let lowerValue = (item.value ?? "").lowercased()
+          let nameHas = lowerName.contains(sentinelLower)
+          let valueHas = lowerValue.contains(sentinelLower)
+          if nameHas && valueHas {
+            qMatchers.append(.nameAndValue(
+              nameSegments: lowerName.components(separatedBy: sentinelLower),
+              valueSegments: lowerValue.components(separatedBy: sentinelLower)
+            ))
+          } else if valueHas {
+            qMatchers.append(.fixedName(
+              name: lowerName,
+              valueSegments: lowerValue.components(separatedBy: sentinelLower)
+            ))
+          } else if nameHas {
+            qMatchers.append(.nameOnly(nameSegments: lowerName.components(separatedBy: sentinelLower)))
+          }
+        }
+      }
+      self.queryMatchers = qMatchers
+
+      if let frag = comps.fragment?.lowercased(), frag.contains(sentinelLower) {
+        self.fragmentSegments = frag.components(separatedBy: sentinelLower)
+      } else {
+        self.fragmentSegments = nil
+      }
+
+      let hasAnyPlaceholder: Bool = {
+        if case .wildcard = self.host { return true }
+        return self.pathSegments != nil || !self.queryMatchers.isEmpty || self.fragmentSegments != nil
+      }()
+      guard hasAnyPlaceholder else { return nil }
+    }
+
+    func matches(_ urlComponents: URLComponents, rawURLHostNoDot: String, strippedURLHost: String) -> Bool {
+      let hostMatchedWildcard: Bool
+      switch host {
+      case let .exact(expected):
+        guard strippedURLHost == expected else { return false }
+        hostMatchedWildcard = false
+      case let .wildcard(segments):
+        // Preserve `www.` on wildcard host templates so searching for `"www"` in `%s.example.org` still matches.
+        guard Self.matchesSegments(rawURLHostNoDot, segments: segments) else { return false }
+        hostMatchedWildcard = true
+      }
+      if hostMatchedWildcard { return true }
+      let urlPath = urlComponents.path.lowercased()
+      if let pathSegments, Self.matchesSegments(urlPath, segments: pathSegments) {
+        return true
+      }
+      if pathSegments == nil, let fixedPath {
+        let normalizedURLPath = Self.trimTrailingSlash(urlPath.isEmpty ? "/" : urlPath)
+        guard normalizedURLPath == fixedPath || normalizedURLPath.hasPrefix(fixedPath + "/") else { return false }
+      }
+      if let items = urlComponents.queryItems {
+        for qm in queryMatchers {
+          let matched: Bool = switch qm {
+          case let .fixedName(name, valueSegments):
+            items.contains { $0.name.lowercased() == name && Self.matchesSegments(($0.value ?? "").lowercased(), segments: valueSegments) }
+          case let .nameOnly(nameSegments):
+            items.contains { Self.matchesSegments($0.name.lowercased(), segments: nameSegments) }
+          case let .nameAndValue(nameSegments, valueSegments):
+            items.contains {
+              Self.matchesSegments($0.name.lowercased(), segments: nameSegments)
+                && Self.matchesSegments(($0.value ?? "").lowercased(), segments: valueSegments)
+            }
+          }
+          if matched { return true }
+        }
+      }
+      if let fragmentSegments, let frag = urlComponents.fragment?.lowercased(),
+         Self.matchesSegments(frag, segments: fragmentSegments) {
+        return true
+      }
+      return false
+    }
+  }
+
+  /// All built-in search/prompt URL templates (every `SearchEngine`, every built-in `SiteSearch`, and every `AppScope`
+  /// search), indexed by stripped host (plus any wildcard-host templates) so checking a URL on every keystroke is O(1).
+  private static let builtInSearchTemplates: (byHost: [String: [ParsedSearchTemplate]], wildcards: [ParsedSearchTemplate]) = {
+    var templates: [String] = []
+    for engine in SearchEngine.allCases {
+      if case .custom = engine { continue }
+      templates.append(engine.searchURLTemplate)
+    }
+    for site in SiteSearch.builtIn {
+      templates.append(site.engine.searchURLTemplate)
+    }
+    for scope in AppScopes.registered.values {
+      if let search = scope.search { templates.append(search) }
+    }
+    var byHost: [String: [ParsedSearchTemplate]] = [:]
+    var wildcards: [ParsedSearchTemplate] = []
+    var seen: Set<String> = []
+    for raw in templates where seen.insert(raw).inserted {
+      if let parsed = ParsedSearchTemplate(template: raw) {
+        switch parsed.host {
+        case let .exact(host):
+          byHost[host, default: []].append(parsed)
+        case .wildcard:
+          wildcards.append(parsed)
+        }
+      }
+    }
+    return (byHost, wildcards)
+  }()
+
+  /// Builds `builtInSearchTemplates` off the main thread alongside `prewarmLazySearch` so the first preload
+  /// keystroke does zero JSON/URL template parsing.
+  public static func prewarmSearchTemplates() {
+    _ = builtInSearchTemplates
+  }
+
+  /// True when `url` is a search-engine results or prompt submission page (covers `LazySearchScoring.isSearchResultsPage`,
+  /// every built-in `SearchEngine`, every built-in and user-configured `SiteSearch`, every `AppScope` search, learned
+  /// site-search patterns, the user's configured custom `SearchEngine`, and common third-party engines).
+  public static func isSearchResultsURL(_ url: URL, configuredEngine: SearchEngine? = nil,
+                                        customTemplates: [String] = []) -> Bool {
+    if LazySearchScoring.isSearchResultsPage(url) { return true }
+    if SiteSearch.searchTemplate(in: url) != nil { return true }
+    guard let urlComponents = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let rawHost = urlComponents.host?.lowercased(), !rawHost.isEmpty else { return false }
+    let rawHostNoDot = ParsedSearchTemplate.stripTrailingDot(rawHost)
+    let strippedHost = ParsedSearchTemplate.stripHost(rawHost)
+    if let templates = builtInSearchTemplates.byHost[strippedHost],
+       templates.contains(where: { $0.matches(urlComponents, rawURLHostNoDot: rawHostNoDot, strippedURLHost: strippedHost) }) {
+      return true
+    }
+    if builtInSearchTemplates.wildcards.contains(where: { $0.matches(urlComponents, rawURLHostNoDot: rawHostNoDot, strippedURLHost: strippedHost) }) {
+      return true
+    }
+    for extra in [configuredEngine?.searchURLTemplate].compactMap({ $0 }) + customTemplates {
+      if let parsed = ParsedSearchTemplate(template: extra),
+         parsed.matches(urlComponents, rawURLHostNoDot: rawHostNoDot, strippedURLHost: strippedHost) {
+        return true
+      }
+    }
+    let host = rawHost.hasSuffix(".") ? String(rawHost.dropLast()) : rawHost
+    let path = url.path.lowercased()
+    func isDomain(_ domain: String) -> Bool { host == domain || host.hasSuffix("." + domain) }
+    if isDomain("chatgpt.com") || host == "chat.openai.com" {
+      return urlComponents.queryItems?.contains(where: {
+        $0.name.lowercased() == "q" && !($0.value ?? "").isEmpty
+      }) == true
+    }
+    if host == "search.brave.com" {
+      return path.hasPrefix("/search") || path.hasPrefix("/images") || path.hasPrefix("/news") || path.hasPrefix("/videos")
+    }
+    if isDomain("kagi.com") || host == "search.yahoo.com" || host.hasPrefix("yandex.") || host.contains(".yandex.") {
+      return path.hasPrefix("/search")
+    }
+    if isDomain("startpage.com") {
+      return path.hasPrefix("/sp/search") || path.hasPrefix("/do/search")
+    }
+    if isDomain("qwant.com") {
+      return urlComponents.queryItems?.contains(where: {
+        $0.name.lowercased() == "q" && !($0.value ?? "").isEmpty
+      }) == true
+    }
+    if isDomain("baidu.com") {
+      return path == "/s" || path.hasPrefix("/s/")
+    }
+    return false
   }
 
   /// Rejects localhost, loopback, link-local, RFC1918 private LAN, CGNAT/Tailscale (`100.64.0.0/10`), IPv6 private /

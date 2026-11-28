@@ -122,6 +122,13 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/")!,
                                                             committedURL: URL(string: "https://example.com/")!,
                                                             targetURL: URL(string: "https://user@example.com/")!))
+    // Trailing-dot hostnames are distinct browser origins and must not match non-dotted hosts.
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com.")!,
+                                                            committedURL: nil,
+                                                            targetURL: URL(string: "https://example.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: URL(string: "https://example.com/")!,
+                                                            committedURL: nil,
+                                                            targetURL: URL(string: "https://example.com.")!))
   }
 
   func testTabRuntimeAdoptsPreloadedSpareOnlyForCommandBarSubmissionAndFiresCallbacksOnce() {
@@ -354,10 +361,30 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
 
   func testCustomHistoryDomainAutofillAndCmdLReplaceOnUnloadedTab() {
     // 1. Custom domain from user history (not in `defaultDomains`) autocompletes and locks in at 3 chars,
-    // while visited search-engine result pages are never speculatively preloaded.
+    // while visited search-engine result/prompt pages (Google, Brave, ChatGPT, and configured custom engines)
+    // are never speculatively preloaded — including on an unloaded Replace tab.
+    let braveSearchURL = URL(string: "https://search.brave.com/search?q=swift+concurrency")!
+    let chatGPTSearchURL = URL(string: "https://chatgpt.com/?q=swift+concurrency&hints=search")!
+    let googleSearchURL = URL(string: "https://www.google.com/search?q=swift+concurrency")!
+    let amazonSearchURL = URL(string: "https://www.amazon.com/s/?field-keywords=espresso+grinder")!
+    let mapsSearchURL = URL(string: "https://www.google.com/maps?q=espresso+grinder")!
+    let customSearchEngine = SearchEngine.custom("https://find.example.org/query?term=%s")
+    let customSearchURL = URL(string: "https://find.example.org/query?term=swift+concurrency")!
+    let customKeyParamEngine = SearchEngine.custom("https://keyfind.example.org/q?%s")
+    let customKeyParamURL = URL(string: "https://keyfind.example.org/q?espresso+grinder")!
+    let customShortcutTemplate = "https://docs.example.org/lookup?k=%s"
+    let customShortcutURL = URL(string: "https://docs.example.org/lookup?k=espresso+grinder")!
+    env.settings.settings.preferredSearchEngine = customSearchEngine
+    env.settings.settings.siteSearchShortcuts["docs"] = customShortcutTemplate
     context.history = [
       HistoryEntry(url: URL(string: "https://linear.app/dew/active")!, lastVisitTitle: "Dew Active", visitScore: 20, lastVisit: Date()),
-      HistoryEntry(url: URL(string: "https://www.google.com/search?q=swift+concurrency")!, lastVisitTitle: "swift concurrency - Google Search", visitScore: 50, lastVisit: Date()),
+      HistoryEntry(url: braveSearchURL, lastVisitTitle: "swift concurrency - Brave Search", visitScore: 500, lastVisit: Date()),
+      HistoryEntry(url: chatGPTSearchURL, lastVisitTitle: "swift concurrency - ChatGPT", visitScore: 480, lastVisit: Date()),
+      HistoryEntry(url: customSearchURL, lastVisitTitle: "swift concurrency - Custom Find", visitScore: 460, lastVisit: Date()),
+      HistoryEntry(url: googleSearchURL, lastVisitTitle: "swift concurrency - Google Search", visitScore: 400, lastVisit: Date()),
+      HistoryEntry(url: amazonSearchURL, lastVisitTitle: "espresso grinder - Amazon", visitScore: 500, lastVisit: Date()),
+      HistoryEntry(url: mapsSearchURL, lastVisitTitle: "espresso grinder - Google Maps", visitScore: 480, lastVisit: Date()),
+      HistoryEntry(url: customShortcutURL, lastVisitTitle: "espresso grinder - Docs Shortcut", visitScore: 460, lastVisit: Date()),
     ]
     let model = makeModel()
     model.searchText = "lin"
@@ -367,10 +394,101 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertEqual(customPlan?.delayMilliseconds, 95)
     XCTAssertEqual(customPlan?.isStable, true)
 
-    model.searchText = "https://www.google.com/search?q=swift+concurrency"
-    model.setAutocompleteSuggestion(nil)
-    XCTAssertNil(CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false),
-                 "visited search-results URLs must never speculatively preload")
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(braveSearchURL))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(chatGPTSearchURL))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(googleSearchURL))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(amazonSearchURL))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(mapsSearchURL))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(customSearchURL, configuredEngine: customSearchEngine))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(customKeyParamURL, configuredEngine: customKeyParamEngine))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(customShortcutURL, customTemplates: [customShortcutTemplate]))
+    // Multi-placeholder, name+value placeholder, and hostname placeholder templates tested against Dew's own generator.
+    let multiPathTpl = "https://multi.example.org/find/%s/in/%s"
+    let multiNameTpl = "https://multi.example.org/q?%s_%s=1"
+    let multiFragTpl = "https://multi.example.org/#s/%s/%s"
+    let bothNameValTpl = "https://both.example.org/q?k_%s=v_%s"
+    let hostWildcardTpl = "https://%s.lookup.example.org/"
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(multiPathTpl).searchURL(for: "swift")!, customTemplates: [multiPathTpl]
+    ))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(multiNameTpl).searchURL(for: "swift")!, customTemplates: [multiNameTpl]
+    ))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(multiFragTpl).searchURL(for: "swift")!, customTemplates: [multiFragTpl]
+    ))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(bothNameValTpl).searchURL(for: "swift concurrency")!, customTemplates: [bothNameValTpl]
+    ))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(
+      URL(string: "https://both.example.org/q")!, customTemplates: [bothNameValTpl]
+    ))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(hostWildcardTpl).searchURL(for: "swift")!, customTemplates: [hostWildcardTpl]
+    ))
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      SearchEngine.custom(hostWildcardTpl).searchURL(for: "www")!, customTemplates: [hostWildcardTpl]
+    ))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(
+      URL(string: "https://lookup.example.org/")!, customTemplates: [hostWildcardTpl]
+    ))
+    // Redirect dropping a secondary query placeholder while keeping the path placeholder still blocks preloading.
+    let pathAndQueryTpl = "https://redir.example.org/search/%s?q=%s"
+    XCTAssertTrue(CommandBarPreloadPolicy.isSearchResultsURL(
+      URL(string: "https://redir.example.org/search/swift")!, customTemplates: [pathAndQueryTpl]
+    ))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(
+      URL(string: "https://redir.example.org/search/")!, customTemplates: [pathAndQueryTpl]
+    ))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://keyfind.example.org/q")!, configuredEngine: customKeyParamEngine))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://chatgpt.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://brave.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://www.amazon.com/")!))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://docs.example.org/lookup")!, customTemplates: [customShortcutTemplate]))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://find.example.org/")!, configuredEngine: customSearchEngine))
+    XCTAssertFalse(CommandBarPreloadPolicy.isSearchResultsURL(URL(string: "https://www.youtube.com/watch?v=dQw4w9WgXcQ")!))
+
+    // Use a real Replace (`.here`) model and highlight each `.historyItem` search/Site-Search row to verify Replace
+    // never speculatively resends prior search queries or AI prompts before Enter.
+    let replaceSearchModel = makeModel(LazySearchRequest(text: "https://example.com/", modifiers: .here))
+    replaceSearchModel.searchText = "swift concurrency"
+    replaceSearchModel.setAutocompleteSuggestion(nil)
+    for searchURL in [braveSearchURL, chatGPTSearchURL, customSearchURL] {
+      let idx = replaceSearchModel.flatOptions.firstIndex { option in
+        if case let .historyItem(url, _, _) = option.action { return url == searchURL }
+        return false
+      }
+      XCTAssertNotNil(idx, "expected history row for \(searchURL.absoluteString)")
+      if let idx {
+        replaceSearchModel.highlightedIndex = idx
+        XCTAssertTrue(replaceSearchModel.highlightedOptionReplacesCurrentTab,
+                      "Replace request must actually activate Replace mode on highlighted history row")
+        XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceSearchModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                                  targetTabHasLiveBrowser: false, targetTabURL: BrowserTab.newPageURL),
+                     "visited search/prompt history row must never speculatively preload: \(searchURL.absoluteString)")
+      }
+    }
+    replaceSearchModel.searchText = "espresso grinder"
+    replaceSearchModel.setAutocompleteSuggestion(nil)
+    for siteSearchURL in [amazonSearchURL, mapsSearchURL, customShortcutURL] {
+      let idx = replaceSearchModel.flatOptions.firstIndex { option in
+        if case let .historyItem(url, _, _) = option.action { return url == siteSearchURL }
+        return false
+      }
+      XCTAssertNotNil(idx, "expected Site Search history row for \(siteSearchURL.absoluteString)")
+      if let idx {
+        replaceSearchModel.highlightedIndex = idx
+        XCTAssertTrue(replaceSearchModel.highlightedOptionReplacesCurrentTab)
+        XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceSearchModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                                  targetTabHasLiveBrowser: false, targetTabURL: BrowserTab.newPageURL),
+                     "visited Site Search history row must never speculatively preload: \(siteSearchURL.absoluteString)")
+      }
+    }
+    replaceSearchModel.searchText = googleSearchURL.absoluteString
+    replaceSearchModel.setAutocompleteSuggestion(nil)
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceSearchModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                              targetTabHasLiveBrowser: false, targetTabURL: BrowserTab.newPageURL),
+                 "Google Search results URL must never speculatively preload")
 
     // 2. Replace (⌘L) mode: unedited prefilled text never preloads; edited text preloads ONLY when the target tab
     // has no live browser yet (New Page / unloaded tab) and the URL differs from the tab's current URL.
@@ -447,13 +565,19 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[1], for: profile))
     runtime.preloadInSpareBrowser(url: urls[2], for: profile, preferredSize: CGSize(width: 1200, height: 800))
     XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[2], for: profile))
+    let thirdSpare = try! XCTUnwrap(engine.browsers.values.first { $0.speculativePreload })
     let browsersAfterThird = engine.browsers.count
     runtime.preloadInSpareBrowser(url: urls[3], for: profile, preferredSize: CGSize(width: 1200, height: 800))
     XCTAssertFalse(runtime.isPreloadingSpare(matching: urls[3], for: profile), "4th distinct URL exceeds 2-replacement budget")
-    XCTAssertEqual(engine.browsers.count, browsersAfterThird)
+    XCTAssertTrue(thirdSpare.isClosed, "3rd preloaded spare is closed when budget is exhausted")
+    XCTAssertEqual(engine.browsers.count, browsersAfterThird - 1, "mock removes closed 3rd spare and spawns no 4th spare")
+    // Unrelated foreground tab creation while the bar is still open must NOT reset the exhausted session budget.
+    let unrelated = actions.createTab(in: workspace, url: URL(string: "https://unrelated.example/")!, switchToTab: false)!
+    _ = runtime.ensureBrowser(for: unrelated)
+    let browsersAfterUnrelated = engine.browsers.count
     runtime.preloadInSpareBrowser(url: urls[4], for: profile, preferredSize: CGSize(width: 1200, height: 800))
     XCTAssertFalse(runtime.isPreloadingSpare(matching: urls[4], for: profile), "5th URL remains blocked while session budget is exhausted")
-    XCTAssertEqual(engine.browsers.count, browsersAfterThird)
+    XCTAssertEqual(engine.browsers.count, browsersAfterUnrelated, "no spare spawned while budget stays exhausted")
     runtime.disarmSpareBrowserAfterDelay(.seconds(1))
     runtime.preloadInSpareBrowser(url: urls[4], for: profile, preferredSize: CGSize(width: 1200, height: 800))
     XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[4], for: profile), "next session resets the replacement budget")

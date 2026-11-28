@@ -951,11 +951,13 @@ public final class TabRuntime {
 
   private func takeSpareBrowser(for tabID: UUID, matching profile: ProfileKind, targetURL: URL) -> (handle: any BrowserHandle, alreadyPreloaded: Bool, preloadFinished: Bool)? {
     guard let spare = spareBrowser else {
-      cancelPendingSpareArm()
-      spareDisarmTask?.cancel()
-      spareDisarmTask = nil
-      sparePreloadReplacements = 0
-      sparePreloadBudgetExhausted = false
+      if commandBarSubmissions.removeValue(forKey: tabID) != nil {
+        cancelPendingSpareArm()
+        spareDisarmTask?.cancel()
+        spareDisarmTask = nil
+        sparePreloadReplacements = 0
+        sparePreloadBudgetExhausted = false
+      }
       return nil
     }
     if let preloaded = spare.preloadedURL {
