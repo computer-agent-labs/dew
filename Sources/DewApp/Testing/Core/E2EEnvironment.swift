@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import Darwin
+import DewCore
 
 /// Environment guards: foreground/key-window preconditions, ghost-window key tracking,
 /// crash-report scanning, process/window census.
@@ -128,6 +129,19 @@ final class E2EEnvironment {
     if E2EBackground.enabled {
       // Never activate or pull the user to our Space: run inactive (failures count as ENV, like --e2e-allow-inactive).
       if !window.isVisible { window.orderFront(nil) }
+      // A background run counts as Dew in front (`PanelKeyboard.frontOverride`, set at launch): the window brought forward
+      // is then the key one to Dew. Shown behind another app, it starts non-key (`showAndRestoreFullScreen`: dimmed,
+      // toasts faded and not clickable) and AppKit never makes it key here, so the controllers hear what bringing it
+      // forward would tell them, and only that: the window that was key to Dew resigns, then this one becomes key. A test
+      // that puts Dew behind (`frontOverride = false`) keeps the windows as AppKit has them.
+      if PanelKeyboard.frontOverride == true, let controller = window.windowController as? MainWindowController,
+         !controller.app.isKeyWindow {
+        for other in NSApp.windows where other !== window {
+          guard let was = other.windowController as? MainWindowController, was.app.isKeyWindow else { continue }
+          was.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: other))
+        }
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+      }
       try checkForeground(window, context: "in background mode (never activated)")
       return
     }
