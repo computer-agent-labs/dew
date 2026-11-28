@@ -29,6 +29,9 @@ public final class Preferences {
   /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
   public var enableAutomaticPageSuspension: Bool { didSet { defaults.set(enableAutomaticPageSuspension, forKey: Keys.enableAutomaticPageSuspension) } }
+  /// Settings › Advanced › Performance: preload top Lazy Search website matches in Dew's hidden spare browser while
+  /// typing (default on; always off in private browsing).
+  public var preloadTopSites: Bool { didSet { defaults.set(preloadTopSites, forKey: Keys.preloadTopSites) } }
   /// Title bar shows the URL instead of the page title.
   public var showURLInTitleBar: Bool { didSet { defaults.set(showURLInTitleBar, forKey: Keys.showURLInTitleBar) } }
   /// "Always show top bar" unchecked.
@@ -214,6 +217,7 @@ public final class Preferences {
     orderedLockedTabList = defaults.object(forKey: Keys.orderedLockedTabList) as? Bool ?? false
     onlyColorLoadedTabIcons = defaults.object(forKey: Keys.onlyColorLoadedTabIcons) as? Bool ?? true
     enableAutomaticPageSuspension = defaults.object(forKey: Keys.enableAutomaticPageSuspension) as? Bool ?? true
+    preloadTopSites = defaults.object(forKey: Keys.preloadTopSites) as? Bool ?? true
     showURLInTitleBar = defaults.object(forKey: Keys.showURLInTitleBar) as? Bool ?? false
     enableAutoHideTopBar = defaults.object(forKey: Keys.enableAutoHideTopBar) as? Bool ?? false
     reduceHints = defaults.object(forKey: Keys.reduceHints) as? Bool ?? false
@@ -286,6 +290,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: return onlyColorLoadedTabIcons
     case .glassBackground: return glassBackground
     case .preferHardwareVideoOnYouTube: return preferHardwareVideoOnYouTube
+    case .preloadTopSites: return preloadTopSites
     case .playProtectedVideoWithWebKit: return playProtectedVideoWithWebKit
     case .peekAppletLinks: return peekAppletLinks
     case .peekLockedPageLinks: return peekLockedPageLinks
@@ -316,6 +321,7 @@ public final class Preferences {
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value
     case .preferHardwareVideoOnYouTube: preferHardwareVideoOnYouTube = value
+    case .preloadTopSites: preloadTopSites = value
     case .playProtectedVideoWithWebKit: playProtectedVideoWithWebKit = value
     case .peekAppletLinks: peekAppletLinks = value
     case .peekLockedPageLinks: peekLockedPageLinks = value
@@ -393,6 +399,7 @@ public final class Preferences {
     public static let notificationSetting = "notificationSetting"
     public static let glassBackground = "glassBackground"
     public static let preferHardwareVideoOnYouTube = "preferHardwareVideoOnYouTube"
+    public static let preloadTopSites = "preloadTopSites"
     public static let playProtectedVideoWithWebKit = "playProtectedVideoWithWebKit"
     public static let peekAppletLinks = "peekAppletLinks"
     public static let peekLockedPageLinks = "peekLockedPageLinks"

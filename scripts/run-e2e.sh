@@ -366,6 +366,8 @@ run_app() {
   local pid=""
   for i in {1..600}; do
     [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }
+    # The app stopped at launch because its test harness didn't load (Harness.load): no runner is coming.
+    [[ -s "$out/harness-load-failure.txt" ]] && break
     if (( HIDDEN_DISPLAY )) && [[ -s "$out/hidden-display-blocked" ]]; then
       log "background test waits: $(<"$out/hidden-display-blocked")"
       return 75
@@ -373,6 +375,10 @@ run_app() {
     sleep 0.1
   done
   if [[ -z "$pid" ]]; then
+    if [[ -s "$out/harness-load-failure.txt" ]]; then
+      log "app did not start: $(<"$out/harness-load-failure.txt")"
+      return 4
+    fi
     if (( HIDDEN_DISPLAY )); then
       stop_unconfirmed_display_launch "$out"
       log "background test waits: app did not confirm a guarded launch"
@@ -667,7 +673,8 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 if [[ -n "$SOURCE_PROFILE" ]]; then
-  [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
+  SOURCE_DB="$SOURCE_PROFILE/Dew.sqlite"
+  [[ -f "$SOURCE_DB" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
   pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
   rmdir "$PROFILE"
   PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-real-$TS-XXXX")" && chmod 700 "$PROFILE" || exit 2
@@ -745,7 +752,7 @@ cp "$WORK/fixture-server.log" "$WORK/fixtures.json" "$DEST/" 2>/dev/null
 # History strings and external diagnostics are outside the in-app library scrub. Redact and verify the collected
 # private output before report.mjs can print any assertion or log text. Fail closed if the privacy gate cannot run.
 if [[ -n "$SOURCE_PROFILE" ]]; then
-  if ! python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$SOURCE_PROFILE/Dew.sqlite" "$DEST"; then
+  if ! python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$SOURCE_DB" "$DEST"; then
     log "private output withheld: privacy check failed"
     chmod -R go-rwx "$DEST"
     exit 4

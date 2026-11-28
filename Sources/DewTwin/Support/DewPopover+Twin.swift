@@ -9,12 +9,12 @@ import QuartzCore
 // instead: our glass in a bubble with Apple's tip, the small glass's thin edge line, the page rows' emboss light on the
 // body (none where the tip joins), and the page rows' shadow (EmbossedEdges: black 11.5 % / 45 %, 1.5 pt blur, 0.75 pt
 // right and 1.25 pt down, outside the bubble only, 8 pt room) in a click-through window of its own (shadows go towards
-// the bottom; no contact line or lift round raised glass). One stays AppKit's: the mini-window's ⌄ list
-// (MiniWindowWorkspaceList, shared).
+// the bottom; no contact line or lift round raised glass). The mini-window's ⌄ list (MiniWindowWorkspaceList, shared)
+// is one of them too.
 //
-// It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass. The
-// content's own popover fill (`popoverFill`, the twin's sites paint it on their content's superview: this bubble's clip)
-// lies on it, cut to the bubble, over the arrow too, as it did on Apple's. Every look is baked or static: the shadow and
+// It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass, cut by its
+// host's mask (no glass works out its own way up). The popover's own colour (`popoverFill`: `DewPopoverFill`, painted
+// only by the frame view on this bubble's clip) lies on it, cut to the bubble, over the arrow too, as it did on Apple's. Every look is baked or static: the shadow and
 // the light are pictures drawn when the bubble's shape changes (port rule 3), the glass is `MaxGlassView`, its fades are
 // Core Animation on the windows' content layers (port rule 5), at the app's length.
 
@@ -402,7 +402,9 @@ final class DewPopover: NSObject {
     }
     let count = closeCount
     // Holds itself until it's out, even if its owner lets it go now.
-    Self.fade([panel, shadow].compactMap { $0 }, to: 0, duration: Motion.duration(0.1)) {
+    // From now, not from the event (as today's): a close can come outside any event (Esc sent straight, a binding set
+    // later), and a press 0.4 s back would have ended its fade before it began (it went at once, and took the click).
+    Self.fade([panel, shadow].compactMap { $0 }, to: 0, duration: Motion.duration(0.1), fromEvent: false) {
       guard self.closing, self.closeCount == count else { return }
       self.finishClose()
     }
@@ -498,12 +500,14 @@ final class DewPopover: NSObject {
   }
 
   /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
-  /// today's).
-  private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+  /// today's). `fromEvent`: counted from the event being handled (below), else from now.
+  private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, fromEvent: Bool = true,
+                           done: @escaping @MainActor () -> Void) {
     // The event being handled, when it's this one (a click, a key: its time is on the same clock as Core Animation's);
     // else now.
     let now = CACurrentMediaTime()
-    let start = NSApp.currentEvent.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
+    let event = fromEvent ? NSApp.currentEvent : nil
+    let start = event.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
     CATransaction.begin()
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     for window in windows {
@@ -744,6 +748,12 @@ final class DewPopoverWindow: NSPanel {
 /// light on the body (none where the tip joins) and Increase Contrast's edge over the content (`maxGlassContrastEdgeOver`:
 /// the glass would leave it under the content's fill, where it all but vanished).
 final class DewPopoverFrameView: NSView {
+  /// The glass's host: flipped and layer-backed, so its mask takes the bubble's top-down path as it is, as the Tips
+  /// card's (d3a018efc7) and the folder peek's do. The glass itself is a plain rectangle inside it. A glass cut by its
+  /// own free-path mask worked out which way was up from its layer chain, once, before the window had taken that chain
+  /// in, and kept it: the + menu's glass showed upside down under its right-way-up rim (two outlines, 0.0.156).
+  private let glassHost = DewPopoverLayerView()
+  private let glassMask = CAShapeLayer()
   private let glass = MaxGlassView()
   /// Increase Contrast's veil (`MaxGlassContrastLook.veil`): over the backdrop, under the content's fill.
   private let veilView = DewPopoverLayerView()
@@ -768,8 +778,6 @@ final class DewPopoverFrameView: NSView {
   private var increaseContrast = false
   private var reduceTransparency = false
   private var displayFlags: TwinObservation?
-  /// Layouts left to try again on the next turn while the clip's layer isn't in the window's layer tree yet (`layout`).
-  private var chainRetries = 0
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -777,7 +785,10 @@ final class DewPopoverFrameView: NSView {
     let still: [String: CAAction] = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "lineWidth": NSNull(),
                                      "bounds": NSNull(), "position": NSNull(), "contents": NSNull(), "hidden": NSNull(),
                                      "contentsScale": NSNull()]
-    for layer in [veil, mask, light, edge, edgeClip] as [CALayer] { layer.actions = still }
+    for layer in [glassMask, veil, mask, light, edge, edgeClip] as [CALayer] { layer.actions = still }
+    glass.outline = .rect(radius: 0, continuous: false)
+    glassHost.layer?.mask = glassMask
+    glassHost.addSubview(glass)
     veil.fillColor = nil
     veilView.layer?.addSublayer(veil)
     clip.wantsLayer = true
@@ -786,7 +797,7 @@ final class DewPopoverFrameView: NSView {
     edge.mask = edgeClip
     overlay.layer?.addSublayer(light)
     overlay.layer?.addSublayer(edge)
-    for view in [glass, veilView, clip, rim, overlay] as [NSView] { addSubview(view) }
+    for view in [glassHost, veilView, clip, rim, overlay] as [NSView] { addSubview(view) }
     let flags = MaxGlassDisplay.shared
     increaseContrast = flags.increaseContrast
     reduceTransparency = flags.reduceTransparency
@@ -809,8 +820,8 @@ final class DewPopoverFrameView: NSView {
     guard let view else { return }
     view.autoresizingMask = []
     clip.addSubview(view)
-    // Shown again: its cut is checked again while the window takes its layers in (`layout`).
-    chainRetries = 10
+    // In the popover now: its colour (`DewPopoverFill.paint`, from its layout) reaches this frame view only from here.
+    view.needsLayout = true
     needsLayout = true
   }
 
@@ -825,13 +836,11 @@ final class DewPopoverFrameView: NSView {
     let path = shape.path(in: CGRect(origin: .zero, size: size))
     bubblePath = path
     if reshaped {
-      glass.outline = .path { [shape] rect in shape.path(in: rect) }
       glass.dark = dark
       rim.shape = { [shape] rect in shape.path(in: rect) }
       bakeLight(shape: shape, size: drawnSize(size))
     }
     applyContrast()
-    chainRetries = 10
     needsLayout = true
   }
 
@@ -923,30 +932,17 @@ final class DewPopoverFrameView: NSView {
     // The glass, rim and the layers over and under the content fill the window's view, as today's do (cea197374): AppKit
     // puts the window on whole points (320.75 pt wide → 321), and its view takes the window's size (`DewPopover.place`).
     // The clip keeps the bubble's own size.
-    for view in [glass, veilView, rim, overlay] as [NSView] where view.frame != self.bounds { view.frame = self.bounds }
+    for view in [glassHost, veilView, rim, overlay] as [NSView] where view.frame != self.bounds { view.frame = self.bounds }
+    // The glass fills its host, cut there to the bubble at the host's (whole-point) size, as its own cut was.
+    if glass.frame != glassHost.bounds { glass.frame = glassHost.bounds }
+    glassMask.frame = glassHost.bounds
+    glassMask.path = shape.map { $0.path(in: glassHost.bounds) } ?? bubblePath
     clip.frame = bounds
     veil.frame = bounds
     veil.path = bubblePath
+    // The content's cut: the bubble's exact outline, top-down as the clip (a flipped layer-backed view) lies.
     mask.frame = clip.bounds
-    // Until the window's layer tree takes the clip's layer in, `liesTopDown` counts a short chain and the cut comes out
-    // upside down (measured: the first layouts, even just after the panel is ordered in, see the clip's
-    // layer with no superlayer; the whole chain only about 0.2 s later, when some later layout ran). The "…" list's
-    // fill showed its tip at the bottom until then. The retries below ran out on a busy Mac before the chain was whole,
-    // and the cut stayed upside down for as long as it showed (the create menu on macOS 27, 26 Nov: its fill's tip at
-    // the top, the glass's at the bottom, two outlines). So a short chain takes the way a whole one gives the clip (a
-    // flipped view: top-down, the path as it is), and only a whole chain is counted; laid out again on the next turns
-    // while it stops short.
-    if let clipLayer = clip.layer, !Self.reachesWindow(clipLayer) {
-      mask.path = bubblePath
-      if chainRetries > 0 {
-        chainRetries -= 1
-        DispatchQueue.main.async { [weak self] in
-          MainActor.assumeIsolated { self?.needsLayout = true }
-        }
-      }
-    } else {
-      mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
-    }
+    mask.path = bubblePath
     light.frame = drawn
     edge.frame = drawn
     edge.path = drawnPath
@@ -966,16 +962,60 @@ final class DewPopoverFrameView: NSView {
                             size: body)
   }
 
-  /// Whether `layer`'s superlayers reach the window's own root layer: the top of a chain that stops short is a view's
-  /// backing layer (the clip's own, before the window has taken it in).
-  private static func reachesWindow(_ layer: CALayer) -> Bool {
-    var top = layer
-    while let above = top.superlayer { top = above }
-    return !(top.delegate is NSView)
+  /// The bubble as placed, for the E2E check beside its tip (`PopoverGlassProbe.tipCheck`), in this view's top-down
+  /// points: the tip's side, the bubble's size, a spot inside the tip by its base and one in the body's middle (the
+  /// popover is drawn there), and the strips along the tip's side outside the bubble, either side of the tip and clear of
+  /// the body's corners (nothing of it is drawn there; a glass cut the other way up covered them: the + menu's, 0.0.156).
+  func tipCheck() -> (side: PopoverEdge, size: CGSize, inTip: CGRect, middle: CGRect, strips: [CGRect])? {
+    guard let placed, let shape else { return nil }
+    let size = placed.frame.size
+    let t = DewPopoverLayout.tipStyle.length
+    let r = shape.cornerRadius
+    let rect = CGRect(origin: .zero, size: size)
+    let tipBox = shape.tipArea(in: rect).boundingBox
+    let tip = tipBox.insetBy(dx: -4, dy: -4)
+    let along = CGRect(x: r + 2, y: r + 2, width: size.width - 2 * r - 4, height: size.height - 2 * r - 4)
+    let band: CGRect = switch placed.side {
+    case .bottom: CGRect(x: along.minX, y: size.height - t + 2, width: along.width, height: t - 3)
+    case .top: CGRect(x: along.minX, y: 1, width: along.width, height: t - 3)
+    case .leading: CGRect(x: 1, y: along.minY, width: t - 3, height: along.height)
+    case .trailing: CGRect(x: size.width - t + 2, y: along.minY, width: t - 3, height: along.height)
+    }
+    // A tip by a corner leaves no room on that side: no strip there (a negative length would read as a positive one).
+    let pieces: [CGRect] = switch placed.side {
+    case .top, .bottom: [CGRect(x: band.minX, y: band.minY, width: max(0, tip.minX - band.minX), height: band.height),
+                         CGRect(x: tip.maxX, y: band.minY, width: max(0, band.maxX - tip.maxX), height: band.height)]
+    case .leading, .trailing: [CGRect(x: band.minX, y: band.minY, width: band.width, height: max(0, tip.minY - band.minY)),
+                               CGRect(x: band.minX, y: tip.maxY, width: band.width, height: max(0, band.maxY - tip.maxY))]
+    }
+    // Inside the tip, by its base (where it is widest), away from its edges.
+    let inTip: CGRect = switch placed.side {
+    case .bottom: CGRect(x: tipBox.midX - 2, y: tipBox.minY + 1, width: 4, height: 3)
+    case .top: CGRect(x: tipBox.midX - 2, y: tipBox.maxY - 4, width: 4, height: 3)
+    case .leading: CGRect(x: tipBox.maxX - 4, y: tipBox.midY - 2, width: 3, height: 4)
+    case .trailing: CGRect(x: tipBox.minX + 1, y: tipBox.midY - 2, width: 3, height: 4)
+    }
+    let body = PopoverBubbleShape.body(of: shape, in: rect)
+    return (placed.side, size, inTip, CGRect(x: body.midX - 8, y: body.midY - 8, width: 16, height: 16),
+            pieces.filter { $0.width >= 4 && $0.height >= 4 })
   }
 
-  /// The content's cut as laid out, in the clip's layer (E2E: `PopoverGlassProbe.shortChainCut`).
-  var contentCut: CGPath? { mask.path }
+  /// The popover's own colour on the clip, under the content and in the bubble's exact cut, over the tip too
+  /// (`DewPopoverFill.paint`): the only place the clip is painted.
+  func paint(_ color: CGColor?) {
+    guard let layer = clip.layer else { return }
+    if layer.backgroundColor != color { layer.backgroundColor = color }
+  }
+
+  /// The frame view of the popover `view` is in, if it is in one.
+  static func holding(_ view: NSView) -> DewPopoverFrameView? {
+    var next = view.superview
+    while let current = next {
+      if let frame = current as? DewPopoverFrameView { return frame }
+      next = current.superview
+    }
+    return nil
+  }
 
   /// Whether `point` (in the window) is on the bubble.
   func bubbleContains(_ point: NSPoint) -> Bool {
@@ -990,7 +1030,8 @@ final class DewPopoverFrameView: NSView {
   }
 }
 
-/// The bubble's clip: flipped, as the twin's content views expect; its layer carries the content's popover fill.
+/// The bubble's clip: flipped, as the twin's content views expect; its layer carries the popover's own colour (painted
+/// only by its frame view, `DewPopoverFrameView.paint`).
 final class DewPopoverClipView: NSView {
   override var isFlipped: Bool { true }
 }
@@ -1102,13 +1143,12 @@ final class DewBubbleShadowWindow: NSPanel {
 }
 
 /// `dewPopoverFallbackFill()`: a popover's content that has no fill of its own (`popoverFill`) on the frame's frost in
-/// the theme's background colour, at the frame's glass fill, 60 pt past its edges (the bubble cuts it, over the tip too),
-/// as every Dew popover on our glass has one (the agents panel's).
+/// the theme's background colour, at the frame's glass fill (`DewPopoverFill.Rule.frost`, painted by the popover over
+/// the whole bubble, the tip too), as every Dew popover on our glass has one (the agents panel's).
 @MainActor
 final class DewPopoverFallbackFill: NSView {
   let content: NSView
   private let app: AppState?
-  private let fill = CALayer()
   private var observation: TwinObservation?
   /// The theme's background and the frame's glass fill in each look, as the observation last read them (port rule 1:
   /// `layout()` reads only these). With no theme (today's agents panel: its hosting view has no `Palette`), the window's
@@ -1131,10 +1171,6 @@ final class DewPopoverFallbackFill: NSView {
     self.content = content
     self.app = app
     super.init(frame: content.frame)
-    wantsLayer = true
-    layer?.masksToBounds = false
-    fill.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-    layer?.addSublayer(fill)
     addSubview(content)
     guard let app else { return }
     observation = TwinObservation(value: { [weak app] in app.map { Look($0.palette) } }, changed: { [weak self] _ in
@@ -1165,14 +1201,8 @@ final class DewPopoverFallbackFill: NSView {
   override func layout() {
     super.layout()
     content.frame = bounds
-    let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    fill.frame = bounds.insetBy(dx: -60, dy: -60)
-    fill.backgroundColor = look.background.opacity(dark ? look.dark : look.light).cgColor(in: appearance)
-    fill.zPosition = -1
-    CATransaction.commit()
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(background: look.background, light: look.light, dark: look.dark),
+                         under: self, appearance: effectiveAppearance)
   }
 }
 
@@ -1182,31 +1212,77 @@ final class DewPassthroughView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// SwiftUI's `popoverFill(color)` for a twin popover's content: the colour on the popover's frame view (the bubble's clip,
-/// the content's superview), so it covers the tip too, as today's fill bleeds into it. Painted on the content alone, the
-/// tip showed only its outline (the New extension! popover). Before the content is in a popover, it goes on the content
-/// itself. `frost(_:)`: the colour today's `dewPopover` gives content with no `popoverFill` of its own
-/// (`DewPopoverFallbackFill`: the theme's background at the frame's glass fill), as the "…" list has under its own body.
+/// A popover's own colour (SwiftUI's `popoverFill(color)`, and `dewPopover`'s frost for content with none): painted by its
+/// frame view on the bubble's clip, under the content and in the bubble's exact cut, over the tip too. A content names
+/// its rule and colours at the moments it always painted (its layout, an observation, its opening), and nothing but the
+/// frame view paints the clip. Each site keeps the rule, the colours, the appearance and the moments it had (28 Nov;
+/// the colour-rule table in UIPopoverGlassTests+Twin.swift holds every site's rule, macOS 15's too). Before, each content painted the clip's layer
+/// itself, or a layer of its own 20 or 60 pt past its edges: a colour kept from Apple's popover when our glass
+/// replaced it.
 @MainActor
-enum TwinPopoverFill {
-  static func apply(_ color: CGColor?, to content: NSView) {
-    guard let frameView = content.superview else {
-      content.wantsLayer = true
-      content.layer?.backgroundColor = color
-      return
-    }
-    frameView.wantsLayer = true
-    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
-    if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+enum DewPopoverFill {
+  enum Rule: Equatable, Sendable {
+    /// The background at its glass fill, on every macOS (`dewPopover`'s frost: the fallback, the "…" list).
+    case frost
+    /// The background at its glass fill from macOS 26 (Liquid Glass); before it the background as it is (opaque for an
+    /// opaque theme: `popoverFill`'s solid colour there) or no colour.
+    case frostFrom26(opaqueBefore26: Bool)
+    /// The background with nothing see-through, on every macOS (a menu list, design rule K12).
+    case solid
   }
 
-  /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.
-  static func frost(_ palette: Palette, under content: NSView) {
-    guard let frameView = content.superview else { return }
-    let appearance = frameView.effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    let color = palette.background.opacity(palette.frameGlassFillOpacity(dark: dark)).cgColor(in: appearance)
-    frameView.wantsLayer = true
-    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
+  /// What a rule reads: the background and its glass fill in light and dark.
+  struct Colors: Equatable {
+    var background: NSColor
+    var light: Double
+    var dark: Double
+
+    init(background: NSColor, light: Double, dark: Double) {
+      self.background = background
+      self.light = light
+      self.dark = dark
+    }
+
+    /// The theme's background at the frame's glass fill (`Palette.frameGlassFillOpacity`).
+    @MainActor init(_ palette: Palette) {
+      self.init(background: palette.background, light: palette.frameGlassFillOpacity(dark: false),
+                dark: palette.frameGlassFillOpacity(dark: true))
+    }
+
+    @MainActor init(_ colors: TwinPaletteColors) {
+      self.init(background: colors.background, light: colors.frameGlassFillOpacity(dark: false),
+                dark: colors.frameGlassFillOpacity(dark: true))
+    }
+
+    /// No theme (today's agents panel: its hosting view has no `Palette`): the window's background at the plain glass fill.
+    @MainActor static var plain: Colors {
+      Colors(background: .windowBackgroundColor, light: Palette.glassFillOpacity(dark: false),
+             dark: Palette.glassFillOpacity(dark: true))
+    }
+  }
+
+  /// `rule`'s colour in light or dark, from macOS 26 or before it; nil: no colour.
+  static func color(_ rule: Rule, _ colors: Colors, dark: Bool, macOS26: Bool) -> NSColor? {
+    let glass = colors.background.opacity(dark ? colors.dark : colors.light)
+    switch rule {
+    case .frost: return glass
+    case let .frostFrom26(opaqueBefore26): return macOS26 ? glass : (opaqueBefore26 ? colors.background.opacity(1) : nil)
+    case .solid: return colors.background.withAlphaComponent(1)
+    }
+  }
+
+  /// Whether this Mac runs macOS 26 or later (`LiquidGlass.isAvailable`'s test).
+  static var isMacOS26: Bool {
+    if #available(macOS 26, *) { return true }
+    return false
+  }
+
+  /// Paints `rule` on the popover holding `content` (its frame view), resolved in `appearance` (the frame view's when
+  /// nil). A content not in a popover yet paints nothing: the popover lays its content view out again when it takes it in,
+  /// and a painter deeper in that was laid out before (the mini list, the translator) lays itself out on moving to a window.
+  static func paint(_ rule: Rule, _ colors: Colors, under content: NSView, appearance: NSAppearance? = nil) {
+    guard let frame = DewPopoverFrameView.holding(content) else { return }
+    let appearance = appearance ?? frame.effectiveAppearance
+    frame.paint(color(rule, colors, dark: ColorMath.isDark(appearance), macOS26: isMacOS26)?.cgColor(in: appearance))
   }
 }

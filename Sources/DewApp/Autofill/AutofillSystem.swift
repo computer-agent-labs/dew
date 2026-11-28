@@ -29,7 +29,7 @@ final class AutofillSystem {
   /// `store`: nil = the Keychain, or an in-memory store wherever passwords use one (E2E, dev copies).
   init(passwords: PasswordsSystem, store: (any AutofillStore)? = nil, account: PasswordAccountScope? = nil) {
     self.passwords = passwords
-    let store = store ?? (PasswordsSystem.usesTestStore ? InMemoryAutofillStore() : KeychainAutofillStore(account: account))
+    let store = store ?? (PasswordsSystem.usesTestStore ? InMemoryAutofillStore() : KeychainAutofillStore(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared), account: account))
     controller = AutofillController(store: store, isActive: passwords.isBuiltInDefault)
     // E2E fixtures and dev copies serve http on a loopback address; the shipped app asks for https.
     controller.treatsLoopbackAsSecure = PasswordsSystem.usesTestStore

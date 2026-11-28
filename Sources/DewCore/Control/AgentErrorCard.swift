@@ -77,7 +77,8 @@ public struct AgentErrorCard: Equatable, Sendable {
   /// What the card offers besides its own button, as the app draws it.
   public struct Extras: Equatable, Sendable {
     /// A refused local page's card in place of the usual one (`LocalProjectCopy.refused`): its title and text, and, with
-    /// a project, Open in Terminal and Copy in place of Try Again.
+    /// a project, its buttons: Start (and Copy), the server Dew started (Show log or Start again), or Open in Terminal (and
+    /// Copy).
     public var local: LocalProjectCopy.Refused?
     /// A WebKit page's card offers Open in Chromium (`WebKitRouting.offersChromium`).
     public var offersChromium: Bool
@@ -120,9 +121,15 @@ public struct AgentErrorCard: Equatable, Sendable {
       }
     }
     if loading { ways.insert(wait, at: 0) }
-    if let local, local.folder != nil {
-      ways.append(.init(button: "Open in Terminal", command: nil, note: "only the person can, in Dew"))
-      if let command = local.command { ways.append(.init(button: "Copy “\(command)”", command: nil, note: "only the person can, in Dew")) }
+    // The card's own buttons for its project, as `ErrorPageView` draws them; no `dew` command starts a project.
+    let personOnly = "only the person can, in Dew"
+    let copy = local?.command.map { Readout.WayOut(button: "Copy “\($0)”", command: nil, note: personOnly) }
+    switch local?.server {
+    case .running?: ways.append(.init(button: "Show log", command: nil, note: personOnly))
+    case .ended?: ways.append(.init(button: "Start again", command: nil, note: personOnly))
+    case .start?: ways += [.init(button: "Start", command: nil, note: personOnly)] + [copy].compactMap { $0 }
+    case nil where local?.folder != nil: ways += [.init(button: "Open in Terminal", command: nil, note: personOnly)] + [copy].compactMap { $0 }
+    case nil: break
     }
     if extras.offersChromium {
       ways.append(.init(button: "Open in Chromium", command: nil, note: "only the person can, in Dew"))

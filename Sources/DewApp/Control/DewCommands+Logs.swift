@@ -85,7 +85,7 @@ extension DewCommands {
     if format == .har {
       let entriesOut = secrets ? entries : entries.map { $0.redacted() }
       let har = DewHAR.document(entriesOut, bodies: bodies.found, pageURL: summary.url.map { secrets ? $0.absoluteString : DewRedaction.url($0.absoluteString) },
-                                version: AppVersion.display())
+                                version: AppVersion.diagnostic())
       try writeData(Data(Self.json(har).utf8), to: file)
       let counter = LogWriter(format: .text, secrets: secrets, keepsLines: false)
       entries.forEach { counter.add(request: $0) }

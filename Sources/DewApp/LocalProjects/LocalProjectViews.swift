@@ -232,8 +232,10 @@ struct LocalProjectCard: View {
       .buttonStyle(.plain)
       .padding(.top, 10)
       .accessibilityIdentifier("localProject.phone")
+      .e2eFrame("localProject.phone")
       if showsQR, let image = ProjectApps.qrCode(phoneURL, size: 140) {
         Image(nsImage: image).interpolation(.none).resizable().frame(width: 140, height: 140)
+          .e2eFrame("localProject.qr")
           .frame(maxWidth: .infinity).padding(.top, 8)
       }
     }

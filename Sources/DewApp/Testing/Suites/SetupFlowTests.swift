@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -294,7 +297,7 @@ extension DewAccountSuites {
 
       // Browse in peace: the ad blocker starts off and the spam ad stays, so there's time to try it; on pops it, off
       // brings it back, on pops it again. The password managers open in Dew's glass,
-      // not AppKit's menu; Traditional is a card.
+      // not AppKit's menu; Classic is a card.
       _ = try await ctx.visibleControl("setup.page.browsing", in: w, "Browse in peace")
       ctx.expectEqual(setup.model.step, showsApps ? 8 : 7, "Browse in peace: after Connect your agents")
       try await ctx.waitUntil("the blocker starts off", timeout: 2) { !setup.adBlockerOn }
@@ -404,8 +407,8 @@ extension DewAccountSuites {
         ctx.expectEqual(extensions.model.pendingDefaults[.passwordManager], bitwarden, "the pick stays for the next launch's try")
         extensions.setDefaultPasswordManager(ExtensionDefaults.builtIn)
       }
-      try await Self.click("setup.shortcuts.traditional", "Traditional", in: w, ctx)
-      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .traditional, "shortcut mode")
+      try await Self.click("setup.shortcuts.classic", "Classic", in: w, ctx)
+      ctx.expectEqual(env.settings.settings.shortcutMappingMode, .classic, "shortcut mode")
       for look in [ColorSchemeSetting.light, .dark] {
         setup.colorScheme = look
         try await Task.sleep(for: .milliseconds(400))

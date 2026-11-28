@@ -72,7 +72,7 @@ enum WindowInput {
     }
     onDispatch?(event)
 #if DEW_E2E
-    E2EVirtualPointer.track(event)
+    Harness.hooks?.trackPointer(event)
 #endif
     switch via ?? delivery {
     case .post: NSApp.postEvent(event, atStart: false)
