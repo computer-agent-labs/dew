@@ -170,5 +170,44 @@ extension UISuites {
         }
       }
     }
+
+    // The Agent hub's title draws its own glyph, not the Dew Agent sparkle stored as its icon. The title
+    // (and every place the name shows its icon, `WorkspaceIconOrGlyph`) draws the tile's glyph; these are its pictures.
+    s.test("special workspace icons: the sidebar title draws the current glyph (Agent hub, Junk drawer, External links), not its old icon; Light and Dark",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
+      let rowWasOn = app.preferences.enableWorkspaceRow
+      let previous = app.currentWorkspace
+      app.preferences.enableWorkspaceRow = true
+      app.workspaceRowSettingChanged()
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
+      let page = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      ctx.onCleanup {
+        if let page { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
+        if let previous { app.pickWorkspace(previous) }
+        app.preferences.enableWorkspaceRow = rowWasOn
+        app.workspaceRowSettingChanged()
+        NSApp.appearance = appearanceWas
+        app.colorScheme = schemeWas
+      }
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+        for (ws, name) in [(agents, "agents"), (quick, "quick"), (inbox, "shared")] {
+          app.pickWorkspace(ws)
+          try await ctx.waitUntil("\(ws.displayTitle) is current", timeout: 5) { app.currentWorkspace === ws }
+          ctx.expect(SpecialWorkspaceGlyph.glyph(for: ws) != nil, "\(ws.displayTitle) has a glyph")
+          // The pointer away, so the title shows its icon, not the chevron.
+          await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+          await ctx.sleep(0.8)
+          let icon = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "\(ws.displayTitle)'s title icon")
+          ctx.log("title-\(name): icon \(icon)")
+          _ = ctx.capture(w, "title-\(name)-\(dark ? "dark" : "light")")
+        }
+      }
+    }
   }
 }
