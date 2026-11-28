@@ -71,16 +71,17 @@ struct PageCardsRoot: View {
     if let app {
       GeometryReader { proxy in
         if let modal = presenter.current {
+          let fit = laidOut(proxy.size, app: app)
           ZStack {
             backdrop
               .contentShape(Rectangle())
               // Pointer action: backdrop-click
               .onTapGesture { ModalLayer.backdropTapped(modal, in: presenter, app: app) }
-            PresentedModalView(modal: modal, presenter: presenter, popupSize: popupSize(in: laidOut(proxy.size, app: app)),
-                               popupLimit: popupLimit(in: laidOut(proxy.size, app: app)))
+            PresentedModalView(modal: modal, presenter: presenter, popupSize: popupSize(in: fit),
+                               popupLimit: popupLimit(in: fit))
           }
           .frame(width: proxy.size.width, height: proxy.size.height)
-          .environment(\.modalCardRoom, style == .pane ? PageCards.paneCardWidth(in: laidOut(proxy.size, app: app).width) : proxy.size.width - 40)
+          .environment(\.modalCardRoom, style == .pane ? PageCards.paneCardWidth(in: fit.width) : proxy.size.width - 40)
           .transition(.opacity)
         }
       }
@@ -101,8 +102,6 @@ struct PageCardsRoot: View {
     }
   }
 
-  /// The most a pop-up's card can take: in a pane, `paneCardWidth`; in a mini-window, as over the window
-  /// (`PresentedModalView.popupLimit`).
   /// The place's size where its motion ends (a pane's width as laid out, `BrowserContainerView.layoutPageSize`), when
   /// that's wider than now: the right panel growing for this card is a spring, and a card fitted to each of its frames
   /// resized a pop-up's page on every one (8–10 times a grow) and wrapped a question's text again on each.
@@ -112,6 +111,8 @@ struct PageCardsRoot: View {
     return CGSize(width: max(size.width, container.layoutPageSize.width), height: size.height)
   }
 
+  /// The most a pop-up's card can take: in a pane, `paneCardWidth`; in a mini-window, as over the window
+  /// (`PresentedModalView.popupLimit`).
   private func popupLimit(in size: CGSize) -> CGSize {
     let limit = PresentedModalView.popupLimit(in: size)
     guard style == .pane else { return limit }
