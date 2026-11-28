@@ -1226,7 +1226,7 @@ final class TwinCornerDevices: NSView, TwinCornerPart {
 /// An agent's box in a corner card (`AgentDialogCard` drawn bare inside a corner card; the corner cards' climb): no icon tile or title of its own (the card's title says who asks), what an answer lets it do in the card's 12 pt
 /// (the primary at 85 %, 1 pt between lines, **bold** for the broad parts), a notice first (12 pt medium), a list in its
 /// well, the footnote (12 pt grey, 12 down); then 10 pt down at the trailing end, the way out and the main answer at one
-/// width, at least 128 each, 8 apart, as tall (design rule K3, `NeedsYouPlacement.pairWidths`). Where an answer applies (this site or every site) ends the main answer's list. Clicks
+/// width filling the row, never under the wider one's words or 128, 8 apart, as tall (design rule K3, `NeedsYouPlacement.pairWidths`). Where an answer applies (this site or every site) ends the main answer's list. Clicks
 /// only, once its owner gives it up (`settle`), the person's alone.
 @MainActor
 final class TwinCornerAgentBox: NSView, TwinCornerPart {
@@ -1404,7 +1404,7 @@ final class TwinCornerAgentBox: NSView, TwinCornerPart {
     y += parts.isEmpty ? 0 : 10
     let bh = rowHeight
     if apply {
-      // Design rule K3: one width, at least 128 each, 8 apart, its ⌄ inside the main answer (the look round's K3 break).
+      // Design rule K3: one width filling the row, at least 128 each, 8 apart, its ⌄ inside the main answer (the look round's K3 break).
       let widths = NeedsYouPlacement.pairWidths(decline: decline.map { $0.fittingSize.width }, main: main.map { $0.idealWidth }, in: width)
       var right = width
       if let main {

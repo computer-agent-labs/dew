@@ -691,8 +691,11 @@ final class NeedsYou {
       heldInfo[id] = nil
       removeNotification(info)
     }
-    // Asks that settled: their first-seen times and ✕ go.
-    let liveIDs = Set(liveAsks().map(\.entry.id))
+    // Asks that settled: their first-seen times and ✕ go. An open Agent access ask between chats (moved into one with
+    // another card up, where it waits its turn) has no card for a moment, but hasn't settled: it keeps both, by its
+    // request.
+    let betweenChats = services.flatMap { AppExtras.needsYouAgents?.openAskIDs(services: $0) } ?? []
+    let liveIDs = Set(liveAsks().map(\.entry.id)).union(betweenChats)
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
     closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
     if !problems.isEmpty { problems = problems.filter { liveIDs.contains($0.key) } }

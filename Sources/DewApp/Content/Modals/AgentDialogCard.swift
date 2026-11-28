@@ -181,8 +181,8 @@ struct AgentDialogCard<Extra: View>: View {
   }
 }
 
-/// A corner card's way out and main answer (`NeedsYouPlacement.pairWidths`, design rule K3): one width, the wider one's words, at
-/// least 128, 8 apart, trailing; where two of that don't fit, the main answer keeps its words and the way out takes the
+/// A corner card's way out and main answer (`NeedsYouPlacement.pairWidths`, design rule K3): one width filling the row, never under
+/// the wider one's words or 128, 8 apart; where two of that don't fit, the main answer keeps its words and the way out takes the
 /// rest. Both as tall as the taller.
 private struct CornerAnswerPair: Layout {
   private func widths(_ subviews: Subviews, in width: CGFloat) -> [CGFloat] {

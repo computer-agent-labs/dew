@@ -240,13 +240,16 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertNil(PromptCopy.appName(displayName: nil, bundleURL: nil))
   }
 
-  /// A corner card's way out and main answer share one width, at least 128, 8 apart; where two
-  /// of that don't fit, the main answer keeps its words and the way out takes the rest; one alone is at least 128.
+  /// A corner card's way out and main answer share one width, 8 apart, filling the row ((328 - 8) / 2 = 160, lined up
+  /// with the text's edges); where two of the wider one's words
+  /// don't fit, the main answer keeps its words and the way out takes the rest; one alone is at least 128.
   func testACornerCardsTwoAnswersShareOneWidth() {
     let width = NeedsYouPlacement.width - 22
-    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).decline, 156)
-    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).main, 156)
-    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 80, main: 100, in: width).main, 128, "at least 128 each")
+    XCTAssertEqual(width, 328)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).decline, 160)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).main, 160)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 80, main: 100, in: width).main, 160, "short answers fill the row too")
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: 300).main, 156, "never under the wider one's words")
     let long = NeedsYouPlacement.pairWidths(decline: 93, main: 200, in: width)
     XCTAssertEqual(long.main, 200, "a long main answer keeps its words")
     XCTAssertEqual(long.decline, width - 200 - 8, "the way out takes the rest of the row")
