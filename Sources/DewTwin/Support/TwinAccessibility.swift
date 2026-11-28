@@ -209,7 +209,7 @@ enum TwinAccessibility {
         element.setAccessibilityIdentifier(name)
       case .asset, .favicon, .image:
         element.setAccessibilityRole(.image)
-      case .shortcuts:
+      case .shortcuts, .workspaceGlyph:   // (a workspace's glyph is decor, hidden as SwiftUI's `IconGlyph` hides it)
         return nil
       }
     }

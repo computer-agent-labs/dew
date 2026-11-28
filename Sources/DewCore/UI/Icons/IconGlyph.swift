@@ -95,6 +95,17 @@ public struct IconGlyph: View {
         .resizable()
         .aspectRatio(contentMode: .fit)
         .frame(width: size, height: height)
+    case .workspaceGlyph(let id):
+      // Dew's own workspace: its tile's glyph at rest, square on the box's smaller side, in the row's ink.
+      if let glyph = SpecialWorkspaceGlyph(rawValue: id) {
+        SpringGlyph(design: glyph.design, open: false, size: min(size ?? 20, height ?? 20))
+          .id(glyph)
+          .foregroundColor(color)
+          .frame(width: size, height: height)
+          .accessibilityHidden(true)
+      } else {
+        Color.clear.frame(width: size, height: height)
+      }
     }
   }
 

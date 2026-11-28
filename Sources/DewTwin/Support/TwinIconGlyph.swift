@@ -76,6 +76,32 @@ enum TwinIconGlyph {
       return fitted(image, in: CGSize(width: style.size, height: style.height), tint: nil, appearance: appearance, scale: scale)
     case .shortcuts(let keys, let changedTo):
       return shortcuts(keys, changedTo: changedTo, style, appearance: appearance, scale: scale)
+    case .workspaceGlyph(let id):
+      guard let glyph = SpecialWorkspaceGlyph(rawValue: id) else { return nil }
+      return workspaceGlyph(glyph, style, appearance: appearance, scale: scale)
+    }
+  }
+
+  /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centred, in the
+  /// style's colour or the label's (`TwinWorkspaceIcon`'s still glyph).
+  private static func workspaceGlyph(_ glyph: SpecialWorkspaceGlyph, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let side = min(style.size, style.height)
+    let ink = style.color ?? .labelColor
+    let square = CGSize(width: side, height: side)
+    return render(square, box: square, appearance: appearance, scale: scale) { rect in
+      guard let c = NSGraphicsContext.current?.cgContext else { return }
+      c.saveGState()
+      // Today's canvas: points, y down.
+      c.translateBy(x: 0, y: rect.height)
+      c.scaleBy(x: 1, y: -1)
+      TwinSpringGlyph.drawStill(glyph, in: c, size: rect.size)
+      c.restoreGState()
+      // Its ink over its shape only.
+      ink.setFill()
+      rect.fill(using: .sourceIn)
+    }.map { drawn in
+      Drawn(image: drawn.image, frame: CGRect(x: (style.size - side) / 2, y: (style.height - side) / 2, width: side, height: side),
+            scale: scale)
     }
   }
 

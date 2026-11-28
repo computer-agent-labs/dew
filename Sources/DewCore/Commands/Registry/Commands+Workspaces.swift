@@ -62,7 +62,7 @@ extension Commands {
         let workspace = env.context.currentWorkspace
         let archived = workspace?.archivedAt != nil
         return CommandRow(title: archived ? "Remove from archived workspaces" : "Archive workspace", subtitle: workspace?.title,
-                          subtitleIcon: workspace.map { .symbol($0.icon) }, icon: .symbol("tray.and.arrow.\(archived ? "up" : "down").fill"),
+                          subtitleIcon: workspace.map { $0.glyph.map(IconSpec.workspaceGlyph) ?? .symbol($0.icon) }, icon: .symbol("tray.and.arrow.\(archived ? "up" : "down").fill"),
                           disabled: workspace?.isBuiltIn != false, category: .workspaces, keywords: "delete remove", priority: .medium)
       }) { inv in
         guard let workspace = inv.context.currentWorkspace else { return }

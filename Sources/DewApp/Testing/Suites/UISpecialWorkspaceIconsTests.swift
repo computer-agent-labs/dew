@@ -209,5 +209,45 @@ extension UISuites {
         }
       }
     }
+
+    s.test("special workspace icons: the search bar's workspace rows draw the current glyph (Agent hub, Junk drawer), not the old icon; Light and Dark",
+           timeout: 120, requires: [.shellDriver, .foreground, .commandDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let (appearanceWas, schemeWas) = (NSApp.appearance, app.colorScheme)
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents()
+      ctx.onCleanup {
+        system.env.modals.dismiss()
+        NSApp.appearance = appearanceWas
+        app.colorScheme = schemeWas
+      }
+      // Every list of workspaces (the search bar, Move to workspace, archived, ⌃Tab) draws a summary's icon.
+      for ws in [agents, quick] {
+        let summary = try ctx.unwrap(system.env.context.workspaces.first { $0.id == ws.id }, "\(ws.displayTitle)'s summary")
+        ctx.expectEqual(summary.iconSpec, SpecialWorkspaceGlyph.glyph(for: ws).map { IconSpec.workspaceGlyph($0.rawValue) }, "\(ws.displayTitle)'s list icon is its glyph")
+      }
+      for dark in [false, true] {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        app.colorScheme = dark ? .dark : .light
+        await ctx.sleep(0.6)
+        for (ws, typed, name) in [(agents, "Agent hub", "agents"), (quick, "Junk drawer", "quick")] {
+          system.env.modals.dismiss()
+          try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+          system.env.presentLazySearch()
+          try await ctx.waitUntil("search bar open", timeout: 3) { system.currentLazySearchModel != nil }
+          try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
+          let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+          await E2EInput.type(typed, in: w)
+          try await ctx.waitUntil("\(ws.displayTitle)'s row", timeout: 5) {
+            model.flatOptions.contains { $0.action == .workspace(ws.id) }
+          }
+          let row = try ctx.unwrap(model.flatOptions.first { $0.action == .workspace(ws.id) }, "\(ws.displayTitle)'s row")
+          ctx.expectEqual(row.icon, SpecialWorkspaceGlyph.glyph(for: ws).map { IconSpec.workspaceGlyph($0.rawValue) }, "\(ws.displayTitle)'s row draws its glyph")
+          await ctx.sleep(0.6)
+          _ = ctx.capture(w, "search-\(name)-\(dark ? "dark" : "light")")
+        }
+      }
+    }
   }
 }
