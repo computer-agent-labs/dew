@@ -70,8 +70,21 @@ extension UISuites {
         try await ctx.clickRow(d, w, page)
       }
 
-      try await ctx.step("\"Always allow\" kept: no question, the subpage still closes") {
-        app.preferences.appsOpenedWithoutAsking = [appID]
+      try await ctx.step("\"Always open <App>\" in the card's ⌄ is kept: saved, the next link opens with no question, the subpage still closes") {
+        // The card's own Always open row, read back from the preference it saves.
+        opened = []
+        let first = try await openAppLinkSubpage()
+        try await ctx.waitUntil("\"Open <app>?\" asked", timeout: 5) { asked() }
+        guard case .externalProtocol(let request)? = app.modals.all.last(where: { if case .externalProtocol = $0 { true } else { false } }) else {
+          try ctx.fail("no open-app question")
+        }
+        let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.4)
+        try await AgentDialogE2E.pick(ctx, w, control: "promptModal.button.Open \(name).more", row: "promptModal.button.Open \(name).list.2")
+        try await ctx.waitUntil("the app link is handed over", timeout: 3) { opened.count == 1 }
+        ctx.expectEqual(app.preferences.appsOpenedWithoutAsking, [appID], "Always open is saved for that app")
+        try await ctx.waitUntil("the subpage closes", timeout: 3) { ctx.tab(d, first) == nil }
+        try await ctx.waitUntil("its opener is shown again", timeout: 3) { ctx.isDisplayed(d, w, page) }
         opened = []
         let child = try await openAppLinkSubpage()
         try await ctx.waitUntil("the app link is handed over without asking", timeout: 5) { opened.count == 1 }

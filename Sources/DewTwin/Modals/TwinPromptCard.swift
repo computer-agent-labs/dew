@@ -36,6 +36,8 @@ final class TwinPromptCard: NSView {
     /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
     /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
     var morePersonOnly: String? = nil
+    /// Its list shows every row whole (`ContentModalButton.moreWholeRows`).
+    var moreWholeRows = false
     /// Dew's tooltip above it, which VoiceOver hears as its hint unless it has its own.
     var toolTip: String? = nil
     /// What VoiceOver adds after the title ("for the rest of this chat").

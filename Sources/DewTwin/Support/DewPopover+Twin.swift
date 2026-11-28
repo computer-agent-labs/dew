@@ -151,8 +151,12 @@ struct DewPopoverLayout: Equatable, Sendable {
   var side: PopoverEdge
   var tip: PopoverBubbleTip
 
-  /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`.
-  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: PopoverEdge, cornerRadius: CGFloat) -> Self {
+  /// Next to `anchor` on `preferred` (its tip at the anchor's middle), slid along to stay on `screen`. Beside it (leading
+  /// or trailing), `lowest` is the lowest its bottom may sit (a popover from a row at the bottom of another popover, level
+  /// with that one's bottom): it slides up, its tip still at the anchor's middle and on its edge's flat part (today's
+  /// `DewPopoverLayout.place`).
+  static func place(body: CGSize, anchor a: CGRect, screen s: CGRect, preferred: PopoverEdge, cornerRadius: CGFloat,
+                    lowest: CGFloat? = nil) -> Self {
     let style = tipStyle
     let t = style.length, margin = PopoverBubbleMetrics.screenMargin
     func opposite(_ e: PopoverEdge) -> PopoverEdge {
@@ -182,6 +186,9 @@ struct DewPopoverLayout: Equatable, Sendable {
     func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat { max(lo, min(v, hi)) }
     let flipped = opposite(preferred)
     let placement = fits(preferred) ? preferred : fits(flipped) ? flipped : room(flipped) > room(preferred) ? flipped : preferred
+    // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
+    // off it, the nearer corner is the tip.
+    let flat = cornerRadius * 0.8 + style.halfWidth
     let frame: CGRect, side: PopoverEdge, offset: CGFloat, along: CGFloat
     switch placement {
     case .bottom, .top:
@@ -193,7 +200,9 @@ struct DewPopoverLayout: Equatable, Sendable {
       offset = a.midX - x
       along = body.width
     case .leading, .trailing:
-      let y = clamp(a.midY - body.height / 2, s.minY + margin, s.maxY - margin - body.height)
+      // Raised to `lowest`, never so far that its tip leaves the flat part.
+      let floor = lowest.map { min($0, a.midY - flat - 0.5) } ?? -.infinity
+      let y = clamp(a.midY - body.height / 2, max(s.minY + margin, floor), s.maxY - margin - body.height)
       let natural = placement == .trailing ? a.maxX : a.minX - t - body.width
       let x = fits(placement) ? natural : clamp(natural, s.minX + margin, s.maxX - margin - body.width - t)
       frame = CGRect(x: x, y: y, width: body.width + t, height: body.height)
@@ -201,9 +210,6 @@ struct DewPopoverLayout: Equatable, Sendable {
       offset = y + body.height - a.midY
       along = body.height
     }
-    // A soft tip needs the edge's flat part on both sides of its point (a continuous corner is flat from 0.8 radii in);
-    // off it, the nearer corner is the tip.
-    let flat = cornerRadius * 0.8 + style.halfWidth
     let tip: PopoverBubbleTip = offset >= flat && offset <= along - flat ? .centered(offset) : .corner(atEnd: offset > along / 2)
     return .init(frame: frame, placement: placement, side: side, tip: tip)
   }
@@ -241,6 +247,8 @@ final class DewPopover: NSObject {
   }
   /// Its content's size; zero takes the content's own (its preferred size, else what fits it).
   var contentSize: NSSize = .zero { didSet { if isShown, contentSize != oldValue { place() } } }
+  /// Beside its anchor, how far below the anchor's bottom its own bottom may sit at most (nil: centred on the anchor).
+  var lowestBelowAnchor: CGFloat? { didSet { if isShown, oldValue != lowestBelowAnchor { place() } } }
   /// Its window's look; nil takes the look of the view it points at.
   var appearance: NSAppearance? {
     didSet {
@@ -250,6 +258,29 @@ final class DewPopover: NSObject {
       place()
     }
   }
+  /// `followTheme`'s watch on the theme, while the popover lives.
+  private var themeWatch: TwinObservation?
+
+  /// Today's `dewPopover` takes its anchor's light or dark on every update (`DewPopoverAnchor.update`) and its content
+  /// reads the theme again, so a popover open while the theme changes (light and dark, Magic's colours from the page's
+  /// picture) takes the new look at once. The twin's sites set the look as they show; this keeps it the theme's from now
+  /// on (`appearance`, Increase Contrast's variant where `highContrast` and the Mac asks for it), and runs `changed` after
+  /// each change of the theme, for the site's own fill.
+  func followTheme(_ app: AppState, highContrast: Bool = false, changed: (@MainActor () -> Void)? = nil) {
+    appearance = Self.themeAppearance(dark: TwinPaletteColors(app.palette).resolvedColorScheme == .dark, highContrast: highContrast)
+    themeWatch = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      let now = Self.themeAppearance(dark: colors.resolvedColorScheme == .dark, highContrast: highContrast)
+      if self.appearance?.name != now?.name { self.appearance = now }
+      changed?()
+    }
+  }
+
+  private static func themeAppearance(dark: Bool, highContrast: Bool) -> NSAppearance? {
+    let contrast = highContrast && NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    return NSAppearance(named: contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua))
+  }
+
   /// From `show` until it has closed (through its closing fade).
   private(set) var isShown = false
   /// Its window while it shows.
@@ -570,7 +601,7 @@ final class DewPopover: NSObject {
     let screen = (parent.screen ?? NSScreen.main)?.visibleFrame ?? anchor.insetBy(dx: -2000, dy: -2000)
     let body = bodySize()
     let layout = DewPopoverLayout.place(body: body, anchor: anchor, screen: screen, preferred: preferredSide,
-                                        cornerRadius: Self.cornerRadius)
+                                        cornerRadius: Self.cornerRadius, lowest: lowestBelowAnchor.map { anchor.minY - $0 })
     let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: Self.cornerRadius, style: DewPopoverLayout.tipStyle)
     let dark = ColorMath.isDark(panel.appearance ?? view.effectiveAppearance)
     frameView.apply(layout, shape: shape, body: body, dark: dark)
@@ -947,6 +978,9 @@ final class DewPopoverFrameView: NSView {
     } else {
       mask.path = MaxGlassOutline.mask(bubblePath, in: bounds, for: clip.layer ?? mask)
     }
+    // The glass cuts itself once, by its layers' flips then; cut before the window held them all, it stayed upside down
+    // under a right-way-up content (a pale band over the tip, the body's rounded top a tip's length high).
+    glass.recutIfTurned()
     light.frame = drawn
     edge.frame = drawn
     edge.path = drawnPath
@@ -1198,6 +1232,19 @@ enum TwinPopoverFill {
     frameView.wantsLayer = true
     if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
     if content.layer?.backgroundColor != nil { content.layer?.backgroundColor = nil }
+  }
+
+  /// `popoverFill(palette.background)`: the theme's background at the frame's glass fill on `frameView` (the content's
+  /// superview), over the tip too, in `appearance` (the popover's own, set this turn; nil: the frame view's).
+  static func theme(_ app: AppState, on frameView: NSView?, appearance: NSAppearance? = nil) {
+    guard let frameView else { return }
+    frameView.wantsLayer = true
+    let appearance = appearance ?? frameView.effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let opacity: Double
+    if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+    let color = app.palette.background.opacity(opacity).cgColor(in: appearance)
+    if frameView.layer?.backgroundColor != color { frameView.layer?.backgroundColor = color }
   }
 
   /// The frame's frost under `content` (on the frame view, over the tip), its own fill left as it is.

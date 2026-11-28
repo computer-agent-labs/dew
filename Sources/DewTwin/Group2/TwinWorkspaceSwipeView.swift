@@ -699,8 +699,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .newChat: return RowContent(app: app, kind: .newChat)
-    // The hub's live wall row: not in the AppKit copy yet.
-    case .liveWall: return RowContent(app: app, kind: .notBuilt("the live wall row"))
+    case .liveWall: return RowContent(app: app, kind: .liveWall)
     case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }
