@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -11,6 +14,51 @@ import DewEngine
 extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
+
+    // Both apps: today's card animates its mode (`.animationWrapper(.fastSnap, value: editing)`), so the twin's rebuild
+    // fades its rows too (`expectMotion`). Cancel is captured for comparison.
+    // In front: today's Settings plays its own appearance only in an active window (in background mode it stays clear,
+    // as the pixel kit's Settings captures found), and its rows take a tap only in a key one.
+    s.test("settings: a saved login's card fades its rows in on Edit and out on Cancel", timeout: 90,
+           requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let passwords = try ctx.unwrap(app.passwords, "passwords")
+      if let extensions = app.commandSystem?.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+        extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+      }
+      let host = "motion-\(UUID().uuidString.prefix(6).lowercased()).example.com"
+      _ = await passwords.importRows([.init(host: host, username: "jane@example.com", password: "correct-horse-1")])
+      ctx.onCleanup {
+        try? passwords.controller.store.delete(host: host, username: "jane@example.com")
+        passwords.controller.storeDidChange()
+      }
+      env.autofillSection = .passwords
+      env.modals.present(.accountPreferences(.passwordManager))
+      ctx.onCleanup { while env.modals.modal != nil { env.modals.dismiss() } }
+      // Frames read once Settings and then the card have settled: a frame read mid-motion is where the view shows then,
+      // and a click where Edit was mid-slide lands outside Settings, which closes it.
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 8)
+      await ctx.sleep(1.0)
+      let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.row", timeout: 2)
+      await E2EInput.click(at: NSPoint(x: row.frame.midX, y: row.frame.midY), in: row.window)
+      _ = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 5)
+      await ctx.sleep(1.0)
+      let edit = try await E2EWindowHelpers.frameInAnyWindow(ctx, "passwords.detail.edit", timeout: 2)
+      try await ctx.expectMotion(edit.window, "pixel/settings/passwords/detail-edit", of: "passwords.detail", "the card's Edit", fade: .leaves) {
+        await E2EInput.click(at: NSPoint(x: edit.frame.midX, y: edit.frame.midY), in: edit.window)
+      }
+      await ctx.sleep(0.4)
+      let cancel = try ctx.unwrap(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window), "Cancel while editing")
+      try await ctx.captureMotion(edit.window, "pixel/settings/passwords/detail-cancel", appearance: "light",
+                                  frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
+        await E2EInput.click(at: NSPoint(x: cancel.midX, y: cancel.midY), in: edit.window)
+      }
+      await ctx.sleep(0.4)
+      ctx.expect(E2EViewFrames.frame("passwords.detail.cancel", in: edit.window) == nil, "Cancel puts the card back to reading")
+    }
 
     s.test("suspension: a typed form survives blur and a background suspension pass while an eligible control unloads",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in

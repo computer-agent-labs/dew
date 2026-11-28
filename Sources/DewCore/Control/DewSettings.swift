@@ -28,6 +28,9 @@ public struct DewSetting {
   /// Words it's asked for by that its title and section don't say, as `CommandRow.keywords`: Help's search
   /// (`HelpCatalogue`) weighs them below the title.
   public var keywords: String
+  /// A choice's other spellings, lowercased, and the choice each stands for (`DewSettings.check`): a name the choice had
+  /// before, which people, Dew Agent and scripts may still use. Never listed or shown; the value set is the choice's own.
+  public var choiceAliases: [String: String] = [:]
 
   init(_ key: String, section: String, title: String, kind: Kind, keywords: String = "",
        get: @escaping @MainActor (CommandEnvironment) -> String, set: @escaping @MainActor (CommandEnvironment, String) throws -> Void) {
@@ -163,10 +166,8 @@ public enum DewSettings {
                  env.context.preferredLanguage = language.name
                }),
     // Shortcuts
-    DewSetting("shortcut-mapping", section: "Shortcuts", title: "Shortcut mapping", kind: .choice(ShortcutMappingMode.allCases.map(\.rawValue)),
-               get: { $0.settings.settings.shortcutMappingMode.rawValue },
-               set: { env, value in env.setMappingMode(ShortcutMappingMode(rawValue: value) ?? .modern) }),
-    .command("single-key-shortcuts", section: "Shortcuts", title: "Single-key shortcuts (Traditional mapping)", \.enableSingleKeyShortcuts),
+    shortcutMapping,
+    .command("single-key-shortcuts", section: "Shortcuts", title: "Single-key shortcuts (Classic mapping)", \.enableSingleKeyShortcuts),
     DewSetting("shortcut-conflicts", section: "Shortcuts", title: "If shortcuts conflict, prefer", kind: .choice(conflictNames.map(\.0)),
                get: { env in conflictNames.first { $0.1 == env.settings.settings.shortcutPreference }?.0 ?? "dew-except-focus" },
                set: { env, value in
@@ -187,6 +188,7 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate always (off: 60 FPS; Settings › Advanced also has When plugged in)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
+    .bool("preload-top-sites", section: "Advanced", title: "Preload top sites while typing", .preloadTopSites),
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
@@ -343,6 +345,17 @@ public enum DewSettings {
     return all.first { $0.key == wanted }
   }
 
+  /// The shortcut style, by its name (`ShortcutMappingMode.name`): Modern or Classic. Classic's old name still sets it
+  /// (`ShortcutMappingMode.oldNames`).
+  static var shortcutMapping: DewSetting {
+    var setting = DewSetting("shortcut-mapping", section: "Shortcuts", title: "Shortcut mapping",
+                             kind: .choice(ShortcutMappingMode.allCases.map(\.name)),
+                             get: { $0.settings.settings.shortcutMappingMode.name },
+                             set: { env, value in env.setMappingMode(ShortcutMappingMode(name: value) ?? .modern) })
+    setting.choiceAliases = ShortcutMappingMode.oldNames
+    return setting
+  }
+
   /// Checks `value` against the setting's kind (yes/no/on/off/1/0 for switches) and applies it; returns the new value.
   @discardableResult
   public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
@@ -363,7 +376,7 @@ public enum DewSettings {
       guard let flag = parseBool(value) else { throw DewSettingError.invalidValue(key: setting.key, value: value, expected: "on or off") }
       normalized = String(flag)
     case .choice(let choices):
-      guard let match = choices.first(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) else {
+      guard let match = choices.first(where: { $0.caseInsensitiveCompare(value) == .orderedSame }) ?? setting.choiceAliases[value.lowercased()] else {
         throw DewSettingError.invalidValue(key: setting.key, value: value, expected: choices.joined(separator: ", "))
       }
       normalized = match

@@ -16,7 +16,7 @@ public struct DewBackendConfig: Sendable, Equatable {
   public var deviceID: String
   /// "<Computer Name> · Dew", shown where a session or cloud session names its device.
   public var deviceName: String
-  /// Apple web sign-in (`client_id=com.example.backend.web`).
+  /// Apple web sign-in (`client_id` is `appleClientID`).
   public var appleAuthorizeURL: URL
   /// Where Apple's web flow posts its answer. The app catches that post before it leaves the Mac; the URL only has to
   /// be one registered for the Services ID (the server's `/apple-sign-in`).

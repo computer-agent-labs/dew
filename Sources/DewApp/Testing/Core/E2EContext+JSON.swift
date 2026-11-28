@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 // A JSON attachment, shared with suites the AppKit twin compiles (DewAgentReadComparisonSuite,

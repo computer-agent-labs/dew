@@ -169,8 +169,11 @@ struct WorkspaceRowTitleView: View {
   /// In a page row's favicon column: the workspace's icon (or downward chevron on hover while closed), its circle centred on the glyph.
   private func icon(raised: Bool, open: Bool, showsChevron: Bool) -> some View {
     ZStack {
-      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                      ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+      // Dew's own workspaces: their tile's glyph, at the 14 pt text's size as the tiles' are (15 pt → 20).
+      WorkspaceIconOrGlyph(workspace: workspace, glyphSize: 14 * 4 / 3) {
+        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                        ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+      }
         .opacity(showsChevron ? 0 : 1)
         .scaleEffect(showsChevron ? 0.8 : 1)
       if showsChevron {

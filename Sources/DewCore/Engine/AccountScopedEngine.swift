@@ -40,6 +40,7 @@ public final class AccountScopedEngine: BrowserEngine {
   private lazy var scopedExtensions = AccountScopedExtensions(wrapped.extensions) { [weak self] in self?.refusedCalls += 1 }
   public var canDiscardPages: Bool { wrapped.canDiscardPages }
   public var canKeepPopupsInPage: Bool { wrapped.canKeepPopupsInPage }
+  public var extensionsSeePrivatePages: Bool { wrapped.extensionsSeePrivatePages }
   public var canReadPageContent: Bool { wrapped.canReadPageContent }
   public var versionDescription: String { wrapped.versionDescription }
 

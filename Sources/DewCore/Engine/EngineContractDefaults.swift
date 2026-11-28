@@ -15,6 +15,7 @@ public extension BrowserHandleDelegate {
   func browserDidClose(_ browser: any BrowserHandle) {}
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) { request.respond(.deny, remember: false) }
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) { request.respond(allowed: [], remember: false) }
+  func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool { false }
   func browser(_ browser: any BrowserHandle, answersMediaCaptureFromSiteSettings request: any MediaCaptureRequest) -> Bool { false }
   func browser(_ browser: any BrowserHandle, requestsHTTPAuth request: any HTTPAuthRequest) { request.respond(username: nil, password: nil) }
   func browser(_ browser: any BrowserHandle, requestsCertificateDecision request: any CertificateErrorRequest) { request.respond(proceed: false) }
@@ -68,6 +69,7 @@ public extension BrowserEngine {
   func setPageWindowMovesHeld(_ held: Bool, in window: NSWindow) {}
   var canDiscardPages: Bool { false }
   var canKeepPopupsInPage: Bool { false }
+  var extensionsSeePrivatePages: Bool { false }
   var canReadPageContent: Bool { false }
 }
 
@@ -175,4 +177,5 @@ public extension BrowserHandle {
   func setNotificationsMuted(_ muted: Bool) {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
   }
+  func setSpeculativePreload(_ enabled: Bool) {}
 }

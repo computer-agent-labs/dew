@@ -54,6 +54,7 @@ struct TabListDividerView: View {
         Text(title).lineLimit(1)
           .foregroundColor(.white)
           .colorMultiply(color)
+          .e2eFrame(section == .main ? "sidebar.section.main" : "sidebar.section.side")
         if isFocused, let icon {
           // Its symbol changes as split screen opens or closes, inside the shell's slide: drawn by Core Animation
           // (`LayerSymbol`), not redrawn on every frame of it.

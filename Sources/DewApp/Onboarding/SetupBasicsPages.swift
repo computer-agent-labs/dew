@@ -143,7 +143,7 @@ struct BrowsingColumn: View {
         SetupSectionLabel(text: "Shortcuts").padding(.top, 22)
         HStack(spacing: 10) {
           shortcutCard(.modern)
-          shortcutCard(.traditional)
+          shortcutCard(.classic)
         }
       }
     }
@@ -179,7 +179,7 @@ struct BrowsingColumn: View {
     }
     .buttonStyle(SignInPressStyle())
     .accessibilityAddTraits(on ? .isSelected : [])
-    .e2eFrame("setup.shortcuts.\(mode.rawValue)")
+    .e2eFrame("setup.shortcuts.\(mode.name)")
   }
 }
 

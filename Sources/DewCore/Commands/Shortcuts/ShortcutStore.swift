@@ -10,7 +10,7 @@ public enum SearchFromAnyAppPress: Equatable, Sendable {
   case nothing
 }
 
-/// Shortcut mappings: defaults (Modern/Traditional), per-command remaps (persisted by command id), keyboard-layout
+/// Shortcut mappings: defaults (Modern/Classic), per-command remaps (persisted by command id), keyboard-layout
 /// conversion and the classic-shortcut traps. Old `Shortcuts` enum, minus globals.
 @MainActor
 @Observable
@@ -120,17 +120,17 @@ public final class ShortcutStore {
   /// Which of the command's shortcuts hints show, before the layout (`displayShortcut`): in the active mapping with the
   /// user's remaps; `nil` when it has none, or only single keys while those are off or under "Always the website"
   /// (`isOffOverPages`). With more than one:
-  /// - a remapped command: the user's own list, in their order (Traditional: its first with ⌘ / ⌥ / ⌃, if any);
+  /// - a remapped command: the user's own list, in their order (Classic: its first with ⌘ / ⌥ / ⌃, if any);
   /// - Modern: the first in the mapping's order (Dew's own keys come before the browser aliases);
-  /// - Traditional: the browser shortcut (Chrome's / the classic ones, with ⌘ / ⌥ / ⌃) with the fewest modifiers, the
+  /// - Classic: the browser shortcut (Chrome's / the classic ones, with ⌘ / ⌥ / ⌃) with the fewest modifiers, the
   ///   command's own or its active-page twin's (`DefaultShortcuts.activePageTwins`: ⌘[ for Go back, ⌘W for Done, ⌘L
   ///   for Edit link), else the command's first with ⌘ / ⌥ / ⌃, else its first (Make subpage ⌥→, not ⇧>).
   public func hintShortcut(for id: CommandID) -> Shortcut? {
     let own = shortcuts(for: id).filter { !isDisabled($0) && !isOffOverPages($0, for: id) }
     if isRemapped(id) {
-      return mappingMode == .traditional ? own.first { !$0.isSingleKey } ?? own.first : own.first
+      return mappingMode == .classic ? own.first { !$0.isSingleKey } ?? own.first : own.first
     }
-    guard mappingMode == .traditional else { return own.first }
+    guard mappingMode == .classic else { return own.first }
     let browser = own.filter { !$0.isSingleKey && DefaultShortcuts.isBrowserShortcut($0, for: id) }
     // `min(by:)` keeps the first of equals: mapping order breaks ties.
     if let best = browser.min(by: { $0.modifiers.flagStrings.count < $1.modifiers.flagStrings.count }) { return best }
@@ -230,7 +230,7 @@ public final class ShortcutStore {
       if let command = standardMapping.entries.first(where: { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(keys) }) {
         return .inApp(command.id)
       }
-      if mappingMode == .traditional {
+      if mappingMode == .classic {
         return .inApp(.searchFromAnyApp)
       }
       return .nothing
@@ -409,11 +409,11 @@ public final class ShortcutStore {
     for id in remappableOrder + extraRemappableOrder {
       guard let shortcuts = remaps[id.rawValue] else { continue }
       // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
-      // shortcut the remap keeps gets this mapping's flags (Chrome's order in Traditional, Modern's layer-behind
+      // shortcut the remap keeps gets this mapping's flags (Chrome's order in Classic, Modern's layer-behind
       // aliases), any other shortcut none.
       let defaults = mapping[id] ?? []
-      // ⇧⌘T was Undo's in Traditional until Reopen closed page took it (2026-11-16): a remap of Undo saved before then
-      // lists it. The key is Reopen closed page's now (it runs first), so Undo no longer holds it or shows it as its
+      // ⇧⌘T was Undo's in Classic until Reopen closed page took it: a remap of Undo saved before then
+      // lists it. The key is Reopen closed page's now (it runs first), so Undo doesn't hold it or show it as its
       // hint; in Modern, where that command has no key, the saved ⇧⌘T stays Undo's. A person who gives Reopen closed
       // page other keys keeps their Undo list as they saved it.
       var kept = shortcuts
@@ -449,7 +449,7 @@ public final class ShortcutStore {
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
 
     // Peek-only shortcuts stay in `popupMapping`. System-wide hot keys (`searchFromAnyApp`) stay out of `appMapping`
-    // for any shortcut another in-app command uses (Modern's ⌥⌘N New Window); in Traditional, free keys join
+    // for any shortcut another in-app command uses (Modern's ⌥⌘N New Window); in Classic, free keys join
     // `appMapping` while "Search from any app" is enabled so ⌥⌘N works inside Dew too (Arc's Little Arc).
     let inAppKeys = Set(standardMapping.entries
       .filter { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) }
@@ -458,7 +458,7 @@ public final class ShortcutStore {
     for entry in standardMapping.entries {
       if DefaultShortcuts.popupOnly.contains(entry.id) { continue }
       if DefaultShortcuts.systemWide.contains(entry.id) {
-        guard mappingMode == .traditional, settings.settings.searchFromAnyApp else { continue }
+        guard mappingMode == .classic, settings.settings.searchFromAnyApp else { continue }
         let free = entry.shortcuts.filter { !inAppKeys.contains($0) }
         if !free.isEmpty { app.set(free, for: entry.id) }
         continue

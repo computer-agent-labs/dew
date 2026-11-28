@@ -75,7 +75,7 @@ public enum SettingsSearch {
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
                                  keywords: "privacy tracking"),
     // Shortcuts
-    "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys traditional modern"),
+    "shortcut-mapping": Extra(subtitle: "Modern is easy to learn and friendly to single keys.", keywords: "keyboard keys classic traditional modern"),  // Old name: Classic's, still searched for
     "single-key-shortcuts": Extra(subtitle: "Shortcuts without ⌘, like pressing a letter.", keywords: "keyboard", revealedBy: "settings.shortcut-mapping"),
     "search-from-any-app": Extra(keywords: "global hotkey spotlight"),
     "same-key-for-focus-mode": Extra(subtitle: "Off: Focus mode has its own key to leave.", keywords: "keyboard"),
@@ -86,6 +86,9 @@ public enum SettingsSearch {
     "fade-unloaded-icons": Extra(group: "Performance", subtitle: "So you can see which pages are loaded."),
     "high-refresh-rate": Extra(group: "Performance", subtitle: "On ProMotion displays. When plugged in uses 60 FPS on battery.", keywords: "fps promotion battery"),
     "hardware-video-on-youtube": Extra(group: "Performance", keywords: "av1 battery"),
+    "preload-top-sites": Extra(group: "Performance",
+                               subtitle: "Starts loading your top match in Lazy Search before you press Return. Off in private browsing.",
+                               keywords: "preload prerender lazy search command bar faster speed"),
     "classic-sidebar": Extra(group: "Experimental", keywords: "sidebar new layout"),
     "play-protected-video-with-webkit": Extra(group: "Experimental", keywords: "drm netflix streaming safari"),
     // AI
@@ -112,6 +115,10 @@ public enum SettingsSearch {
     SettingsSearchEntry(anchor: "preferences.find.auto-mode", label: "Auto mode", tab: .dewAgent, group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent asks only when it can't tell you meant it. Payments always ask.",
                         revealedBy: "settings.\(AIFeature.chat.settingKey)"),
+    SettingsSearchEntry(anchor: "preferences.find.auto-sign-ins", label: "Let auto mode allow sign-ins", tab: .dewAgent,
+                        group: AIFeature.Group.dewAgent.rawValue,
+                        subtitle: "Only where you asked Dew to sign in, in your own words. No Touch ID for those. Email, banks, health and government sites always ask.",
+                        keywords: "login sign in", revealedBy: "settings.\(AIFeature.chat.settingKey)"),
     SettingsSearchEntry(anchor: "preferences.find.coordinate-agents", label: "Let Dew Agent coordinate my agents", tab: .dewAgent,
                         group: AIFeature.Group.dewAgent.rawValue,
                         subtitle: "Dew Agent messages your agents for you without asking each time. Dew checks each message first.",
@@ -345,7 +352,7 @@ public enum SettingsSearch {
     case .choice:
       // The names the page shows, from the same types its menu reads.
       switch key {
-      case "shortcut-mapping": return .menu(setting, choices: ShortcutMappingMode.allCases.map { ($0.rawValue, $0.title) })
+      case "shortcut-mapping": return .menu(setting, choices: ShortcutMappingMode.allCases.map { ($0.name, $0.title) })
       case "shortcut-conflicts":
         return .menu(setting, choices: DewSettings.conflictNames.map { ($0.0, $0.1.text) })
       default: return nil

@@ -639,6 +639,8 @@ final class TwinAgentDialogDecline: NSView {
     esc.frame = CGRect(x: label.frame.maxX - 2 + 8 - 2, y: (bounds.height - es.height) / 2, width: es.width, height: es.height)
   }
 
+  // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
   // Pointer action: none — a button
@@ -754,6 +756,8 @@ final class TwinAgentDialogDropdown: NSView {
     }
   }
 
+  // The first click in a window that isn't key opens it, as today's dropdown.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button

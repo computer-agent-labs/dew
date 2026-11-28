@@ -127,7 +127,8 @@ final class TwinPageTroubleOverlay: NSView {
       self.frost = frost
     }
     if cardShadow == nil, let frost {
-      let shadow = TwinCardShadow()
+      // The card's `glassPanelShadow()`: a floating panel's (design rule G9), not the page cards' levitation.
+      let shadow = TwinCardShadow(style: .glassPanel)
       addSubview(shadow, positioned: .above, relativeTo: frost)
       cardShadow = shadow
     }

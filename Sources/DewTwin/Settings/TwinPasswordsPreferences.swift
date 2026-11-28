@@ -344,7 +344,10 @@ final class TwinPasswordManager: NSView {
       TwinCredentialRow(credential: credential, isSelected: selection == credential && !creating, accent: colors.accent,
                         imageCache: imageCache) { [weak self] in self?.pick(credential) }
     }
-    for r in rows { listColumn.addSubview(r) }
+    for r in rows {
+      listColumn.addSubview(r)
+      E2EViewFramesTwin.tag(r, "passwords.row")
+    }
     needsLayout = true
   }
 
@@ -739,6 +742,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     generator.setAccessibilityLabel("Generate secure password")
     generatorTip = TwinToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
+    E2EViewFramesTwin.tag(self, "passwords.detail")
     rebuild()
   }
 
@@ -824,8 +828,10 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() })
       }
       buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
+      E2EViewFramesTwin.tag(buttons[buttons.count - 1], "passwords.detail.cancel")
     }
     buttons.append(button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() })
+    E2EViewFramesTwin.tag(buttons[buttons.count - 1], "passwords.detail.edit")
     needsLayout = true
   }
 
@@ -869,10 +875,18 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     system.context.showToast(ToastRequest(title: "\(key) copied!", icon: "clipboard.fill", importance: .critical))
   }
 
+  /// Today's card animates its mode and its status line (`.animationWrapper(.fastSnap, value: editing)`, `value: status`):
+  /// what comes in fades in, what goes fades out.
+  private func changeMode(_ change: () -> Void) {
+    TwinLayerMotion.crossfadeContents(self, animation: AnimationPolicy.app(.fastSnap), change)
+  }
+
   private func save() {
     guard editing else {
-      editing = true
-      return rebuild()
+      return changeMode {
+        editing = true
+        rebuild()
+      }
     }
     do {
       try system.controller.store.replace(original, host: host, username: username, password: password, label: label)
@@ -888,13 +902,17 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   }
 
   private func flash(_ text: String) {
-    status = text
-    needsLayout = true
+    changeMode {
+      status = text
+      needsLayout = true
+    }
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(1.5))
       guard let self, self.status == text else { return }
-      self.status = nil
-      self.needsLayout = true
+      self.changeMode {
+        self.status = nil
+        self.needsLayout = true
+      }
     }
   }
 
@@ -906,20 +924,24 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       system.controller.storeDidChange()
       onSaved(nil)
     } else {
-      deleteIntention = true
-      rebuild()
+      changeMode {
+        deleteIntention = true
+        rebuild()
+      }
     }
   }
 
   private func cancel() {
     deleteIntention = false
     guard let original else { return onSaved(nil) }
-    editing = false
-    host = original.host
-    username = original.username
-    label = original.label
-    password = (try? system.controller.store.password(host: original.host, username: original.username)) ?? ""
-    rebuild()
+    changeMode {
+      editing = false
+      host = original.host
+      username = original.username
+      label = original.label
+      password = (try? system.controller.store.password(host: original.host, username: original.username)) ?? ""
+      rebuild()
+    }
   }
 
   private func toggleGenerator() {
