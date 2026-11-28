@@ -14,10 +14,11 @@ public extension View {
   /// Shows `items` in Dew's list under this control while `isPresented` (`DewMenuList`). `id`: the list's E2E and
   /// accessibility id; each row's is `<id>.<index>`, by its place in `DewMenuListRows.rows`. `hiddenFromAgents`:
   /// `dew ui state` doesn't list its window (a list on a card only the person answers).
+  /// `wholeRows`: every row shown whole (`DewMenuList.wholeRows`), off by default.
   func dewMenuList(isPresented: Binding<Bool>, items: [DewMenuItem], id: String, label: String,
-                   hiddenFromAgents: Bool = false) -> some View {
+                   hiddenFromAgents: Bool = false, wholeRows: Bool = false) -> some View {
     dewPopover(isPresented: isPresented, arrowEdge: .bottom) {
-      DewMenuList(items: items, id: id, label: label, hiddenFromAgents: hiddenFromAgents) { isPresented.wrappedValue = false }
+      DewMenuList(items: items, id: id, label: label, hiddenFromAgents: hiddenFromAgents, wholeRows: wholeRows) { isPresented.wrappedValue = false }
     }
   }
 }
@@ -81,6 +82,15 @@ public struct DewMenuList: View {
   public static let maxWidth: CGFloat = 280
   /// About eleven rows; more scroll.
   public static let maxHeight: CGFloat = 360
+  /// A whole-rows list's widest: a corner card's width.
+  public static let wholeRowsMaxWidth: CGFloat = 350
+  /// Room kept from the screen's visible edges.
+  static let screenMargin: CGFloat = 12
+
+  /// A whole-rows list's widest on the screen now: `wholeRowsMaxWidth`, less where the screen's visible frame is narrower.
+  @MainActor public static func wholeRowsWidth(on screen: NSScreen? = NSScreen.main) -> CGFloat {
+    min(wholeRowsMaxWidth, (screen?.visibleFrame.width ?? wholeRowsMaxWidth + 2 * screenMargin) - 2 * screenMargin)
+  }
   /// The sidebar's pill corners, less the 6 pt the rows sit in from the list's edge.
   static let rowRadius: CGFloat = Metrics.tabRowCornerRadius - 2
 
@@ -88,6 +98,12 @@ public struct DewMenuList: View {
   let id: String
   let label: String
   let hiddenFromAgents: Bool
+  /// Every row whole (on for the corner cards' split buttons and an outside agent's approval in its chat):
+  /// as wide as its longest row up to `wholeRowsWidth`, past that a row wraps with no line cap and no …, at least
+  /// `rowHeight` tall, its check or icon on its first line's middle (design rule S6). Off: one line each, cut at `maxWidth`.
+  // Design exception K12: wider than a menu's 140 to 280 and taller than its 32 pt rows: truncation hides what the
+  // person grants.
+  let wholeRows: Bool
   let dismiss: () -> Void
   @Environment(Palette.self) private var palette: Palette?
   @FocusState private var focused: Bool
@@ -95,11 +111,13 @@ public struct DewMenuList: View {
   /// The row the keys moved to, scrolled into view.
   @State private var keyed: Int?
 
-  public init(items: [DewMenuItem], id: String, label: String, hiddenFromAgents: Bool = false, dismiss: @escaping () -> Void) {
+  public init(items: [DewMenuItem], id: String, label: String, hiddenFromAgents: Bool = false, wholeRows: Bool = false,
+              dismiss: @escaping () -> Void) {
     self.rows = DewMenuListRows.rows(items)
     self.id = id
     self.label = label
     self.hiddenFromAgents = hiddenFromAgents
+    self.wholeRows = wholeRows
     self.dismiss = dismiss
   }
 
@@ -113,7 +131,7 @@ public struct DewMenuList: View {
 
   public var body: some View {
     ScrollViewReader { proxy in
-      DewMenuListFrame {
+      DewMenuListFrame(maxWidth: wholeRows ? Self.wholeRowsWidth() : Self.maxWidth) {
         ScrollView(.vertical) {
           VStack(alignment: .leading, spacing: 2) {
             ForEach(rows.indices, id: \.self) { index in rowView(index).id(index) }
@@ -166,27 +184,8 @@ public struct DewMenuList: View {
 
   private func actionRow(_ item: DewMenuItem, enabled: Bool, index: Int) -> some View {
     Button { run(index) } label: {
-      HStack(spacing: 8) {
-        if hasLeading {
-          Group {
-            if item.checked {
-              Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-            } else if let image = item.image {
-              Image(nsImage: image).resizable().scaledToFit().frame(width: 16, height: 16)
-            } else if let symbol = item.systemImage {
-              Image(systemName: symbol).font(.system(size: 13))
-            }
-          }
-          .frame(width: 16)
-        }
-        Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
-        Spacer(minLength: 0)
-      }
-      .foregroundStyle(item.role == .destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(HierarchicalShapeStyle.primary))
-      .padding(.horizontal, 8)
-      .frame(height: Self.rowHeight)
-      .contentShape(Rectangle())
-      .opacity(enabled ? 1 : 0.4)
+      Group { if wholeRows { wholeRow(item) } else { oneLineRow(item) } }
+        .opacity(enabled ? 1 : 0.4)
     }
     .buttonStyle(DewMenuRowStyle(selected: enabled && selected == index))
     .disabled(!enabled)
@@ -201,6 +200,49 @@ public struct DewMenuList: View {
     .accessibilityAction { run(index) }
     .accessibilityIdentifier("\(id).\(index)")
     .e2eFrame("\(id).\(index)")
+  }
+
+  /// A row's check, picture or symbol in its 16 pt column.
+  @ViewBuilder private func leading(_ item: DewMenuItem) -> some View {
+    Group {
+      if item.checked {
+        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+      } else if let image = item.image {
+        Image(nsImage: image).resizable().scaledToFit().frame(width: 16, height: 16)
+      } else if let symbol = item.systemImage {
+        Image(systemName: symbol).font(.system(size: 13))
+      }
+    }
+    .frame(width: 16)
+  }
+
+  /// `wholeRows`: the title wraps as it needs, its check on the first line's middle (design rule S6), at least `rowHeight` tall.
+  private func wholeRow(_ item: DewMenuItem) -> some View {
+    HStack(alignment: .top, spacing: 8) {
+      if hasLeading { leading(item).frame(height: Self.wholeRowLine) }
+      Text(item.title).font(.system(size: 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .foregroundStyle(item.role == .destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+    .padding(.horizontal, 8)
+    .padding(.vertical, (Self.rowHeight - Self.wholeRowLine) / 2)
+    .frame(minHeight: Self.rowHeight)
+    .contentShape(Rectangle())
+  }
+
+  /// One line of a row's 13 pt medium title.
+  static let wholeRowLine: CGFloat = 16
+
+  private func oneLineRow(_ item: DewMenuItem) -> some View {
+    HStack(spacing: 8) {
+      if hasLeading { leading(item) }
+      Text(item.title).font(.system(size: 13, weight: .medium)).lineLimit(1).truncationMode(.tail)
+      Spacer(minLength: 0)
+    }
+    .foregroundStyle(item.role == .destructive ? AnyShapeStyle(Color.red) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+    .padding(.horizontal, 8)
+    .frame(height: Self.rowHeight)
+    .contentShape(Rectangle())
   }
 
   /// Closes the list and runs the row (its action decides whether whoever pressed it may).
@@ -226,9 +268,12 @@ public struct DewMenuList: View {
 /// as its rows up to `maxHeight` (its scroll view scrolls the rest). A popover takes its content's own size, so the caps
 /// can't be a plain frame: a title would be measured at its full length.
 private struct DewMenuListFrame: Layout {
+  /// `DewMenuList.maxWidth`, or a whole-rows list's (`wholeRowsWidth`).
+  var maxWidth: CGFloat
+
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     guard let content = subviews.first else { return .zero }
-    let width = min(max(content.sizeThatFits(.unspecified).width, DewMenuList.minWidth), DewMenuList.maxWidth)
+    let width = min(max(content.sizeThatFits(.unspecified).width, DewMenuList.minWidth), maxWidth)
     let height = content.sizeThatFits(ProposedViewSize(width: width, height: nil)).height
     return CGSize(width: width, height: min(height, DewMenuList.maxHeight))
   }

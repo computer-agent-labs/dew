@@ -52,13 +52,13 @@ public struct AccountDataFolders: Sendable {
   ///   (`agent-grants.json`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
   ///   settings (`agent-backups/`), the commands' catalogue for `dew mcp` while Dew is closed (`dew-catalogue.json`) and
   ///   the socket (`dew.sock`). Unlisted, every launch swept them into `Left over/`, and "Always allow" answers were gone
-  ///   at each relaunch.
+  ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
   /// - Which Chromium last opened the Mac's data (`EngineDataMarker`, `Engine.json`): read before this sweep, by a build
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
   public static let machineItems: Set<String> = [directoryName, leftOverDirectoryName, ProfileLock.fileName, "dew-account.token",
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
                                                  DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
-                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName]
+                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName, "outside-prompt-presses.json"]
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
 
   public init(root: URL) {
