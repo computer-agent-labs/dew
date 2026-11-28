@@ -375,6 +375,13 @@ final class TwinAgentDialogCard: TwinG3Modal {
       paragraph.lineSpacing = 3
       let marked = NSMutableAttributedString(attributedString: TwinPromptCard.markdown(text, strong: .bold))
       let all = NSRange(location: 0, length: marked.length)
+      if inline {
+        // The chat cards' text size (`AgentAskCard.inlineTextSize`): every run at 14 pt, its weight kept (**bold** stays).
+        marked.enumerateAttribute(.font, in: all) { value, range, _ in
+          guard let font = value as? NSFont else { return }
+          marked.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: SelectableText.chatFontSize) ?? font, range: range)
+        }
+      }
       marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
       marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
       textLabel.attributedStringValue = marked
@@ -459,7 +466,7 @@ final class TwinAgentDialogCard: TwinG3Modal {
   private var titleLead: CGFloat {
     guard inline else { return 0 }
     let font = titleLabel.font ?? .systemFont(ofSize: SelectableText.chatFontSize, weight: .semibold)
-    return max(0, (20 - 4 - 1 - font.ascender).rounded())
+    return max(0, (20 - 4 - font.ascender).rounded())
   }
 
   private func wrapped(_ label: TwinWrapLabel, width: CGFloat) -> CGFloat {
@@ -542,7 +549,8 @@ final class TwinAgentDialogCard: TwinG3Modal {
     titleLabel.frame = CGRect(x: x + 30 - 2, y: y + titleLead, width: content - 30 + 4, height: th - titleLead)
     let font = titleLabel.font ?? .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     let baseline = y + titleLead + 1 + font.ascender
-    let tile = CGRect(x: x, y: (baseline + 4 - 20).rounded(), width: 20, height: 20)
+    // Inline, the icon starts the row (the title sits `titleLead` under it); in the dialog it hangs from the title's baseline.
+    let tile = CGRect(x: x, y: titleLead > 0 ? y : (baseline + 4 - 20).rounded(), width: 20, height: 20)
     iconTile.frame = tile
     iconTile.borderColor = NSColor.labelColor.opacity(0.16).cgColor(in: appearance)
     switch icon {
