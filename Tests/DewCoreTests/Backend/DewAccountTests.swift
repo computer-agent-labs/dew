@@ -264,9 +264,17 @@ final class DewAccountTests: XCTestCase {
     await b.signIn(email: "ann@x.com")
     await b.submitCode("123456")
     XCTAssertEqual(b.signInStep, .askForName)
+    let before = transport.requests("PATCH", "/v1/me").count
+    let mascot = MemberMascot.name(MemberMascot.key(for: "u_1"))
+    transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", name: mascot)]))
     b.skipName()
     XCTAssertEqual(b.signInStep, .idle)
     XCTAssertTrue(b.isSignedIn)
+    await b.mascotNameSave?.value
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").count, before + 1)
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").last?.jsonBody as? [String: String], ["name": mascot],
+                   "Skip names the account after its mascot")
+    XCTAssertEqual(b.profile?.name, mascot)
   }
 
   /// The name step stays up while the name saves (the welcome window's card is held only for it), and a failure is said

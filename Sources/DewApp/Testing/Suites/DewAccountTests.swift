@@ -891,6 +891,11 @@ final class DewAccountSuites: E2ESuiteProvider {
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
         defer { env.modals.dismiss(); backend.account.logOut() }
         try await E2EDew.signIn(ctx, email: "member@example.com", name: "")
+        // Skip names the account after its mascot, on the server too.
+        let mascot = backend.account.mascotName
+        try await ctx.waitUntil("Skip names the account after its mascot", timeout: 5) { backend.account.profile?.name == mascot }
+        await backend.account.checkIn()
+        ctx.expectEqual(backend.account.profile?.name, mascot, "the server keeps the mascot's name")
         ctx.expect(env.row(.signIn) == nil, "no sign-in command while signed in")
         env.run(.showAccountInformation)
         try await ctx.waitUntil("Account information shows", timeout: 3) { env.modals.modal == .profileView }
