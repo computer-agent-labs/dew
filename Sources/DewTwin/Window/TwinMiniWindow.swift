@@ -1098,11 +1098,14 @@ final class TwinMiniWindowActions: NSView {
     /// rule 1).
     private var shownIcon: WorkspaceIcon?
     private var shownLoaded: NSImage?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    private var shownGlyph: SpecialWorkspaceGlyph?
 
     /// `loaded`: `TwinWorkspaceIcon.loadedImage` of its icon, as the owner's observation read it.
     func show(_ workspace: Workspace, loaded: NSImage?) {
       self.workspace = workspace
       shownIcon = workspace.workspaceIcon
+      shownGlyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       shownLoaded = loaded
       // The icon's box as `layout` draws it (a glyph's 16 pt, else 13), known now: the header asks `fittingSize` before
       // this button's first layout, and the 13 pt it had then left the pill 3 pt short and the workspace's name cut
@@ -1145,7 +1148,7 @@ final class TwinMiniWindowActions: NSView {
       if let shown = shownIcon {
         var box: CGFloat = 13
         if case .symbolOrEmoji = shown { box = 16 }
-        if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
+        if let drawn = TwinWorkspaceIcon.draw(shown, glyph: shownGlyph, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           drawn.apply(to: icon)
           icon.contentsScale = scale

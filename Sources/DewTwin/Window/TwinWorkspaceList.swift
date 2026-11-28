@@ -273,6 +273,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     private var icon: WorkspaceIcon?
     /// The icon's image as the list's observation read it (nil: not loaded, or a glyph).
     private var loaded: NSImage?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    private var glyph: SpecialWorkspaceGlyph?
     private var accent: NSColor = .accentMain
     private var isDefault = false
     private var remember = false
@@ -310,6 +312,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       self.title = title
       self.icon = icon
       self.loaded = loaded
+      self.glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       self.accent = accent
       self.isDefault = isDefault
       self.remember = remember
@@ -329,7 +332,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       layer?.backgroundColor = accent.opacity(lit ? 0.1 : 0).cgColor(in: appearance)
       var box: CGFloat = 15
       if case .symbolOrEmoji = shown { box = 18 }
-      if let drawn = TwinWorkspaceIcon.draw(shown, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
+      if let drawn = TwinWorkspaceIcon.draw(shown, glyph: glyph, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
                                             maxGlyphWidth: nil, appearance: appearance, scale: scale) {
         drawn.apply(to: iconLayer)
         iconLayer.contentsScale = scale

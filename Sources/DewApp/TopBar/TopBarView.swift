@@ -1144,8 +1144,10 @@ struct TitleBarPill: View {
             Button { withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true } } label: {
               HStack(spacing: 4) {
                 // Glyphs in a 20 pt box, images 16 pt with r4.
-                SidebarIconView(icon: ws.workspaceIcon, font: .body.weight(.medium), size: ws.workspaceIcon.isIconLike ? 20 : 16,
-                                imageCornerRadius: 4)
+                WorkspaceIconOrGlyph(workspace: ws, glyphSize: 13 * 4 / 3) {
+                  SidebarIconView(icon: ws.workspaceIcon, font: .body.weight(.medium), size: ws.workspaceIcon.isIconLike ? 20 : 16,
+                                  imageCornerRadius: 4)
+                }
                 Text(ws.title ?? "").font(.system(.body).weight(.medium)).lineLimit(1)
                 Text("/").font(.system(size: 15, weight: .medium)).padding(.horizontal, 1)
               }

@@ -141,6 +141,8 @@ final class TwinTitlePill: NSView {
     struct Crumb: Equatable {
       var id: UUID
       var icon: WorkspaceIcon
+      /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+      var glyph: SpecialWorkspaceGlyph?
       var title: String?
     }
 
@@ -539,7 +541,7 @@ final class TwinTitlePill: NSView {
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
-      s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, title: ws.title)
+      s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, glyph: SpecialWorkspaceGlyph.glyph(for: ws), title: ws.title)
     }
     let layout = app.preferences.buttonLayout
     s.titleBarItems = layout.titleBar
@@ -1183,7 +1185,7 @@ final class TwinTitlePill: NSView {
         if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
       }
       Self.setHidden(breadcrumb, false)
-      breadcrumb.show(id: crumb.id, icon: crumb.icon, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
+      breadcrumb.show(id: crumb.id, icon: crumb.icon, glyph: crumb.glyph, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
                       appearance: appearance, scale: scale)
       crumbWidth = breadcrumb.naturalWidth + 5
       if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: arriving ? layoutMotion : nil) }
@@ -2357,15 +2359,16 @@ final class TwinBreadcrumb: NSView {
   private var drawnFor: String?
 
   /// The workspace `id` with its icon and title (read by the pill's observation, not here).
-  func show(id: UUID, icon workspaceIcon: WorkspaceIcon, title: String?, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
-    let key = "\(id)|\(String(describing: workspaceIcon))|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
+  func show(id: UUID, icon workspaceIcon: WorkspaceIcon, glyph: SpecialWorkspaceGlyph?, title: String?, opacity: Double,
+            appearance: NSAppearance, scale: CGFloat) {
+    let key = "\(id)|\(String(describing: workspaceIcon))|\(glyph?.rawValue ?? "")|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
     guard key != drawnFor else { return }
     drawnFor = key
     let shown = workspaceIcon
     // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
     if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }
     let ink = NSColor.labelColor.opacity(opacity)
-    if let drawn = TwinWorkspaceIcon.draw(shown, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
+    if let drawn = TwinWorkspaceIcon.draw(shown, glyph: glyph, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
                                           maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.contentsScale = scale

@@ -179,6 +179,8 @@ final class TwinWorkspaceRowTitle: NSView {
     var isPrivate = false
     var incognitoIcon = false
     var icon: WorkspaceIcon?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    var glyph: SpecialWorkspaceGlyph?
     /// The icon's picture once it has loaded.
     var loaded: NSImage?
     var editing: WorkspaceLiveState.EditingAttribute?
@@ -229,6 +231,7 @@ final class TwinWorkspaceRowTitle: NSView {
     shown.isPrivate = ws.isPrivate
     shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
     shown.icon = ws.workspaceIcon
+    shown.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
     shown.loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute
     shown.isAgents = ws.isAgents
@@ -274,6 +277,7 @@ final class TwinWorkspaceRowTitle: NSView {
   private var drawnIcon: (key: IconKey, drawn: TwinWorkspaceIcon.Drawn)?
   private struct IconKey: Equatable {
     var icon: WorkspaceIcon
+    var glyph: SpecialWorkspaceGlyph?
     var loaded: NSImage?
     var appearance: NSAppearance.Name
     var scale: CGFloat
@@ -356,9 +360,9 @@ final class TwinWorkspaceRowTitle: NSView {
     // The icon in a page row's favicon column (14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4).
     let box = Metrics.workspaceTitleIconSize
     if let workspaceIcon = shown.icon {
-      let key = IconKey(icon: workspaceIcon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
+      let key = IconKey(icon: workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
-         let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+         let drawn = TwinWorkspaceIcon.draw(workspaceIcon, glyph: shown.glyph, loaded: shown.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn)
         drawn.apply(to: icon)
