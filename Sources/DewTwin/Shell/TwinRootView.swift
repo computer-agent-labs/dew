@@ -762,7 +762,7 @@ final class TwinRootView: NSView {
       layer.topBarBottom = geo.topBar.maxY
     }
     shellModals.isHidden = presence.requiresSignIn
-    if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
+    if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo, motion: motion) } }
     // The corner's cards place themselves from the shell's geometry (their own observation): only the size here.
     step("cornerLayer") { cornerLayer?.place(size: bounds.size) }
     step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }

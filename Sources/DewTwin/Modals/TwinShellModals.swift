@@ -183,11 +183,16 @@ class TwinShellModalLayer: NSView {
     return hit === self ? nil : hit
   }
 
-  func place(_ geometry: ShellGeometry) {
+  /// The shell's geometry, on the shell's motion: under an open Peek its blur and card move with the page cards (the
+  /// split opening or closing), as today's, laid out on the shell's transaction, do.
+  func place(_ geometry: ShellGeometry, motion: Animation? = nil) {
     self.geometry = geometry
+    nextMotion = motion
     frame = CGRect(origin: .zero, size: geometry.input.windowSize)
     needsLayout = true
   }
+  /// The motion of the geometry just placed, for the layout that lays it out (then none).
+  private var nextMotion: Animation?
 
   private static func isPeek(_ modal: ModalPresenter.Modal, app: AppState) -> Bool {
     if case .popup(let handle, _) = modal { return app.runtime.isPeek(handle) }
@@ -230,17 +235,22 @@ class TwinShellModalLayer: NSView {
     }
     isHidden = false
     backdrop.frame = bounds
+    let motion = nextMotion
+    nextMotion = nil
     if case .popup = modal, shown.isPeek {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
       let rects = geometry.peekBlurred
       while blurs.count < rects.count { let b = TwinPeekBlur(cornerRadius: geometry.cornerRadius); addSubview(b, positioned: .above, relativeTo: backdrop); blurs.append(b) }
       while blurs.count > rects.count { blurs.removeLast().removeFromSuperview() }
-      for (blur, rect) in zip(blurs, rects) { blur.place(rect) }
+      for (i, (blur, rect)) in zip(blurs, rects).enumerated() {
+        // The main card's blur moves with the card; the hover-mode drop target's (over it) as before.
+        if i == 0 { blur.move(to: rect, motion: motion) } else { blur.place(rect) }
+      }
       let fromSide = shown.peekFromSide
       let frames = geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard)
       peek?.frame = bounds
-      peek?.place(frames, cornerRadius: shown.cardRadius)
+      peek?.place(frames, cornerRadius: shown.cardRadius, motion: motion)
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
       let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
@@ -340,8 +350,13 @@ final class TwinPeekBlur: NSView {
   private let blur = TwinMaterialView()
   private let dim = NSView()
   private var shrunk = false
+  private let cornerRadius: CGFloat
+  /// While it moves (`move`): the shape it shows, over a frame wide enough for where it was and where it goes.
+  private var moveMask: CALayer?
+  private var moveGeneration = 0
 
   init(cornerRadius: CGFloat) {
+    self.cornerRadius = cornerRadius
     super.init(frame: .zero)
     wantsLayer = true
     blur.material = .fullScreenUI
@@ -379,6 +394,56 @@ final class TwinPeekBlur: NSView {
     image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
     image.resizingMode = .stretch
     return image
+  }
+
+  /// To `rect` on `motion` (the page cards moving under an open Peek), as today's blur, which SwiftUI lays out at each
+  /// frame of the motion. The material blurs at the view's frame and doesn't follow a layer's motion, so the frame takes
+  /// in where it shows now and where it goes, and a mask with its rounded shape moves between them on the same curve as
+  /// the card (the same transaction); at the end the frame is `rect` and the mask goes. With no motion, or not placed
+  /// yet: `place`.
+  func move(to rect: CGRect, motion: Animation?) {
+    guard shrunk, let motion, AnimationPolicy.app.enabled, let layer, rect.width > 0 else {
+      endMove()
+      return place(rect)
+    }
+    let shown = shownFrame
+    guard shown != rect else { return }
+    let union = shown.union(rect)
+    let mask = moveMask ?? TwinStillLayer()
+    mask.backgroundColor = NSColor.black.cgColor
+    mask.cornerRadius = cornerRadius
+    mask.cornerCurve = .continuous
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    frame = union
+    for sub in subviews where sub.frame != bounds { sub.frame = bounds }
+    mask.removeAllAnimations()
+    mask.frame = shown.offsetBy(dx: -union.minX, dy: -union.minY)
+    layer.mask = mask
+    CATransaction.commit()
+    moveMask = mask
+    TwinLayerMotion.set(mask, frame: rect.offsetBy(dx: -union.minX, dy: -union.minY), animation: motion)
+    moveGeneration &+= 1
+    let generation = moveGeneration
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
+      guard let self, self.moveGeneration == generation else { return }
+      self.endMove()
+      self.place(rect)
+    }
+  }
+
+  /// Where it shows now: its mask's shape mid-move (as drawn), else its frame.
+  private var shownFrame: CGRect {
+    guard let mask = moveMask else { return frame }
+    let at = mask.presentation()?.frame ?? mask.frame
+    return at.offsetBy(dx: frame.minX, dy: frame.minY)
+  }
+
+  private func endMove() {
+    moveGeneration &+= 1
+    guard moveMask != nil else { return }
+    layer?.mask = nil
+    moveMask = nil
   }
 
   func place(_ rect: CGRect) {
@@ -577,18 +642,20 @@ final class TwinPeek: NSView {
     if let layer = superview as? TwinShellModalLayer, layer.asksForLayout != nil { layer.askLayout() }
   }
 
-  func place(_ frames: (card: CGRect, buttons: CGRect), cornerRadius: CGFloat) {
+  func place(_ frames: (card: CGRect, buttons: CGRect), cornerRadius: CGFloat, motion: Animation? = nil) {
     let card = frames.card
-    findClip.frame = card
+    // Open already: a move of the card under it (the split opening or closing) carries it on the shell's motion.
+    let move = opened ? motion : nil
+    TwinLayerMotion.set(findClip, frame: card, animation: move)
     findClip.layer?.cornerRadius = cornerRadius
     findBar?.frame.size.width = card.width
     let appearance = effectiveAppearance
     ground.backgroundColor = groundColor.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    page.frame = card
+    TwinLayerMotion.set(page, frame: card, animation: move)
     page.layer?.cornerRadius = cornerRadius
-    suggestions?.frame = card
+    if let suggestions { TwinLayerMotion.set(suggestions, frame: card, animation: move) }
     if held {
       handle.setVisible(true)
       page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
@@ -607,8 +674,10 @@ final class TwinPeek: NSView {
       if open != nil, card.width > 0, card.height > 0, let layer = page.layer { Self.openLikeAnEye(layer, size: card.size, cornerRadius: cornerRadius) }
       buttons.slideIn()
     }
-    TwinLayerMotion.set(ground, frame: card, animation: open)
-    TwinLayerMotion.set(wideGround, frame: card, animation: open)
+    // Its opening (from the slit) and a change with no motion keep the Peek's spring; a move with the cards takes theirs.
+    let groundMotion = opening ? open : (move ?? open)
+    TwinLayerMotion.set(ground, frame: card, animation: groundMotion)
+    TwinLayerMotion.set(wideGround, frame: card, animation: groundMotion)
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: card.size), radius: cornerRadius)
     wideGround.shadowPath = ground.shadowPath
     // `withElevation(.high)` is on the eye's own shape: its shadow opens from the slit with it, on the same spring.
@@ -620,11 +689,11 @@ final class TwinPeek: NSView {
       wideGround.add(motion, forKey: "twin.shadowPath")
       ShellPerfCounters.motion(motion.duration / Double(motion.speed == 0 ? 1 : motion.speed))
     }
-    TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
+    TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: groundMotion)
     let overflow = TwinPeekButtons.overflow
     var column = frames.buttons
     if fit != nil { column.size.height += ShellGeometry.peekButtonSize.height + ShellGeometry.peekButtonSpacing }
-    buttons.frame = column.insetBy(dx: -overflow, dy: -overflow)
+    TwinLayerMotion.set(buttons, frame: column.insetBy(dx: -overflow, dy: -overflow), animation: move)
     buttons.place()
   }
 
