@@ -4,7 +4,8 @@ import UniformTypeIdentifiers
 
 /// Settings › Account (`AccountPreferencesView`, in AppKit): signed in, who you are with "Log out" on the same row, "Bring
 /// over your SigmaOS data" while there is some, the check-in's last error with "Retry"; signed out, "Sign in to Dew".
-/// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now"; last,
+/// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now" and
+/// "Restore a previous version" (`TwinVersionHistory`); last,
 /// signed in, "Delete account" (`DELETE /v1/me`, after a confirmation).
 @MainActor
 enum TwinAccountPreferences {
@@ -37,7 +38,7 @@ enum TwinAccountPreferences {
       var groups: [TwinSettings.Group] = []
       if account.isSignedIn, let profile = account.profile {
         groups += signedIn(profile, account: account, backend: backend, env: env, app: app, kept: kept)
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, narrow: cardProfile(account) != nil, app: app, kept: kept)) }
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, narrow: cardProfile(account) != nil, env: env, app: app, kept: kept)) }
         groups.append(deleteAccountGroup(profile, account: account, env: env))
       } else {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
@@ -49,7 +50,7 @@ enum TwinAccountPreferences {
                            },
                            controlFrameID: "account.signIn"),
         ]))
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, narrow: false, app: app, kept: kept)) }
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, narrow: false, env: env, app: app, kept: kept)) }
       }
       return groups
     }
@@ -154,7 +155,8 @@ enum TwinAccountPreferences {
 
   // MARK: Sync
 
-  private static func syncGroup(_ sync: SyncService, signedIn: Bool, narrow: Bool, app: AppState, kept: Kept) -> TwinSettings.Group {
+  private static func syncGroup(_ sync: SyncService, signedIn: Bool, narrow: Bool, env: CommandEnvironment, app: AppState,
+                                kept: Kept) -> TwinSettings.Group {
     // Made when the choice changes (after the click that changed it), not on each build or call of the size closure.
     let selection = sync.autoSync
     let grid: TwinAutoSyncGrid
@@ -181,6 +183,8 @@ enum TwinAccountPreferences {
                                  control: .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
       row.controlDisabled = sync.status.isSyncing || sync.autoSync.isEmpty
       rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
+      // Version history (`VersionHistoryRow`): the list over Settings.
+      rows.append(TwinVersionHistory.row(sync: sync, env: env, app: app))
     }
     return TwinSettings.Group(title: "Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
                                 : "Changes reach your other Macs within seconds.", rows: rows)

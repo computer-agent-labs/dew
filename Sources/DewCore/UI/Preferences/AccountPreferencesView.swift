@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Settings › Account: avatar, name, email with "Signed in with …", "Log out" (with a confirmation); "Bring over your
 /// SigmaOS data" while SigmaOS is on this Mac and something of it hasn't come over (`SigmaOSOffer`); the check-in's last error
-/// with "Retry"; then Sync; last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed in, their member card
+/// with "Retry"; then Sync (with "Restore a previous version"); last, "Delete account" (`DELETE /v1/me`, after a confirmation). Signed in, their member card
 /// stands on the left and those groups scroll beside it (Arc's Settings). Signed out: the one way in
 /// ("Sign in"), for Sync and Dew Agent too. No membership: Dew has no plans (2026-10-30).
 struct AccountPreferencesView: View {
@@ -33,7 +33,7 @@ struct AccountPreferencesView: View {
             signedIn(profile, account: account, backend: backend)
             if let sync = backend.sync {
               SyncSettingsGroups(backend: backend, sync: sync,
-                                 minimumTileWidth: cardFor == nil ? AutoSyncGrid.defaultMinimumTileWidth : Self.narrowTileWidth)
+                                 minimumTileWidth: cardFor == nil ? AutoSyncGrid.defaultMinimumTileWidth : Self.narrowTileWidth, env: env)
             }
             deleteAccountGroup(profile, account: account)
           } else {

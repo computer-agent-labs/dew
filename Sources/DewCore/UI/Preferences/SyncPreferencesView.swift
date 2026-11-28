@@ -1,14 +1,17 @@
 import SwiftUI
 
 /// Settings › Account › Sync: the auto-sync tiles and what
-/// they do, when this Mac last synced (or why it couldn't), and "Sync now". Signed out, the status is left out
-/// (Account's sign-in is the one way in). The tiles are this Mac's: turning sync off here leaves the other Macs syncing.
+/// they do, when this Mac last synced (or why it couldn't), "Sync now", and "Restore a previous version" (version
+/// history, `VersionHistoryRow`). Signed out, the status and versions are left out (Account's sign-in is the one way in).
+/// The tiles are this Mac's: turning sync off here leaves the other Macs syncing.
 struct SyncSettingsGroups: View {
   let backend: DewBackend
   let sync: SyncService
   var signedIn = true
   /// The sync tiles' narrowest width (Settings › Account beside the member card passes less).
   var minimumTileWidth = AutoSyncGrid.defaultMinimumTileWidth
+  /// For version history's row (its toast); without it, no row.
+  var env: CommandEnvironment?
 
   var body: some View {
     SettingsGroup("Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
@@ -19,6 +22,7 @@ struct SyncSettingsGroups: View {
       }
         .settingsRowPadding()
       if signedIn { status }
+      if signedIn, let env { VersionHistoryRow(env: env, sync: sync) }
     }
   }
 
