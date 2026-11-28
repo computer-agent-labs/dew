@@ -1,7 +1,12 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import QuartzCore
 import DewCore
 import DewEngine
+
+private final class Passes { var armed = false; var count = 0; var shownAt: Int?; var closesBefore: [Int] = []; var closesAfter: [Int] = [] }
 
 /// A closed page's browser closes after the window's commit that shows the next page
 /// (`TabRuntime.unload(_:afterCommit:)`), so its teardown in Chromium's message pump doesn't run before that frame.
@@ -39,7 +44,6 @@ extension UISuites {
       // selected, displayed and attached, and how many closes had run. Just after the runtime's own observer
       // (2,000,002): how many had run by then. Counted from D on: the wait before D has run-loop passes of its own,
       // which would use up the eight.
-      final class Passes { var armed = false; var count = 0; var shownAt: Int?; var closesBefore: [Int] = []; var closesAfter: [Int] = [] }
       let passes = Passes()
       @MainActor func nextAttached() -> Bool {
         guard app.mainPaneTab === next, app.displayedPrimaryTab === next, let view = runtime.browser(for: next)?.view else { return false }

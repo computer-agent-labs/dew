@@ -9,9 +9,9 @@ ifneq ($(filter-out lab max,$(GLASS)),)
 $(error GLASS=$(GLASS): only GLASS=lab (or its old name max) is left; plain `make build` is Dew's own glass)
 endif
 GLASS_LAB := $(filter lab max,$(GLASS))
-# `E2E=off`: Debug as Release ships it, without the test harness (no DEW_E2E, Sources/DewApp/Testing left out), in
-# build/DerivedData-shipped. The incremental check that product code names nothing of the harness; Release proves the
-# same in a whole-module build.
+# `E2E=off`: Debug as Release ships it, without the test harness (no DEW_E2E, Sources/DewApp/Testing left out of the
+# app, and the DewHarness bundle compiles nothing, so embed-cef.sh copies none), in build/DerivedData-shipped. The
+# incremental check that product code names nothing of the harness; Release proves the same in a whole-module build.
 E2E ?=
 ifneq ($(filter-out off,$(E2E)),)
 $(error E2E=$(E2E): only E2E=off (a build without the test harness))
@@ -27,7 +27,10 @@ DERIVED := build/DerivedData$(if $(GLASS_LAB),-maxglass)$(if $(E2E),-shipped)$(i
 # A public build from this checkout names no server and no usage stats project (only one in the build's environment), as
 # the public repository's doesn't (Config/Backend.xcconfig would read Private/Config/Server.xcconfig here).
 GLASS_FLAGS := $(if $(GLASS_LAB),DEW_GLASS_CONDITION=DEW_MAX_GLASS_LAB) \
-  $(if $(E2E),DEW_E2E_CONDITION_$(CONFIG)= 'DEW_HARNESS_EXCLUDES_$(CONFIG)=$$(DEW_HARNESS_EXCLUDES_Release)')
+  $(if $(PUBLIC),DEW_SERVER_URL= DEW_APPLE_SERVICES_ID= DEW_APPLE_REDIRECT_URL= DEW_APPLE_BROWSER_RETURN_URL= DEW_PRIVATE_EXPECTED= \
+    DEW_POSTHOG_KEY=$(DEW_POSTHOG_KEY)) \
+  $(if $(E2E),DEW_E2E_CONDITION_$(CONFIG)= 'DEW_HARNESS_EXCLUDES_$(CONFIG)=$$(DEW_HARNESS_EXCLUDES_Release)' \
+    'DEW_HARNESS_SOURCES_$(CONFIG)=*')
 # Extra xcodebuild options for build and test, for example a cap on parallel compile jobs on a shared Mac:
 # `make build XCODEBUILD_FLAGS='-jobs 3'`. Empty by default.
 XCODEBUILD_FLAGS ?=

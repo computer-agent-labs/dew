@@ -121,11 +121,18 @@ final class LocalProjects {
   }
 
   /// A refused local page's card, as `ErrorPageView` draws it in place of Dew's usual one (its server isn't running):
-  /// its title and text, and the project's command and folder; nil for any other failure, or with the switch off.
+  /// its title and text, the project's command and folder, and the server button it shows (as `ErrorPageView` picks it:
+  /// the server Dew started, else Start); nil for any other failure, or with the switch off.
   func refusedCard(_ error: LoadError, pageURL: URL?) -> LocalProjectCopy.Refused? {
     let url = error.failedURL ?? pageURL
     guard error.code == ErrorPageContent.NetError.connectionRefused, isOn, let address = LocalAddress(url) else { return nil }
-    return LocalProjectCopy.refused(address, remembered: remembered(for: url))
+    var card = LocalProjectCopy.refused(address, remembered: remembered(for: url))
+    if let run = serverRun(for: url) {
+      card.server = run.isRunning ? .running : .ended
+    } else if startPlan(for: url) != nil {
+      card.server = .start
+    }
+    return card
   }
 
   // MARK: Looking

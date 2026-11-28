@@ -1,8 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// "When shortcuts clash" follows the shortcut style until it's picked by hand (2026-11-09): Modern → Dew (not in
-/// Focus), Traditional → Always the website.
+/// "When shortcuts clash" follows the shortcut style until it's picked by hand: Modern → Dew (not in Focus), Classic →
+/// Always the website.
 @MainActor
 final class ClashOptionFollowsStyleTests: XCTestCase {
   private func environment(_ settings: CommandSettings = CommandSettings()) -> CommandEnvironment {
@@ -11,7 +11,7 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
 
   func testSwitchingStyleMovesTheClashOptionBothWays() {
     let env = environment()
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite)
     XCTAssertFalse(env.settings.settings.enableSingleKeyShortcuts, "switching to Classic turns single keys off by default")
     env.setMappingMode(.modern)
@@ -32,14 +32,14 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
     let env = environment()
     env.setShortcutPreference(.preferDew)
     XCTAssertTrue(env.settings.settings.shortcutPreferenceSetByHand)
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew)
     env.setMappingMode(.modern)
     XCTAssertEqual(env.settings.settings.shortcutPreference, .preferDew)
     // `dew settings` counts as by hand too, also when it picks a style's default.
     let other = environment()
     XCTAssertEqual(try DewSettings.set("shortcut-conflicts", to: "dew-except-focus", env: other), "dew-except-focus")
-    other.setMappingMode(.traditional)
+    other.setMappingMode(.classic)
     XCTAssertEqual(other.settings.settings.shortcutPreference, .preferWebsiteInFocusMode)
   }
 
@@ -60,14 +60,14 @@ final class ClashOptionFollowsStyleTests: XCTestCase {
       let decoded = try JSONDecoder().decode(CommandSettings.self, from: Data(json.utf8))
       XCTAssertEqual(decoded.shortcutPreferenceSetByHand, byHand, "raw \(raw)")
     }
-    // Traditional with "Always the website" picked earlier: kept when switching to Modern.
+    // Classic with "Always the website" picked earlier: kept when switching to Modern.
     let picked = environment(try JSONDecoder().decode(CommandSettings.self, from: Data(#"{"shortcutMappingMode": "traditional", "shortcutPreference": -1}"#.utf8)))
     picked.setMappingMode(.modern)
     XCTAssertEqual(picked.settings.settings.shortcutPreference, .preferWebsite)
-    // Traditional on the old default: switching moves it.
+    // Classic on the old default: switching moves it.
     let onDefault = environment(try JSONDecoder().decode(CommandSettings.self, from: Data(#"{"shortcutMappingMode": "traditional", "shortcutPreference": 0}"#.utf8)))
     onDefault.setMappingMode(.modern)
-    onDefault.setMappingMode(.traditional)
+    onDefault.setMappingMode(.classic)
     XCTAssertEqual(onDefault.settings.settings.shortcutPreference, .preferWebsite)
   }
 }

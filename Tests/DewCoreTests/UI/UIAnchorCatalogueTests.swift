@@ -150,6 +150,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     "Ad blocker": "an extension picked or installed (SettingsDefaultPicker), the person's",
     "Password manager": "passwords: out of Dew Agent's reach",
     "Auto mode": "what Dew Agent does without asking: the person's",
+    "Let auto mode allow sign-ins": "which sign-ins Dew Agent may allow without asking: the person's (sealed, DewAgentSignInSettings)",
     "Let Dew Agent coordinate my agents": "agents' access: the person's",
     "MCP server for all agents": "agents' access: the person's",
     "Hindsight": "what Hindsight keeps of the pages read: the person's; off deletes what it kept",

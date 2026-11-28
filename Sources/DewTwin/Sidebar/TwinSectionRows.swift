@@ -72,11 +72,34 @@ final class TwinSectionLabel: NSView {
     if section != self.section {
       wasFocused = nil
       changeMotion = nil
+      E2EViewFramesTwin.untag(label, id: Self.e2eID(self.section))
     }
     self.section = section
     self.atTop = atTop
     needsLayout = true
   }
+
+  /// The title as it showed in `old`, over it, fading out on `motion` and gone when its fade ends (in the layer's own
+  /// time). Named as `TwinLayerMotion`'s stills are, for E2E's `expectMotion`.
+  private func fadeTint(from old: NSColor, motion: Animation) {
+    let copy = TwinLabel(labelWithString: label.stringValue)
+    copy.font = label.font
+    copy.lineBreakMode = label.lineBreakMode
+    copy.textColor = old
+    copy.frame = label.frame
+    copy.setAccessibilityElement(false)
+    copy.wantsLayer = true
+    addSubview(copy, positioned: .above, relativeTo: label)
+    guard let layer = copy.layer else { return copy.removeFromSuperview() }
+    layer.name = "twin.fading"
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak copy] in MainActor.assumeIsolated { copy?.removeFromSuperview() } }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    CATransaction.commit()
+  }
+
+  /// The title's E2E id (`TabListDividerView`'s).
+  static func e2eID(_ section: TabListSection) -> String { section == .main ? "sidebar.section.main" : "sidebar.section.side" }
 
   private var title: String {
     switch section {
@@ -122,7 +145,17 @@ final class TwinSectionLabel: NSView {
     let focused = isFocused
     let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : NSColor.labelColor.opacity(0.6)
     if label.stringValue != title { label.stringValue = title }
-    label.textColor = color
+    // Today's title tints on the interactive spring as its area takes or loses the focus (`.colorMultiply(color)` inside
+    // `.animationWrapper(.interactiveSpring(), value: isFocused)`): a copy of the title in its old tint fades out over it
+    // as it fades in, a blend of the two colours. A live copy, not a still: the title draws with the sidebar's vibrancy,
+    // which a still of it lost (60 % grey came out near black). Any other change of colour (the theme's) is at once.
+    let tint = window != nil && wasFocused != nil && wasFocused != focused ? AnimationPolicy.app(.interactiveSpring()) : nil
+    if label.textColor != color {
+      if let tint, let old = label.textColor { fadeTint(from: old, motion: tint) }
+      label.textColor = color
+      if tint != nil { TwinLayerMotion.fadeIn(label, animation: tint) }
+    }
+    E2EViewFramesTwin.tag(label, Self.e2eID(section))
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset - 1 - 2
     let top: CGFloat = atTop ? 3 : 11

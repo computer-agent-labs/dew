@@ -11,9 +11,9 @@ enum TwinGradientPath: String {
   static let chosen = TwinGradientPath(rawValue: TwinRenderPath.chosen.rawValue) ?? .public
 
   /// `DEW_TWIN_GRADIENT_TIMING=1`: every redraw's time on stderr (`twin.gradient draw …`), plus a signpost interval
-  /// ("Gradient draw", subsystem com.dewbrowser.twin) either way.
+  /// ("Gradient draw", subsystem com.dewbrowser.macos.twin) either way.
   static let timesDraws = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_TIMING"] == "1"
-  private static let signposter = OSSignposter(subsystem: "com.dewbrowser.twin", category: "gradient")
+  private static let signposter = OSSignposter(subsystem: "com.dewbrowser.macos.twin", category: "gradient")
   nonisolated(unsafe) private static var announced = false
   nonisolated(unsafe) private static var count = 0
   nonisolated(unsafe) private static var total = 0.0

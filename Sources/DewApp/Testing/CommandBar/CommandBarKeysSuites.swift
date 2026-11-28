@@ -1,8 +1,13 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
 import QuartzCore
 import SwiftUI
+
+private struct Reading { var layOut: Double; var commit: Double?; var frame: Double? }
 
 /// The command bar's key caps drawn in one pass (`DrawnBarKeys`, `ModifierChipRoom`), against the views they replace
 /// (`DEW_COMMAND_ROWS_OLD=1`, flipped in process: both arms in one run). Part of the `cmd` suite.
@@ -236,7 +241,6 @@ extension CommandTrackSuites {
       // MARK: Timing (a reading, not a score)
 
       let region = try ctx.unwrap(cardRects.values.first, "the card's frame")
-      struct Reading { var layOut: Double; var commit: Double?; var frame: Double? }
       var readings: [String: [Reading]] = [:]
       for press in 0..<8 {
         for opener in ["⌘K", "Space"] {

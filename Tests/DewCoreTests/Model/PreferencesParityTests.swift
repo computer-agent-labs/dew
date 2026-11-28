@@ -78,6 +78,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
     XCTAssertTrue(prefs.preferHardwareVideoOnYouTube, "on by default")
+    XCTAssertTrue(prefs.preloadTopSites, "preload top sites while typing is on by default")
     XCTAssertTrue(prefs.playProtectedVideoWithWebKit, "WebKit routing is on by default")
     XCTAssertTrue(prefs.peekAppletLinks, "Peek is on by default")
     XCTAssertTrue(prefs.peekLockedPageLinks)
@@ -103,6 +104,7 @@ final class PreferencesParityTests: XCTestCase {
       .orderedLockedTabList: K.orderedLockedTabList, .showUrlInTitleBar: K.showURLInTitleBar, .prefer60FPS: K.highRefreshRate,
       .enableNudges: K.enableNudges, .onlyColorLoadedTabIcons: K.onlyColorLoadedTabIcons,
       .glassBackground: K.glassBackground, .preferHardwareVideoOnYouTube: K.preferHardwareVideoOnYouTube,
+      .preloadTopSites: K.preloadTopSites,
       .playProtectedVideoWithWebKit: K.playProtectedVideoWithWebKit,
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,

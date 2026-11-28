@@ -37,24 +37,28 @@ final class TwinObservation {
   /// Observes `value` and runs `changed` only when it's different from what it was the last time (`.onChange(of:)`):
   /// an observation fires on every write of what it read, a write of the same value too (a page re-measuring the same
   /// colours or title while it runs), and each fire otherwise laid its view out again.
+  ///
+  /// The tracked reading inside `withObservationTracking` is captured once per init / fire and reused for equality
+  /// comparison (avoiding a 2nd `value()` call on init and on every fire).
   init<Value: Equatable>(value: @escaping @MainActor () -> Value, changed: @escaping @MainActor (Animation?) -> Void,
                          fileID: String = #fileID, line: Int = #line) {
-    var last = value()
-    self.read = { _ = value() }
+    let state = ValueState<Value>()
+    self.read = { state.latest = value() }
     self.changed = changed
     let site = Self.site(fileID, line)
     self.site = site
     isNew = {
-      let now = value()
-      guard now != last else { return false }
-      if TwinCounts.isOn, let a = now as? TwinReads, let b = last as? TwinReads, let field = a.firstDifference(from: b) {
+      guard let now = state.latest else { return false }
+      guard now != state.last else { return false }
+      if TwinCounts.isOn, let a = now as? TwinReads, let b = state.last as? TwinReads, let field = a.firstDifference(from: b) {
         TwinCounts.changedFields["\(site)#\(field)", default: 0] += 1
       }
-      last = now
+      state.last = now
       return true
     }
-    take = { last = value() }
+    take = { state.last = value() }
     track()
+    state.last = state.latest
   }
 
   /// As `init(value:changed:)`, and its first reading is the one it tracks: `first` gets that value, for the view to
@@ -62,33 +66,60 @@ final class TwinObservation {
   /// since it was handed its page).
   init<Value: Equatable>(value: @escaping @MainActor () -> Value, first: (Value) -> Void,
                          changed: @escaping @MainActor (Animation?) -> Void, fileID: String = #fileID, line: Int = #line) {
-    let seed = Seed<Value>()
-    self.read = {
-      let now = value()
-      if seed.seeding { seed.last = now }
-    }
+    let state = ValueState<Value>()
+    self.read = { state.latest = value() }
     self.changed = changed
     let site = Self.site(fileID, line)
     self.site = site
     isNew = {
-      let now = value()
-      guard now != seed.last else { return false }
-      if TwinCounts.isOn, let a = now as? TwinReads, let b = seed.last as? TwinReads, let field = a.firstDifference(from: b) {
+      guard let now = state.latest else { return false }
+      guard now != state.last else { return false }
+      if TwinCounts.isOn, let a = now as? TwinReads, let b = state.last as? TwinReads, let field = a.firstDifference(from: b) {
         TwinCounts.changedFields["\(site)#\(field)", default: 0] += 1
       }
-      seed.last = now
+      state.last = now
       return true
     }
-    take = { seed.last = value() }
+    take = { state.last = value() }
     track()
-    seed.seeding = false
-    if let last = seed.last { first(last) }
+    state.last = state.latest
+    if let last = state.last { first(last) }
   }
 
-  /// `init(value:first:…)`'s last value, set by its first tracked reading.
-  private final class Seed<Value> {
+  /// As `init(value:first:changed:)`, passing the already-read changed value directly into `onChange` so callers don't
+  /// re-evaluate `value()` a second time inside the change handler (3× → 1× reads per fire). Note that `onChange`
+  /// receives the value captured during tracking (when `trackingDepth > 0`); callers whose reading depends on
+  /// `trackingDepth == 0` under a synchronous `fireNow()` should keep `changed:`.
+  init<Value: Equatable>(value: @escaping @MainActor () -> Value, first: ((Value) -> Void)? = nil,
+                         onChange: @escaping @MainActor (Value, Animation?) -> Void,
+                         fileID: String = #fileID, line: Int = #line) {
+    let state = ValueState<Value>()
+    self.read = { state.latest = value() }
+    self.changed = { motion in
+      guard let current = state.last else { return }
+      onChange(current, motion)
+    }
+    let site = Self.site(fileID, line)
+    self.site = site
+    isNew = {
+      guard let now = state.latest else { return false }
+      guard now != state.last else { return false }
+      if TwinCounts.isOn, let a = now as? TwinReads, let b = state.last as? TwinReads, let field = a.firstDifference(from: b) {
+        TwinCounts.changedFields["\(site)#\(field)", default: 0] += 1
+      }
+      state.last = now
+      return true
+    }
+    take = { state.last = value() }
+    track()
+    state.last = state.latest
+    if let last = state.last { first?(last) }
+  }
+
+  /// Holds the tracked reading (`latest`) and the last delivered value (`last`) for `init(value:…)`.
+  private final class ValueState<Value> {
     var last: Value?
-    var seeding = true
+    var latest: Value?
   }
 
   /// Observations reading inside their tracking now (`withObservationTracking`'s `read`): what's read there is tracked

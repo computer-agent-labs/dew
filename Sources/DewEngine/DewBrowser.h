@@ -95,6 +95,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
 /// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
 @property(nonatomic) BOOL skipsSimpleSubframePolicy;
+/// When YES, this hidden spare is speculatively preloading a URL, so every subframe navigation bypasses
+/// `skipsSimpleSubframePolicy` and runs through `decidePolicyForURL:`.
+@property(nonatomic) BOOL speculativePreload;
 /// True for helper browsers the engine uses internally (never shown to the app).
 @property(nonatomic, readonly) BOOL isInternal;
 

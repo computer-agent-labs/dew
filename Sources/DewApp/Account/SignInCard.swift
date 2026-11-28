@@ -172,6 +172,17 @@ enum SignInCardMetrics {
   static let space = "signInCard"
 }
 
+/// The sign-in modal in the app (`SignInModalView`): the card's column on its own, 310 pt with 35 either side and 32
+/// above and below, at a fixed height (`ModalLayout.signInSize`), in the dialogs' corners (design rule K8).
+enum SignInModalMetrics {
+  static let inset: CGFloat = 35
+  static let verticalInset: CGFloat = 32
+  /// Above and below the step alone, in a window too short for the whole card.
+  static let compactInset: CGFloat = 24
+  static let height = ModalLayout.signInSize.height
+  static let cornerRadius: CGFloat = 18
+}
+
 /// The card's colours. The spark's strokes are the brand's mandarin, raspberry and fig from the design system's catalog,
 /// their light values in both appearances (as the approved images); the actions are flat mandarin (
 /// no gradients on buttons and actions), the design system's own, so deeper in light and softer in dark like the rest of
@@ -638,6 +649,18 @@ struct SignInStepTitle: View {
   }
 }
 
+/// A step's line under its title, grey ("You're in. This name goes on your Dew account.").
+struct SignInStepText: View {
+  let text: String
+
+  var body: some View {
+    Text(verbatim: text)
+      .font(.system(size: 14))
+      .foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
 /// The column's buttons, full width: Google's light glass, Apple's black (white in dark), flat mandarin with an ink label
 /// for a step's main action, and a quiet one for the rest. Setup's steps: `action`, the step's main action (40 pt,
 /// semibold, a soft mandarin shadow; never faded), and `quiet`, plain text under it ("Start fresh", "Not now").
@@ -794,12 +817,14 @@ struct SignInOrDivider: View {
 }
 
 /// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (the policy opens in the default browser: signed out, the app
-/// has no pages to open it in).
+/// has no pages to open it in; the modal in the app passes `open`, a page of its own).
 struct SignInFooter: View {
+  var open: (() -> Void)?
+
   var body: some View {
     HStack(spacing: 0) {
       Text(verbatim: "© Computer Agent Labs, Inc. \(Calendar.current.component(.year, from: Date())) · ")
-      Button { NSWorkspace.shared.open(DewURLs.privacyPolicy) } label: {
+      Button { if let open { open() } else { NSWorkspace.shared.open(DewURLs.privacyPolicy) } } label: {
         Text("Privacy Policy").underline()
       }
       .buttonStyle(.dewPlain)

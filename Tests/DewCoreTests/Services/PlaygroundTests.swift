@@ -46,7 +46,7 @@ final class PlaygroundTests: XCTestCase {
     let work = Fixture.workspace("Work", in: rig.library)
     Fixture.sharedWithMe(in: rig.library)
     let playground = rig.actions.makePlayground(after: rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", "Shared with me"])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", Workspace.sharedWithMeTitle])
     XCTAssertTrue(playground.isPlayground)
     XCTAssertFalse(playground.isSpecial, "among the person's workspaces, not pinned after them")
     XCTAssertEqual(playground.icon, "🛝")
@@ -504,7 +504,7 @@ final class PlaygroundTests: XCTestCase {
     let gone = Workspace(title: "Deleted since")
     rig.actions.putAwayPlayground(home: gone)
     XCTAssertTrue(mine.workspace === rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Shared with me"])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", Workspace.sharedWithMeTitle])
   }
 
   /// (The next launch's own put-away, from a Playground restored with the tour over, is E2E `ui/tips: a Playground left

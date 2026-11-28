@@ -643,7 +643,7 @@ extension Commands {
         guard let popupID = inv.env.presentedPopupID else { return }
         if inv.context.popupModalIsPeek {
           inv.context.handlePopup(popupID, action: .close)
-        } else if inv.env.shortcuts.mappingMode == .traditional {
+        } else if inv.env.shortcuts.mappingMode == .classic {
           inv.env.run(.closePopup, keyboardShortcut: inv.keyboardShortcut)
         }
       },

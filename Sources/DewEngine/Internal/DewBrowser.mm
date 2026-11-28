@@ -1226,6 +1226,8 @@ static const char kHostWindowLastVisiblePageAt = 0;
   std::unordered_set<std::string> _scriptsSyncedProcesses;
   BOOL _hasShownAtCreate;
   BOOL _shownChangedSinceCreate;
+  BOOL _speculativePreload;
+  BOOL _speculativePreloadEverSet;
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1803,6 +1805,46 @@ static NSURL* WithStandIn(NSURL* url) {
 
 - (void)setEmptySpare:(BOOL)emptySpare {
   _emptySpare = emptySpare;
+}
+
+- (BOOL)speculativePreload {
+  return _speculativePreload;
+}
+
+- (void)setSpeculativePreload:(BOOL)speculativePreload {
+  if (_speculativePreload == speculativePreload && _speculativePreloadEverSet) {
+    return;
+  }
+  _speculativePreload = speculativePreload;
+  _speculativePreloadEverSet = YES;
+  [self sendSpeculativePreloadStateToFrame:nullptr];
+}
+
+- (BOOL)needsSpeculativePreloadSync {
+  return _speculativePreloadEverSet;
+}
+
+- (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_cefBrowser || _closed) {
+    return;
+  }
+  auto send = [&](CefRefPtr<CefFrame> f) {
+    if (!f || !f->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SPECULATIVE_PRELOAD);
+    msg->GetArgumentList()->SetBool(0, _speculativePreload);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  };
+  if (frame) {
+    send(frame);
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    send(_cefBrowser->GetFrameByIdentifier(fid));
+  }
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {

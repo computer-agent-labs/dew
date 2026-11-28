@@ -74,6 +74,9 @@ public enum DewPointerActions {
     .init("backdrop-click", how: "Click beside a Peek, pop-up or card",
           does: "Closes it (Undo brings a Peek back); a pop-up asks first.",
           commands: [.closePeek], keywords: "close peek popup dismiss outside backdrop"),
+    .init("tip-menu", how: "Right-click a tip",
+          does: "Turn off tips: none shows until you turn them back on in Settings › General.",
+          keywords: "tip tips hint hints turn off disable stop menu"),
 
     // Pages in the sidebar
     .init("page-command-click", how: "⌘-click a page in the sidebar",
@@ -133,9 +136,9 @@ public enum DewPointerActions {
     .init("folder-menu", how: "Right-click a folder or divider, or click its ⋯",
           does: "Its menu: rename, change icon, new page in it, copy all links, mark its pages done, turn a divider into a folder, remove it.",
           keywords: "folder divider menu context icon"),
-    .init("dew-agent-chat-menu", how: "Right-click a chat in Ask Dew's list or in Agents",
+    .init("dew-agent-chat-menu", how: "Right-click a chat in Ask Dew's list or in \(Workspace.agentsTitle)",
           does: "Its menu: archive the chat with its pages, bring an archived one back, or delete it.",
-          keywords: "dewAgent chat thread agents archive delete menu context"),
+          keywords: "dewAgent chat thread agents agent hub archive delete menu context"),
     .init("folder-drag", how: "Drag a folder or divider",
           does: "Moves it with its pages. A folder dropped in a folder becomes a divider; a divider dropped outside one becomes a folder.",
           keywords: "drag folder divider move nest"),

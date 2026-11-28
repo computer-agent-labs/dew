@@ -226,7 +226,7 @@ final class ReportsTests: XCTestCase {
 
   func testMacDetailsAreShortAndNameMacOS() {
     let details = ReportDetails.current(info: ["CFBundleShortVersionString": "0.0.40", "CFBundleVersion": "41", "SUFeedURL": "https://x"])
-    XCTAssertEqual(details.app, DewReport.App(version: "0.0.40 (41)", build: 41))
+    XCTAssertEqual(details.app, DewReport.App(version: "0.0.40", build: 41))  // the sheet shows the version; the build goes apart
     XCTAssertLessThanOrEqual(details.mac.model.count, 80)
     XCTAssertFalse(details.mac.model.isEmpty)
     XCTAssertTrue(details.macLine.contains("macOS \(details.mac.macOS)"))

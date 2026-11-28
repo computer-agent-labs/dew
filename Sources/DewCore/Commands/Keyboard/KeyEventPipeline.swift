@@ -46,7 +46,7 @@ public final class KeyEventPipeline {
     /// The page that has the key (in a Peek or sign-in popup, the popup's).
     let site: String
     /// Holding the override key makes Dew run it before the page, so the toast offers it ("Hold fn"). Not for a
-    /// layer-behind one (⌘F, ⌘R, Traditional's Chrome page-first keys): the page gets those first even then.
+    /// layer-behind one (⌘F, ⌘R, Classic's Chrome page-first keys): the page gets those first even then.
     let overrideRunsIt: Bool
   }
   /// The key ⌘Q is held on (its key-up ends the hold; ⌘ may be up by then, and the key types something else without it
@@ -251,7 +251,7 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 13. Chrome's reserved shortcuts (Traditional: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T, next / previous page) run before the page,
+    // 13. Chrome's reserved shortcuts (Classic: ⌘T, ⌘W, ⌘N, ⌘⇧N, ⌘⇧T, next / previous page) run before the page,
     // which never gets them: also while one of its fields is typed in, whatever the "If shortcuts conflict…"
     // preference or the override key (Chrome's `IsReservedCommandOrKey`). Dew's own fields and modals keep them.
     if let dispatch = reservedDispatch(event, keys: keys, snapshot: snapshot) {
@@ -447,10 +447,10 @@ public final class KeyEventPipeline {
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
       }
-      // Traditional: the key's page-first Chrome shortcut waits for the page; a later tier doesn't take the key from it
+      // Classic: the key's page-first Chrome shortcut waits for the page; a later tier doesn't take the key from it
       // (a custom table moving ⌘, to the key typing "d": that key waits for the page, it isn't ⌘D). Dew's own keys are
       // left as they were.
-      if waitsForPage && env.shortcuts.mappingMode == .traditional { return nil }
+      if waitsForPage && env.shortcuts.mappingMode == .classic { return nil }
     }
     return nil
   }

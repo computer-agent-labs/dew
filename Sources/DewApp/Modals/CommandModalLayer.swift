@@ -209,16 +209,16 @@ private struct LazySearchSideTipModifier: ViewModifier {
       .overlay(alignment: showsRight ? .topTrailing : .top) {
         if let hints, let sideModel, rowVisible {
           if let placement = sidePlacement {
-            LazySearchSideTipCard(model: sideModel, side: .leading, tipY: placement.tipY) {
+            LazySearchSideTipCard(model: sideModel, side: .leading, tipY: placement.tipY, gotIt: {
               hints.retireContextualTip(sideModel.hint, mastered: false)
-            }
+            }, turnOffTips: { hints.turnOffTips() })
             .e2eFrame("lazySearch.sideTip")
             .offset(x: Self.cardWidth + Self.barGap, y: placement.cardY)
           } else if model.answerAboveBar == nil {
             // (Over the bar, unless the answer is there: it waits for the answer to go.)
-            LazySearchSideTipCard(model: sideModel, side: nil) {
+            LazySearchSideTipCard(model: sideModel, side: nil, gotIt: {
               hints.retireContextualTip(sideModel.hint, mastered: false)
-            }
+            }, turnOffTips: { hints.turnOffTips() })
             .e2eFrame("lazySearch.sideTip")
             .offset(y: max(-92, -barTopOffset + 8))
           }
@@ -769,6 +769,8 @@ struct CommandModalContent: View {
                            signIn: { close in AnyView(SignInModalView(close: close)) })
         // Account's member card: the app icon they picked, kept current as the Dock's is (pick and Mac mode).
         .environment(\.memberCardLogo, AnyView(DewLogoImage()))
+        // Settings › Shortcuts' keys as Lazy Search's glass keycaps (2026-11-27).
+        .environment(\.glassKeys) { AnyView(BarKeys(tokens: $0, emphasized: true)) }
 
     case .preferencesList:
       if let sites = system.sitePreferences {

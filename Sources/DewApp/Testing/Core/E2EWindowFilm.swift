@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// A long video of one of our windows with what floats over it (its child panels: a Tips card, a popover), for a

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ObjectiveC
 import os
@@ -28,10 +31,7 @@ import os
 enum E2EScreenshotsAppearActive {
   nonisolated static let switchName = "--e2e-screenshots-appear-active"
   /// The switch is passed in an E2E run.
-  nonisolated static let enabled: Bool = {
-    let args = ProcessInfo.processInfo.arguments
-    return args.contains(switchName) && args.contains { $0.hasPrefix("--e2e=") }
-  }()
+  nonisolated static var enabled: Bool { E2EAppearsActive.enabled }
 
   private static var installed = false
   /// The window the run last made key (only while `installed`).
