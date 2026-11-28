@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -268,6 +271,8 @@ final class E2EBrowser {
   var state: BrowserState { handle.state }
 }
 
+private final class Box: @unchecked Sendable { var raw: String?; var error: Error? }
+
 extension E2EContext {
   var engine: any BrowserEngine { runner.engine }
 
@@ -357,7 +362,6 @@ extension E2EContext {
   /// Evaluates in the main frame with a timeout (a page that closed itself or hung must not hang the test).
   func js(_ handle: any BrowserHandle, _ expression: String, userGesture: Bool = false, timeout: TimeInterval = 10) async throws -> JSONValue {
     let script = "(function(){ return (\(expression)); })()"
-    final class Box: @unchecked Sendable { var raw: String?; var error: Error? }
     let box = Box()
     let outcome = await withTimeout(timeout) {
       do { box.raw = userGesture ? try await handle.evaluateJavaScript(script, userGesture: true) : try await handle.evaluateJavaScript(script) }

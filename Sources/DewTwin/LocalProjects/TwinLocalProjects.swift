@@ -294,6 +294,7 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
 
   static let width: CGFloat = 360
   static let inset: CGFloat = 14
+  private static let qrID = NSUserInterfaceItemIdentifier("localProject.qr")
 
   init(app: AppState, tab: BrowserTab, address: LocalAddress, close: @escaping () -> Void) {
     self.app = app
@@ -394,6 +395,10 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
   // MARK: Building
 
   private var y: CGFloat = 0
+  /// Whether the last build showed the QR and Start's agreement (read at the top of `rebuild()`): one that appears now
+  /// fades in; one already there stays as it was.
+  private var hadQR = false
+  private var hadAgreement = false
 
   private func rebuild() {
     // The tab went to another address: the card goes, rather than showing the new page's state under the old one.
@@ -404,6 +409,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     // A new error or Clear rebuilds it: the list stays where it was scrolled.
     let errorsOffset = errorsScroll?.contentView.bounds.origin
     errorsScroll = nil
+    hadQR = subviews.contains { $0.identifier == Self.qrID }
+    hadAgreement = subviews.contains { $0 is TwinDevServerAgreement }
     subviews.forEach { $0.removeFromSuperview() }
     y = Self.inset
     let read = read()
@@ -615,8 +622,11 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
       icon.contentTintColor = .labelColor
       let row = TwinProjectCardRow(title: "Open on your phone", detail: "\(ip):\(address.port)", glyph: icon, mono: true) { [weak self] in
         guard let self else { return }
-        self.showsQR.toggle()
-        self.rebuild()
+        // Today's `withAppAnimation(.easeOut(duration: 0.2)) { showsQR.toggle() }`: the QR fades in (below).
+        withAppAnimation(.easeOut(duration: 0.2)) {
+          self.showsQR.toggle()
+          self.rebuild()
+        }
       }
       row.setAccessibilityIdentifier("localProject.phone")
       E2EViewFramesTwin.tag(row, "localProject.phone")
@@ -626,7 +636,11 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
         qr.imageScaling = .scaleAxesIndependently
         y += 8
         qr.frame = CGRect(x: (Self.width - 140) / 2, y: y, width: 140, height: 140)
+        E2EViewFramesTwin.tag(qr, "localProject.qr")
         addSubview(qr)
+        // Its insertion (`.opacity`) when the toggle shows it; a rebuild with it already shown keeps it there.
+        qr.identifier = Self.qrID
+        if !hadQR { TwinLayerMotion.fadeIn(qr, animation: TwinMotion.current) }
         y += 140
       }
     }
@@ -705,6 +719,8 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
         agreement.fit(width: contentWidth)
         agreement.frame.origin = CGPoint(x: Self.inset, y: y)
         addSubview(agreement)
+        // `DevServerStartButton`'s `.transition(.opacity)` when Start asks; a rebuild while it shows keeps it there.
+        if !hadAgreement { TwinLayerMotion.fadeIn(agreement, animation: TwinMotion.current) }
         y += agreement.height
       }
       return
@@ -729,8 +745,11 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
     if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) {
       run(plan)
     } else {
-      asking = true
-      rebuild()
+      // `.animationWrapper(.easeOut(duration: 0.2), value: asking)` on today's Start and its agreement.
+      withAppAnimation(.easeOut(duration: 0.2)) {
+        asking = true
+        rebuild()
+      }
     }
   }
 

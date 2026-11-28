@@ -189,6 +189,35 @@ final class LiveSyncRecordsTests: XCTestCase {
     XCTAssertEqual(a["overriddenTitle"], .null)
     XCTAssertEqual(b["parent"], .string(root.id.uuidString))
   }
+
+  /// Quick keeps its legacy wire title ("Quick") and ignores title/icon differences on incoming Quick records so Macs
+  /// on older and newer builds never ping-pong records across the "Junk drawer" rename.
+  func testQuickRecordKeepsLegacyWireTitleAndDoesNotPingPong() throws {
+    let library = BrowserLibrary()
+    let quick = library.ensureQuick()
+    XCTAssertEqual(quick.title, Workspace.quickTitle)
+
+    let key = LiveRecordKey(LiveSyncRecords.workspace, Workspace.quickWorkspaceId.uuidString)
+    let record = try XCTUnwrap(LiveSyncRecords.workspaceRecord(quick, in: library))
+    XCTAssertEqual(record["title"], .string("Quick"))
+
+    let applier = LiveSyncApplier(sources: LiveSyncSources(library: library))
+    var legacy = record
+    legacy["title"] = .string("Quick")
+    let (_, legacySummary) = applier.apply(LiveApplyPlan(upserts: [key: legacy]))
+    XCTAssertTrue(legacySummary.republish.isEmpty, "older build sending Quick title must not republish")
+    XCTAssertEqual(quick.title, Workspace.quickTitle, "local Junk drawer title stays intact")
+
+    var renamed = record
+    renamed["title"] = .string(Workspace.quickTitle)
+    let (_, renamedSummary) = applier.apply(LiveApplyPlan(upserts: [key: renamed]))
+    XCTAssertTrue(renamedSummary.republish.isEmpty, "renamed Quick title must not republish")
+
+    var invalid = record
+    invalid["incognito"] = .bool(true)
+    let (_, invalidSummary) = applier.apply(LiveApplyPlan(upserts: [key: invalid]))
+    XCTAssertTrue(invalidSummary.republish.contains(Workspace.quickWorkspaceId), "non-title Quick mismatch still republishes")
+  }
 }
 
 /// Two Macs on one server (`FakeLiveServer`), each with its own library and live sync.

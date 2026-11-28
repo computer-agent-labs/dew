@@ -18,14 +18,14 @@ import QuartzCore
 /// list off the main thread.
 enum TwinSwiftUIGradient {
   /// A stop: where along the gradient (0...1) and its colour's sRGB components as SwiftUI gets them (`Color(rgba:)`).
-  struct Stop: Equatable {
+  struct Stop: Equatable, Sendable {
     var location: Double
     var r, g, b, a: Double
   }
 
   /// What one fill draws, in the layer's points (top-left origin, y down, as a `Canvas`).
-  struct Fill: Equatable {
-    enum Shading: Equatable {
+  struct Fill: Equatable, Sendable {
+    enum Shading: Equatable, Sendable {
       case axial(start: CGPoint, end: CGPoint)
       case radial(center: CGPoint, startRadius: CGFloat, endRadius: CGFloat)
     }

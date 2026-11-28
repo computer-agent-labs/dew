@@ -626,7 +626,16 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
   /// The field takes its own pointer (the text cursor), and so do the half's buttons: the row's pointing hand stops at
   /// them (`TwinTabRow.movedPointer`).
   func ownsPointer(_ view: NSView) -> Bool {
-    ([renameField, moreButton, lockButton, doneButton, audioButton, miniButton] as [NSView?]).contains { $0 === view }
+    view === renameField || view === moreButton || view === lockButton || view === doneButton || view === audioButton || view === miniButton
+  }
+
+  /// Fast local hit check in the half's own coordinates (avoids full-window `hitTest` on every pointer move).
+  func ownsPointer(at point: NSPoint) -> Bool {
+    func hits(_ view: NSView?) -> Bool {
+      guard let view, !view.isHidden, view.alphaValue > 0 else { return false }
+      return view.frame.contains(point)
+    }
+    return hits(renameField) || hits(moreButton) || hits(lockButton) || hits(doneButton) || hits(audioButton) || hits(miniButton)
   }
 
   /// Takes the rename field away, ending its edit and letting go of the keyboard first: a field hidden or handed another

@@ -102,7 +102,7 @@ final class TwinWorkspaceTitle: NSView {
       let old = self.shown
       self.shown = self.readShown()
       self.syncWorkspace()
-      if self.shown.icon != old.icon || self.shown.loadedIcon !== old.loadedIcon || self.shown.isPrivate != old.isPrivate
+      if self.shown.icon != old.icon || self.shown.glyph != old.glyph || self.shown.loadedIcon !== old.loadedIcon || self.shown.isPrivate != old.isPrivate
         || self.shown.incognitoIcon != old.incognitoIcon { self.redraw() }
       self.needsLayout = true
     })
@@ -123,6 +123,8 @@ final class TwinWorkspaceTitle: NSView {
     var title = ""
     var isPrivate = false
     var icon: WorkspaceIcon?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    var glyph: SpecialWorkspaceGlyph?
     /// The icon is the incognito hat (not drawn a second time).
     var incognitoIcon = false
     /// Its image once loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then, and handed to the drawing.
@@ -151,6 +153,7 @@ final class TwinWorkspaceTitle: NSView {
     shown.title = ws.displayTitle
     shown.isPrivate = ws.isPrivate
     shown.icon = ws.workspaceIcon
+    shown.glyph = SpecialWorkspaceGlyph.glyph(for: ws)
     shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
     shown.loadedIcon = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute != nil
@@ -226,7 +229,7 @@ final class TwinWorkspaceTitle: NSView {
     let box = Metrics.workspaceTitleIconSize
     let drawn = shown.icon.flatMap { icon in
       !(shown.isPrivate && shown.incognitoIcon)
-        ? TwinWorkspaceIcon.draw(icon, loaded: shown.loadedIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+        ? TwinWorkspaceIcon.draw(icon, glyph: shown.glyph, loaded: shown.loadedIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                  maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
     }
     icon.isHidden = drawn == nil

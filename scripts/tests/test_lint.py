@@ -31,12 +31,17 @@ class LintTests(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
 
-    def findings(self, rel, text):
-        """The findings for one file, as (line, code), floors off."""
-        self.write("Sources/" + rel, text)
+    def findings(self, rel, text, raw=False):
+        """The findings for one file, as (line, code), floors off. A harness file gets rule 11's guarded import on top
+        (its lines don't count) unless `raw`."""
+        head = ""
+        if not raw and rel.startswith(lint.HARNESS_ROOTS):
+            head = "".join(line + "\n" for line in lint.HARNESS_IMPORT)
+        self.write("Sources/" + rel, head + text)
         new, _, _, problems, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
         self.assertEqual(problems, [])
-        return [(line, code) for _, line, code, _ in new]
+        shift = len(lint.HARNESS_IMPORT) if head else 0
+        return [(line - shift if line > shift else line, code) for _, line, code, _ in new]
 
     # 1. Tooltips.
 
@@ -173,6 +178,29 @@ class LintTests(unittest.TestCase):
                                                          'case "use-mock-keychain": o.k = true\n'
                                                          'case TestLaunch.Parsed.suite: o.s = value\n'), [])
 
+    def test_a_glass_that_works_out_its_way_up_or_a_content_painting_its_popover_fails(self):
+        # The + menu's glass in 0.0.156.
+        for code in ("glass.outline = .path { rect in shape.path(in: rect) }", "let up = MaxGlassOutline.liesTopDown(layer)",
+                     "mask.path = MaxGlassOutline.mask(path, in: bounds, for: root)",
+                     "frameView.layer?.backgroundColor = color", "content.superview?.layer?.masksToBounds = false"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewTwin/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_flip_read_where_glass_and_popovers_are_cut_fails(self):
+        code = "if root.isGeometryFlipped { flip() }"
+        for rel in ("DewTwinCore/MaxGlass/A.swift", "DewTwin/Support/DewPopover+Twin.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+                os.remove(os.path.join(self.root, "Sources", rel))
+
+    def test_a_flip_set_a_flip_read_elsewhere_or_the_popover_painting_itself_is_fine(self):
+        self.assertEqual(self.findings("DewTwinCore/MaxGlass/A.swift", "enum A {\n  root.isGeometryFlipped = true\n"
+                                       "  // liesTopDown was here\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Support/DewPopover+Twin.swift",
+                                       "enum A {\n  clip.superview?.layer?.backgroundColor = nil\n}\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "enum A {\n  frameView.layer?.backgroundColor = c\n}\n"), [])
+
     def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
         # Every harness file lives in Testing/: one left elsewhere fails like product code.
         code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")'
@@ -189,6 +217,136 @@ class LintTests(unittest.TestCase):
                     "DewTwin/Testing/A.swift", "DewTwin/Other/Deep/C.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
+
+    # 10. Local types in the harness.
+
+    def test_a_type_in_a_harness_function_or_closure_body_fails(self):
+        text = ("extension UISuites {\n"
+                "  func addTests(_ s: E2ESuite) {\n"
+                "    s.test(\"a\") { ctx in\n"
+                "      @MainActor final class Seen { var on = false }\n"
+                "    }\n"
+                "    struct Step {\n"
+                "      var x = 1\n"
+                "    }\n"
+                "  }\n"
+                "}\n")
+        for root in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/A.swift"):
+            with self.subTest(root=root):
+                self.assertEqual(self.findings(root, text),
+                                 [(4, "@MainActor final class Seen { var on = false }"), (6, "struct Step {")])
+                os.remove(os.path.join(self.root, "Sources", root))
+
+    def test_a_raw_string_or_a_class_member_doesnt_hide_a_local_type(self):
+        # A line that is only `#"""` opens a raw string: its text isn't code, and its closing `"""#` doesn't open one.
+        raw = ("func run() {\n"
+               "  let js = \n"
+               "  #\"\"\"\n"
+               "  class Foo { constructor() {} }\n"
+               "  \"\"\"#\n"
+               "  struct After {}\n"
+               "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", raw), [(6, "struct After {}")])
+        os.remove(os.path.join(self.root, "Sources", "DewApp/Testing/Suites/A.swift"))
+        member = ("final class Suite: Base {\n"
+                  "  class override func run() {\n"
+                  "    struct Inside {}\n"
+                  "  }\n"
+                  "  class required init() {\n"
+                  "    enum Step { case a }\n"
+                  "  }\n"
+                  "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/B.swift", member),
+                         [(3, "struct Inside {}"), (6, "enum Step { case a }")])
+
+    def test_types_at_file_scope_nested_in_types_or_outside_the_harness_are_fine(self):
+        text = ("private final class Flag { var on = false }\n"
+                "extension UISuites where Base == Int {\n"
+                "  struct CommitPass { var time: Double }\n"
+                "  enum Way { case a\n"
+                "    struct Inner {}\n"
+                "  }\n"
+                "  class var shared: Int { 1 }\n"
+                "  func run() {\n"
+                "    let js = \"\"\"\n"
+                "    class Foo { constructor() {} }\n"
+                "    \"\"\"\n"
+                "  }\n"
+                "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", text), [])
+        comment = ("func run() {\n"
+                   "  /* A note:\n"
+                   "  class Foo { }\n"
+                   "  */\n"
+                   "}\n")
+        self.assertEqual(self.findings("DewApp/Testing/Suites/D.swift", comment), [])
+        local = "func run() {\n  struct Box {}\n}\n"
+        self.assertEqual(self.findings("DewApp/Sidebar/B.swift", local), [])
+        self.assertEqual(self.findings("DewApp/Testing/C.swift", local), [(2, "struct Box {}")])
+    # 11. The harness's view of the app.
+
+    def test_a_harness_file_without_the_guarded_import_fails(self):
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/B.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "import AppKit\nlet a = 1\n", raw=True), [(1, "import AppKit")])
+                os.remove(os.path.join(self.root, "Sources", rel))
+        late = "import AppKit\n#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\n"
+        self.assertEqual(self.findings("DewApp/Testing/C.swift", late, raw=True), [(1, "import AppKit")])
+
+    def test_the_guarded_import_above_the_others_or_outside_the_harness_is_fine(self):
+        ok = "#if DEW_HARNESS_BUNDLE\n@testable import Dew\n#endif\nimport AppKit\n"
+        self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", ok, raw=True), [])
+        self.assertEqual(self.findings("DewApp/Sidebar/B.swift", "import AppKit\n", raw=True), [])
+
+    # 12. The right panel opens and closes outside an animated transaction.
+    def test_a_panel_toggle_in_an_animated_block_fails(self):
+        text = (
+            "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }\n"
+            "withAnimation {\n"
+            "  if wide { app.rightPanel.showing = false }\n"
+            "}\n"
+            "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [
+            (1, "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }"), (2, "withAnimation {"),
+            (5, "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }"),
+        ])
+
+    def test_a_panel_toggle_outside_one_or_a_read_in_one_is_fine(self):
+        text = (
+            "rightPanel.toggleShowing()\n"
+            "withAppAnimation(.fastSnap) { layout.showLeftPanel = true }\n"
+            "withAnimation { if app.rightPanel.showing == false { x = 1 } }\n"
+            "withAnimation { y = 2 }  // rightPanel.toggleShowing()\n"
+            "withAnimation {\n"
+            "  y = 3\n"
+            "}\n"
+            "rightPanel.showing = false\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        self.assertEqual(self.findings("DewApp/Testing/Suites/T.swift", "withAnimation { rightPanel.showing = false }\n"), [])
+
+    # 13. The shortcut style is never called Traditional.
+    def test_the_old_shortcut_style_name_fails(self):
+        self.assertEqual([line for line, _ in self.findings("DewCore/A.swift",
+                                                             'let a = "Allow Traditional Shortcuts"\n'
+                                                             "// D in Modern, ⌘W in traditional.\n")], [1, 2])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "note": "Traditional uses ⌘ keys."\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nPick Modern or Traditional keys.\n")
+        new = lint.lint(self.root, min_files=0, min_marks=-1)[0]
+        self.assertEqual(sorted((f[0], f[1]) for f in new if f[0].endswith((".json", ".md"))),
+                         [("DewApp/Resources/Help/guide.json", 2), ("DewApp/Resources/Help/page.md", 2)])
+
+    def test_the_old_shortcut_style_name_where_it_is_meant(self):
+        swift = ('TranslationLanguage(name: "Chinese (Traditional)", keywords: "chinese traditional taiwan")\n'
+                 '"shortcut-mapping": "keyboard classic traditional",  // Old name: still searched for\n'
+                 "/// Saved as the old name (Old name: commands.json, sync),\n"
+                 "/// so earlier builds read it.\n"
+                 'case classic = "traditional"\n')
+        self.assertEqual(self.findings("DewCore/A.swift", swift), [])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "keywords": "chrome traditional modern"\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nkeywords: keys traditional modern\n")
+        self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
 
     def test_reading_too_little_fails(self):
         for i in range(3):

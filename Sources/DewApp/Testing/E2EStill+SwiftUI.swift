@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import SwiftUI
 
 /// A state change with no animation, and no implicit one taking over (SwiftUI's `disablesAnimations`), for suites both

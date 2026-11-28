@@ -97,13 +97,12 @@ extension DewCommands {
       case "not-presented": if let card = hints.card { hints.cardNotPresented(token: card.token) }
       case "got-it": hints.endVisible(.gotIt)
       case "later": hints.endVisible(.later)
-      case "timed-out": hints.endVisible(.timedOut)
       case "withdrawn": hints.endVisible(.withdrawn)
       default:
         let signals = HintSignal.allCases.map(\.rawValue).joined(separator: ", ")
         throw Failure("dew hints fire: no signal or event \"\(name)\". Signals: \(signals). Events: activity, wake, context, launched, "
                         + "setup-finished, tour-restart, tour-skip, tour-finish, tour-step, show-me, command, shortcut-chance, page, presented, "
-                        + "not-presented, got-it, later, timed-out, withdrawn.", code: 2)
+                        + "not-presented, got-it, later, withdrawn.", code: 2)
       }
     }
   }

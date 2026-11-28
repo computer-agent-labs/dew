@@ -44,7 +44,7 @@ public enum EditUndo: Equatable, Sendable {
 
 public extension CommandEnvironment {
   /// ⌘Z outside a field may be Dew's undo: always where Dew's shortcuts are preferred; where the website's are ("Always
-  /// the website", Traditional's default), once the page had it first and passed on it. Not in Focus mode while the
+  /// the website", Classic's default), once the page had it first and passed on it. Not in Focus mode while the
   /// website is preferred: the sidebar is hidden there, so a ⌘Z a web app passes on mustn't undo a step the person can't
   /// see.
   func commandZMayUndo(_ snapshot: KeyboardFocusSnapshot) -> Bool {

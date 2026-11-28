@@ -31,7 +31,7 @@ struct DewTarget: Sendable {
   /// The pid of the Dew that holds the profile (`ProfileLock` writes it into `Dew.lock`), if it's alive. Only read:
   /// taking the lock, even briefly, could make a Dew that's starting think another copy has it.
   func runningPID() -> pid_t? {
-    guard let text = try? String(contentsOf: profile.appendingPathComponent("Dew.lock"), encoding: .utf8),
+    guard let text = try? String(contentsOf: profile.appendingPathComponent(DewWire.lockFileName), encoding: .utf8),
           let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
     guard kill(pid, 0) == 0 || errno == EPERM else { return nil }
     // A reused pid: the lock is only still held while that process is a Dew.
