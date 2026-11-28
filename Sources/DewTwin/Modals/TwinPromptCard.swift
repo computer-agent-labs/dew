@@ -811,6 +811,8 @@ final class TwinPromptCard: NSView {
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
+      // A press whose button was hidden meanwhile (its card pushed behind "+N more") acts on nothing.
+      guard window != nil, TwinAccessibility.isDrawn(self) else { return }
       if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
     }
 

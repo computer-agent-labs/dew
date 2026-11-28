@@ -336,6 +336,7 @@ final class NeedsYou {
   /// A card came up or moved in `host`'s column (`ids`, top first, after `old`): those whose place changed wait the
   /// guard again.
   func placed(_ ids: [String], after old: [String]) {
+    cornerShown = ids
     let now = Date()
     for id in NeedsYouPlacement.moved(from: old, to: ids) {
       placedAt[id] = now
@@ -361,6 +362,9 @@ final class NeedsYou {
       if let host { keysBack(from: host, now: true) } else { window.makeFirstResponder(nil) }
     }
   }
+
+  /// The cards the corner shows now, top first (`placed`): one behind "+N more" isn't among them.
+  private(set) var cornerShown: [String] = []
 
   /// In the guard after its card came up or moved: a press answers nothing.
   func inGuard(_ id: String) -> Bool {
