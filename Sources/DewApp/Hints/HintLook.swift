@@ -66,6 +66,15 @@ enum HintChecks {
   /// Checks only: whether the shown card's buttons are lit under the pointer ("main": "Got it!", "Show me", "Done";
   /// "quiet": "Later", "Skip tour"), as they last said.
   static var buttonHover: [String: Bool] = [:]
+
+  /// Checks only: the last things the tour's card and its presenters did, with when (uptime), for a wait that gives up
+  /// to say how it got there.
+  private(set) static var trail: [String] = []
+  static func note(_ what: @autoclosure () -> String) {
+    guard enabled else { return }
+    trail.append(String(format: "%.3f ", ProcessInfo.processInfo.systemUptime) + what())
+    if trail.count > 40 { trail.removeFirst(trail.count - 40) }
+  }
 }
 
 enum HintLook {
@@ -121,9 +130,9 @@ enum HintLook {
   enum Line: String { case marker, thin }
   /// The line from a tour card to its control.
   static let line: Line = argument("-hintLine").flatMap(Line.init) ?? .marker
-  /// UI scenarios: the Traditional shortcuts (`-hintKeys traditional`), so every card can be looked at with the keys of
+  /// UI scenarios: the Classic shortcuts (`-hintKeys classic`), so every card can be looked at with the keys of
   /// someone who picked them (the cards' keys are the person's own: `ShortcutStore.keycaps`).
-  static let traditionalKeys = argument("-hintKeys") == "traditional"
+  static let classicKeys = argument("-hintKeys") == "classic"
 
   /// A card shows its glyph (`finale`: the tour's last card only).
   static func showsGlyph(finale: Bool = false) -> Bool { glyph == .disc || glyph == .bare || (glyph == .finale && finale) }

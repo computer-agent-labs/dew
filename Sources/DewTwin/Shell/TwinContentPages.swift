@@ -285,8 +285,7 @@ final class TwinErrorPage: NSView {
       if asking {
         let made = TwinDevServerAgreement(app: app, plan: plan, keeps: app.localProjects.servers.keepsOnQuit,
                                           run: { [weak self] in self?.run(plan) }, cancel: { [weak self] in
-          self?.asking = false
-          self?.applyLocalMode()
+          self?.changeAsking(false)
         })
         column.addSubview(made)
         agreement = made
@@ -320,9 +319,36 @@ final class TwinErrorPage: NSView {
     if app.localProjects.servers.memory.hasAgreed(plan.agreement, in: plan.folder.path) {
       run(plan)
     } else {
-      asking = true
-      applyLocalMode()
+      changeAsking(true)
     }
+  }
+
+  /// Start's agreement shown or put away as today's `DevServerStartButton` does it
+  /// (`.animationWrapper(.easeOut(duration: 0.2), value: asking)`): the set widens or narrows and moves on that curve,
+  /// and the agreement fades in or out (its `.transition(.opacity)`).
+  private func changeAsking(_ value: Bool) {
+    let motion = AnimationPolicy.app(.easeOut(duration: 0.2))
+    let kept: [NSView] = ([column, copyCommand] as [NSView?]).compactMap { $0 }
+    let before = kept.map(\.frame)
+    let startBefore = startButton?.frame
+    let leaving = value ? nil : agreement
+    if leaving != nil { agreement = nil }
+    asking = value
+    applyLocalMode()
+    layoutSubtreeIfNeeded()
+    if let leaving { TwinLayerMotion.fadeOut(leaving, animation: motion) }
+    guard motion != nil else { return }
+    func glide(_ view: NSView, from old: CGRect) {
+      let new = view.frame
+      guard new != old else { return }
+      view.wantsLayer = true
+      view.frame = old
+      TwinLayerMotion.set(view, frame: new, animation: motion)
+    }
+    for (view, old) in zip(kept, before) { glide(view, from: old) }
+    // Start is made again for the mode (`applyLocalMode`): the new one comes from where the old one was.
+    if let start = startButton, let startBefore { glide(start, from: startBefore) }
+    if value, let agreement { TwinLayerMotion.fadeIn(agreement, animation: motion) }
   }
 
   private func run(_ plan: DevServerPlan) {
@@ -421,7 +447,8 @@ final class TwinErrorPage: NSView {
     // Today's card is the area under the band (`.padding(.top, topInset)` outside it): its size decides the game's offer.
     let card = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
     cardArea.frame = card
-    let offersGame = popup == nil && RaccoonGame.offered(code: error.code) && RaccoonGame.fits(card.size)
+    let offersGame = popup == nil && RaccoonGame.offered(code: error.code, inMiniWindow: tab.liveState.miniWindowID != nil)
+      && RaccoonGame.fits(card.size)
     // A Peek's or pop-up's warning is always compact, as today's (`PopupCertificateWarningView`).
     let compact = popup != nil || offersGame && (card.height < 420 || card.width < 360)
     showPlay(offersGame)

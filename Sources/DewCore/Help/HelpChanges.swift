@@ -14,6 +14,25 @@ public struct HelpSettingChange: Codable, Equatable, Sendable {
     self.key = key; self.section = section; self.title = title; self.from = from; self.to = to
   }
 
+  enum CodingKeys: String, CodingKey { case key, section, title, from, to }
+
+  /// Choice values renamed since a change was saved, by setting key: a change saved before reads as the current choice,
+  /// so its line says what Settings says and its Undo finds the setting as the card left it (the shortcut style's old
+  /// name).
+  static let renamedValues: [String: [String: String]] = ["shortcut-mapping": ShortcutMappingMode.oldNames]
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    key = try c.decode(String.self, forKey: .key)
+    section = try c.decode(String.self, forKey: .section)
+    title = try c.decode(String.self, forKey: .title)
+    let renamed = Self.renamedValues[key] ?? [:]
+    from = try c.decode(String.self, forKey: .from)
+    to = try c.decode(String.self, forKey: .to)
+    from = renamed[from] ?? from
+    to = renamed[to] ?? to
+  }
+
   /// "Websites › Preview URL on hover: Off → On"; the person's text cut short ("Keep GitHub and Linear together. Gro…").
   public var line: String {
     "\(section) › \(title): \(Self.short(from, text: isPersonsText)) → \(Self.short(to, text: isPersonsText))"

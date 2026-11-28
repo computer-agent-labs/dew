@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import CryptoKit
 import DewCore
@@ -36,13 +39,13 @@ final class AccountDataSuites: E2ESuiteProvider {
         let fm = FileManager.default
         ctx.expect(data.folder.path.hasPrefix(root.appendingPathComponent("Accounts").standardizedFileURL.path), "the folder is under Accounts/",
                    data.folder.path)
-        ctx.expect(fm.fileExists(atPath: data.folder.appendingPathComponent("Dew.sqlite").path), "the database is the folder's")
+        ctx.expect(fm.fileExists(atPath: data.folder.appendingPathComponent(AccountDataFolders.databaseFileName).path), "the database is the folder's")
         let profile = data.folders.websiteDataDirectory.appendingPathComponent(data.folderName)
         ctx.expectEqual(DewEngineBootstrap.accountProfile(app.engine), data.folderName, "the engine's profiles are the folder's")
         // Chromium makes the profile's folder as it loads it (the first page, or the extensions list a moment after launch).
         try await ctx.waitUntil("the engine's profile (cookie stores) is named after the folder") { fm.fileExists(atPath: profile.path) }
         ctx.expect(!fm.fileExists(atPath: data.folder.appendingPathComponent("Chromium").path), "no Chromium profile inside the folder")
-        ctx.expect(!fm.fileExists(atPath: root.appendingPathComponent("Dew.sqlite").path), "no database in the root")
+        ctx.expect(!fm.fileExists(atPath: root.appendingPathComponent(AccountDataFolders.databaseFileName).path), "no database in the root")
         ctx.expect(app.defaults !== app.machineDefaults, "the account's settings aren't the Mac's")
         app.defaults.set("e2e", forKey: "e2e.accountData.probe")
         defer { app.defaults.removeObject(forKey: "e2e.accountData.probe") }
@@ -201,7 +204,7 @@ final class AccountDataSuites: E2ESuiteProvider {
         let next = try folders.folderForLaunch(AccountDataWiring.storedSession(options: options, machine: app.machineDefaults), registry: &registry)
         ctx.expectEqual(next.accountID, second.accountID, "the switch opens the second account's folder")
         ctx.expect(next.name != data.folderName, "a folder of its own")
-        ctx.expect(!FileManager.default.fileExists(atPath: folders.folderURL(next.name).appendingPathComponent("Dew.sqlite").path),
+        ctx.expect(!FileManager.default.fileExists(atPath: folders.folderURL(next.name).appendingPathComponent(AccountDataFolders.databaseFileName).path),
                    "a new account starts empty")
 
         // The first account again, here: its own data, no switch. Then Log out opens no account's data.

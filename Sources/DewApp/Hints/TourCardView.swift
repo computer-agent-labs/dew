@@ -51,6 +51,8 @@ struct TourCardView: View {
   var notNow: () -> Void = {}
   /// A step's result card: on to the next step (`HintSystem.tourNext`).
   var next: () -> Void = {}
+  /// A step in the sidebar with the sidebar closed: opens it (`HintSystem.tourOpenSidebar`).
+  var openSidebar: () -> Void = {}
   /// The tour has moved on and the card is about to go to the next step's place (`HintPresenter.holding`): its buttons
   /// fade and take no press meanwhile.
   var moving = false
@@ -163,6 +165,10 @@ struct TourCardView: View {
     if model.result != nil {
       // The person moves on when they've read it: no timer (Return too: `HintSystem.watchResultKeys`).
       return (skipTour, .init(title: "Next", id: "tour.card.next", perform: next), false)
+    }
+    if model.needsSidebar {
+      // The sidebar closed during a step in it: the way on is to open it again (Skip tour stays).
+      return (skipTour, .init(title: "Open sidebar", id: "tour.card.openSidebar", perform: openSidebar), false)
     }
     switch model.step {
     case .finale:

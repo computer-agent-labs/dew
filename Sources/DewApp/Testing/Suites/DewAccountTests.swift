@@ -1,6 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import WebKit
+
+private enum Expect { case full, short, skipped }
 
 /// The Dew account against the mock server (`scripts/mock-dew`): sign-in flows (emailed code and link, Apple, Google),
 /// the check-in, the wire format (`Authorization: Bearer`, device headers), sign-in links from pages, log out, bringing a
@@ -185,7 +190,6 @@ final class DewAccountSuites: E2ESuiteProvider {
         // Signed out and setting up, the window is the card; the next test starts once it's back to its frame.
         if let w = app.services.windows.controller(of: app)?.window { ctx.onCleanup { await Self.waitForWindowToSettle(w, ctx) } }
         app.enforcesAccountGate = true
-        enum Expect { case full, short, skipped }
         // (the account before this sign-in, or nil for one the server makes now; synced workspaces; what setup does)
         let cases: [(String, [String: Any]?, Bool, Expect)] = [
           ("a new account", nil, false, .full),
@@ -887,6 +891,11 @@ final class DewAccountSuites: E2ESuiteProvider {
         let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
         defer { env.modals.dismiss(); backend.account.logOut() }
         try await E2EDew.signIn(ctx, email: "member@example.com", name: "")
+        // Skip names the account after its mascot, on the server too.
+        let mascot = backend.account.mascotName
+        try await ctx.waitUntil("Skip names the account after its mascot", timeout: 5) { backend.account.profile?.name == mascot }
+        await backend.account.checkIn()
+        ctx.expectEqual(backend.account.profile?.name, mascot, "the server keeps the mascot's name")
         ctx.expect(env.row(.signIn) == nil, "no sign-in command while signed in")
         env.run(.showAccountInformation)
         try await ctx.waitUntil("Account information shows", timeout: 3) { env.modals.modal == .profileView }

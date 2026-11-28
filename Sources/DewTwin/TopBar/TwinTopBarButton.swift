@@ -25,6 +25,10 @@ final class TwinTopBarButton: NSView {
   /// moves the window). Two quick presses are the button's too (`TwinTitlebarClickClaim`), not the title bar's
   /// double-click, which zoomed the window, so the second press's release fell outside the moved button.
   override var mouseDownCanMoveWindow: Bool { false }
+  /// The first click into a window that isn't key presses it, as today's SwiftUI `Button`s in the top bar's hosting view
+  /// do (today's back and forward don't, and neither do the twin's, `TopBarHistoryButtonNSView`). Without it AppKit kept
+  /// the click to bring the window forward: the tour's Lazy Search step, clicked with Dew behind, never opened Lazy Search.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }

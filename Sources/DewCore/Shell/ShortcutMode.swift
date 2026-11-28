@@ -11,7 +11,7 @@ public enum ShortcutMode: Hashable, Sendable {
     case preferDew = 1
     /// Chromium's order: Chrome's reserved shortcuts before the page, every other key to the page first, and Dew's
     /// shortcut when the page passes on it (`KeyEventPipeline.secondPass`), ⌘, ⌥ or ⌃; single keys stay the page's.
-    /// Traditional's default when the style is switched.
+    /// Classic's default when the style is switched.
     case preferWebsite = -1
     /// Default: prefer Dew, unless in Focus Mode. Modern's style default.
     case preferWebsiteInFocusMode = 0

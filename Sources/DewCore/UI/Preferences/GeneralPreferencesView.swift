@@ -112,6 +112,8 @@ struct GeneralPreferencesView: View {
     .onAppear { status = ctx.defaultBrowserStatus }
     // Back from macOS's "Use Dew?" after its 6 s wait, or from System Settings › Default web browser: the row says so.
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in status = ctx.defaultBrowserStatus }
+    // Nightly updates moved by the server's channel while the page is open (`NightlyUpdates.applyServerChannel`).
+    .onReceive(NotificationCenter.default.publisher(for: NightlyUpdates.didChange)) { _ in revision += 1 }
   }
 
   /// Beside Site Search's chevron: how many keywords are the person's own; nothing while there are only the built-in ones.

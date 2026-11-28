@@ -658,14 +658,14 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(modern[.showShelves], [Shortcut("b", .option)], "Modern: ⌥B shows Shelves, beside b and ⇧B")
     XCTAssertTrue((modern[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "Modern: ⌘D stays Done")
 
-    let traditional = DefaultShortcuts.traditional
-    let classicSave = traditional[.savePage] ?? []
-    XCTAssertEqual(classicSave.first { $0 == Shortcut("d", .command) }?.layerBehind, true, "Traditional: ⌘D bookmarks (page first)")
+    let classic = DefaultShortcuts.classicStyle
+    let classicSave = classic[.savePage] ?? []
+    XCTAssertEqual(classicSave.first { $0 == Shortcut("d", .command) }?.layerBehind, true, "Classic: ⌘D bookmarks (page first)")
     XCTAssertTrue(classicSave.contains(Shortcut("b")))
-    XCTAssertTrue((traditional[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
-    XCTAssertEqual(traditional[.showShelves], [Shortcut("b", [.command, .shift]), Shortcut("b", .option)], "Traditional: ⇧⌘B and ⌥B show Shelves")
-    XCTAssertEqual(traditional[.toggleLeftPanel], [Shortcut("s", .command)], "Traditional: ⌘S toggles the sidebar")
-    XCTAssertFalse((traditional[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "Traditional: ⌘D no longer closes the page")
+    XCTAssertTrue((classic[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
+    XCTAssertEqual(classic[.showShelves], [Shortcut("b", [.command, .shift]), Shortcut("b", .option)], "Classic: ⇧⌘B and ⌥B show Shelves")
+    XCTAssertEqual(classic[.toggleLeftPanel], [Shortcut("s", .command)], "Classic: ⌘S toggles the sidebar")
+    XCTAssertFalse((classic[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "Classic: ⌘D no longer closes the page")
   }
 
   func testBookmarkFindsSavePage() {

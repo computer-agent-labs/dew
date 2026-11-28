@@ -347,7 +347,7 @@ final class TwinToolTip: NSResponder {
     let rows = self.rows()
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
-    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, shownLayer) else {
+    guard shows, let parent = host.window, layer == .standalone || PanelKeyboard.appIsActive, TwinToolTipState.gate(parent, shownLayer) else {
       // Today's `close(animated: animates)`: one that showed at once (straight after another) goes at once too.
       close(animated: AnimationPolicy.app.enabled && !state.instant)
       return

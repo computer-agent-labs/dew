@@ -99,7 +99,7 @@ TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*
 # Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
 # it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
 SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests",
-                "MaxGlassClearGlassListTwinTests", "MotionCoverageTests"]
+                "MaxGlassClearGlassListTwinTests", "MotionCoverageTests", "SettingsSearchSourceTests"]
 DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
 HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
@@ -113,9 +113,10 @@ READERS = [
 
 # Fixtures unit tests read are test support: a change to one runs everything. That is every file in a test
 # target that isn't test code, and these folders outside them.
-UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/",)
+UNIT_TEST_FIXTURES = ("Tests/Fixtures/autofill/", "Tests/Fixtures/agents/")
 # The classes that read those fixtures (their own, next to them, or UNIT_TEST_FIXTURES), for the check below.
-FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests"]
+FIXTURE_READERS = ["FieldDetectorTests", "BinaryCookiesTests", "CrashReportsTests", "AgentBridgeTests", "AgentRunTests",
+                   "AgentThreadsTests"]
 
 # A DewCoreTests file that reads a repository path at run time: #filePath used as a path (not a `file:` default), a
 # path built from a `file:` argument, or repositoryRoot. Each one must hold a class from READERS or FIXTURE_READERS (a

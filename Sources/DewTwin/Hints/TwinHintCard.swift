@@ -120,6 +120,8 @@ private struct HintCardPlan {
 /// The pieces of a card's words that stay together on a line (`HintBodyText`'s runs, line for line).
 private enum HintPiece: Hashable {
   case word(String)
+  /// A word the catalogue marks (`HintTextPart.emphasis`): semibold, in the card's colour.
+  case emphasis(String)
   case keys([String])
   case icon(String)
 }
@@ -143,33 +145,39 @@ private enum HintCardPlanner {
     }
     // Key caps and a control's icon stay on the line with the word before them, unless that word ends a sentence.
     func addKeeping(_ piece: HintPiece) {
-      if !joins, let last = runs.last, !endsSentence(last), case .word = last.last {
+      if !joins, let last = runs.last, !endsSentence(last), endsWithWord(last) {
         runs[runs.count - 1].append(.word(" "))
         runs[runs.count - 1].append(piece)
       } else {
         add(piece)
       }
     }
+    // Plain and marked words alike: a mark or a quoted word stays on the word before it.
+    func addWords(_ text: String, emphasized: Bool) {
+      guard !text.isEmpty else { return }
+      if text.hasPrefix(" ") { joins = false }
+      for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+        let mark = !word.contains { $0.isLetter || $0.isNumber }
+        if !joins, !runs.isEmpty, quoted || mark {
+          runs[runs.count - 1].append(emphasized ? .emphasis(" " + word) : .word(" " + word))
+        } else {
+          add(emphasized ? .emphasis(word) : .word(word))
+        }
+        joins = false
+        if let open = word.lastIndex(of: "“") {
+          quoted = !word[open...].contains("”")
+        } else if word.contains("”") {
+          quoted = false
+        }
+      }
+      joins = !text.hasSuffix(" ")
+    }
     for part in parts {
       switch part {
-      case .text(let text), .emphasis(let text):
-        guard !text.isEmpty else { continue }
-        if text.hasPrefix(" ") { joins = false }
-        for word in text.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
-          let mark = !word.contains { $0.isLetter || $0.isNumber }
-          if !joins, !runs.isEmpty, quoted || mark {
-            runs[runs.count - 1].append(.word(" " + word))
-          } else {
-            add(.word(word))
-          }
-          joins = false
-          if let open = word.lastIndex(of: "“") {
-            quoted = !word[open...].contains("”")
-          } else if word.contains("”") {
-            quoted = false
-          }
-        }
-        joins = !text.hasSuffix(" ")
+      case .text(let text):
+        addWords(text, emphasized: false)
+      case .emphasis(let text):
+        addWords(text, emphasized: true)
       case .keys(let keys):
         guard !keys.isEmpty else { continue }
         addKeeping(.keys(keys))
@@ -182,9 +190,21 @@ private enum HintCardPlanner {
     return runs
   }
 
+  static func endsWithWord(_ run: [HintPiece]) -> Bool {
+    switch run.last {
+    case .word, .emphasis: true
+    default: false
+    }
+  }
+
   static func endsSentence(_ run: [HintPiece]) -> Bool {
     for piece in run.reversed() {
-      guard case .word(let word) = piece, word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+      let word: String
+      switch piece {
+      case .word(let w), .emphasis(let w): word = w
+      default: continue
+      }
+      guard word.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
       let bare = word.trimmingCharacters(in: CharacterSet(charactersIn: " ”’\"')"))
       return bare.hasSuffix(".") || bare.hasSuffix("?") || bare.hasSuffix("!")
     }
@@ -192,10 +212,13 @@ private enum HintCardPlanner {
   }
 
   /// The words with their key caps, at `width` from `origin` (`HintBodyText` in `HintFlow`): their drawing and height.
-  static func body(_ parts: [HintTextPart], ink: NSColor, size: CGFloat, width: CGFloat, origin: CGPoint, more: Bool,
-                   into drawn: inout [HintDrawn]) -> CGFloat {
+  /// Marked words are semibold in `emphasis` (`HintBodyText`'s `emphasisInk`: the card's colour where it reads).
+  static func body(_ parts: [HintTextPart], ink: NSColor, emphasis: NSColor, size: CGFloat, width: CGFloat, origin: CGPoint,
+                   more: Bool, into drawn: inout [HintDrawn]) -> CGFloat {
     let font = wordFont(size)
+    let emphasisFont = NSFont.systemFont(ofSize: size, weight: .semibold)
     let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
+    let emphasisAttributes: [NSAttributedString.Key: Any] = [.font: emphasisFont, .foregroundColor: emphasis]
     let wordHeight = lineHeight(font)
     let space = (size * 0.25).rounded()
     let lineHeight = (size * 1.42 * 2).rounded() / 2
@@ -204,16 +227,16 @@ private enum HintCardPlanner {
     var placed: [Placed] = []
     let runList = runs(parts)
     // A run that is one plain word (no key caps or icon: `HintIsSingleWord`).
-    let singleWords = runList.map { run -> Bool in
-      guard run.count == 1, case .word = run[0] else { return false }
-      return true
-    }
+    let singleWords = runList.map { run -> Bool in run.count == 1 && endsWithWord(run) }
     for run in runList {
       var items: [(kind: HintPiece, size: CGSize)] = []
       for piece in run {
         switch piece {
         case .word(let word):
           let w = (word as NSString).size(withAttributes: [.font: font]).width
+          items.append((piece, CGSize(width: w, height: wordHeight)))
+        case .emphasis(let word):
+          let w = (word as NSString).size(withAttributes: [.font: emphasisFont]).width
           items.append((piece, CGSize(width: w, height: wordHeight)))
         case .keys(let keys):
           let caps = ShortcutModifiers.menuOrdered(keys).map { HintGlassKey.size(key: $0, height: size + 5) }
@@ -231,6 +254,8 @@ private enum HintCardPlanner {
         switch item.kind {
         case .word(let word):
           pieces.append((.text(NSAttributedString(string: word, attributes: attributes), frame), frame))
+        case .emphasis(let word):
+          pieces.append((.text(NSAttributedString(string: word, attributes: emphasisAttributes), frame), frame))
         case .keys(let keys):
           var kx = frame.minX
           for key in ShortcutModifiers.menuOrdered(keys) {
@@ -311,7 +336,8 @@ private enum HintCardPlanner {
                          height: ceil(stripHeight + 18 + (side == .top || side == .bottom ? tip : 0)))
       return plan
     case .tour(let model):
-      width = model.step == .workspaces ? m.narrowTextWidth : m.textWidth
+      // Only a card sitting inside the sidebar under the open workspace row is the sidebar's width (TourCardView).
+      width = model.anchor == .homeWorkspaceTile ? m.narrowTextWidth : m.textWidth
       let colour = model.step.colour(palette)
       let ink = HintInk.onCard(palette, colour: colour, increasedContrast: more)
       let showsDots = model.step != .finale
@@ -359,7 +385,13 @@ private enum HintCardPlanner {
         plan.result = CGRect(x: inset.x, y: y, width: width, height: mainHeight)
         y += mainHeight
       } else {
-        y += body(model.bodyParts, ink: ink.body, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
+        // Both inks made now, the one drawn picked by Increase contrast as the card last restyled (`HintEmphasisInk`;
+        // its panel's appearance is plain Aqua or Dark Aqua; the card's restyle in init runs before its first draw), so
+        // a card left open follows the setting when its restyle redraws the words.
+        let plainEmphasis = colour.readable(on: palette.background, minimum: Contrast.text)
+        let strongEmphasis = colour.readable(on: palette.background, minimum: 7)
+        let emphasis = NSColor.dynamic { _ in HintEmphasisInk.increasedContrast ? strongEmphasis : plainEmphasis }
+        y += body(model.bodyParts, ink: ink.body, emphasis: emphasis, size: 14, width: width, origin: CGPoint(x: inset.x, y: y), more: more, into: &plan.drawn)
       }
       plan.wordsBottom = y
       y += 16
@@ -378,6 +410,10 @@ private enum HintCardPlanner {
           // The person moves on when they've read it: no timer (Return too: `HintSystem.watchResultKeys`).
           plan.quiet = (skipTour, row)
           plan.main = (HintCardAction(title: "Next", id: "tour.card.next", perform: actions.next), row, false)
+        } else if model.needsSidebar {
+          // The sidebar closed during a step in it: the way on is to open it again (Skip tour stays).
+          plan.quiet = (skipTour, row)
+          plan.main = (HintCardAction(title: "Open sidebar", id: "tour.card.openSidebar", perform: actions.openSidebar), row, false)
         } else if model.step == .dewAgentSetup {
           // Theirs to answer: no Show me, and no Skip tour (Not now is the way past it); with AI off, "Turn on AI" first.
           plan.quiet = (notNow, row)
@@ -387,11 +423,11 @@ private enum HintCardPlanner {
           plan.main = (HintCardAction(title: "Turn on AI", id: "tour.card.showMe", perform: actions.showMe), row, false)
         } else {
           plan.quiet = (skipTour, row)
-          // (The sidebar step has nothing to do but read: "Next". Show me's hop, away: "Hop back", which comes back and
-          // goes on. Ask Dew with AI off: its Show me turns AI on first.)
+          // (The sidebar step and Quick-in-other-window fallback have nothing to demo: "Next". Show me's hop, away:
+          // "Hop back", which comes back and goes on. Ask Dew with AI off: its Show me turns AI on first.)
           let main = model.demo ? HintCardAction(title: "Hop back", id: "tour.card.hopBack", perform: actions.showMe)
-            : HintCardAction(title: model.needsAI ? "Turn on AI" : model.step == .sidebar ? "Next" : "Show me", id: "tour.card.showMe",
-                             perform: actions.showMe)
+            : HintCardAction(title: model.needsAI ? "Turn on AI" : (model.step == .sidebar || model.usesNextButton) ? "Next" : "Show me",
+                             id: "tour.card.showMe", perform: actions.showMe)
           plan.main = (main, row, false)
         }
         y += mainHeight
@@ -426,6 +462,10 @@ struct HintCardActions {
   var notNow: () -> Void = {}
   /// A step's result card: on to the next step (`HintSystem.tourNext`).
   var next: () -> Void = {}
+  /// A step in the sidebar with the sidebar closed: opens it (`HintSystem.tourOpenSidebar`).
+  var openSidebar: () -> Void = {}
+  /// A hint's "Turn off tips" (its right-click, VoiceOver).
+  var turnOffTips: (() -> Void)?
 }
 
 // MARK: - The glass key
@@ -884,7 +924,7 @@ final class HintCardView: NSView {
     }
     foreground.layer?.addSublayer(check)
     if let frame = plan.strip, case .hint(let model) = content {
-      let view = HintStripView(model: model, palette: palette, gotIt: actions.gotIt)
+      let view = HintStripView(model: model, palette: palette, gotIt: actions.gotIt, turnOffTips: actions.turnOffTips)
       view.frame = frame
       foreground.addSubview(view)
       strip = view
@@ -894,6 +934,7 @@ final class HintCardView: NSView {
     if case .hint = content {
       setAccessibilityLabel("Tip")
       setAccessibilityIdentifier("hint.card")
+      setAccessibilityCustomActions(strip?.accessibilityTurnOff ?? [])
     } else {
       setAccessibilityLabel("Walkthrough")
       setAccessibilityIdentifier("tour.card")
@@ -945,6 +986,7 @@ final class HintCardView: NSView {
 
   /// The card's colours follow its window's light or dark (the panel's appearance).
   func restyle() {
+    HintEmphasisInk.increasedContrast = increaseContrast
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
@@ -1163,6 +1205,15 @@ final class HintCardView: NSView {
       button.isHidden = spring == nil
     }
   }
+
+  // Pointer action: tip-menu
+  override func menu(for event: NSEvent) -> NSMenu? { strip?.turnOffMenu() }
+
+  // Pointer action: none — a Control-click on a hint card opens its menu, as a right-click; other presses go on
+  override func mouseDown(with event: NSEvent) {
+    if let strip, strip.popUpTurnOffMenu(event, in: self) { return }
+    super.mouseDown(with: event)
+  }
 }
 
 /// The stage's animations (`HintStageEffect.animation(to:)`): the settle in, the fade out, the shrink home.
@@ -1344,6 +1395,12 @@ private extension NSImage {
       return true
     }
   }
+}
+
+/// Increase contrast as the walkthrough card last read it (set on the main thread when it's planned and restyled), for
+/// its marked words' ink, which is picked as they're drawn (on the main thread too).
+enum HintEmphasisInk {
+  nonisolated(unsafe) static var increasedContrast = false
 }
 
 private extension NSColor {
@@ -1608,9 +1665,15 @@ final class HintQuietButton: NSView {
 /// (the brand font 13.5 bold, one line, cut at its end), then the ✓ at the right, at least 16 pt past the title (the stack's 6 pt
 /// twice and the spacer's 4); 5 pt under it, the words at 12 pt, left-aligned (`HintBodyText`, a lone last word pulled
 /// down with the one before it). No "Later": the ✓ is "Got it".
+///
+/// A tip never times out (2026-11-27). With `turnOffTips`, a right-click on the strip opens a menu with one row, "Turn
+/// off tips", and its owner gives VoiceOver the action (`accessibilityTurnOff`). Nothing on the strip shows it.
 @MainActor
 final class HintStripView: NSView {
   static let headerHeight: CGFloat = 22
+  /// "Turn off tips" on the strip's right-click and VoiceOver's action.
+  static let turnOffTitle = "Turn off tips"
+  static let turnOffIcon = "lightbulb.slash"
   static let bodySize: CGFloat = 12
   private let model: HintCardModel
   private let palette: Palette
@@ -1619,6 +1682,7 @@ final class HintStripView: NSView {
   private let title = TwinLabel(labelWithString: "")
   private let words = HintWordsView()
   let check: HintStripCheck
+  private let turnOffTips: (() -> Void)?
   private var laidWidth: CGFloat = -1
   private var bodyHeight: CGFloat = 0
   /// Just done (`mastered`): the ✓'s circle fills with the card's colour.
@@ -1629,10 +1693,12 @@ final class HintStripView: NSView {
 
   override var isFlipped: Bool { true }
 
-  init(model: HintCardModel, palette: Palette, mastered: Bool = false, gotIt: @escaping () -> Void) {
+  init(model: HintCardModel, palette: Palette, mastered: Bool = false, gotIt: @escaping () -> Void,
+       turnOffTips: (() -> Void)? = nil) {
     self.model = model
     self.palette = palette
     check = HintStripCheck(palette: palette, action: gotIt)
+    self.turnOffTips = turnOffTips
     super.init(frame: .zero)
     wantsLayer = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -1655,13 +1721,23 @@ final class HintStripView: NSView {
     restyle()
   }
 
+  /// "Turn off tips" for VoiceOver, on the strip's owner (the group it reads as one tip).
+  var accessibilityTurnOff: [NSAccessibilityCustomAction] {
+    guard let turnOffTips else { return [] }
+    return [NSAccessibilityCustomAction(name: Self.turnOffTitle) { [weak self] in
+      guard self?.check.mastered == false else { return false }
+      turnOffTips()
+      return true
+    }]
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   /// The strip's height at `width`: the first row, 5 pt, the words.
   static func height(_ model: HintCardModel, width: CGFloat) -> CGFloat {
     var drawn: [HintDrawn] = []
-    let words = HintCardPlanner.body(model.bodyParts, ink: .labelColor, size: bodySize, width: width, origin: .zero, more: false, into: &drawn)
+    let words = HintCardPlanner.body(model.bodyParts, ink: .labelColor, emphasis: .labelColor, size: bodySize, width: width, origin: .zero, more: false, into: &drawn)
     return headerHeight + 5 + ceil(words)
   }
 
@@ -1740,7 +1816,9 @@ final class HintStripView: NSView {
     if laidWidth != width {
       laidWidth = width
       var drawn: [HintDrawn] = []
-      bodyHeight = HintCardPlanner.body(model.bodyParts, ink: ink.body, size: Self.bodySize, width: width, origin: .zero,
+      let emphasis = palette.accent.readable(on: palette.background,
+                                             minimum: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 7 : Contrast.text)
+      bodyHeight = HintCardPlanner.body(model.bodyParts, ink: ink.body, emphasis: emphasis, size: Self.bodySize, width: width, origin: .zero,
                                         more: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, into: &drawn)
       words.drawn = drawn
     }
@@ -1750,6 +1828,27 @@ final class HintStripView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
     return check.frame.contains(local) ? check : nil
+  }
+
+  /// "Turn off tips", one row, for the strip's holder to give on a right-click anywhere on the tip, its padding too
+  /// (`menu(for:)` there); nil without `turnOffTips` or once the tip is learned.
+  func turnOffMenu() -> NSMenu? {
+    guard turnOffTips != nil, !check.mastered else { return nil }
+    let menu = NSMenu()
+    let item = NSMenuItem(title: Self.turnOffTitle, action: #selector(turnOffFromMenu), keyEquivalent: "")
+    item.target = self
+    item.image = NSImage(systemSymbolName: Self.turnOffIcon, accessibilityDescription: nil)
+    menu.addItem(item)
+    return menu
+  }
+
+  @objc private func turnOffFromMenu() { turnOffTips?() }
+
+  /// A Control-click on the strip's holder: the same menu as a right-click. False when there's none (the press goes on).
+  func popUpTurnOffMenu(_ event: NSEvent, in holder: NSView) -> Bool {
+    guard event.modifierFlags.contains(.control), let menu = turnOffMenu() else { return false }
+    NSMenu.popUpContextMenu(menu, with: event, for: holder)
+    return true
   }
 }
 

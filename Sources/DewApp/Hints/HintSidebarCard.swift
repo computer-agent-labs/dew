@@ -50,6 +50,9 @@ struct HintIconView: View {
 /// Unified Update-Style Strip interior shared by sidebar footer tips, anchored next-to-button tips,
 /// beside-Lazy-Search row tips, and Mini Window tips; and the needs-you cards at a window's top right, which
 /// pass a ✕ for the check (`trailing`), a page's favicon for the glyph, and their answers (`below`).
+///
+/// A tip never times out (2026-11-27). Its holder gives the whole tip "Turn off tips" on a right-click and as a
+/// VoiceOver action (`turnOffTipsMenu`); nothing on the tip shows it.
 struct HintA2StripBody: View {
   /// What sits at the title line's trailing end.
   enum Trailing {
@@ -104,6 +107,10 @@ struct HintA2StripBody: View {
     self.titleID = titleID
     self.titleAccessory = titleAccessory
   }
+
+  /// "Turn off tips" on the tip's right-click and VoiceOver's action.
+  static let turnOffTitle = "Turn off tips"
+  static let turnOffIcon = "lightbulb.slash"
 
   var body: some View {
     let dark = colorScheme == .dark
@@ -185,11 +192,30 @@ private struct OptionalE2EFrame: ViewModifier {
   }
 }
 
+extension View {
+  /// A tip's right-click and VoiceOver action, "Turn off tips", over the whole tip (its padding too). Always there,
+  /// only what's in it changes (nothing once the tip is learned, or without `turnOffTips`), so the tip keeps its
+  /// identity, its ✓ and its hover when it's learned.
+  func turnOffTipsMenu(_ turnOffTips: (() -> Void)?, mastered: Bool) -> some View {
+    let action = mastered ? nil : turnOffTips
+    return self
+      // Pointer action: tip-menu
+      .contextMenu {
+        if let action {
+          Button(HintA2StripBody.turnOffTitle, systemImage: HintA2StripBody.turnOffIcon, action: action)
+        }
+      }
+      .accessibilityActions {
+        if let action { Button(HintA2StripBody.turnOffTitle, action: action) }
+      }
+  }
+}
+
 /// Sidebar-footer and Mini-Window tip strip drawn on Dew's `EmbossedCardBackground` (sibling of `UpdateReadyCard`).
 struct SidebarTipCardView: View {
   let model: HintCardModel
   var gotIt: () -> Void = {}
-  var onHover: (Bool) -> Void = { _ in }
+  var turnOffTips: (() -> Void)?
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -200,10 +226,10 @@ struct SidebarTipCardView: View {
       .padding(.vertical, 9)
       .frame(maxWidth: .infinity, alignment: .leading)
       .background { EmbossedCardBackground() }
-      // Pointer action: none — pauses tip auto-fade while hovered
-      .onHover(perform: onHover)
+      .contentShape(Rectangle())
       .accessibilityElement(children: .contain)
       .accessibilityLabel("Tip: \(model.title)")
+      .turnOffTipsMenu(turnOffTips, mastered: model.mastered)
       .accessibilityIdentifier("sidebar.tipCard")
       .e2eFrame("sidebar.tipCard")
   }
@@ -216,6 +242,7 @@ struct LazySearchSideTipCard: View {
   var side: Edge? = .leading
   var tipY: CGFloat = 22
   var gotIt: () -> Void = {}
+  var turnOffTips: (() -> Void)?
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -249,6 +276,7 @@ struct LazySearchSideTipCard: View {
       }
       .accessibilityElement(children: .contain)
       .accessibilityLabel("Tip: \(model.title)")
+      .turnOffTipsMenu(turnOffTips, mastered: false)
       .accessibilityIdentifier("lazySearch.sideTip")
   }
 }

@@ -16,7 +16,6 @@ struct MiniWindowRootView: View {
   var setFullScreen: (Bool) -> Void = { _ in }
   /// A question came up over the page (true) or the last one went away.
   var questionDidChange: (Bool) -> Void = { _ in }
-  @State private var searchTipHovered = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -109,9 +108,10 @@ struct MiniWindowRootView: View {
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .offset(x: pageFrame.minX, y: pageFrame.minY)
         }
-        // A Chromium page Dew can't open (blocked, `DewBlockedPages.h`): Dew's card, as in a pane, over Chromium's error
-        // page and its "Your organization doesn't allow…". Other errors keep Chromium's page, which retries by itself.
-        if let error = tab.liveState.loadError, ErrorPageContent.showsInMiniWindow(code: error.code) {
+        // Dew's card, as in a pane (`ErrorPageContent.showsInMiniWindow`): a WebKit page's every failure (WebKit keeps the
+        // page it had), and a Chromium page Dew can't open (blocked, `DewBlockedPages.h`; a certificate warning) over
+        // Chromium's error page. A Chromium page's other errors keep Chromium's page, which retries by itself.
+        if let error = tab.liveState.loadError, ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) {
           ErrorPageView(tab: tab, error: error)
             .id(error)
             .frame(width: pageFrame.width, height: pageFrame.height)
@@ -219,22 +219,16 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
         } else if window.offersSearchTip, canShowTip, !app.effects.miniWindows.hasActiveIntroTip,
                   let tip = app.hints?.miniWindowSearchTip() {
+          // It never times out (2026-11-27): it stays until its ✓, Turn off tips, or the mini window goes.
           SidebarTipCardView(model: tip, gotIt: {
             window.offersSearchTip = false
             app.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-          }, onHover: { searchTipHovered = $0 })
+          }, turnOffTips: { app.hints?.turnOffTips(in: app) })
             .frame(width: 264)
             .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .transition(.opacity)
-            // Auto-fade untouched after 6 s (matching sidebar footer strips), pausing while hovered or under VoiceOver.
-            .task(id: searchTipHovered) {
-              guard !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-              try? await Task.sleep(for: .seconds(6))
-              guard !Task.isCancelled, !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-              window.offersSearchTip = false
-            }
         }
       }
       .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))

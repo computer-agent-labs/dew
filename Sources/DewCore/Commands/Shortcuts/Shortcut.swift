@@ -164,7 +164,7 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
   public let displayKey: String?
   /// "The website's own shortcut always has priority": only fires if web content did not consume the key.
   public var layerBehind: Bool
-  /// Chrome's reserved shortcut (Traditional, `ChromeKeyPriority.reserved`): runs before the page, which never gets it.
+  /// Chrome's reserved shortcut (Classic, `ChromeKeyPriority.reserved`): runs before the page, which never gets it.
   public var reserved: Bool
 
   public init(_ key: ShortcutKey, _ modifiers: ShortcutModifiers = [], layerBehind: Bool = false, reserved: Bool = false) {

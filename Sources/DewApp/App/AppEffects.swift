@@ -80,16 +80,30 @@ final class ModalPresenter {
   }
 
   /// Every question this presenter owns, oldest first: the centred ones (`stack`) and the corner ones (`corner`).
-  private(set) var all: [Modal] = []
+  private(set) var all: [Modal] = [] {
+    didSet { centredChanged() }
+  }
   /// The ids of the questions shown at the window's top right instead of centred: decided as each is presented
   /// (`showsInCorner`).
-  private var cornerIDs: Set<String> = []
+  private var cornerIDs: Set<String> = [] {
+    didSet { centredChanged() }
+  }
   /// The centred cards, oldest first: what the modal layer draws, its backdrop, mouse shield and keys read.
   var stack: [Modal] { all.filter { !cornerIDs.contains($0.id) } }
   /// The cards at the window's top right, oldest first (`NeedsYouCornerView` draws them, newest on top).
   var corner: [Modal] { all.filter { cornerIDs.contains($0.id) } }
   /// The centred card on top: a corner card is never "the" modal (no dim, no key handling).
   var current: Modal? { all.last { !cornerIDs.contains($0.id) } }
+  /// A centred card showed at the last change of `all` or `cornerIDs` (`onShownChange`).
+  @ObservationIgnored private var centredShown = false
+
+  /// The last centred card went, however it went (answered, dismissed, taken with its page, moved to the corner as its
+  /// pop-up closed): `onShownChange(false)`. Corner cards take no keyboard, so they count for nothing.
+  private func centredChanged() {
+    let now = all.contains { !cornerIDs.contains($0.id) }
+    if centredShown, !now { onShownChange?(false) }
+    centredShown = now
+  }
   /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`), so a page's questions can
   /// follow it between the main window and its mini-window (`take(for:)`).
   @ObservationIgnored private var askers: [String: UUID] = [:]
@@ -125,12 +139,18 @@ final class ModalPresenter {
 
   /// `id` is one of this presenter's questions, centred or in the corner (an answer re-checks its question is still open).
   func owns(_ id: String) -> Bool { all.contains { $0.id == id } }
+  /// The first centred card is about to come up (true: before anything of it mounts or takes the keyboard, so what had
+  /// it is still there) or the last one went (false), however it went: answered, dismissed, taken with its page, moved
+  /// to the corner (`AppState.shellModalShownChanged`: the keyboard goes back to where it was, design rule M12). Corner
+  /// cards take no keyboard and count for nothing.
+  @ObservationIgnored var onShownChange: (@MainActor (_ showing: Bool) -> Void)?
 
   func present(_ modal: Modal, for tabID: UUID? = nil) {
     let corner = showsInCorner(modal, for: tabID)
+    if !corner, stack.isEmpty { onShownChange?(true) }
     onPresent?(corner)
-    all.removeAll { $0.id == modal.id }
-    all.append(modal)
+    // One change: a modal shown again on its own never leaves the centred cards empty in between (`onShownChange`).
+    all = all.filter { $0.id != modal.id } + [modal]
     if corner { cornerIDs.insert(modal.id) } else { cornerIDs.remove(modal.id) }
     prune()
     askers[modal.id] = tabID

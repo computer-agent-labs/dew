@@ -1,6 +1,15 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+/// Each way in: ⌘K (the command bar), Space (Lazy Search; run as its command, so a page that takes Space can't
+/// have it) and ⌘T (the new page card).
+private struct Way { let name: String; let key: Character?; let command: CommandID }
+
+private struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
 
 /// The main window's command modals (⌘K, Lazy Search, the ⌘T card) are drawn in a layer the window's
 /// controller puts beside the root (`CommandLayer`), so the bar's updates (each key typed in it) don't lay out the whole
@@ -64,9 +73,6 @@ extension UISuites {
       }
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
 
-      /// Each way in: ⌘K (the command bar), Space (Lazy Search; run as its command, so a page that takes Space can't
-      /// have it) and ⌘T (the new page card).
-      struct Way { let name: String; let key: Character?; let command: CommandID }
       let ways = [Way(name: "cmdK", key: "k", command: .lazySearchCommands),
                   Way(name: "space", key: nil, command: .lazySearch),
                   Way(name: "cmdT", key: "t", command: .newPage)]
@@ -244,7 +250,6 @@ extension UISuites {
       }
 
       await expectHover("with nothing over it", true)
-      struct Cover { let name: String; let open: @MainActor () -> Void; let close: @MainActor () -> Void }
       let covers = [
         Cover(name: "Settings", open: { system.env.modals.present(.accountPreferences(.general)) },
               close: { system.env.modals.dismiss() }),
@@ -364,9 +369,19 @@ extension UISuites {
       }
 
       await expectLit("with nothing over it")
+      // The title pill, whose pointer follows its own region (its title's hand): the hand there with nothing over it.
+      let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the title pill")
+      let pillAt = NSPoint(x: pill.midX, y: pill.midY)
+      ctx.expectEqual(await rest(at: pillAt, "the title pill", wait: 0).pointer, "hand", "the pointing hand over the title pill")
       try await settings(true)
       _ = await rest(at: away, "under Settings, away", wait: 0)
       expectDark(await rest(at: NSPoint(x: back.midX, y: back.midY), "under Settings", wait: 1.5), "under Settings")
+      // The AppKit app: no hand there either. Today's app still shows it (the pill's cursor rect isn't under the root's
+      // modal cover, only Back's own `covered` is): logged there, not asked.
+      let pillUnder = await rest(at: pillAt, "the title pill under Settings", wait: 0).pointer
+      if E2EMotionFrames.isTwin {
+        ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
+      }
       try await settings(false)
       await expectLit("once Settings closes")
       // Lit (just above) as Settings opens over it: the next move, 3 pt, ends it.

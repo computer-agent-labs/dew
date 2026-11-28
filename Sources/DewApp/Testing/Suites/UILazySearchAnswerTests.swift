@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -7,7 +10,7 @@ import DewCore
 /// both.
 extension UISuites {
   func addLazySearchAnswerTests(_ s: E2ESuite) {
-    s.test("lazy search: a sum and a conversion are answered over the bar, and ⌘C or a click copies the answer",
+    s.test("lazy search: a sum and a conversion are answered over the bar, and ⌘C copies the answer",
            timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -56,23 +59,45 @@ extension UISuites {
           app.colorScheme = previousScheme
         }
 
+        // ⌘C copies the sum's answer (a click on one: `a click on the answer copies it and closes the bar`, in front).
+        guard i == 0 else { continue }
         NSPasteboard.general.clearContents()
-        if i == 0 {
-          // ⌘C: nothing is selected in the field (only the caret), so the answer is copied.
-          if real {
-            ctx.log("⌘C pressed (real key)")
-            await E2EInput.press("c", modifiers: .command, in: w)
-          } else {
-            ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
-            ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
-          }
+        // Nothing is selected in the field (only the caret), so the answer is copied.
+        if real {
+          ctx.log("⌘C pressed (real key)")
+          await E2EInput.press("c", modifiers: .command, in: w)
         } else {
-          // A click on the answer (on its "Copy ⌘C", clear of the ⓘ).
-          await E2EInput.click(at: NSPoint(x: answer.maxX - 40, y: answer.minY + 30), in: w)
+          ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
+          ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
         }
         try await ctx.waitUntil("\(text): the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
         ctx.expectEqual(NSPasteboard.general.string(forType: .string), copied, "\(text): copied, without the unit")
       }
+    }
+
+    // In front: the answer's tap is a gesture, not a button, and takes no click in a window that isn't key, which a
+    // background run's Dew never has.
+    s.test("lazy search: a click on the answer copies it and closes the bar",
+           timeout: 60, requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      ctx.onCleanup { system.env.modals.dismiss() }
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("command bar open", timeout: 3) { system.currentLazySearchModel != nil }
+      let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+      try await ctx.waitUntil("the field has the keys", timeout: 3) { w.firstResponder is NSTextView }
+      await E2EInput.type("5 km in miles", in: w)
+      try await ctx.waitUntil("the answer", timeout: 3) { model.answerRow?.action == .copyAnswer("3.11") }
+      try await ctx.waitUntil("the answer over the bar", timeout: 3) { E2EViewFrames.frame("lazySearch.answerAboveBar", in: w) != nil }
+      let answer = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answerAboveBar", in: w), "the answer")
+      NSPasteboard.general.clearContents()
+      // On its "Copy ⌘C", clear of the ⓘ (window coordinates: y up).
+      await E2EInput.click(at: NSPoint(x: answer.maxX - 40, y: answer.minY + 30), in: w)
+      try await ctx.waitUntil("the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
+      ctx.expectEqual(NSPasteboard.general.string(forType: .string), "3.11", "copied, without the unit")
     }
 
     s.test("lazy search: a conversion's ⓘ opens its rates' credit above the answer; the bar stays and nothing is chosen",

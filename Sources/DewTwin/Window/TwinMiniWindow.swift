@@ -39,9 +39,10 @@ final class TwinMiniWindowRoot: NSView {
   private var slowPage: TwinSlowPageOverlay?
   /// MiniWindowRootView's `ProtectedVideoBarOverlay`: WebKit routing's bar as this page's toast while the window shows it.
   private var protectedVideo: TwinProtectedVideoBar?
-  /// A Chromium page Dew can't open (`ErrorPageContent.showsInMiniWindow`): Dew's card (`TwinErrorPage`, as in a pane)
-  /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
-  /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
+  /// Dew's card (`TwinErrorPage`, as in a pane, `ErrorPageContent.showsInMiniWindow`) for a WebKit page's every failure
+  /// (WebKit keeps the page it had) and a Chromium page Dew can't open, over Chromium's error page and its "Your
+  /// organization doesn't allow…": above "Still waiting…" and under the trouble card. A Chromium page's other errors keep
+  /// Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
   private var errorPage: (error: LoadError, view: TwinErrorPage)?
   /// "Playing in full screen" over the engine's placeholder while its own window shows the page (WebKit's,
   /// `inEngineFullscreenWindow`): in the page's place, right over it (today's `.overlay` on the page), as in a pane.
@@ -57,9 +58,8 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
-  /// The Search from any app strip (⌥⌘N) at the window's bottom left, and its 6 s fade (paused while hovered).
+  /// The Search from any app strip (⌥⌘N) at the window's bottom left (it never times out).
   private var searchTip: TwinSidebarTipCard?
-  private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
   /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
@@ -69,6 +69,12 @@ final class TwinMiniWindowRoot: NSView {
   private let questionLayer = QuestionLayer()
   private var question: NSView?
   private var questionKey: String?
+  /// "Open subpage?"'s `glassPanelShadow()` (MiniWindowRootView's `ConfirmationModalView`): a floating panel's one downward
+  /// shadow round the card's glass (design rule G9), over the scrim and under the card, clipped with them to the page's
+  /// corners and faded with them. No edge fades: the card is centred on the page (today's `panelShadowRoom` is `.none`).
+  private let questionShadow = TwinCardShadow(style: .glassPanel)
+  /// Its frame for E2E (`glassPanelShadow`'s `.e2eFrame("glassPanel.shadow")`): the glass it goes round.
+  private let questionShadowFrame = TwinThemePickerPanel.Probe()
   /// "Copied link" and co. over the page while this is the key window (the main window hides its own then).
   private let toasts: TwinToasts
   /// Command modals presented while this was the key mini-window, over the page (clipped to its corners).
@@ -122,6 +128,11 @@ final class TwinMiniWindowRoot: NSView {
     // Placed behind `host` inside `groundView` (outset 1 pt around `page` onto `card`), so zero border layer sits
     // over the browser `CALayerHost` at rest, letting WindowServer promote Chromium's IOSurface to a hardware plane.
     groundView.layer?.addSublayer(outline)
+    questionLayer.addSubview(questionShadow)
+    questionLayer.addSubview(questionShadowFrame)
+    questionShadow.isHidden = true
+    questionShadowFrame.isHidden = true
+    E2EViewFramesTwin.tag(questionShadowFrame, "glassPanel.shadow")
     addSubview(questionLayer)
     if let system = app.commandSystem {
       let layer = TwinModalLayer(app: app, system: system, miniWindowTabID: tab.id)
@@ -277,15 +288,16 @@ final class TwinMiniWindowRoot: NSView {
     }
   }
 
-  /// The page's load error when Dew's card shows for it here (a blocked page's or a certificate warning's,
-  /// `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
+  /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
+  /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
-    guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
+    guard let error = tab.liveState.loadState.error,
+          ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
     return error
   }
 
-  /// Dew's error card for a blocked page or a certificate warning (made here, never in a layout pass): over "Still
-  /// waiting…", under the trouble card.
+  /// Dew's error card for a WebKit page's failure, a blocked page or a certificate warning (made here, never in a layout
+  /// pass): over "Still waiting…", under the trouble card.
   private func updateErrorPage() {
     guard let error = shownError else {
       errorPage?.view.removeFromSuperview()
@@ -340,7 +352,7 @@ final class TwinMiniWindowRoot: NSView {
       let view = TwinSidebarTipCard(app: app, model: model, gotIt: { [weak app, weak state] in
         state?.offersSearchTip = false
         app?.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-      }, onHover: { [weak self] inside in self?.searchTipHovered(inside) })
+      }, turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
       // `.shadow(color: .black.opacity(0.22), radius: 14, y: 6)`.
       view.layer?.shadowColor = NSColor.black.cgColor
       view.layer?.shadowOpacity = 0.22
@@ -352,29 +364,13 @@ final class TwinMiniWindowRoot: NSView {
       // motion: the strip fades in (`.transition(.opacity)`)
       TwinLayerMotion.set(view.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
       needsLayout = true
-      searchTipHovered(false)
     } else if model == nil, let view = searchTip {
       searchTip = nil
-      searchTipFade?.cancel()
-      searchTipFade = nil
       // motion: the strip fades out (`.transition(.opacity)`)
       let motion = AnimationPolicy.app(.easeInOut(duration: 0.35))
       TwinLayerMotion.set(view.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.4)) { [weak view] in view?.removeFromSuperview() }
     }
-  }
-
-  /// Untouched for 6 s the strip goes (as the sidebar's footer strip does); never while hovered or under VoiceOver.
-  private func searchTipHovered(_ inside: Bool) {
-    searchTipFade?.cancel()
-    searchTipFade = nil
-    guard !inside, searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self, self.searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-      self.state.offersSearchTip = false
-    }
-    searchTipFade = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
   }
 
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
@@ -582,6 +578,7 @@ final class TwinMiniWindowRoot: NSView {
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)
     }
+    placeQuestionShadow()
     layoutPeek()
     if let tip {
       let size = tip.fittingSize
@@ -592,6 +589,31 @@ final class TwinMiniWindowRoot: NSView {
       let height = TwinSidebarTipCard.height(searchTip.model, width: 264)
       searchTip.frame = CGRect(x: 14, y: bounds.height - 14 - height, width: 264, height: height)
     }
+  }
+}
+
+extension TwinMiniWindowRoot {
+  /// The confirmation's panel shadow (`questionShadow`), round its card's glass: the r18 card's glass 1 pt in, r17, as the
+  /// main window's modal layer puts it round a prompt card. Only for a confirmation (today's other questions here carry
+  /// none of their own); before macOS 26 today's `withElevation(.high)` fallback, not reachable on a Mac we run.
+  fileprivate func placeQuestionShadow() {
+    guard prompt.request != nil, let card = question as? TwinPromptCard, card.frame.width > 2, card.frame.height > 2 else {
+      questionShadow.isHidden = true
+      questionShadowFrame.isHidden = true
+      return
+    }
+    guard LiquidGlass.isAvailable else {
+      questionShadow.isHidden = true
+      questionShadowFrame.isHidden = true
+      TwinStub.notBuilt("the mini-window confirmation's elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")
+      return
+    }
+    let glass = card.frame.insetBy(dx: 1, dy: 1)
+    questionShadow.isHidden = false
+    questionShadow.frame = questionLayer.bounds
+    questionShadow.show([TwinCardShadow.Card(rect: glass, cornerRadius: 17, coverRadius: 17)], animation: nil)
+    questionShadowFrame.isHidden = false
+    questionShadowFrame.frame = glass
   }
 }
 
@@ -766,7 +788,8 @@ final class TwinMiniWindowHeader: NSView {
     super.updateTrackingAreas()
     if let stripTracking { removeTrackingArea(stripTracking) }
     // Pointer action: none — whether a press here may move the window
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                              owner: self)
     addTrackingArea(area)
     stripTracking = area
   }
@@ -774,7 +797,12 @@ final class TwinMiniWindowHeader: NSView {
   // Pointer action: none — whether a press here may move the window
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
-    holdWindow()
+    holdWindow(at: event.locationInWindow)
+  }
+  // Pointer action: none — whether a press here may move the window
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    holdWindow(at: event.locationInWindow)
   }
   // Pointer action: none — whether a press here may move the window
   override func mouseExited(with event: NSEvent) {
@@ -791,11 +819,18 @@ final class TwinMiniWindowHeader: NSView {
     super.viewDidMoveToWindow()
     // Shown under a still pointer: no enter comes.
     guard let window else { return }
-    if bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) { holdWindow() }
+    let point = window.mouseLocationOutsideOfEventStream
+    if bounds.contains(convert(point, from: nil)) { holdWindow(at: point) }
   }
 
-  private func holdWindow() {
+  /// Over the fig light's system zoom button the window stays movable: macOS's window menu leaves out Move & Resize and
+  /// Fill & Arrange for a window that can't move (only Full Screen showed). The button takes its own press.
+  private func holdWindow(at point: NSPoint) {
     guard let window else { return }
+    if let superview, let hit = hitTest(superview.convert(point, from: nil)), hit.isInNativeZoomButton {
+      releaseWindow()
+      return
+    }
     if window.isMovable { window.isMovable = false }
     heldWindow = window
   }
@@ -1079,11 +1114,14 @@ final class TwinMiniWindowActions: NSView {
     /// rule 1).
     private var shownIcon: WorkspaceIcon?
     private var shownLoaded: NSImage?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    private var shownGlyph: SpecialWorkspaceGlyph?
 
     /// `loaded`: `TwinWorkspaceIcon.loadedImage` of its icon, as the owner's observation read it.
     func show(_ workspace: Workspace, loaded: NSImage?) {
       self.workspace = workspace
       shownIcon = workspace.workspaceIcon
+      shownGlyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       shownLoaded = loaded
       // The icon's box as `layout` draws it (a glyph's 16 pt, else 13), known now: the header asks `fittingSize` before
       // this button's first layout, and the 13 pt it had then left the pill 3 pt short and the workspace's name cut
@@ -1126,7 +1164,7 @@ final class TwinMiniWindowActions: NSView {
       if let shown = shownIcon {
         var box: CGFloat = 13
         if case .symbolOrEmoji = shown { box = 16 }
-        if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
+        if let drawn = TwinWorkspaceIcon.draw(shown, glyph: shownGlyph, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           drawn.apply(to: icon)
           icon.contentsScale = scale

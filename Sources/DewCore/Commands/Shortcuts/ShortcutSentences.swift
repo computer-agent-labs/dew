@@ -10,10 +10,10 @@ public enum ShortcutSentences {
     return "Pages that don't have a home yet. Press \(keys), or drop one here."
   }
 
-  /// The toast's line once an old quick workspace became a workspace. `keys`: Go to Quick's.
+  /// The toast's line once an old quick workspace became a workspace. `keys`: Go to Junk drawer's.
   public static func quickIntroduced(keys: String?) -> String {
-    guard let keys else { return "Quick is one place for pages that don't have a home yet." }
-    return "\(keys) opens Quick: one place for pages that don't have a home yet."
+    guard let keys else { return "\(Workspace.quickTitle) is one place for pages that don't have a home yet." }
+    return "\(keys) opens \(Workspace.quickTitle): one place for pages that don't have a home yet."
   }
 
   /// History by name, with its keys when it has some: "History (⌘Y)". `keys`: History's (`lazySearchHistory`).

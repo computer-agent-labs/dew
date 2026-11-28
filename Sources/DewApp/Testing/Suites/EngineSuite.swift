@@ -1,6 +1,23 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private final class Count { var n = 0 }
+
+@MainActor private final class Held {
+  var chooser: (any DeviceChooserRequest)?
+  var question: (any FileAccessQuestion)?
+  var closed: [String] = []
+}
+
+@MainActor private final class Requests {
+  var asked: [(String, Bool)] = []
+  var popups: [any BrowserHandle] = []
+  var accept = false
+}
 
 /// Contract-level E2E of the Chromium engine (BrowserEngine/BrowserHandle/delegates) in dedicated test windows,
 /// driven with real synthetic input and asserted via page state (window.__result), delegate callbacks and the
@@ -1024,7 +1041,6 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("dialogs: a dialog still up when its page goes to another site, or closes, is answered cancel and taken down", requires: web) { ctx in
-        final class Count { var n = 0 }
         let cancels = Count()
         let br = try await ctx.openBrowser(try ctx.fixture("/dialogs/"))
         br.probe.holdsDialogs = true
@@ -1698,11 +1714,6 @@ final class EngineSuites: E2ESuiteProvider {
         other.host = "localhost"
         let elsewhere = try ctx.unwrap(other.url, "other site")
         let br = try await ctx.openBrowser(page)
-        @MainActor final class Held {
-          var chooser: (any DeviceChooserRequest)?
-          var question: (any FileAccessQuestion)?
-          var closed: [String] = []
-        }
         let held = Held()
         br.probe.onDeviceChooser = { r in
           held.chooser = r
@@ -1883,11 +1894,6 @@ final class EngineSuites: E2ESuiteProvider {
         let previous = ctx.engine.extensions.onPopupRequest
         let win = E2EBrowserWindow(title: "ext-openpopup", size: NSSize(width: 380, height: 300))
         ctx.env.registerOwnWindow(win.window)
-        @MainActor final class Requests {
-          var asked: [(String, Bool)] = []
-          var popups: [any BrowserHandle] = []
-          var accept = false
-        }
         let requests = Requests()
         ctx.onCleanup {
           ctx.engine.extensions.onPopupRequest = previous
