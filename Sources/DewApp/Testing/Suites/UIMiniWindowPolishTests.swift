@@ -387,7 +387,8 @@ extension UISuites {
       for tab in [mainTab, side] { tab.liveState.findQuery = "dew" }
       app.startFind(side.id)
       try await ctx.waitUntil("the side page's find bar has the typing focus", timeout: 3) {
-        w.isKeyWindow && w.firstResponder is NSTextView && app.focusedArea == .app
+        // The find field's area is its page's (`FindFieldRegistry`): the side page's.
+        w.isKeyWindow && w.firstResponder is NSTextView && app.focusedArea == .secondary
       }
       let delegate = try ctx.unwrap(ctx.runner.appDelegate, "app delegate")
       delegate.findNext(nil)
