@@ -205,11 +205,14 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     popover.delegate = self
     self.popover = popover
     onClose = closed
-    let dark = app.palette.resolvedColorScheme == .dark
-    let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-    let name: NSAppearance.Name = contrast ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua)
-    popover.appearance = NSAppearance(named: name)
-    appearance = NSAppearance(named: name)
+    // The theme's light or dark (Increase Contrast's where asked), kept as the theme changes while it's open, with the
+    // list's own look and fill (today's list re-reads both).
+    popover.followTheme(app, highContrast: true) { [weak self, weak popover] in
+      guard let self, let popover else { return }
+      if self.appearance?.name != popover.appearance?.name { self.appearance = popover.appearance }
+      self.needsLayout = true
+    }
+    appearance = popover.appearance
     frame.size = listSize
     popover.contentSize = frame.size
     popover.show(relativeTo: anchor.bounds, of: anchor, side: .bottom)
