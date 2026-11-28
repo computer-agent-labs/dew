@@ -273,6 +273,95 @@ extension UISuites {
         puzzle(a.ws) != nil && icon(a.ws, fourA[2]) == nil && icon(b.ws, fourA[0]) == nil
       }
     }
+
+    // An extension's badge in the pill (Bitwarden's "1", say): it
+    // hangs over the icon's bottom-right corner as Chrome's, whole (no edge of it cut off by its button), in the colour
+    // the extension set and its text colour (else white or black, whichever reads), its text in the middle; light and dark.
+    s.test("topbar extensions: a pinned extension's badge shows whole over its icon's corner, in the extension's colours, light and dark",
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.extensions, "extensions")
+      let model = system.model
+      if !system.controller.reportsActionChanges {
+        try ctx.envBlocked("this engine doesn't read extensions' action state (no Chromium patch 0013)")
+      }
+      let savedLayout = app.preferences.buttonLayout
+      let savedScheme = app.preferences.colorScheme
+      defer {
+        app.preferences.buttonLayout = savedLayout
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+      app.preferences.buttonLayout = .standard
+      let ids = try await ctx.workspace(d, "Badge", tree: [("a", [])], urls: [try ctx.fixture("/extension/page.html", ["tab": "badge"])])
+      let wsID = try ctx.unwrap(UUID(uuidString: ids.ws), "workspace id")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      try await ctx.clickSettledRow(d, w, ids["a"])
+      let page = try ctx.unwrap(d.e2eBrowser(tabID: ids["a"]), "the page's browser")
+      _ = try await ctx.waitForJS(page, "window.__result && window.__result.csRan && window.__result.csResponse && true", timeout: 15)
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("Dew lists the probe", timeout: 10) { model.info(probe.id) != nil }
+      model.setPinned(probe.id, in: wsID, pinned: true)
+      ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: false) }
+      let buttonID = "extension.pinned.\(ids.ws).\(probe.id)"
+      let badgeID = "extension.badge.\(ids.ws).\(probe.id)"
+      try await ctx.waitUntil("the probe's icon in the pill", timeout: 5) { E2EViewFrames.frame(buttonID, in: w) != nil }
+      // The pointer off the bars: no hover fill under the badge.
+      await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
+
+      /// Bitwarden's own dark slate: a colour no default is.
+      let slate = E2ECapture.Pixel(hex: "#294e5f")
+      @MainActor func check(_ text: String, ink: E2ECapture.Pixel, _ name: String) async throws {
+        try await ctx.waitUntil("badge \"\(text)\" on the icon", timeout: 5) {
+          system.actionAppearance(probe.id, in: wsID)?.badgeText == text && E2EViewFrames.frame(badgeID, in: w) != nil
+        }
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.8)
+          let what = "\"\(text)\" (\(scheme.rawValue))"
+          let button = try ctx.unwrap(E2EViewFrames.frame(buttonID, in: w), "the icon's button")
+          let badge = try ctx.unwrap(E2EViewFrames.frame(badgeID, in: w), "the badge")
+          let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
+          Self.attachCrop(ctx, image, w, button.insetBy(dx: -30, dy: -6), "topbar-extension-badge-\(name)-\(scheme.rawValue)")
+          // Window coordinates, bottom-left origin: the 17 pt icon is centred in its button.
+          let frames = "badge \(badge), button \(button)"
+          ctx.expect(abs(badge.maxX - (button.midX + 8.5 + 5)) <= 0.5, "badge \(what) ends 5 pt past the icon's right edge", frames)
+          ctx.expect(abs(badge.midY - (button.midY - 8.5)) <= 1, "badge \(what) centred on the icon's bottom edge", frames)
+          ctx.expect(badge.width >= 11.5 && badge.height >= 10.5, "badge \(what) at least 12 × 11 pt", frames)
+          let pixels = try ctx.unwrap(E2ERegion(image, w, badge.insetBy(dx: -2, dy: -2)), "the badge's pixels")
+          // Its fill at each edge's middle, just inside: what its button cut off shows the bar instead.
+          let edges: [(String, NSPoint)] = [("left", NSPoint(x: badge.minX + 1.25, y: badge.midY)),
+                                            ("right", NSPoint(x: badge.maxX - 1.25, y: badge.midY)),
+                                            ("top", NSPoint(x: badge.midX, y: badge.maxY - 1.25)),
+                                            ("bottom", NSPoint(x: badge.midX, y: badge.minY + 1.25))]
+          for (edge, point) in edges {
+            let p = pixels.pixel(at: point)
+            ctx.expect(p.map { $0.close(to: slate, tolerance: 24) } ?? false,
+                       "badge \(what): its \(edge) edge is the extension's colour, not cut off", "\(p.map(\.description) ?? "nil") vs \(slate), \(frames)")
+          }
+          // Its text: the pixels nearer the text colour than the fill, in the text colour, in the badge's middle.
+          let inked = pixels.pixels(in: badge.insetBy(dx: 1, dy: 1)).filter { Self.distance($0.1, ink) < Self.distance($0.1, slate) }
+          let strongest = inked.min { Self.distance($0.1, ink) < Self.distance($1.1, ink) }
+          ctx.expect(inked.count >= 3 && strongest.map { Self.distance($0.1, ink) <= 60 } == true,
+                     "badge \(what): its text in \(ink)", "\(inked.count) pixels, nearest \(strongest.map { $0.1.description } ?? "none")")
+          if !inked.isEmpty {
+            let cx = inked.map(\.0.x).reduce(0, +) / CGFloat(inked.count)
+            let cy = inked.map(\.0.y).reduce(0, +) / CGFloat(inked.count)
+            ctx.expect(abs(cx - badge.midX) <= 1.5 && abs(cy - badge.midY) <= 1.5, "badge \(what): its text in its middle",
+                       "text centre (\(cx), \(cy)), \(frames)")
+          }
+        }
+      }
+
+      // Bitwarden's login count: one character on its own dark slate, the text left to Dew (white reads on it).
+      _ = try await Self.setProbeAction(ctx, page, badge: "1", color: "#294e5f")
+      try await check("1", ink: E2ECapture.Pixel(hex: "#ffffff"), "one")
+      // Its own text colour too, and two characters growing leftward from the same right end.
+      _ = try await Self.setProbeAction(ctx, page, badge: "12", textColor: "#ffeb3b")
+      try await check("12", ink: E2ECapture.Pixel(hex: "#ffeb3b"), "two")
+    }
   }
 
   /// An unpacked extension written to a temporary folder: a manifest with an action, and its icon, `symbol` in white on a
@@ -311,4 +400,27 @@ extension UISuites {
     await engine.extensions.refresh()
     return try ctx.unwrap(engine.extensions.installed.first { $0.id == id }, "\(name) loaded (\(id))")
   }
+
+  /// Asks the probe's service worker (through its content script on `page`) for this page's badge and its colours
+  /// (`chrome.action.setBadgeText` / `setBadgeBackgroundColor` / `setBadgeTextColor`, scope 'tab').
+  @MainActor static func setProbeAction(_ ctx: E2EContext, _ page: any BrowserHandle, badge: String, color: String? = nil,
+                                        textColor: String? = nil) async throws -> JSONValue {
+    func js(_ v: String?) -> String { v.map { "'\($0)'" } ?? "undefined" }
+    _ = try await ctx.js(page, """
+      (document.documentElement.removeAttribute('data-dewprobe-action'),
+       window.postMessage({type: 'dewprobe-request', what: 'action', scope: 'tab', badge: \(js(badge)), color: \(js(color)),
+                           textColor: \(js(textColor))}, '*'), true)
+      """)
+    let r = try await ctx.waitForJS(page, "document.documentElement.getAttribute('data-dewprobe-action') && JSON.parse(document.documentElement.getAttribute('data-dewprobe-action'))", timeout: 10)
+    try ctx.require(r["error"].string == nil, "chrome.action calls succeeded", r["error"].string ?? "")
+    return r
+  }
+
+  /// `rect` (window coordinates) cut out of a window capture, kept as a PNG.
+  @MainActor static func attachCrop(_ ctx: E2EContext, _ image: CGImage, _ w: NSWindow, _ rect: NSRect, _ name: String) {
+    if let crop = E2ERegion.crop(image, w, rect), let png = E2ECapture.pngData(crop) { ctx.attach(png, name: E2EContext.slug(name) + ".png") }
+  }
+
+  /// The largest channel difference.
+  static func distance(_ a: E2ECapture.Pixel, _ b: E2ECapture.Pixel) -> Int { max(abs(a.r - b.r), abs(a.g - b.g), abs(a.b - b.b)) }
 }

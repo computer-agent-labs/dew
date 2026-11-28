@@ -38,25 +38,29 @@ struct ExtensionIconButton: View {
     let badgeText = action?.badgeText ?? ""
     let button = Button { if interactive { system.togglePopup(info.id) } else { onTap?() } } label: {
       ExtensionIconImage(system: system, id: info.id, size: 17, image: action?.icon)
-        .overlay(alignment: .bottomTrailing) {
-          // Over the icon's corner as Chrome's: its middle on the icon's bottom edge, its right end 5 pt past the icon's
-          // (a one-character badge's centre 1 pt in), longer badges growing leftward. The guides go outside the `if`: the
-          // overlay ignores ones set inside a conditional, which left the badge flush inside the corner.
-          Group {
-            if let action, !action.badgeText.isEmpty {
-              ExtensionActionBadge(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
-                .e2eFrame("extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)")
-            }
-          }
-          .alignmentGuide(.trailing) { $0[.trailing] - 5 }
-          .alignmentGuide(.bottom) { $0[VerticalAlignment.center] }
-        }
         .padding(.vertical, 6)
         .padding(.horizontal, (Self.width - 17) / 2)
     }
     .buttonStyle(.tabText)
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: Self.width)
+    .overlay {
+      // Over the icon's corner as Chrome's: its middle on the icon's bottom edge, its right end 5 pt past the icon's
+      // (a one-character badge's centre 1 pt in), longer badges growing leftward. On the button, not in its label: the
+      // tab style clips the label to its rounded 7 pt box, and in the pill's 24 pt button the badge reaches 1.5 pt past
+      // its right edge into that corner, which cut its right end off. The icon (17 pt) is centred in the button, so the
+      // guides are from the button's centre. They go outside the `if`: the overlay ignores ones set inside a conditional.
+      Group {
+        if let action, !action.badgeText.isEmpty {
+          ExtensionActionBadge(text: action.badgeText, background: action.badgeBackground, foreground: action.badgeTextColor)
+            .e2eFrame("extension.badge.\(workspaceID?.uuidString ?? "global").\(info.id)")
+        }
+      }
+      .alignmentGuide(HorizontalAlignment.center) { $0[.trailing] - (17 / 2 + 5) }
+      .alignmentGuide(VerticalAlignment.center) { $0[VerticalAlignment.center] - 17 / 2 }
+      // VoiceOver reads it as the button's custom content (below), not as an element of its own.
+      .accessibilityHidden(true)
+    }
     .accessibilityLabel(info.name)
     // For the speed runner outside the app, which reads only ids and a few set values: whether it runs here, in two
     // words. The badge VoiceOver used to read as the value is still read, as the button's custom content.

@@ -357,6 +357,11 @@ final class TwinExtensionIconButton: NSView {
   override func layout() {
     super.layout()
     guard let info, !leaving else { return }
+    // Unclipped, here, once it's in its window: the badge hangs past the button's bottom-right corner (1.5 pt past its
+    // right edge in the pill's 24 pt), as today's overlay does, and a view that clips to its bounds (AppKit's default, set
+    // back to true when the view is added) masks its layer to the rounded 7 pt corner below, which cut the badge's right
+    // end and corner off. The open fill is the layer's own rounded background and the hover its own rounded sublayer.
+    if clipsToBounds { clipsToBounds = false }
     let appearance = effectiveAppearance
     let action = state.action
     icon.image = action?.icon
@@ -538,10 +543,13 @@ extension TwinExtensionIconButton: AXCustomContentProvider {
 /// An extension's badge (`ExtensionActionBadge`, chrome.action.setBadgeText) drawn like Chrome's: at most four characters,
 /// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt and at most the button's width (24 pt: wider text
 /// shrinks, to 60 %, rather than covering the next icon or losing characters), r3.5, in the extension's colours (drawn
-/// opaque), else a neutral one with the most contrasting text.
+/// opaque), else a neutral one with the most contrasting text. The text is drawn here, centred by its own width and
+/// line height as today's `Text` is: an `NSTextField` label set it 1.5-2 pt right of the middle (its cell's insets),
+/// which showed once the badge was no longer cut off.
 @MainActor
 final class TwinExtensionBadge: NSView {
-  private let label = NSTextField(labelWithString: "")
+  private var text = ""
+  private var font = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)
   private var background: RGBA?
   private var foreground: RGBA?
 
@@ -550,9 +558,7 @@ final class TwinExtensionBadge: NSView {
     wantsLayer = true
     layer?.cornerRadius = 3.5
     layer?.cornerCurve = .continuous
-    label.font = .monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)
-    label.alignment = .center
-    addSubview(label)
+    layerContentsRedrawPolicy = .onSetNeedsDisplay
   }
 
   @available(*, unavailable)
@@ -565,21 +571,25 @@ final class TwinExtensionBadge: NSView {
   static let maxWidth: CGFloat = TwinExtensionIconButton.width
   private static let fontSize: CGFloat = 8.5
 
+  private static func width(_ text: String, _ font: NSFont) -> CGFloat { (text as NSString).size(withAttributes: [.font: font]).width }
+
   func show(text: String, background: RGBA?, foreground: RGBA?) {
     let shown = String(text.prefix(4))
-    if label.stringValue != shown {
-      label.stringValue = shown
+    if self.text != shown {
+      self.text = shown
       // `.minimumScaleFactor(0.6)`: the text's room is the badge's most less its 2.5 pt either side.
-      label.font = .monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
-      let natural = label.intrinsicContentSize.width - 4
+      let full = NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
+      let natural = Self.width(shown, full)
       let room = Self.maxWidth - 5
-      if natural > room {
-        label.font = .monospacedDigitSystemFont(ofSize: Self.fontSize * max(0.6, room / natural), weight: .semibold)
-      }
+      font = natural > room ? .monospacedDigitSystemFont(ofSize: Self.fontSize * max(0.6, room / natural), weight: .semibold) : full
+      needsDisplay = true
     }
-    self.background = background
-    self.foreground = foreground
-    needsLayout = true
+    if self.background != background || self.foreground != foreground {
+      self.background = background
+      self.foreground = foreground
+      needsLayout = true
+      needsDisplay = true
+    }
   }
 
   /// Chrome's default (`kColorExtensionIconBadgeBackgroundDefault`).
@@ -593,20 +603,36 @@ final class TwinExtensionBadge: NSView {
     return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
   }
 
+  /// `.frame(minWidth: 12, maxWidth: 24, minHeight: 11).fixedSize()` round the text and its 2.5 pt either side: as wide
+  /// as the text at full size, capped (the text then shrinks into it).
   override var fittingSize: NSSize {
-    let s = label.intrinsicContentSize
-    return NSSize(width: min(Self.maxWidth, max(12, s.width - 4 + 5)), height: max(11, s.height))
+    let full = NSFont.monospacedDigitSystemFont(ofSize: Self.fontSize, weight: .semibold)
+    let lineHeight = (text as NSString).size(withAttributes: [.font: font]).height
+    return NSSize(width: min(Self.maxWidth, max(12, Self.width(text, full) + 5)), height: max(11, lineHeight))
   }
+
+  private var dark: Bool { ColorMath.isDark(effectiveAppearance) }
 
   override func layout() {
     super.layout()
-    let dark = ColorMath.isDark(effectiveAppearance)
+    layer?.backgroundColor = fill(dark: dark).nsColor.cgColor
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+    needsDisplay = true
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
     let fill = fill(dark: dark)
     let ink = foreground ?? (Self.relativeLuminance(fill) > 0.18 ? RGBA(r: 0, g: 0, b: 0) : RGBA(r: 1, g: 1, b: 1))
-    layer?.backgroundColor = fill.nsColor.cgColor
-    label.textColor = ink.nsColor
-    let s = label.intrinsicContentSize
-    label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    // The fill under the text too (the layer's rounded clip trims it): text on an opaque fill draws as today's does.
+    fill.nsColor.setFill()
+    bounds.fill()
+    let string = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink.nsColor])
+    let s = string.size()
+    string.draw(at: NSPoint(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2))
   }
 }
 

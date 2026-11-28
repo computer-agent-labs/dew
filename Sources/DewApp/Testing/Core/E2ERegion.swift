@@ -18,16 +18,24 @@ enum E2EProcessStart {
   }
 }
 
-/// RGBA pixels of a window-coordinates rect (bottom-left origin) cut out of a window capture.
+/// RGBA pixels of a window-coordinates rect (bottom-left origin) cut out of a window capture, in sRGB.
 struct E2ERegion {
   let pixels: [UInt8]
   let count: Int
+  /// Where the region lies in the capture (pixels, top-left origin), the capture's scale, and the window height (points)
+  /// the capture's top is at, for reading pixels at window points.
+  private let frame: CGRect
+  private let scale: CGFloat
+  private let windowHeight: CGFloat
 
   @MainActor
   init?(_ image: CGImage, _ rect: NSRect, windowHeight: CGFloat, scale: CGFloat) {
     let px = CGRect(x: rect.minX * scale, y: (windowHeight - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale).integral
       .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
     guard !px.isEmpty, let crop = image.cropping(to: px), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    frame = px
+    self.scale = scale
+    self.windowHeight = windowHeight
     let width = Int(px.width), height = Int(px.height)
     var buf = [UInt8](repeating: 0, count: width * height * 4)
     let drawnOK = buf.withUnsafeMutableBytes { raw -> Bool in
@@ -57,6 +65,42 @@ struct E2ERegion {
   func fractionDiffering(fromDominant tolerance: Int) -> Double {
     let bg = dominant
     return Double((0..<count).filter { !pixel($0).close(to: bg, tolerance: tolerance) }.count) / Double(max(count, 1))
+  }
+
+  /// `rect` of `window` from a capture of it (`E2ECapture.windowImage`), measured from the image's bottom: a titled
+  /// window's image has its title bar strip above the content.
+  @MainActor
+  init?(_ image: CGImage, _ window: NSWindow, _ rect: NSRect) {
+    let scale = CGFloat(image.width) / window.frame.width
+    self.init(image, rect, windowHeight: CGFloat(image.height) / scale, scale: scale)
+  }
+
+  /// `rect` of `window` (window points, origin bottom left) cut out of a capture of it, measured as `init(_:_:_:)` does.
+  @MainActor
+  static func crop(_ image: CGImage, _ window: NSWindow, _ rect: NSRect) -> CGImage? {
+    let scale = CGFloat(image.width) / window.frame.width
+    let top = CGFloat(image.height) / scale
+    let px = CGRect(x: rect.minX * scale, y: (top - rect.maxY) * scale, width: rect.width * scale, height: rect.height * scale).integral
+      .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return image.cropping(to: px)
+  }
+
+  /// The pixel under `point` (window points), when it's in the region.
+  func pixel(at point: NSPoint) -> E2ECapture.Pixel? {
+    let x = Int((point.x * scale).rounded(.down) - frame.minX), y = Int(((windowHeight - point.y) * scale).rounded(.down) - frame.minY)
+    guard x >= 0, y >= 0, x < Int(frame.width), y < Int(frame.height) else { return nil }
+    return pixel(y * Int(frame.width) + x)
+  }
+
+  /// The region's pixels whose centres lie in `rect` (window points), each with its centre.
+  func pixels(in rect: NSRect) -> [(NSPoint, E2ECapture.Pixel)] {
+    let width = Int(frame.width)
+    var out: [(NSPoint, E2ECapture.Pixel)] = []
+    for i in 0..<count {
+      let center = NSPoint(x: (frame.minX + CGFloat(i % width) + 0.5) / scale, y: windowHeight - (frame.minY + CGFloat(i / width) + 0.5) / scale)
+      if rect.contains(center) { out.append((center, pixel(i))) }
+    }
+    return out
   }
 
   /// Share of pixels differing from the same pixel of `other` (same size) by more than `tolerance`.
