@@ -1431,15 +1431,20 @@ extension UISuites {
       model.setPinned(probe.id, in: wsID, pinned: true)
       ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: wasPinned) }
       let extensionID = "extension.\(probe.id)"
+      // Pinned, it's in the main page's title pill: a page of the workspace shown, so it has one.
+      await d.e2eSelectTab(id: t.order[0])
+      try await ctx.waitUntil("a page shown, with its title pill", timeout: 10) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       try await ctx.waitUntil("its button's element says active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
       try await extensions.controller.setEnabled(probe.id, enabled: false)
       ctx.onCleanup { try? await extensions.controller.setEnabled(probe.id, enabled: true) }
       try await ctx.waitUntil("off in Chrome: inactive", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "inactive" }
       try await extensions.controller.setEnabled(probe.id, enabled: true)
       try await ctx.waitUntil("on again: active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+      // Inside the pill's own element, which keeps its id.
+      ctx.expect(Self.axElement(identifier: "topbar.titleBar") != nil, "the title pill's element")
 
-      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in each (the
-      // folder open again: a closed one's pages have no rows).
+      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in the title
+      // pill with each (the folder open again: a closed one's pages have no rows).
       if folder.isCollapsed { app.actions.toggleCollapse(folder) }
       let wasClassic = app.preferences.classicSidebar
       ctx.onCleanup { app.setBoolPreference(.classicSidebar, wasClassic) }

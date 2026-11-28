@@ -1096,6 +1096,9 @@ struct TitleBarPill: View {
     .overlay {
       if isEditing { ButtonEditing.outline }
     }
+    // The pill is a group of its own: set on a container that isn't an element, SwiftUI gives the id to every element
+    // inside it over its own, and the pinned extensions (here since 2026-11-26), Copy link and the rest lost theirs.
+    .accessibilityElement(children: .contain)
     .accessibilityIdentifier("topbar.titleBar")
     .e2eFrame(miniWindow ? "miniWindow.titleBar.\(tab.id.uuidString)" : side ? "topbar.side.titleBar" : "topbar.titleBar")
   }

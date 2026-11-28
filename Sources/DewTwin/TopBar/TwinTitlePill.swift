@@ -264,7 +264,9 @@ final class TwinTitlePill: NSView {
       AppExtras.topBar?.translate(tab, app: self.app)
     }
     titleArea.press = { [weak self] in self?.editAddress() }
-    // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
+    // Today's group (`.accessibilityElement(children: .contain)`) with its `topbar.titleBar`, in every pill.
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
     setAccessibilityIdentifier("topbar.titleBar")
     // Today's `TabFaviconView` is an image to VoiceOver (unnamed), as SwiftUI shows an `Image`.
     favicon.setAccessibilityElement(true)
@@ -422,16 +424,14 @@ final class TwinTitlePill: NSView {
     return hit
   }
   /// In today's order (`TitleBarPill`'s declaration): the workspace breadcrumb, the favicon and the title, then back,
-  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons. Each carries
-  /// `topbar.titleBar` over its own id: today's sets it on the whole pill, a container that isn't an element (axids, 26
-  /// Nov: the favicon, the title, Edit address and Link all read `topbar.titleBar`).
+  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons, each with its own id
+  /// inside the pill's group (`topbar.titleBar`), as today's (`.accessibilityElement(children: .contain)`).
   override func accessibilityChildren() -> [Any]? {
     guard !rowFade.leaving else { return [] }
     let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, titleArea] as [NSView?]).compactMap { $0 }
-    let children = TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+    return TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
       order.firstIndex { TwinAccessibility.isIn(child, $0) } ?? order.count
     }
-    return TwinAccessibility.identified(accessibilityIdentifier(), children)
   }
 
   override func viewDidChangeEffectiveAppearance() {
