@@ -632,7 +632,7 @@ public enum MachineSettings {
   /// one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
-                              NightlyUpdates.key, RoutingEngine.storesUsedKey]
+                              NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey]
     let prefixes = ["dewAccount.", "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }

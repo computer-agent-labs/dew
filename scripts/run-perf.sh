@@ -51,6 +51,8 @@ profile_paths() {
   if [[ "$1" == /private/* ]]; then print -r -- "${1#/private}";
   elif [[ "$1" == /tmp/* || "$1" == /var/* ]]; then print -r -- "/private$1"; fi
 }
+# A profile's database.
+db_in() { print -r -- "$1/Dew.sqlite" }
 profile_suite() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
 profile_suite_cleanup() {   # the defaults suite the app keyed by the copy's path (AppDelegate.defaultsSuiteName)
   local p suite
@@ -89,7 +91,7 @@ while (( $# )); do
 done
 if [[ -n "$RW_PROFILE" ]]; then
   (( REALWORLD )) || { echo "--profile needs --realworld" >&2; exit 2; }
-  [[ -f "$RW_PROFILE/Dew.sqlite" ]] || { echo "--profile: no Dew.sqlite in the given directory" >&2; exit 2; }
+  [[ -f "$(db_in "$RW_PROFILE")" ]] || { echo "--profile: no Dew.sqlite in the given directory" >&2; exit 2; }
 fi
 (( REALWORLD )) && { : ${RUNS:=1}; : ${TIMEOUT:=2400}; }
 : ${RUNS:=3}; : ${TIMEOUT:=1200}
@@ -289,7 +291,7 @@ import sqlite3, sys, urllib.parse
 con = sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro", uri=True)
 ok = con.execute("PRAGMA quick_check").fetchone()[0] == "ok"
 con.close()
-sys.exit(0 if ok else 1)' "$1/Dew.sqlite" )
+sys.exit(0 if ok else 1)' "$(db_in "$1")" )
 }
 rw_cleanup_all() {
   [[ -n "$RW_TMP" && -d "$RW_TMP" ]] || return 0
@@ -331,7 +333,7 @@ if (( REALWORLD )); then
       if [[ -n "$COPY_SQL" ]]; then
         python3 -c 'import sqlite3, sys
 con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit(); con.execute("VACUUM"); con.close()' \
-          "$profile/Dew.sqlite" "$COPY_SQL" || { log "run $r: --copy-sql failed — skipping"; RC=4; rm -rf "$profile"; continue; }
+          "$(db_in "$profile")" "$COPY_SQL" || { log "run $r: --copy-sql failed — skipping"; RC=4; rm -rf "$profile"; continue; }
         log "run $r: --copy-sql applied to the private copy"
       fi
     else
@@ -349,7 +351,7 @@ con = sqlite3.connect(sys.argv[1]); con.executescript(sys.argv[2]); con.commit()
       # Privacy gate: no title / URL / host of the copy may appear in this run's outputs (counts printed, never strings).
       outs=("$WORK"/run$r-*(N/))
       lcrc=0
-      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$RW_PROFILE/Dew.sqlite" "${outs[@]}"; lcrc=$?; }
+      (( ${#outs} )) && { python3 "$ROOT/Tests/E2E/tools/profile-leak-check.py" --redact "$(db_in "$RW_PROFILE")" "${outs[@]}"; lcrc=$?; }
       if (( lcrc )); then
         log "run $r: privacy gate failed (rc $lcrc) — discarding this run's outputs"
         rm -rf "$WORK"/run$r-*(N/); RC=4

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// When something reaches the screen in one of our windows: background threads capture a region of the window as the

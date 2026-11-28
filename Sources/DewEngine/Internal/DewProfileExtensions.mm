@@ -241,6 +241,17 @@ static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
   }
 }
 
+// "<profile>/<extension>" → allowed in incognito and active there, as the last allow found it (patch 0052's popups get
+// the real private page only then: `IsolatedExtensionAllowedInIncognito`).
+static NSMutableDictionary<NSString*, NSNumber*>* g_isolatedIncognito;
+
+namespace dew {
+bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier) {
+  return profileID.length && identifier.length &&
+         [g_isolatedIncognito[[NSString stringWithFormat:@"%@/%@", profileID, identifier]] boolValue];
+}
+}  // namespace dew
+
 @implementation DewEngineCore (ProfileExtensions)
 
 // MARK: Internal pages of a profile
@@ -761,19 +772,27 @@ static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
 - (void)allowExtensionInIncognito:(NSString*)identifier
                 inIsolatedProfile:(NSString*)profileID
                        completion:(void (^)(BOOL changed))completion {
+  if (!g_isolatedIncognito) {
+    g_isolatedIncognito = [NSMutableDictionary dictionary];
+  }
+  NSString* key = [NSString stringWithFormat:@"%@/%@", profileID, identifier];
+  g_isolatedIncognito[key] = @NO;  // until this allow says otherwise
   if (getenv("DEW_ENGINE_NO_INCOGNITO_EXTENSIONS")) {
     completion(NO);
     return;
   }
-  // One script: allowed already, or not changeable → nothing; else allow it and wait for Chrome's reload (≤ 5 s).
+  // One script: allowed and active already ('active'), or not changeable ('unchangeable') → nothing; else allow it and
+  // wait for Chrome's reload (≤ 5 s), then say whether it's active ('reloaded in N ms', ', not active' when it isn't).
   NSString* script = [NSString
       stringWithFormat:@"(async () => { const id = %@; const find = async () => (await chrome.developerPrivate.getExtensionsInfo("
                         "{includeDisabled: true, includeTerminated: true})).find(i => i.id === id); const i = await find(); "
-                        "if (!i || !i.incognitoAccess || !i.incognitoAccess.isEnabled || i.incognitoAccess.isActive) return 'unchanged'; "
+                        "if (!i || !i.incognitoAccess || !i.incognitoAccess.isEnabled) return 'unchangeable'; "
+                        "if (i.incognitoAccess.isActive) return 'active'; "
                         "await chrome.developerPrivate.updateExtensionConfiguration({extensionId: id, incognitoAccess: true}); "
-                        "const t0 = Date.now(); let back = false; do { await new Promise(r => setTimeout(r, 100)); "
-                        "const j = await find(); back = !!j && j.state === 'ENABLED'; } while (!back && Date.now() - t0 < 5000); "
-                        "return 'reloaded in ' + (Date.now() - t0) + ' ms' + (back ? '' : ', not back'); })()",
+                        "const t0 = Date.now(); let j = null; let back = false; do { await new Promise(r => setTimeout(r, 100)); "
+                        "j = await find(); back = !!j && j.state === 'ENABLED'; } while (!back && Date.now() - t0 < 5000); "
+                        "const on = back && !!j.incognitoAccess && j.incognitoAccess.isActive; "
+                        "return 'reloaded in ' + (Date.now() - t0) + ' ms' + (on ? '' : ', not active'); })()",
                        DewJSONStringLiteral(identifier)];
   [self withIsolatedManager:profileID
                       block:^(DewBrowser* _Nullable page) {
@@ -783,7 +802,9 @@ static NSString* StoreResult(DewProfileInstallStatus status, NSString* error) {
                         }
                         Eval(page, script, NO, ^(id value, NSString* error) {
                           NSString* result = [value isKindOfClass:NSString.class] ? value : nil;
-                          BOOL changed = result && ![result isEqualToString:@"unchanged"];
+                          BOOL changed = [result hasPrefix:@"reloaded"];
+                          const BOOL active = [result isEqualToString:@"active"] || (changed && ![result containsString:@"not active"]);
+                          g_isolatedIncognito[key] = @(active);
                           if (changed || error) {
                             Log("extensions: %s allowed in incognito in isolated profile %s (opened on a private page): %s%s",
                                 identifier.UTF8String, profileID.UTF8String, result.UTF8String ?: "", error.UTF8String ?: "");

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -222,7 +225,7 @@ extension UISuites {
       await ctx.sleep(0.8)
     }
 
-    // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
+    // ⇧⌘T's command (Classic): the page marked as done last comes back though another page was moved since, and
     // the move stays for Undo to take back. Runs the commands, so it needs no key window.
     s.test("undo: Reopen closed page brings back the page marked done, and leaves what was done since",
            requires: [.shellDriver, .fixtures]) { ctx in

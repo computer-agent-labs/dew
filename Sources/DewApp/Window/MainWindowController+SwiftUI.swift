@@ -14,7 +14,7 @@ extension MainWindowController {
   static func warmLaunchShadowSlices() {}
 
   /// The window's content: the whole shell (`RootView`) in its root host.
-  static func makeRootView(app: AppState) -> NSView {
+  static func makeRootView(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) -> NSView {
     let root = RootView()
       .environment(app)
       .environment(app.palette)

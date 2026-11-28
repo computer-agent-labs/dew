@@ -1,3 +1,4 @@
+#if DEW_E2E
 import Foundation
 import QuartzCore
 
@@ -29,3 +30,4 @@ final class MotionProbeLog: @unchecked Sendable {
     }
   }
 }
+#endif

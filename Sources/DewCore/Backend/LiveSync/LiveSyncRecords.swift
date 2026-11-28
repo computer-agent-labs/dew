@@ -256,7 +256,9 @@ public enum LiveSyncRecords {
     let archived = !library.workspaces.contains(ws)
     return [
       "incognito": .bool(false),
-      "title": LiveValue(ws.title),
+      // Quick keeps its legacy wire title ("Quick") so Macs on older builds don't ping-pong it against the local name
+      // ("Junk drawer", `Workspace.quickTitle`).
+      "title": LiveValue(ws.isQuick ? "Quick" : ws.title),
       "icon": LiveValue(ws.icon),
       "iconUrl": LiveValue(isRemoteImageURL(ws.iconURL) ? ws.iconURL?.absoluteString : nil),
       "profile": LiveValue(ws.profileID),
@@ -477,6 +479,7 @@ public enum LiveSyncRecords {
   /// Switches that depend on the Mac (its display, memory, video hardware, its Keychain): never synced.
   nonisolated static let perMacSwitches: Set<AppPreference> = [.prefer60FPS, .enableAutomaticPageSuspension,
                                                                 .enableAutoHideTopbar, .preferHardwareVideoOnYouTube,
+                                                                .preloadTopSites,
                                                                 .glassBackground, .enableAnimations, .playProtectedVideoWithWebKit]
   /// The switches that go with the account (`AppPreference` raw values are their fields).
   nonisolated static let syncedSwitches: [AppPreference] = AppPreference.allCases.filter { !perMacSwitches.contains($0) }

@@ -41,9 +41,9 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
     }
     E2EViewFramesTwin.tag(self, "sidebar.bottomWorkspace.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(tileBox, "sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
-    // Quick's and the Agents hub's tips point at their buttons (`.hintAnchor(.quickButton, when: workspace.isQuick)`,
-    // `.hintAnchor(.agentsHubButton, when: workspace.isAgents)`); the tile inside keeps its own tag (the tour's).
-    if workspace.isQuick { HintAnchors.tag(self, .quickButton) } else if workspace.isAgents { HintAnchors.tag(self, .agentsHubButton) }
+    // Quick's, the Agents hub's and Shared with me's tips point at their buttons (`.hintAnchor(.quickButton, when:
+    // workspace.isQuick)`, `.agentsHubButton` and `.sharedWithMeButton` alike); the tile inside keeps its own tag (the tour's).
+    if let id = HintAnchorID.specialButton(of: workspace) { HintAnchors.tag(self, id) }
     refreshAccessibility()
   }
 
@@ -174,5 +174,13 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
 
   override var isHidden: Bool {
     didSet { if isHidden != oldValue { if isHidden { unregister() } else { queueRegister() } } }
+  }
+}
+
+extension HintAnchorID {
+  /// The tip anchor a special workspace's button or tile carries (Quick, the Agents hub, Shared with me), nil for others.
+  @MainActor
+  static func specialButton(of workspace: Workspace) -> HintAnchorID? {
+    workspace.isQuick ? .quickButton : workspace.isAgents ? .agentsHubButton : workspace.isSharedWithMe ? .sharedWithMeButton : nil
   }
 }

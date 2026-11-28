@@ -1,17 +1,27 @@
 import AppKit
 import DewCore
 
+extension NSView {
+  /// This view is the fig light's system zoom button or inside it: a title-bar strip that holds its window unmovable
+  /// (`TwinTopBar`, the mini-window's header) lets it go here, or macOS's window menu shows only Full Screen.
+  var isInNativeZoomButton: Bool { sequence(first: self, next: \.superview).contains { $0 is NativeZoomButtonNSView } }
+}
+
 /// The window's stoplights (TrafficLightsView.swift, in Core Animation): raspberry close, mandarin minimize, fig full
 /// screen, 12 pt, 7 pt apart. Each light: its colour (grey at 50 % in a window that isn't key), a 1 pt ring inside it
-/// at 50 % multiplied over it, and its glyph (SF Rounded, heavy) at 50 % multiplied, shown while the pointer is on it
-/// (0.1 s ease in out). The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
+/// at 50 % multiplied over it, and its glyph (SF Rounded, heavy) in dark ink (`StoplightGlyph.ink`), all three shown
+/// while the pointer is on any light or the gaps between them (0.1 s ease in out), as macOS's own stoplights. The fig light is the system's own zoom button under a veil (`NativeZoomButtonNSView`), so its
 /// hover menu (tiling, full screen) is macOS's.
 @MainActor
 final class TwinTrafficLights: NSView {
   private let app: AppState
   private var lights: [Light] = []
   private var observation: TwinObservation?
-  private var hovered: Light?
+  /// The lights under the pointer (the fig light's from its system zoom button, which its own tracking reports).
+  private var hoveredLights = Set<ObjectIdentifier>()
+  /// The pointer over the group's shape, the gaps included (its own tracking area).
+  private var groupHovered = false
+  private var groupTracking: NSTrackingArea?
 
   /// Grey while this is false (the window isn't key); the main window's by default.
   private let isKey: () -> Bool
@@ -60,7 +70,22 @@ final class TwinTrafficLights: NSView {
   /// window, the fig light's system button with them, and a new one comes with them out of full screen. The same here:
   /// a system zoom button kept hidden through full screen and shown again opened no window menu on hover (ui/window full
   /// screen, the fig light's hover, after a full-screen round).
-  override var isHidden: Bool { didSet { if isHidden != oldValue { updateZoom() } } }
+  /// Hidden, the group and its lights get no exit: their hover ends here, so the glyphs don't come back lit out of full
+  /// screen. Shown again under a still pointer, the lights report it (deferred, after the layout that places them).
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden != oldValue else { return }
+      if isHidden {
+        groupHovered = false
+        hoveredLights.removeAll()
+        for light in lights { light.endHover() }
+        updateGlyphs()
+      } else {
+        for light in lights { light.reportHoverUnderPointer() }
+      }
+      updateZoom()
+    }
+  }
 
   /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
   init(app: AppState, prefix: String, isKey: @escaping () -> Bool, close: @escaping () -> Void, minimize: @escaping () -> Void) {
@@ -78,7 +103,8 @@ final class TwinTrafficLights: NSView {
       addSubview(light)
       light.onHover = { [weak self, weak light] inside in
         guard let self, let light else { return }
-        light.setHovered(inside && !self.app.sidebar.isDragging)
+        if inside { self.hoveredLights.insert(ObjectIdentifier(light)) } else { self.hoveredLights.remove(ObjectIdentifier(light)) }
+        self.updateGlyphs()
       }
     }
     // Value-compared (port rule 2): a write that leaves the window's key state as it was doesn't restyle the lights.
@@ -92,6 +118,43 @@ final class TwinTrafficLights: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  private func updateGlyphs() {
+    let shown = (groupHovered || !hoveredLights.isEmpty) && !app.sidebar.isDragging
+    for light in lights { light.setHovered(shown) }
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let groupTracking { removeTrackingArea(groupTracking) }
+    // Pointer action: none — the lights' glyphs
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    groupTracking = area
+  }
+
+  // Pointer action: none — the lights' glyphs
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    groupHovered = true
+    updateGlyphs()
+  }
+
+  // Pointer action: none — the lights' glyphs
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    groupHovered = false
+    updateGlyphs()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Gone or moved: no exit comes.
+    if groupHovered {
+      groupHovered = false
+      updateGlyphs()
+    }
+  }
 
   // `.contentShape(RoundedRectangle(cornerRadius: (stoplightSize + 10) / 2))`: the gaps between the lights are theirs, so
   // a click or double-click there neither drags nor zooms the window; outside that rounded shape the pointer passes on.
@@ -175,10 +238,9 @@ final class TwinTrafficLights: NSView {
       glyphShape.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       ring.borderWidth = 1
       ring.compositingFilter = "multiplyBlendMode"
-      glyph.compositingFilter = "multiplyBlendMode"
       glyph.opacity = 0
       if let zoom {
-        zoom.onHover = { [weak self] inside in self?.onHover?(inside) }
+        zoom.onHover = { [weak self] inside in self?.zoomHovered(inside) }
         addSubview(zoom)
         setAccessibilityElement(false)
       } else {
@@ -231,9 +293,9 @@ final class TwinTrafficLights: NSView {
         glyph.frame = resizable.frame
         glyphShape.frame = glyph.bounds
         glyphShape.path = resizable.path
-        glyphShape.fillColor = color.opacity(0.5).cgColor(in: appearance)
+        glyphShape.fillColor = StoplightGlyph.ink.cgColor(in: appearance)
         glyphShape.contentsScale = scale
-      } else if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: color.opacity(0.5),
+      } else if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .heavy, color: StoplightGlyph.ink,
                                               appearance: appearance, scale: scale) {
         glyphShape.removeFromSuperlayer()
         let fit = min(box / image.size.width, box / image.size.height)
@@ -261,7 +323,7 @@ final class TwinTrafficLights: NSView {
         button = zoom
       } else {
         button = NativeZoomButtonNSView()
-        button.onHover = { [weak self] inside in self?.onHover?(inside) }
+        button.onHover = { [weak self] inside in self?.zoomHovered(inside) }
         zoom = button
       }
       if button.superview == nil {
@@ -270,6 +332,15 @@ final class TwinTrafficLights: NSView {
         needsLayout = true
       }
       button.setShown(shown)
+    }
+
+    /// The system zoom button's hover, which opens macOS's window menu: the window is movable then, or the menu leaves out
+    /// Move & Resize and Fill & Arrange. The bar's strip holds it unmovable under the pointer and lets go over this button
+    /// on the pointer's next move; a button shown again under a still pointer (a modal's close, full screen's end) reports
+    /// its hover here first.
+    private func zoomHovered(_ inside: Bool) {
+      if inside, let window, !window.isMovable { window.isMovable = true }
+      onHover?(inside)
     }
 
     func setHovered(_ on: Bool) {

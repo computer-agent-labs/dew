@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: Double; var hostLayouts: Int; var hostMs: Double; var draws: Int }
 
 /// Settings › General › Theme's pictures as stills (`SettingsLookPicture`).
 ///
@@ -28,7 +33,6 @@ extension UISuites {
       SettingsLookPictures.reset()
       if let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
 
-      struct Opening { var syncMs: Double; var rootLayouts: Int; var rootMs: Double; var hostLayouts: Int; var hostMs: Double; var draws: Int }
       @MainActor func open() async throws -> Opening {
         let root0 = (SidebarCellCounters.rootLayouts, SidebarCellCounters.rootLayoutMs)
         let host0 = (CommandModalHostingView.layouts, CommandModalHostingView.layoutMs)

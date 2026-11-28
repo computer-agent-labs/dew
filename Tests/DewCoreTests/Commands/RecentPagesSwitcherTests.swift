@@ -57,13 +57,13 @@ final class RecentPagesSwitcherTests: XCTestCase {
   }
 
   func testBindingsInBothMappings() {
-    for mapping in [DefaultShortcuts.modern, DefaultShortcuts.traditional] {
+    for mapping in [DefaultShortcuts.modern, DefaultShortcuts.classicStyle] {
       XCTAssertTrue(mapping[.recentPageNext]?.contains(Shortcut(.tab, .control)) == true)
       XCTAssertTrue(mapping[.recentPagePrevious]?.contains(Shortcut(.tab, [.control, .shift])) == true)
     }
   }
   func testShortcutDispatchAndRemapping() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       let context = PreviewCommandContext.sample()
       context.focusedArea = .primary
       let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
