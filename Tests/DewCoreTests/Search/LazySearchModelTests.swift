@@ -346,6 +346,28 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(rows(search, "Pages").contains { if case .historyItem(_, linear?, _) = $0.action { return true }; return false })
   }
 
+  /// An open page's title typed whole leads the top rows, so ⏎ goes to it: the engine's completion on the Search row
+  /// under it ("page two publishing") never takes ⏎ (the tour's "type “page two”", 0.0.154). A title only starting so
+  /// stays with the pages.
+  func testAnOpenPagesTitleTypedWholeLeadsAboveSearch() {
+    let page = TabSummary(workspaceID: context.workspaces[0].id, title: "Page two", url: URL(string: "https://dew.example/two"),
+                          lastAccessed: Date(timeIntervalSinceNow: -60))
+    context.tabs.append(page)
+    let model = makeModel()
+    model.searchText = "page two"
+    model.setAutocompleteSuggestion("page two publishing")
+    XCTAssertEqual(top(model), ["jump", "search", "dewAgent"])
+    XCTAssertTrue(isJump(model.selectedOption, to: page.id), "\(String(describing: model.selectedOption))")
+    XCTAssertEqual(model.ghostText.completion, "", "no grey completion after what's typed")
+    XCTAssertEqual(model.flatOptions.filter { if case .historyItem(_, page.id?, _) = $0.action { return true }; return false }.count, 1)
+    model.choose(at: model.highlightedIndex)
+    XCTAssertEqual(lastAction, "goToTab(\(page.id))")
+
+    let start = makeModel()
+    start.searchText = "page t"
+    XCTAssertEqual(top(start), ["search", "dewAgent"])
+  }
+
   /// A row closed under the highlight: Ask Dew never takes it (⏎ would have sent the text to Dew Agent); the first row
   /// (Search) does. The jump row closed leaves the highlight on a row of the web.
   func testClosingARowNeverLeavesAskDewHighlighted() throws {

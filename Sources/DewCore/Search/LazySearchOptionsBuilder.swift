@@ -118,6 +118,7 @@ struct LazySearchOptionsBuilder {
     // 1. the web: Go to the address typed or completed in grey, else Search;
     // 2. after Go to, that site's page already open elsewhere, to jump to (`jumpOption`);
     // 3. under a search, Ask Dew (second: a search has no page to jump to). Not for a web page.
+    // Only an open page whose title is what's typed, whole, goes above them (`openPageNamed`): its name is no guess.
     // Everything else (pages, workspaces, commands…) comes after.
     var top: [LazySearchOption] = []
     // "/", "*" and "#" are a mode's key, not something to look up: their mode comes first ("/" → every command).
@@ -127,12 +128,19 @@ struct LazySearchOptionsBuilder {
     // Nobody searches a full address ("https://…", as ⌘L shows the page's): Go to alone.
     let fullAddress = addressText.contains("://") && URL.isWebsite(addressText)
     let search = searchSection().options
-    var jump: LazySearchOption?
+    // The open pages to jump to on top: the one named, then Go to's site's.
+    var jumps: [LazySearchOption] = []
+    if symbolMode == nil, let named = openPageNamed(in: pages) {
+      top.append(named)
+      jumps.append(named)
+    }
     let goTo = goToText()
     if let goTo {
       top.append(goToOption(goTo))
-      jump = walkthroughPages ? nil : jumpOption(to: goTo)
-      if let jump { top.append(jump) }
+      if !walkthroughPages, let jump = jumpOption(to: goTo), !jumps.contains(where: { $0.id == jump.id }) {
+        top.append(jump)
+        jumps.append(jump)
+      }
     } else if let first = search.first {
       top.append(first)
     }
@@ -152,18 +160,23 @@ struct LazySearchOptionsBuilder {
     // (Nor Ask Dew's mode for a web page: "ask" completing to ask.com.)
     more += modeRows.filter { $0.option.id != symbolMode?.option.id && !(goTo != nil && $0.option.id == "Mode|ask") }.map(\.option)
     if !more.isEmpty { sections.append(section("", more)) }
-    // (The page to jump to is listed once, on top: not again in Pages, nor another page of its workspace or a closed page
+    // (A page to jump to is listed once, on top: not again in Pages, nor another page of its workspace or a closed page
     // with its title, which read as the same row.)
-    let jumpTab: TabSummary? = jump.flatMap { if case .historyItem(_, let id?, _) = $0.action { return snapshot.tabByID[id] }; return nil }
+    let jumpTabs: [(option: LazySearchOption, tab: TabSummary)] = jumps.compactMap { jump in
+      if case .historyItem(_, let id?, _) = jump.action, let tab = snapshot.tabByID[id] { return (jump, tab) }
+      return nil
+    }
     func normalized(_ title: String) -> String { title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
     let rest = scored.filter { item in
       switch item.kind {
       case .goTo, .mode: return false
       case .page:
-        guard let jumpTab, let jump, case .historyItem(_, let id, _) = item.option.action else { return true }
-        guard normalized(item.option.title) == normalized(jump.title) else { return id != jumpTab.id }
-        // Same title: a closed page, or an open one of the jump page's workspace (or the page itself), is that row again.
-        return id.map { $0 != jumpTab.id && snapshot.tabByID[$0]?.workspaceID != jumpTab.workspaceID } ?? false
+        guard case .historyItem(_, let id, _) = item.option.action else { return true }
+        return jumpTabs.allSatisfy { jump, jumpTab in
+          guard normalized(item.option.title) == normalized(jump.title) else { return id != jumpTab.id }
+          // Same title: a closed page, or an open one of the jump page's workspace (or the page itself), is that row again.
+          return id.map { $0 != jumpTab.id && snapshot.tabByID[$0]?.workspaceID != jumpTab.workspaceID } ?? false
+        }
       default: return true
       }
     }
@@ -180,7 +193,7 @@ struct LazySearchOptionsBuilder {
       // Two pages of a site at most, so "youtube" doesn't list a wall of identical "(208) YouTube" rows. The page
       // to jump to on top is one of them.
       var perSite: [String: Int] = [:]
-      if let host = AppletCatalog.normalizedHost(jump?.url?.host()) { perSite[host] = 1 }
+      for jump in jumps { if let host = AppletCatalog.normalizedHost(jump.url?.host()) { perSite[host, default: 0] += 1 } }
       let pageRows = rest.filter { item in
         guard item.kind == .page, let host = AppletCatalog.normalizedHost(item.option.url?.host()) else { return true }
         perSite[host, default: 0] += 1
@@ -801,11 +814,7 @@ struct LazySearchOptionsBuilder {
     for candidate in snapshot.tabCandidates {
       // (The site first: most open pages aren't of it.)
       guard AppletCatalog.normalizedHost(candidate.url?.host()) == site, let hit = snapshot.topHit(forKey: candidate.key),
-            let tab = hit.tab, tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.id != model.targetTabID,
-            tab.timeDeleted == nil, !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
-            let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil,
-            // A private page only for a bar that opens into private browsing: elsewhere it isn't offered at all.
-            !(tab.isPrivate || workspace.isPrivate) || model.opensIntoPrivate,
+            let tab = hit.tab, canJump(to: tab),
             AppletCatalog.normalizedHost(hit.url.host()) == site, port(hit.url) == targetPort else { continue }
       if let typedPath, !hit.url.path.lowercased().hasPrefix(typedPath) { continue }
       // A search's results only as typed: "google.com/search?q=dogs" isn't the cats results open.
@@ -814,6 +823,29 @@ struct LazySearchOptionsBuilder {
       if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
     }
     return best.map { topHitOption($0.hit, section: "Jump") }
+  }
+
+  /// An open page a top row may jump to: not the page in front or the one the bar edits (⏎ would leave you where you
+  /// are), one closing, one in an archived workspace or in none (it would open as a copy here). A private page only for
+  /// a bar opening into private browsing: elsewhere it isn't offered at all.
+  private func canJump(to tab: TabSummary) -> Bool {
+    guard tab.id != snapshot.primaryTabID, tab.id != snapshot.secondaryTabID, tab.id != model.targetTabID,
+          tab.timeDeleted == nil, !tab.isPendingDeletion, !snapshot.pendingTabIDs.contains(tab.id), !model.opensHere(tab),
+          let workspace = tab.workspaceID.flatMap({ snapshot.workspaceByID[$0] }), workspace.archivedAt == nil else { return false }
+    return !(tab.isPrivate || workspace.isPrivate) || model.opensIntoPrivate
+  }
+
+  /// The open page whose title is what's typed, whole ("page two" → the tour's Page two): the first top row, above Go
+  /// to and Search, so ⏎ goes to it and the engine's completion ("page two publishing") never takes ⏎ from it
+  /// (typing an open page's name and pressing Return goes to that page). A title only starting alike stays
+  /// with the pages. `pages` best first: of two pages so titled, the better one.
+  private func openPageNamed(in pages: [(hit: LazySearchSnapshot.TopHit, score: Int, switchTo: Bool, bySite: Bool)])
+    -> LazySearchOption? {
+    func words(_ title: String) -> String { title.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+    let typed = words(text)
+    guard typed.count >= 2 else { return nil }
+    let hit = pages.first { page in page.hit.tab.map(canJump) == true && words(page.hit.title) == typed }?.hit
+    return hit.map { topHitOption($0, section: "Jump") }
   }
 
   private func searchSection() -> LazySearchSection {
