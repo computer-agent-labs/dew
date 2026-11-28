@@ -215,11 +215,12 @@ extension EngineSuites {
       ctx.expectEqual(try await ctx.js(br.handle, "window.__result.loadedAt").double, loadedAt, "shown again without a reload")
     }
 
-    // loading again started before the new document committed, and the top was measured on the
-    // empty document left in a shared renderer. Hidden longer than a measurement is kept (60 s), shown again, the page
-    // wants a new one at once; its server answers 4 s later.
+    // Loading again can start before the new document commits: the top must not be measured on the empty document
+    // left in a shared renderer. Hidden longer than a measurement is kept (60 s; 2 s here by the engine's
+    // test setting, and past the 5 s a fresh one stands), shown again, the page wants a new one at once; its server
+    // answers 4 s later.
     s.test("discard: while a freed page loads again slowly, nothing is measured from the empty document; its colours come back",
-           timeout: 180, requires: web) { ctx in
+           timeout: 90, requires: web) { ctx in
       try ctx.requirePageDiscard()
       let f = try ctx.unwrap(ctx.fixtures, "fixtures")
       let red = try ctx.ownSiteFixture("/theme?meta=ff0000&top=ff0000&bg=ffffff&title=Red")
@@ -241,7 +242,13 @@ extension EngineSuites {
       br.handle.setVisible(false)
       try await ctx.waitForJS(br.handle, "document.visibilityState === 'hidden'", timeout: 5)
       try ctx.require(br.handle.discard(), "freed")
-      await ctx.sleep(62)
+      // Past both times a measurement still stands when the page shows again, so showing it asks for a new one: the
+      // reuse window (60 s in use, 2 s here) and a top measured under 5 s ago (`kTopSampleDynamicRefresh`, which
+      // `acceptedMeasurementStandsForShow` keeps). At 3 s the second could still stand, the show would ask for nothing,
+      // and "nothing is measured before the commit" would pass with nothing to catch.
+      setenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR", "2", 1)
+      ctx.onCleanup { unsetenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR") }
+      await ctx.sleep(6)
       _ = await f.get("/__next", ["path": "/theme", "delay": "4000"])
       let serial = br.state.topEdgeSample?.serial ?? 0
       br.handle.setVisible(true)

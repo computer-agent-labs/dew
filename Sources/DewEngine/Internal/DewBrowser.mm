@@ -55,7 +55,12 @@ static constexpr double kTopSampleInputSettle = 0.5;
 static constexpr double kTopSampleInputStale = 1.5;
 // An accepted measurement is reused (no capture on getting back to the top, showing the page again) for this long when
 // the page's top has nothing that can change its pixels without changing its styles; then it is verified once.
-static constexpr double kTopSampleReuseFor = 60;
+// `DEW_ENGINE_TOP_SAMPLE_REUSE_FOR` (seconds): tests set it, read each time (a test sets it while it runs); unset in use.
+static double TopSampleReuseForSeconds() {
+  const char* v = getenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR");
+  const double s = v ? atof(v) : 0;
+  return s > 0 ? s : 60;
+}
 // A top that can (images, video, canvas, animations): verified this often while the page is shown at its top.
 static constexpr double kTopSampleDynamicRefresh = 5;
 // Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
@@ -5998,7 +6003,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 // there that can change pixels without changing styles (then and now), same width and zoom, and recent enough.
 - (BOOL)acceptedMeasurementStands {
   return _topEdgeSampled && !_topEdgeProvisional && _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
-         _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < kTopSampleReuseFor &&
+         _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < TopSampleReuseForSeconds() &&
          fabs(_hostView.bounds.size.width - _topEdgeWidth) < 0.5 && fabs(_zoomLevel - _topEdgeZoom) <= 0.0001 &&
          (_hostView.window.backingScaleFactor ?: 1) == _acceptedBacking && _scrollbarGutter == _acceptedGutter;
 }
