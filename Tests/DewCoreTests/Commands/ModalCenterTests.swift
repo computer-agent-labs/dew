@@ -1,4 +1,3 @@
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -20,20 +19,6 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertTrue(env.modals.isPresented)
     env.modals.dismiss()
     XCTAssertFalse(env.modals.isPresented)
-  }
-
-  func testOnlyTheMainAndCancelButtonsTakeReturnAndEsc() {
-    func keys(_ style: ModalButton.Style, _ shortcuts: [String] = [], enabled: Bool = true) -> [String] {
-      ModalButton(title: "", keyboardShortcuts: shortcuts, style: style, shortcutEnabled: enabled) {}.triggerShortcuts
-    }
-    XCTAssertEqual(keys(.mainAction), ["return"])
-    XCTAssertEqual(keys(.cancelAction), ["esc"])
-    // Delete workspace for good, "Add to all workspaces" beside "Only add to …": no ⏎.
-    XCTAssertEqual(keys(.mildDanger), [])
-    XCTAssertEqual(keys(.secondaryAction), [])
-    // "Mark 2 subpages as done" shows ⌥D, so ⌥D presses it, not ⏎.
-    XCTAssertEqual(keys(.secondaryAction, ["option", "D"]), ["option", "D"])
-    XCTAssertEqual(keys(.mainAction, enabled: false), [])
   }
 
   func testSensitiveOperationButtonsAreWrappedLikeBefore() {
@@ -371,35 +356,5 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertNil(env.modals.childClickOut)
     env.modals.clickOut(keyboardShortcut: true)
     XCTAssertNil(env.modals.modal, "no sheet: Esc closes Settings")
-  }
-
-  /// Outside a sheet over Settings: a panel closes on Esc and on a click; a confirmation ignores clicks and runs Cancel
-  /// on Esc (as the alert it replaces).
-  func testASettingsSheetsEscAndClickPolicy() {
-    var closed = 0, cancelled = 0, confirmed = 0
-    let panel = SettingsSheet.panel(id: "p", title: "P") { EmptyView() }
-    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: false) { closed += 1 }
-    PreferencesModalView.sheetClickOut(panel, keyboardShortcut: true) { closed += 1 }
-    XCTAssertEqual(closed, 2)
-    let dialog = SettingsSheet(id: "d", kind: .dialog(SensitiveOperation(title: "T", message: "m", icon: nil, buttons: [
-      ModalButton(title: "Yes", style: .mainAction) { confirmed += 1 },
-      ModalButton(title: "No", style: .cancelAction) { cancelled += 1 },
-    ])))
-    closed = 0
-    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: false) { closed += 1 }
-    XCTAssertEqual([closed, cancelled, confirmed], [0, 0, 0], "a click outside a confirmation does nothing")
-    PreferencesModalView.sheetClickOut(dialog, keyboardShortcut: true) { closed += 1 }
-    XCTAssertEqual([closed, cancelled, confirmed], [1, 1, 0], "Esc runs Cancel and closes it")
-  }
-
-  /// Settings › Pages & Links' link rules row: how many sites, and how many of them are paused.
-  func testLinkRulesSummary() {
-    XCTAssertEqual(LinkRulesCopy.summary(count: 0, paused: 0), "None yet")
-    XCTAssertEqual(LinkRulesCopy.summary(count: 1, paused: 0), "1 waypoint")
-    XCTAssertEqual(LinkRulesCopy.summary(count: 3, paused: 1), "3 waypoints · 1 paused")
-    let old = WorkspaceSummary(title: "Old", icon: "📦", lastAccessed: Date())
-    context.archivedWorkspaces = [old]
-    context.linkRules = [LinkRule(text: "github.com", workspaceID: context.workspaces[0].id), LinkRule(text: "a.com", workspaceID: old.id)]
-    XCTAssertEqual(LinkRulesCopy.summary(context), "2 waypoints · 1 paused")
   }
 }

@@ -549,9 +549,10 @@ final class TwinModalLayer: NSView {
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
     let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal || content is any WideModal
-    let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
+    // A skinny card may widen to hold its buttons' row or its title (`TwinModalButtonRow`): the card's own width.
+    let width = (content as? TwinPromptCard)?.cardWidth ?? (wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
       : content is TwinPreferences || content is TwinG3Modal || content is TwinSyncBrowserModalView ? content.fittingSize.width
-      : dimensions.width.map { min($0, bounds.width) } ?? 480
+      : dimensions.width.map { min($0, bounds.width) } ?? 480)
     let height: CGFloat
     if let search = content as? TwinLazySearch {
       if search.frame.width != width { search.frame.size.width = width; search.layoutSubtreeIfNeeded() }
@@ -882,7 +883,7 @@ enum TwinCommandDialogs {
       } else {
         action = button.action
       }
-      return TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
+      return TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled, isEnabled: button.isEnabled,
                                    icon: button.icon, alsoTagged: "modal.button.\(button.title)", action: action)
     }
   }
@@ -1019,9 +1020,10 @@ enum TwinCommandDialogs {
                                                          dewAgentChats: env.context.dewAgentRunningChatCount), buttons: [],
                             keyRowAlways: false, emptyButtonRow: true, identifier: "modal.dialog")
     case .setSearchEngine(let engine):
-      return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.icon,
+      return TwinPromptCard(app: app, title: "Change default search engine", iconSpec: engine.logoIcon,
                             text: "Set **\(engine.name)** as your default search engine?", buttons: buttons([
-                              ModalButton(title: "Use \(engine.name) as default!", style: .mainAction) { [env] in
+                              // The title already says default.
+                              ModalButton(title: "Use \(engine.name)", style: .mainAction) { [env] in
                                 env.settings.settings.preferredSearchEngine = engine
                                 env.modals.dismiss()
                               },

@@ -217,31 +217,39 @@ struct ReportSheetView: View {
   }
 
   /// Send (⌘↩, it's a text field: ↩ is a new line) and Cancel (esc), as every modal's buttons are drawn
-  /// (`ModalActionButtonView`): together on the left, their keycaps after the title.
+  /// (`ModalActionButtonView`): in the modals' row against the right edge, 2 pt out, Send rightmost (`ModalButtonRow`);
+  /// together on the left, their keycaps after the title, when it doesn't fit.
   @ViewBuilder private var buttons: some View {
     if !signedIn {
       Text("What you wrote stays here until you sign in.").font(.callout).foregroundStyle(.secondary)
     }
-    HStack(spacing: 8) {
-      if signedIn {
-        ModalActionButtonView(button: ModalButton(title: waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
-                                                  style: .mainAction) { send() }, skinny: false)
-          .disabled(!canSend)
-          .accessibilityIdentifier("report.send")
-          .e2eFrame("report.send")
-          .e2eFrame(waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
-      } else {
-        ModalActionButtonView(button: ModalButton(title: "Sign in to send", style: .mainAction, shortcutEnabled: false) {
-          env?.modals.present(.signIn)
-        }, skinny: false)
-        .accessibilityIdentifier("report.signIn")
+    ViewThatFits(in: .horizontal) {
+      ModalButtonRow(roles: [.mainAction, .cancelAction], outset: 2) { sheetButtons(inRow: true) }
+      HStack(spacing: 8) {
+        sheetButtons(inRow: false)
+        Spacer()
       }
-      ModalActionButtonView(button: ModalButton(title: "Cancel", style: .cancelAction) { env?.modals.dismiss() }, skinny: false)
-        .accessibilityIdentifier("report.cancel")
-        .e2eFrame("report.cancel")
-      Spacer()
+      .padding(.leading, -2)
     }
-    .padding(.leading, -2)
+  }
+
+  @ViewBuilder private func sheetButtons(inRow: Bool) -> some View {
+    if signedIn {
+      ModalActionButtonView(button: ModalButton(title: waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send", keyboardShortcuts: ["command", "return"],
+                                                style: .mainAction) { send() }, skinny: false, inRow: inRow)
+        .disabled(!canSend)
+        .accessibilityIdentifier("report.send")
+        .e2eFrame("report.send")
+        .e2eFrame(waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
+    } else {
+      ModalActionButtonView(button: ModalButton(title: "Sign in to send", style: .mainAction, shortcutEnabled: false) {
+        env?.modals.present(.signIn)
+      }, skinny: false, inRow: inRow)
+      .accessibilityIdentifier("report.signIn")
+    }
+    ModalActionButtonView(button: ModalButton(title: "Cancel", style: .cancelAction) { env?.modals.dismiss() }, skinny: false, inRow: inRow)
+      .accessibilityIdentifier("report.cancel")
+      .e2eFrame("report.cancel")
   }
 
   private func load() {
@@ -393,19 +401,31 @@ struct ReportsModalView: View {
             .foregroundStyle(.secondary)
             .accessibilityIdentifier("reports.empty")
         }
-        HStack(spacing: 8) {
-          Button("Report a problem") { env?.modals.present(.report(ReportRequest(kind: .problem))) }
-            .buttonStyle(ActionButtonStyle(.secondaryAction))
-          Button("Suggest an idea") { env?.modals.present(.report(ReportRequest(kind: .idea))) }
-            .buttonStyle(ActionButtonStyle(.secondaryAction))
-          Spacer()
-          Button("Done") { env?.modals.dismiss() }
-            .buttonStyle(ActionButtonStyle(.cancelAction))
-            .keyboardShortcut(.cancelAction)
+        // The modals' row against the right edge (`ModalButtonRow`), Done with the cancels; as before when it doesn't fit.
+        ViewThatFits(in: .horizontal) {
+          ModalButtonRow(roles: [.secondaryAction, .secondaryAction, .cancelAction]) { listButtons(inRow: true) }
+          HStack(spacing: 8) { listButtons(inRow: false) }
         }
       }
     }
     .accessibilityIdentifier("reports.list")
+  }
+
+  /// `inRow`: in the modals' row (`ModalButtonRow`), each as wide as the row gives it, its title 15 pt in; else side by
+  /// side from the left, Done at the far end.
+  @ViewBuilder private func listButtons(inRow: Bool) -> some View {
+    Button { env?.modals.present(.report(ReportRequest(kind: .problem))) } label: { rowTitle("Report a problem", inRow: inRow) }
+      .buttonStyle(ModalKeyButtonStyle(.secondaryAction))
+    Button { env?.modals.present(.report(ReportRequest(kind: .idea))) } label: { rowTitle("Suggest an idea", inRow: inRow) }
+      .buttonStyle(ModalKeyButtonStyle(.secondaryAction))
+    if !inRow { Spacer() }
+    Button { env?.modals.dismiss() } label: { rowTitle("Done", inRow: inRow) }
+      .buttonStyle(ModalKeyButtonStyle(.cancelAction))
+      .keyboardShortcut(.cancelAction)
+  }
+
+  private func rowTitle(_ title: String, inRow: Bool) -> some View {
+    Text(title).frame(maxWidth: inRow ? .infinity : nil, alignment: .leading)
   }
 }
 
@@ -478,11 +498,11 @@ private struct ReportThreadView: View {
         if let error { Text(error).font(.callout).foregroundColor(.alert).accessibilityIdentifier("report.thread.error") }
         HStack {
           Button("‹ Your reports") { back() }
-            .buttonStyle(ActionButtonStyle(.secondaryAction))
+            .buttonStyle(ModalKeyButtonStyle(.secondaryAction))
             .accessibilityIdentifier("report.thread.back")
           Spacer()
           Button("Done") { env?.modals.dismiss() }
-            .buttonStyle(ActionButtonStyle(.cancelAction))
+            .buttonStyle(ModalKeyButtonStyle(.cancelAction))
             .keyboardShortcut(.cancelAction)
         }
       }
@@ -522,7 +542,7 @@ private struct ReportThreadView: View {
         .onSubmit { send() }
         .accessibilityIdentifier("report.thread.reply")
       Button(sending ? "Sending…" : "Send") { send() }
-        .buttonStyle(ActionButtonStyle(.mainAction))
+        .buttonStyle(ModalKeyButtonStyle(.mainAction))
         .disabled(sending || trimmed.isEmpty || DewReportLimits.length(trimmed) > DewReportLimits.reply)
         .accessibilityIdentifier("report.thread.send")
     }

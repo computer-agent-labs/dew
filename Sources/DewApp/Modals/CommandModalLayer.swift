@@ -807,9 +807,10 @@ struct CommandModalContent: View {
                       keyboardShortcuts: ["command", "Q"])
 
     case .setSearchEngine(let engine):
-      ModalDialogView(title: "Change default search engine", icon: engine.icon, text: "Set **\(engine.name)** as your default search engine?",
+      ModalDialogView(title: "Change default search engine", icon: engine.logoIcon, text: "Set **\(engine.name)** as your default search engine?",
                       buttons: [
-                        ModalButton(title: "Use \(engine.name) as default!", style: .mainAction) { [env] in
+                        // The title already says default.
+                        ModalButton(title: "Use \(engine.name)", style: .mainAction) { [env] in
                           env.settings.settings.preferredSearchEngine = engine
                           env.modals.dismiss()
                         },
