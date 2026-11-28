@@ -209,15 +209,19 @@ final class PageCardsLayerView: NSView {
     return PageCards.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: layer.keysBlocked)
   }
 
-  /// A quick click that began outside a page's card and goes on over one (the click that opened its alert, then more at
-  /// the same spot) reaches the card as a first click: AppKit sends a double or triple click's later clicks to the view
-  /// its first click hit, here the page under the card, blocked on its alert. Clicks that begin on a card are its own.
+  /// A quick click that goes on over a page's card from another view (the page's button that opened its alert, or an
+  /// earlier alert's card, gone) reaches the card as a first click: AppKit sends a double or triple click's later clicks
+  /// to the view its first click hit, here the page under the card, blocked on its alert, or a card no longer shown.
+  /// Clicks that begin on the card shown (a double click in its field) are its own.
   static func asFirstClick(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
     switch event.type {
     case .leftMouseDown:
       if event.timestamp == madeAt, event.clickCount == 1 { return nil }
-      guard event.clickCount > 1 else { beganOutside = cardLayer(at: event, in: window) == nil; return nil }
-      guard beganOutside, cardLayer(at: event, in: window) != nil else { return nil }
+      let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
+      guard event.clickCount > 1 else { firstHit = hit; return nil }
+      guard let hit, containing(hit) != nil else { return nil }
+      if let first = firstHit, first.window === window,
+         hit === first || hit.isDescendant(of: first) || first.isDescendant(of: hit) { return nil }
       upAsFirst = true
       return firstClick(event)
     case .leftMouseUp where upAsFirst:
@@ -228,13 +232,10 @@ final class PageCardsLayerView: NSView {
     }
   }
 
-  private static var beganOutside = false
+  /// What the click sequence's first click hit (AppKit's target for its later clicks).
+  private static weak var firstHit: NSView?
   private static var upAsFirst = false
   private static var madeAt: TimeInterval = -1
-
-  private static func cardLayer(at event: NSEvent, in window: NSWindow) -> PageCardsLayerView? {
-    window.contentView?.superview?.hitTest(event.locationInWindow).flatMap(containing)
-  }
 
   private static func firstClick(_ event: NSEvent) -> NSEvent? {
     madeAt = event.timestamp
