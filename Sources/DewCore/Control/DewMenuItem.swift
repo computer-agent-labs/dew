@@ -28,11 +28,29 @@ public struct DewMenuItem {
   public var enabled = true
   public var role: DewMenuRole?
   public var kind: Kind
+  /// What the row stands for, apart from its words (a model's or a project's id): an open list whose rows keep their
+  /// words but stand for other things is made again. Native menus leave it out.
+  public var identity: String? = nil
 
   public static func button(_ title: String, subtitle: String? = nil, systemImage: String? = nil, image: NSImage? = nil, checked: Bool = false,
-                            enabled: Bool = true, role: DewMenuRole? = nil, action: @escaping @MainActor () -> Void) -> DewMenuItem {
+                            enabled: Bool = true, role: DewMenuRole? = nil, identity: String? = nil,
+                            action: @escaping @MainActor () -> Void) -> DewMenuItem {
     DewMenuItem(title: title, subtitle: subtitle, systemImage: systemImage, image: image, checked: checked, enabled: enabled, role: role,
-                kind: .action(action))
+                kind: .action(action), identity: identity)
+  }
+
+  /// What an open list of `items` shows and does: each row's identity, words, mark and state, its children's too; an
+  /// open list is made again only when this changes (`TwinT3MenuLabel`).
+  public static func signature(_ items: [DewMenuItem]) -> String {
+    items.map { item in
+      var out = "\(item.identity ?? "")|\(item.title)|\(item.subtitle ?? "")|\(item.checked)|\(item.enabled)"
+      switch item.kind {
+      case .submenu(let children), .section(let children): out += "[" + signature(children) + "]"
+      case .divider: out += "-"
+      case .action: break
+      }
+      return out
+    }.joined(separator: ";")
   }
 
   public static func menu(_ title: String, systemImage: String? = nil, enabled: Bool = true, _ items: [DewMenuItem]) -> DewMenuItem {
