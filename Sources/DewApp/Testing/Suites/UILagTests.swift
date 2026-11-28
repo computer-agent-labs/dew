@@ -557,67 +557,15 @@ extension UISuites {
       }
     }
 
-    // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
-    // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
-    // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
-    // own colour.
-    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
-           timeout: 720, requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
-      let restore = LagLayout.dock(app)
-      defer { restore() }
-      let (page, b) = try await LagPage.painted(ctx, d, w, "Grow", "rgb(28, 28, 32)")
-      try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
-        b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
-      }
-      // A busy page, as real heavy ones are: its main thread works 20 ms of every frame and 60 ms on each resize
-      // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
-      // page).
-      _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
-      ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
-      await ctx.sleep(0.5)
-      let container = try ctx.unwrap(page.superview, "page container")
-      let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
-      let grows: [(String, () async -> Void, () async -> Void)] = [
-        ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
-         { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
-        ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
-      ]
-      var events = 0, sampled = 0, frames = 0
-      var light: [String: Int] = [:]
-      var seen: [String] = []
-      // 150 growths: the base build showed white in about 2 in 100 (a run of 60 caught it in 2 of 6), so a run without
-      // the fix fails with ~95 % odds.
-      for round in 1...75 {
-        for (label, grow, back) in grows {
-          let card = container.convert(container.bounds, to: nil)
-          // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
-          let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-          let sampler = E2EScreenSampler(window: w, rect: strip)
-          await ctx.sleep(0.05)
-          await grow()
-          await ctx.sleep(0.7)
-          let samples = sampler?.stop() ?? []
-          events += 1
-          if !samples.isEmpty { sampled += 1 }
-          frames += samples.count
-          // White, or anything well lighter than the page's rgb(28, 28, 32).
-          let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }
-          if !bright.isEmpty {
-            light[label, default: 0] += 1
-            if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
-          }
-          await back()
-          await ctx.sleep(0.7)
-        }
-      }
-      let total = light.values.reduce(0, +)
-      ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
-              + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
-      ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
-      ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
+    // Follow-up to the test above: what shows where a dark busy page grows is its own colour
+    // (`darkBusyPageGrows`, below).
+    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (25 rounds)",
+           timeout: 300, requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
+      // 50 growths: the base build showed white in about 2 in 100 (a run of 60 caught it in 2 of 6), so one run without
+      // the fix fails with about 64 % odds, and two in a row over 85 %; a return of the white shows within a run or two.
+      // The colour behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
+      // `lag-soak`, run by name.
+      try await Self.darkBusyPageGrows(ctx, rounds: 25)
     }
 
     // The colour behind the page (what the strip shows until Chromium paints it) is the page's canvas: the root's
@@ -927,6 +875,83 @@ enum LagStats {
   static func describe(_ v: [Double]) -> String {
     guard let lo = v.min(), let hi = v.max() else { return "n=0" }
     return String(format: "median %.0f ms [%.0f–%.0f], n=%d", median(v), lo, hi, v.count)
+  }
+}
+
+/// The 150-growth soak of `ui/lag: where a dark busy page grows…` (75 rounds), run only when named (`lag-soak`): for PRs
+/// that touch page resizing or the colour behind the page. A build without the fix fails it with about 95 % odds; the
+/// routine spec takes 25 rounds of the same body.
+final class UILagSoakSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("lag-soak", explicitOnly: true) { s in
+      s.summary = "A dark busy page grown 150 times (sidebar hiding, focus mode on): never a white frame where it grows (soak)."
+      s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
+             timeout: 720, requires: [.shellDriver, .fixtures, .foreground, .realEngine, .inProcessGPU]) { ctx in
+        try await UISuites.darkBusyPageGrows(ctx, rounds: 75)
+      }
+    }]
+  }
+}
+
+extension UISuites {
+  /// Follow-up to the page-resize lag tests: growing, the page is resized once at the start and Chromium
+  /// paints the strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame
+  /// there. On a dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is
+  /// the page's own colour. `rounds` of growing each way: 25 in the routine spec, 75 in `lag-soak`.
+  @MainActor static func darkBusyPageGrows(_ ctx: E2EContext, rounds: Int) async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+    let restore = LagLayout.dock(app)
+    defer { restore() }
+    let (page, b) = try await LagPage.painted(ctx, d, w, "Grow", "rgb(28, 28, 32)")
+    try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
+      b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
+    }
+    // A busy page, as real heavy ones are: its main thread works 20 ms of every frame and 60 ms on each resize
+    // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
+    // page).
+    _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
+    ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
+    await ctx.sleep(0.5)
+    let container = try ctx.unwrap(page.superview, "page container")
+    let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
+    let grows: [(String, () async -> Void, () async -> Void)] = [
+      ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+       { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
+      ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
+    ]
+    var events = 0, sampled = 0, frames = 0
+    var light: [String: Int] = [:]
+    var seen: [String] = []
+    for round in 1...rounds {
+      for (label, grow, back) in grows {
+        let card = container.convert(container.bounds, to: nil)
+        // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
+        let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
+        let sampler = E2EScreenSampler(window: w, rect: strip)
+        await ctx.sleep(0.05)
+        await grow()
+        await ctx.sleep(0.7)
+        let samples = sampler?.stop() ?? []
+        events += 1
+        if !samples.isEmpty { sampled += 1 }
+        frames += samples.count
+        // White, or anything well lighter than the page's rgb(28, 28, 32).
+        let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }
+        if !bright.isEmpty {
+          light[label, default: 0] += 1
+          if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
+        }
+        await back()
+        await ctx.sleep(0.7)
+      }
+    }
+    let total = light.values.reduce(0, +)
+    ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
+            + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
+    ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
+    ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
   }
 }
 
