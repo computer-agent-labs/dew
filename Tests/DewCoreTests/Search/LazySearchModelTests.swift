@@ -382,7 +382,8 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertTrue(isSearch(model.selectedOption), "Search under Go to: \(String(describing: model.selectedOption))")
 
     // Search, Ask Dew and one page: the page closed, the highlight would fall back onto Ask Dew.
-    let page = TabSummary(workspaceID: context.workspaces[1].id, title: "Zqxwv plans", url: URL(string: "https://zqxwv.example/plans"),
+    // (Its title not typed whole: a page so named would lead the top rows.)
+    let page = TabSummary(workspaceID: context.workspaces[1].id, title: "Zqxwv plans for 2027", url: URL(string: "https://zqxwv.example/plans"),
                           lastAccessed: Date())
     context.tabs.append(page)
     let search = makeModel()
