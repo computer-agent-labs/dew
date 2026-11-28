@@ -1806,6 +1806,8 @@ final class TwinTabRow: NSView {
     threadMark?.isHidden = !showsMark
     if showsMark, let mark = threadMark {
       mark.show(tabID: tab.id, folderID: nil)
+      // The name and "On <Mac>" share the title's room less the gap between them (another Mac's thread).
+      mark.sharedRoom = max(0, title.frame.width - 2 - 8)
       let width = mark.markWidth
       mark.frame = CGRect(x: title.frame.maxX - width, y: pillRect.minY, width: width, height: pillRect.height)
       // The HStack's Spacer and its spacing before the mark.
