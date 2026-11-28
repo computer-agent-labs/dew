@@ -131,8 +131,16 @@ test-changed:
 
 UV ?= uv
 
+ifeq ($(E2E),off)
+e2e:
+	@echo 'make e2e needs the test harness. Remove E2E=off.' >&2; exit 2
+else ifneq ($(filter $(CONFIG),Debug ReleaseE2E),$(CONFIG))
+e2e:
+	@echo 'make e2e needs CONFIG=Debug or CONFIG=ReleaseE2E.' >&2; exit 2
+else
 e2e: build
-	scripts/run-e2e.sh
+	scripts/run-e2e.sh --app "$(APP)"
+endif
 
 # Perf builds ReleaseE2E, Release with the test harness compiled in (project.yml, `configs:`).
 perf:
