@@ -42,6 +42,7 @@
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
+#define DEW_MSG_NO_DEW "dew.nodew"         // browser → frame [site(string), browser(int)]: "Run this page without Dew"'s site for that page, "" off (developer mode)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
@@ -174,6 +175,10 @@ bool PasskeyDialogSupported();
 // Chromium patch 0052 (`dew_extension_private_pages_v1`): extensions allowed in incognito see private pages through
 // Chrome's tabs and windows APIs. False without it: a popup on a private page gets a stand-in for it.
 bool ExtensionsSeePrivatePages();
+// Developer mode's "Run this page without Dew": the pages it's on for now, as a renderer's launch switch takes them
+// ("<cef browser id>:<site>;…", "" for none), so a renderer started after it was turned on knows from its start.
+std::string NoDewSitesSwitchValue();
+constexpr char kNoDewSitesSwitch[] = "dew-no-dew-sites";
 // Whether `identifier` is allowed in incognito, and active, in the separate profile `profileID`, as its last allow
 // (`allowExtensionInIncognito:inIsolatedProfile:`) found it. False until one ran, and when it couldn't tell.
 bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier);
@@ -627,6 +632,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)setEmptySpare:(BOOL)emptySpare;
 - (BOOL)needsSpeculativePreloadSync;
 - (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame;
+/// "Run this page without Dew"'s site of now (`runsWithoutDewSite`, "" when off) to `frame`'s renderer, or to every
+/// frame's when nil: at frame creation and attach once it was ever on, and on each change.
+- (void)sendRunsWithoutDewToFrame:(CefRefPtr<CefFrame>)frame;
+/// A main document of `url` committed: another site's ends "Run this page without Dew".
+- (void)mainDocumentCommittedForNoDew:(NSURL*)url;
 /// Adopts a popup BrowserView created by Chromium (keeps window.opener).
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).

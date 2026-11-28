@@ -61,6 +61,9 @@ constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
 constexpr char kMsgPageWidthFit[] = "dew.pageWidthFit";
+// Developer mode's "Run this page without Dew" [site]: the site (registrable domain) whose documents get nothing of
+// Dew's in this page, "" when off (`RunsWithoutDew`). Sent at frame creation and attach, and when it changes.
+constexpr char kMsgNoDew[] = "dew.nodew";
 
 // Visible text sample (capped at 4000 chars) matching DewAgentRewriteScripts.pageText for Translator language detection
 // without attaching a DevTools session / V8 Inspector to the renderer process.
@@ -728,6 +731,32 @@ struct BrowserData {
   // Last `kMsgNativeFormSignal` diagnostic string reported for this browser (dedupes per-navigation IPC).
   std::string last_nfs_report;
 };
+
+// The lowercase host of `url` without a trailing dot ("" for none).
+std::string HostOfURL(const std::string& url) {
+  CefURLParts parts;
+  if (url.empty() || !CefParseURL(url, parts)) {
+    return "";
+  }
+  std::string host = CefString(&parts.host).ToString();
+  for (char& ch : host) {
+    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+  }
+  while (!host.empty() && host.back() == '.') {
+    host.pop_back();
+  }
+  return host;
+}
+
+// `host` is `site` or one of its subdomains.
+bool HostInSite(const std::string& host, const std::string& site) {
+  if (host.empty() || site.empty()) {
+    return false;
+  }
+  return host == site ||
+         (host.size() > site.size() && host.compare(host.size() - site.size(), site.size(), site) == 0 &&
+          host[host.size() - site.size() - 1] == '.');
+}
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
   std::vector<UserScript> out;
@@ -3875,7 +3904,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (frame) {
       context_created_.erase(frame->GetIdentifier().ToString());
     }
-    if (frame && NativePasskeyGateActive()) {
+    // Developer mode's "Run this page without Dew": no passkey stand-ins and no spare's notification mute here either
+    // (OnContextCreated and SetUpDocument skip the rest).
+    const bool without_dew = frame && browser && RunsWithoutDewAtLoadStart(browser, frame);
+    if (without_dew) {
+      // nothing of Dew's in this document
+    } else if (frame && NativePasskeyGateActive()) {
       // With patch 0049 enforcing the passkey gate natively inside Blink, skip creating eager V8 contexts for
       // script-free subframes (e.g. ads/trackers/blank iframes). Still realize the main-world context for main frames
       // (1 per tab, for color/media/edit/content observers and Tweaks) and for subframes matched by a non-deferred user
@@ -3953,7 +3987,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         }
       }
     }
-    if (browser && frame) {
+    if (browser && frame && !without_dew) {
       auto bit = browsers_.find(browser->GetIdentifier());
       if (bit != browsers_.end() && bit->second.speculative_preload == 1) {
         const std::string url = frame->GetURL().ToString();
@@ -3982,6 +4016,23 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
     if (command_line && command_line->HasSwitch(kMainFrameFullRateSwitch)) {
       SetMainFrameFullRate(command_line->GetSwitchValue(kMainFrameFullRateSwitch).ToString() == "1");
+    }
+    // Developer mode's pages without Dew when this renderer started ("<id>:<site>;…").
+    if (command_line && command_line->HasSwitch("dew-no-dew-sites")) {
+      const std::string list = command_line->GetSwitchValue("dew-no-dew-sites").ToString();
+      size_t start = 0;
+      while (start < list.size()) {
+        size_t end = list.find(';', start);
+        const std::string item = list.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        const size_t colon = item.find(':');
+        if (colon != std::string::npos && colon > 0) {
+          no_dew_sites_[atoi(item.substr(0, colon).c_str())] = item.substr(colon + 1);
+        }
+        if (end == std::string::npos) {
+          break;
+        }
+        start = end + 1;
+      }
     }
   }
 
@@ -4102,6 +4153,11 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     const std::string frame_key = frame->GetIdentifier().ToString();
     context_created_[frame_key] = context;
+    // Developer mode's "Run this page without Dew": nothing of Dew's in this document (no window.dew, passkey stand-ins,
+    // observers or user scripts), as in a plain Chromium.
+    if (RunsWithoutDew(browser, frame, context)) {
+      return;
+    }
     CefRefPtr<CefV8Value> global = context->GetGlobal();
     const std::string url = frame->GetURL().ToString();
     // For http(s):// documents OnLoadStart runs right before page scripts, after Blink installs secure-context
@@ -4189,10 +4245,71 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
 
   static bool IsInitialEmptyURL(const std::string& url) { return url.empty() || url == "about:blank"; }
 
+  // Developer mode's "Run this page without Dew" (`kMsgNoDew`): the page's site, "" when it's off. Kept for the
+  // process's life, not with the page's objects here: a page whose last frame left this renderer and comes back (its
+  // next document's frame) still has it, before any message for that frame could arrive.
+  const std::string& NoDewSite(CefRefPtr<CefBrowser> browser) {
+    static const std::string kNone;
+    auto it = browser ? no_dew_sites_.find(browser->GetIdentifier()) : no_dew_sites_.end();
+    return it == no_dew_sites_.end() ? kNone : it->second;
+  }
+  std::map<int, std::string> no_dew_sites_;
+
+  // This document of the page gets nothing of Dew's: the page runs without Dew and the document's top-level site is the
+  // one it holds for. The top level is the main frame's document: this frame's own address for the main frame, else
+  // the main frame's when it's in this process, else the top origin Blink gives the frame (`location.ancestorOrigins`,
+  // which an out-of-process frame has). So a frame told the site before a navigation to another site left it (a
+  // new site's renderer is told at its frame's creation, the navigation's end only later) still sets up that site's
+  // documents. A main frame's initial empty document in such a page gets nothing either.
+  bool RunsWithoutDew(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    const std::string& site = NoDewSite(browser);
+    if (site.empty() || !frame) {
+      return false;
+    }
+    if (frame->IsMain()) {
+      const std::string url = frame->GetURL().ToString();
+      return IsInitialEmptyURL(url) || HostInSite(HostOfURL(url), site);
+    }
+    std::string top;
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    if (main && main->IsValid()) {
+      top = main->GetURL().ToString();
+    }
+    if (top.empty() && context && context->IsValid()) {
+      CefRefPtr<CefV8Value> ret;
+      CefRefPtr<CefV8Exception> exc;
+      if (context->Eval("(()=>{try{const a=location.ancestorOrigins;return a&&a.length?a[a.length-1]:''}catch(e){return ''}})()",
+                        "", 1, ret, exc) &&
+          ret && ret->IsString()) {
+        top = ret->GetStringValue().ToString();
+      }
+    }
+    return HostInSite(HostOfURL(top), site);
+  }
+
+  // The same at a document's load start, where no context is made for it: the main frame by its address, any other
+  // frame of such a page as the main frame's (or as without Dew when that's in another process: its context's setup,
+  // made later, decides by its top origin).
+  bool RunsWithoutDewAtLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+    const std::string& site = NoDewSite(browser);
+    if (site.empty()) {
+      return false;
+    }
+    if (frame->IsMain()) {
+      return HostInSite(HostOfURL(frame->GetURL().ToString()), site);
+    }
+    CefRefPtr<CefFrame> main = browser->GetMainFrame();
+    const std::string top = main && main->IsValid() ? main->GetURL().ToString() : "";
+    return top.empty() || HostInSite(HostOfURL(top), site);
+  }
+
   // A main world's per-document part: observers, print hold, the content-loaded report, the frame's bootstrap and the
   // user scripts, for the frame's document of now.
   void SetUpDocument(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context,
                      CefRefPtr<Bridge> bridge) {
+    if (RunsWithoutDew(browser, frame, context)) {
+      return;
+    }
     const std::string frame_key = frame->GetIdentifier().ToString();
     const std::string url = frame->GetURL().ToString();
     const bool is_main = frame->IsMain();
@@ -4352,7 +4469,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     const std::string key = frame->GetIdentifier().ToString();
     if (NativePasskeyGateActive() && !frame->IsMain() && editable && node && node->IsFormControlElement() &&
-        context_created_.find(key) == context_created_.end()) {
+        context_created_.find(key) == context_created_.end() && NoDewSite(browser).empty()) {
       // A script-free subframe skipped eager V8 context creation in OnLoadStart; realize it on first focus of a form
       // control, evaluate field scripts directly, and replay focusin so autofill/password popups open on the first click.
       eager_fields_on_context_created_.insert(key);
@@ -4446,6 +4563,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
       return true;
     }
+    if (name == kMsgNoDew) {
+      CefRefPtr<CefListValue> args = message->GetArgumentList();
+      const int id = args->GetSize() > 1 ? args->GetInt(1) : browser->GetIdentifier();
+      const std::string site = args->GetString(0).ToString();
+      if (site.empty()) {
+        no_dew_sites_.erase(id);
+      } else {
+        no_dew_sites_[id] = site;
+      }
+      return true;
+    }
     if (name == kMsgSpeculativePreload) {
       browsers_[browser->GetIdentifier()].speculative_preload = message->GetArgumentList()->GetBool(0) ? 1 : 0;
       return true;
@@ -4500,6 +4628,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       return true;
     }
     if (name == kMsgPageWidthFit && source_process == PID_BROWSER) {
+      // Developer mode's "Run this page without Dew": no width fit's script in the page (it fits nothing then).
+      if (frame && frame->IsMain() && RunsWithoutDewAtLoadStart(browser, frame)) {
+        CefRefPtr<CefListValue> args = message->GetArgumentList();
+        if (args && args->GetSize() >= 2 && args->GetInt(1)) {
+          SendWidthFit(frame, args->GetInt(0), args->GetInt(1));  // "not measured", as for a page without a context
+        }
+        return true;
+      }
       HandleWidthFit(frame, message->GetArgumentList());
       return true;
     }
@@ -4507,7 +4643,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       const int query = message->GetArgumentList()->GetInt(0);
       bool ok = false;
       std::string text;
-      if (frame->IsValid() && frame->IsMain()) {
+      // Without Dew (developer mode): no sample read in the page; the answer says none.
+      if (frame->IsValid() && frame->IsMain() && !RunsWithoutDewAtLoadStart(browser, frame)) {
         CefRefPtr<CefV8Context> ctx = frame->GetV8Context();
         if (ctx && ctx->IsValid() && ctx->Enter()) {
           CefRefPtr<CefV8Value> retval;

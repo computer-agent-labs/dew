@@ -771,6 +771,8 @@ public struct AccountDataUnavailableError: LocalizedError, Equatable, Sendable {
 public enum DewFlag: String, Sendable, CaseIterable {
   /// Settings › Advanced › "Classic sidebar" (`Preferences.classicSidebarShown`).
   case classicSidebar = "classic_sidebar"
+  /// Settings › Advanced › "Developer mode" (`Preferences.developerModeShown`): QA tools for testers.
+  case developer
 }
 
 extension DewAccount {

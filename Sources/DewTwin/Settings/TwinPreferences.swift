@@ -959,7 +959,7 @@ enum TwinGeneralPreferences {
     let pref = { (key: AppPreference) -> TwinSettings.Control in
       .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
     }
-    return TwinSettingsPage(app: app, id: "advanced") {
+    let page = TwinSettingsPage(app: app, id: "advanced") {
       [
         TwinSettings.Group(title: "Performance", footer: nil, rows: [
           TwinSettings.Row(title: "Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
@@ -1001,8 +1001,19 @@ enum TwinGeneralPreferences {
                            subtitle: "Streaming sites open in a WebKit page, like Safari, so their protected video plays. If it can't play there, Dew tries Chromium, then offers Safari or Chrome.",
                            control: pref(.playProtectedVideoWithWebKit)),
         ]),
-      ]
+      ] + (ctx.showsDeveloperMode ? [
+        // Developer mode (`DeveloperMode`): only where its switch shows (a dev build, or an account with the flag).
+        TwinSettings.Group(title: "Developer", footer: nil, rows: [
+          TwinSettings.Row(title: "Developer mode", subtitle: "Adds a Developer menu and command bar section with tools for testing pages and extensions.",
+                           control: pref(.developerMode)),
+        ]),
+      ] : [])
     }
+    // Opened for the switch (`settingsScrollTarget`, today's `SettingsScrollMark`): the page opens at Developer.
+    if env.settingsScrollTarget == "settings.developer-mode" {
+      page.opensScrolledTo = ("Developer", { env.settingsScrollTarget = nil })
+    }
+    return page
   }
 
   /// Settings › Pages & Links (`PagesAndLinksPreferencesView`): links from other apps (where they preview and go), hover

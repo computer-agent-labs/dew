@@ -340,7 +340,8 @@ public final class PageComebacks {
       let document = live.documentGeneration
       Task { @MainActor [weak self, weak tab, weak handle, weak comeback] in
         // A reload or navigation can end the wait with an error (its document went): that's no hand-over.
-        let drawn = (try? await handle?.evaluateJavaScript(Self.twoFrames)) == "1"
+        // Only asks whether the page drew: let through on a page that runs without Dew (developer mode).
+        let drawn = await DeveloperMode.$bypassesNoDewGate.withValue(true) { (try? await handle?.evaluateJavaScript(Self.twoFrames)) == "1" }
         guard let self, let tab, let comeback else { return }
         self.probing.remove(tab.id)
         guard tab.liveState.comeback === comeback, comeback.phase == .coming else { return }

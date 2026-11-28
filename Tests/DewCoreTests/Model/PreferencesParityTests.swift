@@ -92,6 +92,9 @@ final class PreferencesParityTests: XCTestCase {
   }
 
   func testEveryBoolPreferenceIsStoredUnderItsKeyAndReadBack() {
+    // Developer mode's switch shown, as Classic sidebar's is in tests (a relaunch below reads it again).
+    Preferences.developerModeShownDefault = true
+    defer { Preferences.developerModeShownDefault = false }
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
@@ -109,6 +112,7 @@ final class PreferencesParityTests: XCTestCase {
       .peekAppletLinks: K.peekAppletLinks, .peekLockedPageLinks: K.peekLockedPageLinks, .localProjects: K.localProjects,
       .localProjectsKeepServers: K.localProjectsKeepServers,
       .allowCommandLineControl: K.allowCommandLineControl, .suggestions: K.suggestions, .shareUsageStats: K.shareUsageStats,
+      .developerMode: K.developerMode,
     ]
     XCTAssertEqual(Set(keys.keys), Set(AppPreference.allCases), "every AppPreference has a key")
     // camelCase, one key each, none of the system's, and none the name a moved value comes from.
@@ -215,12 +219,44 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertFalse(Preferences.lockedSectionEnabled(in: defaults), "with the switch: the stored choice")
   }
 
-  func testRetiredLiquidGlassSettingsAreRemoved() {
-    defaults.set(false, forKey: "liquidGlass")
-    defaults.set(0.8, forKey: "liquidGlassTint")
+  /// Developer mode reads off without its switch (no flag, not a dev build) whatever is stored, and setting it does
+  /// nothing; with the switch it starts from the default (on in a dev build) and keeps what's set. It's this Mac's:
+  /// settings sync never carries it.
+  func testDeveloperModeOnlyWithTheSwitchAndNeverSynced() {
+    defer { Preferences.developerModeShownDefault = false; Preferences.developerModeDefault = false }
+    defaults.set(true, forKey: Preferences.Keys.developerMode)
+    let hidden = Preferences(defaults: defaults)
+    XCTAssertFalse(hidden.developerMode)
+    hidden.setBool(.developerMode, false)
+    XCTAssertEqual(defaults.object(forKey: Preferences.Keys.developerMode) as? Bool, true, "hidden: the stored choice stays")
+    hidden.developerModeShown = true
+    XCTAssertTrue(hidden.developerMode, "the switch shown: the choice it had")
+
+    defaults.removeObject(forKey: Preferences.Keys.developerMode)
+    Preferences.developerModeShownDefault = true
+    Preferences.developerModeDefault = true
+    let dev = Preferences(defaults: defaults)
+    XCTAssertTrue(dev.developerMode, "a dev build: on until turned off")
+    dev.developerMode = false
+    XCTAssertFalse(Preferences(defaults: defaults).developerMode, "turned off stays off")
+    XCTAssertFalse(LiveSyncRecords.syncedSwitches.contains(.developerMode))
+  }
+
+  func testDevBundleIDs() {
+    for id in ["com.dewbrowser.macos.dev", "com.dewbrowser.macos.appkit.dev", "com.dewbrowser.macos.dev.hiddendisplay"] {
+      XCTAssertTrue(DeveloperMode.isDevBundleID(id), id)
+    }
+    for id in ["com.dewbrowser.macos", "com.dewbrowser.macos.developer", nil] as [String?] {
+      XCTAssertFalse(DeveloperMode.isDevBundleID(id), id ?? "nil")
+    }
+  }
+
+  /// Settings that are gone: the Liquid Glass switch and slider, Glass Window Background.
+  func testRetiredSettingsAreRemoved() {
+    let retired: [String: Any] = ["liquidGlass": false, "liquidGlassTint": 0.8, "glassBackground": true]
+    for (key, value) in retired { defaults.set(value, forKey: key) }
     _ = Preferences(defaults: defaults)
-    XCTAssertNil(defaults.object(forKey: "liquidGlass"))
-    XCTAssertNil(defaults.object(forKey: "liquidGlassTint"))
+    for key in retired.keys { XCTAssertNil(defaults.object(forKey: key), key) }
   }
 
   func testNotificationSettingAndLanguageAreStoredAsStrings() {

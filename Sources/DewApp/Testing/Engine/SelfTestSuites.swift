@@ -2113,6 +2113,90 @@ extension SelfTestRunner {
     check("main-world-bridge-posts-once", got && msgs.count == 1 && msgs.first?.body == "main", "messages=\(msgs.map { "\($0.name):\($0.body) main=\($0.main)" })")
     tab.handle.close(force: true)
   }
+  // MARK: nodew (developer mode's "Run this page without Dew")
+
+  /// "Run this page without Dew" (`BrowserHandle.setRunsWithoutDew`): the page reloads with nothing of Dew's in its main
+  /// frame or a cross-site frame (no `window.dew`, the passkey stand-ins' getters native), its content still counts as
+  /// loaded, it holds across a same-site navigation, and a navigation to another site has Dew's scripts again.
+  func suiteNoDew() async {
+    // The checks read the page as developer mode's own tools do (a page without Dew refuses the app's script calls).
+    await DeveloperMode.$bypassesNoDewGate.withValue(true) { await noDewChecks() }
+  }
+
+  private func noDewChecks() async {
+    let tab = harness.newTab(url: fixture("crossorigin-frame.html"))
+    let h = tab.handle
+    _ = await waitLoaded(h)
+    let otherHost = altFixtures.host ?? "localhost"
+    // What the cross-site frame's main world has, posted up to the page (its own world, read from the main frame).
+    func frameDew() async -> String? {
+      _ = await eval(h, "window.__frameDew = null; window.addEventListener('message', e => { window.__frameDew = e.data; }); true")
+      for _ in 0..<20 {
+        _ = h.runScript("parent.postMessage('frame:' + typeof window.dew, '*')") { $0.host() == otherHost }
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        if let answer = await eval(h, "window.__frameDew"), answer != "null" { return answer }
+      }
+      return nil
+    }
+    let credentialsNative = "(() => { const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'credentials'); "
+      + "return !!(d && d.get && /\\[native code\\]/.test(Function.prototype.toString.call(d.get))); })()"
+    // The page report's console read: nothing recorded beforehand, the renderer's own kept messages read on demand
+    // (`DeveloperConsole`), an uncaught error with its line included.
+    _ = await eval(h, "console.error('nodew-console-error'); console.log('nodew-console-log'); setTimeout(() => { throw new Error('nodew-uncaught') }, 0); true")
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let console = await DeveloperConsole.read(h) ?? []
+    let texts = console.map(\.message)
+    check("console-read-on-demand", texts.contains("nodew-console-error") && texts.contains { $0.contains("nodew-uncaught") }
+          && !texts.contains("nodew-console-log"), "messages: \(texts.suffix(8))")
+    let mainBefore = await eval(h, "typeof window.dew")
+    let frameBefore = await frameDew()
+    check("dew-scripts-there-before", mainBefore == "\"object\"" && frameBefore == "\"frame:object\"", "main=\(mainBefore ?? "nil") frame=\(frameBefore ?? "nil")")
+
+    h.setRunsWithoutDew(true)
+    _ = await waitUntil(8) { h.state.runsWithoutDew && h.state.isLoading }
+    _ = await waitUntil(15) { !h.state.isLoading && h.state.mainContentLoadedAt != nil }
+    check("no-dew-on-for-site", h.state.runsWithoutDew && h.state.runsWithoutDewSite == fixtures.host, "site=\(h.state.runsWithoutDewSite ?? "nil")")
+    check("no-dew-content-loaded", h.state.mainContentLoadedAt != nil, "the load's end stands in for DOMContentLoaded's report")
+    let mainOff = await eval(h, "typeof window.dew")
+    let gateOff = await eval(h, credentialsNative)
+    let frameOff = await frameDew()
+    check("no-dew-main-frame", mainOff == "\"undefined\"", "typeof window.dew = \(mainOff ?? "nil")")
+    check("no-dew-passkey-stand-ins", gateOff == "true", "navigator.credentials getter native = \(gateOff ?? "nil")")
+    check("no-dew-cross-site-frame", frameOff == "\"frame:undefined\"", "frame=\(frameOff ?? "nil")")
+    // The app's own script calls are refused for the visit (page tweaks, Hindsight, agents' reads…).
+    let refused = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
+      do { _ = try await h.evaluateJavaScript("1"); return "ran" } catch { return String(describing: error) }
+    }
+    let refusedWorld = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
+      do { _ = try await h.devToolsMethod("Page.createIsolatedWorld", params: ["frameId": "x"]); return "ran" } catch { return String(describing: error) }
+    }
+    check("no-dew-refuses-app-scripts", refused.contains("without Dew") && refusedWorld.contains("without Dew"), "evaluate: \(refused); world: \(refusedWorld)")
+    // The page report's console read goes through on a page without Dew (it only reads).
+    _ = await eval(h, "console.warn('nodew-console-without-dew'); true")
+    let consoleWithout = await DeveloperMode.$bypassesNoDewGate.withValue(false) { await DeveloperConsole.read(h) }
+    check("console-read-without-dew", consoleWithout?.contains { $0.message == "nodew-console-without-dew" && !$0.isError } == true,
+          "messages: \(consoleWithout?.map(\.message).suffix(6) ?? [])")
+
+    // A link to another app (mailto:) or a load that commits nothing doesn't end the visit: only another site's document.
+    _ = h.runScript("location.href = 'mailto:dew-selftest@example.com'") { $0.host() == self.fixtures.host }
+    try? await Task.sleep(nanoseconds: 1_500_000_000)
+    let afterMailto = await eval(h, "typeof window.dew")
+    check("no-dew-holds-after-mailto", h.state.runsWithoutDew && afterMailto == "\"undefined\"", "runs=\(h.state.runsWithoutDew) dew=\(afterMailto ?? "nil")")
+
+    // The same site: still without Dew.
+    h.load(fixture("basic.html?nodew-same-site"))
+    _ = await waitUntil(15) { h.state.documentURL?.query() == "nodew-same-site" && !h.state.isLoading }
+    let sameSite = await eval(h, "typeof window.dew")
+    check("no-dew-holds-on-the-site", h.state.runsWithoutDew && sameSite == "\"undefined\"", "runs=\(h.state.runsWithoutDew) dew=\(sameSite ?? "nil")")
+
+    // Another site: Dew's scripts again, and the switch reads off.
+    h.load(altFixture("basic.html?nodew-other-site"))
+    _ = await waitUntil(15) { h.state.documentURL?.query() == "nodew-other-site" && !h.state.isLoading }
+    let otherSite = await eval(h, "typeof window.dew")
+    check("dew-back-on-another-site", !h.state.runsWithoutDew && otherSite == "\"object\"", "runs=\(h.state.runsWithoutDew) dew=\(otherSite ?? "nil")")
+    h.close(force: true)
+  }
+
   // MARK: evalbusy (network): why evaluateJavaScript right after load can take seconds on heavy sites
 
   /// For each URL (SELFTEST_EVAL_URLS, comma-separated): load it visible, then time evaluations right after the load

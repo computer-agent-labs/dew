@@ -508,6 +508,11 @@ class App : public CefApp, public CefBrowserProcessHandler {
         static const std::string blockSwitch = PatchSwitch("block-hidden-autoplay");
         command_line->AppendSwitch(blockSwitch);
       }
+      // Developer mode's pages without Dew: known to a new renderer before any of its documents.
+      const std::string noDew = dew::NoDewSitesSwitchValue();
+      if (!noDew.empty()) {
+        command_line->AppendSwitchWithValue(dew::kNoDewSitesSwitch, noDew);
+      }
     }
     if (!LaunchMarksOn()) {
       return;
@@ -4265,6 +4270,11 @@ static NSInteger DewFileDescriptorLimit() {
     @"singleProfileBoot" : @(_singleProfileBoot),
     @"nativePasskeyGate" : @(dew::NativePasskeyGateExported()),
   };
+}
+
++ (BOOL)nativePasskeyGateActive {
+  // The renderer helper's own test (`NativePasskeyGateActive`): the export, Chromium's passkey dialog on, no JS gate forced.
+  return dew::NativePasskeyGateExported() && getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr && getenv("DEW_PASSKEY_JS_GATE") == nullptr;
 }
 
 - (NSDictionary<NSString*, id>*)pumpStats {

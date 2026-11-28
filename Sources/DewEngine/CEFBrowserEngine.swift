@@ -111,6 +111,14 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
   }
 
+  var nativePasskeyGateActive: Bool { DewEngineCore.nativePasskeyGateActive }
+
+  /// "Run this page without Dew"'s visit is the page's site: the app's registrable domain (`DeveloperMode.site`).
+  static func installSiteOfHost() {
+    guard DewBrowser.siteOfHost == nil else { return }
+    DewBrowser.siteOfHost = { host in DeveloperMode.site(of: host) }
+  }
+
   func setUserScripts(_ scripts: [UserScript]) {
     core.setUserScripts(scripts.map { s in
       let u = DewUserScript()

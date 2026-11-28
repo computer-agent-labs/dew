@@ -1103,6 +1103,9 @@ final class AppState {
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }
+    case .developerMode:
+      // The tools start or stop (the menu bar and command bar read the switch themselves).
+      services.developer.settingChanged()
     }
   }
 

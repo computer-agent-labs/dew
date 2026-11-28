@@ -119,6 +119,27 @@ public final class Preferences {
     if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
     return !classicSidebarDefault
   }
+  /// Settings › Advanced › "Developer mode" (QA tools: the Developer menu and the command bar's Developer section,
+  /// `DeveloperMode`). This Mac's alone, never synced (`LiveSyncRecords.perMacSwitches`). Only with its switch
+  /// (`developerModeShown`): without it, it reads off and setting it does nothing, whatever is stored.
+  public var developerMode: Bool {
+    get { developerModeShown && developerModeChoice }
+    set {
+      guard developerModeShown else { return }
+      developerModeChoice = newValue
+    }
+  }
+  /// The switch as stored.
+  private var developerModeChoice: Bool { didSet { defaults.set(developerModeChoice, forKey: Keys.developerMode) } }
+  /// The switch shows: a Debug build or a dev bundle id, or an account with the server's `developer` flag
+  /// (`DewFlag.developer`). The app sets it from the cached account at launch, then every check-in; not stored.
+  public var developerModeShown: Bool
+  /// `developerModeShown` when a `Preferences` is made (the app's own launches set it: `AppServices`). Off otherwise:
+  /// automated runs and tests turn developer mode on themselves.
+  public static var developerModeShownDefault = false
+  /// Developer mode when nothing is stored: on in Debug builds and dev ids (`DeveloperMode.isDevBuild`, set by the
+  /// app's own launches), off otherwise.
+  public static var developerModeDefault = false
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
@@ -227,6 +248,8 @@ public final class Preferences {
     downloadsFolder = Self.storedDownloadsFolder(defaults)
     classicSidebarChoice = defaults.object(forKey: Keys.classicSidebar) as? Bool ?? Self.classicSidebarDefault
     classicSidebarShown = Self.classicSidebarShownDefault
+    developerModeChoice = defaults.object(forKey: Keys.developerMode) as? Bool ?? Self.developerModeDefault
+    developerModeShown = Self.developerModeShownDefault
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
@@ -299,6 +322,7 @@ public final class Preferences {
     case .allowCommandLineControl: return allowCommandLineControl
     case .suggestions: return suggestions
     case .shareUsageStats: return shareUsageStats
+    case .developerMode: return developerMode
     }
   }
 
@@ -330,6 +354,7 @@ public final class Preferences {
     case .allowCommandLineControl: allowCommandLineControl = value
     case .suggestions: suggestions = value
     case .shareUsageStats: shareUsageStats = value
+    case .developerMode: developerMode = value
     }
   }
 
@@ -388,6 +413,7 @@ public final class Preferences {
     public static let automaticPageWidthFit = "automaticPageWidthFit"
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
+    public static let developerMode = "developerMode"
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
     public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"

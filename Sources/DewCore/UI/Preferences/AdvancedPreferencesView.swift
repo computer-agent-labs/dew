@@ -66,6 +66,18 @@ struct AdvancedPreferencesView: View {
                        isOn: pref(.playProtectedVideoWithWebKit))
           .uiAnchor("settings.play-protected-video-with-webkit")
       }
+      // Developer mode (`DeveloperMode`): only where its switch shows (a dev build, or an account with the flag).
+      if ctx.showsDeveloperMode {
+        SettingsGroup("Developer") {
+          SettingsToggle("Developer mode", subtitle: "Adds a Developer menu and command bar section with tools for testing pages and extensions.",
+                         isOn: pref(.developerMode))
+            .uiAnchor("settings.developer-mode")
+        }
+        // Opened for the switch (`settingsScrollTarget`): the page scrolls to it, as General does to Theme.
+        .overlay(alignment: .top) {
+          SettingsScrollMark(active: env.settingsScrollTarget == "settings.developer-mode") { env.settingsScrollTarget = nil }
+        }
+      }
     }
   }
 }

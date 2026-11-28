@@ -192,4 +192,20 @@ public extension BrowserHandle {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
   }
   func setSpeculativePreload(_ enabled: Bool) {}
+  func setRunsWithoutDew(_ on: Bool) {}
+  var runsWithoutDewPressed: Bool { false }
+}
+
+/// An engine without an extension management page (developer mode's extension diagnostics).
+public struct DeveloperDiagnosticsUnavailable: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "this engine has no extension management page" }
+}
+
+public extension BrowserEngine {
+  var nativePasskeyGateActive: Bool { false }
+}
+
+public extension ExtensionsController {
+  func evaluateInManagementPage(_ script: String) async throws -> String? { throw DeveloperDiagnosticsUnavailable() }
 }

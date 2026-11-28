@@ -2664,7 +2664,8 @@ public final class TabRuntime {
     guard retiringBrowsers[tab.id] != nil, browser.addresses.document?.absoluteString.hasPrefix("about:blank") != true else { return }
     let document = tab.liveState.documentGeneration
     Task { @MainActor [weak self, weak tab, weak browser] in
-      let drawn = (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1"
+      // Only asks whether the page drew: let through on a page that runs without Dew (developer mode).
+      let drawn = await DeveloperMode.$bypassesNoDewGate.withValue(true) { (try? await browser?.evaluateJavaScript(Self.drawnAfterContent)) == "1" }
       guard drawn, let self, let tab, let browser, self.browsers[tab.id] === browser,
             tab.liveState.documentGeneration == document else { return }
       self.finishEngineSwitch(of: tab)
@@ -2914,6 +2915,10 @@ public final class TabRuntime {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
+    if changed.contains(.developer) {
+      let site = state.runsWithoutDew ? (state.runsWithoutDewSite ?? "") : nil
+      if live.runsWithoutDewSite != site { live.runsWithoutDewSite = site }
+    }
     if changed.contains(.audio) {
       if live.isAudible != state.isAudible { live.isAudible = state.isAudible }
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }

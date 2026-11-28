@@ -130,6 +130,17 @@ public extension CommandEnvironment {
     func commandItem(_ id: CommandID, _ title: String, handledByPipeline: Bool = false) -> MenuBarModel.Item {
       MenuBarModel.Item(id: id.rawValue, title: title, kind: .command(id), shortcut: shortcuts.displayShortcut(for: id), handledByPipeline: handledByPipeline)
     }
+    // Developer mode's menu (`DeveloperMode`), before Window: only while it's on. Its first item's title follows the page
+    // in front when the menu opens (`MenuBarBuilder.validateMenuItem`), not on every page switch.
+    let developer: [MenuBarModel.Menu] = !context.developerMode ? [] : [
+      .init(title: "Developer", items: [
+        commandItem(.developerRunWithoutDew, DeveloperAction.runWithoutDew.title(runsWithoutDew: false)),
+        .separator("developer.sep1"),
+        commandItem(.developerExtensions, DeveloperAction.extensions.title(runsWithoutDew: false)),
+        .separator("developer.sep2"),
+        commandItem(.developerCopyPageReport, DeveloperAction.copyPageReport.title(runsWithoutDew: false)),
+      ]),
+    ]
     return MenuBarModel(menus: [
       .init(title: "Dew", items: [
         .init(id: "about", title: "About Dew", kind: .system("about")),
@@ -183,6 +194,7 @@ public extension CommandEnvironment {
       .init(title: "Commands", items: [
         commandItem(.lazySearchCommands, "Command Line"),
       ]),
+    ] + developer + [
       .init(title: "Window", items: [
         .init(id: "window", title: "Window", kind: .system("window")),
       ]),

@@ -364,6 +364,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case suggestions
   /// Settings › General "Share usage stats" (`AnalyticsClient`, docs/analytics.md): which features are used goes to PostHog.
   case shareUsageStats
+  /// Settings › Advanced "Developer mode" (`DeveloperMode`): the Developer menu and command-bar section. Per Mac.
+  case developerMode
 }
 
 /// Web notification preference.

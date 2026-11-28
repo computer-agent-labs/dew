@@ -7,7 +7,10 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
   /// lead ⌘K's list and the cheat sheet; no section when there are none.
   case yours
   case workspaces, pages, customization, webNavigation, lazySearch, navigation, splitScreen, miniWindow, extensions
-  case shelves, advanced, help, migration, passwordsCredentials, settingsPrivacy
+  case shelves, advanced
+  /// Developer mode's tools (`DeveloperMode`): only while it's on, after Advanced.
+  case developer
+  case help, migration, passwordsCredentials, settingsPrivacy
   case webAppActions
 
   public var sectionTitle: String {
@@ -29,6 +32,7 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .webAppActions: return "Quick Actions"
     case .miniWindow: return "Mini-window"
     case .yours: return "Your commands"
+    case .developer: return "Developer"
     }
   }
 

@@ -107,6 +107,14 @@ NS_SWIFT_UI_ACTOR
 /// When YES, this hidden spare is speculatively preloading a URL, so every subframe navigation bypasses
 /// `skipsSimpleSubframePolicy` and runs through `decidePolicyForURL:`.
 @property(nonatomic) BOOL speculativePreload;
+/// Developer mode's "Run this page without Dew": the site (registrable domain) whose documents in this page get none of
+/// Dew's page scripts, observers, passkey stand-ins or field scripts, in any frame (the renderer helper's "dew.nodew");
+/// nil when off. It ends when a main-frame navigation goes to another site (`OnBeforeBrowse`) or the page closes.
+@property(nonatomic, readonly, copy, nullable) NSString* runsWithoutDewSite;
+/// Turns it on for `site` (every frame is told, the page reloads), or off with nil (the page reloads with Dew).
+- (void)setRunsWithoutDewSite:(nullable NSString*)site;
+/// The site of a host (the app's registrable domain), for "Run this page without Dew"'s visit. Set by the app.
+@property(class, nonatomic, copy, nullable) NSString* _Nonnull (^siteOfHost)(NSString* _Nonnull host);
 /// True for helper browsers the engine uses internally (never shown to the app).
 @property(nonatomic, readonly) BOOL isInternal;
 

@@ -45,6 +45,13 @@ public final class PreviewCommandContext: CommandContext {
   public var highRefreshRate: HighRefreshRate = .pluggedIn
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
+  /// Developer mode (tests turn it on).
+  public var developerMode = false
+  public var showsDeveloperMode: Bool { developerMode }
+  public var activePageRunsWithoutDew = false
+  public var activePageIsChromium = true
+  public var developerActions: [DeveloperAction] = []
+  public func performDeveloperAction(_ action: DeveloperAction) { developerActions.append(action) }
   @discardableResult
   public func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     highRefreshRate = mode

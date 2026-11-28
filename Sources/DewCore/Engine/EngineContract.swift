@@ -204,6 +204,11 @@ public struct BrowserState: Equatable, Sendable {
   public var zoomLevel: Double = 0
   public var pageWidthFitFactor: Double?
   public var isCrashed: Bool = false
+  /// Developer mode's "Run this page without Dew" (`BrowserHandle.setRunsWithoutDew`): the page's documents get none of
+  /// Dew's page scripts, in any frame, until it closes or goes to another site. Told with `.developer`.
+  public var runsWithoutDew: Bool = false
+  /// The site it holds for (registrable domain), nil while off.
+  public var runsWithoutDewSite: String?
   /// The page was freed in place (`BrowserHandle.discard`) and hasn't started loading again: no document, its history
   /// kept.
   public var isDiscarded: Bool = false
@@ -268,6 +273,7 @@ public struct BrowserState: Equatable, Sendable {
     public static let discard = Fields(rawValue: 1 << 15)   // isDiscarded
     public static let scroll = Fields(rawValue: 1 << 16)    // scrollSettles
     public static let mediaSession = Fields(rawValue: 1 << 17)  // mediaSession
+    public static let developer = Fields(rawValue: 1 << 18)  // runsWithoutDew / runsWithoutDewSite
     public static let all = Fields(rawValue: ~0)
   }
 }
@@ -803,6 +809,12 @@ public struct PageCapabilities: Sendable, Equatable {
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int
 
   func showDevTools()
+  /// Developer mode (`DeveloperMode`): on, the page reloads with none of Dew's page scripts, observers, passkey stand-ins
+  /// or field scripts in any frame (no `window.dew` either), until it closes or a main-frame navigation goes to another
+  /// site; off, it reloads with them. `state.runsWithoutDew` follows. Engines without Dew's page scripts do nothing.
+  func setRunsWithoutDew(_ on: Bool)
+  /// It runs without Dew, or an "on" press is still being carried out (developer mode turning off undoes either).
+  var runsWithoutDewPressed: Bool { get }
   func printPage()
   func viewSource()
   /// Toggle picture-in-picture for the page's primary playing video.
@@ -1123,6 +1135,9 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
 }
 
 @MainActor public protocol ExtensionsController: AnyObject {
+  /// Developer mode's extension diagnostics (`DeveloperExtensionReport`): runs `script` in the engine's extension
+  /// management page (Chrome's chrome://extensions, with `chrome.developerPrivate`), awaiting a promise; its JSON value.
+  func evaluateInManagementPage(_ script: String) async throws -> String?
   /// Installed extensions for the shared profile.
   var installed: [ExtensionInfo] { get }
   /// Whether `installed` is Chrome's list: false until the first listing after launch, and after a failed one (then
@@ -1290,6 +1305,8 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
 @MainActor public protocol BrowserEngine: AnyObject {
   var delegate: (any BrowserEngineDelegate)? { get set }
   var extensions: any ExtensionsController { get }
+  /// Dew's passkey gate runs inside the engine (Chromium patch 0049) for every page, one without Dew's scripts too.
+  var nativePasskeyGateActive: Bool { get }
   /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
   /// closing its browser and reopens at its URL only.
   var canDiscardPages: Bool { get }

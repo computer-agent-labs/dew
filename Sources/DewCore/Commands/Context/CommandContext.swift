@@ -261,6 +261,12 @@ public protocol CommandContext: AnyObject {
   var themeLockedByIncognito: Bool { get }
   /// The account has Classic sidebar's switch (`Preferences.classicSidebarShown`; default: it has).
   var showsClassicSidebar: Bool { get }
+  /// Developer mode (`DeveloperMode`; defaults below: none).
+  var showsDeveloperMode: Bool { get }
+  var developerMode: Bool { get }
+  var activePageRunsWithoutDew: Bool { get }
+  var activePageIsChromium: Bool { get }
+  func performDeveloperAction(_ action: DeveloperAction)
   var notificationSetting: WebNotificationSetting { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
@@ -524,6 +530,21 @@ public extension CommandContext {
 
   var themeLockedByIncognito: Bool { false }
   var showsClassicSidebar: Bool { true }
+}
+
+/// Developer mode (`DeveloperMode`): QA tools in the Developer menu and the command bar's Developer section. The app
+/// keeps the switch and runs the tools; elsewhere (previews, tests) there are none.
+public extension CommandContext {
+  /// Settings shows the "Developer mode" switch (`Preferences.developerModeShown`).
+  var showsDeveloperMode: Bool { false }
+  /// Developer mode is on (`Preferences.developerMode`): the Developer menu and section show.
+  var developerMode: Bool { false }
+  /// The page the tools act on (the key mini-window's, else the focused pane's) runs without Dew's page scripts
+  /// (`BrowserHandle.runsWithoutDew`).
+  var activePageRunsWithoutDew: Bool { false }
+  /// The page the tools act on is a Chromium page (the tools that read the engine need one).
+  var activePageIsChromium: Bool { false }
+  func performDeveloperAction(_ action: DeveloperAction) {}
 }
 
 public extension CommandContext {

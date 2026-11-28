@@ -865,6 +865,16 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
 }
 
 // Chrome's "Update" button in developer mode: every extension's update URL is checked now, updates install at once.
+- (void)evaluateInExtensionManagement:(NSString*)script completion:(void (^)(NSString*, NSString*))completion {
+  [self withManagementPage:^(DewBrowser* page) {
+    if (!page) {
+      completion(nil, @"extension management unavailable");
+      return;
+    }
+    [page evaluateJavaScript:script userGesture:YES completion:completion];
+  }];
+}
+
 - (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion {
   [self runManagement:@"chrome.developerPrivate.autoUpdate().then(() => true)" completion:completion];
 }

@@ -192,6 +192,7 @@ public enum DewSettings {
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
+    .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows the switch)", .developerMode),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches
@@ -332,7 +333,7 @@ public enum DewSettings {
   /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`). Not
   /// in Settings or Lazy Search, and `dew settings set` refuses it.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
-    key == "classic-sidebar" && !env.context.showsClassicSidebar
+    (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

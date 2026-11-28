@@ -1240,6 +1240,9 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _shownChangedSinceCreate;
   BOOL _speculativePreload;
   BOOL _speculativePreloadEverSet;
+  /// "Run this page without Dew"'s site (`runsWithoutDewSite`), and whether it was ever on (its frames are told then).
+  NSString* _noDewSite;
+  BOOL _noDewEverOn;
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1835,6 +1838,136 @@ static NSURL* WithStandIn(NSURL* url) {
   _speculativePreload = speculativePreload;
   _speculativePreloadEverSet = YES;
   [self sendSpeculativePreloadStateToFrame:nullptr];
+}
+
+// MARK: Developer mode
+
+/// The pages running without Dew now, by CEF browser id (`NoDewSitesSwitchValue`), main thread.
+static std::map<int, std::string> g_noDewSites;
+
+std::string dew::NoDewSitesSwitchValue() {
+  std::string out;
+  for (const auto& [id, site] : g_noDewSites) {
+    out += (out.empty() ? "" : ";") + std::to_string(id) + ":" + site;
+  }
+  return out;
+}
+static NSString* (^g_siteOfHost)(NSString*) = nil;
+
++ (NSString* (^)(NSString*))siteOfHost {
+  return g_siteOfHost;
+}
+
++ (void)setSiteOfHost:(NSString* (^)(NSString*))block {
+  g_siteOfHost = [block copy];
+}
+
+/// `url`'s site: the app's registrable domain of its host, else the host; nil without one.
+static NSString* DewSiteOfURL(NSURL* url) {
+  NSString* host = url.host.lowercaseString;
+  if (host.length == 0) {
+    return nil;
+  }
+  return g_siteOfHost ? g_siteOfHost(host) : host;
+}
+
+- (NSString*)runsWithoutDewSite {
+  return _noDewSite;
+}
+
+- (void)setRunsWithoutDewSite:(NSString*)site {
+  NSString* wanted = site.length ? site.lowercaseString : nil;
+  if ((wanted == nil && _noDewSite == nil) || [wanted isEqualToString:_noDewSite]) {
+    return;
+  }
+  _noDewSite = [wanted copy];
+  _noDewEverOn = _noDewEverOn || wanted != nil;
+  [self noteNoDewSiteEverywhere];
+  [self notify:DewStateFieldDeveloper];
+  dew::Log("browser %ld: page scripts %s", (long)self.handleIdentifier, wanted ? "off for its site (developer mode)" : "back on");
+  // Its documents of now were set up as they were: the page loads again, every frame's new document as now told.
+  [self reloadIgnoringCache:NO];
+}
+
+/// The site of now everywhere a document of this page may start: the launch switch of renderers started from now on,
+/// and every renderer of now, through every page's frames (a renderer this page's next frame may go to can be one
+/// another page's frames are in). Renderers keep it per page, beyond the page's objects there.
+- (void)noteNoDewSiteEverywhere {
+  const int id = _cefBrowser ? _cefBrowser->GetIdentifier() : 0;
+  if (id) {
+    // A private page's site never goes on a renderer's command line (visible in `ps`, kept in crash keys): its frames
+    // still get it by message, at their creation and attach.
+    if (_noDewSite && !dew::IsOffTheRecord(self, _cefBrowser)) {
+      g_noDewSites[id] = _noDewSite.UTF8String;
+    } else {
+      g_noDewSites.erase(id);
+    }
+  }
+  for (DewBrowser* b in [_engine allBrowsers]) {
+    [b sendNoDewSite:_noDewSite ofBrowser:id];
+  }
+}
+
+/// `site` (nil: off) for page `browserID`, to every frame of this page.
+- (void)sendNoDewSite:(NSString*)site ofBrowser:(int)browserID {
+  if (!_cefBrowser || _closed || !browserID) {
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
+    if (!f || !f->IsValid()) {
+      continue;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_NO_DEW);
+    msg->GetArgumentList()->SetString(0, site ? std::string(site.UTF8String) : std::string());
+    msg->GetArgumentList()->SetInt(1, browserID);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  }
+}
+
+- (void)sendRunsWithoutDewToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_noDewEverOn || !_cefBrowser || _closed) {
+    return;
+  }
+  const std::string site = _noDewSite ? std::string(_noDewSite.UTF8String) : std::string();
+  const int browserID = _cefBrowser->GetIdentifier();
+  auto send = [&](CefRefPtr<CefFrame> f) {
+    if (!f || !f->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_NO_DEW);
+    msg->GetArgumentList()->SetString(0, site);
+    msg->GetArgumentList()->SetInt(1, browserID);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  };
+  if (frame) {
+    send(frame);
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    send(_cefBrowser->GetFrameByIdentifier(fid));
+  }
+}
+
+- (void)mainDocumentCommittedForNoDew:(NSURL*)url {
+  if (!_noDewSite) {
+    return;
+  }
+  NSString* site = DewSiteOfURL(url);
+  if (site && [site isEqualToString:_noDewSite]) {
+    return;
+  }
+  // Another site's document committed (not a navigation that started: a mailto: link, a download or a 204 commits
+  // nothing, and the visit goes on). Its documents were set up with Dew already: the renderer helper checks each
+  // document's top-level site, so this ends what the page shows and tells every renderer.
+  _noDewSite = nil;
+  [self noteNoDewSiteEverywhere];
+  [self notify:DewStateFieldDeveloper];
+  dew::Log("browser %ld: page scripts back on (left the site)", (long)self.handleIdentifier);
 }
 
 - (BOOL)needsSpeculativePreloadSync {
@@ -4793,6 +4926,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 /// browser's about:blank commits while its first real navigation is already under way: that one stays pending (else
 /// the blank page would count as the page's content).
 - (void)mainDocumentCommitted:(NSURL*)documentURL {
+  [self mainDocumentCommittedForNoDew:documentURL];  // another site's document ends "Run this page without Dew"
   [self callOffPing];  // asked of the previous document: its answer may never come
   if (_mainRendererPID && [self currentMainRendererPID] == 0) {
     _mainRendererPID = 0;  // another main frame (another renderer): its pid isn't known yet
@@ -4891,6 +5025,11 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  // Without Dew (developer mode) no script reports DOMContentLoaded: the load's end stands in for it, so the reload's
+  // cover and the slow-page wait end as for any page.
+  if (_noDewSite && [DewSiteOfURL(_url) isEqualToString:_noDewSite]) {
+    [self mainContentLoaded];
+  }
   [self askMainRendererPIDIfUnknown];
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
   [self scheduleContentFill];
@@ -7815,6 +7954,9 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
 - (void)close:(BOOL)force {
   if (_closed) {
     return;
+  }
+  if (_noDewSite && _cefBrowser) {
+    g_noDewSites.erase(_cefBrowser->GetIdentifier());  // renderers started later needn't know it
   }
   _deferredCreate = nil;
   _closeRequestedByApp = YES;

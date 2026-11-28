@@ -184,6 +184,9 @@ NS_SWIFT_UI_ACTOR
 /// framework can't be loaded. For the newer-engine data guard (`EngineDataMarker`).
 @property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
 @property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
+/// Dew's passkey gate is enforced inside Blink (patch 0049) in this launch's renderers: process-wide, so a page that runs
+/// without Dew's scripts (developer mode) still has it.
+@property(class, nonatomic, readonly) BOOL nativePasskeyGateActive;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -408,6 +411,11 @@ NS_SWIFT_UI_ACTOR
 - (void)testInstallCRXAtPath:(NSString*)path completion:(void (^)(NSString* _Nullable identifier, NSString* _Nullable error))completion;
 /// Tests: Chrome checks every extension's update URL now (developerPrivate.autoUpdate) and installs updates.
 - (void)testCheckExtensionUpdatesWithCompletion:(void (^)(NSString* _Nullable error))completion;
+/// Developer mode's extension diagnostics: evaluates `script` in the shared profile's extension management page
+/// (chrome://extensions, where `chrome.developerPrivate` and `chrome.activityLogPrivate` are), awaiting a promise. The
+/// completion has the JSON value, or an error.
+- (void)evaluateInExtensionManagement:(NSString*)script
+                           completion:(void (^)(NSString* _Nullable json, NSString* _Nullable error))completion;
 
 /// Tests: an import's install still has its quiet-tab window open (`installWebStoreExtension:…`).
 @property(nonatomic, readonly) BOOL testHasQuietExtensionInstalls;

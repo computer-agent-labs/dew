@@ -127,6 +127,8 @@ public final class TabLiveState {
   public var canGoForward = false
   public var isAudible = false
   public var isMuted = false
+  /// Developer mode's "Run this page without Dew" holds for this page (`BrowserState.runsWithoutDew`), for this site.
+  public var runsWithoutDewSite: String?
   public var hasVideo = false
   public var isInPictureInPicture = false
   /// What the page is playing (`PageMediaSession`), nil when nothing: the sidebar's player card.

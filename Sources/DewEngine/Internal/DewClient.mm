@@ -1327,9 +1327,21 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 
 // Renderers that did not get the scripts via extra_info (browsers created by Chrome, renderers spawned after a
 // setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
+// A new frame object: "Run this page without Dew"'s site goes first, queued by CEF until the frame attaches, so it's
+// in the renderer before any document of the frame commits there (developer mode; nothing while it was never on).
+void Client::OnFrameCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b sendRunsWithoutDewToFrame:frame];
+  }
+}
+
 void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
   DewEngineCore* engine = [DewEngineCore current];
   DewBrowser* b = Resolve(browser);
+  // And again at attach (a frame re-attached from the back-forward cache gets the site of now).
+  if (b && frame) {
+    [b sendRunsWithoutDewToFrame:frame];
+  }
   if (engine && frame) {
     const int scriptsVersion = engine.scriptsVersion;
     if (!b || [b needsScriptsSyncForFrame:frame version:scriptsVersion]) {

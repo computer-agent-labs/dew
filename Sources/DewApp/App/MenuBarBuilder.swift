@@ -38,6 +38,8 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       _ = env.shortcuts.revision
       _ = env.settings.settings.shortcutPreference
       _ = env.settings.settings.enableSingleKeyShortcuts
+      // Developer mode's menu comes and goes with its switch (its titles are read when it opens: `validateMenuItem`).
+      _ = env.context.developerMode
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -128,7 +130,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   }
 
   /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed). Undo
-  /// takes the title of what it does here.
+  /// and developer mode's Run this page without Dew take the title of what they do here.
   func validateMenuItem(_ item: NSMenuItem) -> Bool {
     if item.action == #selector(editUndo(_:)) {
       let undo = editUndo()
@@ -136,6 +138,10 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       return undo.isEnabled
     }
     guard item.action == #selector(runCommand(_:)), let raw = item.representedObject as? String else { return true }
+    if raw == CommandID.developerRunWithoutDew.rawValue {
+      // What a press does on the page in front, read as the menu opens.
+      item.title = DeveloperAction.runWithoutDew.title(runsWithoutDew: env.context.activePageRunsWithoutDew)
+    }
     return env.isMenuCommandEnabled(CommandID(rawValue: raw))
   }
 

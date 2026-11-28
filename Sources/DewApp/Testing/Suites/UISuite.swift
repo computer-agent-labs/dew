@@ -1092,6 +1092,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: AppleScript, as launchers drive it (UIAppleScriptTests.swift)
       addAppleScriptTests(s)
 
+      // Developer mode's switch, menu, command-bar section and tools (UIDeveloperModeTests.swift)
+      addDeveloperModeTests(s)
+
       // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
 

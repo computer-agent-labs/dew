@@ -800,6 +800,18 @@ extension AppState: CommandContext {
   var themeLockedByIncognito: Bool { showsIncognito }
   var showsClassicSidebar: Bool { preferences.classicSidebarShown }
 
+  // MARK: Developer mode (`DeveloperTools`)
+
+  var showsDeveloperMode: Bool { preferences.developerModeShown }
+  var developerMode: Bool { preferences.developerMode }
+  private var developerPage: (any BrowserHandle)? { activeTabID.flatMap { findTab($0) }.flatMap { runtime.browser(for: $0) } }
+  var activePageRunsWithoutDew: Bool {
+    guard preferences.developerMode, let id = activeTabID, let tab = findTab(id) else { return false }
+    return tab.liveState.runsWithoutDewSite != nil
+  }
+  var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
+  func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
+
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {
     if preferences.colorScheme != .custom { colorScheme = .custom }

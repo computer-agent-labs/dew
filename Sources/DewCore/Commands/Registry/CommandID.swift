@@ -290,6 +290,11 @@ public extension CommandID {
     CommandID("quickCreate.\(command.rawValue)\(inSide ? ".side" : "")")
   }
 
+  // MARK: Developer mode (`DeveloperMode`)
+  static let developerRunWithoutDew: CommandID = "developer.runWithoutDew"
+  static let developerExtensions: CommandID = "developer.extensions"
+  static let developerCopyPageReport: CommandID = "developer.copyPageReport"
+
   // MARK: Popup modal
   static let closePopup: CommandID = "closePopup"
   static let sendPopupToSideView: CommandID = "sendPopupToSideView"

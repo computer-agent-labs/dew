@@ -573,6 +573,36 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(classicFile.items[2].shortcut, Shortcut("w", [.command, .shift]))
   }
 
+  /// Developer mode's menu and command-bar section come only with it on: off, neither shows and its commands do
+  /// nothing; on, the Developer menu (before Window) and the section run the actions, Run this page without Dew's row
+  /// saying what it does now (the menu doesn't change with the page in front: its item's title is read as it opens), and
+  /// the page tools wait for a Chromium page.
+  func testDeveloperMenuAndSectionOnlyWithDeveloperMode() {
+    let ids = DeveloperAction.allCases.map(\.commandID)
+    XCTAssertNil(env.menuBarModel().menus.first { $0.title == "Developer" })
+    XCTAssertTrue(env.paletteCommands().allSatisfy { $0.row.category != .developer })
+    env.run(.developerCopyPageReport)
+    XCTAssertEqual(context.developerActions, [], "off: nothing runs")
+
+    context.developerMode = true
+    let menus = env.menuBarModel().menus.map(\.title)
+    XCTAssertEqual(menus.firstIndex(of: "Developer").map { $0 + 1 }, menus.firstIndex(of: "Window"))
+    let menu = env.menuBarModel().menus.first { $0.title == "Developer" }!
+    XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }, ids)
+    XCTAssertEqual(menu.items.first?.title, "Run this page without Dew")
+    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids))
+    let before = env.menuBarModel()
+    context.activePageRunsWithoutDew = true
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .developerRunWithoutDew }?.row.title, "Run this page with Dew again")
+    XCTAssertEqual(env.menuBarModel(), before, "the menu bar isn't built again for the page in front")
+    context.activePageIsChromium = false
+    XCTAssertFalse(env.isMenuCommandEnabled(.developerCopyPageReport), "a WebKit page or none: the page tools wait")
+    XCTAssertTrue(env.isMenuCommandEnabled(.developerExtensions), "the extension report is the engine's")
+    context.activePageIsChromium = true
+    for id in ids { env.run(id) }
+    XCTAssertEqual(context.developerActions, DeveloperAction.allCases)
+  }
+
   /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide
   /// Dew / Hide Others, Undo and the paste items give way to a key the person gave a command. Otherwise ⌘F / ⌘G / ⌘H
   /// would win over the person's command while a page's field is typed in (the menu is asked first there).
