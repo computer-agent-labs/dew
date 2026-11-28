@@ -29,15 +29,23 @@ import SwiftUI
   /// one changes (not at every step of a slide).
   @ObservationIgnored fileprivate(set) var phase: Phase = .hidden {
     didSet {
-      let present = phase != .hidden, landed = phase == .shown
+      let present = phase != .hidden, landed = phase == .shown, leaving = phase == .leaving
       if present != self.present { self.present = present }
       if landed != self.landed { self.landed = landed }
+      if leaving != self.leaving { self.leaving = leaving }
     }
   }
   /// On screen or sliding: the host shows the card (`SideCardHostContent`).
   private(set) var present = false
   /// At rest on screen: what's drawn round it in the root shows.
   private(set) var landed = false
+  /// Sliding out: the card keeps drawing what it showed as the close began (`SidePaneCard.drawn`); opened again
+  /// mid-slide, it draws what's there now.
+  private(set) var leaving = false
+  /// What the card last drew while the panel was open (`SidePaneCard.drawn`): drawn again while it closes, whatever the
+  /// panel's state says now (a docked popup's close makes it Extensions for next time; it slides out as the popup, its
+  /// page in it). Written as the card is drawn, so it's not observed.
+  @ObservationIgnored var drawn: SideCardDrawn?
   /// The host's view: the slide follows the main card's edge through it (`mainCardEdge`); tests read its translation as
   /// Core Animation shows it.
   @ObservationIgnored weak var hostView: SideCardHostView?
@@ -48,6 +56,12 @@ import SwiftUI
 
   /// How long the shadow takes to come in as the card lands (0.1–0.15 s), in designed seconds.
   static let shadowFadeIn: Double = 0.12
+}
+
+/// What the side card draws: the side page's card, or a side view of a kind (`SidePaneCard.drawn`).
+struct SideCardDrawn: Equatable {
+  var showsPage: Bool
+  var type: SideViewType
 }
 
 /// The side card's host in the root (`RootView`): the whole window, transparent to clicks and hover except over the side

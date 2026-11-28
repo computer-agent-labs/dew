@@ -31,6 +31,18 @@ BOOL DewInternalBrowsersUseAlloy = NO;
 static NSMutableArray<void (^)(BOOL)>* g_waiters = nil;
 // "Allow in Incognito" per extension from the last listing: 1 on, 0 off, -1 not changeable.
 static NSMutableDictionary<NSString*, NSNumber*>* g_incognito = nil;
+
+// A private page's popup or side panel gets the real page (no stand-in) when the extension sees it: the engine has
+// Chromium patch 0052 and the extension is allowed in incognito, and active there, in the page's profile (the shared
+// one's from its listing, a separate one's from the allow that just ran). One that isn't (loaded from the command line,
+// or the allow couldn't run) keeps the stand-in, as without the patch.
+static BOOL DewExtensionSeesPrivatePage(NSString* identifier, NSString* privateParent) {
+  if (!dew::ExtensionsSeePrivatePages()) {
+    return NO;
+  }
+  return privateParent.length ? dew::IsolatedExtensionAllowedInIncognito(privateParent, identifier)
+                              : g_incognito[identifier].intValue == 1;
+}
 static BOOL g_incognitoUpdating = NO;
 
 // Chromium patch 0014's exports: extension side panels shown by the app (all null without the patch). UI thread only.
@@ -951,7 +963,9 @@ BOOL DewManifestIsPossibleTheme(NSString* manifest) {
     extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
     extra->SetInt("popupTargetWindow", 0);
     extra->SetBool("popupTargetFollows", true);
-    if (tab.profileKind == DewProfileKindIncognito) {
+    if (tab.profileKind == DewProfileKindIncognito && DewExtensionSeesPrivatePage(identifier, privateParent)) {
+      extra->SetBool("popupTargetIncognito", true);
+    } else if (tab.profileKind == DewProfileKindIncognito) {
       extra->SetBool("popupTargetPrivate", true);
       extra->SetString("popupTargetURL", ToStd(tab.url.absoluteString ?: @""));
       extra->SetString("popupTargetTitle", ToStd(tab.title ?: @""));
@@ -1220,9 +1234,12 @@ static NSURL* _Nullable HostedPopupURL(DewExtensionInfo* e, DewBrowser* tab) {
     }
     extra->SetInt("popupTargetTab", (int)tab.cefIdentifier);
     extra->SetInt("popupTargetWindow", 0);
-    if (tab.profileKind == DewProfileKindIncognito) {
-      // Chrome's tabs / windows APIs don't show extensions a private page (a non-primary OTR profile): the
-      // popup's shim stands in for it with its URL and title.
+    if (tab.profileKind == DewProfileKindIncognito && DewExtensionSeesPrivatePage(identifier, privateParent)) {
+      // The extension sees the private page (patch 0052): the shim resolves it through Chrome's APIs, as any page.
+      extra->SetBool("popupTargetIncognito", true);
+    } else if (tab.profileKind == DewProfileKindIncognito) {
+      // Without patch 0052 Chrome's tabs / windows APIs don't show extensions a private page (a non-primary OTR
+      // profile): the popup's shim stands in for it with its URL and title.
       extra->SetBool("popupTargetPrivate", true);
       extra->SetString("popupTargetURL", ToStd(tab.url.absoluteString ?: @""));
       extra->SetString("popupTargetTitle", ToStd(tab.title ?: @""));
@@ -1335,6 +1352,17 @@ void InstallExtensionPopupHandler() {
   } else {
     Log("extension actions: no patch 0017 exports; chrome.action.openPopup() and popup-less actions don't work");
   }
+}
+
+bool ExtensionsSeePrivatePages() {
+  static const bool sees = [] {
+    void* image = FrameworkImage();
+    const bool found = image && dlsym(image, "dew_extension_private_pages_v1");
+    Log("extensions: %s", found ? "allowed in incognito, they see private pages (patch 0052)"
+                                : "private pages are hidden from Chrome's tabs and windows APIs (no patch 0052)");
+    return found;
+  }();
+  return sees;
 }
 
 }  // namespace dew

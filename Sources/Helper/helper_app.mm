@@ -55,6 +55,7 @@ constexpr char kMsgEdited[] = "dew.edited";
 constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
+constexpr char kMsgSpeculativePreload[] = "dew.speculative";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
 constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 constexpr char kMsgLangSample[] = "dew.langSample";
@@ -644,6 +645,56 @@ constexpr char kKeptWindowSetUp[] = R"JS((function (setUp) {
   Promise.resolve().then(go);
 }))JS";
 
+// Suppresses web notifications in a hidden preloading spare browser before any page script executes, even when the
+// site has saved notification permission or the app setting is `.all` / `.currentWorkspace`. Controlled solely by
+// `DEW_MSG_SPECULATIVE_PRELOAD` (never `shown`), so adoption permanently clears it and background tabs keep working.
+constexpr char kSpareNotificationMute[] = R"JS((function (isSpeculativePreload) {
+  try {
+    const win = window;
+    const wrapped = new WeakSet();
+    const listened = new WeakSet();
+    const wrap = () => {
+      const Native = win.Notification;
+      if (typeof Native === 'function' && !wrapped.has(Native)) {
+        const ET = win.EventTarget || EventTarget;
+        const Wrapped = new Proxy(Native, {
+          construct(target, args, newTarget) {
+            if (isSpeculativePreload()) {
+              const opts = args[1] || {};
+              const inert = new ET();
+              Object.assign(inert, {
+                title: String(args[0] ?? ''), body: opts.body || '', tag: opts.tag || '',
+                data: opts.data ?? null, icon: opts.icon || '',
+                onclick: null, onclose: null, onerror: null, onshow: null, close() {}
+              });
+              return inert;
+            }
+            return Reflect.construct(target, args, newTarget === Wrapped ? target : newTarget);
+          }
+        });
+        wrapped.add(Wrapped);
+        try { Object.defineProperty(win, 'Notification', { value: Wrapped, writable: true, configurable: true }); } catch (e) {}
+      }
+      const Reg = win.ServiceWorkerRegistration;
+      const show = Reg && Reg.prototype && Reg.prototype.showNotification;
+      if (typeof show === 'function' && !wrapped.has(show)) {
+        const wrappedShow = function (...args) {
+          if (isSpeculativePreload()) return Promise.resolve();
+          return Reflect.apply(show, this, args);
+        };
+        wrapped.add(wrappedShow);
+        try { Reg.prototype.showNotification = wrappedShow; } catch (e) {}
+      }
+      if (document && document.readyState === 'loading' && !listened.has(document)) {
+        listened.add(document);
+        document.addEventListener('DOMContentLoaded', wrap, { once: true });
+      }
+    };
+    wrap();
+    return wrap;
+  } catch (e) {}
+}))JS";
+
 struct BrowserData {
   int version = -1;
   std::shared_ptr<const std::vector<UserScript>> scripts = EmptyScripts();
@@ -654,10 +705,16 @@ struct BrowserData {
   // The target is a private page (an off-the-record profile of its own, invisible to Chrome's tabs API): its URL and
   // title stand in for it.
   bool popup_target_private = false;
+  // The target is a private page the extension sees (Chromium patch 0052): no stand-in, and a tab the popup opens goes
+  // to the page's window, as Chrome's popup in an Incognito window opens its tabs there.
+  bool popup_target_incognito = false;
   std::string popup_target_url;
   std::string popup_target_title;
   // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
   int shown = -1;
+  // Active hidden command-bar preload: -1 not told, 0 false (normal / adopted tab), 1 true (speculatively preloading).
+  // Synced via `DEW_MSG_SPECULATIVE_PRELOAD` and never coupled to `shown`, so backgrounded adopted tabs keep notifications.
+  int speculative_preload = -1;
   // WebKit routing is on: the media observer's EME hooks report protected playback's failures. -1 not told, 0 / 1: the
   // browser's "dew.drmwatch" (sent at each frame attach and on a toggle) wins over the page's creation-time extra_info.
   int drm_watch = -1;
@@ -992,6 +1049,8 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         pendingEl = null;
       };
       let nativeMediaHook = false, restoreFallbackPlay = null;
+      let connectHandOn = false, createSessionHandOn = false, inConnect = false, inCreateSession = false;
+      let connectTo = null, createSessionTo = null;
       const restore = () => {
         cleanupDeferred();
         for (const t of immediateEvents) { try { apply(remove, doc, [t, onImmediateMedia, true]); } catch (e) {} }
@@ -1001,12 +1060,14 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           const an = win.AudioNode && win.AudioNode.prototype;
           if (an && origConnect && an.connect === keeperConnect) {
             def(an, 'connect', { configurable: true, writable: true, value: origConnect });
+            connectHandOn = true;
           }
         } catch (e) {}
         try {
           const mk = win.MediaKeys && win.MediaKeys.prototype;
           if (mk && origCreateSession && mk.createSession === keeperCreateSession) {
             def(mk, 'createSession', { configurable: true, writable: true, value: origCreateSession });
+            createSessionHandOn = true;
           }
         } catch (e) {}
         try {
@@ -1024,6 +1085,16 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         try {
           const cb = call(3, triggerEl || null, nativeMediaHook);
           if (typeof cb === 'function') onArmedMedia = cb;
+        } catch (e) {}
+        // What the full observer put over the originals, taken now: a keeper kept by the page hands on to it, not to
+        // whatever the page puts on the prototype later.
+        try {
+          const f = connectHandOn && win.AudioNode && win.AudioNode.prototype.connect;
+          if (typeof f === 'function' && f !== origConnect && f !== keeperConnect) connectTo = f;
+        } catch (e) {}
+        try {
+          const f = createSessionHandOn && win.MediaKeys && win.MediaKeys.prototype.createSession;
+          if (typeof f === 'function' && f !== origCreateSession && f !== keeperCreateSession) createSessionTo = f;
         } catch (e) {}
       };
       const wireDeferredVisibility = () => {
@@ -1111,6 +1182,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           if (typeof rf === 'function') restoreFallbackPlay = rf;
         } catch (e) {}
       }
+      // A keeper hands a call on to the full observer's wrapper taken when arming put the original back, and never
+      // back into itself. When the page had wrapped the keeper instead (its wrapper calls the keeper as its original,
+      // and the observer then wraps the page's wrapper), the keeper calls the original directly, so the page's wrapper
+      // runs once per call.
       try {
         const an = win.AudioNode && win.AudioNode.prototype;
         if (an && typeof an.connect === 'function') {
@@ -1118,8 +1193,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           keeperConnect = new Proxy(origConnect, {
             apply(target, self, args) {
               arm(null);
-              const fn = win.AudioNode && win.AudioNode.prototype.connect;
-              return apply(typeof fn === 'function' && fn !== origConnect && fn !== keeperConnect ? fn : target, self, args);
+              const fn = connectTo;
+              if (!fn || inConnect) return apply(target, self, args);
+              inConnect = true;
+              try { return apply(fn, self, args); } finally { inConnect = false; }
             }
           });
           def(an, 'connect', { configurable: true, writable: true, value: keeperConnect });
@@ -1132,8 +1209,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           keeperCreateSession = new Proxy(origCreateSession, {
             apply(target, self, args) {
               arm(null);
-              const fn = win.MediaKeys && win.MediaKeys.prototype.createSession;
-              return apply(typeof fn === 'function' && fn !== origCreateSession && fn !== keeperCreateSession ? fn : target, self, args);
+              const fn = createSessionTo;
+              if (!fn || inCreateSession) return apply(target, self, args);
+              inCreateSession = true;
+              try { return apply(fn, self, args); } finally { inCreateSession = false; }
             }
           });
           def(mk, 'createSession', { configurable: true, writable: true, value: keeperCreateSession });
@@ -1157,6 +1236,10 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
           });
         }
       } catch (e) {}
+      // The helper arms through this when the protected playback watch reaches the document after it started
+      // ("dew.drmwatch": every page the engine didn't make, e.g. an extension's chrome.tabs.create, and live pages when
+      // the watch is turned on): the keeper's functions go back before the full observer wraps them.
+      try { call(9, () => arm(null)); } catch (e) {}
     } catch (e) {}
   }
 
@@ -1383,15 +1466,17 @@ const char kFrameBootstrap[] = R"JS((function (flags, call) {
         watch: sub => { arm('api'); return win.__dewFields && win.__dewFields !== fs ? win.__dewFields.watch(sub) : { wake: () => {} }; }
       });
       try { def(win, '__dewFields', { value: fs, writable: false, enumerable: false, configurable: true }); } catch (e) {}
+      // `arm` evaluates the real scripts synchronously (`call(5)`), so the stand-ins hand the call on and give back its
+      // answer: Dew Agent's sign-in reads what the fill did from it (`PasswordsController.agentFill`).
       if (hasPw) {
         const ps = Object.freeze({
-          dispatch: p => { arm('dispatch'); if (win.__dewPasswords && win.__dewPasswords !== ps) win.__dewPasswords.dispatch(p); }
+          dispatch: p => { arm('dispatch'); return win.__dewPasswords && win.__dewPasswords !== ps ? win.__dewPasswords.dispatch(p) : undefined; }
         });
         try { def(win, '__dewPasswords', { value: ps, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
       if (hasAf) {
         const af = Object.freeze({
-          dispatch: p => { arm('dispatch'); if (win.__dewAutofill && win.__dewAutofill !== af) win.__dewAutofill.dispatch(p); }
+          dispatch: p => { arm('dispatch'); return win.__dewAutofill && win.__dewAutofill !== af ? win.__dewAutofill.dispatch(p) : undefined; }
         });
         try { def(win, '__dewAutofill', { value: af, writable: false, enumerable: false, configurable: true }); } catch (e) {}
       }
@@ -3734,6 +3819,20 @@ const char kPopupShim[] = R"JS((function (T) {
     return query(q);
   }));
   define(tabs, 'getCurrent', wrap(async function () { return undefined; }));
+  // A private page the extension sees (patch 0052): a tab the popup opens without a window goes to the page's window,
+  // so Chrome makes it in the page's off-the-record profile, as from a popup in an Incognito window (without it, the
+  // popup's own window: the shared profile). An extension page still opens in a normal window (Chrome's spanning rule).
+  if (T && T.incognito && !P && tabs.create) {
+    const create = tabs.create.bind(tabs);
+    define(tabs, 'create', wrap(async function (props) {
+      props = Object.assign({}, props || {});
+      if (props.windowId === undefined) {
+        const w = await target();
+        if (w !== null) props.windowId = w;
+      }
+      return create(props);
+    }));
+  }
   if (P && tabs.get) {
     const get = tabs.get.bind(tabs);
     define(tabs, 'get', wrap(async function (id) { return id === NONE ? privateTab() : get(id); }));
@@ -3851,6 +3950,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       }
     }
     if (browser && frame) {
+      auto bit = browsers_.find(browser->GetIdentifier());
+      if (bit != browsers_.end() && bit->second.speculative_preload == 1) {
+        const std::string url = frame->GetURL().ToString();
+        if (IsWeb(url) || IsBlankFrameOfWebPage(frame)) {
+          CefRefPtr<CefV8Context> context = frame->GetV8Context();
+          if (context && context->IsValid() && context->Enter()) {
+            InstallSpareNotificationMute(browser, frame, context);
+            context->Exit();
+          }
+        }
+      }
       SetUpKeptWindowDocument(browser, frame);
     }
     if (!browser || !frame || !frame->IsMain()) {
@@ -3894,6 +4004,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (extra_info->HasKey("shown") && d.shown < 0) {
         d.shown = extra_info->GetBool("shown") ? 1 : 0;  // a later "dew.shown" here is newer
       }
+      if (extra_info->HasKey("speculativePreload") && d.speculative_preload < 0) {
+        d.speculative_preload = extra_info->GetBool("speculativePreload") ? 1 : 0;  // a later "dew.speculative" wins
+      }
+      if (extra_info->HasKey("popupTargetIncognito")) {
+        d.popup_target_incognito = extra_info->GetBool("popupTargetIncognito");
+      }
       if (extra_info->HasKey("popupTargetPrivate")) {
         d.popup_target_private = extra_info->GetBool("popupTargetPrivate");
         d.popup_target_url = extra_info->GetString("popupTargetURL").ToString();
@@ -3921,6 +4037,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (keeper != passkey_keepers_.end() && keeper->second->IsSame(context)) {
       passkey_keepers_.erase(keeper);
     }
+    auto spare_notif = frame ? spare_notif_mutes_.find(frame->GetIdentifier().ToString()) : spare_notif_mutes_.end();
+    if (spare_notif != spare_notif_mutes_.end() && spare_notif->second.context->IsSame(context)) {
+      spare_notif_mutes_.erase(spare_notif);
+    }
     // The document's media control goes with it too: a button pressed for a page that just left does nothing.
     auto control = frame ? media_controls_.find(frame->GetIdentifier().ToString()) : media_controls_.end();
     if (control != media_controls_.end() && control->second.context->IsSame(context)) {
@@ -3933,6 +4053,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     auto pending_media = frame ? pending_media_.find(frame->GetIdentifier().ToString()) : pending_media_.end();
     if (pending_media != pending_media_.end() && pending_media->second->IsSame(context)) {
       pending_media_.erase(pending_media);
+    }
+    auto keeper_arm = frame ? keeper_arms_.find(frame->GetIdentifier().ToString()) : keeper_arms_.end();
+    if (keeper_arm != keeper_arms_.end() && keeper_arm->second.context->IsSame(context)) {
+      keeper_arms_.erase(keeper_arm);
     }
     auto pending_color = frame ? pending_colors_.find(frame->GetIdentifier().ToString()) : pending_colors_.end();
     if (pending_color != pending_colors_.end() && pending_color->second->IsSame(context)) {
@@ -4150,10 +4274,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     if (it == browsers_.end()) {
       return;
     }
+    if (it->second.speculative_preload == 1 && (is_web || is_blank_of_web)) {
+      InstallSpareNotificationMute(browser, frame, context);
+    }
     if (it->second.popup_target_tab > 0 && url.rfind("chrome-extension://", 0) == 0) {
       CefRefPtr<CefV8Value> target = CefV8Value::CreateObject(nullptr, nullptr);
       target->SetValue("tab", CefV8Value::CreateInt(it->second.popup_target_tab), V8_PROPERTY_ATTRIBUTE_NONE);
       target->SetValue("follows", CefV8Value::CreateBool(it->second.popup_target_follows), V8_PROPERTY_ATTRIBUTE_NONE);
+      target->SetValue("incognito", CefV8Value::CreateBool(it->second.popup_target_incognito), V8_PROPERTY_ATTRIBUTE_NONE);
       if (it->second.popup_target_private) {
         CefRefPtr<CefV8Value> page = CefV8Value::CreateObject(nullptr, nullptr);
         page->SetValue("url", CefV8Value::CreateString(it->second.popup_target_url), V8_PROPERTY_ATTRIBUTE_NONE);
@@ -4281,11 +4409,26 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
           auto pit = pending_media_.find(fkey);
           if (pit != pending_media_.end()) {
             CefRefPtr<CefV8Context> ctx = pit->second;
-            pending_media_.erase(pit);
-            if (ctx && ctx->IsValid() && ctx->Enter()) {
-              InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
-                                       /*native_media_hook=*/false, /*drm_watch=*/true);
-              ctx->Exit();
+            // The document's media keeper is waiting with its functions in place (AudioNode.connect,
+            // MediaKeys.createSession, navigator.mediaSession): it arms itself, restoring them first, and its
+            // `armMedia` installs the full observer with the watch just set. The full observer installed over the
+            // keeper's functions wrapped them as the page's own, and the two called each other without end on the
+            // page's first Web Audio connect (Cloudflare Turnstile's check in Dashlane's chrome.tabs.create tab).
+            auto ait = keeper_arms_.find(fkey);
+            if (ait != keeper_arms_.end() && ait->second.context->IsSame(ctx)) {
+              CefRefPtr<CefV8Value> arm = ait->second.arm;
+              keeper_arms_.erase(ait);
+              if (ctx->IsValid() && ctx->Enter()) {
+                arm->ExecuteFunction(nullptr, {});
+                ctx->Exit();
+              }
+            } else {
+              pending_media_.erase(pit);
+              if (ctx && ctx->IsValid() && ctx->Enter()) {
+                InstallFullMediaObserver(ctx, fkey, nullptr, new Bridge(), /*from_keeper=*/false,
+                                         /*native_media_hook=*/false, /*drm_watch=*/true);
+                ctx->Exit();
+              }
             }
           }
         }
@@ -4297,6 +4440,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (frame && message->GetArgumentList()->GetBool(0)) {
         PageShownChanged(frame);
       }
+      return true;
+    }
+    if (name == kMsgSpeculativePreload) {
+      browsers_[browser->GetIdentifier()].speculative_preload = message->GetArgumentList()->GetBool(0) ? 1 : 0;
       return true;
     }
     if (name == kMsgMediaControl) {
@@ -4671,6 +4818,32 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     factory->ExecuteFunction(nullptr, {config, state});
   }
 
+  // Installs or re-runs `kSpareNotificationMute` in this V8 context, reusing one per-context wrapper closure and
+  // `WeakSet` across `OnContextCreated`, `OnLoadStart`, and `DOMContentLoaded` so wrapper identities stay stable.
+  void InstallSpareNotificationMute(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) {
+    const std::string key = frame->GetIdentifier().ToString();
+    auto existing = spare_notif_mutes_.find(key);
+    if (existing != spare_notif_mutes_.end() && existing->second.context->IsSame(context)) {
+      existing->second.wrap->ExecuteFunction(nullptr, {});
+      return;
+    }
+    CefRefPtr<CefV8Value> factory;
+    CefRefPtr<CefV8Exception> exc;
+    if (!context->Eval(kSpareNotificationMute, "", 1, factory, exc) || !factory || !factory->IsFunction()) {
+      return;
+    }
+    const int browser_id = browser->GetIdentifier();
+    CefRefPtr<PrintHoldNative> check = new PrintHoldNative([this, browser_id](const CefV8ValueList&) -> CefRefPtr<CefV8Value> {
+      auto it = browsers_.find(browser_id);
+      const bool active = it != browsers_.end() && it->second.speculative_preload == 1;
+      return CefV8Value::CreateBool(active);
+    });
+    CefRefPtr<CefV8Value> wrap = factory->ExecuteFunction(nullptr, {CefV8Value::CreateFunction("isSpeculativePreload", check)});
+    if (wrap && wrap->IsFunction()) {
+      spare_notif_mutes_[key] = {context, wrap};
+    }
+  }
+
   // Installs the lightweight lazy passkey trap (`kPasskeyKeeper`) at commit / context creation, deferring full
   // `kPasskeyGate` compilation and 5 Proxy stand-ins until the page touches WebAuthn APIs.
   void InstallPasskeyGate(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context, bool allow_deferred) {
@@ -4814,6 +4987,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                              PendingFields held_fields) {
     if (flags & kBootMediaKeeper) {
       pending_media_[key] = context;
+      keeper_arms_.erase(key);  // the new document's keeper registers its own
     }
     if (flags & kBootColorDefer) {
       pending_colors_[key] = context;
@@ -4827,6 +5001,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     auto fallbackShared = [&]() {
       if (shared_flags & kBootMediaKeeper) {
         pending_media_.erase(key);
+        keeper_arms_.erase(key);
         InstallFullMediaObserver(context, key, nullptr, bridge, /*from_keeper=*/false);
       }
       if (shared_flags & kBootFieldsKeeper) {
@@ -4877,6 +5052,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                 return CefV8Value::CreateNull();
               }
               pending_media_.erase(it);
+              keeper_arms_.erase(key);
               CefRefPtr<CefV8Value> trigger_el =
                   (args.size() > 1 && args[1] && !args[1]->IsNull() && !args[1]->IsUndefined()) ? args[1] : nullptr;
               const bool native_hook = args.size() > 2 && args[2] && args[2]->IsBool() && args[2]->GetBoolValue();
@@ -4925,6 +5101,14 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                 }
               }
               return CefV8Value::CreateNull();
+            }
+            case 9: {  // keeperArm: the media keeper's arm, for a protected playback watch that comes after it
+              auto it = pending_media_.find(key);
+              if (it != pending_media_.end() && current && it->second->IsSame(current) && args.size() > 1 && args[1] &&
+                  args[1]->IsFunction()) {
+                keeper_arms_[key] = {current, args[1]};
+              }
+              return CefV8Value::CreateUndefined();
             }
             default:
               return CefV8Value::CreateUndefined();
@@ -4980,6 +5164,12 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   // Per frame, the document (context) that has the passkey stand-ins (kPasskeyGate).
   std::map<std::string, CefRefPtr<CefV8Context>> passkey_gates_;
   std::map<std::string, CefRefPtr<CefV8Context>> passkey_keepers_;
+  // Per frame, the spare-preload notification wrapper (kSpareNotificationMute) sharing one WeakSet per V8 context.
+  struct SpareNotifMute {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> wrap;
+  };
+  std::map<std::string, SpareNotifMute> spare_notif_mutes_;
   // Per frame, its document's media control (kMediaObserver): that document's context and the function to call.
   struct MediaControl {
     CefRefPtr<CefV8Context> context;
@@ -4988,6 +5178,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<std::string, MediaControl> media_controls_;
   std::map<std::string, WidthFitControl> width_fits_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_media_;
+  // Per frame with a media keeper still waiting (pending_media_), the keeper's own arm (kFrameBootstrap's `call(9)`):
+  // it restores the functions the keeper wrapped, then installs the full observer through `armMedia`.
+  struct KeeperArm {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> arm;
+  };
+  std::map<std::string, KeeperArm> keeper_arms_;
   std::map<std::string, CefRefPtr<CefV8Context>> pending_colors_;
   std::map<std::string, PendingFields> pending_fields_;
   std::map<std::string, CefRefPtr<CefV8Context>> context_created_;

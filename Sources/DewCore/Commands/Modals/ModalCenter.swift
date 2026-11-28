@@ -190,6 +190,10 @@ public final class ModalCenter {
 
 /// Modal widths and top offsets.
 public enum ModalLayout {
+  /// The sign-in modal (`SignInModalView`, `TwinSignInModal`): the signed-out card's 310 pt column, 35 pt either side, at
+  /// a fixed height, centred in the window.
+  public static let signInSize = CGSize(width: 380, height: 480)
+
   /// (width, height); `nil` = intrinsic. Widths are clamped to the window width by the host.
   public static func dimensions(for modal: Modal?) -> (width: CGFloat?, height: CGFloat?) {
     switch modal {
@@ -203,7 +207,8 @@ public enum ModalLayout {
     case .archivedWorkspaces, .shelves: return (840, nil)
     case .report, .reports: return (590, nil)
     case .appletPicker: return (740, nil)
-    case .proFallbackModal, .planUpdated, .workspaceInvite, .signIn, .syncBrowserView: return (432, nil)
+    case .proFallbackModal, .planUpdated, .workspaceInvite, .syncBrowserView: return (432, nil)
+    case .signIn: return (signInSize.width, nil)
     default: return (548, nil)
     }
   }
@@ -221,6 +226,8 @@ public enum ModalLayout {
     case .workspaceOverview: return WorkspaceOverviewLayout.margin
     case .report, .reports: return max(40, height * 0.15)
     case .appletPicker: return max(0, height - AppletPicker.modalHeight - 48) / 2
+    // Centred under the top bar (about 44 pt, added after), so its fixed height fits a short window.
+    case .signIn: return max(0, (height - signInSize.height) / 2 - 22)
     case .none, .extensionPopup: return 0
     default: return height * 0.30
     }

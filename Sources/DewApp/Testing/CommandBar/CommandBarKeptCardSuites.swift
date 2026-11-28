@@ -1,6 +1,17 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+/// What a new card shows as it opens.
+private struct Opening: Equatable {
+  var text: String
+  var field: String
+  var highlighted: Int
+  var filter: String
+}
 
 /// The command bar's card is kept between openings (`CommandModalLayer`, `LazySearchView.isShown`) and must open as a new
 /// card would (part of the `cmd` suite). For ⌘K, ⌘T, Space over a page and ⌘L: open, type, arrow down past the list's
@@ -24,14 +35,6 @@ extension CommandTrackSuites {
       await ctx.sleep(0.5)
       let keeps = !CommandModalLayer.rebuildsCommandBar
       ctx.log(keeps ? "the card is kept between openings" : "the card is made afresh at each opening (switch on)")
-
-      /// What a new card shows as it opens.
-      struct Opening: Equatable {
-        var text: String
-        var field: String
-        var highlighted: Int
-        var filter: String
-      }
 
       @MainActor func opening() throws -> Opening {
         let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")

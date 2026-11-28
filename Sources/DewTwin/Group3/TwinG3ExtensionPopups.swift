@@ -1239,8 +1239,11 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
     cardShadow.frame = bounds
     if LiquidGlass.isAvailable {
       cardShadow.isHidden = false
+      // Near the window's sides and bottom (`margin` at the tallest) its shadow fades out within the room left there
+      // (`panelShadowRoom`).
+      let room = TwinShadowFade(leading: layout.card.minX, bottom: bounds.height - layout.card.maxY, trailing: bounds.width - layout.card.maxX)
       cardShadow.show([TwinCardShadow.Card(rect: layout.card, cornerRadius: TwinExtensionPopoverLayout.cornerRadius,
-                                       coverRadius: TwinExtensionPopoverLayout.cornerRadius)], animation: nil)
+                                       coverRadius: TwinExtensionPopoverLayout.cornerRadius)], fade: room, animation: nil)
     } else {
       cardShadow.isHidden = true
     }

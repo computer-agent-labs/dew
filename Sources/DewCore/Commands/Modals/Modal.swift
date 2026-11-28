@@ -368,7 +368,7 @@ public enum Modal: Equatable {
     case .workspaceMoveView: return "Workspace move"
     case .workspaceInvite: return "Workspace invite"
     case .moveLinkRules: return "Move link rules"
-    case .organizeQuick: return "Organize Quick"
+    case .organizeQuick: return "Organize \(Workspace.quickTitle)"
     case .modalAlert: return "Modal alert"
     case .downloadingUpdateModal: return "Downloading update"
     case .changePreferredColorScheme: return "Change preferred color scheme"

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import CoreGraphics
 import DewCore
@@ -35,7 +38,7 @@ final class HeldInputSuites: E2ESuiteProvider {
       // using the Mac. Its ⌘-up comes at the end and in a defer, but nothing lets go if Dew crashes or is killed between
       // the two (a background run's leftover check leaves the Mac's keys alone: they're the person's), and a stuck ⌘
       // would turn the foreground run's or the person's clicks into ⌘-clicks. It refuses (ENV) while any other Dew runs
-      // (bundle ids com.dewbrowser.* and com.dewbrowser.macos*, the host's dev copies among them): a foreground run's,
+      // (`DewWire.isDew`: Dew's ids, the host's dev copies among them): a foreground run's,
       // in front or not, reads the Mac's ⌘ too. Other background runs on the host refuse it as well, and so does the
       // user's own Dew: a refusal costs a rerun, a stuck ⌘ costs someone's clicks.
       s.test("background: a ⌘ held for the whole Mac isn't a background Dew's", timeout: 15) { ctx in
@@ -44,7 +47,7 @@ final class HeldInputSuites: E2ESuiteProvider {
         let me = ProcessInfo.processInfo.processIdentifier
         let otherDews = NSWorkspace.shared.runningApplications.filter { app in
           app.processIdentifier != me
-            && ["com.dewbrowser.", "com.dewbrowser.macos"].contains { app.bundleIdentifier?.hasPrefix($0) == true }
+            && DewWire.isDew(bundleIdentifier: app.bundleIdentifier)
         }
         if !otherDews.isEmpty {
           let named = otherDews.map { "\($0.bundleIdentifier ?? "?") pid \($0.processIdentifier)" }.joined(separator: ", ")

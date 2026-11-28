@@ -2121,6 +2121,7 @@ public final class MaxGlassWallpaperView: NSView {
     timed += layOutSpans(window: window, screen: screen, dark: dark, key: key, fill: spanning)
     scheduleNextChange(timed)
     matchTitlebar()
+    placedState = nil
     place()
     tellPictures()
   }
@@ -2256,17 +2257,50 @@ public final class MaxGlassWallpaperView: NSView {
   /// What `prewarmSpaces` last glazed ahead for.
   private var lastPrewarm: (screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool, reading: MaxGlassDesktop.Reading)?
 
+  private struct PlacedState: Equatable {
+    struct SpanSnapshot: Equatable {
+      var id: UInt32
+      var screenFrame: CGRect?
+    }
+    var windowFrame: CGRect
+    var screenFrame: CGRect
+    var bounds: CGRect
+    var inWindowOrigin: CGPoint
+    var screenID: UInt32
+    var backdrop: MaxGlass.Backdrop
+    var screenCount: Int
+    var spanSnapshots: [SpanSnapshot]
+  }
+  private var placedState: PlacedState?
+
   /// Puts the picture where the screen is, relative to the window.
   private func place() {
     guard let window, let screen = window.screen else { return }
-    if shownKey?.screen != screen.displayID || drawnBackdrop != MaxGlassBackdrop.shared.backdrop { return refresh() }
+    let screenID = screen.displayID
+    let backdrop = MaxGlassBackdrop.shared.backdrop
+    if shownKey?.screen != screenID || drawnBackdrop != backdrop {
+      placedState = nil
+      return refresh()
+    }
+    let screens = NSScreen.screens
     // A window moved onto or off another display (separate Spaces off): its pictures again (`spans`).
-    if spannedIDs(window: window, screen: screen) != spans.map({ $0.id }) { return refresh() }
+    if (screens.count > 1 || !spans.isEmpty), spannedIDs(window: window, screen: screen) != spans.map({ $0.id }) {
+      placedState = nil
+      return refresh()
+    }
     let inWindow = convert(bounds, to: nil)
+    let spanSnapshots: [PlacedState.SpanSnapshot] = spans.isEmpty ? [] : spans.map { span in
+      PlacedState.SpanSnapshot(id: span.id, screenFrame: screens.first { $0.displayID == span.id }?.frame)
+    }
+    let current = PlacedState(windowFrame: window.frame, screenFrame: screen.frame, bounds: bounds,
+                              inWindowOrigin: inWindow.origin, screenID: screenID, backdrop: backdrop,
+                              screenCount: screens.count, spanSnapshots: spanSnapshots)
+    if placedState == current { return }
+    placedState = current
     let onScreen = window.convertToScreen(inWindow)
     let frame = MaxGlassWallpaper.layerFrame(screen: screen.frame, viewOnScreen: onScreen)
     let spanFrames = spans.map { span in
-      NSScreen.screens.first { $0.displayID == span.id }.map { MaxGlassWallpaper.layerFrame(screen: $0.frame, viewOnScreen: onScreen) }
+      screens.first { $0.displayID == span.id }.map { MaxGlassWallpaper.layerFrame(screen: $0.frame, viewOnScreen: onScreen) }
         ?? span.layer.frame
     }
     // A layout pass that didn't move the window changes nothing.

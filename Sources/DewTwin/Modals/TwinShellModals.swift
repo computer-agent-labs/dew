@@ -741,11 +741,11 @@ final class TwinPeekButtons: NSView {
 
   /// The buttons and their keys, from the shortcut store (outside layout; `place()` only frames them).
   private func readSpecs() -> [Spec] {
-    let traditional = store?.mappingMode == .traditional
-    var specs = [Spec(symbol: "checkmark", label: "Close Peek", id: "peek.close", keys: traditional ? keys(.closePeek) : keys(.closePopup))]
+    let classic = store?.mappingMode == .classic
+    var specs = [Spec(symbol: "checkmark", label: "Close Peek", id: "peek.close", keys: classic ? keys(.closePeek) : keys(.closePopup))]
     if !inMiniWindow {
       specs.append(Spec(symbol: "arrow.up.left.and.arrow.down.right", label: "Keep as a page", id: "peek.keep",
-                        keys: keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil)))
+                        keys: keys(.keepPopupAsPage, preferring: classic ? Shortcut("o", .command) : nil)))
       specs.append(Spec(symbol: "rectangle.righthalf.inset.fill.arrow.right", label: "Open as side page", id: "peek.sendToSide",
                         keys: keys(.sendPopupToSideView)))
     }
