@@ -315,13 +315,17 @@ extension UISuites {
 
         // A double-click: its first click shows the page, the second renames it.
         let pr = try await point(t["c"])
+        let renameTrace = RenameTrace(app, w, names: ["a": t["a"], "b": t["b"], "c": t["c"]])
+        ctx.onCleanup { renameTrace.stop() }
         await E2EInput.click(at: pr, in: w, clickCount: 2)
         try await ctx.waitUntil("a double-click on c's row renames it (\(arm))", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["c"] }
         ctx.expect(shown() == t["c"], "its first click showed c (\(arm))", shown() ?? "nil")
         // A click on the renamed row's icon ends the rename and is a click (it shows c again after b was put in front).
         await d.e2eSelectTab(id: t["b"])
         try await ctx.waitUntil("b shown during c's rename (\(arm))", timeout: 3) { shown() == t["b"] }
-        ctx.expect(app.sidebar.renamingTabID?.uuidString == t["c"], "c is still being renamed after b was shown (\(arm))",
+        let stillRenaming = app.sidebar.renamingTabID?.uuidString == t["c"]
+        if stillRenaming { renameTrace.stop() } else { renameTrace.report(ctx, w, "after b was shown (\(arm))") }
+        ctx.expect(stillRenaming, "c is still being renamed after b was shown (\(arm))",
                    app.sidebar.renamingTabID?.uuidString ?? "nil")
         let fc = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
         await E2EInput.click(at: NSPoint(x: fc.minX + 22, y: fc.midY), in: w)
@@ -557,13 +561,27 @@ private final class RenameTrace {
     guard !stopped else { return }
     let was = watchRename()
     if let open = openWrite { closeWrite(open, left: was) }
-    add("renaming \(name(was)) → …")
+    // Who wrote it: the app's own frames of the call stack, innermost first.
+    // (The observation's own frames and the trace's left out; AppKit's kept: they say how a field let go of the keys.)
+    let callers = Thread.callStackSymbols.dropFirst(3).compactMap { frame -> String? in
+      let parts = frame.split(separator: " ", omittingEmptySubsequences: true)
+      guard parts.count > 3 else { return nil }
+      let module = String(parts[1]), symbol = String(parts[3])
+      if module.hasPrefix("libswift") || module.hasPrefix("libdispatch") || symbol.contains("RenameTrace")
+        || symbol.contains("assumeIsolated") || symbol.hasPrefix("$sxs5Error") { return nil }
+      return module.prefix(10) + ":" + symbol.prefix(90)
+    }.prefix(28)
+    let all = Thread.callStackSymbols
+    let via = ["makeChromeLastActive", "scheduleChromeLastActive", "focusContent", "tryReparent", "setVisible", "-[DewBrowser"]
+      .filter { word in all.contains { $0.contains(word) } }
+    add("renaming \(name(was)) → … [\(callers.joined(separator: " < "))] engine frames: \(via.isEmpty ? "none" : via.joined(separator: ", ")); \(all.count) frames")
     openWrite = (lines.count - 1, was)
   }
 
   /// Fills in the value a write left, on its own line (timed at the write).
   private func closeWrite(_ open: (line: Int, was: UUID?), left: UUID?) {
-    lines[open.line].text = "renaming \(name(open.was)) → \(name(left)) (written)"
+    let callers = lines[open.line].text.range(of: " [").map { String(lines[open.line].text[$0.lowerBound...]) } ?? ""
+    lines[open.line].text = "renaming \(name(open.was)) → \(name(left)) (written)" + callers
     openWrite = nil
     last?.rename = left
   }
