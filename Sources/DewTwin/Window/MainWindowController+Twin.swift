@@ -31,8 +31,6 @@ extension MainWindowController {
     if makeCornerLayer == nil { makeCornerLayer = { root, _, _ in (root as? TwinRootView)?.installCornerLayer() } }
     // Pages' permission cards and agents' boxes go to that layer, as in today's app.
     ModalPresenter.hasCorner = true
-    // No outside agent's prompt is answered in its thread view until its answers are ported: its card keeps them.
-    NeedsYou.chatAnswersPrompts = false
     let root = TwinRootView(app: app)
     LaunchMarks.mark("root.hostingMade")
     return root

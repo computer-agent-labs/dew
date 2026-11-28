@@ -283,9 +283,6 @@ final class NeedsYou {
   /// not its chat's "Approve this in Claude Code?"; the call is in the well below.
   static let promptNeed = "wants to run"
 
-  /// Go to it on a Go-to-it-only prompt card in the AppKit app when Dew doesn't know the agent's window: where the person answers it.
-  static func unknownWindowWhy(_ agent: String) -> String { "Answer it in \(agent)'s window. Dew can't open it from here." }
-
   /// The cards `host` shows, newest first: none in another window, none whose answer surface is on screen, none the
   /// person closed.
   func cards(for host: Host) -> [Entry] {
@@ -377,11 +374,6 @@ final class NeedsYou {
   // MARK: Answering in a card
 
   static func remoteAskID(_ request: UUID) -> String { "remoteAsk.\(request.uuidString)" }
-
-  /// The app's chat in Agents answers an outside agent's prompt itself: its card
-  /// goes while that chat is on screen. The AppKit app's thread view gets its answers when it's ported (`makeRootView`
-  /// sets it off until then): the card stays, so Go to it never leaves the person without a way to answer.
-  static var chatAnswersPrompts = true
 
   /// A press on one of `entry`'s answers in `host` may go now: the person's (another agent's is refused), out of
   /// the guard, and its exact ask still this card's there. The source's own call checks its request again.
