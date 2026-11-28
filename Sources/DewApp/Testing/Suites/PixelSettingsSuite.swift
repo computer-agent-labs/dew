@@ -202,6 +202,11 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           backend.account.logOut()
           px.env.modals.present(.signIn)
           await px.shot("signin-modal/start/\(look.name)")
+          // At Dew's shortest window the step shows on its own, without the logo and the footer.
+          let frame = px.w.frame
+          px.w.setContentSize(NSSize(width: px.w.contentLayoutRect.width, height: Metrics.windowMinSize.height))
+          await px.shot("signin-modal/short-window/\(look.name)")
+          px.w.setFrame(frame, display: true)
           let email = "pixel-\(look.name)@example.com"
           try await E2EDew.mock(ctx, "POST", "/__mock/user", body: ["email": email, "name": "Pixel Tester"])
           await backend.account.signIn(email: email)

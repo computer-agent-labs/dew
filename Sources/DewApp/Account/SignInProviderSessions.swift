@@ -14,6 +14,8 @@ final class SignInProviders {
   private(set) var appleWebView: WKWebView?
   private(set) var isWaitingForSafari = false
   private var appleWindow: AppleSignInWindow?
+  /// Apple's page is open, on the card or in its own sheet (not Safari's: `isWaitingForSafari`).
+  var isSigningInWithApple: Bool { appleWindow != nil }
   private var appleInSafari: AppleBrowserSignIn?
   private var googleSession: GoogleSignInSession?
 
