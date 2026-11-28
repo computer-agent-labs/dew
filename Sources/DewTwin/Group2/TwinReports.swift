@@ -886,7 +886,7 @@ final class TwinReportSheet: NSView {
     init(title: String, isOn: Bool, id: String, lines: Int, changed: @escaping (Bool) -> Void) {
       self.lines = lines
       let target = Target(changed)
-      box = NSButton(checkboxWithTitle: title, target: target, action: #selector(Target.run(_:)))
+      box = TwinCheckbox(title: title, target: target, action: #selector(Target.run(_:)))
       super.init(frame: .zero)
       objc_setAssociatedObject(box, "twin.target", target, .OBJC_ASSOCIATION_RETAIN)
       box.state = isOn ? .on : .off

@@ -1832,6 +1832,7 @@ extension TwinTitlePill {
 
 /// The pill's title: a static text with the pill's menu, as today's `Text` under the pill's `.contextMenu`.
 final class TwinPillTitleLabel: TwinLabel {
+  override func keepsAccessibilityAction(_ selector: Selector) -> Bool { selector == #selector(accessibilityPerformShowMenu) }
   override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
   override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
     selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)

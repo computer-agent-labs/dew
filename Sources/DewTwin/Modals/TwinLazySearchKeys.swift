@@ -525,6 +525,9 @@ extension TwinLazySearch {
       self.name = name
       label.stringValue = name
       setAccessibilityLabel(name)
+      // Its tooltip as its VoiceOver help, as today's `dewToolTip` gives it: the tip's own help follows app state, not
+      // this name (parity check, 27 Nov: the chip had no help).
+      setAccessibilityHelp(name.isEmpty ? nil : "Leave \(name)")
       let dark = ColorMath.isDark(appearance)
       fill.backgroundColor = tint.opacity(dark ? 0.32 : 0.22).cgColor(in: appearance)
       hasIcon = false

@@ -100,7 +100,7 @@ final class TwinExternalProtocolModal: TwinG3Modal {
 
   init(app: AppState, request: any ExternalProtocolRequest, onDismiss: @escaping () -> Void) {
     let appName = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
-    let toggle = NSButton(checkboxWithTitle: "Always allow opening \(appName)", target: nil, action: nil)
+    let toggle = TwinCheckbox(title: "Always allow opening \(appName)")
     toggle.font = .systemFont(ofSize: 13)
     self.toggle = toggle
     let padded = TwinG3Padded(toggle, top: 10)

@@ -228,7 +228,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
         view.frame = CGRect(x: 6 + 8 - 2, y: y + (index == 0 ? 2 : 6), width: w - 16 + 4, height: lh)
       case .divider:
         view.frame = CGRect(x: 6 + 8, y: y + 4, width: w - 16, height: 1)
-        view.layer?.backgroundColor = NSColor.separatorColor.withAlphaComponent(NSColor.separatorColor.alphaComponent * 0.6).cgColor(in: appearance)
+        view.layer?.backgroundColor = NSColor.separatorColor.opacity(0.6).cgColor(in: appearance)
       }
       y += h
     }

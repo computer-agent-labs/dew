@@ -305,12 +305,20 @@ final class TwinCheatSheet: NSView {
       wantsLayer = true
       let keycapWidth: CGFloat = includeSplit ? 110 : 92
       var y: CGFloat = 0
+      // Today's `LazyVStack(spacing: 2)`: 2 pt between any two of its items, a section's title and its first row too, and
+      // none after the last (parity check, 27 Nov: each section came out 2 pt shorter here, the list 2 pt longer).
+      var items = 0
+      func gap() { if items > 0 { y += 2 }; items += 1 }
       var rows = sections
       if includeSplit { rows.insert(("Side Page Shortcuts", [("Side Page Action", ["shift"])]), at: 0) }
       for (title, entries) in rows where !entries.isEmpty {
         let header = TwinLabel(labelWithString: title)
         header.font = .systemFont(ofSize: 13, weight: .medium)
         header.textColor = .labelColor
+        // Today's section title is a heading named by its words (`AXHeading desc="Key Actions"`), not a plain text.
+        header.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
+        header.setAccessibilityLabel(title)
+        gap()
         y += 16
         let hs = header.intrinsicContentSize
         header.frame = CGRect(x: 0, y: y, width: width, height: hs.height)
@@ -322,6 +330,7 @@ final class TwinCheatSheet: NSView {
           label.font = .systemFont(ofSize: 13)
           label.textColor = .secondaryLabelColor
           let ls = label.intrinsicContentSize
+          gap()
           label.frame = CGRect(x: 0, y: y, width: ls.width, height: ls.height)
           addSubview(label)
           labels.append(label)
@@ -349,7 +358,10 @@ final class TwinCheatSheet: NSView {
           let line = TwinStillLayer()
           line.backgroundColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
           line.cornerRadius = 1
-          line.frame = CGRect(x: label.frame.maxX + 8 + 5, y: y + rowHeight / 2 - 0.5, width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)
+          // On a whole pixel, as SwiftUI places the 1 pt rule in the row: at a half point it blurred over two pixel rows at
+          // half the ink (parity check, 27 Nov: 242 against today's 235 on white, and no line to see at 1x).
+          line.frame = CGRect(x: label.frame.maxX + 8 + 5, y: TwinPixel.round(y + rowHeight / 2 - 0.5, scale: scale),
+                              width: max(0, cx - 8 - 5 - (label.frame.maxX + 8 + 5)), height: 1)
           layer?.addSublayer(line)
           lines.append(line)
           if let host = layer { TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + rowHeight / 2, scale: scale) }
@@ -359,7 +371,7 @@ final class TwinCheatSheet: NSView {
             addSubview(plusKey)
             labels.append(plusKey)
           }
-          y += rowHeight + 2
+          y += rowHeight
         }
       }
       frame = CGRect(x: 0, y: 0, width: width, height: y + 20)

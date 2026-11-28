@@ -387,7 +387,7 @@ final class TwinCrashedPageFallback: NSView {
       back.frame = CGRect(x: x, y: y, width: bs.width, height: bs.height)
       back.color = background.highlighted(.low)
       back.hoveredColor = background.highlighted(.mild)
-      backLabel.textColor = NSColor.secondaryLabelColor.withAlphaComponent(0.7)
+      backLabel.textColor = NSColor.secondaryLabelColor.opacity(0.7)
       backLabel.frame = CGRect(x: 8 - 2, y: 8, width: bs.width - 16 + 4, height: bs.height - 16)
     }
   }

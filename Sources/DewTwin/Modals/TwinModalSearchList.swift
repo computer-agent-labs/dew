@@ -535,7 +535,9 @@ final class TwinModalSearchList: NSView {
       headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid)
     }
     x += 25 + (style == .standard ? 15 : 0) + 12 - 5
-    let fieldEnd = card.maxX - (celebrating && taskComplete != nil ? done.intrinsicContentSize.width + 10 : 16)
+    // To the card's trailing edge, as today's: its field fills the row's HStack, and "Done 🎉" and the gear sit over it in
+    // a ZStack (parity check, 27 Nov: change-search-engine's field was 16 pt short of today's).
+    let fieldEnd = card.maxX
     if let fixedPlaceholder {
       fixed.isHidden = false
       fixed.stringValue = fixedPlaceholder + (fixedPlaceholder.last == "#" ? "" : " ")
@@ -1239,10 +1241,16 @@ final class TwinRenameTabModal: NSView {
       icon.contentsScale = drawn.scale
       icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
     }
-    let x = well.frame.maxX + 12
-    let end = bounds.width - (taskComplete ? done.intrinsicContentSize.width + 10 + 8 : 16)
+    // Today's row is an HStack at its default spacing (8 pt) after the well's 12 pt trailing padding, the field filling it
+    // to the panel's trailing edge ("Done 🎉" sits over it in a ZStack); its origin on a whole pixel, as SwiftUI places it
+    // (parity check, 27 Nov: the field started 8.5 pt left of today's and ended 16 pt short, and at 1x its field editor,
+    // on a half point, grew a point each way and drew the words a pixel high).
+    let scale = window?.backingScaleFactor ?? 2
+    let x = TwinPixel.round(well.frame.maxX + 12 + 8, scale: scale)
+    let end = bounds.width
     let fh = navigable.field.intrinsicContentSize.height
-    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: x, y: mid - fh / 2, width: max(0, end - x), height: fh))
+    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: x, y: TwinPixel.round(mid - fh / 2, scale: scale),
+                                                                           width: max(0, end - x), height: fh))
     let ds = done.intrinsicContentSize
     done.frame = CGRect(x: bounds.width - 10 - ds.width + 2, y: mid - ds.height / 2, width: ds.width, height: ds.height)
   }

@@ -355,7 +355,7 @@ final class TwinMacOSAskingOverlay: NSView {
     border.path = CGPath(roundedRect: inner, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
     border.fillColor = nil
     border.lineWidth = s
-    border.strokeColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor(in: appearance)
+    border.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
     canvas.frame = bounds
     canvas.scale = s
     let box = CGRect(x: pill.minX + 24, y: pill.midY - 11, width: 22, height: 22)

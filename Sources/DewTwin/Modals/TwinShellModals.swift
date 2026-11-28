@@ -1287,7 +1287,8 @@ final class TwinPopupStack: NSView {
         x += 25
         if index < 2 {
           dividers[index].frame = CGRect(x: x, y: 5, width: 1, height: Self.height - 10)
-          dividers[index].backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
+          // `Divider().opacity(0.5)`: the separator's own alpha halved (a multiply), not set to 50 % (parity check, 27 Nov).
+          dividers[index].backgroundColor = NSColor.separatorColor.opacity(0.5).cgColor(in: effectiveAppearance)
           x += 1
         }
       }

@@ -296,8 +296,11 @@ final class TwinAppletPicker: NSView {
     }
     let fx = glassGlyph.frame.maxX + 9
     let fh = navigable.field.intrinsicContentSize.height
-    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it.
-    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: fx, y: box.midY - fh / 2, width: box.maxX - 12 - fx, height: fh))
+    // By its alignment rect, as SwiftUI places a TextField: its cell's own inset falls outside it. Its origin
+    // on a whole pixel, a half going down, as SwiftUI places it (parity check, 27 Nov: on a half point at 1x, its field
+    // editor grew a point each way and drew the words 2 px above today's).
+    navigable.field.frame = navigable.field.frame(forAlignmentRect: CGRect(x: TwinPixel.round(fx, scale: scale), y: TwinPixel.round(box.midY - fh / 2, scale: scale),
+                                                                           width: box.maxX - 12 - fx, height: fh))
     y = box.maxY + 6
     // The tiles.
     scroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: Self.bodyHeight)

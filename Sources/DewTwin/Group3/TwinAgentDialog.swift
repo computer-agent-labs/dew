@@ -530,8 +530,9 @@ final class TwinAgentDialogCard: TwinG3Modal {
     let content = contentWidth(bounds.width)
     let shape = TwinShapes.continuous(bounds, radius: 18)
     fill.frame = bounds
-    let base = background.usingColorSpace(.sRGB) ?? background
-    let card = dark ? base.blended(withFraction: 0.05, of: .white) ?? base : base
+    // Today's: the background with white at 5 % over it in dark, composited in sRGB (`NSColor.blended` mixes in
+    // calibrated RGB, several levels off in dark).
+    let card = dark ? NSColor.white.withAlphaComponent(0.05).flattened(over: background) : background
     fill.backgroundColor = card.cgColor(in: appearance)
     fill.cornerRadius = 18
     fill.cornerCurve = .continuous

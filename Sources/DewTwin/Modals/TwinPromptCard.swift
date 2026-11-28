@@ -384,6 +384,33 @@ final class TwinPromptCard: NSView {
   /// The icon's 30 pt and the 10 pt after it, before an inline title.
   private static let inlineIconRoom: CGFloat = 40
 
+  /// Room past the column for a field to break its lines where SwiftUI's `Text` breaks them at the column: the field's
+  /// cell needs a little more than a line's width and its 2 pt either side before it keeps the line whole (macOS 27:
+  /// "Preferences changed", 218.5 pt, broke in a 224 pt frame and drew "Preferences" alone; "7 pages in 🏠 Home will be
+  /// marked", ~219.5 pt, broke before "marked"). The field is widened a point at a time, up to 12, until its cell keeps
+  /// the text's widest line (TextKit's, as SwiftUI breaks it at the column) on one line: then every line SwiftUI keeps
+  /// whole stays whole, and none takes the next word (it didn't fit the column, and no line is wider than the column).
+  /// Given on both sides of a centred field, so its words stay where they were; none found, none given.
+  static func room(_ field: NSTextField, column: CGFloat) -> CGFloat {
+    let text = field.attributedStringValue
+    guard text.length > 0, let line = widestLineText(text, width: column), let probe = field.cell?.copy() as? NSCell else { return 0 }
+    probe.attributedStringValue = line
+    let oneLine = probe.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: CGFloat.greatestFiniteMagnitude)).height
+    for extra in 0...12 {
+      let width = column + 4 + CGFloat(extra)
+      if probe.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: CGFloat.greatestFiniteMagnitude)).height <= oneLine + 0.5 {
+        return CGFloat(extra)
+      }
+    }
+    return 0
+  }
+
+  /// The widest of `text`'s lines broken at `width` as SwiftUI's `Text` breaks them (`lines`), without the spaces it
+  /// ends with.
+  private static func widestLineText(_ text: NSAttributedString, width: CGFloat) -> NSAttributedString? {
+    lines(text, width: width).max { $0.width < $1.width }.map { text.attributedSubstring(from: $0.range) }
+  }
+
   /// The height of the box the card sits in (`.frame(width:height:)`: the screen share prompt's and ask-for-name's 350 pt),
   /// nil for none. A card taller than its box gives its title one line, cut with an ellipsis, as SwiftUI compresses the
   /// stack there ("How should we call…": the twin's card overflowed the box by the title's second line).
@@ -391,8 +418,12 @@ final class TwinPromptCard: NSView {
 
   private func measure(width: CGFloat) -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
     let inner = width - 40
-    title.preferredMaxLayoutWidth = textWidth(inner) - (inlineIcon ? Self.inlineIconRoom : 0)
-    text.preferredMaxLayoutWidth = textWidth(inner)
+    // A wrapping field's max layout width is its frame's, the cell's 2 pt either side in it: the text's own 220 pt is 224
+    // here, as the frames below are (parity check, 27 Nov: "Preferences changed", 218.5 pt in 22 pt bold, broke onto two
+    // lines at 216 where today's 220 pt `Text` keeps it on one); and the room its cell needs to break as SwiftUI does.
+    let titleColumn = textWidth(inner) - (inlineIcon ? Self.inlineIconRoom : 0)
+    title.preferredMaxLayoutWidth = titleColumn + 4 + Self.room(title, column: titleColumn)
+    text.preferredMaxLayoutWidth = textWidth(inner) + 4 + Self.room(text, column: textWidth(inner))
     let iconSize: CGSize? = iconSpec == nil ? nil : CGSize(width: 30, height: 30)
     // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
     let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0) : (content?.fittingSize.height ?? 0)
@@ -434,10 +465,10 @@ final class TwinPromptCard: NSView {
 
   /// The widest line of `text` broken at `width` as SwiftUI's `Text` breaks it (the standard strategy), without the
   /// spaces a line ends with.
-  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? { lines(text, width: width).max() }
+  static func widestLine(_ text: NSAttributedString, width: CGFloat) -> CGFloat? { lines(text, width: width).map(\.width).max() }
 
   /// Each line's width (trailing spaces left out) of `text` broken at `width`.
-  private static func lines(_ text: NSAttributedString, width: CGFloat) -> [CGFloat] {
+  private static func lines(_ text: NSAttributedString, width: CGFloat) -> [(width: CGFloat, range: NSRange)] {
     let storage = NSTextStorage(attributedString: text)
     storage.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
       let style = ((value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
@@ -451,18 +482,25 @@ final class TwinPromptCard: NSView {
     manager.addTextContainer(container)
     storage.addLayoutManager(manager)
     manager.ensureLayout(for: container)
-    var widths: [CGFloat] = []
+    let string = storage.string as NSString
+    var out: [(width: CGFloat, range: NSRange)] = []
     var index = 0
     let glyphs = manager.numberOfGlyphs
     while index < glyphs {
-      var range = NSRange()
-      manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &range)
-      let characters = manager.characterRange(forGlyphRange: range, actualGlyphRange: nil)
+      var glyphRange = NSRange()
+      manager.lineFragmentRect(forGlyphAt: index, effectiveRange: &glyphRange)
+      var characters = manager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+      // Without the spaces and break it ends with.
+      while characters.length > 0,
+            let scalar = Unicode.Scalar(string.character(at: NSMaxRange(characters) - 1)),
+            CharacterSet.whitespacesAndNewlines.contains(scalar) {
+        characters.length -= 1
+      }
       let line = CTLineCreateWithAttributedString(storage.attributedSubstring(from: characters))
-      widths.append(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
-      index = NSMaxRange(range)
+      out.append((CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), characters))
+      index = NSMaxRange(glyphRange)
     }
-    return widths
+    return out
   }
 
   /// A modal card's row (`TwinModalButtonRow`): each button's frame, or nil to arrange them as before (a card that fills
@@ -571,10 +609,13 @@ final class TwinPromptCard: NSView {
     let tw = textWidth(inner)
     if !title.isHidden {
       let wraps = title.maximumNumberOfLines == 0
-      title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + (max(30, m.title) - m.title) / 2, width: tw - Self.inlineIconRoom + 4, height: m.title)
-        : leading ? CGRect(x: 18, y: y, width: tw + 4, height: m.title)
+      let titleColumn = tw - (inlineIcon ? Self.inlineIconRoom : 0)
+      let titleRoom = Self.room(title, column: titleColumn)
+      // The room past the column: to the right of a leading title (its words stay put), both sides of a centred one.
+      title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + (max(30, m.title) - m.title) / 2, width: titleColumn + 4 + titleRoom, height: m.title)
+        : leading ? CGRect(x: 18, y: y, width: tw + 4 + titleRoom, height: m.title)
         : Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
-                                height: m.title, wrapsFillColumn: true)
+                                height: m.title, wrapsFillColumn: true).insetBy(dx: -titleRoom / 2, dy: 0)
       y += (inlineIcon ? max(30, m.title) : m.title) + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
@@ -589,8 +630,10 @@ final class TwinPromptCard: NSView {
     }
     if !text.isHidden {
       y += 18
-      text.frame = leading ? CGRect(x: 18, y: y, width: tw + 4, height: m.text)
+      let textRoom = Self.room(text, column: tw)
+      text.frame = leading ? CGRect(x: 18, y: y, width: tw + 4 + textRoom, height: m.text)
         : Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
+          .insetBy(dx: -textRoom / 2, dy: 0)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
@@ -1085,7 +1128,7 @@ final class TwinPermissionRows: NSView {
   init(rows: [PromptCopy.Row], remember: Bool, note: String?, bodyInk: NSColor? = nil) {
     self.rows = rows
     self.bodyInk = bodyInk
-    check = remember ? NSButton(checkboxWithTitle: "Remember for this site", target: nil, action: nil) : nil
+    check = remember ? TwinCheckbox(title: "Remember for this site") : nil
     self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true
@@ -1145,7 +1188,7 @@ final class TwinPermissionRows: NSView {
     var y: CGFloat = 0
     var first = true
     func height(_ label: NSTextField, _ w: CGFloat) -> CGFloat {
-      label.preferredMaxLayoutWidth = w
+      label.preferredMaxLayoutWidth = w + 4  // framed `w + 4` below: the text's own `w` (the title's note above)
       return ceil(label.intrinsicContentSize.height)
     }
     let column = self.column
@@ -1165,8 +1208,10 @@ final class TwinPermissionRows: NSView {
         y += dh
       }
       y = max(y, top + rowHeight)
-      // A corner card's icons in the label's colour (`ContentIconView` with no colour of its own takes the primary).
-      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: bodyInk == nil ? .secondaryLabelColor : .labelColor,
+      // In the primary ink, a centred card's and a corner card's alike: today's `ContentIconView` sets no colour, so the
+      // symbol takes the card's (primary), not its label's secondary (parity check, 27 Nov: the extension prompt's globe
+      // was 125 levels here, 38 in today's).
+      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: .labelColor,
                                               appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icons[index])
         icons[index].frame = CGRect(x: (iconColumn - image.size.width) / 2, y: top + (rowHeight - image.size.height) / 2,
@@ -1255,7 +1300,7 @@ final class TwinConfirmationItems: NSView {
       if apply { title.frame = CGRect(x: x - 2, y: y, width: min(title.intrinsicContentSize.width, width - x + 4), height: th) }
       y += th
       if let detail = details[index] {
-        detail.preferredMaxLayoutWidth = width - x
+        detail.preferredMaxLayoutWidth = width - x + 4  // its frame's width, as `measure`'s title
         let dh = ceil(detail.intrinsicContentSize.height)
         y += 2
         if apply { detail.frame = CGRect(x: x - 2, y: y, width: width - x + 4, height: dh) }

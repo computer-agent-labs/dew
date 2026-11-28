@@ -445,7 +445,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
           text.isSelectable = true
           text.maximumNumberOfLines = spec.lines ? 3 : 1
           text.lineBreakMode = .byTruncatingTail
-          text.textColor = value.isEmpty ? NSColor.secondaryLabelColor.withAlphaComponent(0.6) : .labelColor
+          text.textColor = value.isEmpty ? NSColor.secondaryLabelColor.opacity(0.6) : .labelColor
         }
         text.font = .systemFont(ofSize: 13)
         text.setAccessibilityHelp(spec.title)

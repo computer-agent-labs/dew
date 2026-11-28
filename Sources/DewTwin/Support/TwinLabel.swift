@@ -53,6 +53,11 @@ class TwinLabel: NSTextField {
 
   /// In a popover, vibrant, as SwiftUI's `.primary` and `.secondary` are there (measured: 57 grey against 29 on the
   /// light popover).
+  /// A text field's VoiceOver action this label offers after all (its cell offers none of them, `TwinLabelCell`): the
+  /// title pill's title keeps Show Menu, as today's `Text` under the pill's `.contextMenu` has it. The cell asks this
+  /// label whether it allows the action and sends the action to it.
+  func keepsAccessibilityAction(_ selector: Selector) -> Bool { false }
+
   override var allowsVibrancy: Bool {
     guard let window else { return false }
     return String(describing: type(of: window)).contains("Popover")
@@ -471,6 +476,43 @@ final class TwinLabelCell: NSTextFieldCell {
   /// 546a498b0), which VoiceOver can read twice. A plain text keeps its words as its value.
   override func accessibilityValue() -> Any? {
     accessibilityRole() == NSAccessibility.Role(rawValue: "AXHeading") ? nil : super.accessibilityValue()
+  }
+
+  /// A text field's actions a label doesn't have: a cell answers yes to them all (it's a text field's cell), so VoiceOver
+  /// listed Cancel, Confirm, Decrement, Delete, Increment, Pick, Press, Raise and Show Menu on every static text, where
+  /// today's `Text` offers none (parity check, 27 Nov: the Dew Agent tips card's AX dump on macOS 27).
+  private static let fieldActions: Set<Selector> = [
+    #selector(NSAccessibilityProtocol.accessibilityPerformConfirm), #selector(NSAccessibilityProtocol.accessibilityPerformPick),
+    #selector(NSAccessibilityProtocol.accessibilityPerformCancel), #selector(NSAccessibilityProtocol.accessibilityPerformPress),
+    #selector(NSAccessibilityProtocol.accessibilityPerformIncrement), #selector(NSAccessibilityProtocol.accessibilityPerformDecrement),
+    #selector(NSAccessibilityProtocol.accessibilityPerformRaise), #selector(NSAccessibilityProtocol.accessibilityPerformDelete),
+    #selector(NSAccessibilityProtocol.accessibilityPerformShowMenu),
+  ]
+
+  /// Off for a text field's actions while the label can't be typed in or selected. Asked off the main thread (an
+  /// in-process query answers on its own thread), it gives AppKit's answer rather than reach for the cell's state.
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    guard Self.fieldActions.contains(selector), Thread.isMainThread else { return super.isAccessibilitySelectorAllowed(selector) }
+    nonisolated(unsafe) let cell = self
+    return MainActor.assumeIsolated {
+      // An action its label keeps (`TwinLabel.keepsAccessibilityAction`): the label's own answer.
+      if let label = cell.controlView as? TwinLabel, label.keepsAccessibilityAction(selector) {
+        return label.isAccessibilitySelectorAllowed(selector)
+      }
+      return (cell.isEditable || cell.isSelectable) && super.isAccessibilitySelectorAllowed(selector)
+    }
+  }
+
+  /// Show Menu goes to a label that keeps it (VoiceOver acts on the cell, the label's element).
+  override func accessibilityPerformShowMenu() -> Bool {
+    guard Thread.isMainThread else { return super.accessibilityPerformShowMenu() }
+    nonisolated(unsafe) let cell = self
+    return MainActor.assumeIsolated {
+      if let label = cell.controlView as? TwinLabel, label.keepsAccessibilityAction(#selector(NSAccessibilityProtocol.accessibilityPerformShowMenu)) {
+        return label.accessibilityPerformShowMenu()
+      }
+      return super.accessibilityPerformShowMenu()
+    }
   }
 }
 

@@ -379,10 +379,11 @@ final class TwinExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let base = LiquidGlass.isAvailable ? NSColor.clear : background
       let tint = NSColor.information.opacity(0.1)
+      // Before Liquid Glass, today's draws the tint over the theme's background (a ZStack): one opaque colour, composited
+      // in sRGB as SwiftUI does (`NSColor.blended` mixes in calibrated RGB).
       layer?.backgroundColor = LiquidGlass.isAvailable ? tint.cgColor(in: appearance)
-        : base.blended(withFraction: 0.1, of: .information)?.cgColor(in: appearance) ?? tint.cgColor(in: appearance)
+        : tint.flattened(over: background).cgColor(in: appearance)
       let m = measure(bounds.width)
       var y: CGFloat = 20
       if let g = TwinSymbols.image("lightbulb.fill", pointSize: 22, weight: .bold, color: .information, appearance: appearance,

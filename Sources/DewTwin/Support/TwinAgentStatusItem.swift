@@ -267,7 +267,7 @@ final class TwinAgentsPanelRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     status.stringValue = shownStatus
-    dot.backgroundColor = shownStopped ? NSColor.secondaryLabelColor.withAlphaComponent(0.5).cgColor(in: appearance)
+    dot.backgroundColor = shownStopped ? NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
       : TwinAgentColour.of(agent.key, agent.colour, else: .controlAccentColor).cgColor
     status.textColor = shownStopped ? .alertRed : .secondaryLabelColor
     let mid = bounds.height / 2

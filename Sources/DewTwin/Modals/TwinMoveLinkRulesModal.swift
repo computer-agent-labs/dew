@@ -135,7 +135,7 @@ final class TwinMoveLinkRulesModal: NSView {
     }
 
     private func add(_ title: NSAttributedString, on: Bool, indent: CGFloat, gap: CGFloat, id: String, action: @escaping (Bool) -> Void) {
-      let button = NSButton(checkboxWithTitle: "", target: nil, action: nil)
+      let button = TwinCheckbox(title: "")
       button.attributedTitle = title
       button.state = on ? .on : .off
       let target = TwinLinkRulesView.Target { [weak button] in action(button?.state == .on) }

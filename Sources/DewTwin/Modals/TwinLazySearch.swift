@@ -1777,8 +1777,13 @@ final class TwinLazySearch: NSView {
       note.lineBreakMode = .byTruncatingTail
       addSubview(name)
       addSubview(note)
+      // One text, as today's `.accessibilityElement(children: .combine)` reads it: its words joined, its labels not
+      // elements of their own (parity check, 27 Nov: an unknown element and two loose texts here).
+      name.setAccessibilityElement(false)
+      note.setAccessibilityElement(false)
       setAccessibilityElement(true)
-      setAccessibilityLabel("Incognito. Nothing you type or open here is saved.")
+      setAccessibilityRole(.staticText)
+      setAccessibilityValue("Incognito, Nothing you type or open here is saved.")
       setAccessibilityIdentifier("lazySearch.incognitoBanner")
       E2EViewFramesTwin.tag(self, "lazySearch.incognitoBanner")
     }
