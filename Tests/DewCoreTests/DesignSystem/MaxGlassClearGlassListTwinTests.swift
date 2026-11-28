@@ -32,8 +32,10 @@ final class MaxGlassClearGlassListTwinTests: XCTestCase {
       (2, "the sign-in card is the window, right on the desktop (its rest and its glass); its dark frost comes in over the"
         + " intro's ripple sheet only during the intro, which stays as it is"),
     Place(file: "DewTwin/Sidebar/TwinUpdateReadyCard.swift", anchor: "TwinEmbossedCard"):
-      (1, "the sidebar's embossed cards (update, its restart circle, crash note): laid in the column, they push the list up;"
-        + " in a mini-window there's no picture, so live"),
+      (2, "the sidebar's embossed cards (update, its restart circle, crash note): laid in the column, they push the list up;"
+        + " in a mini-window there's no picture, so live. And over the new page's frosted picture (`overFrostedUnderlay`:"
+        + " the Agents hub's cards and chips): the page under it is blurred already, and the"
+        + " transcript is masked clear before the composer, so its fill alone (Reduce Transparency keeps the flat colour)"),
     Place(file: "DewTwin/Sidebar/TwinNowPlayingCard.swift", anchor: "TwinNowPlayingCard"):
       (1, "the player card, laid in the column under the list"),
     Place(file: "DewTwin/Group2/TwinWorkspaceRowTitle.swift", anchor: "TwinWorkspaceRowTitle.Bubble"):
@@ -50,7 +52,8 @@ final class MaxGlassClearGlassListTwinTests: XCTestCase {
   /// The glass's own machinery: not a surface, each read for what it passes on.
   static let machinery: [Place: (count: Int, why: String)] = [
     Place(file: "DewTwin/Support/TwinGlass.swift", anchor: "TwinMaxGlassView"):
-      (2, "the choice itself (`wanted`): no glass for --dew-glass=off, and clear for a marked glass in a backed window"),
+      (3, "the choice itself (`wanted`): no glass for --dew-glass=off, clear for a marked glass in a backed window, and clear"
+        + " on a picture the page has already frosted (`overFrostedUnderlay`) unless Reduce Transparency is on"),
     Place(file: "DewTwin/Shell/TwinPanelGlass.swift", anchor: "TwinPanelGlass"):
       (1, "passes the panel's own maxGlassOverDesktop to its glass: its sites are the maxGlassOverDesktop sites listed here"),
   ]
@@ -117,6 +120,7 @@ final class MaxGlassClearGlassListTwinTests: XCTestCase {
     XCTAssertEqual(scan("class A { func f() { view.overDesktop = onFrame ? true : false } }"),
                    ["A: overDesktop = onFrame ? true : false"])
     XCTAssertEqual(scan("class A { func f() { glass.maxGlassOverDesktop = flag } }"), ["A: maxGlassOverDesktop = flag"])
+    XCTAssertEqual(scan("class A { func f() { glass.overFrostedUnderlay = frosted } }"), ["A: overFrostedUnderlay = frosted"])
     XCTAssertEqual(scan("class A { func f() { make(overDesktop: isOnFrame) } }"), ["A: overDesktop: isOnFrame"])
   }
 
@@ -208,8 +212,9 @@ enum TwinClearGlassScan {
   private static let declaration = regex(#"\b(class|struct|enum|extension|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_.]*)"#)
   private static let notTypeNames: Set<String> = ["func", "var", "let", "override", "final", "private", "public", "internal",
                                                   "fileprivate", "static", "case", "open", "required", "convenience"]
-  /// `x.overDesktop = …` / `overDesktop = …` (not `==`), over several lines too.
-  private static let assignment = regex(#"\b(overDesktop|maxGlassOverDesktop)\s*=(?!=)\s*([^\n;{}]*)"#)
+  /// `x.overDesktop = …` / `overDesktop = …` (not `==`), over several lines too; `overFrostedUnderlay` too (clear on a
+  /// picture the page has already frosted, today's `maxGlassOverFrostedUnderlay`).
+  private static let assignment = regex(#"\b(overDesktop|maxGlassOverDesktop|overFrostedUnderlay)\s*=(?!=)\s*([^\n;{}]*)"#)
   /// `overDesktop: …` as an argument (a parameter's type, `: Bool`, isn't one).
   private static let label = regex(#"\b(overDesktop|maxGlassOverDesktop)\s*:\s*([^\n,)]*)"#)
   /// A `.clear` kind named outright.
