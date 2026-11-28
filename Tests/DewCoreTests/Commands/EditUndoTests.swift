@@ -48,9 +48,9 @@ final class EditUndoTests: XCTestCase {
       // mapping, preference (nil: its default), Focus mode → reaches
       (.modern, nil, false, true),
       (.modern, nil, true, false),
-      (.traditional, nil, false, true),
-      (.traditional, nil, true, false),
-      (.traditional, .preferDew, true, true),
+      (.classic, nil, false, true),
+      (.classic, nil, true, false),
+      (.classic, .preferDew, true, true),
     ]
     for (mapping, preference, focusMode, reaches) in rows {
       env.setMappingMode(mapping)
@@ -75,7 +75,7 @@ final class EditUndoTests: XCTestCase {
   /// the main window, out of sight. A click still may.
   func testCommandZTheSecondPassDeclinedIsntDewUndoThroughTheMenu() {
     let (context, env) = makeEnv()
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     let pipeline = KeyEventPipeline(env: env, translator: FakeKeyTranslator())
     let tabID = UUID()
     let commandZ = KeyEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0, context: nil,

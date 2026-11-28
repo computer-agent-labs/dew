@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// A video of a region of one of our windows, for a before/after pair: a background thread captures the region

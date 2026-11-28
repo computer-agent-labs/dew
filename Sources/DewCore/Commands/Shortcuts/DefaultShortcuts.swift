@@ -85,7 +85,7 @@ public struct ClassicShortcut: Equatable, Sendable {
 }
 
 /// How Chrome orders one of its shortcuts against the page (`BrowserCommandController::IsReservedCommandOrKey`,
-/// `ChromeCommandDispatcherDelegate` pre / post `performKeyEquivalent:`). Traditional mode follows it.
+/// `ChromeCommandDispatcherDelegate` pre / post `performKeyEquivalent:`). Classic mode follows it.
 public enum ChromeKeyPriority: Sendable {
   /// Chrome's reserved commands (`kReservedCommandIds`): the browser runs them before the page, which never gets the
   /// key, also while one of its fields is being typed in.
@@ -108,7 +108,7 @@ public enum DefaultShortcuts {
 
   public static let classic: [ClassicShortcut] = [
     .init(shortcut: Shortcut("n", .command), command: .createWorkspace, mappedCommand: nil, prompt: "New window?", availableInModernMapping: true),
-    // ⇧⌘N: a new incognito workspace in both mappings (2026-10-12; it was Traditional only).
+    // ⇧⌘N: a new incognito workspace in both mappings.
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
@@ -259,9 +259,9 @@ public enum DefaultShortcuts {
     return pairs
   }()
 
-  /// Traditional (Classic v1) default mapping in dispatch-priority order: Chrome's baseline + Arc-inspired Dew features,
+  /// The Classic style's default mapping in dispatch-priority order: Chrome's baseline + Dew's own features,
   /// zero clashes, no Reminders shortcuts. Chrome's shortcuts get Chrome's order against the page (`chromeOrdered`).
-  public static let traditionalPairs: [(CommandID, Shortcut)] = {
+  public static let classicStylePairs: [(CommandID, Shortcut)] = {
     var pairs: [(CommandID, Shortcut)] = [
       (.showInspectorMain, Shortcut("i", [.command, .option])),
 
@@ -432,7 +432,7 @@ public enum DefaultShortcuts {
   public static let underlying = ShortcutMapping(underlyingPairs)
 
   /// Chrome's shortcuts (macOS) on the Dew commands that do the same job, with the order Chrome gives each against
-  /// the page. Traditional mode (Modern keeps its own order, but `modernReserved`). ⌘Q, also reserved, is the pipeline's
+  /// the page. Classic mode (Modern keeps its own order, but `modernReserved`). ⌘Q, also reserved, is the pipeline's
   /// own step.
   public static let chrome: [ChromeShortcut] = [
     .init(shortcut: Shortcut("t", .command), command: .newPage, priority: .reserved),
@@ -477,7 +477,7 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("9", .command), command: .goToPage(8), priority: .pageFirst),
   ]
 
-  /// Whether `shortcut` is one of the browser's own on `command` (`classic` or `chrome`): what Traditional's hints
+  /// Whether `shortcut` is one of the browser's own on `command` (`classic` or `chrome`): what Classic's hints
   /// prefer (`ShortcutStore.displayShortcut`).
   public static func isBrowserShortcut(_ shortcut: Shortcut, for command: CommandID) -> Bool {
     chrome.contains { $0.command == command && $0.shortcut == shortcut }
@@ -485,7 +485,7 @@ public enum DefaultShortcuts {
   }
 
   /// Main-page commands and the active-page commands that hold the browser's shortcut for the same job (the main page
-  /// is the active one unless the side is): Traditional's hints for Go back show ⌘[, Done ⌘W, Edit link ⌘L.
+  /// is the active one unless the side is): Classic's hints for Go back show ⌘[, Done ⌘W, Edit link ⌘L.
   public static let activePageTwins: [CommandID: CommandID] = [
     .goBack: .goBackInActive, .goForward: .goForwardInActive, .doneMainPage: .doneActivePage,
     .editMainPageLink: .editActivePageLink, .nextPage: .nextPageInActive, .previousPage: .previousPageInActive,
@@ -531,9 +531,9 @@ public enum DefaultShortcuts {
     return mapping
   }()
 
-  /// Traditional (Classic v1): `traditionalPairs` + Chrome's shortcuts in Chrome's order (`chromeOrdered`).
-  public static let traditional: ShortcutMapping = {
-    var mapping = ShortcutMapping(traditionalPairs)
+  /// Classic: `classicStylePairs` + Chrome's shortcuts in Chrome's order (`chromeOrdered`).
+  public static let classicStyle: ShortcutMapping = {
+    var mapping = ShortcutMapping(classicStylePairs)
     for chrome in DefaultShortcuts.chrome where !(mapping[chrome.command] ?? []).contains(chrome.shortcut) {
       mapping.append(chrome.shortcut, for: chrome.command)
     }
@@ -541,7 +541,7 @@ public enum DefaultShortcuts {
   }()
 
   public static func defaults(for mode: ShortcutMappingMode) -> ShortcutMapping {
-    yieldingLast(mode == .modern ? modern : traditional)
+    yieldingLast(mode == .modern ? modern : classicStyle)
   }
 
   /// Popup modal: commands borrowing other commands' shortcuts. Peek's own editable keys (`closePeek`,
@@ -562,7 +562,7 @@ public enum DefaultShortcuts {
 
   /// Commands whose shortcut is a system-wide hot key, registered while Dew isn't the active app (`QuickSearchHotKey`):
   /// excluded from conflict checks, and left out of `appMapping` whenever another command inside Dew uses the same keys
-  /// (Modern's ⌥⌘N New Window; in Traditional ⌥⌘N is free inside Dew so Search from any app runs there too).
+  /// (Modern's ⌥⌘N New Window; in Classic ⌥⌘N is free inside Dew so Search from any app runs there too).
   public static let systemWide: Set<CommandID> = [.searchFromAnyApp]
   /// Commands whose default keys came after people had remapped theirs: a key the person added to
   /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict.

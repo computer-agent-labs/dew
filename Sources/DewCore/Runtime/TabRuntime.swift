@@ -1,4 +1,6 @@
 import AppKit
+import CFNetwork
+import Darwin
 import Foundation
 import Observation
 import os
@@ -109,6 +111,9 @@ public final class TabRuntime {
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
+  /// Side-effect-free predicate matching `navigationInterceptor` (e.g. Dew sign-in magic links) so hidden spare
+  /// preloads reject intercepted URLs without opening modals or mutating account state.
+  public var isInterceptedURL: (@MainActor (URL) -> Bool)?
   /// A tab's main-frame navigation was allowed to start (or go on, redirected) to this URL: called inside the engine's
   /// `OnBeforeBrowse`, before the new document exists (`dew cdp` detaches a client from a page going to a file there).
   public var onMainFrameNavigationStarting: (@MainActor (UUID, URL) -> Void)?
@@ -168,13 +173,28 @@ public final class TabRuntime {
   private var browsers: [UUID: any BrowserHandle] = [:]
   private var tabIDByBrowser: [BrowserID: UUID] = [:]
   /// Demand-armed 1-entry spare hidden browser created while Lazy Search is open for a new non-private page and
-  /// closed shortly after dismissal if unused (0 MB idle RAM).
-  private var spareBrowser: (profile: ProfileKind, handle: any BrowserHandle)?
+  /// optionally preloaded with the top high-confidence HTTPS match (Option B). Discarded after dismissal if unused.
+  private struct SpareBrowser {
+    let profile: ProfileKind
+    let handle: any BrowserHandle
+    var preloadedURL: URL?
+    var preloadTainted = false
+    var preloadSawLoading = false
+    var preloadFinished = false
+  }
+  private var spareBrowser: SpareBrowser?
+  private var sparePreloadReplacements = 0
+  private var sparePreloadBudgetExhausted = false
+  /// One-shot binding from a created tab's ID (from Lazy Search) to its exact submitted URL and whether that
+  /// submission itself was a bare typed host allowing `http -> https` upgrade.
+  private var commandBarSubmissions: [UUID: (url: URL, allowHTTPSUpgrade: Bool)] = [:]
   nonisolated(unsafe) private var spareArmTask: Task<Void, Never>?
   nonisolated(unsafe) private var spareArmObserver: CFRunLoopObserver?
   private var spareArmGeneration = 0
   nonisolated(unsafe) private var spareDisarmTask: Task<Void, Never>?
   private static let spareTabDisabled = ProcessInfo.processInfo.environment["DEW_NO_SPARE_TAB"] == "1"
+  /// Test hook allowing deterministic unit tests on `MockBrowserEngine` to exercise spare-browser preload & adoption.
+  internal static var allowMockSpareForTesting = false
   /// Conservative protection: once an editable element was focused, a URL-only reload cannot safely restore its
   /// contents. Keep the browser for its lifetime; blur is not evidence that edits were saved.
   private var editableTabs: Set<UUID> = []
@@ -638,6 +658,7 @@ public final class TabRuntime {
   @discardableResult
   public func ensureBrowser(for tab: BrowserTab, startsHidden: Bool = false, stampsAccess: Bool = true,
                             beforeLoad: (@MainActor (any BrowserHandle) -> Void)? = nil) -> (any BrowserHandle)? {
+    defer { commandBarSubmissions.removeValue(forKey: tab.id) }
     // A pane can still reference the page during its display debounce after Done. It must not reload that page.
     guard !tab.liveState.pendingDeletion else { return nil }
     // A page of a deleted workspace (kept only for Undo) neither: a pane still showing it while the window moves on would
@@ -658,10 +679,14 @@ public final class TabRuntime {
     let customUA = pageEngine == .webkit ? nil : userAgent(for: url, isPrivate: isPrivate(tab))
     let handle: any BrowserHandle
     var adoptedSpare = false
+    var alreadyPreloaded = false
+    var preloadFinished = false
     if pageEngine == .chromium, !startsHidden, !profile.isIncognito, customUA == nil,
-       let spare = takeSpareBrowser(matching: profile) {
-      handle = spare
+       let taken = takeSpareBrowser(for: tab.id, matching: profile, targetURL: url) {
+      handle = taken.handle
       adoptedSpare = true
+      alreadyPreloaded = taken.alreadyPreloaded
+      preloadFinished = taken.preloadFinished
     } else {
       // Defer Chromium browser creation until `handle.load(url)` below (after `attach` wires `handle.delegate`), so new
       // tabs skip the initial `about:blank` navigation and second LoadURL while still routing `OnBeforeBrowse`, policy
@@ -677,7 +702,22 @@ public final class TabRuntime {
     if handle.profile.isIncognito {
       for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
     }
-    attach(handle, to: tab, applyLoading: false)
+    let wantedMuted = tab.liveState.isMuted
+    if adoptedSpare {
+      handle.setSpeculativePreload(false)
+      // Unmute BEFORE `attach` runs `apply(handle.state, to: tab, changed: ...)` so the spare's hidden-preload mute
+      // never overwrites `tab.liveState.isMuted`.
+      handle.setAudioMuted(wantedMuted)
+    }
+    // Always attach with `applyLoading: false` so the already-preloaded branch below owns loadState, start-of-document
+    // callbacks, history visits, and documentLoaded exactly once from confirmed committed state. For an uncommitted
+    // preload, suppress only stale `mainContentLoadedAt` (e.g. from the spare's earlier `about:blank`) while still
+    // applying `navigationPendingSince` so stalled loads keep the slow-page UI.
+    let preloadedCommitted = alreadyPreloaded && CommandBarPreloadPolicy.isCommittedWebDocument(handle.state.documentURL)
+    attach(handle, to: tab, applyLoading: false, suppressMainContentLoaded: alreadyPreloaded && !preloadedCommitted)
+    if adoptedSpare, tab.liveState.isMuted != wantedMuted {
+      tab.liveState.isMuted = wantedMuted
+    }
     if let beforeLoad {
       beforeLoad(handle)
     } else if !startsHidden {
@@ -685,18 +725,55 @@ public final class TabRuntime {
     }
     if adoptedSpare, !startsHidden {
       handle.setVisible(true)
+      handle.setNotificationsMuted(WebNotificationFilter.isMuted(preferences.notificationSetting, inCurrentWorkspace: true))
     }
-    tab.liveState.loadState = .loading(0)
-    applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
-    if pageEngine == .webkit {
-      // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
-      webKitRouting.willLoad(handle, in: tab, url: url)
-    } else if let userAgent = customUA {
-      // "Load page as": the first request already carries the site's user agent.
-      appliedUserAgents[tab.id] = userAgent
-      handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+    if alreadyPreloaded {
+      let state = handle.state
+      // Only treat the preloaded document as committed once `state.documentURL` holds a real committed web document
+      // (never from synchronous `state.url` set before Chromium starts loading), preventing premature white flashes,
+      // empty-title history writes, and duplicate `onDocumentLoaded` callbacks.
+      let committedURL = state.documentURL
+      let hasCommittedDocument = CommandBarPreloadPolicy.isCommittedWebDocument(committedURL)
+      applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
+      if hasCommittedDocument {
+        // Replay start-of-document bookkeeping that `browserDidStartMainDocument` skipped while `tab(for:)` was nil.
+        tab.liveState.documentGeneration &+= 1
+        if !tab.liveState.startedFirstLoad {
+          tab.liveState.startedFirstLoad = true
+          onFirstLoadStarted?(tab.id)
+        }
+        host?.pageQuestionsEnded(of: tab)
+        if tab.liveState.mediaDismissed { tab.liveState.mediaDismissed = false }
+        if tab.liveState.mediaSession == nil, tab.liveState.mediaPausedAt != nil { tab.liveState.mediaPausedAt = nil }
+        holdToolbar(of: tab)
+        mainDocumentStarted(in: tab, url: committedURL)
+        if webKitRouting.isOn || handle.pageEngine == .webkit { webKitRouting.documentCommitted(tab, browser: handle) }
+        onDocumentLoadStarted?(tab.id)
+      }
+      if preloadFinished, !state.isLoading, state.lastError == nil, hasCommittedDocument {
+        tab.liveState.loadState = .loaded(nil)
+        // Use the same `state.url` key as `apply(.loading)` so a preloaded SPA route change (`pushState`) followed by
+        // a later subframe load-end never triggers a duplicate `onDocumentLoaded`.
+        let loadedKey = (gen: tab.liveState.documentGeneration, url: state.url ?? committedURL ?? url)
+        lastDocumentLoaded[tab.id] = loadedKey
+        documentLoaded(tab, state: state)
+        onDocumentLoaded?(tab.id)
+      } else {
+        tab.liveState.loadState = .loading(state.isLoading ? state.progress : 0)
+      }
     } else {
-      handle.load(url)
+      tab.liveState.loadState = .loading(0)
+      applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab), arriving: true)
+      if pageEngine == .webkit {
+        // A WebKit page's user agent is Safari's shape, whatever "Load page as" says; the sign-in carry-over first.
+        webKitRouting.willLoad(handle, in: tab, url: url)
+      } else if let userAgent = customUA {
+        // "Load page as": the first request already carries the site's user agent.
+        appliedUserAgents[tab.id] = userAgent
+        handle.setUserAgentOverride(userAgent) { [weak handle] in handle?.load(url) }
+      } else {
+        handle.load(url)
+      }
     }
     if stampsAccess { tab.lastAccessed = tab.lastAccessed ?? Date() }
     return handle
@@ -726,17 +803,20 @@ public final class TabRuntime {
                                initialSize: preferredSize, emptySpare: true)
     let handle = engine.createBrowser(config)
     handle.delegate = delegateProxy
-    spareBrowser = (profile: profile, handle: handle)
+    spareBrowser = SpareBrowser(profile: profile, handle: handle)
   }
 
   /// Arms a single hidden spare browser right after Core Animation commits Lazy Search's first frame (or after an
   /// explicit `delay`) so submitting a new page skips synchronous `CefBrowserView::CreateBrowserView` + renderer warm-up.
   public func armSpareBrowser(for profile: ProfileKind, preferredSize: CGSize, after delay: Duration? = nil) {
-    guard !Self.spareTabDisabled, !quitting, !profile.isIncognito, !(engine.underlying is MockBrowserEngine) else { return }
+    let allowsEngine = Self.allowMockSpareForTesting || !(engine.underlying is MockBrowserEngine)
+    guard !Self.spareTabDisabled, !quitting, !profile.isIncognito, allowsEngine else { return }
     spareDisarmTask?.cancel()
     spareDisarmTask = nil
+    sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
     if let existing = spareBrowser {
-      if existing.profile == profile, !existing.handle.state.isCrashed { return }
+      if existing.profile == profile, existing.preloadedURL == nil, !existing.handle.state.isCrashed, !existing.preloadTainted { return }
       discardSpareBrowser()
     }
     cancelPendingSpareArm()
@@ -765,13 +845,93 @@ public final class TabRuntime {
     CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
-  /// Cancels any pending arm and discards an unconsumed spare browser after `delay` so idle RAM stays 0 MB.
-  public func disarmSpareBrowserAfterDelay(_ delay: Duration = .seconds(3)) {
+  /// Binds a newly created tab (opened from Lazy Search) to its exact submitted URL and bare-host HTTPS upgrade
+  /// permission so `takeSpareBrowser` only adopts a preloaded spare for that specific tab and submission.
+  public func bindCommandBarSubmission(tabID: UUID, url: URL, allowHTTPSUpgrade: Bool) {
+    commandBarSubmissions[tabID] = (url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
+  }
+
+  /// Speculatively loads a high-confidence `https://` match into the hidden muted spare browser while Lazy Search is
+  /// open. When the user presses Return for the same URL, `ensureBrowser(for:)` adopts the already-loading or loaded
+  /// browser directly without reloading.
+  public func preloadInSpareBrowser(url: URL, for profile: ProfileKind, preferredSize: CGSize) {
+    let allowsEngine = Self.allowMockSpareForTesting || !(engine.underlying is MockBrowserEngine)
+    guard preferences.preloadTopSites, !Self.spareTabDisabled, !CommandBarPreloadPolicy.disabledByEnv,
+          !quitting, !profile.isIncognito, allowsEngine, !sparePreloadBudgetExhausted else { return }
+    guard userAgent(for: url, isPrivate: false) == nil,
+          !webKitRouting.wouldRouteToWebKit(url: url, profile: profile),
+          !(isInterceptedURL?(url) ?? false) else { return }
+    spareDisarmTask?.cancel()
+    spareDisarmTask = nil
+    if let existing = spareBrowser {
+      if existing.profile == profile, !existing.handle.state.isCrashed, !existing.preloadTainted,
+         let preloaded = existing.preloadedURL,
+         CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded,
+                                                  committedURL: existing.handle.state.documentURL,
+                                                  targetURL: url,
+                                                  allowHTTPSUpgrade: false) {
+        return
+      }
+      if existing.preloadedURL != nil {
+        // Never navigate an already-preloaded spare to a second URL (which would leave an unvisited site in Back
+        // history). Discard it and start a clean spare (capped per command-bar session to avoid renderer churn).
+        discardSpareBrowser()
+        guard sparePreloadReplacements < 2 else {
+          sparePreloadBudgetExhausted = true
+          return
+        }
+        sparePreloadReplacements += 1
+      } else if existing.profile != profile || existing.handle.state.isCrashed || existing.preloadTainted {
+        discardSpareBrowser()
+      }
+    }
     cancelPendingSpareArm()
-    guard spareBrowser != nil else { return }
+    if spareBrowser == nil {
+      createArmedSpare(for: profile, preferredSize: preferredSize)
+    }
+    guard var spare = spareBrowser else { return }
+    spare.handle.setSpeculativePreload(true)
+    spare.handle.setAudioMuted(true)
+    spare.handle.setNotificationsMuted(true)
+    spare.preloadedURL = url
+    spare.preloadTainted = false
+    spare.preloadSawLoading = false
+    spare.preloadFinished = false
+    spareBrowser = spare
+    spare.handle.load(url)
+  }
+
+  /// True when the active non-tainted spare browser for `profile` is already preloading (or has committed via safe
+  /// redirect) `url`.
+  public func isPreloadingSpare(matching url: URL, for profile: ProfileKind) -> Bool {
+    guard let spare = spareBrowser, spare.profile == profile,
+          !spare.handle.state.isCrashed, !spare.preloadTainted,
+          let preloaded = spare.preloadedURL else { return false }
+    return CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded,
+                                                    committedURL: spare.handle.state.documentURL,
+                                                    targetURL: url,
+                                                    allowHTTPSUpgrade: false)
+  }
+
+  /// Immediately drops a preloaded webpage from the spare browser (e.g. when the user turns off "Preload top sites").
+  public func cancelSparePreload() {
+    if spareBrowser?.preloadedURL != nil {
+      discardSpareBrowser()
+    }
+  }
+
+  /// Cancels any pending arm and discards an unconsumed spare browser after `delay`. A spare holding a preloaded
+  /// webpage is discarded promptly (`4 s`) so unchosen pages never sit in RAM; a clean `emptySpare` keeps the default
+  /// idle window (`3 s`).
+  public func disarmSpareBrowserAfterDelay(_ delay: Duration? = nil) {
+    cancelPendingSpareArm()
+    sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
+    guard let spare = spareBrowser else { return }
+    let wait = delay ?? (spare.preloadedURL != nil ? .seconds(4) : .seconds(3))
     spareDisarmTask?.cancel()
     spareDisarmTask = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: delay)
+      try? await Task.sleep(for: wait)
       guard !Task.isCancelled else { return }
       self?.discardSpareBrowser()
     }
@@ -789,21 +949,63 @@ public final class TabRuntime {
     }
   }
 
-  private func takeSpareBrowser(matching profile: ProfileKind) -> (any BrowserHandle)? {
+  private func takeSpareBrowser(for tabID: UUID, matching profile: ProfileKind, targetURL: URL) -> (handle: any BrowserHandle, alreadyPreloaded: Bool, preloadFinished: Bool)? {
+    guard let spare = spareBrowser else {
+      if commandBarSubmissions.removeValue(forKey: tabID) != nil {
+        cancelPendingSpareArm()
+        spareDisarmTask?.cancel()
+        spareDisarmTask = nil
+        sparePreloadReplacements = 0
+        sparePreloadBudgetExhausted = false
+      }
+      return nil
+    }
+    if let preloaded = spare.preloadedURL {
+      // Only the specific tab opened by Lazy Search may claim (or invalidate) a preloaded spare; unrelated tab
+      // creation leaves an active preload undisturbed and creates its own browser.
+      guard let submission = commandBarSubmissions.removeValue(forKey: tabID),
+            submission.url == targetURL else { return nil }
+      cancelPendingSpareArm()
+      spareDisarmTask?.cancel()
+      spareDisarmTask = nil
+      sparePreloadReplacements = 0
+      sparePreloadBudgetExhausted = false
+      guard spare.profile == profile, !spare.handle.state.isCrashed, !spare.preloadTainted else {
+        discardSpareBrowser()
+        return nil
+      }
+      let matched = CommandBarPreloadPolicy.matchesPreloaded(preloadedURL: preloaded,
+                                                             committedURL: spare.handle.state.documentURL,
+                                                             targetURL: targetURL,
+                                                             allowHTTPSUpgrade: submission.allowHTTPSUpgrade)
+      // Never adopt a preloaded spare for a different URL, an explicit `http://` submission, an errored load, or
+      // a preload navigation that finished without committing a real web document (e.g. HTTP 204 / empty download),
+      // which would otherwise leave the tab stuck in `.loading(0)`.
+      let endedWithoutDocument = (spare.preloadFinished || (spare.preloadSawLoading && !spare.handle.state.isLoading))
+        && !CommandBarPreloadPolicy.isCommittedWebDocument(spare.handle.state.documentURL)
+      guard matched, spare.handle.state.lastError == nil, !endedWithoutDocument else {
+        discardSpareBrowser()
+        return nil
+      }
+      spareBrowser = nil
+      return (handle: spare.handle, alreadyPreloaded: true, preloadFinished: spare.preloadFinished)
+    }
     cancelPendingSpareArm()
     spareDisarmTask?.cancel()
     spareDisarmTask = nil
-    guard let spare = spareBrowser else { return nil }
-    guard spare.profile == profile, !spare.handle.state.isCrashed else {
+    sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
+    guard spare.profile == profile, !spare.handle.state.isCrashed, !spare.preloadTainted else {
       discardSpareBrowser()
       return nil
     }
     spareBrowser = nil
-    return spare.handle
+    return (handle: spare.handle, alreadyPreloaded: false, preloadFinished: false)
   }
 
   /// Adopts an engine-created browser (popup child, unparented) for `tab`.
-  public func attach(_ handle: any BrowserHandle, to tab: BrowserTab, applyLoading: Bool = true) {
+  public func attach(_ handle: any BrowserHandle, to tab: BrowserTab, applyLoading: Bool = true,
+                     suppressMainContentLoaded: Bool = false) {
     lastActivatedHandle = nil
     handle.delegate = delegateProxy
     browsers[tab.id] = handle
@@ -814,7 +1016,9 @@ public final class TabRuntime {
     tab.liveState.browserGeneration &+= 1
     tab.liveState.pageEngine = handle.pageEngine
     handle.setAutomaticPageWidthFit(preferences.automaticPageWidthFit)
-    apply(handle.state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
+    var state = handle.state
+    if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
+    apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
   }
 
   // MARK: Profiles
@@ -1202,6 +1406,7 @@ public final class TabRuntime {
   // MARK: Navigation
 
   public func navigate(_ tab: BrowserTab, to url: URL, startsHidden: Bool? = nil) {
+    defer { commandBarSubmissions.removeValue(forKey: tab.id) }
     // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     let hidden = startsHidden ?? (!visibleTabIDs.isEmpty && !visibleTabIDs.contains(tab.id))
@@ -1263,9 +1468,9 @@ public final class TabRuntime {
   /// The error card's Try Again. A WebKit page's failed load loads the address that failed again (`retryFailedLoad`):
   /// WebKit commits nothing for it, so after a failed link a reload loads the page left under the card. Everything else
   /// reloads as `reload` does: a Chromium page's error is committed at the failed address, so its reload retries that
-  /// (and drops the card at once, as WebKit's retry does); a crashed or stuck page, or one in another cookie jar; and a
-  /// failed form submit (POST), which the retry would load as a GET without its form, as `ErrorAutoRetry` never retries
-  /// one: the reload shows the form again.
+  /// (and drops the card at once; WebKit's retry keeps it until the try commits or fails); a crashed or stuck page, or one
+  /// in another cookie jar; and a failed form submit (POST), which the retry would load as a GET without its form, as
+  /// `ErrorAutoRetry` never retries one: the reload shows the form again.
   public func tryAgain(_ tab: BrowserTab) {
     guard let b = browsers[tab.id], b.pageEngine == .webkit, let error = b.state.lastError, !error.isPost,
           tab.liveState.trouble == nil, !tab.liveState.isCrashed, hangSpells[tab.id] == nil,
@@ -1292,7 +1497,7 @@ public final class TabRuntime {
     let state = state ?? browser.state
     return ErrorAutoRetry.Page(error: tab.liveState.loadState.error, busy: state.isLoading || state.navigationPendingSince != nil,
                                visible: shownForRetry(tab).map(isOnScreen) ?? false, inMiniWindow: tab.liveState.miniWindowID != nil,
-                               failures: state.loadFailureCount)
+                               engine: browser.pageEngine, failures: state.loadFailureCount)
   }
 
   /// The page that shows `tab`, for the error card's retries: itself, or Find the Raccoon's page while the game `tab`
@@ -1502,7 +1707,7 @@ public final class TabRuntime {
     presentPeek(handle, for: source)
   }
 
-  /// Keep as a page (⌥→, ⌘O in Traditional): the Peek becomes a subpage of the page it was opened from, and is shown
+  /// Keep as a page (⌥→, ⌘O in Classic): the Peek becomes a subpage of the page it was opened from, and is shown
   /// (an applet's: a page where its links go, `destination(forPagesOf:)`, as before Peek).
   @discardableResult
   public func keepPeek(_ popup: any BrowserHandle) -> BrowserTab? {
@@ -1667,9 +1872,23 @@ public final class TabRuntime {
     }
   }
 
+  func isSpareBrowser(_ browser: any BrowserHandle) -> Bool {
+    spareBrowser?.handle === browser
+  }
+
+  func suppressPreapprovedMediaIfSpare(_ browser: any BrowserHandle) -> Bool {
+    guard isSpareBrowser(browser) else { return false }
+    spareBrowser?.preloadTainted = true
+    return true
+  }
+
   /// A page loaded ahead asks something while hidden: it isn't shown over the page the person reads. The caller answers
   /// no; the page loads again when it's shown (`shownAfterLoadingAhead`), and asks then. True when that's so.
   func asksWhileLoadedAhead(_ browser: any BrowserHandle) -> Bool {
+    if let spare = spareBrowser, spare.handle === browser {
+      spareBrowser?.preloadTainted = true
+      return true
+    }
     guard let tab = tab(for: browser), loadedAhead.contains(tab.id), !visibleTabIDs.contains(tab.id) else { return false }
     askedWhileAhead.insert(tab.id)
     return true
@@ -1678,6 +1897,10 @@ public final class TabRuntime {
   /// A page loaded ahead starts a download while hidden ("your download will begin shortly"): refused, as a question
   /// would be (no file, no folder panel over the page on screen); it loads again, and downloads, when it's shown.
   func downloadsWhileLoadedAhead(_ browser: BrowserID) -> Bool {
+    if let spare = spareBrowser, spare.handle.id == browser {
+      spareBrowser?.preloadTainted = true
+      return true
+    }
     // The engine names the browser by its live id, which can differ from the one its page was registered under.
     let id = tabIDByBrowser[browser] ?? browsers.first { $0.value.id == browser }?.key
     guard let id, loadedAhead.contains(id), !visibleTabIDs.contains(id) else { return false }
@@ -2095,6 +2318,10 @@ public final class TabRuntime {
   /// about:blank page's request may come from a frame of another one), and never from the default row (camera /
   /// microphone can't be allowed for every site).
   func answerFromSiteRow(_ request: any MediaCaptureRequest, browser: any BrowserHandle) -> Bool {
+    if asksWhileLoadedAhead(browser) {
+      request.respond(allowed: [], remember: false)
+      return true
+    }
     let kinds = request.kinds
     guard let origin = request.site, !kinds.isEmpty, kinds.isSubset(of: [.camera, .microphone]),
           let row = library.pagePreference(for: origin, isPrivate: browser.profile.isIncognito) else { return false }
@@ -2932,6 +3159,26 @@ public final class TabRuntime {
   // MARK: Delegate handling
 
   fileprivate func stateChanged(_ browser: any BrowserHandle, _ changed: BrowserState.Fields) {
+    if let spare = spareBrowser, spare.handle === browser {
+      let state = browser.state
+      if state.lastError != nil || state.isCrashed {
+        spareBrowser?.preloadTainted = true
+      }
+      if spare.preloadedURL != nil {
+        if state.isLoading {
+          spareBrowser?.preloadSawLoading = true
+          spareBrowser?.preloadFinished = false
+        } else if changed.contains(.loading) || spare.preloadSawLoading {
+          if CommandBarPreloadPolicy.isCommittedWebDocument(state.documentURL) {
+            spareBrowser?.preloadFinished = true
+          } else {
+            // Navigation ended without committing a web document (e.g. HTTP 204 / download): discard on adoption.
+            spareBrowser?.preloadTainted = true
+          }
+        }
+      }
+      return
+    }
     let state = browser.state
     if changed.contains(.url), let url = state.url { signInAddressChanged(browser, url) }
     if changed.contains(.loading), !state.isLoading {
@@ -3028,6 +3275,10 @@ public final class TabRuntime {
   /// Decision table for page-initiated windows. Always let Chromium create the child so
   /// `window.opener` survives (never cancel + reload).
   fileprivate func willOpen(_ browser: any BrowserHandle, url: URL?, disposition: OpenDisposition, features: PopupFeatures, userGesture: Bool) -> OpenDecision {
+    if let spare = spareBrowser, spare.handle === browser {
+      spareBrowser?.preloadTainted = true
+      return .block
+    }
     // Dew's own pages (`dew://extensions` included) open only from Dew: a page's `window.open` / `target=_blank` to one
     // would be cancelled in the new page anyway, leaving a blank one behind.
     if BrowserTab.isInternal(url) { return .block }
@@ -3089,6 +3340,11 @@ public final class TabRuntime {
   }
 
   fileprivate func didOpenChild(_ browser: any BrowserHandle, child: any BrowserHandle, disposition: OpenDisposition, features: PopupFeatures) {
+    if let spare = spareBrowser, spare.handle === browser {
+      spareBrowser?.preloadTainted = true
+      child.close(force: true)
+      return
+    }
     if webKitRouting.isOn || browser.pageEngine == .webkit { webKitRouting.noteChild(child) }
     lastActivatedHandle = nil
     let source = tab(for: browser) ?? popupSource(of: browser)
@@ -3241,8 +3497,9 @@ public final class TabRuntime {
   }
 
   /// Gives the new page `tab` Chrome's `child`, unless `tab` is private and `child` isn't off the record (a tab an
-  /// extension of a kept profile created while a private workspace is current). The child closes and the page loads
-  /// its URL in its own off-the-record context when shown, so a private page never runs in a kept profile.
+  /// extension of a separate profile no normal workspace is on created while a private workspace is current: any other
+  /// kept profile's goes to a normal workspace, `unparented`). The child closes and the page loads its URL in its own
+  /// off-the-record context when shown, so a private page never runs in a kept profile.
   private func adopt(_ child: any BrowserHandle, for tab: BrowserTab) {
     guard !tab.isPrivatePage || child.profile.isIncognito else {
       child.close(force: true)
@@ -3636,9 +3893,33 @@ public final class TabRuntime {
   }
 
   fileprivate func decidePolicy(_ browser: any BrowserHandle, _ request: NavigationRequest) -> NavigationPolicy {
-    let scheme = request.url.scheme?.lowercased() ?? ""
-    // `sigmaos://` in a frame is never followed (a hidden iframe must neither sign in nor launch SigmaOS through
-    // the system); the email's own page is caught as a main-frame navigation below, before its iframe exists.
+    if let spare = spareBrowser, spare.handle === browser {
+      // Hidden spare preload: block non-replayable (POST/body) navigations on all frames.
+      guard EngineRouter.isReplayable(isMainFrame: true, method: request.method, hasBody: request.hasBody) else {
+        spareBrowser?.preloadTainted = true
+        return .cancel
+      }
+      if !request.isMainFrame {
+        if BrowserTab.isInternal(request.url) { return .cancel }
+        let raw = request.url.absoluteString.lowercased()
+        if raw == "about:blank" || raw == "about:srcdoc" { return .allow }
+        guard CommandBarPreloadPolicy.isSafePreloadRedirectURL(request.url) else {
+          spareBrowser?.preloadTainted = true
+          return .cancel
+        }
+        return .allow
+      }
+      // Hidden spare main frame & redirects: allow only safe public HTTPS destinations that do not require WebKit
+      // routing, a site-specific user agent, or Dew's sign-in link interceptor (checked side-effect-free).
+      guard CommandBarPreloadPolicy.isSafePreloadRedirectURL(request.url),
+            userAgent(for: request.url, isPrivate: false) == nil,
+            !webKitRouting.wouldRouteToWebKit(url: request.url, profile: spare.profile),
+            !(isInterceptedURL?(request.url) ?? false) else {
+        spareBrowser?.preloadTainted = true
+        return .cancel
+      }
+      return .allow
+    }
     // A Dew Agent step in a chat holding the person's data: its page (or a page it opened) can't go to a site the step wasn't
     // allowed, and a frame can't be redirected to one (`DewExtras.agentWatchesNavigation`).
     if let extras = DewExtras.core, extras.agentWatchesNavigation, request.isMainFrame || request.isRedirect, let tab = tab(for: browser),
@@ -3780,9 +4061,15 @@ public final class TabRuntime {
     // A tab Chrome created in a profile other than Personal (its extensions) belongs to a workspace on that profile: the
     // current one if it is, else the most recently used; one created in a private page's context (an extension acting
     // on it) to that page's workspace. Never to a normal workspace (it would be saved and synced): with that page gone,
-    // to the workspace it was closed from, else to a private workspace, a new one if there is none. One in a kept
-    // profile that lands in a private workspace (the shared profile's extensions, a shared applet's, while it's current)
-    // loads its URL off the record there (`adopt`).
+    // to the workspace it was closed from, else to a private workspace, a new one if there is none. With Chromium patch
+    // 0052 an extension allowed in incognito opens a web page from a private page in that page's context (above), so one
+    // in a kept profile while a private workspace is current is from an extension not allowed there, or is an extension
+    // page: never a private page, it's the extension's own tab, and the extension reaches it by its id (Dashlane's
+    // security check: `tabs.sendMessage` to the tab it created), which an off-the-record copy wouldn't have. It goes,
+    // with Chrome's browser, to the workspace on its profile used last, else (the shared profile) Quick, as Chrome opens
+    // a tab of an extension not allowed in Incognito in a normal window, and as a shared applet's links do
+    // (`BrowserActions.workspace(forLinksOf:)`). Only with no such workspace (a separate profile none is on), or on an
+    // engine without the patch, does it load its URL off the record there (`adopt`).
     var workspace = library.currentWorkspace
     switch browser.profile {
     case .isolated(let id):
@@ -3804,9 +4091,17 @@ public final class TabRuntime {
     case .shared:
       break
     }
+    // Only with Chromium patch 0052: before it, an extension allowed in incognito also opens its tabs from a private page
+    // in its kept profile, and those stay private pages (off the record) as before, until the engine carries the patch.
+    if workspace?.isPrivate == true, !browser.profile.isIncognito, engine.extensionsSeePrivatePages {
+      workspace = library.workspaceToOpen(onEngineProfile: browser.profile) ?? (browser.profile == .shared ? actions.ensureQuick() : workspace)
+    }
     let foreground = disposition != .newBackgroundTab
-    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground) {
+    // Another workspace is switched to only once the page has Chrome's browser (`openChildTab`).
+    let here = workspace == nil || workspace === library.currentWorkspace
+    if let tab = actions.createTab(in: workspace, url: url, switchToTab: foreground && here) {
       adopt(browser, for: tab)
+      if foreground, !here { actions.goToTab(tab, userInitiated: false) }
       if foreground { host?.flushDisplayedTabsImmediately() }
     }
   }
@@ -4188,6 +4483,9 @@ public final class TabRuntime {
     func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest) {
       if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host { host.present(mediaCapture: request, for: runtime?.askingTab(for: browser)) } else { request.respond(allowed: [], remember: false) }
     }
+    func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool {
+      runtime?.suppressPreapprovedMediaIfSpare(browser) ?? false
+    }
     func browser(_ browser: any BrowserHandle, answersMediaCaptureFromSiteSettings request: any MediaCaptureRequest) -> Bool {
       runtime?.answerFromSiteRow(request, browser: browser) ?? false
     }
@@ -4200,7 +4498,11 @@ public final class TabRuntime {
     }
     func browser(_ browser: any BrowserHandle, requestsClientCertificate request: any ClientCertificateRequest) { request.respond(selectedIndex: nil) }
     func browser(_ browser: any BrowserHandle, requestsFileChooser request: any FileChooserRequest) {
-      if let host = runtime?.host { host.present(fileChooser: request, for: runtime?.tab(for: browser)) } else { request.respond(urls: nil) }
+      if runtime?.asksWhileLoadedAhead(browser) == false, let host = runtime?.host {
+        host.present(fileChooser: request, for: runtime?.tab(for: browser))
+      } else {
+        request.respond(urls: nil)
+      }
     }
     func browser(_ browser: any BrowserHandle, requestsExternalProtocol request: any ExternalProtocolRequest) {
       if let runtime { runtime.externalProtocol(browser, request) } else { request.respond(open: false, remember: false) }

@@ -1,6 +1,14 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private struct Frames: Decodable { var frames: Int; var usual: Double; var long: Int; var dropped: Int; var worst: Double }
+
+/// The main thread's longest gap between 2 ms timer fires while `work` runs (one capture), in ms.
+@MainActor private final class Probe { var last = 0.0, worst = 0.0 }
 
 /// The note after a crash (`CrashNoteCard`) and a freed page's comeback with its last picture
 /// (`PageComebackOverlay`). Screenshots in light and dark.
@@ -228,8 +236,11 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let frame = browser.view.convert(browser.view.bounds, to: nil)
       let middle = NSPoint(x: frame.midX, y: frame.midY)
+      // Measured with App Nap held off: Dew behind other apps (a background run) is napped some 20 s in, and the page's
+      // frames then come at 4–8 a second whether pictures are on or off, which is the system's throttling, not a picture's.
+      let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "E2E frame timing")
+      defer { ProcessInfo.processInfo.endActivity(awake) }
       await ctx.sleep(2.5)  // its first picture (shown, no picture yet) is taken
-      struct Frames: Decodable { var frames: Int; var usual: Double; var long: Int; var dropped: Int; var worst: Double }
       @MainActor func frames(_ window: Double, scroll: Bool) async throws -> (Frames, captures: Int) {
         let before = comebacks.stats.captures
         _ = try await browser.evaluateJavaScript("window.__markFrames()")
@@ -300,8 +311,6 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let capturer = try ctx.unwrap(browser as? PagePictureCapturing, "engine takes pictures")
       await ctx.sleep(2)
-      /// The main thread's longest gap between 2 ms timer fires while `work` runs (one capture), in ms.
-      @MainActor final class Probe { var last = 0.0, worst = 0.0 }
       @MainActor func stall(_ work: @MainActor () async -> Void) async -> Double {
         let probe = Probe()
         probe.last = ProcessInfo.processInfo.systemUptime

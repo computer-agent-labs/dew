@@ -5,7 +5,7 @@ import XCTest
 /// The shortcut checks' fast paths (`KeyEventPipeline.usesKeyFastPaths`: a key typed into a page's field skips the "page
 /// passed on it" walk; a key no reserved shortcut has skips the reserved walk) give exactly the walks' answers, for every
 /// key below in every setting that changes them. Each sweep compares both checks, with and without the fast paths, for
-/// every combination of: mapping mode, preference, single keys (Traditional), override modifier (Modern), focus mode
+/// every combination of: mapping mode, preference, single keys (Classic), override modifier (Modern), focus mode
 /// (for "website in Focus mode"), override key up or held, 8 focuses, each key and 9 modifier sets.
 ///
 /// Its own class, apart from `KeyEventPipelineTests`: the two sweeps call the lookups about 640,000 times and take most
@@ -81,9 +81,9 @@ final class KeyEventFastPathSweepTests: XCTestCase {
     var compared = 0
     var matched = 0
     var mismatches: [String] = []
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       for preference in [ShortcutModePreference.preferDew, .preferWebsite, .preferWebsiteInFocusMode] {
-        for singleKeys in [true, false] where mode == .traditional || singleKeys {
+        for singleKeys in [true, false] where mode == .classic || singleKeys {
           for overrideModifier in mode == .modern ? [OverrideModifier.function, .control] : [.function] {
             env.setMappingMode(mode)
             env.settings.settings.enableSingleKeyShortcuts = singleKeys

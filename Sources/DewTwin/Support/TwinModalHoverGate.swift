@@ -19,10 +19,16 @@ import DewCore
 /// their hover. The page rows don't: today's list hands their hover out only where nothing covers them (`isFrontmost`).
 @MainActor
 enum TwinModalHoverGate {
+  /// Weakly holds the tracked view so closing a window while hovering never retains a view or its `AppState`.
+  private struct Tracked {
+    let area: NSTrackingArea
+    weak var view: NSView?
+  }
   /// Areas whose owner got its enter and no exit yet, and areas whose enter was held back (the owner thinks the pointer
   /// is outside), by area.
-  private static var entered: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
-  private static var held: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
+  private static var entered: [ObjectIdentifier: Tracked] = [:]
+  private static var held: [ObjectIdentifier: Tracked] = [:]
+  private static let shellLayers = NSMapTable<NSWindow, TwinShellModalLayer>.weakToWeakObjects()
   private static var monitor: Any?
 
   /// Once, as the first browser window's root is made.
@@ -41,10 +47,11 @@ enum TwinModalHoverGate {
       guard let area = event.trackingArea, let view = owner(of: area) else { return event }
       let key = ObjectIdentifier(area)
       if covers(view, at: event.locationInWindow) {
-        held[key] = (area, view)
+        held[key] = Tracked(area: area, view: view)
         return nil
       }
-      entered[key] = (area, view)
+      if entered.count > 64 { entered = entered.filter { $0.value.view?.window != nil } }
+      entered[key] = Tracked(area: area, view: view)
       return event
     case .mouseExited:
       guard let area = event.trackingArea else { return event }
@@ -68,26 +75,43 @@ enum TwinModalHoverGate {
   /// The pointer moved in `event`'s window: a hovered view a modal now covers loses its hover, a held one nothing covers
   /// gets it back. Views gone from the window are forgotten.
   private static func moved(_ event: NSEvent) {
-    guard let window = event.window, !entered.isEmpty || !held.isEmpty else { return }
+    guard let window = event.window else { return }
+    let modalShowing = (window.windowController as? MainWindowController)?.app.isAnyModalShowing == true
+    // Fast path: when no modal is open in this window and nothing is held back, pointer moves do zero work or allocs.
+    guard modalShowing || !held.isEmpty else { return }
+    guard !entered.isEmpty || !held.isEmpty else { return }
     let point = event.locationInWindow
-    for (key, item) in entered where item.view.window === window {
-      guard contains(item.area, item.view, point), covers(item.view, at: point) else { continue }
-      entered[key] = nil
-      held[key] = item
-      if let exit = enterExit(.mouseExited, area: item.area, like: event) { item.view.mouseExited(with: exit) }
+    var deadEntered: [ObjectIdentifier] = []
+    if modalShowing {
+      for (key, item) in entered {
+        guard let view = item.view, let itemWindow = view.window else {
+          deadEntered.append(key)
+          continue
+        }
+        guard itemWindow === window, contains(item.area, view, point), covers(view, at: point) else { continue }
+        entered[key] = nil
+        held[key] = item
+        if let exit = enterExit(.mouseExited, area: item.area, like: event) { view.mouseExited(with: exit) }
+      }
+      for key in deadEntered { entered[key] = nil }
     }
-    for (key, item) in held where item.view.window === window {
-      guard contains(item.area, item.view, point) else {
+    var deadHeld: [ObjectIdentifier] = []
+    for (key, item) in held {
+      guard let view = item.view, let itemWindow = view.window else {
+        deadHeld.append(key)
+        continue
+      }
+      guard itemWindow === window else { continue }
+      guard contains(item.area, view, point) else {
         held[key] = nil   // the pointer left it while held: its exit may never come
         continue
       }
-      guard !covers(item.view, at: point) else { continue }
+      guard !modalShowing || !covers(view, at: point) else { continue }
       held[key] = nil
       entered[key] = item
-      if let entry = enterExit(.mouseEntered, area: item.area, like: event) { item.view.mouseEntered(with: entry) }
+      if let entry = enterExit(.mouseEntered, area: item.area, like: event) { view.mouseEntered(with: entry) }
     }
-    entered = entered.filter { $0.value.view.window != nil }
-    held = held.filter { $0.value.view.window != nil }
+    for key in deadHeld { held[key] = nil }
   }
 
   /// A view under a modal in its browser window at `windowPoint`, as today's `isUnderDewModal(at:)`.
@@ -112,13 +136,15 @@ enum TwinModalHoverGate {
   }
 
   private static func shellLayer(in window: NSWindow) -> TwinShellModalLayer? {
+    if let cached = shellLayers.object(forKey: window), cached.window === window { return cached }
     func find(_ view: NSView) -> TwinShellModalLayer? {
       if let layer = view as? TwinShellModalLayer { return layer }
       for sub in view.subviews { if let found = find(sub) { return found } }
       return nil
     }
-    guard let root = window.contentView?.superview ?? window.contentView else { return nil }
-    return find(root)
+    guard let root = window.contentView?.superview ?? window.contentView, let found = find(root) else { return nil }
+    shellLayers.setObject(found, forKey: window)
+    return found
   }
 
   private static func owner(of area: NSTrackingArea) -> NSView? {

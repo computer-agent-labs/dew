@@ -18,7 +18,7 @@ enum HintStage: Equatable {
   /// Placed, before its entrance.
   case hidden
   case shown
-  /// Fading out: dismissed, timed out or withdrawn.
+  /// Fading out: dismissed or withdrawn.
   case leaving
   /// The person just did what it teaches: a ✓ takes the words' place for a moment.
   case mastered
@@ -87,6 +87,7 @@ struct HintCardView: View {
   var backdrop: NSImage?
   var gotIt: () -> Void = {}
   var later: () -> Void = {}
+  var turnOffTips: (() -> Void)?
 
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
@@ -113,6 +114,7 @@ struct HintCardView: View {
       .animation(policy(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.62)), value: celebrating)
       .accessibilityElement(children: .contain)
       .accessibilityLabel("Tip")
+      .turnOffTipsMenu(turnOffTips, mastered: celebrating)
       .accessibilityIdentifier("hint.card")
   }
 }

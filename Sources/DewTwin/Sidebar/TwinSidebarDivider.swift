@@ -76,9 +76,41 @@ final class TwinSidebarDivider: NSView {
   /// light a neutral grey, as `highlighted` there darkens the theme's tint into a colour near the accent's.
   private var fills: (accent: NSColor, hover: NSColor) = (.clear, .clear)
   private var fillWatch: TwinObservation?
+  /// Caps live sidebar resize writes to ~120 Hz so high-polling mice don't force multiple full-window layouts per frame.
+  private var lastLiveResizeApply: CFTimeInterval = 0
+  private var pendingLiveResizeWidth: CGFloat?
+  private var liveResizeFlush: DispatchWorkItem?
 
   private func readFills() {
     fills = (app.palette.accent, NSColor.dynamic(light: NSColor.black.opacity(0.3), dark: app.palette.background.highlighted(.extreme)))
+  }
+
+  private func scheduleLiveResizeWidth(_ width: CGFloat) {
+    let now = CACurrentMediaTime()
+    let minInterval: CFTimeInterval = 1.0 / 120.0
+    if now - lastLiveResizeApply >= minInterval {
+      liveResizeFlush?.cancel()
+      liveResizeFlush = nil
+      pendingLiveResizeWidth = nil
+      lastLiveResizeApply = now
+      app.sidebar.liveResizeWidth = width
+      return
+    }
+    pendingLiveResizeWidth = width
+    guard liveResizeFlush == nil else { return }
+    let remaining = max(0.001, minInterval - (now - lastLiveResizeApply))
+    let work = DispatchWorkItem { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.liveResizeFlush = nil
+        guard let width = self.pendingLiveResizeWidth, self.dragStart != nil else { return }
+        self.pendingLiveResizeWidth = nil
+        self.lastLiveResizeApply = CACurrentMediaTime()
+        self.app.sidebar.liveResizeWidth = width
+      }
+    }
+    liveResizeFlush = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: work)
   }
 
   @available(*, unavailable)
@@ -225,16 +257,25 @@ final class TwinSidebarDivider: NSView {
     // While dragging the pill stays under the pointer (no hover comes during a drag).
     pointerY = localY(event)
     placePill()
-    app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x)
+    scheduleLiveResizeWidth(LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x))
   }
 
   // Pointer action: sidebar-resize
   override func mouseUp(with event: NSEvent) {
     guard let start = dragStart else { return }
     dragStart = nil
+    liveResizeFlush?.cancel()
+    liveResizeFlush = nil
+    let pendingWidth = pendingLiveResizeWidth
+    pendingLiveResizeWidth = nil
     // Let go off the hit area (past the widest, the rubber band leaves the pointer behind): the hover has ended there,
-    // so the pill goes with the drag's end.
-    if !bounds.contains(convert(event.locationInWindow, from: nil)) {
+    // so the pill goes with the drag's end. Shift by the queued drag width (not mouseUp's X) if a throttled drag hasn't
+    // laid out the divider's frame yet.
+    var local = convert(event.locationInWindow, from: nil)
+    if let pendingWidth {
+      local.x -= (pendingWidth - (app.sidebar.liveResizeWidth ?? start.width))
+    }
+    if !bounds.contains(local) {
       hoverWork?.cancel()
       hoverWork = nil
       showPill = false

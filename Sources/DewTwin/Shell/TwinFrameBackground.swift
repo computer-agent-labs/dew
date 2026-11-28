@@ -74,9 +74,9 @@ final class TwinFrameBackground: NSView {
     glassContent.wantsLayer = true
     glassContent.layer?.addSublayer(accent)
     look = Look(app.palette)
-    observation = TwinObservation(value: { [weak self] in self.map { Look($0.app.palette) } ?? Look() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self.map { Look($0.app.palette) } ?? Look() }, onChange: { [weak self] next, _ in
       guard let self else { return }
-      self.look = Look(self.app.palette)
+      self.look = next
       self.arrange()
       self.needsLayout = true
     })
@@ -106,6 +106,8 @@ final class TwinFrameBackground: NSView {
     if changed { needsLayout = true }
   }
 
+  private var hasThemeFrameFill = false
+
   /// The glass frame or the solid one (`look.glassFrame`), and the Custom theme's gradient and grain in the frame colour
   /// (`TwinThemeFrameFill`, which reads the palette): on a change of the palette or the appearance, not in layout.
   private func arrange() {
@@ -128,8 +130,13 @@ final class TwinFrameBackground: NSView {
       }
       if fill.superview !== self { addSubview(fill) }
     }
-    // Once `fill` is in its place: which way its sublayers run depends on it.
-    TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
+    // Once `fill` is in its place: skip `TwinThemeFrameFill.apply` when neither gradient nor grain is active and none
+    // was applied before (Magic/Light/Dark frame colour flips).
+    let wantsFill = (look.gradient?.isEmpty == false) || look.grain > 0
+    if wantsFill || hasThemeFrameFill {
+      TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
+      hasThemeFrameFill = wantsFill
+    }
   }
 
   /// The size it was last laid out at (a window resized lays it out again).

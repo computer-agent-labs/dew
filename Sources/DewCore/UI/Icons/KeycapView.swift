@@ -274,3 +274,13 @@ public struct KeycapRow: View {
     }
   }
 }
+
+/// A shortcut's keys as the app's glass keycaps (recipe 2: Lazy Search's `BarKeys`, which live in the app), for
+/// DewCore's views that show keys: given through the environment (`glassKeys`) where the app hosts them. Called with the
+/// keys in the order to show them.
+public typealias GlassKeys = @MainActor ([String]) -> AnyView
+
+extension EnvironmentValues {
+  /// The app's glass keycaps (`GlassKeys`): Settings › Shortcuts' keys (2026-11-27). Nil: a view's own keys.
+  @Entry public var glassKeys: GlassKeys? = nil
+}

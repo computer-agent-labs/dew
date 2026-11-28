@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// The pixel stills, settled (an A/A run, 19 Nov 2026): two captures from one commit differed in 139 of

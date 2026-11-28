@@ -158,16 +158,19 @@ extension EnvironmentValues {
 
 /// The bottom of a key, on Lazy Search's highlighted row and the selected page rows (2026-11-25), from the
 /// landing page's keys (site.css `.btn.light` / `.btn`: its bottom rim, half the page's 3 pt
-/// depth, in light and dark): the key's side showing below the face (slate in light, black in dark); in light a line
-/// pressed in along the face's bottom, in dark nothing on the face (it stays flat). It goes under the page rows' emboss
-/// (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom. The side is
-/// drawn outside the face only, so glass never shows it through.
+/// depth, in light and dark): the key's side showing below the face (slate in light, black in dark) and a line pressed in
+/// along the face's bottom (the foot). In dark the foot is on the page rows only (`darkFoot`; 2026-11-27: light's
+/// bottom rim in dark as well, look A); Lazy Search's face stays flat in dark. It goes under the page
+/// rows' emboss (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom.
+/// The side is drawn outside the face only, so glass never shows it through.
 struct KeyEdge: ViewModifier {
   /// Off, the content is left alone (same identity, so turning it on or off doesn't restart the content's animations).
   var isOn = true
   var cornerRadius: CGFloat
   /// How far the side shows below the face (the landing page's is 3).
   var depth: CGFloat = 1.5
+  /// The foot in dark too (the page rows); light always has it.
+  var darkFoot = false
   @Environment(\.colorScheme) private var colorScheme
 
   func body(content: Content) -> some View {
@@ -175,10 +178,10 @@ struct KeyEdge: ViewModifier {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     content
       .overlay {
-        // Light only. Dark draws nothing on the face: a white foot there joined the emboss's light round the right end
-        // into one rim, and a fade toward the bottom lost to a flat face.
-        if isOn && !dark {
-          shape.fill(Color.black.opacity(0.06))
+        // A dark foot, never a white one: a white foot joined the emboss's light round the right end into one rim, and
+        // a fade toward the bottom lost to a flat face.
+        if isOn && (!dark || darkFoot) {
+          shape.fill(Color.black.opacity(EmbossMetrics.keyFootOpacity(dark: dark)))
             .maskedOutside(reach: 4) { shape.offset(y: -2) }
             .clipShape(shape)
             .allowsHitTesting(false)
@@ -197,7 +200,7 @@ struct KeyEdge: ViewModifier {
 
 extension View {
   /// `KeyEdge`: a key's side and pressed foot under a raised face; pair it with `embossed`.
-  func keyEdge(_ isOn: Bool = true, cornerRadius: CGFloat, depth: CGFloat = 1.5) -> some View {
-    modifier(KeyEdge(isOn: isOn, cornerRadius: cornerRadius, depth: depth))
+  func keyEdge(_ isOn: Bool = true, cornerRadius: CGFloat, depth: CGFloat = 1.5, darkFoot: Bool = false) -> some View {
+    modifier(KeyEdge(isOn: isOn, cornerRadius: cornerRadius, depth: depth, darkFoot: darkFoot))
   }
 }

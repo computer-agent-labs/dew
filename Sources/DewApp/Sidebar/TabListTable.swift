@@ -1652,7 +1652,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .newChat, .liveWall: return Metrics.tabRowPitch
-    // Under a folder's card, the card's room more above it (`AgentHubHeaderRow`): its label as far under the card's edge
+    // Under a folder's card, the card's room more above it: its label as far under the card's edge
     // as Chats' is under New chat's row.
     case .hubHeader: return TabListRowMetrics.dividerHeight(atTop: false) + (followsCard(index, in: table) ? FolderMetrics.cardEdgePadding : 0)
     case .emptyDropArea(let section):
@@ -2586,6 +2586,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let inFrame = frameView.convert(point, from: nil)
       for sibling in frameView.subviews[(contentIndex + 1)...] where !sibling.isHidden {
         if sibling.hitTest(inFrame) != nil { return false }
+      }
+      // The AppKit app draws its modal layers inside its root (`TwinRootView.shellModals`, its `TwinModalLayer` for
+      // Settings, Lazy Search and ⌘K), not beside `content`: a modal over the list there covers it too. Today's sit among
+      // the siblings above, so they're never inside `content` here.
+      let inRoot = [app.modals.current != nil ? app.shellModalLayer : nil, app.isCommandModalShowing ? app.commandLayerView : nil]
+      for case let layer? in inRoot where layer.window === window && layer.isDescendant(of: content) && !layer.isHiddenOrHasHiddenAncestor {
+        if let layerSuperview = layer.superview, layer.hitTest(layerSuperview.convert(point, from: nil)) != nil { return false }
       }
       guard let hit = container.hitTest(containerSuperview.convert(point, from: nil)) else { return false }
       return views.contains { hit.isDescendant(of: $0) }

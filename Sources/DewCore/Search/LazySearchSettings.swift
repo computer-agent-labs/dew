@@ -39,7 +39,7 @@ public enum LazySearchSettings {
     "local-projects-keep-servers": "localhost dev server npm run dev start stop quit",
     "search-engine": "search engine google duckduckgo bing ecosia kagi",
     "translation-language": "translate translation language",
-    "shortcut-mapping": "shortcut shortcuts keyboard mapping modern traditional",
+    "shortcut-mapping": "shortcut shortcuts keyboard mapping modern classic traditional",  // Old name: Classic's, still searched for
     "single-key-shortcuts": "single key shortcuts keys",
     "shortcut-conflicts": "conflict conflicts shortcuts",
     "override-modifier": "override modifier hold",

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 /// Client for scripts/fixture-server.mjs (URLs + out-of-band assertions via /__report and /__hits).

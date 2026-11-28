@@ -76,6 +76,10 @@ NS_SWIFT_UI_ACTOR
 /// profile is Chromium's global one (`Default`) and the isolated ones `Isolated-…`.
 @property(nonatomic, copy, nullable) NSString* accountProfile;
 @property(nonatomic) BOOL useMockKeychain;
+/// The Keychain item (service, account) Chromium keeps its data key's password in (CEF's `keychain_service_name` and
+/// `keychain_account_name`). Nil: Chromium's default ("Chromium Safe Storage", "Chromium").
+@property(nonatomic, copy, nullable) NSString* keychainServiceName;
+@property(nonatomic, copy, nullable) NSString* keychainAccountName;
 @property(nonatomic) BOOL inProcessGPU;
 /// 0 = no TCP debugging port (default; tests only).
 @property(nonatomic) NSInteger remoteDebuggingPort;
@@ -337,10 +341,15 @@ NS_SWIFT_UI_ACTOR
 - (void)shutdownWithCompletion:(void (^)(void))completion;
 /// Startup self-check of the private Chromium view classes it depends on (empty == OK).
 @property(nonatomic, readonly, copy) NSArray<NSString*>* selfCheckFailures;
+/// A page's synthetic activation is running while one of Dew's text fields has the keys: Chromium's focus restore for it
+/// asks the window to give the page the keys, which would end the field's editing. The window refuses it while this is YES.
+@property(nonatomic, readonly) BOOL holdsPageFocus;
 /// Hidden pages can be freed in place, keeping their history (Chromium patch 0009 with WebContentsDiscard on).
 @property(nonatomic, readonly) BOOL canDiscardPages;
 /// Pages can draw <select> and other popups themselves instead of a native menu (Chromium patch 0011).
 @property(nonatomic, readonly) BOOL canKeepPopupsInPage;
+/// Extensions allowed in incognito see private pages through Chrome's tabs and windows APIs (Chromium patch 0052).
+@property(nonatomic, readonly) BOOL extensionsSeePrivatePages;
 /// Pages give Chromium's Annotated Page Content (Chromium patch 0012, `-[DewBrowser pageContentWithFlags:completion:]`).
 @property(nonatomic, readonly) BOOL canReadPageContent;
 
@@ -478,7 +487,9 @@ NS_SWIFT_UI_ACTOR
 /// `delayNames` give the buckets' order), `longestMs`, `recorded` (records with stacks), `notRecorded` (past the hourly limit),
 /// `nestedWaits` (asleep in a run loop the recorder can't see: not freezes), `input` {key, click, scroll, gesture:
 /// {count, delays by bucket, maxMs}} (how late input reached the main thread), `checkpoints`, `watcherTicks`,
-/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `lastRecord` {at, ms}. Any thread; resets nothing.
+/// `watcherParks`, `watcherCPUMs` (the watcher thread's CPU time), `symbolLookups` {count, missed, busy, lastMs,
+/// longestMs} (naming the records' frames, shared with the pump heartbeat), `lastRecord` {at, ms}. Any thread; resets
+/// nothing.
 - (NSDictionary<NSString*, id>*)mainFreezes;
 /// Called on the recorder's own thread once per recorded freeze, with {at (NSDate), ms, lines (the record as text: stacks,
 /// timings, the Mac's state; no page content), inputWaited, inFront}. One handler; nil removes it.

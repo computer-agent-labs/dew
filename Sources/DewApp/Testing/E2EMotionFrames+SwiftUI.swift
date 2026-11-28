@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import SwiftUI
 
@@ -41,6 +44,9 @@ extension NSHostingView: E2EMotionRendering {
 }
 
 extension E2EMotionFrames {
+  /// Today's app (the twin's file says true): `expectMotion`'s fade check runs only in the twin.
+  static let isTwin = false
+
   /// Every SwiftUI hosting view in `window` (frame view down), outermost first.
   static func hostingViews(in window: NSWindow) -> [any E2EMotionRendering] {
     var found: [any E2EMotionRendering] = []

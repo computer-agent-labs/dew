@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -7,6 +10,28 @@ import DewEngine
 /// real key presses in the window they are meant for; switching a window's workspace is setup (the action a tile runs).
 extension UISuites {
   func addWindowsTests(_ s: E2ESuite) {
+    // A background run counts as Dew in front (`PanelKeyboard.frontOverride`): the window a test brings forward is the key
+    // one to Dew (`E2EEnvironment.ensureForeground`), and the one that was key isn't any more, as bringing a window forward
+    // does with Dew in front.
+    s.test("windows: in a background run, the window a test brings forward is the key one to Dew, and only it",
+           requires: [.shellDriver]) { ctx in
+      guard E2EBackground.enabled else { try ctx.skip("background mode only: in front, AppKit makes the windows key") }
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      ctx.expect(first.isKeyWindow, "the test's window is the key one to Dew")
+      let made = try await ctx.workspace(d, "Second window", tree: [])
+      let other = try ctx.unwrap(first.library.workspace(withID: try ctx.unwrap(UUID(uuidString: made.ws), "id")), "workspace")
+      let second = windows.openWindow(showing: other, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640))
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      ctx.expect(second.isKeyWindow && !second.showsInactiveDim, "the window brought forward is the key one to Dew, not dimmed")
+      ctx.expect(!first.isKeyWindow && first.showsInactiveDim, "the window that was key isn't any more, and dims")
+      try await ctx.env.ensureForeground(w)
+      ctx.expect(first.isKeyWindow && !second.isKeyWindow, "brought forward again, the first window is the key one and the second isn't")
+    }
+
     s.test("windows: what a second window does in workspace B is in B in the first window once the second closes", timeout: 90,
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

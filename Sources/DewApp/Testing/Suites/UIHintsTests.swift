@@ -1,5 +1,21 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+/// One variant's film: its name, a running count for the captures' order, and the manifest.
+private final class TourFilm {
+  let variant: String
+  var n = 0
+  var lines: [[String: Any]] = []
+  /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
+  var video: E2EWindowFilm?
+  init(_ variant: String) { self.variant = variant }
+}
+
+/// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
+private enum TourWay { case showMe, own }
 
 /// Tips in the real app: a compact hint is a toast that never takes the keyboard, typing
 /// and modals hold a hint back, Tips off shows nothing, Reset tips starts over, a card hint shows in its panel beside
@@ -132,9 +148,6 @@ extension UISuites {
 
     @MainActor func cardPanel(_ w: NSWindow) -> HintPanel? { TipsE2E.cardPanel(w) }
 
-    /// A switch a test flips (VoiceOver on or off, as Tips are told).
-    final class Flag { var on = false }
-
     /// Every Tips panel the app holds, on screen or not (a window that showed a card and closed must leave none).
     @MainActor func panelsAlive() -> Int { NSApp.windows.filter { $0 is HintPanel }.count }
 
@@ -214,6 +227,28 @@ extension UISuites {
       hints.advance(by: 2)
     }
 
+    /// A right-click at `point` through the app's event queue, as a mouse gives it: the menu it opens (nil: none in
+    /// 2 s) and its row titles; it closes once it has been on screen 0.4 s.
+    @MainActor func rightClickMenu(_ ctx: E2EContext, at point: NSPoint, in w: NSWindow) async -> NSMenu? {
+      let seen = TipMenuSeen()
+      let observer = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+        guard let menu = note.object as? NSMenu, menu.supermenu == nil else { return }
+        nonisolated(unsafe) let tracked = menu
+        // The menu tracks in its own loop: a timer in the common modes still fires there.
+        RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in
+          MainActor.assumeIsolated {
+            seen.menu = tracked
+            tracked.cancelTracking()
+          }
+        }, forMode: .common)
+      }
+      defer { NotificationCenter.default.removeObserver(observer) }
+      SyntheticInput.mouse(.rightMouseDown, at: point, in: w, post: true)
+      SyntheticInput.mouse(.rightMouseUp, at: point, in: w, post: true)
+      _ = await ctx.poll(timeout: 2) { seen.menu != nil }
+      return seen.menu
+    }
+
     // The ✓ on three rows (real hover and clicks) brings "Mark pages done faster" as a sidebar footer strip with
     // the Done key; the window's keyboard focus is what it was, and clicking its ✓ counts as "Got it!".
     s.test("tips: three ✓ clicks bring the Done key's hint in the sidebar footer, the keyboard stays where it was, ✓ retires it",
@@ -262,12 +297,13 @@ extension UISuites {
       ctx.expect(hints.footerCard == nil && hints.openChances.isEmpty, "a retired hint doesn't come back")
     }
 
-    // Untouched for 6 s it fades and counts as not read (it may come back in two days); "Hide tip" takes one down as
-    // "Got it!"; doing what it teaches retires it without it ever showing.
-    s.test("tips: a compact hint fades untouched after 6 s, Hide tip is Got it, doing the thing retires it",
+    // A tip never times out: untouched it stays; its moment passing (here the sidebar hiding)
+    // hides it without retiring it, for two hours; "Hide tip" takes one down as "Got it!"; doing what it teaches
+    // retires it without it ever showing.
+    s.test("tips: a compact hint stays untouched, its moment passing hides it for two hours, Hide tip is Got it, doing the thing retires it",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
-      let (_, hints) = try tips(ctx)
+      let (app, hints) = try tips(ctx)
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       await E2EInput.hover(to: NSPoint(x: w.frame.width / 2, y: w.frame.height / 2), in: w)
       ctx.expect(env.row(.hideTip)?.disabled == true, "Hide tip has nothing to hide yet")
@@ -276,12 +312,17 @@ extension UISuites {
       bringDoneKeyHint(hints)
       let token = try ctx.unwrap(hints.footerCard?.token, "the sidebar footer tip (busy: \(HintText.names(of: hints.busyNow())))")
       ctx.expect(env.row(.hideTip)?.disabled == false, "Hide tip is offered while a hint shows")
-      hints.advance(by: 5)
-      ctx.expect(hints.footerCard?.token == token, "still there after 5 s")
-      hints.advance(by: 1.5)
-      ctx.expect(hints.footerCard == nil, "gone after 6 s untouched")
-      ctx.expectEqual(hints.ledger.records["done-key"]?.unreads, 1, "counted as not read")
+      hints.advance(by: 5 * 60, using: true)
+      ctx.expect(hints.footerCard?.token == token, "still there after five minutes untouched")
+      // Its moment passes: the sidebar hides.
+      let floating = app.layout.leftPanelFloatingEnabled
+      app.layout.showLeftPanel = false
+      ctx.onCleanup { app.setLeftPanel(showing: true, floating: floating) }
+      try await wait(ctx, hints, "the sidebar hiding hid it", timeout: 3) { hints.footerCard == nil }
       ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "not retired: it may come back")
+      let held = hints.ledger.records["done-key"]?.notBefore.map { $0.timeIntervalSince(hints.now) } ?? 0
+      ctx.expect(abs(held - 2 * 3600) < 60, "back no sooner than two hours", "\(Int(held)) s")
+      app.layout.showLeftPanel = true
 
       // Another profile-fresh start: Hide tip.
       hints.startOverForTests()
@@ -326,9 +367,10 @@ extension UISuites {
       ctx.expect(target() == nil, "with none on screen, nothing (not the page in front)", "\(target().map { "\($0)" } ?? "none")")
     }
 
-    // Lazy Search open, or a field being typed in: the hint waits; it shows once the moment is quiet again. A hint
-    // that's up gives way to typing without counting against it.
-    s.test("tips: a modal or typing holds a hint back, and typing takes one down without blame",
+    // Lazy Search open, or a field being typed in: the hint waits; it shows once the moment is quiet again. The
+    // sidebar's footer strip covers nothing, so once up it stays through typing, and gives way
+    // to Lazy Search as a card does.
+    s.test("tips: a modal or typing holds a hint back, and the sidebar strip stays through typing but not Lazy Search",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
@@ -349,20 +391,32 @@ extension UISuites {
         ctx.expect(hints.footerCard != nil, "it shows once Lazy Search is gone", HintText.names(of: hints.busyNow()).joined(separator: ","))
       }
 
-      try await ctx.step("typing takes it down") {
+      try await ctx.step("typing leaves it up") {
         let shown = hints.ledger.records["done-key"]?.shows
         ctx.expectEqual(shown, 1, "shown once")
+        let token = hints.footerCard?.token
         // A row's rename field takes the keyboard, and a letter is typed into it.
         app.sidebar.renamingTabID = UUID(uuidString: t["a"])
         try await ctx.waitUntil("the rename field has the keyboard", timeout: 3) { w.firstResponder is NSTextView }
         ctx.expect(hints.busyNow().contains(.typing), "a field with the keyboard is typing")
         await E2EInput.press("x", in: w)
-        try await ctx.waitUntil("the hint gave way", timeout: 3) { hints.footerCard == nil }
-        ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "not retired")
-        ctx.expectEqual(hints.ledger.records["done-key"]?.unreads ?? 0, 0, "and not counted as unread")
-        ctx.expectEqual(hints.ledger.stats.outcomes["done-key"]?["withdrawn"], 1, "taken down, nobody's choice")
+        await ctx.sleep(0.5)
+        hints.send(.contextChanged)
+        ctx.expect(hints.footerCard?.token == token && token != nil, "the strip is still up")
+        ctx.expectEqual(hints.ledger.stats.outcomes["done-key"]?["withdrawn"] ?? 0, 0, "not taken down")
         app.sidebar.renamingTabID = nil
         w.makeFirstResponder(nil)
+      }
+
+      try await ctx.step("Lazy Search takes the strip down") {
+        ctx.expect(hints.footerCard != nil, "the strip is up")
+        env.presentLazySearch()
+        try await ctx.waitUntil("Lazy Search open", timeout: 3) { env.modals.modal != nil }
+        // Nothing sent by hand: the quiet watch sees the modal and takes the strip down.
+        try await wait(ctx, hints, "the strip gives way to Lazy Search", timeout: 3) { hints.footerCard == nil }
+        ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "hidden, not retired")
+        env.modals.dismiss()
+        try await ctx.waitUntil("Lazy Search closed", timeout: 3) { env.modals.modal == nil }
       }
 
       try await ctx.step("typing holds one back") {
@@ -753,9 +807,10 @@ extension UISuites {
       }
     }
 
-    // A window that closes under a hint card: the system hears the card was withdrawn (left unsaid, it would count as
-    // unread 12 s later), and the window's panel is freed with it.
-    s.test("tips: a card whose window closes is withdrawn, not unread, and its panel goes with the window", timeout: 60,
+    // A window that closes under a hint card: the system hears the card was withdrawn, its moment passing, which hides
+    // it for two hours without retiring it (left unsaid, the system would believe it still up), and the window's panel
+    // is freed with it.
+    s.test("tips: a card whose window closes is hidden, not retired, and its panel goes with the window", timeout: 60,
            requires: [.shellDriver]) { ctx in
       _ = try await ctx.shell()
       let (first, hints) = try tips(ctx, keepOverview: true)
@@ -780,13 +835,16 @@ extension UISuites {
       }
       ctx.expect(panelsAlive() > before, "the second window has a panel of its own")
       await ctx.sleep(0.5)
+      // Seen: up for more than 3 s on Tips' clock.
+      hints.advance(by: 5)
 
       w2.close()
       try await ctx.waitUntil("the window is closed", timeout: 4) { second.isClosed }
       ctx.expect(hints.card == nil, "the card went with its window")
       ctx.expectEqual(hints.lastCardEnding?.ending, .withdrawn, "told as withdrawn")
+      let held = hints.ledger.records["overview"]?.notBefore.map { $0.timeIntervalSince(hints.now) } ?? 0
+      ctx.expect(abs(held - 2 * 3600) < 60, "hidden: back no sooner than two hours", "\(Int(held)) s")
       hints.advance(by: 20)
-      ctx.expectEqual(hints.ledger.records["overview"]?.unreads ?? 0, 0, "never counted as unread")
       ctx.expect(hints.ledger.records["overview"]?.retired == nil && hints.visibleHint == nil, "not retired, and nothing is believed to be up")
       ctx.expectEqual(hints.ledger.stats.outcomes["overview"]?["withdrawn"], 1, "withdrawn once")
       try await ctx.waitUntil("the closed window's panel is freed", timeout: 6) { panelsAlive() <= before }
@@ -814,6 +872,21 @@ extension UISuites {
         await ctx.sleep(0.2)
         ctx.expect(freed == nil, "the closed presenter is freed")
         try await ctx.waitUntil("and its panel with it", timeout: 3) { panelsAlive() <= panels }
+      }
+
+      // A presenter hears the system's cards itself, not only when its overlay tells it: the overlay's onChange missed the
+      // tour moving on to Ask Dew just after it told the presenter the Workspaces card had gone, and the Ask Dew
+      // card stayed down with the tour waiting on it. Here the overlay says nothing at all after the first look.
+      try await ctx.step("a presenter shows a card it wasn't told of") {
+        hints.startOverForTests()
+        hints.advance(by: 31 * 60, using: true)
+        try await ctx.waitUntil("no card is up", timeout: 3) { hints.card == nil }
+        let extra = HintPresenter()
+        extra.update(app: first, page: NSRect(x: 320, y: 60, width: 900, height: 700))
+        ctx.expect(extra.debugState.hasPrefix("content none"), "nothing to show yet", extra.debugState)
+        bringOverviewCard(hints)
+        try await ctx.waitUntil("it shows the card", timeout: 3) { extra.debugState.hasPrefix("content hint") }
+        extra.close()
       }
     }
 
@@ -914,11 +987,14 @@ extension UISuites {
       ctx.expect(hints.card != nil, "the card is still up (hover answers nothing)")
     }
 
-    // A card left alone goes after 12 s, unread; the pointer on it holds that, and the 12 s start again when the
-    // pointer leaves. (Tips' clock is moved: nothing waits 12 s.)
-    s.test("tips: a card left unread goes after 12 s, not while the pointer is on it", requires: [.shellDriver]) { ctx in
+    // A card never times out: left alone, or with the pointer on it and off it, it stays. Its
+    // moment passing (here Lazy Search opening over the window) hides it without retiring it, for two hours. (Tips'
+    // clock is moved: nothing waits.)
+    s.test("tips: a card left alone stays, the pointer on it or not, and its moment passing hides it for two hours",
+           requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let (_, hints) = try tips(ctx, keepOverview: true)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       bringOverviewCard(hints)
       try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
       await ctx.sleep(0.5)
@@ -931,54 +1007,91 @@ extension UISuites {
         }
       }
 
-      hints.advance(by: 9)
+      hints.advance(by: 10 * 60)
       await ctx.sleep(0.3)
-      ctx.expect(hints.card != nil && cardPanel(w) != nil, "9 s on: still up")
+      ctx.expect(hints.card != nil && cardPanel(w) != nil, "ten minutes left alone: still up")
 
       pointer(at: NSPoint(x: panel.frame.width / 2, y: panel.frame.height / 2), in: panel)
       hints.advance(by: 60)
       await ctx.sleep(0.3)
       ctx.expect(hints.card != nil && cardPanel(w) != nil, "a minute with the pointer on it: still up")
-      ctx.expectEqual(hints.ledger.records["overview"]?.unreads ?? 0, 0, "and not unread")
 
-      // Off the card, in the panel's clear room: the 12 s start again.
+      // Off the card, in the panel's clear room.
       pointer(at: NSPoint(x: panel.frame.width - 2, y: 2), in: panel)
-      hints.advance(by: 9)
+      hints.advance(by: 10 * 60)
       await ctx.sleep(0.3)
-      ctx.expect(hints.card != nil, "9 s after the pointer left: still up")
-      hints.advance(by: 4)
-      ctx.expect(hints.card == nil, "13 s after: taken back")
-      ctx.expectEqual(hints.lastCardEnding?.ending, .timedOut, "as left unread")
-      ctx.expectEqual(hints.ledger.records["overview"]?.unreads, 1, "counted as unread")
-      ctx.expect(hints.ledger.records["overview"]?.retired == nil, "not retired by one unread")
-      try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
+      ctx.expect(hints.card != nil && cardPanel(w) != nil, "ten minutes after the pointer left: still up")
+      ctx.expect(hints.lastCardEnding == nil, "and nothing ended it")
 
-      try await ctx.step("VoiceOver on while the card waits") {
+      // Its moment passes: Lazy Search opens over the window.
+      env.presentLazySearch()
+      ctx.onCleanup { env.modals.dismiss() }
+      try await wait(ctx, hints, "Lazy Search hid the card", timeout: 3) { hints.card == nil }
+      ctx.expect(hints.visibleHint == nil, "nothing is believed to be up")
+      ctx.expect(hints.ledger.records["overview"]?.retired == nil, "hidden, not retired")
+      let held = hints.ledger.records["overview"]?.notBefore.map { $0.timeIntervalSince(hints.now) } ?? 0
+      ctx.expect(abs(held - 2 * 3600) < 60, "back no sooner than two hours", "\(Int(held)) s")
+      try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
+      env.modals.dismiss()
+    }
+
+    // "Turn off tips" on the tip itself, by right-click only: a right-click on the strip
+    // opens a menu whose one row turns Tips off as Settings › General's switch does; the tip goes at once and counts
+    // for nothing; a toast says where they come back on, and its Undo turns them back on.
+    s.test("tips: Turn off tips on a tip turns Tips off, says where to turn them back on, and Undo brings them back",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, keepOverview: true)
+      try await wait(ctx, hints, "nothing holds a hint back") { hints.busyNow().isEmpty }
+      bringDoneKeyHint(hints)
+      try await ctx.waitUntil("the footer tip is on screen", timeout: 3) { E2EViewFrames.frame("sidebar.tipCard", in: w) != nil }
+      let strip = try ctx.unwrap(E2EViewFrames.frame("sidebar.tipCard", in: w), "the footer tip")
+      // A right-click on its words (not its ✓): the tip's menu, one row.
+      let words = await rightClickMenu(ctx, at: NSPoint(x: strip.minX + 40, y: strip.minY + strip.height * 0.3), in: w)
+      ctx.expectEqual(words?.items.map(\.title) ?? [], ["Turn off tips"], "a right-click on the tip's words opens its menu")
+      // On its padding, at its left edge, once that menu has closed: the whole tip has the menu.
+      await ctx.sleep(0.5)
+      let menu = try ctx.unwrap(await rightClickMenu(ctx, at: NSPoint(x: strip.minX + 4, y: strip.midY), in: w),
+                                "a right-click on the tip's padding opens its menu")
+      ctx.expectEqual(menu.items.map(\.title), ["Turn off tips"], "its menu")
+      ctx.expect(app.preferences.enableNudges, "Tips still on while the menu is open")
+      menu.performActionForItem(at: 0)
+
+      try await wait(ctx, hints, "Tips went off", timeout: 3) { !app.preferences.enableNudges }
+      try await wait(ctx, hints, "the tip went with them", timeout: 3) { hints.footerCard == nil }
+      let record = hints.ledger.records["done-key"]
+      ctx.expect(record?.retired == nil && record?.notBefore == nil, "it counts for nothing: not retired, not held back")
+      let toast = try ctx.unwrap(app.toasts.toasts.first { $0.id == HintSystem.tipsOffToastID }, "the toast")
+      ctx.expectEqual(toast.title, "Tips are off", "its title")
+      ctx.expectEqual(toast.text, "Turn them back on in Settings › General.", "where they come back on")
+      ctx.expectEqual(toast.action?.title, "Undo", "with Undo")
+      bringDoneKeyHint(hints)
+      ctx.expect(hints.footerCard == nil, "no tip shows with Tips off")
+
+      toast.action?.perform()
+      ctx.expect(app.preferences.enableNudges, "Undo turned Tips back on")
+      ctx.expect(!app.toasts.toasts.contains { $0.id == HintSystem.tipsOffToastID }, "and the toast went")
+
+      // A card in its panel (a window that never takes the keyboard): a right-click on its title opens the same menu.
+      try await ctx.step("a card's right-click") {
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
+        try await wait(ctx, hints, "nothing holds a hint back") { hints.busyNow().isEmpty }
         bringOverviewCard(hints)
-        try await wait(ctx, hints, "the card again") { hints.isCardOnScreen && cardPanel(w) != nil }
-        let voiceOver = Flag()
-        hints.isVoiceOverOn = { voiceOver.on }
-        ctx.onCleanup { hints.isVoiceOverOn = { NSWorkspace.shared.isVoiceOverEnabled } }
-        hints.advance(by: 9)
-        voiceOver.on = true
-        hints.advance(by: 30)
-        ctx.expect(hints.card != nil && hints.lastCardEnding == nil, "the wait ran out with VoiceOver on: the card stays")
-        voiceOver.on = false
-        hints.voiceOverChanged()
-        hints.advance(by: 9)
-        ctx.expect(hints.card != nil, "VoiceOver off: 9 s into a fresh wait, still up")
-        voiceOver.on = true
-        hints.voiceOverChanged()
-        hints.advance(by: 60)
-        ctx.expect(hints.card != nil, "on again, and Tips heard: a minute on, still up")
-        voiceOver.on = false
-        hints.voiceOverChanged()
-        hints.advance(by: 13)
-        ctx.expect(hints.card == nil, "off for 13 s: taken back")
-        ctx.expectEqual(hints.lastCardEnding?.ending, .timedOut, "as left unread")
-        try await ctx.waitUntil("the card's panel leaves", timeout: 3) { cardPanel(w) == nil }
+        try await wait(ctx, hints, "the card is on screen") {
+          onCard(w, "hint.card.gotIt") != nil && cardPanel(w)?.alphaValue == 1 && HintPresenter.lastShown?.stage == .shown
+        }
+        await ctx.sleep(0.5)
+        let panel = try ctx.unwrap(cardPanel(w), "the card's panel")
+        let check = try ctx.unwrap(E2EViewFrames.frame("hint.card.gotIt", in: panel), "the card's ✓")
+        let cardMenu = try ctx.unwrap(await rightClickMenu(ctx, at: NSPoint(x: check.minX - 100, y: check.midY), in: panel),
+                                      "a right-click on the card opens its menu")
+        ctx.expectEqual(cardMenu.items.map(\.title), ["Turn off tips"], "the card's menu")
+        cardMenu.performActionForItem(at: 0)
+        try await wait(ctx, hints, "Tips went off from the card", timeout: 3) { !app.preferences.enableNudges }
+        try await wait(ctx, hints, "the card went with them", timeout: 3) { hints.card == nil }
+        app.toasts.toasts.first { $0.id == HintSystem.tipsOffToastID }?.action?.perform()
+        ctx.expect(app.preferences.enableNudges, "Undo turned Tips back on")
       }
     }
 
@@ -1155,11 +1268,11 @@ extension UISuites {
       ctx.expectEqual(first.anchor, .lazySearchButton, "points at the Lazy Search button")
       ctx.expectEqual([first.stepIndex, first.stepCount], [sidebarParts + 1, totalDots], "step \(sidebarParts + 1) of \(totalDots)")
       ctx.expect(HintText.spoken(first.bodyParts).contains("Confused? Ask Dew."), "Lazy Search card names Ask Dew")
-      // Verify live Modern ↔ Traditional shortcut updates on the visible tour card.
+      // Verify live Modern ↔ Classic shortcut updates on the visible tour card.
       let wasMappingMode = env.shortcuts.mappingMode
       ctx.onCleanup { env.setMappingMode(wasMappingMode) }
-      env.setMappingMode(.traditional)
-      try await wait(ctx, hints, "Traditional mode updates Lazy Search card key to ⌘T") {
+      env.setMappingMode(.classic)
+      try await wait(ctx, hints, "Classic mode updates Lazy Search card key to ⌘T") {
         hints.tourCard?.keys == ["command", "t"]
       }
       env.setMappingMode(.modern)
@@ -1259,7 +1372,7 @@ extension UISuites {
               && (hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? "").contains("Switch between your workspaces here")
           }
           let beat2 = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-          ctx.expect(beat2.contains("Quick"), "Beat 2 introduces Quick scratchpad", beat2)
+          ctx.expect(beat2.contains(Workspace.quickTitle), "Beat 2 introduces Junk drawer", beat2)
           // Round trip: closing the switcher during Beat 2 cleanly restores Beat 1 circling the closed header (never
           // leaving Beat 2 pointing at a closed title), and reopening restores Beat 2.
           app.workspaceRow.dismiss()
@@ -1278,7 +1391,7 @@ extension UISuites {
               && hints.tourCard?.rowOpen == true
           }
         } else {
-          ctx.expect(spoken.contains("Your workspaces") && spoken.contains("Quick"), "column mode names workspaces and Quick", spoken)
+          ctx.expect(spoken.contains("Your workspaces") && spoken.contains(Workspace.quickTitle), "column mode names workspaces and Junk drawer", spoken)
         }
 
         // An automated switch does not count as hopping.
@@ -1316,7 +1429,9 @@ extension UISuites {
         try await wait(ctx, hints, "Dew Agent opened: advances straight to Finale") {
           hints.tourCard?.step == .finale && hints.tourCard?.hidden == false
         }
-        ctx.expect(app.rightPanel.showing && app.rightPanel.sideViewType == .assistant, "Dew Agent is open")
+        // (The panel opens in two steps: `showing` follows its width, set once the frame with its content is committed,
+        // and the tour moves on as Dew Agent is asked to open.)
+        try await ctx.waitUntil("Dew Agent is open", timeout: 3) { app.rightPanel.showing && app.rightPanel.sideViewType == .assistant }
         ctx.expect(hints.ledger.tour.practiced.contains(.askDew), "Ask Dew recorded as practiced")
         ctx.expectEqual(hints.ledger.totals["dewAgentAsked"], nil, "nothing was asked for them")
         ctx.expect(hints.tourCard?.anchor == nil, "the finale points at nothing")
@@ -1726,15 +1841,16 @@ extension UISuites {
         ctx.expect(hints.ledger.stats.outcomes["done-key"]?["withdrawn"] == nil, "never taken down as typing")
       }
 
+      // (A card gives way to typing; the sidebar's footer strip covers nothing and stays.)
       try await ctx.step("a key that runs nothing is typing") {
         hints.startOverForTests()
         hints.advance(by: 31 * 60, using: true)
-        bringDoneKeyHint(hints)
-        ctx.expect(hints.footerCard != nil, "the hint is up")
+        bringOverviewCard(hints)
+        try await wait(ctx, hints, "the card is on screen") { hints.isCardOnScreen && cardPanel(w) != nil }
         try keyDown()
-        try await ctx.waitUntil("the hint gives way to typing", timeout: 3) { hints.footerCard == nil }
+        try await ctx.waitUntil("the card gives way to typing", timeout: 3) { hints.card == nil }
         ctx.expect(hints.busyNow().contains(.typing), "typing, for a few seconds")
-        ctx.expect(hints.ledger.records["done-key"]?.retired == nil, "without blame")
+        ctx.expect(hints.ledger.records["overview"]?.retired == nil, "hidden, not retired")
       }
 
       try await ctx.step("posted input isn't use") {
@@ -1758,19 +1874,6 @@ extension UISuites {
     // its words are in, and frames 0.15, 0.5 and 1 s after each press, with a manifest of
     // what each card said and offered. Review captures, not checks: a step that doesn't move on is logged and done by
     // Show me instead, so one odd step doesn't hide the rest.
-
-    /// One variant's film: its name, a running count for the captures' order, and the manifest.
-    final class TourFilm {
-      let variant: String
-      var n = 0
-      var lines: [[String: Any]] = []
-      /// The whole variant on video, when asked for (`DEW_E2E_RECORD_VIDEO=1`), with its marks.
-      var video: E2EWindowFilm?
-      init(_ variant: String) { self.variant = variant }
-    }
-
-    /// The person's way through: the cards' own buttons, or what the cards ask for (keys, clicks).
-    enum TourWay { case showMe, own }
 
     @MainActor func cardButtons(_ w: NSWindow) -> [String] {
       ["tour.card.skip", "tour.card.showMe", "tour.card.finish", "tour.card.goAhead", "tour.card.notNow", "tour.card.next", "tour.card.hopBack"]
@@ -1968,9 +2071,10 @@ extension UISuites {
       return (w, app, hints, env, film)
     }
 
-    /// Lazy Search is open on the tour's step: "page two" goes into its field (through the field editor) and Page two's
-    /// row is picked. With Dew in front, by real keys: ↓ to the row unless it's highlighted already, and Return. In a
-    /// background run keys don't reach a field (Dew has no key window), so by the row's own pick, as a click on it.
+    /// Lazy Search is open on the tour's step: "page two" goes into its field (through the field editor), the engine
+    /// completes it to another search ("page two publishing", as Google did on 0.0.154), and Return goes straight away,
+    /// as the step's words say: Page two comes in front. With Dew in front, by the real key. In a background run keys
+    /// don't reach a field (Dew has no key window), so by the highlighted row's own pick, as Return does.
     @MainActor @discardableResult
     func pickPageTwo(_ ctx: E2EContext, _ system: CommandSystem, _ w: NSWindow, playground: Workspace,
                      film: E2EWindowFilm? = nil) async throws -> BrowserTab {
@@ -1995,24 +2099,18 @@ extension UISuites {
         ctx.log("searched \"\(model.searchText)\": \(model.flatOptions.prefix(8).map { "\($0.title) [\($0.action)]".prefix(90) })")
         throw error
       }
+      // The engine's completion of what's typed, on the Search row: it never takes Return from the open page.
+      model.setAutocompleteSuggestion("page two publishing")
       let target = try ctx.unwrap(model.flatOptions.firstIndex(where: isWanted), "Page two's row")
       ctx.log("rows for \"page two\": \(model.flatOptions.count), Page two at \(target), highlighted \(model.highlightedIndex)")
       if ctx.canUseRealInput(w) {
-        // Down to it and Return, as a person would.
-        for _ in 0..<target where !isWanted(model.selectedOption) {
-          let before = model.highlightedIndex
-          film?.key("↓")
-          await E2EInput.press(.downArrow, in: w)
-          _ = await ctx.poll(timeout: 0.5) { model.highlightedIndex != before }
-        }
-        try ctx.require(isWanted(model.selectedOption), "↓ moves the highlight down to Page two",
-                        "highlighted \(model.highlightedIndex): \(String(describing: model.selectedOption?.action))")
         film?.key("Return")
         await E2EInput.press(.returnKey, in: w)
       } else {
-        ctx.log("no real keys in this run: picking the row through Lazy Search's model")
-        model.choose(at: target)
+        ctx.log("no real keys in this run: picking the highlighted row through Lazy Search's model, as Return")
+        model.choose(at: model.highlightedIndex)
       }
+      try await ctx.waitUntil("Return brought Page two in front", timeout: 3) { playground.primaryTab?.id == wanted.id }
       return wanted
     }
 
@@ -2367,6 +2465,164 @@ extension UISuites {
       try await nextGlides(ctx, app, hints, w)
     }
 
+    s.test("tips: the sidebar closed during a step in it: the card asks for it back at its button, Open sidebar or its key brings the step back, and a peek counts as closed",
+           timeout: 150, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx, used: 0)
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let (wasFloating, wasShown) = (app.layout.leftPanelFloatingEnabled, app.layout.showLeftPanel)
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup {
+        if hints.isTourRunning { hints.send(.tourSkip) }
+        app.layout.leftPanelFloatingEnabled = wasFloating
+        app.layout.showLeftPanel = wasShown
+        app.setBoolPreference(.classicSidebar, wasClassic)
+      }
+      // The workspaces as a row (Classic sidebar off): Hop's two beats, its header and then the open row.
+      app.setBoolPreference(.classicSidebar, false)
+      let t = try await ctx.workspace(d, "Tips sidebar closed home", tree: [("mine", []), ("ours", [])])
+      // The person's own sidebar, docked: ⌘S hides it.
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      // On video when asked for (`DEW_E2E_RECORD_VIDEO=1`): the card's words show only there.
+      let film = E2EVideoRecorder.isRequested
+        ? E2EWindowFilm(window: w, directory: ctx.artifactDirectory.appendingPathComponent("sidebar-closed-video")) : nil
+      @MainActor func ringsAround(_ id: HintAnchorID) -> Bool {
+        guard let ring = HintPresenter.lastShown?.placement?.target, let control = HintAnchors.visibleFrame(id, in: w),
+              let height = w.contentView?.bounds.height else { return false }
+        return ring.contains(CGPoint(x: control.midX, y: height - control.midY))
+      }
+      // The card at rest (holding and gliding done) at `id`, ringing it.
+      @MainActor func atRest(_ id: HintAnchorID?) -> Bool {
+        guard let id else { return false }
+        return hints.tourCard?.anchor == id && hints.tourCard?.hidden == false && HintPresenter.lastShown?.holding == false
+          && HintPresenter.lastShown?.gliding == false && ringsAround(id)
+      }
+      @MainActor func words() -> String { hints.tourCard.map { cardWords($0.bodyParts) } ?? "no card" }
+      let ask = "Open the sidebar to go on."
+      @MainActor func asksForSidebar(_ what: String, _ step: TourStep, title: String?) async throws {
+        try await wait(ctx, hints, "\(what): the card rings the sidebar's button", timeout: 5) { atRest(.sidebarToggle) }
+        ctx.expect(words().contains(ask), "\(what): it asks for the sidebar", words())
+        ctx.expect(words().contains("Press") && hints.tourCard?.keys == app.keycaps(.toggleLeftPanel),
+                   "\(what): it names the sidebar's own key", words())
+        ctx.expect(HintPresenter.announced.last?.contains(ask) == true, "\(what): VoiceOver is told", HintPresenter.announced.last ?? "nothing")
+        ctx.expectEqual(hints.tourCard?.title, title, "\(what): the step's title stays")
+        ctx.expectEqual(hints.tourStep, step, "\(what): still the step")
+        ctx.expect(onCard(w, "tour.card.openSidebar") != nil && onCard(w, "tour.card.skip") != nil
+                     && onCard(w, "tour.card.showMe") == nil, "\(what): Open sidebar and Skip tour")
+        // Nothing ringed where the hidden sidebar's control was left, by the window's left edge.
+        let ring = HintPresenter.lastShown?.placement?.target
+        ctx.expect(ring.map { $0.minX >= 0 } == true, "\(what): no ring off the window's edge", ring.map { "\($0)" } ?? "none")
+        if film != nil { await ctx.sleep(1.5) }
+      }
+      // The step back: the card goes to the step's control again as one card, with no Next.
+      @MainActor func backToStep(_ what: String, _ step: TourStep, _ anchor: HintAnchorID?) async throws {
+        try await wait(ctx, hints, "\(what): the card goes back to the step's control", timeout: 5) { atRest(anchor) }
+        ctx.expect(!words().contains(ask), "\(what): the step's own words", words())
+        ctx.expect(onCard(w, "tour.card.next") == nil && onCard(w, "tour.card.openSidebar") == nil, "\(what): no Next")
+        ctx.expectEqual(hints.tourStep, step, "\(what): still the step")
+        if film != nil { await ctx.sleep(1.5) }
+      }
+      // The person's own key for the sidebar (⌘← or ⌘S, by their layout): what the card names.
+      let glyphs = ["command": "⌘", "shift": "⇧", "option": "⌥", "control": "⌃", "arrow.left": "←", "arrow.right": "→",
+                    "arrow.up": "↑", "arrow.down": "↓"]
+      let sidebarKey = app.keycaps(.toggleLeftPanel).map { glyphs[$0] ?? $0.uppercased() }.joined()
+      @MainActor func closeWithKey(_ what: String) async throws {
+        film?.mark(what)
+        film?.key(sidebarKey)
+        env.run(.toggleLeftPanel, keyboardShortcut: true)
+        try await ctx.waitUntil("\(what): the sidebar is closed", timeout: 3) { !app.layout.showLeftPanel }
+      }
+
+      env.run(.restartWalkthrough)
+      try await wait(ctx, hints, "the first card is up", timeout: 8) { hints.tourCard?.step == TourStep.first && hints.tourCard?.hidden == false }
+      await jumpTo(ctx, hints, .done)
+      try await wait(ctx, hints, "Done's card at its ✓", timeout: 8) {
+        hints.tourCard?.step == .done && hints.tourCard?.result == nil && atRest(hints.tourCard?.anchor)
+      }
+      let done = (title: hints.tourCard?.title, anchor: hints.tourCard?.anchor)
+      if film != nil { await ctx.sleep(1.5) }
+      // The person's own page in front: Done's key isn't named (it would close their page), but the sidebar's is.
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace the tour runs in")
+      let mine = try ctx.unwrap(home.tabs.first { $0.id.uuidString == t["mine"] }, "the person's own page")
+      app.actions.hints.automated { app.actions.goToTab(mine, userInitiated: false) }
+      app.refreshDisplayedTabs(immediately: true)
+      try await wait(ctx, hints, "their own page in front: Done's key isn't named") { hints.tourCard?.keys.isEmpty == true }
+
+      // Done, the sidebar closed with its key: the card asks for it back at the top bar's button; the ✓ in the hidden
+      // sidebar isn't in sight.
+      try await closeWithKey("Done: the sidebar closed with its key")
+      try await asksForSidebar("closed at Done", .done, title: done.title)
+      ctx.expect(HintAnchors.visibleFrame(.practiceDoneButton, in: w) == nil, "the hidden sidebar's ✓ isn't in sight")
+      ctx.capture(w, "tour-sidebar-closed-done")
+
+      // A peek (the pointer at the window's left edge) is closed too: the card stays on the button, not on a sidebar
+      // that goes again as the pointer heads for the card.
+      film?.mark("Done: the pointer at the window's left edge (a peek)")
+      let bounds = try ctx.unwrap(w.contentView, "content").bounds
+      let mid = bounds.midY
+      await E2EInput.hover(to: NSPoint(x: 1, y: mid), in: w)
+      try await ctx.waitUntil("the sidebar peeks out", timeout: 3) { app.layout.showLeftPanel }
+      await E2EInput.hover(to: NSPoint(x: 120, y: mid), in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(app.layout.showLeftPanel, "still peeking, the pointer on it")
+      ctx.expect(atRest(.sidebarToggle) && onCard(w, "tour.card.openSidebar") != nil, "a peek: the card still asks for the sidebar")
+
+      // Open sidebar: the sidebar is out for good (the pointer leaving it doesn't hide it), and the card goes back to
+      // the ✓.
+      film?.mark("Done: Open sidebar pressed")
+      try await clickOnCard(ctx, hints, w, "tour.card.openSidebar", film: film)
+      try await backToStep("Open sidebar at Done", .done, done.anchor)
+      await E2EInput.hover(to: NSPoint(x: bounds.midX, y: mid), in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(app.layout.showLeftPanel, "Open sidebar keeps it out: the pointer leaving it doesn't hide it")
+      ctx.expect(atRest(done.anchor), "the card stays at the ✓")
+
+      // Hop between them, closed with its key and opened with it again.
+      await jumpTo(ctx, hints, .workspaces)
+      try await wait(ctx, hints, "Hop's card at its control", timeout: 8) {
+        hints.tourCard?.step == .workspaces && hints.tourCard?.result == nil && atRest(hints.tourCard?.anchor)
+      }
+      let hop = (title: hints.tourCard?.title, anchor: hints.tourCard?.anchor)
+      try await closeWithKey("Hop: the sidebar closed with its key")
+      try await asksForSidebar("closed at Hop", .workspaces, title: hop.title)
+      film?.mark("Hop: opened again with its key")
+      film?.key(sidebarKey)
+      env.run(.toggleLeftPanel, keyboardShortcut: true)
+      try await backToStep("opened again with its key at Hop", .workspaces, hop.anchor)
+
+      // Hop's Beat 2 (Show me opens the row), closed and opened again: VoiceOver hears the ask once. The row closed with
+      // the sidebar, so the card comes back at Beat 1 on the header, asking them to open it (the tour doesn't open it for
+      // them), heard once, and Beat 2 isn't said again.
+      try await clickOnCard(ctx, hints, w, "tour.card.showMe", film: film)
+      try await wait(ctx, hints, "Hop's Beat 2: the card at rest on the open row", timeout: 6) {
+        hints.tourCard?.rowOpen == true && atRest(.workspaceRow)
+      }
+      let beat1 = "Click your workspace name", beat2 = "Switch between your workspaces here"
+      ctx.expect(words().contains(beat2), "Hop's Beat 2: its words", words())
+      let heardBefore = HintPresenter.announced.count
+      try await closeWithKey("Hop's Beat 2: the sidebar closed with its key")
+      try await asksForSidebar("closed at Hop's Beat 2", .workspaces, title: hop.title)
+      await ctx.sleep(0.6)
+      let asks = HintPresenter.announced.dropFirst(heardBefore).filter { $0.contains(ask) }
+      ctx.expect(asks.count == 1, "closed at Hop's Beat 2: VoiceOver hears the ask once", asks.joined(separator: " | "))
+      let heardAsk = HintPresenter.announced.count
+      film?.mark("Hop's Beat 2: opened again with its key")
+      film?.key(sidebarKey)
+      env.run(.toggleLeftPanel, keyboardShortcut: true)
+      try await wait(ctx, hints, "opened again at Hop's Beat 2: the card back at Beat 1 on the header", timeout: 6) {
+        hints.tourCard?.rowOpen == false && atRest(.workspaceRow) && words().contains(beat1)
+      }
+      ctx.expect(!app.workspaceRow.isVisible, "opened again at Hop's Beat 2: the row stays closed for them to open")
+      await ctx.sleep(0.6)
+      let heard = Array(HintPresenter.announced.dropFirst(heardAsk))
+      ctx.expect(heard.filter { $0.contains(beat1) }.count == 1 && !heard.contains { $0.contains(beat2) },
+                 "opened again at Hop's Beat 2: VoiceOver hears Beat 1 once, and not Beat 2 again", heard.joined(separator: " | "))
+      if film != nil { await ctx.sleep(1.5) }
+      if let film { ctx.log("FILM sidebar-closed: \(try await film.finish()) frames") }
+      hints.send(.tourSkip)
+    }
+
     // Occupied Quick during the Workspaces step: Quick already holds a real page, so the Lazy Search pill says "Esc closes
     // search." (not "Esc takes you back."), Esc stays in Quick showing the away card naming Shared with me, and returning
     // home completes the step directly to Ask Dew.
@@ -2397,10 +2653,10 @@ extension UISuites {
       try await wait(ctx, hints, "Esc stays in occupied Quick and shows the away card", timeout: 4) {
         env.modals.modal == nil && app.currentWorkspace === quick && hints.tourCard?.step == .workspaces && hints.tourCard?.hidden == false
       }
-      ctx.expectEqual(hints.tourCard?.title, "Quick", "in-Quick card is titled Quick")
-      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Quick card points down at Quick")
+      ctx.expectEqual(hints.tourCard?.title, Workspace.quickTitle, "in-Junk drawer card is titled Junk drawer")
+      ctx.expectEqual(hints.tourCard?.anchor, .quickButton, "in-Junk drawer card points down at Junk drawer")
       let awayText = hints.tourCard.map { HintText.spoken($0.bodyParts) } ?? ""
-      ctx.expect(awayText.contains("Shared with me") && awayText.contains("Agents"), "away card explains Agents and Shared with me down here", awayText)
+      ctx.expect(awayText.contains(Workspace.sharedWithMeTitle) && awayText.contains(Workspace.agentsTitle), "away card explains Agent hub and External links down here", awayText)
       app.actions.goToWorkspace(home, userInitiated: true)
       try await wait(ctx, hints, "returning home advances straight to Ask Dew", timeout: 6) {
         app.currentWorkspace === home && hints.tourStep == .askDew && hints.tourCard?.step == .askDew && hints.tourCard?.hidden == false
@@ -2408,7 +2664,7 @@ extension UISuites {
       ctx.expect(hints.ledger.tour.practiced.contains(.workspaces), "Workspaces credited as practiced")
     }
 
-    // A tip told someone on Traditional shortcuts to press ⇧→. Traditional's "Always the website" keeps a key with
+    // A tip told someone on Classic shortcuts to press ⇧→. Classic's "Always the website" keeps a key with
     // no ⌘ / ⌥ / ⌃ for the page while it has the keyboard, so the cards and tips name the click or drag instead
     // (`ShortcutStore.isOffOverPages`), VoiceOver's words too; a ⌘ key the command has stays. Modern is unchanged.
     s.test("tips: under Always the website the cards and tips name no key a page keeps, and Modern's keep theirs",
@@ -2448,8 +2704,8 @@ extension UISuites {
 
       // A key shown is never one the page keeps: no single key (⇧ or none) under "Always the website".
       func single(_ keys: [String]) -> Bool { !keys.isEmpty && !keys.contains { ["command", "option", "control"].contains($0) } }
-      // Traditional with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
-      for (mode, preference) in [(ShortcutMappingMode.traditional, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
+      // Classic with its own clash option (Always the website); Modern with it picked by hand; Modern as it comes.
+      for (mode, preference) in [(ShortcutMappingMode.classic, ShortcutModePreference.preferWebsite), (.modern, .preferWebsite),
                                  (.modern, CommandSettings.defaultShortcutPreference(for: .modern))] {
         let website = preference == .preferWebsite
         let label = "\(mode.title), \(preference)"
@@ -2489,15 +2745,15 @@ extension UISuites {
           @MainActor func keys(_ name: String) -> [String]? { shown.first { $0.0 == name }?.keys }
           @MainActor func said(_ name: String) -> String { shown.first { $0.0 == name }?.said ?? "" }
           switch (mode, website) {
-          case (.traditional, _):
-            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Traditional: Lazy Search's ⌘T (new page)")
-            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Traditional: Two things at once names a key that works over a page")
+          case (.classic, _):
+            ctx.expectEqual(keys("tour \(TourStep.lazySearch.rawValue)"), ["command", "t"], "Classic: Lazy Search's ⌘T (new page)")
+            ctx.expect(keys("tour \(TourStep.split.rawValue)")?.isEmpty == false, "Classic: Two things at once names a key that works over a page")
           case (.modern, true):
             ctx.expectEqual(keys("tour \(TourStep.split.rawValue)"), [], "Modern, Always the website: ⇧→ stays the page's, so no key")
             ctx.expect(said("tour \(TourStep.split.rawValue)").hasSuffix("Drag this page to the right side."), "it names the drag", said("tour \(TourStep.split.rawValue)"))
             ctx.expectEqual(keys("tour \(TourStep.askDew.rawValue)"), [], "Modern, Always the website: A stays the page's")
             ctx.expect(said("\(HintID.focus)").hasSuffix("Click Focus above."), "Focus names its button", said("\(HintID.focus)"))
-            ctx.expect(said("\(HintID.quick)").hasSuffix("Click Quick below."), "Quick names its button", said("\(HintID.quick)"))
+            ctx.expect(said("\(HintID.quick)").hasSuffix("Click \(Workspace.quickTitle) below."), "Junk drawer names its button", said("\(HintID.quick)"))
             ctx.expectEqual(keys("\(HintID.findPage)"), ["command", "t"], "Find page: Space stays the page's, so ⌘T (new page)")
             ctx.expectEqual(keys("\(HintID.markDone)"), ["command", "d"], "Mark done: D stays the page's, so its ⌘D")
             ctx.log("Tidy: \(said("\(HintID.tidy)")) [\(keys("\(HintID.tidy)")?.joined(separator: " ") ?? "")]")
@@ -2513,6 +2769,59 @@ extension UISuites {
             ctx.expectEqual(compact(.cheatSheet), ["c"], "Modern: the cheat sheet's C")
           }
         }
+      }
+    }
+
+    // The Create tip's card at the sidebar's "+", then the + menu opened under it, composed as on screen, in each popover
+    // capture look (`DEW_E2E_POPOVER_LOOKS`): the card's glass and the menu's glass side by side, for the popover glass
+    // before/after diffs.
+    s.test("tips-create-menu: the Create tip's card, then the + menu opened under it",
+           timeout: 300, requires: [.shellDriver, .fixtures, .captures, .foreground]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup {
+        hints.showForScenario(card: nil)
+        app.setBoolPreference(.classicSidebar, wasClassic)
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      try workspaceRowOn(ctx, app)
+      let tree = try await ctx.workspace(d, "Create tip", tree: [("a", [])])
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      try await ctx.env.ensureForeground(w)
+      let looks = PopoverGlassLooks(ctx, app, d, home: ws)
+      @MainActor func menuWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("sidebar.createMenu", in: $0) != nil }
+      }
+      var tok = 9000
+      for style in PopoverGlassLook.selected(incognito: false) {
+        try await looks.apply(style)
+        tok += 1
+        let name = "tips-create-menu-\(style.name)"
+        let model = try ctx.unwrap(hints.cardModel(.sidebarCreate, token: tok, window: w.windowNumber), "\(name): the Create tip's card")
+        hints.showForScenario(card: model)
+        let shown = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
+        ctx.expect(shown, "\(name): the Create tip's card shows")
+        await ctx.sleep(0.45)
+        filmCapture(ctx, w, "\(name)-card")
+        let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+        await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("\(name): the + menu opens", timeout: 3) { menuWindow() != nil }
+        let menu = try ctx.unwrap(menuWindow(), "the + menu's window")
+        await ctx.sleep(0.45)
+        let windows = [menu] + [cardPanel(w)].compactMap { $0 } + [w]
+        if let both = PopoverGlassProbe.composite(windows, always: true), let png = E2ECapture.pngData(both) {
+          _ = ctx.attach(png, name: E2EContext.slug("\(name)-menu") + ".png")
+        } else {
+          ctx.log("\(name): no composite of the menu over the card here")
+        }
+        _ = ctx.capture(menu, "popover-\(name)-menu")
+        await E2EInput.press(.escape, in: menu)
+        try await ctx.waitUntil("\(name): Esc closes the + menu", timeout: 3) { menuWindow() == nil }
+        hints.showForScenario(card: nil)
+        _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
       }
     }
 
@@ -2910,3 +3219,6 @@ extension UISuites {
   try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
   ctx.expectEqual(hints.tourStep, step, "the tour kept its step while Settings was up")
 }
+
+/// The menu a right-click on a tip opened (`rightClickMenu`).
+@MainActor private final class TipMenuSeen { var menu: NSMenu? }

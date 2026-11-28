@@ -151,7 +151,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.title = "Dew"
     window.setStandardButtonsHidden(true)
     window.acceptsResponder = { [weak app] responder in
-      guard let app, app.isAnyModalShowing, let responder else { return true }
+      guard let app, let responder else { return true }
+      // A page activated for Chromium after the commit while one of Dew's fields has the keys (a rename, with another
+      // page shown by `dew select` or an agent): Chromium's focus restore for it would end that field's editing, and
+      // AppKit ends it before asking the page. The page doesn't get the keys then; Chromium is still told.
+      if app.engine.holdsPageFocus, app.webArea(containing: responder) != nil { return false }
+      guard app.isAnyModalShowing else { return true }
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
       // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
       return app.webArea(containing: responder) == nil
@@ -163,24 +168,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
-    LaunchMarks.mark("root.viewStart")
-    let rootView = MainWindowController.makeRootView(app: app)
     // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
     // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
     if contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: initialFrame.size)
       LaunchMarks.mark("root.viewMade")
     }
     super.init(window: window)
     LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    // The keyboard goes back to the page whenever nothing has it (design rule M12); started once, for every Dew window.
+    KeyboardHome.shared.install()
     LaunchMarks.mark("controller.windowSet")
     restoreFrame(saved, alreadySized: !contentFirst, expectedFrame: initialFrame)
     launchFrame = (saved, window.frame)
     LaunchMarks.mark("controller.frameRestored")
     if !contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      let contentSize = window.contentRect(forFrameRect: window.frame).size
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: contentSize)
       LaunchMarks.mark("root.viewMade")
     }
     self.deferOverlays = deferOverlays

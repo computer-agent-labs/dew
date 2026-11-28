@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import ObjectiveC
@@ -119,6 +122,19 @@ enum E2EBackground {
   /// Gives the front back when macOS hands it to Dew (`E2EBackgroundFront`).
   @MainActor private(set) static var front: E2EBackgroundFront?
 
+  /// The App Nap hold for the whole run (`holdOffAppNap`), kept so it's never ended.
+  nonisolated(unsafe) private static var awake: NSObjectProtocol?
+
+  /// App Nap held off: an inactive app whose windows are all on a desktop that isn't shown is napped about half a minute
+  /// in, and its timers are coalesced to half a second and more, so every `Task.sleep` a test paces input with
+  /// (`E2EInput.drag`'s 8 ms steps) takes that long: a docked-row drag of 0.8 s took 7.7 s, then 28 s, then 59 s, and
+  /// `ui/your buttons: a space dropped into the docked row…` ran out of its 150 s. The test desktop stands for the one
+  /// in front (as for occlusion, `E2EVirtualPointer`), where a person's Dew isn't napped.
+  @MainActor private static func holdOffAppNap() {
+    awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                  reason: "E2E background run: the test desktop stands for the one in front")
+  }
+
   @MainActor static func install() {
     log("install enabled=\(enabled) spaceID=\(spaceID.map(String.init) ?? "nil") args=\(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
     E2EVirtualPointer.install()
@@ -131,6 +147,7 @@ enum E2EBackground {
         method_exchangeImplementations(a, b)
       }
       installPrivatePasteboards()
+      holdOffAppNap()   // the test desktop isn't napped, as the one in front isn't
       E2EBackgroundKeyFocus.install()   // a panel taking key leaves the Mac's keyboard with the app in front
       E2EBackgroundGlobalMonitors.install()   // other apps' real input (a foreground run's clicks) reaches no handler
       if !E2EBackgroundFront.keepsFront {
