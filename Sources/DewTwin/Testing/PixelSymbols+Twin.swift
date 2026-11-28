@@ -8,6 +8,23 @@ import AppKit
 extension PixelSymbols {
   static var note: String { "twin: TwinSymbols, \(TwinSymbolOutlines.routeNote)" }
 
+  /// This launch's route for the sidebar's symbols (an A/A pass drew them as SwiftUI's outline in one launch and as
+  /// AppKit's bitmap in the next): for each, AppKit's image size, `TwinSymbols`' size and whether it has an outline, and
+  /// whether the table placed it.
+  static func routeProbe(scale: CGFloat) -> String {
+    let probes: [(String, CGFloat, NSFont.Weight)] = [("star", 18, .medium), ("plus", 18, .medium), ("star", 14, .regular),
+                                                      ("house.fill", 14, .regular), ("rectangle.righthalf.inset.filled", 12, .semibold)]
+    return probes.map { name, size, weight in
+      let appKit = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: size, weight: weight, scale: .medium))
+      let twin = TwinSymbols.image(name, pointSize: size, weight: weight, color: .labelColor, appearance: NSAppearance(named: .aqua)!,
+                                   scale: scale)
+      let placed = appKit.flatMap { TwinSymbolOutlines.placed(name, pointSize: size, weight: weight, symbol: $0, scale: scale) }
+      return "\(name) \(Int(size))\(weight == .regular ? "" : " \(weight.rawValue)"): appKit \(appKit.map { "\($0.size)" } ?? "none")"
+        + " twin \(twin.map { "\($0.size) outline \($0.outline != nil)" } ?? "none") placed \(placed.map { "\($0.size.map { "\($0)" } ?? "-") shape \($0.isShape)" } ?? "nil")"
+    }.joined(separator: "; ")
+  }
+
   /// The 64 cells, each a layer `TwinSymbols` shows its symbol in, at its cell's top left. The symbols go on once the
   /// grid is in its window, as the twin's controls apply them to layers already in place: applied to a layer outside a
   /// flipped tree, the outline is fitted for an unflipped one and comes out upside down.

@@ -492,6 +492,33 @@ extension UISuites {
       }
     }
 
+    /// Where a posted hover at `point` (window coordinates) goes: the window the background pointer takes for it, what the
+    /// window's frame view hit-tests there, and every view whose tracking area holds the point (topmost last).
+    @MainActor func pointerDiagnosis(_ w: NSWindow, _ point: NSPoint) -> String {
+      let screen = w.convertPoint(toScreen: point)
+      let number = E2EVirtualPointer.windowNumber(at: screen, below: 0)
+      let target = NSApp.window(withWindowNumber: number)
+      let root = w.contentView?.superview ?? w.contentView
+      let hit = root.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) }
+      var areas: [String] = []
+      func walk(_ v: NSView) {
+        guard !v.isHidden else { return }
+        for area in v.trackingAreas where area.owner != nil {
+          let rect = area.options.contains(.inVisibleRect) ? v.visibleRect : area.rect
+          if v.convert(rect, to: nil).contains(point) { areas.append("\(type(of: v))[\(area.options.rawValue)]") }
+        }
+        v.subviews.forEach(walk)
+      }
+      if let root { walk(root) }
+      let own = hit.map { v in
+        "hit's visible rect \(NSStringFromRect(v.visibleRect)), frame in window \(NSStringFromRect(v.convert(v.bounds, to: nil))), its areas: "
+          + v.trackingAreas.map { "\(NSStringFromRect($0.rect)) opts \($0.options.rawValue) owner \($0.owner.map { "\(type(of: $0))" } ?? "nil")" }
+            .joined(separator: "; ")
+      } ?? ""
+      return "pointer window \(target.map { "\(type(of: $0)) #\($0.windowNumber)" } ?? "none") (main #\(w.windowNumber)), "
+        + "hit \(hit.map { "\(type(of: $0))" } ?? "none"), \(own), areas \(areas.joined(separator: ", "))"
+    }
+
     // The sidebar's resize divider: the split handle's pill, centred in the 8 pt hit area at the pointer's height and
     // kept inside it, neutral on hover, accent while dragging and still under the pointer; the drag still resizes.
     @MainActor func dividerShell(_ ctx: E2EContext) async throws -> (NSWindow, AppState, NSRect) {
@@ -533,7 +560,11 @@ extension UISuites {
           _ = await ctx.poll(timeout: 2) { pill() != nil }
           await ctx.sleep(0.3)   // its 50 ms delay and 0.2 s fade
           ctx.capture(w, "divider-hover-\(label)-\(scheme.rawValue)")
-          guard let pill = pill() else { ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill"); continue }
+          guard let pill = pill() else {
+            ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill")
+            ctx.log("no pill: \(pointerDiagnosis(w, NSPoint(x: divider.midX, y: y)))")
+            continue
+          }
           ctx.log("\(label), \(scheme.rawValue): pointer y \(y), pill \(pill)")
           ctx.expect(abs(pill.maxX - divider.midX) < 0.5 && abs(pill.width - 6) < 0.5, "the pill is 6 pt wide, its right edge on the page card's edge", "\(pill)")
           if label == "bottom edge" {

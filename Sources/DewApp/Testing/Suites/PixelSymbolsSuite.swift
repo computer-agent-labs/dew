@@ -156,7 +156,8 @@ enum PixelSymbols {
     }
     func f(_ v: CGFloat) -> String { String(format: "%.3f", v) }
     var out: [String] = []
-    func walk(_ layer: CALayer, depth: Int) {
+    func walk(_ layer: CALayer, depth: Int, alpha: Float = 1) {
+      let alpha = alpha * layer.opacity
       if !layer.isHidden, layer.opacity > 0 {
         var box: CGRect?
         var kind = ""
@@ -168,10 +169,11 @@ enum PixelSymbols {
           kind = "contents"
         }
         if let box, box.intersects(rect), box.width < rect.width * 4 {
-          out.append("\(kind) x \(f(box.minX)) y \(f(box.minY)) w \(f(box.width)) h \(f(box.height)) depth \(depth) \(type(of: layer))")
+          out.append("\(kind) x \(f(box.minX)) y \(f(box.minY)) w \(f(box.width)) h \(f(box.height)) depth \(depth) \(type(of: layer))"
+                     + " opacity \(f(CGFloat(layer.opacity))) shown \(f(CGFloat(alpha)))")
         }
       }
-      for sub in layer.sublayers ?? [] { walk(sub, depth: depth + 1) }
+      for sub in layer.sublayers ?? [] { walk(sub, depth: depth + 1, alpha: alpha) }
     }
     walk(root, depth: 0)
     return out

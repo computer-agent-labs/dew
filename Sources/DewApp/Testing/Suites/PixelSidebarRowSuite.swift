@@ -88,6 +88,8 @@ enum PixelSidebarRow {
       w.setContentSize(previousSize)
       if let start { app.actions.goToWorkspace(start) }
     }
+    await PixelScreen.moveToTwoX(w, ctx)
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(contentSize)
     app.layout.leftPanelWidth = sidebarWidth
     app.colorScheme = .light
@@ -180,6 +182,13 @@ enum PixelSidebarRow {
 
   static func frame(_ rig: Rig, _ id: String) -> NSRect? { E2EViewFrames.frame(id, in: rig.w) }
 
+  /// Every scroll view under `view`, outermost first.
+  static func scrollViews(in view: NSView?) -> [NSScrollView] {
+    guard let view else { return [] }
+    let own: [NSScrollView] = (view as? NSScrollView).map { [$0] } ?? []
+    return own + view.subviews.flatMap { scrollViews(in: $0) }
+  }
+
   static func popoverWindow(_ rig: Rig, _ id: String) -> NSWindow? {
     NSApp.windows.first { $0 !== rig.w && $0.isVisible && E2EViewFrames.frame(id, in: $0) != nil }
   }
@@ -213,6 +222,11 @@ enum PixelSidebarRow {
       await setScheme(rig, scheme)
       let look = scheme.rawValue
       logTitleGlyph(rig)
+      // Every drawn layer in the icon's slot, in window points: where each app puts the workspace's glyph (the twin's sat
+      // a pixel left at 1x and 2x).
+      if let icon = frame(rig, "workspaceRow.icon") {
+        for line in PixelSymbols.layers(in: rig.w, rect: icon) { ctx.log("\(look): title icon layer \(line)") }
+      }
       shoot(rig, "title", "rest", look, rect: titleRect())
       let t = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
       // Its end: the fill and the ⋯, the row not dropped (off the workspaces button).
@@ -585,6 +599,20 @@ enum PixelSidebarRow {
       await ctx.sleep(0.8)
       let pop = try ctx.unwrap(popoverWindow(rig, "workspaceSettings.iconPicker"), "the picker's window")
       shootWindow(rig, pop, "picker", "emojis", look)
+      // Scrolled: from macOS 26 the grid fades out under the search (`SoftTopScrollEdge`, eased in over its first 16
+      // pt), half way at 8 pt and whole at 60 (a section's title under the edge). The grid's own scroll view: the
+      // popover's scroll view whose content is taller than it.
+      if let grid = scrollViews(in: pop.contentView).first(where: { ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 60 }) {
+        for (y, state) in [(CGFloat(8), "emojis-scrolled-8"), (60, "emojis-scrolled-60"), (0, "")] {
+          let clip = grid.contentView, doc = grid.documentView?.bounds.height ?? 0
+          clip.scroll(to: NSPoint(x: 0, y: clip.isFlipped ? y : max(0, doc - clip.bounds.height - y)))
+          grid.reflectScrolledClipView(clip)
+          await ctx.sleep(0.6)
+          if !state.isEmpty { shootWindow(rig, pop, "picker", state, look) }
+        }
+      } else {
+        ctx.log("\(look): no scrolling grid in the picker")
+      }
 
       let pickerFrame = try ctx.unwrap(E2EViewFrames.frame("workspaceSettings.iconPicker", in: pop), "the picker")
       // The tabs: three equal buttons across the picker's top (30 pt tall).

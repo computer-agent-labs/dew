@@ -66,6 +66,16 @@ enum PixelScreen {
     if let screen = retina?.screen { ctx.log("pixel 2x: \(NSStringFromRect(screen.frame)) at \(screen.backingScaleFactor)x") }
     return retina?.screen
   }
+
+  /// In a 2x run, `w` moved onto the Retina screen (its top left 8 pt into `area`, its size kept), so the suite's own
+  /// placing and sizing after it happen there; nothing otherwise. The shell, top bar and sidebar suites call it first.
+  static func moveToTwoX(_ w: NSWindow, _ ctx: E2EContext) async {
+    guard let screen = await twoX(ctx) else { return }
+    let v = area(screen)
+    w.setFrameOrigin(NSPoint(x: v.minX + 8, y: v.maxY - w.frame.height - 8))
+    try? await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.screen == screen && w.backingScaleFactor == 2 }
+    ctx.log("pixel 2x: window \(NSStringFromRect(w.frame)) at \(w.backingScaleFactor)x")
+  }
 }
 
 private final class Once: @unchecked Sendable {
@@ -97,6 +107,9 @@ enum PixelShell {
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
+    await PixelScreen.moveToTwoX(w, ctx)
+    // The symbols' route in this launch (an A/A pass drew the twin's glyphs one way in one launch, another in the next).
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     ctx.onCleanup { app.colorScheme = rig.savedScheme }
     await dismissCommandBar(rig)
     ctx.onCleanup { await dismissCommandBar(rig) }
@@ -970,6 +983,29 @@ enum PixelShell {
       logBackdrops(ctx, mini, "mini-window")
       logBackdrops(ctx, r.w, "main window")
       await snap(r, "mini-window", "rest", window: mini)
+      // Every drawn layer in the title's middle, with its opacity: the title is the primary at 80 %, not full ink.
+      for line in PixelSymbols.layers(in: mini, rect: NSRect(x: 230, y: 6, width: 170, height: 32)) { ctx.log("mini title layer \(line)") }
+      // The label showing the page's title ("Tab 7"), if one does (the AppKit app's): its own opacity and its ink's alpha.
+      @MainActor func labels(_ view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(labels)
+      }
+      for label in labels(mini.contentView?.superview ?? NSView()) where label.stringValue == "Tab 7" {
+        ctx.log("mini title label \(type(of: label)) alpha \(label.alphaValue) layer \(label.layer?.opacity ?? -1) ink alpha \(label.textColor?.alphaComponent ?? -1) hidden \(label.isHiddenOrHasHiddenAncestor)")
+      }
+      // The title's ink on hover: it eases from 80 % to full (its colour under the hover's animation); 50 ms in, part
+      // way, then settled.
+      if let area = E2EViewFrames.frame("miniWindow.titleArea", in: mini) {
+        await snap(r, "mini-window", "title-rest", looks: [.light], window: mini)
+        // Frames back to back from the move onto the title, each with its time since the move.
+        let start = CACurrentMediaTime()
+        await E2EInput.hover(to: NSPoint(x: area.midX, y: area.midY), in: mini)
+        for i in 0..<30 {
+          let ms = Int((CACurrentMediaTime() - start) * 1000)
+          ctx.capture(mini, "pixel/shell/mini-window/title-hover-f\(String(format: "%02d", i))-\(ms)ms/light")
+          try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        r.app.colorScheme = r.savedScheme
+      } else { ctx.log("no miniWindow.titleArea frame") }
       if let done = E2EViewFrames.frame("miniWindow.done.\(tabs[1])", in: mini) {
         await snap(r, "mini-window", "done-hover", window: mini, hover: NSPoint(x: done.midX, y: done.midY), settle: 0.6)
       } else { ctx.log("no miniWindow.done frame") }

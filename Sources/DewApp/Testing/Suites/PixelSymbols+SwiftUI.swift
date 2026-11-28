@@ -8,6 +8,8 @@ import SwiftUI
 /// Sources/DewTwin/Testing/PixelSymbols+Twin.swift.
 extension PixelSymbols {
   static var note: String { "today: SwiftUI Image(systemName:)" }
+  /// The twin's per-launch symbol route (PixelSymbols+Twin.swift); nothing to say for SwiftUI.
+  static func routeProbe(scale: CGFloat) -> String { "today: SwiftUI" }
 
   private static func font(_ weight: NSFont.Weight) -> Font.Weight {
     switch weight {

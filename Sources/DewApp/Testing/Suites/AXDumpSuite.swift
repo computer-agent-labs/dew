@@ -133,6 +133,53 @@ private final class AXDumpRun {
       await self.dock(app, reshow: true)
     }
 
+    // The window shell's other layouts (the shell / top bar / sidebar parity pass): a side page in split screen, focus
+    // mode, the sidebar floating and shown, and the workspace row (closed, then open). After the standard states, so
+    // they're as before; on the five-page workspace again.
+    await d.e2eSelectWorkspace(id: five)
+    await ctx.sleep(0.6)
+    if let model = app.library.workspaces.first(where: { $0.id.uuidString == five }) {
+      let panel = app.rightPanel
+      let wasType = panel.sideViewType
+      await state("split", app, w, pages: 6) {
+        await self.dock(app, reshow: false)
+        let side = try self.ctx.unwrap(app.actions.createTab(in: model, url: try self.ctx.fixture("/tab", ["n": "6"]), switchToTab: true,
+                                                             displayInSideView: true), "side page")
+        self.names.name(side.id.uuidString, "page6")
+        try await self.ctx.waitUntil("the split shows", timeout: 10) { panel.showing }
+      }
+      if panel.isShowingOrOpening { app.toggleSplitScreen() }
+      panel.sideViewType = wasType
+      await ctx.sleep(0.6)
+    }
+    await state("focus-mode", app, w, pages: 5) {
+      env.run(.focusMode)
+      try await self.ctx.waitUntil("focus mode on", timeout: 3) { app.focus.focusMode }
+    }
+    if app.focus.focusMode { env.run(.focusMode) }
+    await ctx.sleep(0.8)
+    await state("floating-shown", app, w, pages: 5) {
+      app.setLeftPanel(showing: true, floating: true)
+      try await self.ctx.waitUntil("the sidebar floating", timeout: 3) { app.layout.leftPanelFloatingEnabled && app.layout.showLeftPanel }
+    }
+    await dock(app, reshow: false)
+    var row: WorkspaceRowController?
+    do {
+      try workspaceRowOn(ctx, app)
+      row = app.workspaceRow
+    } catch {
+      ctx.log("row states: not built (\(error))")
+    }
+    if let row {
+      await state("row", app, w, pages: 5) { await self.dock(app, reshow: true) }
+      await state("row-open", app, w, pages: 5) {
+        if !row.isVisible { row.iconClicked() }
+        try await self.ctx.waitUntil("the row open", timeout: 3) { row.isVisible }
+      }
+      if row.isVisible { row.iconClicked() }
+      await ctx.sleep(0.6)
+    }
+
     let summary: [String: Any] = ["app": appKind, "suite": "axdump", "states": states, "failed": failed, "axTrusted": axTrusted,
                                   "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)]]
     attach(summary, name: "summary.json")

@@ -12,6 +12,81 @@ import DewCore
 /// Counters are a provisional diagnostic, never a score.
 extension UISuites {
   func addToastLayerTests(_ s: E2ESuite) {
+    // The layers over a page keep the real pointer from it. The app draws its command layer and its toast layer inside
+    // its root view, where Chromium's own hit test finds them (the engine asks layers marked `dew.layerOverContent`
+    // beside the content view first, DewBrowser.mm's `HitOverContentView`). With HID moves (routed as a person's): the
+    // page hears the pointer before, none of its moves under Lazy Search's backdrop or on a toast card, and has it back
+    // after.
+    s.test("layers over a page: under Lazy Search's backdrop and on a toast card the page hears none of the real pointer's moves, and has them back after",
+           timeout: 90, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let ids = try await ctx.workspace(d, "Over a page", tree: [("u", [])], urls: [try ctx.fixture("/cursor/under-card.html")])
+      let tabID = try ctx.unwrap(ids["u"], "tab")
+      try await ctx.clickRow(d, w, tabID)
+      let browser = try await ctx.readyBrowser(d, w, tabID)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.5)
+      let source = CGEventSource(stateID: .hidSystemState)
+      /// The real pointer to `point` (the window's) in small steps, as a person's hand moves it.
+      @MainActor func hid(to point: NSPoint) async {
+        let target = w.convertPoint(toScreen: point), start = NSEvent.mouseLocation
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let n = max(1, Int((hypot(target.x - start.x, target.y - start.y) / 6).rounded(.up)))
+        for i in 1...n {
+          let t = CGFloat(i) / CGFloat(n)
+          let p = CGPoint(x: start.x + (target.x - start.x) * t, y: top - (start.y + (target.y - start.y) * t))
+          CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+          try? await Task.sleep(nanoseconds: 8_000_000)
+        }
+        await ctx.sleep(0.35)
+      }
+      @MainActor func moves() async -> Int { (try? await ctx.js(browser, "window.__moves"))?.int ?? -1 }
+      let pageRect = browser.view.convert(browser.view.bounds, to: nil)
+      let a = NSPoint(x: pageRect.minX + pageRect.width * 0.35, y: pageRect.minY + pageRect.height * 0.45)
+      let b = NSPoint(x: pageRect.minX + pageRect.width * 0.55, y: pageRect.minY + pageRect.height * 0.55)
+
+      await hid(to: a)
+      let start = await moves()
+      await hid(to: b)
+      let free = await moves()
+      ctx.expect(free > start, "the page hears the pointer's moves before", "\(start) → \(free)")
+
+      // Under Lazy Search's backdrop.
+      env.presentLazySearch()
+      ctx.onCleanup { env.modals.dismiss() }
+      try await ctx.waitUntil("Lazy Search open", timeout: 3) { app.commandSystem?.currentLazySearchModel != nil }
+      await ctx.sleep(0.8)
+      let under = await moves()
+      await hid(to: a)
+      await hid(to: b)
+      let underAfter = await moves()
+      ctx.expect(underAfter == under, "the page under the backdrop hears none of the moves", "\(under) → \(underAfter)")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Lazy Search closed", timeout: 3) { app.commandSystem?.currentLazySearchModel == nil }
+      await ctx.sleep(0.6)
+      let closed = await moves()
+      await hid(to: a)
+      let back = await moves()
+      ctx.expect(back > closed, "the page hears the moves again once it closed", "\(closed) → \(back)")
+
+      // On a toast card over the page.
+      let toastID = "e2e.layersOverPage"
+      _ = app.toasts.post(Toast(id: toastID, title: "E2E toast", text: "Over the page", sticky: true))
+      ctx.onCleanup { app.toasts.dismiss(id: toastID) }
+      try await ctx.waitUntil("the toast is on screen", timeout: 3) { E2EViewFrames.frame("toast.\(toastID)", in: w) != nil }
+      await ctx.sleep(0.8)
+      let card = try ctx.unwrap(E2EViewFrames.frame("toast.\(toastID)", in: w), "the card")
+      ctx.expect(pageRect.contains(NSPoint(x: card.midX, y: card.midY)), "the card lies over the page", "card \(card), page \(pageRect)")
+      await hid(to: NSPoint(x: card.minX + card.width * 0.3, y: card.midY))
+      let onCard = await moves()
+      await hid(to: NSPoint(x: card.minX + card.width * 0.7, y: card.midY))
+      let onCardAfter = await moves()
+      ctx.expect(onCardAfter == onCard, "the page under the card hears none of the moves on it", "\(onCard) → \(onCardAfter)")
+      app.toasts.dismiss(id: toastID)
+    }
+
     s.test("toasts: in their own layer, Undo works, a click beside a toast reaches the page, and a download's ticks don't lay out the root",
            timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

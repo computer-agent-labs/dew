@@ -144,13 +144,28 @@ enum E2EVirtualPointer {
     var now: [ObjectIdentifier: (NSTrackingArea, NSView)] = [:]
     if let window = NSApp.window(withWindowNumber: windowNumber), let root = window.contentView?.superview ?? window.contentView {
       let point = window.convertPoint(fromScreen: location)
+      if E2EMotionFrames.isTwin { installMissingAreas(root) }
       collect(root, at: point, in: window, key: wouldBeKeyWindow(), into: &now)
     }
     // Exits first, then entries, then moves (AppKit's order for a move from one area to another).
     for (id, entry) in inside where now[id] == nil {
       inside[id] = nil
-      guard let window = window(of: entry.area, on: entry.view.view) else { continue }
-      send(#selector(NSResponder.mouseExited(with:)), .mouseExited, entry.area, in: window, event: event)
+      if let window = window(of: entry.area, on: entry.view.view) {
+        send(#selector(NSResponder.mouseExited(with:)), .mouseExited, entry.area, in: window, event: event)
+        continue
+      }
+      // An AppKit-app view replaced the area while the pointer was in it (`updateTrackingAreas` making a new one): the
+      // replacement takes the hover over, so it carries on inside, or gets the exit the dropped one can't. Without this
+      // such a view never heard the pointer leave (a pill, a fanned toast stack, a lit row stayed). Not in today's app
+      // (`isAppKitAppView`).
+      guard let view = entry.view.view, isAppKitAppView(view), let window = view.window,
+            let successor = successor(of: entry.area, on: view) else { continue }
+      let key = ObjectIdentifier(successor)
+      if now[key] != nil {
+        inside[key] = (successor, Weak(view))
+      } else {
+        send(#selector(NSResponder.mouseExited(with:)), .mouseExited, successor, in: window, event: event)
+      }
     }
     for (id, (area, view)) in now where inside[id] == nil {
       if dragging && !area.options.contains(.enabledDuringMouseDrag) { continue }
@@ -191,6 +206,51 @@ enum E2EVirtualPointer {
     }
     return nil
   }
+
+  /// The area that replaced `area` on its view: the one with the same owner, options and rect, else the view's only one
+  /// with that owner and options. Nil when that's ambiguous (a SwiftUI host's many hover areas share owner and options),
+  /// so a host that rebuilds its areas never has the hover handed to the wrong one.
+  private static func successor(of area: NSTrackingArea, on view: NSView) -> NSTrackingArea? {
+    let same = view.trackingAreas.filter {
+      $0 !== area && ($0.owner as AnyObject?) === (area.owner as AnyObject?) && $0.options == area.options
+    }
+    return same.first(where: { $0.rect == area.rect }) ?? (same.count == 1 ? same[0] : nil)
+  }
+
+  /// AppKit's tracking pass for the views that have no area yet: it asks a view to `updateTrackingAreas()` when the view's
+  /// visible part changes (shown, placed, laid out), and on a desktop that isn't the one in front that pass didn't reach
+  /// views that came or showed after the window did (the AppKit app's sidebar divider, a menu's rows, the player card):
+  /// they had no area and no posted move ever hovered them. Only the AppKit app's own views are asked, each once.
+  private static func installMissingAreas(_ view: NSView) {
+    guard !view.isHidden else { return }
+    if view.trackingAreas.isEmpty, isAppKitAppView(view), !asked.contains(view) {
+      asked.add(view)
+      view.updateTrackingAreas()
+    }
+    for sub in view.subviews { installMissingAreas(sub) }
+  }
+  private static let asked = NSHashTable<NSView>.weakObjects()
+
+  /// A view the two passes above touch: in the AppKit app only, one of its own classes, not the system's (AppKit's), the
+  /// engine's, or SwiftUI's or built on it. Never in today's app: there, its hovers stopped (rows, popovers, the create menu never
+  /// lit), its views wanting a new entry for each area they swap in. Each class is classified once (every view is asked on
+  /// every posted move).
+  private static func isAppKitAppView(_ view: NSView) -> Bool {
+    guard E2EMotionFrames.isTwin else { return false }
+    let id = ObjectIdentifier(type(of: view))
+    if let known = appKitAppClasses[id] { return known }
+    let bundle = Bundle(for: type(of: view)).bundlePath
+    // Not AppKit's (the system's) nor the engine's (Chromium Embedded Framework's views, inside the app).
+    var mine = !bundle.hasPrefix("/System/") && !bundle.contains("Chromium Embedded Framework")
+    var cls: AnyClass? = type(of: view)
+    while mine, let c = cls {
+      if String(reflecting: c).hasPrefix("SwiftUI.") { mine = false }
+      cls = class_getSuperclass(c)
+    }
+    appKitAppClasses[id] = mine
+    return mine
+  }
+  private static var appKitAppClasses: [ObjectIdentifier: Bool] = [:]
 
   private static func collect(_ view: NSView, at point: NSPoint, in window: NSWindow, key: NSWindow?,
                               into areas: inout [ObjectIdentifier: (NSTrackingArea, NSView)]) {

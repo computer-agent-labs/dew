@@ -33,6 +33,14 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
           await px.snap("workspace-column", "numbers")
         }
         await px.snap("workspace-column", "rest")
+        // Every drawn layer in the picked tile, in window points: where each app puts the tile's glyph (the twin's star sat
+        // a point up and left at 2x).
+        if let tile = px.d.e2eWorkspaceTileFrame(workspaceID: t.ws) {
+          // The walk's rect is y down from the window's top; the tile's frame is the window's own (y up).
+          let down = NSRect(x: tile.minX, y: px.w.frame.height - tile.maxY, width: tile.width, height: tile.height)
+          px.ctx.log("tile \(down)")
+          for line in PixelSymbols.layers(in: px.w, rect: down) { px.ctx.log("tile layer \(line)") }
+        }
         // A tile as a page's drop target.
         await px.with({ px.ws.liveState.isTabDropTarget = true }, undo: { px.ws.liveState.isTabDropTarget = false }) {
           await px.snap("workspace-column", "drop-target")
@@ -412,6 +420,9 @@ final class PixelSidebar {
     w = shell.1
     app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     scheme = app.colorScheme
+    // The symbols' route in this launch (the twin's outline table and its size): an A/A pass found the twin's glyphs
+    // drawn one way in one launch and another in the next.
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     let frame = w.frame, safe = app.preferences.classicSidebar, shown = app.layout.showLeftPanel
     let floating = app.layout.leftPanelFloatingEnabled
     ctx.onCleanup { [app, w] in
@@ -423,6 +434,7 @@ final class PixelSidebar {
     // Column mode, the sidebar docked and shown.
     if !safe { app.setBoolPreference(.classicSidebar, true) }
     app.setLeftPanel(showing: true, floating: false)
+    await PixelScreen.moveToTwoX(w, ctx)
     w.setContentSize(NSSize(width: 1200, height: 760))
     if let screen = w.screen ?? NSScreen.main {
       let v = PixelScreen.area(screen)
