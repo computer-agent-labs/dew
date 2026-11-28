@@ -143,6 +143,54 @@ extension UISuites {
       }
     }
 
+    // An alert's button clicked, then quick clicks after it: AppKit sent the quick clicks after the first to the view
+    // the first hit, the page under the card, blocked on its alert (`PageCardsLayerView.asFirstClick`).
+    s.test("page cards: clicking on and on at an alert's button answers its alert, as a first click would: the main page and the side page",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards quick clicks", tree: [("main", []), ("side", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "main"]), try ctx.fixture("/tab", ["n": "side"])])
+      try await ctx.clickRow(d, w, t["main"])
+      let main = try await ctx.readyBrowser(d, w, t["main"])
+      let workspace = try ctx.unwrap(app.currentWorkspace, "workspace")
+      app.actions.setSecondary(try ctx.unwrap(app.library.tab(withID: UUID(uuidString: t["side"])!), "the side page"), in: workspace)
+      app.effects.setSplitScreen(open: true)
+      ctx.onCleanup { app.effects.setSplitScreen(open: false) }
+      try await ctx.waitUntil("the side page shows", timeout: 8) {
+        d.e2eBrowser(tabID: t["side"]).map { $0.view.window === w && !$0.state.isLoading } ?? false
+      }
+      let side = try ctx.unwrap(d.e2eBrowser(tabID: t["side"]), "side browser")
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+      @MainActor func alertUp() -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix("js.") } }
+
+      for (which, page, pane) in [("main", main, FocusedPane.primary), ("side", side, FocusedPane.secondary)] {
+        try await ctx.step("\(which) page: a click on its alert() button, then quick clicks at the same spot") {
+          try await ctx.env.ensureForeground(w)
+          _ = try await ctx.js(page, "(function(){let b=document.getElementById('quick-alert');if(!b){b=document.createElement('button');b.id='quick-alert';b.textContent='alert()';b.style.cssText='position:fixed;left:20px;top:120px;width:120px;height:40px;z-index:99999';b.onclick=function(){alert('Hello from the '+document.title)};document.body.appendChild(b)}return 1})()")
+          let point = try await ctx.windowPoint(for: "#quick-alert", handle: page)
+          // As macOS counts quick clicks at one spot: 1, 2, 3 … (a double, a triple click), 200 ms apart.
+          var shown = false, answered = false, log: [String] = []
+          for n in 1...8 {
+            if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w, clickCount: n) { E2EInput.dispatch(e) }
+            await ctx.sleep(0.04)
+            if let e = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, clickCount: n, pressure: 0) { E2EInput.dispatch(e) }
+            if n == 1 { try await ctx.waitUntil("\(which): the alert shows", timeout: 5) { alertUp() }; shown = true }
+            if shown, await ctx.poll(timeout: 0.16, interval: 0.02, { !alertUp() }) { answered = true; log.append("c\(n) answered"); break }
+            log.append("c\(n) up")
+          }
+          ctx.expect(answered, "\(which): the quick clicks after the one that opened the alert answer it", log.joined(separator: ", "))
+          // A click after the answer lands on the button again and opens a new alert, as for a person: answered in its pane.
+          if workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+          for _ in 0..<4 where alertUp() {
+            await E2EInput.press(.returnKey, in: w)
+            await ctx.sleep(0.5)
+          }
+          try await ctx.waitUntil("\(which): no alert left", timeout: 4) { !alertUp() }
+        }
+      }
+    }
+
     // A card wider than the right panel grows the panel while it shows, and the panel goes back to its size once the
     // card closes (`AppState.fitSideCard`). The pane itself: the split's side pane a popped-out page comes back to is
     // the same one only when SwiftUI keeps it across the panel's open, so the end-to-end step can't always reach it;

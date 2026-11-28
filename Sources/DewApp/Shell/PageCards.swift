@@ -209,6 +209,40 @@ final class PageCardsLayerView: NSView {
     return PageCards.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: layer.keysBlocked)
   }
 
+  /// A quick click that began outside a page's card and goes on over one (the click that opened its alert, then more at
+  /// the same spot) reaches the card as a first click: AppKit sends a double or triple click's later clicks to the view
+  /// its first click hit, here the page under the card, blocked on its alert. Clicks that begin on a card are its own.
+  static func asFirstClick(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+    switch event.type {
+    case .leftMouseDown:
+      if event.timestamp == madeAt, event.clickCount == 1 { return nil }
+      guard event.clickCount > 1 else { beganOutside = cardLayer(at: event, in: window) == nil; return nil }
+      guard beganOutside, cardLayer(at: event, in: window) != nil else { return nil }
+      upAsFirst = true
+      return firstClick(event)
+    case .leftMouseUp where upAsFirst:
+      upAsFirst = false
+      return event.clickCount > 1 ? firstClick(event) : nil
+    default:
+      return nil
+    }
+  }
+
+  private static var beganOutside = false
+  private static var upAsFirst = false
+  private static var madeAt: TimeInterval = -1
+
+  private static func cardLayer(at event: NSEvent, in window: NSWindow) -> PageCardsLayerView? {
+    window.contentView?.superview?.hitTest(event.locationInWindow).flatMap(containing)
+  }
+
+  private static func firstClick(_ event: NSEvent) -> NSEvent? {
+    madeAt = event.timestamp
+    return NSEvent.mouseEvent(with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags,
+                              timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                              eventNumber: event.eventNumber, clickCount: 1, pressure: event.pressure)
+  }
+
   /// Clicks and hover go through while no card shows.
   override func hitTest(_ point: NSPoint) -> NSView? { subviews.isEmpty ? nil : super.hitTest(point) }
 

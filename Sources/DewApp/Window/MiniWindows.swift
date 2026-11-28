@@ -1132,6 +1132,7 @@ final class MiniWindow: StaysClosedWindow {
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown { titleBarDoubleClick.prepare() }
     ExitKeyKeeper.noteInput(event, in: self)
+    if let first = PageCardsLayerView.asFirstClick(event, in: self) { return sendEvent(first) }
     PageCardsLayerView.linkFieldsBeforeTab(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
