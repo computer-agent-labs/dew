@@ -1394,9 +1394,12 @@ extension TwinMiniWindowRoot {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
+    /// The question's card is inside this layer: a click on the card that nothing in it takes comes up to here, and
+    /// isn't a click beside it.
+    private var clickOut = TwinClickOut()
     // Pointer action: none — a click beside the question answers no
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { clickOut.down(event, on: self) }
     // Pointer action: none — a click beside the question answers no
-    override func mouseUp(with event: NSEvent) { tap?() }
+    override func mouseUp(with event: NSEvent) { if clickOut.up(event, on: self) { tap?() } }
   }
 }

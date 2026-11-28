@@ -121,6 +121,7 @@ struct ContentModalCard<Content: View>: View {
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { palette.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: 18)
+    .e2eFrame("contentModal.card")
   }
 
   /// The buttons as before the row: two side by side while they fit, else stacked full width.

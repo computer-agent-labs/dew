@@ -297,10 +297,13 @@ class TwinShellModalLayer: NSView {
       return hole.contains(local) ? nil : super.hitTest(point)
     }
 
+    /// A press and its release both on the backdrop itself: a click on the card over it that nothing in the card takes
+    /// can come up the responder chain to here, and isn't a click beside the card.
+    private var clickOut = TwinClickOut()
     // Pointer action: backdrop-click
-    override func mouseDown(with event: NSEvent) {}
+    override func mouseDown(with event: NSEvent) { clickOut.down(event, on: self) }
     // Pointer action: backdrop-click
-    override func mouseUp(with event: NSEvent) { tap?() }
+    override func mouseUp(with event: NSEvent) { if clickOut.up(event, on: self) { tap?() } }
   }
 }
 

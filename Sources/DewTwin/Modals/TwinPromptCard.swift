@@ -153,6 +153,8 @@ final class TwinPromptCard: NSView {
     self.title.isHidden = (title ?? "").isEmpty
     // `ContentModalCard`'s title frame (a command dialog's `ModalDialogView` has none: `untagTitle`).
     if !self.title.isHidden { E2EViewFramesTwin.tag(self.title, "contentModal.title") }
+    // `ContentModalCard`'s own frame (`.e2eFrame("contentModal.card")`): where a click is on the card.
+    E2EViewFramesTwin.tag(self, "contentModal.card")
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
