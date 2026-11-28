@@ -173,8 +173,10 @@ struct AgentDialogList {
 /// The dialogs, made for the modal layer (`PromptModalView`'s cases).
 @MainActor
 enum TwinAgentDialogs {
-  static func permission(app: AppState, question: AgentQuestion, answer: @escaping (AgentAnswer, Bool) -> Void) -> TwinAgentDialogCard {
-    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentPermission")
+  /// `inline`: in its thread's chat (`AgentDialogCard.inline`): clicks only.
+  static func permission(app: AppState, question: AgentQuestion, inline: Bool = false,
+                         answer: @escaping (AgentAnswer, Bool) -> Void) -> TwinAgentDialogCard {
+    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentPermission", inline: inline)
     // The card's own tag under `agentPermission.` (only the person answers it).
     E2EViewFramesTwin.tag(card, "agentPermission.card")
     var everySite = false
@@ -202,7 +204,7 @@ enum TwinAgentDialogs {
                               morePersonOnly: more.isEmpty ? nil : AgentPermissionModalView.onlyYou, toolTip: hint, hint: hint) {
           answer(AgentPermissionModalView.answer(main), wide)
         },
-        TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(.deny, false) },
+        TwinPromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(.deny, false) },
       ]
       // Where it applies: this site or every site, beside the main answer; only where every site can be chosen.
       var extra: TwinAgentDialogDropdown?
@@ -222,13 +224,12 @@ enum TwinAgentDialogs {
     return card
   }
 
-  static func files(app: AppState, question: AgentFileQuestion, answer: @escaping (Bool) -> Void) -> TwinAgentDialogCard {
-    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentFiles")
+  static func files(app: AppState, question: AgentFileQuestion, inline: Bool = false, answer: @escaping (Bool) -> Void) -> TwinAgentDialogCard {
+    let card = TwinAgentDialogCard(app: app, identifier: "modal.agentFiles", inline: inline)
     // The button says what it does.
     let buttons = [
-      TwinPromptCard.Button(title: question.files.count == 1 ? "Send 1 file" : "Send \(question.files.count) files", role: .mainAction,
-                            shortcutEnabled: false) { answer(true) },
-      TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { answer(false) },
+      TwinPromptCard.Button(title: AgentFileQuestion.sendTitle(question.files.count), role: .mainAction, shortcutEnabled: false) { answer(true) },
+      TwinPromptCard.Button(title: "Don't allow", role: .cancelAction, shortcutEnabled: !inline) { answer(false) },
     ]
     card.show(icon: TwinAgentAskIcon.icon(for: question.agent), iconColor: TwinAgentAskIcon.colour(for: question.agent), title: question.title,
               notice: nil, text: nil, list: AgentFileModalView.listed(question), buttons: buttons, footnote: nil, extra: nil)
@@ -259,12 +260,17 @@ enum TwinAgentDialogs {
 /// where it applies, and the main answer (its list of rarer answers joined to it), the safe one as tall as the main one.
 /// 524 pt wide, 24 pt in; a solid card in the theme's background (a step lighter in dark) with a 1 pt outline at 10 %, r18,
 /// raised with a soft shadow. No button answers Return; Esc is the way out.
+/// Inline (an outside agent's ask in its chat in Agents): the chat cards' embossed glass (r10) as wide as the
+/// column, 14 pt in, its title and text 14 pt, 14 pt down to the buttons; where it applies on a line of its own above the
+/// two answers (8 pt between) when the row doesn't fit; clicks only, no Return or Esc.
 @MainActor
 final class TwinAgentDialogCard: TwinG3Modal {
   static let width: CGFloat = 524
   static let textWidth: CGFloat = 440
   static let inset: CGFloat = 24
 
+  let inline: Bool
+  private var surface: TwinEmbossedCard?
   private let app: AppState
   private let fill = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
@@ -289,8 +295,9 @@ final class TwinAgentDialogCard: TwinG3Modal {
   private var background: NSColor
   private var paletteObservation: TwinObservation?
 
-  init(app: AppState, identifier: String) {
+  init(app: AppState, identifier: String, inline: Bool = false) {
     self.app = app
+    self.inline = inline
     accent = app.palette.accent
     background = app.palette.background
     super.init(frame: .zero)
@@ -312,12 +319,12 @@ final class TwinAgentDialogCard: TwinG3Modal {
       label.isSelectable = false
       addSubview(label)
     }
-    titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+    titleLabel.font = .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
     titleLabel.setAccessibilityRole(.staticText)
     E2EViewFramesTwin.tag(titleLabel, "contentModal.title")
     noticeLabel.font = .systemFont(ofSize: 13, weight: .medium)
     E2EViewFramesTwin.tag(noticeLabel, "agentDialog.notice")
-    textLabel.font = .systemFont(ofSize: 13)
+    textLabel.font = .systemFont(ofSize: inline ? SelectableText.chatFontSize : 13)
     E2EViewFramesTwin.tag(textLabel, "agentDialog.text")
     footnoteLabel.font = .systemFont(ofSize: 12)
     E2EViewFramesTwin.tag(footnoteLabel, "agentDialog.footnote")
@@ -325,6 +332,15 @@ final class TwinAgentDialogCard: TwinG3Modal {
     listWell.cornerCurve = .continuous
     listWell.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(listWell)
+    if inline {
+      // The chat's other asks' surface (`AgentInlineCardSurface`): no solid card, outline or shadow of its own.
+      fill.isHidden = true
+      outline.isHidden = true
+      let glass = TwinEmbossedCard(app: app)
+      glass.cornerRadius = FolderMetrics.cardCornerRadius
+      addSubview(glass, positioned: .below, relativeTo: nil)
+      surface = glass
+    }
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier(identifier)
@@ -342,6 +358,9 @@ final class TwinAgentDialogCard: TwinG3Modal {
   /// A solid card that draws its own shadow (`AgentDialogCard`'s `.shadow`): the modal layer adds no panel's.
   override var drawsOwnShadow: Bool { true }
 
+  /// Around its contents: the dialog's 24 pt, a chat card's 14.
+  private var pad: CGFloat { inline ? 14 : Self.inset }
+
   /// Its contents (made again when the dialog's state changes, as SwiftUI's body re-runs).
   func show(icon: TwinAgentAskIcon, iconColor: NSColor?, title: String, notice: String?, text: String?, list: AgentDialogList?,
             buttons: [TwinPromptCard.Button], footnote: String?, extra: NSView?) {
@@ -356,6 +375,13 @@ final class TwinAgentDialogCard: TwinG3Modal {
       paragraph.lineSpacing = 3
       let marked = NSMutableAttributedString(attributedString: TwinPromptCard.markdown(text, strong: .bold))
       let all = NSRange(location: 0, length: marked.length)
+      if inline {
+        // The chat cards' text size (`AgentAskCard.inlineTextSize`): every run at 14 pt, its weight kept (**bold** stays).
+        marked.enumerateAttribute(.font, in: all) { value, range, _ in
+          guard let font = value as? NSFont else { return }
+          marked.addAttribute(.font, value: NSFont(descriptor: font.fontDescriptor, size: SelectableText.chatFontSize) ?? font, range: range)
+        }
+      }
       marked.addAttribute(.paragraphStyle, value: paragraph, range: all)
       marked.addAttribute(.foregroundColor, value: NSColor.labelColor.opacity(0.85), range: all)
       textLabel.attributedStringValue = marked
@@ -411,7 +437,8 @@ final class TwinAgentDialogCard: TwinG3Modal {
     super.viewDidMoveToWindow()
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
-    guard window != nil else { return }
+    // In a chat: clicks only (a chat can hold several, and the person may be typing).
+    guard window != nil, !inline else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window else { return event }
       if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
@@ -425,11 +452,21 @@ final class TwinAgentDialogCard: TwinG3Modal {
     }
   }
 
-  private var content: CGFloat { Self.width - 2 * Self.inset }
+  /// The contents' width in a card `width` wide (the dialog's is always 524).
+  private func contentWidth(_ width: CGFloat) -> CGFloat { max(1, width - 2 * pad) }
 
-  private func titleRowHeight() -> CGFloat {
+  private func titleRowHeight(_ content: CGFloat) -> CGFloat {
     titleLabel.preferredMaxLayoutWidth = content - 30 + 4
-    return max(20, ceil(titleLabel.intrinsicContentSize.height))
+    return max(20, titleLead + ceil(titleLabel.intrinsicContentSize.height))
+  }
+
+  /// How far the title starts under the row's top: at a chat's 14 pt the icon (its bottom 4 pt under the first baseline)
+  /// reaches above the title's line, so the title row starts at the icon's top and the title sits under it, as the
+  /// `.firstTextBaseline` HStack places them. The dialog's 15 pt keeps its own placement.
+  private var titleLead: CGFloat {
+    guard inline else { return 0 }
+    let font = titleLabel.font ?? .systemFont(ofSize: SelectableText.chatFontSize, weight: .semibold)
+    return max(0, (20 - 4 - font.ascender).rounded())
   }
 
   private func wrapped(_ label: TwinWrapLabel, width: CGFloat) -> CGFloat {
@@ -449,15 +486,36 @@ final class TwinAgentDialogCard: TwinG3Modal {
 
   private var buttonHeight: CGFloat { max(main?.fittingSize.height ?? 0, 28) }
 
-  override var fittingSize: NSSize {
-    var h = Self.inset + titleRowHeight()
+  /// The gap above the buttons.
+  private var buttonsGap: CGFloat { inline ? 14 : 22 }
+
+  /// Inline, where the way out, where it applies and the main answer don't fit one row (`ViewThatFits`): where it applies
+  /// on a line of its own above the two answers.
+  private func stacksExtra(_ content: CGFloat) -> Bool {
+    guard inline, let extra else { return false }
+    let views: [NSView?] = [decline, extra]
+    let row = views.compactMap { $0?.fittingSize.width }.reduce(0, +) + (main.map { max(88, $0.idealWidth) } ?? 0)
+    let gaps = CGFloat([decline as NSView?, extra, main].compactMap { $0 }.count - 1) * 10
+    return row + gaps > content
+  }
+
+  private func buttonsHeight(_ content: CGFloat) -> CGFloat {
+    stacksExtra(content) ? buttonHeight + 8 + buttonHeight : buttonHeight
+  }
+
+  /// Its height `width` wide.
+  func height(width: CGFloat) -> CGFloat {
+    let content = contentWidth(width)
+    var h = pad + titleRowHeight(content)
     if !noticeLabel.isHidden { h += 14 + wrapped(noticeLabel, width: content) }
     if !textLabel.isHidden { h += (noticeLabel.isHidden ? 12 : 10) + wrapped(textLabel, width: min(content, Self.textWidth)) }
     if !listWell.isHidden { h += (textLabel.isHidden ? 14 : 10) + listHeight() }
     if !footnoteLabel.isHidden { h += 12 + wrapped(footnoteLabel, width: content) }
-    h += 22 + buttonHeight + Self.inset
-    return NSSize(width: Self.width, height: ceil(h))
+    h += buttonsGap + buttonsHeight(content) + pad
+    return ceil(h)
   }
+
+  override var fittingSize: NSSize { NSSize(width: Self.width, height: height(width: Self.width)) }
 
   override func layout() {
     super.layout()
@@ -466,6 +524,8 @@ final class TwinAgentDialogCard: TwinG3Modal {
     let scale = window?.backingScaleFactor ?? 2
     // A solid card that follows the theme (a busy page never shows through what asks for access to it); in dark a step
     // above the app's darkest grey. Raised with the page rows' downward shadow.
+    surface?.frame = bounds
+    let content = contentWidth(bounds.width)
     let shape = TwinShapes.continuous(bounds, radius: 18)
     fill.frame = bounds
     let base = background.usingColorSpace(.sRGB) ?? background
@@ -481,15 +541,16 @@ final class TwinAgentDialogCard: TwinG3Modal {
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    let x = Self.inset
-    var y = Self.inset
+    let x = pad
+    var y = pad
     // The title row: the icon's bottom 4 pt under the title's first baseline.
-    let th = titleRowHeight()
+    let th = titleRowHeight(content)
     titleLabel.textColor = .labelColor
-    titleLabel.frame = CGRect(x: x + 30 - 2, y: y, width: content - 30 + 4, height: th)
-    let font = titleLabel.font ?? .systemFont(ofSize: 15, weight: .semibold)
-    let baseline = y + 1 + font.ascender
-    let tile = CGRect(x: x, y: (baseline + 4 - 20).rounded(), width: 20, height: 20)
+    titleLabel.frame = CGRect(x: x + 30 - 2, y: y + titleLead, width: content - 30 + 4, height: th - titleLead)
+    let font = titleLabel.font ?? .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
+    let baseline = y + titleLead + 1 + font.ascender
+    // Inline, the icon starts the row (the title sits `titleLead` under it); in the dialog it hangs from the title's baseline.
+    let tile = CGRect(x: x, y: titleLead > 0 ? y : (baseline + 4 - 20).rounded(), width: 20, height: 20)
     iconTile.frame = tile
     iconTile.borderColor = NSColor.labelColor.opacity(0.16).cgColor(in: appearance)
     switch icon {
@@ -540,16 +601,22 @@ final class TwinAgentDialogCard: TwinG3Modal {
       footnoteLabel.frame = CGRect(x: x - 2, y: y + 12, width: content + 4, height: h)
       y += 12 + h
     }
-    y += 22
-    // The trailing end, 10 apart: the way out, where it applies, the main answer (never narrower than 88 pt).
+    y += buttonsGap
+    // The trailing end, 10 apart: the way out, where it applies, the main answer (never narrower than 88 pt). Inline and
+    // too narrow for one row: where it applies on its own line, at the trailing end, 8 pt above the two answers.
     let bh = buttonHeight
-    var right = bounds.width - Self.inset
+    var right = bounds.width - pad
+    if stacksExtra(content), let extra {
+      let w = extra.fittingSize.width
+      extra.frame = CGRect(x: right - w, y: y, width: w, height: bh)
+      y += bh + 8
+    }
     if let main {
       let w = max(88, main.idealWidth)
       main.frame = CGRect(x: right - w, y: y, width: w, height: bh)
       right -= w + 10
     }
-    if let extra {
+    if let extra, !stacksExtra(content) {
       let w = extra.fittingSize.width
       extra.frame = CGRect(x: right - w, y: y, width: w, height: bh)
       right -= w + 10

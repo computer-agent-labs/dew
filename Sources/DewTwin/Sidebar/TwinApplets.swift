@@ -94,6 +94,9 @@ final class TwinApplets: NSView {
     /// The open applet's tile, when it's this window's current workspace's.
     var activeApplet: UUID?
     var accent = NSColor.clear
+    /// Plain glass for the selection (`Palette.plainGlassSelection`): the open tile's (`neutralSelection.tile`) and
+    /// hover's glass (`frameHighlight`).
+    var plain: Tile.Plain?
   }
 
   private var shown = Shown()
@@ -102,6 +105,9 @@ final class TwinApplets: NSView {
   private func readShown() -> Shown {
     var shown = Shown()
     shown.accent = app.palette.accent
+    if app.palette.plainGlassSelection {
+      shown.plain = Tile.Plain(open: app.palette.neutralSelection?.tile, hover: app.palette.frameHighlight)
+    }
     shown.sidebarDragging = app.sidebar.isDragging
     guard let workspace else { return shown }
     shown.workspace = workspace.id
@@ -248,7 +254,7 @@ final class TwinApplets: NSView {
       E2EViewFramesTwin.tag(tile, placeShown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
       // A hidden tile has no badge (nor its E2E frame).
       tile.number = placeShown && numbered.contains(index) ? index + 1 : nil
-      tile.look = Tile.Look(active: shown.activeApplet == tab.id, dragging: shown.sidebarDragging, accent: shown.accent)
+      tile.look = Tile.Look(active: shown.activeApplet == tab.id, dragging: shown.sidebarDragging, accent: shown.accent, plain: shown.plain)
       tile.needsLayout = true
     }
     for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
@@ -277,6 +283,13 @@ final class TwinApplets: NSView {
       var active = false
       var dragging = false
       var accent = NSColor.clear
+      var plain: Plain?
+    }
+    /// Magic with nothing lending a colour, or a grey Personal theme (`Palette.plainGlassSelection`): the open tile is
+    /// plain glass, as a page's pill (`Palette.neutralSelection`), the hovered one hover's glass.
+    struct Plain: Equatable {
+      var open: NSColor?
+      var hover: NSColor
     }
     var look = Look()
     /// This tile is being dragged: its place shows it faded.
@@ -331,7 +344,9 @@ final class TwinApplets: NSView {
       let now = (lit: hovered || look.active, dragging: look.dragging)
       let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
       shownLit = now
-      TwinLayerMotion.replace(tint, "backgroundColor", to: look.accent.opacity(lit).cgColor(in: appearance),
+      let fill: NSColor = lit == 0 ? .clear
+        : look.plain.map { plain in look.active ? plain.open ?? .clear : plain.hover } ?? look.accent.opacity(lit)
+      TwinLayerMotion.replace(tint, "backgroundColor", to: fill.cgColor(in: appearance),
                               animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
