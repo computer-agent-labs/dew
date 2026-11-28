@@ -908,6 +908,8 @@ final class TwinThemePickerView: NSView {
   }
 
   final class TwinPresetSwatch: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let preset: CustomTheme.Preset
     var action: (() -> Void)?
     var selected = false { didSet { if selected != oldValue { needsLayout = true } } }
@@ -1325,6 +1327,8 @@ final class TwinThemePickerView: NSView {
   /// frame): the symbol centred in the colour the caller gives (which shows whether it's enabled), on an optional chip;
   /// acts on a click released inside it, not while disabled.
   final class IconButton: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     var color: NSColor = .labelColor

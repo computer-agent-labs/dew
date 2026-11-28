@@ -454,6 +454,8 @@ class TwinAckLine: NSView {
 /// and a quiet subtitle on the right (12 pt grey, one line). A plain button, Expanded or Collapsed to VoiceOver.
 @MainActor
 final class TwinAckDisclosure: TwinAckLine {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   /// 9 + the name's line (13.5 pt medium: 16.1 pt, laid out by SwiftUI at 16 on the pixel grid; 17 made every row 1 pt
   /// taller than today's, 34 pt apart there, measured 19 Nov) + 9.
   static let height: CGFloat = 9 + 16 + 9
@@ -903,6 +905,8 @@ final class TwinAckBox: NSView {
 /// `middle`: one line cut in the middle (a homepage's address).
 @MainActor
 final class TwinAckLink: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let label: NSTextField
   private let action: () -> Void
   private let enabled: Bool

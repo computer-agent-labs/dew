@@ -342,6 +342,8 @@ final class TwinSetupSymbol: TwinSetupDecor {
 /// 0.985), its quiet one (60 %; 40 % when off), or `.plain` (none).
 @MainActor
 class TwinSetupButton: TwinSetupBox {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Press { case signIn, action, quiet, plain }
 
   let press: Press

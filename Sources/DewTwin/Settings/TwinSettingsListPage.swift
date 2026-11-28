@@ -303,6 +303,8 @@ final class TwinSettingsListPage: NSView {
 /// `SettingsBackLink`: a 11 pt semibold ‹ and the tab's title in grey, 14 pt in.
 @MainActor
 final class TwinBackLink: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let chevron = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
@@ -415,6 +417,8 @@ final class TwinLoadingText: NSView {
 /// the accent when picked; 14 pt in, 7 above and below; the accent at 12 % when picked, 6 % while hovered.
 @MainActor
 final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let icon = TwinStillLayer()
   private let iconSpec: IconSpec
@@ -542,6 +546,8 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
 /// the choices in a popover under it, when there's more than one.
 @MainActor
 final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   struct Cell {
     var title: String
     var selected: Bool
@@ -723,6 +729,8 @@ final class TwinMenuCellList: NSView {
 
   @MainActor
   final class CellView: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let cell: TwinSettingsMenuButton.Cell
     private let close: () -> Void
     private let label = TwinLabel(labelWithString: "")
@@ -862,6 +870,8 @@ enum TwinTweaksPreferences {
 /// its versions (once it has changed) and its switch, 8 pt apart; at 75 % while it or every tweak is off.
 @MainActor
 final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegate {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let tweak: Tweak
   private let selected: Bool

@@ -473,6 +473,9 @@ final class TwinSettingsChoiceTile: NSView {
   override func mouseEntered(with event: NSEvent) { hovered = true }
   // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovered = false }
+  /// The first click into a window that isn't key picks the card, as today's SwiftUI `Button` does (its hosting view takes
+  /// that click): with Dew behind another app, a click on a theme or an app icon only brought the window forward.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
   // Pointer action: none — a button
@@ -753,14 +756,40 @@ final class TwinAppIconPicture: NSView {
     for (icon, image, box) in [(lightIcon, light, lightHalf.frame), (darkIcon, dark, darkHalf.frame)] {
       icon.isHidden = image == nil
       guard let image else { continue }
-      let wanted = image.recommendedLayerContentsScale(scale * size / max(1, image.size.width))
-      icon.contents = image.layerContents(forContentsScale: wanted)
+      let key = "\(scale)|\(appearance.name.rawValue)"
+      if drawnKeys[ObjectIdentifier(icon)] != key {
+        drawnKeys[ObjectIdentifier(icon)] = key
+        icon.contents = Self.picture(image, size: size, scale: scale, appearance: appearance)
+      }
       icon.contentsScale = scale
       icon.frame = CGRect(x: box.midX - size / 2, y: box.midY - size / 2, width: size, height: size)
     }
     edge.frame = bounds
     edge.path = TwinSetupLayers.border(bounds, radius: 7, lineWidth: 1)
     edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+  }
+
+  /// The scale and appearance each icon's picture was drawn for.
+  private var drawnKeys: [ObjectIdentifier: String] = [:]
+
+  /// The icon as today's `Image(nsImage:).resizable().interpolation(.high)` draws it: the image's own best representation
+  /// for `size` points at `scale`, scaled down with high interpolation. (Asking Core Animation for the contents at the
+  /// scale the 56 pt icon needs of a 1024 pt image picked a small representation, whose simplified art drew the dark
+  /// icons with a darker plate and a halo.)
+  static func picture(_ image: NSImage, size: CGFloat, scale: CGFloat, appearance: NSAppearance) -> CGImage? {
+    let px = max(1, Int((size * scale).rounded()))
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .high
+    appearance.performAsCurrentDrawingAppearance {
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+      image.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy, fraction: 1, respectFlipped: false,
+                 hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    return context.makeImage()
   }
 
   override func viewDidChangeEffectiveAppearance() {

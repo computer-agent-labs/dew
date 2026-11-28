@@ -348,7 +348,7 @@ final class TwinArchivedWorkspaceCard: NSView {
   /// itself, as no picture darkens it.
   private var liveShown = false
   private let title = TwinLabel(labelWithString: "")
-  private let titleStrike = TwinStrikethrough()
+  private var titleStruck = false
   private let iconChip = TwinStillLayer()
   private let icon = TwinStillLayer()
   private let list = NSScrollView()
@@ -404,13 +404,10 @@ final class TwinArchivedWorkspaceCard: NSView {
     // Over `content` (AppKit orders subviews' layers above layers added to the view itself).
     rest.zPosition = 10
     card.layer?.addSublayer(rest)
-    title.stringValue = workspace.title
-    title.font = .systemFont(ofSize: 17, weight: .medium)
-    title.textColor = NSColor.labelColor.opacity(0.8)
     title.lineBreakMode = .byTruncatingTail
     title.wantsLayer = true
+    setTitle(struck: false)
     content.addSubview(title)
-    content.layer?.addSublayer(titleStrike.bar)
     iconChip.cornerRadius = 10
     iconChip.cornerCurve = .continuous
     for l in [iconChip, icon] { l.actions = ["contents": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]; content.layer?.addSublayer(l) }
@@ -468,6 +465,26 @@ final class TwinArchivedWorkspaceCard: NSView {
     views.forEach(rows.addSubview)
   }
 
+  /// The title: title 2 medium, primary at 80 %, struck through in secondary at 70 % while the trash is hovered.
+  private func setTitle(struck: Bool) {
+    titleStruck = struck
+    Self.setStruck(title, workspace.title, font: .systemFont(ofSize: 17, weight: .medium), color: NSColor.labelColor.opacity(0.8),
+                   struck: struck, strikeColor: NSColor.secondaryLabelColor.opacity(0.7))
+  }
+
+  /// Today's `Text(…).strikethrough(struck, color:)`: the line is the words' own, drawn with them at once, and the words
+  /// keep their opacity (no line growing in after a wait, no fade).
+  static func setStruck(_ label: TwinLabel, _ text: String, font: NSFont, color: NSColor, struck: Bool, strikeColor: NSColor) {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineBreakMode = .byTruncatingTail
+    var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
+    if struck {
+      attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+      attributes[.strikethroughColor] = strikeColor
+    }
+    label.attributedStringValue = NSAttributedString(string: text, attributes: attributes)
+  }
+
   private func trashHoverChanged() {
     let struck = trash.hovering
     for row in rowViews { (row as? PageRow)?.struck = struck }
@@ -517,7 +534,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     }
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: inner.minX - 2, y: chip.midY - ts.height / 2, width: min(ts.width, chip.minX - 2 - inner.minX + 4), height: ts.height)
-    titleStrike.update(trash.hovering, over: title, color: NSColor.secondaryLabelColor.opacity(0.7), baseOpacity: 1, appearance: appearance)
+    if titleStruck != trash.hovering { setTitle(struck: trash.hovering) }
     // The pages, under the header's 10 + 5 pt, above the buttons' 10.
     let buttonsTop = inner.maxY - TwinArchivedWorkspaces.buttonHeight
     let listFrame = CGRect(x: inner.minX + 2, y: chip.maxY + 5 + 10, width: inner.width - 4, height: max(0, buttonsTop - 10 - (chip.maxY + 15)))
@@ -735,21 +752,22 @@ final class TwinArchivedWorkspaceCard: NSView {
     private let icon = TwinStillLayer()
     private let lock = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
-    private let strike = TwinStrikethrough()
-    var struck = false { didSet { if struck != oldValue { needsLayout = true } } }
+    var struck = false { didSet { if struck != oldValue { setTitle() } } }
     init(tab: TabSummary, cache: CommandImageCache?) {
       self.tab = tab
       self.cache = cache
       super.init(frame: .zero)
       wantsLayer = true
       for l in [icon, lock] { l.actions = ["contents": NSNull(), "frame": NSNull()]; layer?.addSublayer(l) }
-      title.stringValue = tab.rowTitle
-      title.font = .systemFont(ofSize: 13)
-      title.textColor = NSColor.secondaryLabelColor.opacity(0.8)
       title.lineBreakMode = .byTruncatingTail
       title.wantsLayer = true
+      setTitle()
       addSubview(title)
-      layer?.addSublayer(strike.bar)
+    }
+    /// Secondary at 80 %, struck through in secondary while the trash is hovered.
+    private func setTitle() {
+      TwinArchivedWorkspaceCard.setStruck(title, tab.rowTitle, font: .systemFont(ofSize: 13), color: NSColor.secondaryLabelColor.opacity(0.8),
+                                          struck: struck, strikeColor: .secondaryLabelColor)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -775,7 +793,6 @@ final class TwinArchivedWorkspaceCard: NSView {
       let s = title.intrinsicContentSize
       let x = x0 + 15 + 10
       title.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: max(0, min(s.width, right - x + 4)), height: s.height)
-      strike.update(struck, over: title, color: .secondaryLabelColor, baseOpacity: 1, appearance: appearance)
     }
   }
 

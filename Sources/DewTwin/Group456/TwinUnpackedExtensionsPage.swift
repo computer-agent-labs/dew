@@ -437,6 +437,8 @@ final class TwinUnpackedRow: NSView {
 /// `.dewPlain` button (the pointing hand), "Show details" / "Hide details" to VoiceOver.
 @MainActor
 final class TwinUnpackedChevron: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -497,6 +499,8 @@ final class TwinUnpackedChevron: NSView {
 /// added one says in Dew's tooltip what a click does.
 @MainActor
 final class TwinUnpackedAddButton: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true
@@ -733,6 +737,8 @@ final class TwinUnpackedDetails: NSView {
 /// A text button (`Button(title).buttonStyle(.dewPlain)` in a colour): no press look, the pointing hand.
 @MainActor
 final class TwinUnpackedLink: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsLayout = true

@@ -43,7 +43,20 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   private let addField = NSTextField()
   private let addArrow = TwinStillLayer()
   private let addWorkspace = TwinLazyPopUp()
-  private let addButton = NSButton(title: "Add", target: nil, action: nil)
+  /// `.buttonStyle(.simple(.secondary, slim: true))`: secondary at 30 %, 20 % hovered, r5, 10 × 2 pt around "Add"; at half
+  /// opacity, no hover and no press while it can't add (`.disabled(!canAdd)`), as Site Search's Add.
+  private let addButton = TwinStandardButton()
+  private let addLabel = TwinLabel(labelWithString: "Add")
+  /// The card is greyed while links don't reach Dew (`settingsUnavailable`): its controls are off too, as SwiftUI's
+  /// `.disabled` turns today's off. Fading the card alone left the system menus bright on macOS 26 and later.
+  var unavailable = false {
+    didSet {
+      guard unavailable != oldValue else { return }
+      for view in [addMatch, addField, addWorkspace] as [NSControl] { view.isEnabled = !unavailable }
+      for row in rules { row.unavailable = unavailable }
+      if parts == .addRow { updateAdd() }
+    }
+  }
   private var choices: [WorkspaceSummary] = []
   private var targets: [Target] = []
   private var tips: [TwinToolTip] = []
@@ -102,11 +115,12 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       self.state.workspaceID = self.choices[index].id
       self.updateAdd()
     }
-    addButton.bezelStyle = .push
-    addButton.controlSize = .small
-    addButton.target = makeTarget { [weak self] in self?.add() }
-    addButton.action = #selector(Target.run)
-    TwinAccessibility.setIdentifier("preferences.linkRules.add", on: addButton)
+    addLabel.font = TwinSettings.titleFont
+    addButton.content.addSubview(addLabel)
+    addButton.color = NSColor.secondaryLabelColor.opacity(0.3)
+    addButton.action = { [weak self] in self?.add() }
+    addButton.setAccessibilityLabel("Add")
+    addButton.setAccessibilityIdentifier("preferences.linkRules.add")
     E2EViewFramesTwin.tag(addButton, "preferences.linkRules.add")
     for view in [addMatch, addBox, addWorkspace, addButton] as [NSView] { addSubview(view) }
     updateAdd()
@@ -142,7 +156,12 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   private func updateAdd() {
     addWorkspace.show(selected: chosen.flatMap { chosen in choices.firstIndex(where: { $0.id == chosen.id }) })
     addPrompt.isHidden = !addField.stringValue.isEmpty
-    addButton.isEnabled = !addField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chosen != nil
+    let enabled = !unavailable && !addField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chosen != nil
+    addButton.isEnabled = enabled
+    addButton.alphaValue = enabled ? 1 : 0.5
+    addButton.scaleAmount = enabled ? 0.97 : nil
+    addButton.animatesHover = enabled
+    addButton.hoveredColor = NSColor.secondaryLabelColor.opacity(enabled ? 0.2 : 0.3)
   }
 
   func controlTextDidChange(_ notification: Notification) {
@@ -173,8 +192,11 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   }
 
   private var addHeight: CGFloat {
-    max(24, addMatch.intrinsicContentSize.height, addWorkspace.intrinsicContentSize.height, addButton.intrinsicContentSize.height)
+    max(24, addMatch.intrinsicContentSize.height, addWorkspace.intrinsicContentSize.height, addButtonHeight)
   }
+
+  /// The slim style's 2 pt over and under the label (its own 2 pt line padding aside).
+  private var addButtonHeight: CGFloat { ceil(addLabel.intrinsicContentSize.height) + 4 }
 
   func height(width: CGFloat) -> CGFloat {
     let inner = width - 28
@@ -221,7 +243,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     let fieldWidth = max(40, inner - (m.matchWidth + m.gap) - (m.arrowGap + arrowWidth + m.arrowGap + m.workspaceWidth + m.gap + m.trailingWidth))
     addBox.frame = CGRect(x: x, y: y + (h - 24) / 2, width: fieldWidth, height: 24)
     addBox.layer?.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
-    addPrompt.textColor = NSColor.labelColor.withAlphaComponent(0.3)
+    addPrompt.textColor = NSColor.labelColor.opacity(0.3)
     let ps = addPrompt.intrinsicContentSize
     addPrompt.frame = CGRect(x: 8 - 2, y: (24 - ps.height) / 2, width: min(ps.width, fieldWidth - 12), height: ps.height)
     let fh = addField.intrinsicContentSize.height
@@ -233,7 +255,9 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     }
     x += arrowWidth + m.arrowGap
     place(addWorkspace, width: m.workspaceWidth)
-    place(addButton, width: m.trailingWidth)
+    addButton.frame = CGRect(x: x, y: y + (h - addButtonHeight) / 2, width: m.trailingWidth, height: addButtonHeight)
+    let ls = addLabel.intrinsicContentSize
+    addLabel.frame = CGRect(x: (m.trailingWidth - ls.width) / 2, y: (addButtonHeight - ls.height) / 2, width: ls.width, height: ls.height)
   }
 
   /// A control's action as a closure.
@@ -247,6 +271,8 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
   /// with an edit typed (emptied, it comes back). Paused: the row's parts at 50 % but its ✕, and under the text, 4 pt
   /// down, "Paused: … is archived. Unarchive it to use this rule." (subtitle, secondary).
   final class RuleRow: NSView, NSTextFieldDelegate {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let rule: LinkRule
     private let context: any CommandContext
     private let match = TwinLazyPopUp()
@@ -257,6 +283,10 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     private let remove = TwinStillLayer()
     private let removeHit = NSView()
     private let line = NSView()
+    /// Off while links don't reach Dew (`TwinLinkRulesView.unavailable`).
+    var unavailable = false {
+      didSet { for view in [match, field, workspace] as [NSControl] { view.isEnabled = !unavailable } }
+    }
     private let paused: TwinWrapLabel?
     private let ids: [UUID]
     private var targets: [Target] = []
@@ -659,6 +689,8 @@ enum TwinWaypoints {
       addSubview(addRow)
       // Greyed (`settingsUnavailable`) while links don't reach Dew: seen, not used.
       if unavailable { alphaValue = 0.45 }
+      list.unavailable = unavailable
+      addRow.unavailable = unavailable
       observation = TwinObservation(value: { [weak self] () -> LinkRulesKey? in
         guard let ctx = self?.context else { return nil }
         return LinkRulesKey(workspaces: ctx.workspaces.map(LinkRulesKey.Place.init), archived: ctx.archivedWorkspaces.map(LinkRulesKey.Place.init),
@@ -683,6 +715,7 @@ enum TwinWaypoints {
       TwinKeptSettingsRow.keepingKeys(in: self) {
         list.removeFromSuperview()
         list = TwinLinkRulesView(app: app, context: context, state: state, parts: .rules)
+        list.unavailable = unavailable
         column.addSubview(list)
       }
       showEmpty()

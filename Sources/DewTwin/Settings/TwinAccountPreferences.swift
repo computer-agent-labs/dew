@@ -352,6 +352,8 @@ enum TwinAvatarImages {
 /// (r5) and a clipboard 5 pt after it (40 %), a click copies it and shows a ✓ for 1.5 s (fast snap).
 @MainActor
 final class TwinCopyField: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let label = TwinLabel(labelWithString: "")
   private let icon = TwinStillLayer()
   private let fill = TwinStillLayer()
@@ -594,6 +596,11 @@ final class TwinAutoSyncGrid: NSView {
 
   @MainActor
   final class Tile: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// Enabled to VoiceOver while it's a choice (Incognito's `.disabled(true)` reads disabled), pressable as today's.
+    override func isAccessibilityEnabled() -> Bool { action != nil }
+    override func accessibilityPerformPress() -> Bool { guard let action else { return false }; action(); return true }
     enum Icon { case emoji(String), image(String) }
     private let app: AppState
     private let selected: Bool
@@ -650,7 +657,12 @@ final class TwinAutoSyncGrid: NSView {
       addSubview(self.text)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      setAccessibilityLabel(title)
+      // Today's `Button` reads its label's texts as its name, in order: the emoji, the title, the line under it ("🗂,
+      // Workspaces & Pages, Keep your session the same"; "Incognito, Never synced").
+      var words: [String] = []
+      if case .emoji(let emoji) = icon { words.append(emoji) }
+      words += [title, text].filter { !$0.isEmpty }
+      setAccessibilityLabel(words.joined(separator: ", "))
       // `.accessibilityAddTraits(.isSelected)`.
       setAccessibilitySelected(selected)
       TwinPointer.button(self) { [weak self] in self?.action != nil }

@@ -228,6 +228,8 @@ final class TwinAddressManager: NSView {
 /// summary (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinAddressRow: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let isSelected: Bool
   /// The theme's accent, set by the list (the port rule: `layout()` reads no palette).
   var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }

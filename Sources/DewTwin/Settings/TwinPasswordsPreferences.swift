@@ -132,6 +132,8 @@ final class TwinPasswordsPage: NSView {
 /// behind the chosen one, r7.
 @MainActor
 final class TwinAutofillTab: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
@@ -565,6 +567,8 @@ final class TwinPasswordsLock: NSView {
 /// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinCredentialRow: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void

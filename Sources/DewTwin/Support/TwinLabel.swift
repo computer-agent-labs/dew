@@ -14,6 +14,14 @@ class TwinLabel: NSTextField {
   /// `Text` at opacity 0 out. The cell decides for VoiceOver (`TwinLabelCell`); this answers in-process callers.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 
+  /// A plain label (not editable, not selectable) answers the first click as what it's in does: AppKit asks the view under
+  /// the click, so a click on a button's words (Report a problem's Send) went unanswered and only made the window key,
+  /// where today's whole SwiftUI button takes it. Elsewhere its container's answer is AppKit's own no.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    guard !isEditable, !isSelectable else { return super.acceptsFirstMouse(for: event) }
+    return superview?.acceptsFirstMouse(for: event) ?? false
+  }
+
   // SwiftUI puts a `Text`'s origin on the window's pixel grid (`TwinTextPixels`): a label centred or laid out on a
   // fraction of a pixel drew its words that fraction off today's (0.35 px in a download row), each glyph's edges blended.
   override var frame: NSRect {
@@ -376,6 +384,11 @@ final class TwinWrapLabel: NSTextField {
 
   /// Out of the accessibility tree while it isn't drawn (`TwinLabel`'s).
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  /// As `TwinLabel`'s: a plain one answers the first click as what it's in does.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    guard !isEditable, !isSelectable else { return super.acceptsFirstMouse(for: event) }
+    return superview?.acceptsFirstMouse(for: event) ?? false
+  }
 
   // What's set on the label goes to its cell too (`TwinLabel`'s).
   override func setAccessibilityElement(_ accessibilityElement: Bool) {

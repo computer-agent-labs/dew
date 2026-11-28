@@ -94,7 +94,7 @@ enum HindsightKeptPanel {
 
     override func layout() {
       super.layout()
-      box.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor(in: effectiveAppearance)
+      box.layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance)
       let width = max(0, bounds.width - 32)
       var y: CGFloat = 16
       let th = ceil(title.intrinsicContentSize.height)

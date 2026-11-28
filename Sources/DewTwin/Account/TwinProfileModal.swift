@@ -28,6 +28,8 @@ enum TwinProfileModal {
 /// (20 %, 40 % hovered), 5 pt in, on grey at 5 % (10 % hovered), r5; a click copies it (✓ for 1.5 s), "Copy" in a tooltip.
 @MainActor
 final class TwinAccountInfoRow: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let title = TwinLabel(labelWithString: "")
   private let sub = TwinLabel(labelWithString: "")
   private let value = TwinLabel(labelWithString: "")

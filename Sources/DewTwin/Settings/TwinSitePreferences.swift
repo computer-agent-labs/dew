@@ -340,6 +340,8 @@ final class TwinPreferencesListModal: NSView {
 /// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
 @MainActor
 final class TwinSitePreferenceRow: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let host: String
   private let selected: Bool
@@ -787,7 +789,8 @@ final class TwinSitePreferencesView: NSView {
     let popup = TwinLazyPopUp()
     popup.set(titles.map { TwinLazyPopUp.Choice($0) }, selected: selected)
     popup.picked = pick
-    popup.setAccessibilityLabel(label)
+    // On its cell too: VoiceOver reads a pop-up through its cell (today's reads "Zoom", "Location"…).
+    TwinAccessibility.setLabel(label, on: popup)
     return popup
   }
 

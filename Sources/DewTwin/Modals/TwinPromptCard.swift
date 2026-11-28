@@ -645,7 +645,8 @@ final class TwinPromptCard: NSView {
     private var tracking: NSTrackingArea?
     /// Its key caps after the title (`ContentModalActionButton.shortcuts`): ↩ and esc always on Done and Cancel, other
     /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
-    private let caps = NSView()
+    /// Its key caps; a click on them answers the first click as the button does (AppKit asks the view under the click).
+    private let caps: NSView = TwinFirstMouseFromSuperview()
     private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
     /// The palette's colours as last read (`layout()` reads this copy).
     private var palette: TwinPaletteColors

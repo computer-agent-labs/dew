@@ -194,6 +194,8 @@ final class TwinSettingsPanelSheet: NSView {
 
   /// The sheet's ✕ (`preferences.sheet.close`): xmark 12 pt semibold, secondary, on the right of its 24 pt box.
   final class CloseX: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     private var tip: TwinToolTip?
@@ -318,6 +320,8 @@ final class TwinSettingsSheetLayer: NSView {
 
   /// Black at 12 %, clipped to Settings' shape; a click on it is a click outside the sheet.
   final class Dim: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var tap: (() -> Void)?
     private let fill = TwinStillShapeLayer()
     override init(frame: NSRect) {

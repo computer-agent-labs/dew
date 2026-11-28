@@ -1013,6 +1013,10 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
 /// while it can't be pressed.
 @MainActor
 final class TwinSignInButton: NSView, TwinListRow {
+  /// Enabled to VoiceOver as it's enabled to a click (today's `.disabled(…)` reads disabled).
+  override func isAccessibilityEnabled() -> Bool { isEnabledButton }
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Kind { case google, apple, primary, secondary }
 
   private let kind: Kind
@@ -1199,6 +1203,8 @@ final class TwinSignInField: NSView {
 /// A field with its arrow (`SignInFieldRow`): the field, 8 pt, the mandarin arrow (40 × 38, r9; 50 % while it can't go).
 @MainActor
 final class TwinSignInFieldRow: NSView, TwinListRow {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let fieldView: TwinSignInField
   private let arrow = TwinStillLayer()
   private let glyph = TwinStillLayer()
@@ -1357,6 +1363,8 @@ final class TwinSignInLoadingRow: NSView, TwinListRow {
 /// An underlined grey link (12.5 pt): "Send a new code", "Use a different email", "Skip", "Cancel".
 @MainActor
 final class TwinSignInLink: NSView, TwinListRow {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
   /// Off (`.disabled`): the arrow instead of the pointing hand, and clicks do nothing; how it looks then is its owner's.
@@ -1444,6 +1452,8 @@ final class TwinSignInLinks: NSView, TwinListRow {
 /// `open`: the modal in the app opens it in a page).
 @MainActor
 final class TwinSignInFooter: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let label = TwinLabel(labelWithString: "")
   private let link = TwinLabel(labelWithString: "")
   var open: (() -> Void)?
@@ -1473,7 +1483,7 @@ final class TwinSignInFooter: NSView {
 
   override func layout() {
     super.layout()
-    let color = NSColor.secondaryLabelColor.withAlphaComponent(0.8)
+    let color = NSColor.secondaryLabelColor.opacity(0.8)
     label.textColor = color
     link.textColor = color
     let ls = label.intrinsicContentSize

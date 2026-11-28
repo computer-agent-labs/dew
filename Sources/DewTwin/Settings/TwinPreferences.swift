@@ -140,6 +140,10 @@ final class TwinPreferences: NSView {
   /// on sits 0.5 pt lower than the text's own sums give, the tabs' icons 1 pt lower still and their names 0.5 pt above
   /// that, and the page 1 pt lower again under the tabs (2.5 pt in all; the page itself matched exactly once moved).
   static let titleDrop: CGFloat = 0.5
+  /// The window's room for a drop under the header (`fittingSize` only). The tabs and page are placed with none: today's sit
+  /// on the sums at 1× and 2× (measured 2026-11-27, macOS 27, foreground at both scales, and macOS 15 and 26
+  /// at 1×: the twin's were 1 pt low with it, the header exact). The window keeps the height it had, so it stays centred
+  /// where the header matches.
   static let tabsDrop: CGFloat = 1
   /// A tab: 7 + its 26 pt glyph + 3 + its name + 5, the name's line 14 pt as SwiftUI lays out the 11 pt text (frames
   /// read in both apps, 19 Nov: today's tabs are 55 pt; the font's own line, 12.96, made them 53.96 and the
@@ -230,7 +234,7 @@ final class TwinPreferences: NSView {
     let header = Self.headerHeight
     close.frame = CGRect(x: 15, y: px(y + (header - 12) / 2), width: 12, height: 12)
     search.frame = CGRect(x: px((bounds.width - TwinSettingsSearchPage.fieldWidth) / 2), y: y, width: TwinSettingsSearchPage.fieldWidth, height: header)
-    y += header + 12 + Self.tabsDrop
+    y += header + 12
     // `HStack(spacing: 4)` of `.frame(maxWidth: .infinity)` tabs whose names don't shrink: a tab whose name is wider than
     // its share keeps the name's width, the others share what's left equally (they were all equal: "Passwords &
     // AutoFill" was cut to "sswords & Auto"); each is as tall as its glyph and name (7 + 26 + 3 + name + 5, not 60).
@@ -661,6 +665,8 @@ final class TwinPreferences: NSView {
 
   /// A tab: its glyph over its name.
   final class Tab: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let category: PreferencesCategory
     var action: (() -> Void)?
     var isSelected = false { didSet { needsLayout = true } }
@@ -751,6 +757,8 @@ final class TwinPreferences: NSView {
 
   /// `PrefCloseButton`: a 12 pt mild-danger light, its × (8 pt bold, black at 50 % multiplied) on hover.
   final class CloseButton: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()

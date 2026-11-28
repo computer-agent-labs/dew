@@ -1367,6 +1367,8 @@ final class TwinReports: NSView {
   /// A report in the list (`ReportRow`): the unread dot (7 pt, the accent), its title (semibold while unread) and "DEW-12 ·
   /// status · when" (callout, secondary), a chevron (caption semibold, tertiary); 8 × 7 pt in, primary at 6 % hovered (r8).
   final class Row: NSView, TwinDialogContent {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let report: DewReport
     private let action: () -> Void
     private let dot = TwinStillLayer()

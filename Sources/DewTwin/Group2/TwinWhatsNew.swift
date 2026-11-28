@@ -658,6 +658,8 @@ enum TwinWhatsNew {
   /// `UpdateCardButton`: 40 tall, 9 pt corners, hugging its title with 16 pt each side, a key hint ("⏎", "esc") 18 pt
   /// after the title; primary 6 % over it while hovered.
   final class UpdateButton: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let action: () -> Void
     private let fill = TwinStillLayer()
     private let hover = TwinStillLayer()
@@ -736,7 +738,7 @@ enum TwinWhatsNew {
       TwinShapes.fill(fill, bounds, radius: 9)
       fill.backgroundColor = fillColor.cgColor(in: effectiveAppearance)
       TwinShapes.fill(hover, bounds, radius: 9)
-      hover.backgroundColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+      hover.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 16 - 2, y: ((bounds.height - ls.height) / 2).rounded(), width: ls.width, height: ls.height)
       var x = (16 + Self.textWidth(label) + 18).rounded()

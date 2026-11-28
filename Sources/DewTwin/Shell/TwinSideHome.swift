@@ -6,6 +6,11 @@ import DewCore
 /// shrinks to 97 % and springs back (0.2 s, damping 0.3).
 @MainActor
 class TwinStandardButton: NSView {
+  /// The first click into a window that isn't key presses it. Every twin view standing for a SwiftUI `Button` does this:
+  /// today's sit in hosting views that take that click (with Dew behind another app, a click on one runs it; today's
+  /// passes the first-click and background E2E specs, where the window is never key). Without it AppKit kept the click
+  /// to make the window key and the button never saw it.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var action: (() -> Void)? { didSet { if (action == nil) != (oldValue == nil) { TwinPointer.refresh(self) } } }
   /// `.disabled(_:)`: no hover look, no press, no click and no VoiceOver press; the arrow, not the pointing hand. (Its half
   /// opacity, `StandardButtonStyle.disabledOpacity`, stays with the caller: several fade it on their own spring or
@@ -56,8 +61,9 @@ class TwinStandardButton: NSView {
   /// The press shrinks the content only (`.content`), else the whole button.
   var scalesContent = false
   var animatesHover = true
-  /// What's drawn in it (its own layout).
-  let content = NSView()
+  /// What's drawn in it (its own layout). It answers the first click as the button does (AppKit asks the view under the
+  /// click, and the content covers the button).
+  let content: NSView = TwinFirstMouseFromSuperview()
   /// The hover look shows: the pointer's on it and it's enabled (today's `pointerInside && isEnabled`).
   private(set) var hovering = false
   /// The pointer's on it, kept while it's disabled, so the hover shows again once it's enabled.
@@ -75,6 +81,9 @@ class TwinStandardButton: NSView {
     addSubview(content)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    // Enabled to VoiceOver from the start, as today's `Button` (a view answers no until it's told; `isEnabled` only told
+    // it on a change).
+    setAccessibilityEnabled(isEnabled)
     TwinPointer.button(self) { [weak self] in self.map { $0.isEnabled && $0.action != nil } ?? false }
   }
 
@@ -824,4 +833,9 @@ final class TwinPlainButton: NSView {
     action?()
     return true
   }
+}
+
+/// A plain view inside a button that answers the first click as what it's in does (AppKit asks the view under the click).
+final class TwinFirstMouseFromSuperview: NSView {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { superview?.acceptsFirstMouse(for: event) ?? false }
 }

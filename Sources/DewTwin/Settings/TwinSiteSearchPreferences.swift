@@ -981,6 +981,8 @@ final class TwinSiteSearchPreferences: NSView {
 /// over it.
 @MainActor
 final class TwinG3PlainGlyph: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var action: (() -> Void)?
   private let symbol: String
   private let glyph = TwinStillLayer()

@@ -673,7 +673,19 @@ final class TwinBasicButton: NSView {
     layer?.opacity = 0.7
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    // Enabled to VoiceOver from the start, as today's `Button` (a view answers no until it's told).
+    setAccessibilityEnabled(isEnabled)
     TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+  }
+
+  /// Today's `Button` reads its label as its name: its words are no element of their own, and a symbol alone is named by
+  /// the symbol's own description, as SwiftUI's `Image(systemName:)` names itself ("Gear Shape", "Add").
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+  override func accessibilityLabel() -> String? {
+    if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+    guard let symbol else { return label.stringValue.isEmpty ? nil : label.stringValue }
+    // AppKit's description, in SwiftUI's title case ("Gear shape" → "Gear Shape").
+    return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription?.capitalized
   }
 
   /// `.disabled(_:)`: deaf to clicks, no pointing hand, disabled to VoiceOver; it looks the same (today's basic style
@@ -690,6 +702,10 @@ final class TwinBasicButton: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  /// The first click into a window that isn't key presses it, as today's `.basic` buttons do (SwiftUI's hosting view
+  /// hands them that click): with Dew behind another app, a click on Dew Agent's gear, ? or + ran nothing and only brought the
+  /// window forward. As the top bar's buttons (`TwinTopBarButton`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   private var rendered: TwinSymbols.Rendered? {
     symbol.flatMap { TwinSymbols.image($0, pointSize: pointSize, weight: weight, color: color, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) }
@@ -1067,6 +1083,8 @@ final class TwinShortcutRemapRow: NSView {
   /// outlined in the alert red at 70 %.
   @MainActor
   final class KeyBox: NSView {
+    /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private weak var row: TwinShortcutRemapRow?
     let shortcut: Shortcut?
     private let edge = TwinStillShapeLayer()

@@ -131,6 +131,8 @@ final class TwinSettingsSearchPage: NSView {
 /// results stay) or a chevron. A click elsewhere on the row jumps. Held: the page row's emboss on the accent at 14 %, r8.
 @MainActor
 final class TwinSettingsSearchRow: NSView {
+  /// Takes the first click into a window that isn't key, as today's SwiftUI button does (`TwinStandardButton`'s note).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   static let height: CGFloat = 44
   static let menuWidth: CGFloat = 150
 
