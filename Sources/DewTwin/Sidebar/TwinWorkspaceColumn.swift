@@ -442,8 +442,11 @@ final class TwinWorkspaceColumn: NSView {
       /// The loaded image or site icon, once it has loaded.
       var loaded: NSImage?
       var elsewhere = false
-      /// The selected (and dragged-over) tile's colour.
+      /// The selected tile's colour.
       var tile = NSColor.clear
+      /// A page's drop target's and a drag's place: Magic's plain glass is the selected tile's only, these keep the accent
+      /// (WorkspaceViews.swift's `backgroundColor`).
+      var dropTile = NSColor.clear
       var frameHighlight = NSColor.clear
       var accent = NSColor.clear
       var background = NSColor.clear
@@ -469,7 +472,9 @@ final class TwinWorkspaceColumn: NSView {
         loaded = TwinWorkspaceIcon.loadedImage(icon)
         elsewhere = app.isShownInAnotherWindow(workspace)
         let palette = app.palette
-        self.tile = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+        let neutral = palette.neutralSelection?.tile
+        self.tile = neutral ?? palette.accentComplement.opacity(0.25)
+        dropTile = (palette.plainGlassSelection ? nil : neutral) ?? palette.accentComplement.opacity(0.25)
         frameHighlight = palette.frameHighlight
         accent = palette.accent
         background = palette.background
@@ -557,7 +562,7 @@ final class TwinWorkspaceColumn: NSView {
       let selected = shown.selected
       let dropTarget = shown.dropTarget
       let hovered = hovering && !shown.sidebarDragging
-      let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
+      let color = selected ? shown.tile : dropTarget || isPlaceholder ? shown.dropTile : shown.frameHighlight
       TwinShapes.fill(fill, bounds, radius: 10)
       fill.backgroundColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0

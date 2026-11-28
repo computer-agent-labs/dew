@@ -392,6 +392,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var showNumbers = false
     var fullyVisible: Range<Int> = 0..<0
     var tileColor = NSColor.clear
+    /// A page's drop target's and a drag's place: Magic's plain glass is the selected tile's only, these keep the accent
+    /// (WorkspaceRowContent.swift's `WorkspaceRowIcon`).
+    var dropTileColor = NSColor.clear
     var frameHighlight = NSColor.clear
     var accent = NSColor.clear
 
@@ -424,7 +427,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       showNumbers = app.sidebar.showWorkspaceNumbers
       fullyVisible = controller.fullyVisibleSlots
       let palette = app.palette
-      tileColor = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+      let neutral = palette.neutralSelection?.tile
+      tileColor = neutral ?? palette.accentComplement.opacity(0.25)
+      dropTileColor = (palette.plainGlassSelection ? nil : neutral) ?? palette.accentComplement.opacity(0.25)
       frameHighlight = palette.frameHighlight
       accent = palette.accent
       background = palette.background
@@ -522,7 +527,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let lit = isSelected || shown.dropTarget || isDragPlaceholder
     let on = lit || shown.hovered && !shown.sidebarDragging
     TwinShapes.fill(chip, cell, radius: WorkspaceRowSlots.cellRadius)
-    chip.backgroundColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
+    chip.backgroundColor = (isSelected ? shown.tileColor : lit ? shown.dropTileColor : shown.frameHighlight).cgColor(in: appearance)
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on

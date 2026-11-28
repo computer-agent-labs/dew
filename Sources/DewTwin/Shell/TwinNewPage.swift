@@ -44,8 +44,17 @@ final class TwinNewPage: NSView {
       guard frosted != oldValue else { return }
       drawn = nil
       needsLayout = true
+      // A view reused for a page of the other kind (`NewPageBackgroundView`'s `onChange(of: frosted)`): counted again by
+      // kind, and its colours reported again.
+      if shown, countedFrosted != frosted {
+        countedFrosted = frosted
+        app.palette.backdropChangedKind(frosted: frosted)
+        report(NewPageLook.look(app.palette))
+      }
     }
   }
+  /// The kind it was counted as while shown (`Palette.backdropAppeared(frosted:)`), so it leaves as the kind it came.
+  private var countedFrosted = false
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
   /// The frosted picture's contexts (`frostedPicture`), one per window colour space, each working in that space's own
@@ -61,13 +70,14 @@ final class TwinNewPage: NSView {
     frostContexts[key] = context
     return context
   }
-  /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
-  static let frostBlurRadius: CGFloat = 28
+  /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`): both
+  /// `NewPageBackdrop.Frost`'s, which the palette's frosted colour takes too.
+  static let frostBlurRadius: CGFloat = NewPageBackdrop.Frost.blurRadius
   /// The Gaussian's standard deviation that spreads as SwiftUI's blur of `frostBlurRadius` does, in points. Core
   /// Animation's blur isn't an exact Gaussian: fitted to today's captures (macOS 27, 2x, the clouds light and dark), its
   /// 28 spreads like a 26.5 pt deviation (53 px; at 28 the twin's clouds came out about 1 % flatter).
   static let frostBlurSigma: CGFloat = 26.5
-  static func frostVeilOpacity(dark: Bool) -> CGFloat { dark ? 0.5 : 0.55 }
+  static func frostVeilOpacity(dark: Bool) -> CGFloat { CGFloat(NewPageBackdrop.Frost.veilOpacity(dark: dark)) }
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -169,10 +179,13 @@ final class TwinNewPage: NSView {
 
   private func appeared() {
     look = NewPageLook.look(app.palette)
+    if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
     Self.writePalette(app)
     // Counted (`Palette.backdropAppeared`, main 5cf3d3a35): two backdrops can show at once (a Dew Agent chat's tab and the
-    // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other.
-    app.palette.backdropAppeared()
+    // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other. By
+    // kind: a plain one on screen keeps the frame on the picture's raw colours.
+    countedFrosted = frosted
+    app.palette.backdropAppeared(frosted: frosted)
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
@@ -184,7 +197,7 @@ final class TwinNewPage: NSView {
     timer?.invalidate()
     timer = nil
     // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
-    app.palette.backdropDisappeared()
+    app.palette.backdropDisappeared(frosted: countedFrosted)
   }
 
   private func refresh() {
@@ -192,8 +205,14 @@ final class TwinNewPage: NSView {
     let look = NewPageLook.look(app.palette)
     guard look != self.look else { return }
     self.look = look
-    app.palette.apply(wallpaper: look.wallpaperColors)
+    report(look)
     needsLayout = true
+  }
+
+  /// Its picture's colours to the palette, and for a frosted one the veil's appearance (`NewPageBackgroundView.report`).
+  private func report(_ look: NewPageBackdrop.Look) {
+    if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
+    app.palette.apply(wallpaper: look.wallpaperColors)
   }
 
   /// The picture's box: the card's, reaching up to the window's top as the backdrop does (`reachUp`).
@@ -233,7 +252,10 @@ final class TwinNewPage: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    if frosted { needsLayout = true }
+    guard frosted else { return }
+    needsLayout = true
+    // The veil's appearance, for the palette's frosted colour (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
+    if shown { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
   }
 
   /// The window's colour space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.
