@@ -3,7 +3,9 @@ import DewCore
 
 /// The sidebar cards' look (Rows/Embossed.swift's `EmbossedCardBackground`): the frame's glass in the pills' corners
 /// (the incognito frame's fill in a private window), else the applet tiles' light chip (white 6 % dark / 42 % light);
-/// embossed.
+/// embossed. Over the new page's frosted picture (`TwinOverFrostedPicture`: the Agents hub's pages, a Dew Agent chat's tab)
+/// it's white glass a step off the page instead (`EmbossedCardBackground.frostedWhite`), on glass
+/// that draws no second backdrop over the blur under it (`overFrostedUnderlay`).
 @MainActor
 final class TwinEmbossedCard: NSView {
   private let app: AppState
@@ -21,6 +23,11 @@ final class TwinEmbossedCard: NSView {
   /// Off for buttons (Dew Agent's prompt suggestions and option chips, a mini-window's header buttons, the restart circle):
   /// they keep the frame's fill; only cards step up (`EmbossedCardBackground.stepsUp`, main ee733a16a).
   var stepsUp = true { didSet { if stepsUp != oldValue { needsLayout = true } } }
+  /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
+  /// card under it being its surface, never a second fill stacked on it (`EmbossedCardBackground(onCard:)`).
+  var onCard = false { didSet { if onCard != oldValue { sync(shown) } } }
+  /// It lies on the frosted picture (`TwinOverFrostedPicture.isOver`), read when it moves and when a mark changes.
+  private var overFrostedPicture = false
 
   /// How much of the theme's tint fills the card's glass (`EmbossedCardBackground.fillOpacity`): in light a card on the
   /// frame's glass (0.65) fills at 0.8, a step lighter and still see-through; dark keeps the frame's, incognito its ink
@@ -74,17 +81,27 @@ final class TwinEmbossedCard: NSView {
     })
   }
 
+  /// Over the frosted picture, and not in a private window (`overFrostedPicture && !palette.incognito`).
+  private var frostedLook: Bool { overFrostedPicture && !shown.incognito }
+
   /// The glass comes or goes with the palette here, not in layout.
   private func sync(_ new: Shown) {
     shown = new
-    if new.glassFrame, #available(macOS 26, *) {
-      if !(glass is TwinGlassView) {
-        let view = TwinGlassView()
-        view.overDesktop = true   // on the frame: clear over wallpaper glass
+    let frosted = frostedLook
+    if new.glassFrame, !(frosted && onCard), #available(macOS 26, *) {
+      let view: TwinGlassView
+      if let made = glass as? TwinGlassView {
+        view = made
+      } else {
+        view = TwinGlassView()
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view
       }
+      // On the frame: clear over wallpaper glass (`maxGlassOverDesktop`); over the frosted picture: its fill alone on the
+      // page's blur (`maxGlassOverFrostedUnderlay`).
+      view.overDesktop = !frosted
+      view.overFrostedUnderlay = frosted
     } else {
       glass?.removeFromSuperview()
       glass = nil
@@ -98,26 +115,56 @@ final class TwinEmbossedCard: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    frostedMarkChanged()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    frostedMarkChanged()
+  }
+
+  /// Where it lies (`TwinOverFrostedPicture`) read again: a move, or a mark above it answering otherwise.
+  func frostedMarkChanged() {
+    let over = TwinOverFrostedPicture.isOver(self)
+    if over != overFrostedPicture {
+      overFrostedPicture = over
+      sync(shown)
+    } else {
+      needsLayout = true
+    }
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let look = shown
+    let frosted = frostedLook
     let path = isCircle ? CGPath(ellipseIn: bounds, transform: nil) : TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
-    if #available(macOS 26, *), let view = glass as? TwinGlassView {
+    if frosted && onCard {
+      // Its emboss alone: the card under it is its surface.
+      chip.isHidden = true
+    } else if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
-      // The opacity in the colour, as today's `FrameGlass`.
-      let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
-      fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+      // The opacity in the colour, as today's `FrameGlass`; white over the frosted picture.
+      if frosted {
+        fill.layer?.backgroundColor = NSColor.white.withAlphaComponent(EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp)).cgColor
+      } else {
+        let fillOpacity = Self.fillOpacity(dark: dark, incognito: look.incognito, stepsUp: stepsUp) ?? Palette.glassFillOpacity(dark: dark)
+        fill.layer?.backgroundColor = look.background.opacity(fillOpacity).cgColor(in: appearance)
+      }
       fill.alphaValue = 1
       chip.isHidden = true
     } else {
       chip.isHidden = false
       chip.frame = bounds
       chip.path = path
-      chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
+      let white = frosted ? EmbossedCardBackground.frostedWhite(dark: dark, stepsUp: stepsUp) : (dark ? 0.06 : 0.42)
+      chip.fillColor = NSColor.white.withAlphaComponent(white).cgColor
     }
     wash.isHidden = washColor == nil
     wash.frame = bounds
