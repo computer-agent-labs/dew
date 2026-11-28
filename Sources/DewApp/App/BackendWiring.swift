@@ -151,7 +151,9 @@ extension AppDelegate {
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
                                 set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
-    backend.account.onUserRefreshed = { [weak app, weak backend] _, afterSignIn in
+    backend.account.onUserRefreshed = { [weak app, weak backend] user, afterSignIn in
+      // The server's update channel, for a Mac where nobody chose Nightly updates themselves (app-wide, not per profile).
+      if NightlyUpdates.isAvailable() { NightlyUpdates.applyServerChannel(user.updateChannel) }
       // Just signed in: that account's reports (and nothing from the one before).
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       app?.reconcileAccountOnboarding()

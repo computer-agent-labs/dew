@@ -166,12 +166,17 @@ final class TwinSettingsPage: NSView {
   /// Built again each time Dew comes to the front (`.onReceive(didBecomeActiveNotification)`: General's default-browser
   /// row, after System Settings).
   func reloadsOnActivation() {
-    NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(reloadIfShown), name: NSApplication.didBecomeActiveNotification, object: nil)
   }
 
-  @objc private func appBecameActive() {
+  @objc private func reloadIfShown() {
     guard window != nil else { return }
     reload()
+  }
+
+  /// Built again when `name` is posted: a value changed outside the page (Nightly updates moved by the server).
+  func reloads(on name: Notification.Name) {
+    NotificationCenter.default.addObserver(self, selector: #selector(reloadIfShown), name: name, object: nil)
   }
 
   /// Each group's shape as last shown.

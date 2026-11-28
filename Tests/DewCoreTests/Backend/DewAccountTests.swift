@@ -110,6 +110,22 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(DewAccount.storedFlags(in: defaults), [], "signed out: none")
   }
 
+  /// The server's update channel reaches the app with the account, at sign-in and every check-in; an answer without it
+  /// (a server from before) is none.
+  func testTheServersUpdateChannelComesWithTheAccount() async {
+    serve(userFields: ["updateChannel": "stable"])
+    let a = account()
+    var channels: [String?] = []
+    a.onUserRefreshed = { user, _ in channels.append(user.updateChannel) }
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    serve(userFields: ["updateChannel": "nightly"])
+    await a.checkIn()
+    serve(userFields: [:])
+    await a.checkIn()
+    XCTAssertEqual(Array(channels.suffix(3)), ["stable", "nightly", nil])
+  }
+
   func testEmailCodeSignsIn() async {
     serve(head: DewTestConfig.head(version: 2))
     let store = MemoryDewTokenStore()

@@ -934,6 +934,8 @@ enum TwinGeneralPreferences {
     }
     // Coming back from System Settings (or a link router's own) reads the default browser again.
     built.reloadsOnActivation()
+    // Nightly updates moved by the server's channel while the page is open (`NightlyUpdates.applyServerChannel`).
+    built.reloads(on: NightlyUpdates.didChange)
     // The theme alert's Change Theme opens the page at Look, Theme first (today's `SettingsScrollMark`).
     if env.settingsScrollTarget == "settings.theme" {
       built.opensScrolledTo = ("Look", { env.settingsScrollTarget = nil })

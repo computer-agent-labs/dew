@@ -85,7 +85,7 @@ final class SparkleAppUpdater: NSObject, AppUpdaterDriver {
   private var nightlyObserver: (any NSObjectProtocol)?
 
   func start() {
-    // Decided before Sparkle's first check of the launch, which writes the `SULastCheckTime` it goes by.
+    // Stored before Sparkle's first check of the launch (on for a new install).
     if NightlyUpdates.isAvailable() { NightlyUpdates.isOn() }
     let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main, userDriver: self, delegate: self)
     do {

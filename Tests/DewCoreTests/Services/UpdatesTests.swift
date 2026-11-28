@@ -415,23 +415,41 @@ final class UpdatesTests: XCTestCase {
 
   private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "UpdatesTests.nightly.\(UUID().uuidString)")! }
 
-  func testNightlyIsOnForAnInstallThatCheckedBefore() {
+  func testNightlyIsOnForAFreshInstallAndKeepsAnInstallsStoredValue() {
     let defaults = freshDefaults()
-    defaults.set(Date(), forKey: "SULastCheckTime")
-    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
-    // Stored, so it doesn't change later.
-    defaults.removeObject(forKey: "SULastCheckTime")
-    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults), "a fresh install: nightly")
+    XCTAssertEqual(defaults.object(forKey: NightlyUpdates.key) as? Bool, true, "stored")
+    // An install from before keeps what it had (a fresh install then was off).
+    let earlier = freshDefaults()
+    earlier.set(false, forKey: NightlyUpdates.key)
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: earlier))
+    XCTAssertFalse(NightlyUpdates.isChosen(defaults: earlier), "installs from before count as not chosen")
   }
 
-  func testNightlyIsOffForAFreshInstallAndStaysOff() {
+  /// The server's channel moves a Mac nobody chose on, both ways, telling the updater; nil or an unknown channel moves
+  /// nothing; once someone flips the switch in Settings, the server never moves it again, even to the same value.
+  func testTheServersChannelMovesOnlyAMacNobodyChoseOn() {
     let defaults = freshDefaults()
+    var told = 0
+    let observer = NotificationCenter.default.addObserver(forName: NightlyUpdates.didChange, object: nil, queue: nil) { _ in told += 1 }
+    defer { NotificationCenter.default.removeObserver(observer) }
+    XCTAssertTrue(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
     XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
-    // Sparkle's first check comes after.
-    defaults.set(Date(), forKey: "SULastCheckTime")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults), "already there")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel(nil, defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("weekly", defaults: defaults))
     XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
-    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
     XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertEqual(told, 2)
+    NightlyUpdates.set(true, defaults: defaults)
+    XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "a flip that keeps the value is still a choice")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("stable", defaults: defaults))
+    XCTAssertTrue(NightlyUpdates.isOn(defaults: defaults))
+    NightlyUpdates.set(false, defaults: defaults)
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults))
+    XCTAssertFalse(NightlyUpdates.isOn(defaults: defaults))
+    XCTAssertEqual(told, 3)
   }
 
   func testTheFeedFollowsTheSwitchOnlyWithABetaFeed() {
