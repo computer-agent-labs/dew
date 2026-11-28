@@ -110,42 +110,54 @@ public enum CommandBarPreloadPolicy {
     guard !model.disabled, !model.textAsOpened, model.filterValue == nil, model.siteSearch == nil, model.omniboxExtension == nil else {
       return nil
     }
-    if model.openHere, targetTabHasLiveBrowser {
-      return nil
-    }
     let trimmed = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, let option = model.selectedOption else { return nil }
 
     let rawURL: URL?
     let fromHistory: Bool
+    let replacesCurrentTab: Bool
     switch option.action {
     case .goTo(let string):
       let cleaned = string.trimmingCharacters(in: .whitespacesAndNewlines)
       guard URL.isWebsite(cleaned) else { return nil }
       rawURL = SearchNavigation.url(for: cleaned, engine: model.snapshot.searchEngine, forceSearch: false)
       fromHistory = false
+      replacesCurrentTab = model.openHere
     case let .historyItem(url, openTabID, _):
       // Already open in a tab: Enter jumps to that tab instead of consuming the spare browser.
       if let tabID = openTabID, model.snapshot.tabByID[tabID] != nil { return nil }
       if let entry = model.snapshot.history.first(where: { $0.url == url }), model.snapshot.linkedTab(of: entry) != nil { return nil }
       rawURL = url
       fromHistory = true
+      replacesCurrentTab = model.openHere
     case .historyVisit(let url):
+      // History visits always open a fresh page even when Option (`.here`) is active.
       rawURL = url
       fromHistory = true
+      replacesCurrentTab = false
     case .openInApp(let url, _):
       // Skip when Enter reuses an existing applet or already-open tab instead of creating a new tab.
       guard !model.reusesExistingAppTarget(option) else { return nil }
       rawURL = url
       fromHistory = true
+      replacesCurrentTab = model.openHere
     default:
       return nil
     }
 
-    guard let rawURL,
-          let url = safePreloadURL(from: rawURL, typedText: trimmed, fromHistory: fromHistory, knownDomains: model.snapshot.domainSet),
+    if replacesCurrentTab, targetTabHasLiveBrowser {
+      return nil
+    }
+    guard let rawURL, !LazySearchScoring.isSearchResultsPage(rawURL) else { return nil }
+    // Check exact reload equality BEFORE upgrading `http://` -> `https://` so submitting `example.com` on an unloaded
+    // `http://example.com` tab (which reloads rather than navigates) does not trigger a wasted HTTPS preload.
+    if replacesCurrentTab, let currentURL = targetTabURL {
+      if rawURL.absoluteString == currentURL.absoluteString { return nil }
+      if let rawKey = exactMatchKey(rawURL), rawKey == exactMatchKey(currentURL) { return nil }
+    }
+    guard let url = safePreloadURL(from: rawURL, typedText: trimmed, fromHistory: fromHistory, knownDomains: model.snapshot.domainSet),
           let key = exactMatchKey(url) else { return nil }
-    if model.openHere, let currentURL = targetTabURL, exactMatchKey(currentURL) == key {
+    if replacesCurrentTab, let currentURL = targetTabURL, exactMatchKey(currentURL) == key {
       return nil
     }
     let timing = debounceTiming(for: url, typedText: trimmed, fromHistory: fromHistory)
@@ -159,12 +171,9 @@ public enum CommandBarPreloadPolicy {
     }
     let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
     let hasNonRootPathOrQuery = (components?.path.count ?? 0) > 1 || components?.query != nil
-    if hasNonRootPathOrQuery {
-      if typedText.contains("://"), typedText.count >= 12 {
-        return (95, true)
-      }
-      // Typing a subpath (`site.com/w`, `/wa`): wait slightly longer and reset on each new path char so partial 404
-      // paths do not churn the spare browser or consume the 2-replacement budget.
+    if hasNonRootPathOrQuery || typedText.hasSuffix("/") {
+      // Typing a subpath (`site.com/`, `site.com/w`, `https://site.com/w`): wait slightly longer and reset on each
+      // new path char so partial 404 paths do not churn the spare browser or consume the 2-replacement budget.
       return (150, false)
     }
     let typedHasDot = typedText.contains(".") && !typedText.hasSuffix(".")

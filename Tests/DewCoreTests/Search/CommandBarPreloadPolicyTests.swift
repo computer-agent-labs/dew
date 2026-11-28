@@ -332,22 +332,32 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertEqual(falseScheduler.update(plan: pGitSpace, alreadyPreloadingMatch: false, nowMs: 180), .cancelPending)
     XCTAssertNil(falseScheduler.pendingDeadlineMs)
 
-    // 3. Non-history subpaths use 150 ms tentative delay so typing `/w`, `/wa` resets instead of preloading 404s;
-    // pasted full `https://...` URLs lock in immediately at 95 ms.
+    // 3. Non-history subpaths and trailing `/` use 150 ms tentative delay so typing `youtube.com/`, `/w`, `/wa` resets
+    // instead of preloading 404s; visited history subpaths lock in immediately at 95 ms.
+    let trailingSlashTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://youtube.com/")!,
+                                                                     typedText: "youtube.com/", fromHistory: false)
+    XCTAssertEqual(trailingSlashTiming.delayMs, 150)
+    XCTAssertFalse(trailingSlashTiming.isStable)
     let subTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://youtube.com/w")!,
                                                            typedText: "youtube.com/w", fromHistory: false)
     XCTAssertEqual(subTiming.delayMs, 150)
     XCTAssertFalse(subTiming.isStable)
-    let pastedTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://en.wikipedia.org/wiki/Swift")!,
-                                                              typedText: "https://en.wikipedia.org/wiki/Swift", fromHistory: false)
-    XCTAssertEqual(pastedTiming.delayMs, 95)
-    XCTAssertTrue(pastedTiming.isStable)
+    let schemeSubTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://en.wikipedia.org/wiki/Swift")!,
+                                                                 typedText: "https://en.wikipedia.org/wiki/Swift", fromHistory: false)
+    XCTAssertEqual(schemeSubTiming.delayMs, 150)
+    XCTAssertFalse(schemeSubTiming.isStable)
+    let historySubTiming = CommandBarPreloadPolicy.debounceTiming(for: URL(string: "https://en.wikipedia.org/wiki/Swift")!,
+                                                                  typedText: "en.wikipedia.org/wiki/Swift", fromHistory: true)
+    XCTAssertEqual(historySubTiming.delayMs, 95)
+    XCTAssertTrue(historySubTiming.isStable)
   }
 
   func testCustomHistoryDomainAutofillAndCmdLReplaceOnUnloadedTab() {
-    // 1. Custom domain from user history (not in `defaultDomains`) autocompletes and locks in at 3 chars.
+    // 1. Custom domain from user history (not in `defaultDomains`) autocompletes and locks in at 3 chars,
+    // while visited search-engine result pages are never speculatively preloaded.
     context.history = [
       HistoryEntry(url: URL(string: "https://linear.app/dew/active")!, lastVisitTitle: "Dew Active", visitScore: 20, lastVisit: Date()),
+      HistoryEntry(url: URL(string: "https://www.google.com/search?q=swift+concurrency")!, lastVisitTitle: "swift concurrency - Google Search", visitScore: 50, lastVisit: Date()),
     ]
     let model = makeModel()
     model.searchText = "lin"
@@ -356,6 +366,11 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     XCTAssertEqual(customPlan?.url.absoluteString, "https://linear.app")
     XCTAssertEqual(customPlan?.delayMilliseconds, 95)
     XCTAssertEqual(customPlan?.isStable, true)
+
+    model.searchText = "https://www.google.com/search?q=swift+concurrency"
+    model.setAutocompleteSuggestion(nil)
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: model, preloadEnabled: true, targetWorkspaceIsPrivate: false),
+                 "visited search-results URLs must never speculatively preload")
 
     // 2. Replace (⌘L) mode: unedited prefilled text never preloads; edited text preloads ONLY when the target tab
     // has no live browser yet (New Page / unloaded tab) and the URL differs from the tab's current URL.
@@ -366,7 +381,10 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     replaceModel.searchText = "example.com"
     XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
                                               targetTabHasLiveBrowser: false, targetTabURL: URL(string: "https://example.com/")!),
-                 "same URL as target tab reloads rather than preloading")
+                 "same HTTPS URL as target tab reloads rather than preloading")
+    XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
+                                              targetTabHasLiveBrowser: false, targetTabURL: URL(string: "http://example.com")!),
+                 "same HTTP URL as unloaded target tab reloads rather than triggering wasted HTTPS preload")
     replaceModel.searchText = "youtube.com"
     XCTAssertNil(CommandBarPreloadPolicy.plan(for: replaceModel, preloadEnabled: true, targetWorkspaceIsPrivate: false,
                                               targetTabHasLiveBrowser: true, targetTabURL: URL(string: "https://example.com/")!),
@@ -412,5 +430,32 @@ final class CommandBarPreloadPolicyTests: XCTestCase {
     runtime.navigate(newPage, to: otherURL, startsHidden: false)
     XCTAssertTrue(runtime.browser(for: newPage) === spareHandle, "live tab keeps its own browser on navigate")
     XCTAssertFalse(secondSpare.isClosed, "live tab navigate does not steal an unrelated spare")
+
+    // 4. The 2-replacement cap per session stays enforced after exhaustion (4th distinct URL discards the spare and
+    // blocks further preloads until the next command-bar session resets it).
+    runtime.armSpareBrowser(for: profile, preferredSize: CGSize(width: 1200, height: 800), after: .zero)
+    let urls = [
+      URL(string: "https://one.example/")!,
+      URL(string: "https://two.example/")!,
+      URL(string: "https://three.example/")!,
+      URL(string: "https://four.example/")!,
+      URL(string: "https://five.example/")!,
+    ]
+    runtime.preloadInSpareBrowser(url: urls[0], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[0], for: profile))
+    runtime.preloadInSpareBrowser(url: urls[1], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[1], for: profile))
+    runtime.preloadInSpareBrowser(url: urls[2], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[2], for: profile))
+    let browsersAfterThird = engine.browsers.count
+    runtime.preloadInSpareBrowser(url: urls[3], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertFalse(runtime.isPreloadingSpare(matching: urls[3], for: profile), "4th distinct URL exceeds 2-replacement budget")
+    XCTAssertEqual(engine.browsers.count, browsersAfterThird)
+    runtime.preloadInSpareBrowser(url: urls[4], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertFalse(runtime.isPreloadingSpare(matching: urls[4], for: profile), "5th URL remains blocked while session budget is exhausted")
+    XCTAssertEqual(engine.browsers.count, browsersAfterThird)
+    runtime.disarmSpareBrowserAfterDelay(.seconds(1))
+    runtime.preloadInSpareBrowser(url: urls[4], for: profile, preferredSize: CGSize(width: 1200, height: 800))
+    XCTAssertTrue(runtime.isPreloadingSpare(matching: urls[4], for: profile), "next session resets the replacement budget")
   }
 }

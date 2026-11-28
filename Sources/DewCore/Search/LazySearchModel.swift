@@ -419,6 +419,18 @@ public final class LazySearchModel {
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
   var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
 
+  /// Explicit workspace pinned by the Lazy Search request (e.g. a mini-window's edited tab), or `nil` when new pages
+  /// open into the live `currentWorkspace`.
+  public var pinnedWorkspaceID: UUID? { targetWorkspaceID }
+
+  /// True when the currently highlighted option opens in the replaced tab rather than creating a new tab when `.here`
+  /// is active (`.historyVisit` always creates a new tab).
+  public var highlightedOptionReplacesCurrentTab: Bool {
+    guard openHere else { return false }
+    if case .historyVisit = selectedOption?.action { return false }
+    return true
+  }
+
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
     targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)

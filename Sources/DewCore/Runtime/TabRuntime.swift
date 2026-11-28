@@ -184,6 +184,7 @@ public final class TabRuntime {
   }
   private var spareBrowser: SpareBrowser?
   private var sparePreloadReplacements = 0
+  private var sparePreloadBudgetExhausted = false
   /// One-shot binding from a created tab's ID (from Lazy Search) to its exact submitted URL and whether that
   /// submission itself was a bare typed host allowing `http -> https` upgrade.
   private var commandBarSubmissions: [UUID: (url: URL, allowHTTPSUpgrade: Bool)] = [:]
@@ -813,6 +814,7 @@ public final class TabRuntime {
     spareDisarmTask?.cancel()
     spareDisarmTask = nil
     sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
     if let existing = spareBrowser {
       if existing.profile == profile, existing.preloadedURL == nil, !existing.handle.state.isCrashed, !existing.preloadTainted { return }
       discardSpareBrowser()
@@ -855,7 +857,7 @@ public final class TabRuntime {
   public func preloadInSpareBrowser(url: URL, for profile: ProfileKind, preferredSize: CGSize) {
     let allowsEngine = Self.allowMockSpareForTesting || !(engine.underlying is MockBrowserEngine)
     guard preferences.preloadTopSites, !Self.spareTabDisabled, !CommandBarPreloadPolicy.disabledByEnv,
-          !quitting, !profile.isIncognito, allowsEngine else { return }
+          !quitting, !profile.isIncognito, allowsEngine, !sparePreloadBudgetExhausted else { return }
     guard userAgent(for: url, isPrivate: false) == nil,
           !webKitRouting.wouldRouteToWebKit(url: url, profile: profile),
           !(isInterceptedURL?(url) ?? false) else { return }
@@ -874,7 +876,10 @@ public final class TabRuntime {
         // Never navigate an already-preloaded spare to a second URL (which would leave an unvisited site in Back
         // history). Discard it and start a clean spare (capped per command-bar session to avoid renderer churn).
         discardSpareBrowser()
-        guard sparePreloadReplacements < 2 else { return }
+        guard sparePreloadReplacements < 2 else {
+          sparePreloadBudgetExhausted = true
+          return
+        }
         sparePreloadReplacements += 1
       } else if existing.profile != profile || existing.handle.state.isCrashed || existing.preloadTainted {
         discardSpareBrowser()
@@ -921,6 +926,7 @@ public final class TabRuntime {
   public func disarmSpareBrowserAfterDelay(_ delay: Duration? = nil) {
     cancelPendingSpareArm()
     sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
     guard let spare = spareBrowser else { return }
     let wait = delay ?? (spare.preloadedURL != nil ? .seconds(4) : .seconds(3))
     spareDisarmTask?.cancel()
@@ -949,6 +955,7 @@ public final class TabRuntime {
       spareDisarmTask?.cancel()
       spareDisarmTask = nil
       sparePreloadReplacements = 0
+      sparePreloadBudgetExhausted = false
       return nil
     }
     if let preloaded = spare.preloadedURL {
@@ -960,6 +967,7 @@ public final class TabRuntime {
       spareDisarmTask?.cancel()
       spareDisarmTask = nil
       sparePreloadReplacements = 0
+      sparePreloadBudgetExhausted = false
       guard spare.profile == profile, !spare.handle.state.isCrashed, !spare.preloadTainted else {
         discardSpareBrowser()
         return nil
@@ -984,6 +992,7 @@ public final class TabRuntime {
     spareDisarmTask?.cancel()
     spareDisarmTask = nil
     sparePreloadReplacements = 0
+    sparePreloadBudgetExhausted = false
     guard spare.profile == profile, !spare.handle.state.isCrashed, !spare.preloadTainted else {
       discardSpareBrowser()
       return nil

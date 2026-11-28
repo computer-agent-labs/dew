@@ -89,25 +89,38 @@ final class CommandSystem {
       self.monitor.commandBarPresented()
       if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
       if (request.createLastTab || request.filter == nil), !request.isPrivate, !request.opensInMiniWindow,
-         let app = self.env.context as? AppState,
-         let ws = (request.workspaceID.flatMap { app.library.workspace(withID: $0) } ?? app.currentWorkspace),
-         !ws.isPrivate {
+         let app = self.env.context as? AppState {
         let inSide = request.modifiers?.contains(.side) == true
         let replaceTarget: BrowserTab? = {
           guard request.tabID != nil || request.modifiers?.contains(.here) == true else { return nil }
           let id = request.tabID ?? (inSide ? app.secondaryTabID : app.primaryTabID)
           return id.flatMap { app.findTab($0) }
         }()
-        // Never arm or preload over a tab that already has a live browser (Replace keeps its Back/Forward history).
-        let canArmForRequest = replaceTarget.map { !$0.isPrivate && app.runtime.browser(for: $0) == nil } ?? true
-        if canArmForRequest {
+        // Never arm or preload over a tab that already has a live browser (Replace keeps its Back/Forward history),
+        // an orphaned/applet tab with no workspace, or any private tab/workspace.
+        let armProfile: ProfileKind? = {
+          if let target = replaceTarget {
+            guard let targetWS = target.workspace, !targetWS.isPrivate, !app.runtime.isPrivate(target),
+                  app.runtime.browser(for: target) == nil else { return nil }
+            let profile = app.runtime.expectedProfile(for: target)
+            return profile.isIncognito ? nil : profile
+          }
+          let ws: Workspace? = if let pinnedID = request.workspaceID {
+            app.library.workspace(withID: pinnedID)
+          } else {
+            app.currentWorkspace
+          }
+          guard let ws, !ws.isPrivate else { return nil }
+          let profile = ws.profileKind(forPage: UUID())
+          return profile.isIncognito ? nil : profile
+        }()
+        if let profile = armProfile {
           let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: inSide)
           // Cmd+T arms right after the bar's first commit; Cmd+K/Space/Cmd+L-on-New-Page waits 150 ms so quick
           // open/Esc or tab-switch interactions pay 0 ms and 0 MB RAM while typing a URL gets a warm spare browser.
           let delay: Duration? = request.createLastTab ? nil : .milliseconds(150)
-          let targetPageID = replaceTarget?.id ?? UUID()
-          app.runtime.armSpareBrowser(for: ws.profileKind(forPage: targetPageID), preferredSize: size, after: delay)
-          self.watchModelForPreload(model, session: modalID, app: app, workspace: ws)
+          app.runtime.armSpareBrowser(for: profile, preferredSize: size, after: delay)
+          self.watchModelForPreload(model, session: modalID, app: app)
         }
       }
     }
@@ -195,9 +208,12 @@ final class CommandSystem {
   }
 
   private var commandPreloadTask: Task<Void, Never>?
+  private weak var commandPreloadModel: LazySearchModel?
   private var commandPreloadScheduler = CommandBarPreloadPolicy.SchedulerState()
 
   private func cancelCommandPreload() {
+    commandPreloadModel?.onHighlightOrOptionsChanged = nil
+    commandPreloadModel = nil
     commandPreloadTask?.cancel()
     commandPreloadTask = nil
     commandPreloadScheduler.reset()
@@ -207,28 +223,68 @@ final class CommandSystem {
     Int64(DispatchTime.now().uptimeNanoseconds / 1_000_000)
   }
 
+  private struct LivePreloadTarget {
+    let profile: ProfileKind
+    let targetTabHasLiveBrowser: Bool
+    let targetTabURL: URL?
+    let workspaceIsPrivate: Bool
+  }
+
+  /// Resolves the live target workspace, privacy, and Chromium profile fresh on every check so a workspace switch
+  /// while the bar is open or an unloaded applet/private page never sends speculative requests with the wrong cookies.
+  private static func resolveLivePreloadTarget(for model: LazySearchModel, app: AppState) -> LivePreloadTarget? {
+    if model.highlightedOptionReplacesCurrentTab {
+      guard let replaceTab = model.replaceTargetTabID.flatMap({ app.findTab($0) }),
+            let tabWS = replaceTab.workspace, !tabWS.isPrivate, !app.runtime.isPrivate(replaceTab) else { return nil }
+      let profile = app.runtime.expectedProfile(for: replaceTab)
+      guard !profile.isIncognito else { return nil }
+      return LivePreloadTarget(
+        profile: profile,
+        targetTabHasLiveBrowser: app.runtime.browser(for: replaceTab) != nil,
+        targetTabURL: replaceTab.url,
+        workspaceIsPrivate: tabWS.isPrivate
+      )
+    }
+    let liveWS: Workspace?
+    if let pinnedID = model.pinnedWorkspaceID {
+      liveWS = app.library.workspace(withID: pinnedID)
+    } else {
+      liveWS = app.currentWorkspace
+    }
+    guard let liveWS, !liveWS.isPrivate else { return nil }
+    let profile = liveWS.profileKind(forPage: UUID())
+    guard !profile.isIncognito else { return nil }
+    return LivePreloadTarget(
+      profile: profile,
+      targetTabHasLiveBrowser: true,
+      targetTabURL: nil,
+      workspaceIsPrivate: liveWS.isPrivate
+    )
+  }
+
   /// Watches Lazy Search's highlighted match with a confidence-tiered, non-resetting debounce and preloads
   /// high-confidence `https://` destinations into `TabRuntime`'s hidden muted spare browser.
-  private func watchModelForPreload(_ model: LazySearchModel, session: UUID, app: AppState, workspace: Workspace) {
+  private func watchModelForPreload(_ model: LazySearchModel, session: UUID, app: AppState) {
     cancelCommandPreload()
-    let schedule: @MainActor () -> Void = { [weak self, weak model, weak app, weak workspace] in
-      guard let self, let model, let app, let workspace else { return }
-      guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else {
-        self.cancelCommandPreload()
-        return
+    commandPreloadModel = model
+    let schedule: @MainActor () -> Void = { [weak self, weak model, weak app] in
+      guard let self, let model, let app else { return }
+      // Never cancel a newer bar session's pending task if a retained previous model invokes this callback.
+      guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else { return }
+      let target = Self.resolveLivePreloadTarget(for: model, app: app)
+      let plan: CommandBarPreloadPolicy.PreloadPlan? = target.flatMap { t in
+        CommandBarPreloadPolicy.plan(
+          for: model,
+          preloadEnabled: app.preferences.preloadTopSites,
+          targetWorkspaceIsPrivate: t.workspaceIsPrivate,
+          targetTabHasLiveBrowser: t.targetTabHasLiveBrowser,
+          targetTabURL: t.targetTabURL
+        )
       }
-      let replaceTab = model.openHere ? model.replaceTargetTabID.flatMap { app.findTab($0) } : nil
-      let targetTabHasLiveBrowser = replaceTab.map { app.runtime.browser(for: $0) != nil } ?? true
-      let targetWorkspace = replaceTab?.workspace ?? workspace
-      let plan = CommandBarPreloadPolicy.plan(
-        for: model,
-        preloadEnabled: app.preferences.preloadTopSites,
-        targetWorkspaceIsPrivate: targetWorkspace.isPrivate,
-        targetTabHasLiveBrowser: targetTabHasLiveBrowser,
-        targetTabURL: replaceTab?.url
-      )
-      let profile = targetWorkspace.profileKind(forPage: replaceTab?.id ?? UUID())
-      let alreadyPreloading = plan.map { app.runtime.isPreloadingSpare(matching: $0.url, for: profile) } ?? false
+      let alreadyPreloading: Bool = {
+        guard let plan, let target else { return false }
+        return app.runtime.isPreloadingSpare(matching: plan.url, for: target.profile)
+      }()
       let action = self.commandPreloadScheduler.update(plan: plan, alreadyPreloadingMatch: alreadyPreloading,
                                                        nowMs: Self.monotonicMilliseconds())
       switch action {
@@ -237,27 +293,24 @@ final class CommandSystem {
         self.commandPreloadTask = nil
       case .keepExisting:
         return
-      case let .schedule(url, key, waitMs):
+      case let .schedule(_, key, waitMs):
         self.commandPreloadTask?.cancel()
-        self.commandPreloadTask = Task { @MainActor [weak self, weak model, weak app, weak workspace] in
+        self.commandPreloadTask = Task { @MainActor [weak self, weak model, weak app] in
           if waitMs > 0 { try? await Task.sleep(for: .milliseconds(waitMs)) }
-          guard !Task.isCancelled, let self, let model, let app, let workspace else { return }
+          guard !Task.isCancelled, let self else { return }
           self.commandPreloadScheduler.markFired(key: key)
+          guard let model, let app else { return }
           guard self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else { return }
-          let liveReplaceTab = model.openHere ? model.replaceTargetTabID.flatMap { app.findTab($0) } : nil
-          let liveHasBrowser = liveReplaceTab.map { app.runtime.browser(for: $0) != nil } ?? true
-          let liveWorkspace = liveReplaceTab?.workspace ?? workspace
+          guard let liveTarget = Self.resolveLivePreloadTarget(for: model, app: app) else { return }
           guard let confirmed = CommandBarPreloadPolicy.plan(
             for: model,
             preloadEnabled: app.preferences.preloadTopSites,
-            targetWorkspaceIsPrivate: liveWorkspace.isPrivate,
-            targetTabHasLiveBrowser: liveHasBrowser,
-            targetTabURL: liveReplaceTab?.url
+            targetWorkspaceIsPrivate: liveTarget.workspaceIsPrivate,
+            targetTabHasLiveBrowser: liveTarget.targetTabHasLiveBrowser,
+            targetTabURL: liveTarget.targetTabURL
           ), confirmed.key == key else { return }
           let size = app.services.preferredBrowserSizeForNewPage(in: app, inSide: model.openInSide)
-          app.runtime.preloadInSpareBrowser(url: url,
-                                            for: liveWorkspace.profileKind(forPage: liveReplaceTab?.id ?? UUID()),
-                                            preferredSize: size)
+          app.runtime.preloadInSpareBrowser(url: confirmed.url, for: liveTarget.profile, preferredSize: size)
         }
       }
     }
