@@ -310,7 +310,12 @@ extension UISuites {
       // The side page's widths while its pane moves, sampled every few milliseconds: one layout each way, at the grow's
       // start and at the give-back's end. A page resized on the way (in steps) held the window's frames until it had
       // drawn, and just after its alert it's busy: the give-back showed its start, one frame and its end.
-      final class Widths { var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = []; var shadow: [Float] = [] }
+      final class Widths {
+        var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = []; var shadow: [Float] = []
+        /// Each sample as drawn and as laid out, with the motions on the page's and the pane's layers: attached when the
+        /// page wasn't still, so a failure comes with its frames.
+        var frames: [String] = []
+      }
       // The side card's shadow as drawn, where a `SideCardShadowView` hosts it (-1 without one: the app's shadow
       // doesn't fall on the main card). Found once, by its class's name; walking the window's views every sample kept
       // the main thread from going idle, and the panel's grow waits for that.
@@ -335,6 +340,14 @@ extension UISuites {
             widths.shadow.append(sideShadowOpacity())
             widths.minXs.append(shown.minX)
             widths.maxXs.append(shown.maxX)
+            if let pane = side.view.superview {
+              let paneShown = pane.layer.map { ($0.presentation() ?? $0).frame }.map(NSStringFromRect) ?? "-"
+              let keys = { (v: NSView) in (v.layer?.animationKeys() ?? []).joined(separator: ",") }
+              widths.frames.append(String(format: "%7.1f ms  page shown %.1f…%.1f, laid out %@; pane laid out %@, shown %@; motions page [%@] pane [%@]",
+                                          (CACurrentMediaTime() - start) * 1000, shown.minX, shown.maxX,
+                                          NSStringFromRect(side.view.convert(side.view.bounds, to: nil)),
+                                          NSStringFromRect(pane.convert(pane.bounds, to: nil)), paneShown, keys(side.view), keys(pane)))
+            }
             let w = side.view.frame.width
             // Over a point: a spring that stops a fraction short of its end is fitted there by the settle pass, then
             // once more when the layout lands on the end (the shared hold's, not this motion's).
@@ -382,6 +395,7 @@ extension UISuites {
           ctx.expect((grow.shadow.min() ?? 1) < 0.05, "the side card's shadow is hidden while the pane grows", "\(grow.shadow.min() ?? -1)")
           ctx.expect(sideShadowOpacity() == 1, "the side card's shadow is back once it has landed", "\(sideShadowOpacity())")
         }
+        if !(still(grow.minXs) && still(grow.maxXs)) { _ = ctx.attach(Data(grow.frames.joined(separator: "\n").utf8), name: "grow-frames.txt") }
         ctx.expect(still(grow.minXs) && still(grow.maxXs), "the side page stayed where it was on screen as the pane grew",
                    "left \(grow.minXs.min() ?? 0)…\(grow.minXs.max() ?? 0), right \(grow.maxXs.min() ?? 0)…\(grow.maxXs.max() ?? 0)")
         ctx.expect(abs(side.view.frame.width - narrow) < 0.5, "the side page is at its narrow width", "\(side.view.frame.width), was \(narrow)")
@@ -400,6 +414,7 @@ extension UISuites {
         try await ctx.waitUntil("closed, the person's width is back", timeout: 4) { !alertUp() && atPersonsWidth() }
         await givingBack.value
         ctx.expect(back.seen.count == 1, "the side page kept its size as the pane gave back", "\(back.seen)")
+        if !(still(back.minXs) && still(back.maxXs)) { _ = ctx.attach(Data(back.frames.joined(separator: "\n").utf8), name: "give-back-frames.txt") }
         ctx.expect(still(back.minXs) && still(back.maxXs), "the side page stayed where it was on screen as the pane gave back",
                    "left \(back.minXs.min() ?? 0)…\(back.minXs.max() ?? 0), right \(back.maxXs.min() ?? 0)…\(back.maxXs.max() ?? 0)")
         ctx.expect(abs(side.view.frame.width - container.currentPageSize.width) < 0.5, "given back, the side page fits its pane exactly",
