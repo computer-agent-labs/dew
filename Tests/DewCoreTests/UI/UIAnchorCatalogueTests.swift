@@ -141,7 +141,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   static let rowsWithoutSetting: [String: String] = [
     // Rows named in code, not by a literal, by their file: the same name in another file is checked like any row.
     "DewAgentPreferencesView.swift: feature.title": "the AI features' switches: ai-<feature> settings, by UIAnchors.place(for:)",
-    "ShortcutsRemappingView.swift: searchFromAnyAppTitle": "Search from any app (search-from-any-app), its title naming the keys",
+    "ShortcutsRemappingView.swift: searchFromAnyAppTitle": "Search from anywhere (search-from-any-app), its title naming the keys",
     "LinkRulesSection.swift: LinkPreviewMode.settingTitle": "Preview in the mini-window first (link-preview), on Pages & Links and in Waypoints' footer",
     "SettingsDefaultPicker.swift: title": "SettingsDefaultPicker's own picker: its callers' rows are checked",
     "AdvancedPreferencesView.swift: row.title": "Advanced's agent connections (an app per row): agents' access, the person's",

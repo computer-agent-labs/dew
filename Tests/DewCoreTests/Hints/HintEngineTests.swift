@@ -42,7 +42,7 @@ final class HintEngineTests: XCTestCase {
     }
 
     /// Uses Dew for `seconds` (something every minute), so active time passes.
-    /// Back from another app, and a New Page right after: the moment for "Lazy Search from any app".
+    /// Back from another app, and a New Page right after: the moment for "Lazy Search from anywhere".
     mutating func comeBackAndOpenANewPage(after seconds: TimeInterval = 5) {
       send(.signal(.cameBackToDew), after: seconds)
       send(.signal(.newPageOpened), after: 2)
@@ -1121,7 +1121,7 @@ final class HintEngineTests: XCTestCase {
 
   // MARK: - The crucial ones' safety net
 
-  /// The crucial hints show within the first hours of use even when their moment never came: Lazy Search from any app
+  /// The crucial hints show within the first hours of use even when their moment never came: Lazy Search from anywhere
   /// by half an hour, Create menu by 45 min, Clear by two hours, Overview by three hours.
   func testTheCrucialHintsShowWithinTheFirstHoursOfUse() {
     var rig = toured(nets: true)

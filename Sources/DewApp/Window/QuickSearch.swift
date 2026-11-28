@@ -4,10 +4,11 @@ import DewCore
 import Observation
 
 /// ⌥⌘N from any other app: Lazy Search alone, floating over that app
-/// (`QuickSearchPanel`). A system hot key, registered while Dew isn't the active app: inside Dew ⌥⌘N stays New Window,
-/// the command system's. AppKit makes Dew active a moment after macOS puts it in front, so the hot key can still be
-/// registered with Dew in front: a press goes by the app macOS has in front (`ShortcutStore.searchFromAnyAppPress`), and
-/// with Dew there it runs what the keys do inside Dew. Its keys are the "Search from any app" command's (remappable), and
+/// (`QuickSearchPanel`). A system hot key, registered while Dew isn't the active app: inside Dew the same keys are the
+/// Search from anywhere command's, as any command's (the window's Lazy Search). AppKit makes Dew
+/// active a moment after macOS puts it in front, so the hot key can still be registered with Dew in front: a press goes
+/// by the app macOS has in front (`ShortcutStore.searchFromAnyAppPress`), and with Dew there it runs what the keys do
+/// inside Dew, once AppKit has made it active (`runOnceActive`). Its keys are the "Search from anywhere" command's (remappable), and
 /// Preferences › Shortcuts turns it off (`ShortcutStore.searchFromAnyAppShortcut`), read each time
 /// Dew leaves the front, and again when they change meanwhile (live sync). Not in test runs: the test app would take the
 /// key from the Dew running next to it. A dev copy starts with the switch off (`AppDelegate`), on
@@ -18,7 +19,7 @@ final class QuickSearchHotKey {
   nonisolated static let signature: OSType = 0x4477_5153  // "DwQS"
   static var isEnabled: Bool { !TestLaunch.isAutomated() }
 
-  /// The open data's shortcuts (another after an account switch); its "Search from any app" keys, nil when off.
+  /// The open data's shortcuts (another after an account switch); its "Search from anywhere" keys, nil when off.
   private let store: @MainActor () -> ShortcutStore?
   private func shortcut() -> Shortcut? { store()?.searchFromAnyAppShortcut }
   private let action: @MainActor () -> Void
@@ -31,7 +32,7 @@ final class QuickSearchHotKey {
   private let translator = SystemKeyTranslator()
   private var layoutObserver: ImmediateDistributedObserver?
 
-  /// - Parameter store: the open data's shortcuts, whose "Search from any app" keys the hot key is.
+  /// - Parameter store: the open data's shortcuts, whose "Search from anywhere" keys the hot key is.
   /// - Parameter runInApp: runs Dew's command for the keys (a press with Dew in front).
   init(store: @escaping @MainActor () -> ShortcutStore?, runInApp: @escaping @MainActor (CommandID) -> Void,
        action: @escaping @MainActor () -> Void) {
@@ -92,15 +93,16 @@ final class QuickSearchHotKey {
   }
 
   /// The key code of the key printing the shortcut's character on the active layout (`keyCode`, as the shortcut system
-  /// matches keys: ⌥⌘N is the key labelled N on Dvorak), and Carbon's modifier flags. Nil for a shortcut without a
-  /// modifier (a bare key can't be taken from every app), or one no key types.
+  /// matches keys: ⌥⌘N is the key labelled N on Dvorak), and Carbon's modifier flags. Nil for keys other apps can't give
+  /// up (`ShortcutStore.systemWideProblem`: a hot key takes its keys from every app, so J alone could no longer be
+  /// typed anywhere), or one no key types.
   static func carbonKeys(_ shortcut: Shortcut, keyCode: (Shortcut) -> UInt16?) -> (code: UInt32, modifiers: UInt32)? {
+    guard ShortcutStore.systemWideProblem(shortcut, glyphs: "") == nil else { return nil }
     var modifiers: UInt32 = 0
     if shortcut.modifiers.contains(.command) { modifiers |= UInt32(cmdKey) }
     if shortcut.modifiers.contains(.option) { modifiers |= UInt32(optionKey) }
     if shortcut.modifiers.contains(.control) { modifiers |= UInt32(controlKey) }
     if shortcut.modifiers.contains(.shift) { modifiers |= UInt32(shiftKey) }
-    guard modifiers & UInt32(cmdKey | optionKey | controlKey) != 0 else { return nil }
     let special: [ShortcutKey: Int] = [.upArrow: kVK_UpArrow, .downArrow: kVK_DownArrow, .leftArrow: kVK_LeftArrow, .rightArrow: kVK_RightArrow,
                                        .space: kVK_Space, .return: kVK_Return, .tab: kVK_Tab, .escape: kVK_Escape, .delete: kVK_Delete]
     if let code = special[shortcut.key] { return (UInt32(code), modifiers) }
@@ -117,9 +119,40 @@ final class QuickSearchHotKey {
   fileprivate func pressed() {
     switch store()?.searchFromAnyAppPress(dewInFront: MiniWindowRegistry.inFront, dewActive: NSApp.isActive) {
     case .search: action()
-    case .inApp(let id): runInApp(id)
+    case .inApp(let id): NSApp.isActive ? runInApp(id) : runOnceActive(id)
     case .nothing, nil: break
     }
+  }
+
+  /// The press inside Dew, before AppKit has made it active: no window is key yet, so the command can't tell which of
+  /// Dew's windows is in front (a mini-window: the floating bar; a browser window: its own Lazy Search), and a bar shown
+  /// now closed again as activation took the keyboard. It runs once Dew is active (the window it gave the keyboard to
+  /// is key by the next turn). Not active a second later, it's dropped: run then it would show the wrong thing (the
+  /// main window's search over a mini-window, or behind the app the person went to); a dropped press costs a second.
+  private var pendingInApp: (id: CommandID, press: Int)?
+  private var presses = 0
+  private var activeObserver: NSObjectProtocol?
+
+  private func runOnceActive(_ id: CommandID) {
+    presses += 1
+    let press = presses
+    pendingInApp = (id, press)
+    if activeObserver == nil {
+      activeObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+        DispatchQueue.main.async { MainActor.assumeIsolated { self?.runPending(press: nil) } }
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in MainActor.assumeIsolated { self?.runPending(press: press) } }
+  }
+
+  /// Runs the press waiting, if any, once Dew is active (`press`: only that one, the timeout's; dropped if Dew isn't).
+  private func runPending(press: Int?) {
+    guard let pending = pendingInApp, press == nil || press == pending.press else { return }
+    pendingInApp = nil
+    if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
+    activeObserver = nil
+    if NSApp.isActive { runInApp(pending.id) }
   }
 }
 

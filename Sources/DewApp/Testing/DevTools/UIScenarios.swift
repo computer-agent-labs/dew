@@ -86,6 +86,8 @@ enum UIScenarios {
   static var overviewExtra: [Workspace] = []
   /// Expert Mode before `keycapscheatsheet*` turned it on (their reset puts it back).
   static var expertModeBefore: Bool?
+  /// The remaps before an anywhere… scenario changed them (Delete workspace on ⌥⌘N).
+  static var remapsBefore: [String: [Shortcut]]?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
   static var sidebarWidthBefore: CGFloat?
   /// The workspace `extghostswitch` left (its reset goes back).
@@ -231,6 +233,20 @@ enum UIScenarios {
     for character in text { postKey(String(character), window: target) }
   }
 
+  /// Settings › Shortcuts scrolled until `id`'s row is in sight (the list is lazy: rows further down aren't there yet).
+  @MainActor
+  static func scrollShortcuts(to id: CommandID, window: NSWindow) async {
+    guard let list = UIAnchors.frame("preferences.shortcuts.list", in: window) else { return }
+    @MainActor func inSight() -> Bool {
+      UIAnchors.frame("preferences.shortcuts.row.\(id.rawValue)", in: window).map { list.insetBy(dx: -1, dy: 1).contains($0) } ?? false
+    }
+    // As the E2E specs scroll it (scroll events at the list), which reach a background Dew's list.
+    for _ in 0..<60 where !inSight() {
+      await E2EInput.smoothScroll(dy: -(list.height / 3), at: NSPoint(x: list.midX, y: list.midY), in: window, duration: 0.15)
+      try? await Task.sleep(for: .milliseconds(100))
+    }
+  }
+
   /// Puts `text` in `field` as typing would: the field takes the focus and its editor inserts the text (its delegate
   /// sees the change). Posted keys into the key window when there is no field.
   @MainActor
@@ -276,7 +292,7 @@ enum UIScenarios {
 
   enum Scenario: String, CaseIterable {
     case main, themed, hover, split, floating, drag, error, popup, popupdark, toast, toasts, toastshover, toastsdark, toastkeys, toastkeysdark, savefailed, savefaileddark, sidehome, sidehomedark, keycapsprefs, keycapsprefsdark, keycapscheatsheet,
-      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
+      keycapscheatsheetdark, keycapscommands, keycapscommandsdark, anywhereclash, anywhereclashdark, anywhererefused, anywhererefuseddark, find, newpage, dark, confirm, downloads, flaggeddownload, quitdownloads, extensions, extensionsempty, extensionsscroll, miniwindow, minilinktip,
       wsicon, wssettings, wssettingsunlisted, wssettingsnoneon, wsrename, wsiconanim, rename, rowiconframes, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, cheatsheetscrolled, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps, setupardia, setupdia, setupprofiles,
       solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark, extghost,
@@ -851,6 +867,32 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(900))
           // The bar's own field (it isn't in the main window's views): text put in its editor, as typing does.
           UIScenarios.insertText("window", into: CommandBarFieldRegistry.field, window: window)
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+      case .anywhereclash, .anywhereclashdark, .anywhererefused, .anywhererefuseddark:
+        // Search from anywhere (⌥⌘N) as an ordinary command: it and Delete workspace on ⌃⌥K clash, and
+        // Search from anywhere's recorder with J pressed says why it can't be its key (`<name>-popover0.png`). The same
+        // steps on main make the before: no clash there, and no word on J.
+        if [.anywhereclashdark, .anywhererefuseddark].contains(self) {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        guard let env = app.commandSystem?.env else { break }
+        UIScenarios.remapsBefore = env.settings.settings.remappedCommands
+        env.modals.present(.accountPreferences(.shortcuts))
+        try? await Task.sleep(for: .milliseconds(600))
+        if self == .anywhereclash || self == .anywhereclashdark {
+          // Keys no other command has, so main (where New Window was ⌥⌘N) shows Search from anywhere clashing with nothing.
+          let keys = Shortcut("k", [.control, .option])
+          env.shortcuts.setShortcuts([keys], for: .searchFromAnyApp)
+          env.shortcuts.setShortcuts([keys], for: .deleteWorkspace)
+          await UIScenarios.scrollShortcuts(to: .deleteWorkspace, window: window)
+        } else {
+          await UIScenarios.scrollShortcuts(to: .searchFromAnyApp, window: window)
+          try? await Task.sleep(for: .milliseconds(600))
+          env.keyboard.recording = (.searchFromAnyApp, Shortcut("n", [.command, .option]))
+          try? await Task.sleep(for: .milliseconds(500))
+          env.keyboard.recordingRefused = Shortcut("j")
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .cheatsheetscrolled:
@@ -2384,6 +2426,16 @@ enum UIScenarios {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
+      case .anywhereclash, .anywhereclashdark, .anywhererefused, .anywhererefuseddark:
+        if let env = app.commandSystem?.env {
+          env.keyboard.recording = nil
+          env.modals.dismiss()
+          if let before = UIScenarios.remapsBefore { env.settings.settings.remappedCommands = before }
+          env.shortcuts.rebuild()
+        }
+        UIScenarios.remapsBefore = nil
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .dark:
         app.preferences.colorScheme = .magic
         app.updatePalette()

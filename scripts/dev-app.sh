@@ -51,7 +51,7 @@
 #                  otherwise. App args `--dew-glass=…` pick its arm (MaxGlass.swift). `--max-glass` is its old name.
 #   --sigmaos-offer  offer "Bring over your SigmaOS data?" as the real app does. Dev copies never do otherwise: it
 #                  would copy this Mac's real SigmaOS workspaces, history and logins into the dev profile.
-#   --search-from-any-app  start with "Search from any app" on (⌥⌘N from another app, a system-wide key). Dev copies
+#   --search-from-any-app  start with "Search from anywhere" on (⌥⌘N from another app, a system-wide key). Dev copies
 #                  start with it off (Settings › Shortcuts turns it on): macOS gives the key to every app that asks, so a
 #                  copy would take ⌥⌘N from the Dew in front.
 #   --real-profile the copy to hand someone who asks for "the app to test": this build on a snapshot of the

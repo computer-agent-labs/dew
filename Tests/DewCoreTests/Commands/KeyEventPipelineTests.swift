@@ -341,6 +341,52 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(pipeline.handleKeyDown(down("n", [.shift, .command]), snapshot: page), .passThrough)
   }
 
+  /// ⌥⌘N inside Dew is Search from anywhere in both styles, an ordinary command: the window's own Lazy Search, closed by
+  /// a second press; ⌘N is New Window.
+  func testOptionCommandNIsLazySearchAndCommandNANewWindowInBothStyles() {
+    // Before the page or after it passes on the key (the style's own order): run either way.
+    func run(_ character: Character, _ flags: NSEvent.ModifierFlags, _ snapshot: KeyboardFocusSnapshot, _ what: String) {
+      let key = down(character, flags)
+      let dispatch = pipeline.handleKeyDown(key, snapshot: snapshot)
+      if dispatch == .passThrough { XCTAssertTrue(pipeline.handleUnconsumedKeyDown(key, snapshot: snapshot), what) }
+      else { XCTAssertEqual(dispatch, .consume, what) }
+      _ = pipeline.handleKeyUp(up(character, flags), snapshot: snapshot)
+    }
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      for snapshot in [appChrome, page] {
+        let what = "\(mode), page: \(snapshot == page)"
+        run("n", [.option, .command], snapshot, what)
+        XCTAssertEqual(env.lastExecutedCommandID, .searchFromAnyApp, what)
+        XCTAssertEqual(env.modals.modal?.isLazySearch, true, "the window's Lazy Search (\(what))")
+        XCTAssertEqual(env.modals.modal?.isQuickSearch, false, "not the bar over other apps (\(what))")
+        // Pressed again with Lazy Search's own field taking the keys (where the keys go on to the menus): it closes.
+        run("n", [.option, .command], KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: true)), what)
+        XCTAssertNil(env.modals.modal, "a second press in its field closes it (\(what))")
+        run("n", [.option, .command], snapshot, what)
+        XCTAssertEqual(env.modals.modal?.isLazySearch, true, what)
+        run("n", [.option, .command], snapshot, what)
+        XCTAssertNil(env.modals.modal, "a second press closes it (\(what))")
+        let windows = context.log.filter { $0.hasPrefix("openNewWindow") }.count
+        run("n", .command, snapshot, what)
+        XCTAssertEqual(env.lastExecutedCommandID, .newWindow, what)
+        XCTAssertEqual(context.log.filter { $0.hasPrefix("openNewWindow") }.count, windows + 1, what)
+      }
+    }
+    XCTAssertFalse(context.log.contains("showQuickSearch"))
+    // In a mini-window (its page popped out), which has no Lazy Search of its own: the floating bar over it.
+    let mini = context.tabs[1].id
+    context.tabs[1].isPoppedOut = true
+    context.miniWindowTabID = mini
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      env.setMappingMode(mode)
+      let shown = context.log.filter { $0 == "showQuickSearch" }.count
+      run("n", [.option, .command], KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary)), "\(mode), mini-window")
+      XCTAssertEqual(context.log.filter { $0 == "showQuickSearch" }.count, shown + 1, "the floating bar (\(mode))")
+      XCTAssertNotEqual(env.modals.modal?.isLazySearch, true, "not the browser window's Lazy Search (\(mode))")
+    }
+  }
+
   /// What a key handed to the page becomes if the page passes on it, without running it: the keyboard monitor holds the
   /// keys typed after ⌘L until then (they're meant for the command bar).
   func testSecondPassCommandNamesTheCommandWithoutRunningIt() {
@@ -695,13 +741,32 @@ final class KeyEventPipelineTests: XCTestCase {
       XCTAssertEqual(pipeline.handleKeyDown(down("q", flags), snapshot: page), .consume)
       XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), before, "\(flags)")
       XCTAssertEqual(env.keyboard.recording?.id, .renameMainPage, "still recording")
-      XCTAssertNotNil(env.keyboard.recordingRefused.flatMap(env.shortcuts.refusal), "the popover says why")
+      XCTAssertNotNil(env.keyboard.recordingRefused.flatMap { env.shortcuts.refusal($0, for: .renameMainPage) }, "the popover says why")
       XCTAssertNil(env.modals.modal, "no quit prompt")
     }
     XCTAssertEqual(pipeline.handleKeyDown(down("y", [.command, .option]), snapshot: page), .consume)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("y", [.command, .option])])
     XCTAssertNil(env.keyboard.recording)
     XCTAssertNil(env.keyboard.recordingRefused)
+  }
+
+  /// Search from anywhere's recording refuses keys other apps couldn't keep (no ⌘, ⌥ or ⌃: a hot key takes its keys from
+  /// every app), says why and goes on; the same keys record for any other command.
+  func testRecordingSearchFromAnywhereRefusesKeysOtherAppsNeed() {
+    let anywhere = Shortcut("n", [.command, .option])
+    for (character, flags) in [("j", NSEvent.ModifierFlags()), ("k", .shift)] as [(Character, NSEvent.ModifierFlags)] {
+      env.keyboard.recording = (.searchFromAnyApp, anywhere)
+      XCTAssertEqual(pipeline.handleKeyDown(down(character, flags), snapshot: appChrome), .consume)
+      XCTAssertEqual(env.shortcuts.shortcuts(for: .searchFromAnyApp), [anywhere], "\(character)")
+      XCTAssertEqual(env.keyboard.recording?.id, .searchFromAnyApp, "still recording")
+      XCTAssertEqual(env.keyboard.recordingRefused.flatMap { env.shortcuts.refusal($0, for: .searchFromAnyApp) },
+                     "Add ⌘, ⌥ or ⌃, so other apps keep their keys.", "the popover says why")
+    }
+    XCTAssertEqual(pipeline.handleKeyDown(down("l", .option), snapshot: appChrome), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .searchFromAnyApp), [Shortcut("l", .option)], "⌥L records")
+    env.keyboard.recording = (.renameMainPage, nil)
+    XCTAssertEqual(pipeline.handleKeyDown(down("j"), snapshot: appChrome), .consume)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .renameMainPage), [Shortcut("j")], "J records for another command")
   }
 
   // Real layouts (Dvorak, AZERTY, QWERTZ, Russian…): `KeyboardLayoutTests`.

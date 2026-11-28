@@ -403,11 +403,11 @@ final class KeyboardLayoutTests: XCTestCase {
     let n = try rig("com.apple.keylayout.French")
     var chances: [HintEvent] = []
     n.env.hints.sink = { chances.append($0) }
-    _ = press(n, "n", .command)
+    _ = press(n, "n", [.command, .shift])
     let command = try XCTUnwrap(n.env.lastExecutedCommandID)
     XCTAssertTrue(chances.contains(.shortcutChance(command, classic: true)), "\(chances)")
     XCTAssertTrue(chances.contains(.command(command, via: .classicKey)), "the classic key isn't the Dew way: \(chances)")
-    XCTAssertEqual(n.env.shortcuts.displayShortcut(for: command), Shortcut("w"), "what the hint will name")
+    XCTAssertEqual(n.env.shortcuts.displayShortcut(for: command), Shortcut("w", .shift), "what the hint will name")
   }
 
   /// Without ⌘ macOS moves nothing: a single key or ⇧ shortcut on a character the layout types with ⇧ is typing that
@@ -554,7 +554,7 @@ final class KeyboardLayoutTests: XCTestCase {
     }
   }
 
-  /// "Search from any app" is a system hot key, registered by key code: the key printing its character on the active
+  /// "Search from anywhere" is a system hot key, registered by key code: the key printing its character on the active
   /// layout, as inside Dew (⌥⌘N is the key labelled N on Dvorak).
   func testSystemHotKeysAreOnTheKeyPrintingTheirCharacter() throws {
     let optionCommandN = Shortcut("n", [.command, .option])

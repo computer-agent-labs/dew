@@ -385,7 +385,7 @@ final class HintSystem {
           if name == NSApplication.didBecomeActiveNotification {
             self.lookForTour()
             // Back from another app (not Dew's own launch, nor a `dew` command bringing it forward): the moment for
-            // "Lazy Search from any app".
+            // "Lazy Search from anywhere".
             if self.awayFromDew {
               self.awayFromDew = false
               self.services?.actions.hints.signal(.cameBackToDew)
@@ -1313,7 +1313,7 @@ final class HintSystem {
   /// Start timestamp of the current Tips session (advances after 30 min of inactivity).
   var currentSessionID: Date? { engine.ledger.sessionStartedAt }
 
-  /// Search from any app (⌥⌘N) strip shown once per session on a 2nd+ external Mini Window.
+  /// Search from anywhere (⌥⌘N) strip shown once per session on a 2nd+ external Mini Window.
   func miniWindowSearchTip() -> HintCardModel? {
     _ = contextualRevision
     guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning,
@@ -1321,7 +1321,7 @@ final class HintSystem {
     return contextualModel(.lazyAnywhere)
   }
 
-  /// Retires a contextual tip (Site Search, Hindsight, or Mini Window Search from any app) directly in the persisted ledger.
+  /// Retires a contextual tip (Site Search, Hindsight, or Mini Window Search from anywhere) directly in the persisted ledger.
   func retireContextualTip(_ id: HintID, mastered: Bool) {
     guard isEnabled, !stopped else { return }
     perform(engine.retireDirect(id, why: mastered ? .mastered : .gotIt, now: now))

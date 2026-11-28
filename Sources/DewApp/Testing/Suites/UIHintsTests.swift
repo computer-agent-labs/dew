@@ -569,8 +569,6 @@ extension UISuites {
       }
     }
 
-    // Saving a page brings Shelves in the sidebar footer right then; coming back to Dew and opening a new page brings
-    // "Search from any app" in the sidebar footer, and using it once retires it.
     s.test("tips: zz shots, the floating tip card and a notification toast in light and dark (the needs-you cards' references)",
            requires: [.shellDriver, .fixtures]) { ctx in
       // Ref 1, a real floating tip card as the hint presenter shows it; Ref 2, a real toast; both
@@ -598,7 +596,9 @@ extension UISuites {
       }
     }
 
-    s.test("tips: Shelves and Search from any app show in the sidebar footer right then, and doing them retires each",
+    // Saving a page brings Shelves in the sidebar footer right then; coming back to Dew and opening a new page brings
+    // "Search from anywhere" in the sidebar footer, and using it once retires it.
+    s.test("tips: Shelves and Search from anywhere show in the sidebar footer right then, and doing them retires each",
            requires: [.shellDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
@@ -616,7 +616,7 @@ extension UISuites {
         try await wait(ctx, hints, "the footer strip goes", timeout: 6) { hints.footerCard == nil }
       }
 
-      try await ctx.step("back from another app: Search from any app in the sidebar footer") {
+      try await ctx.step("back from another app: Search from anywhere in the sidebar footer") {
         hints.advance(by: 11 * 60, using: true)
         if let window = app.window, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
         hints.send(.signal(.cameBackToDew))
@@ -625,8 +625,8 @@ extension UISuites {
         ctx.expect(hints.openChances.contains(.lazyAnywhere), "a chance at a New Page right after coming back", "\(hints.openChances)")
         hints.advance(by: 2)
         let tip = try ctx.unwrap(hints.footerCard, "the footer tip (busy: \(HintText.names(of: hints.busyNow())))")
-        ctx.expectEqual(tip.hint, .lazyAnywhere, "Lazy Search from any app")
-        ctx.expectEqual(tip.title, "Search from any app", "its title")
+        ctx.expectEqual(tip.hint, .lazyAnywhere, "Lazy Search from anywhere")
+        ctx.expectEqual(tip.title, "Search from anywhere", "its title")
         ctx.expectEqual(tip.keys, app.keycaps(.searchFromAnyApp), "the system-wide key as it is now")
         ctx.expect(!tip.keys.isEmpty, "and it has one", "\(tip.keys)")
         ctx.capture(w, "tips lazy anywhere footer")
