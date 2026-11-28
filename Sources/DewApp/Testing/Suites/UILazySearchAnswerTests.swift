@@ -10,7 +10,7 @@ import DewCore
 /// both.
 extension UISuites {
   func addLazySearchAnswerTests(_ s: E2ESuite) {
-    s.test("lazy search: a sum and a conversion are answered over the bar, and ⌘C or a click copies the answer",
+    s.test("lazy search: a sum and a conversion are answered over the bar, and ⌘C copies the answer",
            timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -59,18 +59,15 @@ extension UISuites {
           app.colorScheme = previousScheme
         }
 
+        // ⌘C copies the sum's answer (a click on one: `a click on the answer copies it and closes the bar`, in front).
+        guard i == 0 else { continue }
         NSPasteboard.general.clearContents()
-        if i == 0 {
-          // ⌘C: nothing is selected in the field (only the caret), so the answer is copied.
-          if real {
-            ctx.log("⌘C pressed (real key)")
-            await E2EInput.press("c", modifiers: .command, in: w)
-          } else {
-            ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
-            ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
-          }
+        // Nothing is selected in the field (only the caret), so the answer is copied.
+        if real {
+          ctx.log("⌘C pressed (real key)")
+          await E2EInput.press("c", modifiers: .command, in: w)
         } else {
-          // What a click on the answer runs (the click itself: `a click on the answer copies it`, with Dew in front).
+          ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
           ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
         }
         try await ctx.waitUntil("\(text): the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
