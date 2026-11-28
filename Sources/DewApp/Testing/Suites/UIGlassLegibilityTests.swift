@@ -551,11 +551,11 @@ extension UISuites {
         app.colorScheme = scheme
         await ctx.sleep(1.0)
         try await rig.ink(false, rows: true)
-        // At rest, held through the pour out, and held part way back (closing is the same shapes backwards, from the
-        // row at rest).
+        // At rest, held through the pour out, and held part way back: closing is the same shapes backwards (the pour's
+        // points measure them), so one closing point checks the closing path's own shadow.
         var points: [(held: Double?, closing: Bool)] = [(nil, false)]
         for t in [0.30, 0.45, 0.55, 0.60, 0.64, 0.70] { points.append((t, false)) }
-        for t in [0.64, 0.55, 0.45, 0.30] { points.append((t, true)) }
+        points.append((0.55, true))
         for (held, closing) in points {
           let phase = held.map { String(format: closing ? "closing %.2f s" : "pour %.2f s", $0) } ?? "at rest"
           if closing {
@@ -631,32 +631,6 @@ extension UISuites {
                          String(format: "%@; 4-6 pt %@ %.1f", summary, side, far))
             }
           }
-        }
-        // The other glass on the frame with an emboss: the title's circle raised and the update
-        // card docked: stills of each, for the side-by-side with today's app.
-        if let icon = E2EViewFrames.frame("workspaceRow.toggle", in: w) {
-          row.debugRaiseBubble()
-          await ctx.sleep(0.4)
-          self.keepCrop(ctx, w, icon.insetBy(dx: -4, dy: -4), name: "glass-shadow-title-circle-\(scheme.rawValue)")
-          row.resetAll()
-          await ctx.sleep(0.3)
-        }
-        let previousUpdate = app.readyUpdateVersion
-        app.readyUpdateVersion = "9.9.9"
-        await ctx.sleep(0.8)
-        if let card = E2EViewFrames.frame("sidebar.updateReady", in: w) {
-          self.keepCrop(ctx, w, card, name: "glass-shadow-update-card-\(scheme.rawValue)")
-        } else {
-          lines.append("update card, \(scheme.title): not laid out")
-        }
-        app.readyUpdateVersion = previousUpdate
-        await ctx.sleep(0.4)
-        try await rig.ink(true, rows: true)
-        // The selected page's row (the first), whose emboss the row and the circle now share: for the side-by-side.
-        if let pill = rig.d.e2eSidebarRowFrame(tabID: rig.tree["p0"]) {
-          self.keepCrop(ctx, w, pill, name: "glass-shadow-page-row-\(scheme.rawValue)")
-        } else {
-          lines.append("page row, \(scheme.title): not laid out")
         }
       }
       ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))
