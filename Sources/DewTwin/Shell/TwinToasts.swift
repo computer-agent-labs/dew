@@ -54,6 +54,11 @@ final class TwinToasts: NSView {
   /// then (`checkHand`, `releaseHand`).
   private var showsHand = false
   private var handRelease: HandRelease?
+  /// The main window's stack keeps clear of a chat's composer (`ToastPlacement`): it moves up the usual gap above any
+  /// it would cover, and centres on the Agents hub's composer's column; a mini-window's stays at its card's bottom.
+  private(set) var keepsClearOfComposers = false
+  /// The areas it keeps clear of now (`AppState.toastAvoids`, stored by its observation).
+  private var areas: [ToastPlacement.Area] = []
 
   static let width: CGFloat = 350
   /// The accessibility id of every element in the stack (each card's icon, texts, ✕ and pills, and Clear all), as today's
@@ -75,6 +80,8 @@ final class TwinToasts: NSView {
   convenience init(app: AppState) {
     // RootView's `.opacity(isKeyWindow ? 1 : 0)` under `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`.
     self.init(app: app, isShown: { [weak app] in app?.isKeyWindow ?? false }, fades: true)
+    keepsClearOfComposers = true
+    take()
   }
 
   init(app: AppState, isShown: @escaping () -> Bool, fades: Bool) {
@@ -178,6 +185,7 @@ final class TwinToasts: NSView {
     reads.add(app.toasts.showsClearAll)
     reads.add(TwinPaletteColors(app.palette))
     reads.add(isShown())
+    if keepsClearOfComposers { reads.add(ToastPlacement.regions(Array(app.toastAvoids.values))) }
     return reads
   }
 
@@ -187,6 +195,7 @@ final class TwinToasts: NSView {
     showsClearAll = app.toasts.showsClearAll
     colors = TwinPaletteColors(app.palette)
     shown = isShown()
+    areas = keepsClearOfComposers ? ToastPlacement.regions(Array(app.toastAvoids.values)) : []
   }
 
   @available(*, unavailable)
@@ -264,6 +273,9 @@ final class TwinToasts: NSView {
     if resized { update(animated: false) }
   }
 
+  /// Over the Agents hub's composer: its column's middle (nil elsewhere: the window's).
+  private var centreX: CGFloat? { ToastPlacement.centreX(in: bounds.size, areas: areas, width: Self.width) }
+
   private func update(animated: Bool) {
     let glass = colors.glassFrame
     let appearance = effectiveAppearance
@@ -282,7 +294,7 @@ final class TwinToasts: NSView {
         inserted.append(toast.id)
         return card
       }()
-      card.show(toast, colors: colors, appearance: appearance)
+      card.show(toast, colors: colors, appearance: appearance, overFrostedPicture: centreX != nil)
     }
     let ids = toasts.map(\.id)
     let removed = order.filter { !ids.contains($0) }
@@ -294,8 +306,12 @@ final class TwinToasts: NSView {
     let clearRow: CGFloat = clearAll.fittingSize.height
     let stackHeight = clearRow + 5 + frames.height
     let room = glass ? Self.glassShadowRoom : 0
-    let clipFrame = CGRect(x: ((bounds.width - width) / 2).rounded() - Self.clipMargin,
-                           y: bounds.height - Self.bottomMargin - stackHeight - Self.clipMargin,
+    // Up so its cards cover no composer, centred on the hub's (`ToastStackView.lift`, `centreX`).
+    let centre = centreX
+    let lift = areas.isEmpty ? 0 : ToastPlacement.lift(in: bounds.size, cardsHeight: stackHeight, avoiding: areas.map(\.frame),
+                                                       width: width, margin: Self.bottomMargin, centreX: centre)
+    let clipFrame = CGRect(x: ((centre ?? bounds.width / 2) - width / 2).rounded() - Self.clipMargin,
+                           y: bounds.height - Self.bottomMargin - lift - stackHeight - Self.clipMargin,
                            width: width + 2 * Self.clipMargin, height: stackHeight + Self.clipMargin + room)
     let countSpring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: toasts.count <= 1 ? 0.55 : 0.8))
     let hoverSpring = AnimationPolicy.app(.interactiveSpring(response: 0.5, dampingFraction: 0.55))
@@ -849,6 +865,8 @@ final class TwinToasts: NSView {
   final class Card: NSView {
     private let app: AppState
     private var toast: Toast?
+    /// Over the Agents hub's composer: the hub chips' white glass (`show`).
+    private var overFrostedPicture = false
     private var glass: NSView?
     private let fill = TwinStillLayer()
     private let hairline = TwinStillShapeLayer()
@@ -1036,8 +1054,11 @@ final class TwinToasts: NSView {
       return h + 15
     }
 
-    func show(_ toast: Toast, colors palette: TwinPaletteColors, appearance: NSAppearance) {
+    /// `overFrostedPicture`: over the Agents hub's composer (`toastOverFrostedPicture`), on the glass frame and not
+    /// incognito, the hub chips' lighter white step (white 28 % in light, 6 % in dark), so its own blur shows through.
+    func show(_ toast: Toast, colors palette: TwinPaletteColors, appearance: NSAppearance, overFrostedPicture: Bool = false) {
       let onGlass = palette.glassFrame
+      self.overFrostedPicture = overFrostedPicture
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
       E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
@@ -1157,8 +1178,12 @@ final class TwinToasts: NSView {
         }()
         view.cornerRadius = radius
         // The opacity in the colour, as today's `FrameGlass`.
-        let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-        view.contentView?.layer?.backgroundColor = palette.background.opacity(fillOpacity).cgColor(in: appearance)
+        if overFrostedPicture, !palette.incognito {
+          view.contentView?.layer?.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.28).cgColor
+        } else {
+          let fillOpacity = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+          view.contentView?.layer?.backgroundColor = palette.background.opacity(fillOpacity).cgColor(in: appearance)
+        }
         view.contentView?.alphaValue = 1
         fill.removeFromSuperlayer()
         hairline.removeFromSuperlayer()
