@@ -402,7 +402,9 @@ final class DewPopover: NSObject {
     }
     let count = closeCount
     // Holds itself until it's out, even if its owner lets it go now.
-    Self.fade([panel, shadow].compactMap { $0 }, to: 0, duration: Motion.duration(0.1)) {
+    // From now, not from the event (as today's): a close can come outside any event (Esc sent straight, a binding set
+    // later), and a press 0.4 s back would have ended its fade before it began (it went at once, and took the click).
+    Self.fade([panel, shadow].compactMap { $0 }, to: 0, duration: Motion.duration(0.1), fromEvent: false) {
       guard self.closing, self.closeCount == count else { return }
       self.finishClose()
     }
@@ -498,12 +500,14 @@ final class DewPopover: NSObject {
   }
 
   /// Fades the windows' content to `opacity` over `duration`, then `done` (`NSAnimationContext` on the windows' alpha in
-  /// today's).
-  private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, done: @escaping @MainActor () -> Void) {
+  /// today's). `fromEvent`: counted from the event being handled (below), else from now.
+  private static func fade(_ windows: [NSWindow], to opacity: Float, duration: CFTimeInterval, fromEvent: Bool = true,
+                           done: @escaping @MainActor () -> Void) {
     // The event being handled, when it's this one (a click, a key: its time is on the same clock as Core Animation's);
     // else now.
     let now = CACurrentMediaTime()
-    let start = NSApp.currentEvent.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
+    let event = fromEvent ? NSApp.currentEvent : nil
+    let start = event.map { now - $0.timestamp < 0.5 && $0.timestamp <= now ? $0.timestamp : now } ?? now
     CATransaction.begin()
     CATransaction.setCompletionBlock { MainActor.assumeIsolated { done() } }
     for window in windows {
