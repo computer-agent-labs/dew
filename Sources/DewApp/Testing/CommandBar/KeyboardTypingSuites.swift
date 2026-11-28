@@ -1424,8 +1424,11 @@ extension CommandTrackSuites {
         let windows = try ctx.unwrap(app.services.windows, "windows")
         let first = windows.active
         try await ctx.env.ensureForeground(w)
-        await E2EInput.press("n", modifiers: [.command, .option], in: w)
-        try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+        // The rounds above leave the Classic style on, where New Window is ⌘N and ⌥⌘N is Little Arc's search (Classic
+        // v1); Modern keeps ⌥⌘N. The style's own key, whichever it is.
+        let newWindow = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .newWindow).first, "New Window's key")
+        await LagInput.press(newWindow, in: w)
+        try await ctx.waitUntil("New Window's key (\(newWindow)) opens a second window, the active one", timeout: 4) {
           windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
         }
         let second = try ctx.unwrap(windows.active, "second window's state")
