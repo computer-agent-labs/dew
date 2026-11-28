@@ -288,6 +288,13 @@ std::string LogFileForm(const std::string& path, bool offTheRecord, bool fullPat
 // top-level URL; empty for anything but http(s).
 std::string MediaSiteURL(NSURL* _Nullable url);
 
+// Right before CefShutdown: Chromium's occlusion checker runs no more occlusion updates (they read Chromium's content
+// client, which CefShutdown frees). Returns the checker for `ScheduleOcclusionUpdateForQuitTest`, nil without one.
+id _Nullable QuietOcclusionCheckerForShutdown(void);
+// Quit test (DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN): after CefShutdown, asks `checker` for an occlusion update as a
+// window closing then does, and runs the main run loop for 100 ms, so a pending update would run now.
+void ScheduleOcclusionUpdateForQuitTest(id _Nullable checker);
+
 // External message pump integrated with the main CFRunLoop (common modes).
 void PumpInstall(bool has_patch_0022 = false);  // before CefInitialize
 void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown

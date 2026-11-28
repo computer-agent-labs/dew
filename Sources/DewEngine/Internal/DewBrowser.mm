@@ -2920,6 +2920,55 @@ static void InstallOcclusionCheckerHook(void) {
   });
 }
 
+// The checker outlives CefShutdown (a static, its window observers still on), but its delayed
+// `-performOcclusionStateUpdates` first asks Chromium's content client, which CefShutdown frees: one queued by a window
+// closing at quit (Chromium's own, as the engine shuts down) and run after CefShutdown crashed (EXC_BAD_ACCESS on the
+// freed client). `-scheduleOcclusionStateUpdates` queues one only while `_occlusionStateUpdatesAreScheduled` is off and
+// only `-performOcclusionStateUpdates` turns it off, so with it on and the queued one cancelled (as the checker's own
+// -dealloc does) none runs again. Without the ivar (renamed in an engine update) only the queued one is cancelled.
+// DEW_ENGINE_OCCLUSION_AT_SHUTDOWN_OLD=1: left as it was (the quit test's before).
+id dew::QuietOcclusionCheckerForShutdown(void) {
+  Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
+  SEL shared = NSSelectorFromString(@"sharedInstance");
+  if (![cls respondsToSelector:shared]) {
+    return nil;
+  }
+  id checker = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
+  const char* old = getenv("DEW_ENGINE_OCCLUSION_AT_SHUTDOWN_OLD");
+  if (!checker || (old && strcmp(old, "1") == 0)) {
+    return checker;
+  }
+  if (Ivar scheduled = class_getInstanceVariable(cls, "_occlusionStateUpdatesAreScheduled")) {
+    *(BOOL*)((uint8_t*)(__bridge void*)checker + ivar_getOffset(scheduled)) = YES;
+  } else {
+    Log("shutdown: occlusion checker's _occlusionStateUpdatesAreScheduled not found; only its queued update cancelled");
+  }
+  [NSObject cancelPreviousPerformRequestsWithTarget:checker
+                                           selector:NSSelectorFromString(@"performOcclusionStateUpdates")
+                                             object:nil];
+  return checker;
+}
+
+void dew::ScheduleOcclusionUpdateForQuitTest(id checker) {
+  SEL schedule = NSSelectorFromString(@"scheduleOcclusionStateUpdates");
+  if (![checker respondsToSelector:schedule]) {
+    Log("occlusion quit test: no occlusion checker");
+    return;
+  }
+  ((void (*)(id, SEL))objc_msgSend)(checker, schedule);
+  Log("occlusion quit test: asked for an occlusion update after CefShutdown");
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+  // Still scheduled: none ran (only `-performOcclusionStateUpdates` turns it off), not just none that faulted.
+  SEL scheduledForTesting = NSSelectorFromString(@"occlusionStateUpdatesAreScheduledForTesting");
+  if (![checker respondsToSelector:scheduledForTesting]) {
+    Log("occlusion quit test: FAIL: can't tell whether an occlusion update ran (no -%s)", sel_getName(scheduledForTesting));
+  } else if (((BOOL (*)(id, SEL))objc_msgSend)(checker, scheduledForTesting)) {
+    Log("occlusion quit test: PASS: no occlusion update ran");
+  } else {
+    Log("occlusion quit test: FAIL: an occlusion update ran after CefShutdown");
+  }
+}
+
 // `ScheduleChromiumOcclusionUpdate` once this pass's commit is done, once however many pages asked: the checker asks
 // WindowServer for the window list (twice, 10 + 7 ms) and ran inside the frame of a page coming back (Esc out of ⌘T, any
 // page switch).

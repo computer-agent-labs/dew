@@ -4107,6 +4107,9 @@ class DewNetworkServiceExitWatch {
   _incognitoContexts.clear();
   _accountContext = nullptr;
   [_browsers removeAllObjects];
+  // Windows closing from here on (Chromium's own, in CefShutdown or just before) queue no occlusion update that would
+  // run after CefShutdown, on the content client it frees (DewBrowser.mm).
+  id occlusionChecker = dew::QuietOcclusionCheckerForShutdown();
   DewNetworkServiceExitWatch networkService;
   const double shutdownStart = dew::NowMs();
   dew::QuitMark("engine.cefShutdownStart");
@@ -4114,6 +4117,9 @@ class DewNetworkServiceExitWatch {
   dew::QuitMark("engine.cefShutdownEnd");
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown (%s)", t0 - _quitStartedMs, dew::NowMs() - t0,
           networkService.Describe(shutdownStart).c_str());
+  if (getenv("DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN")) {
+    dew::ScheduleOcclusionUpdateForQuitTest(occlusionChecker);
+  }
 }
 
 /// Synchronous shutdown (applicationWillTerminate safety net): pumps Chromium directly until quiescent (≤ 6 s).
