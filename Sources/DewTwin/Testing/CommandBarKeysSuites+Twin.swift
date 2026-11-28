@@ -25,7 +25,7 @@ extension CommandTrackSuites {
   static func commandBarKeysTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-    s.test("command bar: key caps drawn in one pass look, read and work as the views did, and lay the card out sooner (DEW_COMMAND_ROWS_OLD=1 arm too)",
+    s.test("command bar: key caps drawn in one pass look, read and work as the views did, and lay a row out sooner (DEW_COMMAND_ROWS_OLD=1 arm too)",
            timeout: 420, requires: web.union([.foreground, .inProcessGPU, .captures])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -89,12 +89,24 @@ extension CommandTrackSuites {
               @MainActor func shot(_ state: String) async throws {
                 await ctx.sleep(0.6)
                 let rect = try card()
-                let image = try ctx.unwrap(E2ECapture.windowImage(w), "a window capture")
+                // The settled picture: two captures 0.1 s apart the same. On a loaded Mac the highlight's move can still
+                // be on its way 0.6 s after ↓ ↓ (dark Space down: 31.5 % apart, the highlight a row off in one arm).
+                @MainActor func region() throws -> E2ERegion {
+                  try ctx.unwrap(E2ERegion(try ctx.unwrap(E2ECapture.windowImage(w), "a window capture"), rect,
+                                           windowHeight: w.frame.height, scale: w.backingScaleFactor), "the card's pixels")
+                }
+                var picture = try region()
+                for _ in 0..<20 {
+                  await ctx.sleep(0.1)
+                  let next = try region()
+                  defer { picture = next }
+                  if next.fractionDiffering(from: picture, by: 2) == 0 { break }
+                }
                 let key = "\(lookName) \(opener) \(state)"
                 if drawn { cardRects[key] = rect } else if let other = cardRects[key] {
                   ctx.expectEqual(NSStringFromRect(rect), NSStringFromRect(other), "\(key): the card is where it was and as big")
                 }
-                pictures["\(key) \(drawn)"] = E2ERegion(image, rect, windowHeight: w.frame.height, scale: w.backingScaleFactor)
+                pictures["\(key) \(drawn)"] = picture
                 ctx.capture(w, "keys-\(lookName)-\(opener == "⌘K" ? "cmdk" : "space")-\(state)-\(drawn ? "drawn" : "views")")
               }
               LazySearchRow.forceHover = false
@@ -275,7 +287,9 @@ extension CommandTrackSuites {
         ctx.log(String(format: "%@ medians (n = %d / %d): the card's layout in the key's handler %.1f (drawn) vs %.1f ms (views); commit point %.1f vs %.1f; first frame %.1f vs %.1f ms",
                        opener, new.count, old.count, n, o, median(new.compactMap(\.commit)), median(old.compactMap(\.commit)),
                        median(new.compactMap(\.frame)), median(old.compactMap(\.frame))))
-        if opener == "⌘K" { ctx.expect(n < o, "⌘K: the card's layout is quicker with its keys drawn", String(format: "%.1f vs %.1f ms", n, o)) }
+        // Measured, not checked: seven card medians move about 10 ms from run to run on the test Macs (⌘K drawn 38, 53 and
+        // 102 ms on one host, the arms' order flipping each time), more than drawing the keys saves on a card (4 to 6 ms on a
+        // quiet host). The saving is checked on one row below, 10 samples an arm.
       }
 
       // One ⌘K row's keys laid out alone (a new strip each time, the part of a row that differs), per arm.
@@ -303,6 +317,8 @@ extension CommandTrackSuites {
                      median(rowMs[true] ?? []), median(rowMs[false] ?? [])))
       ctx.metric("row.cmdK.layout.drawn", median(rowMs[true] ?? []))
       ctx.metric("row.cmdK.layout.views", median(rowMs[false] ?? []))
+      ctx.expect(median(rowMs[true] ?? []) < median(rowMs[false] ?? []), "⌘K: a row's keys lay out quicker drawn",
+                 String(format: "%.2f vs %.2f ms", median(rowMs[true] ?? []), median(rowMs[false] ?? [])))
     }
   }
 }
