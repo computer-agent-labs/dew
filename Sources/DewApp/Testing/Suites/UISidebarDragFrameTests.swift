@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Commits { var times: [CFTimeInterval] = [] }
 
 /// A page drag makes the list's rows at most once a display frame (`DragFrameGate`): a pointer faster than the display
 /// crosses several slots a frame, and only the last slot's rows are seen. The
@@ -75,7 +80,6 @@ extension UISuites {
       // Each time the main run loop goes to sleep (or leaves a mode) Core Animation commits what changed: a frame. None
       // may come between the release and the drop's row pass, or a frame showed the drag's rows after the release. (Not
       // a clock: the drop's own work takes tens of ms in a Debug build, with or without the frame gate.)
-      final class Commits { var times: [CFTimeInterval] = [] }
       let commits = Commits()
       let commitPoints = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
       // Ahead of Core Animation's own commit observer (order 2000000).

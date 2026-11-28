@@ -54,7 +54,8 @@ signed = (d.get("signedIn") or {}).get("accountID")
 folders = [f for f in d.get("folders", []) if f.get("accountID") == signed] or d.get("folders", [])
 print(folders[0]["name"] if folders else "")' "$accounts/accounts.json")" || exit 1
     src="$accounts/$folder"
-    [[ -n "$folder" && -f "$src/Dew.sqlite" ]] || { print -u2 "no account data in $accounts"; exit 1 }
+    db=Dew.sqlite
+    [[ -n "$folder" && -f "$src/$db" ]] || { print -u2 "no account data in $accounts"; exit 1 }
 
     if [[ -z "$dest" ]]; then
       dest="$(mktemp -d /tmp/dew-profile-snapshot-XXXX)" || exit 1
@@ -68,7 +69,7 @@ print(folders[0]["name"] if folders else "")' "$accounts/accounts.json")" || exi
     forget_settings "$dest"
     fail() { print -u2 "$1"; rm -rf "$dest"; exit 1 }
 
-    sqlite3 "file:$src/Dew.sqlite?mode=ro" ".backup '$dest/Dew.sqlite'" || fail "could not copy the database"
+    sqlite3 "file:$src/$db?mode=ro" ".backup '$dest/Dew.sqlite'" || fail "could not copy the database"
     # Website data, back in the layout from before accounts: the account's profiles as Chromium/Default and
     # Chromium/Isolated-… (from Accounts/Chromium/<folder> and <folder>.Isolated-…), the Mac-wide files as they are, other
     # accounts' profiles left out.
@@ -110,7 +111,8 @@ for f in json.load(open(sys.argv[1])).get("folders", []): print(f["name"])' "$ac
 
     # Settings: the Mac's (the installed app's own domain) with the account's over them.
     merged="$dest/.settings-merged.plist"
-    defaults export com.dewbrowser.macos - > "$merged" 2>/dev/null || print -n '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' > "$merged"
+    domain=com.dewbrowser.macos
+    defaults export "$domain" - > "$merged" 2>/dev/null || print -n '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>' > "$merged"
     account="$dest/.settings-account.plist"
     [[ -f "$src/settings.plist" ]] && defaults export "$(settings_domain "$src")" - > "$account" 2>/dev/null
     python3 -c '

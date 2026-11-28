@@ -246,8 +246,10 @@ struct WorkspaceTitleView: View {
           // Glyphs keep their natural 14 pt width (symbols wider than 24 pt are fitted to 18); images are 18 pt. (Not the
           // hat and glasses a second time.)
           if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
-            SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                            ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+            WorkspaceIconOrGlyph(workspace: workspace, glyphSize: 14 * 4 / 3) {
+              SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                              ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+            }
               .frame(height: Metrics.workspaceTitleIconSize)
           }
         }

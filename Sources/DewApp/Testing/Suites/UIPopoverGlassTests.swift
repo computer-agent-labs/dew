@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import Observation
@@ -10,7 +13,7 @@ import Observation
 extension UISuites {
   func addPopoverGlassTests(_ s: E2ESuite) {
     s.test("popover glass: Workspace Settings, the create menu and the agents panel over dense text, light and dark; a click outside or Esc closes each",
-           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 900, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -28,21 +31,21 @@ extension UISuites {
         NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame(id, in: $0) != nil }
       }
       @MainActor func shoot(_ popover: NSWindow, _ name: String) async { await PopoverGlassProbe.shoot(ctx, w, popover, name) }
+      let looks = PopoverGlassLooks(ctx, app, d, home: ws)
 
-      for scheme in [ColorSchemeSetting.light, .dark] {
-        app.colorScheme = scheme
-        await ctx.sleep(0.8)
-        let look = scheme.rawValue
+      for style in PopoverGlassLook.selected() {
+        let here = try await looks.apply(style) ?? ws
+        let look = style.name
 
         // Workspace Settings, beside the title.
-        ws.liveState.editingAttribute = .settings
+        here.liveState.editingAttribute = .settings
         try await ctx.waitUntil("\(look): Workspace Settings opens", timeout: 3) { popoverWindow("workspaceSettings.name") != nil }
         let settings = try ctx.unwrap(popoverWindow("workspaceSettings.name"), "Workspace Settings' window")
-        ctx.expect(settings.effectiveAppearance.isDark == (scheme == .dark), "\(look): Workspace Settings is \(look)")
+        ctx.expect(settings.effectiveAppearance.isDark == style.dark, "\(look): Workspace Settings is \(style.dark ? "dark" : "light")")
         await shoot(settings, "workspace-settings-\(look)")
         await E2EInput.click(at: NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY), in: w)
         try await ctx.waitUntil("\(look): a click outside closes Workspace Settings", timeout: 3) {
-          popoverWindow("workspaceSettings.name") == nil && ws.liveState.editingAttribute == nil
+          popoverWindow("workspaceSettings.name") == nil && here.liveState.editingAttribute == nil
         }
 
         // The create menu, from the corner "+".
@@ -80,7 +83,7 @@ extension UISuites {
 
     // The mini-window's ⌄ list, from a link of another app's mini-window, over the page's lines.
     s.test("popover glass: the mini-window's ⌄ list over dense text, light and dark; Esc closes it",
-           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 900, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, _) = try await ctx.shell()
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/popup/links.html")
@@ -92,14 +95,14 @@ extension UISuites {
       let id = "miniWindow.openIn.list.\(tab.id.uuidString)"
       try await ctx.waitUntil("⌄ in the header", timeout: 3) { E2EViewFrames.frame(id, in: mini) != nil }
       let chevron = try ctx.unwrap(E2EViewFrames.frame(id, in: mini), "⌄")
-      for scheme in [ColorSchemeSetting.light, .dark] {
-        app.colorScheme = scheme
-        await ctx.sleep(0.8)
-        let look = scheme.rawValue
+      let looks = PopoverGlassLooks(ctx, app, d, home: nil)
+      for style in PopoverGlassLook.selected(incognito: false) {
+        try await looks.apply(style)
+        let look = style.name
         await E2EInput.click(at: NSPoint(x: chevron.midX, y: chevron.midY), in: mini)
         try await ctx.waitUntil("\(look): ⌄ opens the list", timeout: 3) { list.phase == .shown }
         let window = try ctx.unwrap(list.window, "the list's window")
-        ctx.expect(window.effectiveAppearance.isDark == (scheme == .dark), "\(look): the list is \(look)")
+        ctx.expect(window.effectiveAppearance.isDark == style.dark, "\(look): the list is \(style.dark ? "dark" : "light")")
         await PopoverGlassProbe.shoot(ctx, mini, window, "mini-window-list-\(look)")
         await E2EInput.press(.escape, in: window)
         try await ctx.waitUntil("\(look): Esc closes the list", timeout: 3) { list.phase == .hidden }
@@ -114,7 +117,7 @@ extension UISuites {
     // page: the shelves' icon picker (`FolderIconPicker`), the password generator (`PasswordGeneratorView`) and a
     // site's settings (`sitePreferencesPopover`, the top bar's).
     s.test("popover glass, the rest: icon pickers, import options, password generator, site settings, the shortcut recorder and a settings menu over dense text, light and dark",
-           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+           timeout: 900, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -155,10 +158,10 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
 
-      for scheme in [ColorSchemeSetting.light, .dark] {
-        app.colorScheme = scheme
-        await ctx.sleep(0.8)
-        let look = scheme.rawValue
+      let looks = PopoverGlassLooks(ctx, app, d, home: ws)
+      for style in PopoverGlassLook.selected(incognito: false) {
+        try await looks.apply(style)
+        let look = style.name
 
         // A folder's icon picker, beside its row.
         app.sidebar.iconPickerItemID = folder.id
@@ -211,25 +214,170 @@ extension UISuites {
       }
     }
 
-    // The create menu on macOS 27: its fill cut upside down, the tip at the top and the body a tip's
-    // length low, over the glass's right way up (two outlines). The AppKit app laid the cut out by its layers' flips up to
-    // the window, before the window had them all, and stayed so once its retries ran out on a busy Mac.
-    s.test("popover glass: a bubble's content is cut its own way up before its window has its layers") { ctx in
-      guard let cut = PopoverGlassProbe.shortChainCut() else { try ctx.skip("SwiftUI cuts the content itself") }
-      ctx.expect(cut.tipAtBottom, "the bubble above its anchor has its tip at the bottom")
-      ctx.expect(cut.bodyTop, "the cut covers the body's top")
-      ctx.expect(!cut.besideTipAtBottom, "the cut leaves the room beside the bottom tip out")
+    // Every popover's colour by its rule against its site's old code, on macOS 26 and before it: no Mac on the route runs
+    // macOS 15, so this is where its rules are proven.
+    s.test("popover glass: every popover's colour keeps its site's rule, on macOS 26 and before it") { ctx in
+      guard let mismatches = PopoverGlassProbe.fillRuleMismatches() else { try ctx.skip("today's app paints with popoverFill") }
+      for line in mismatches { ctx.log(line) }
+      ctx.expect(mismatches.isEmpty, "\(mismatches.count) site, theme, look and macOS rows differ from the old code")
+    }
+
+    // The + menu reported in 0.0.156 (27 Nov): its glass cut upside down under its right-way-up outline and fill (two
+    // outlines, a tip at the top). The glass worked out which way was up from its layers once, as the popover opened and
+    // before its window had them, and kept it at that size; a check read only the content's cut, outside any window.
+    // A fresh + menu, opened five times at its own size over the lines, light and dark: beside its bottom tip, outside the
+    // bubble, the window composed with the popover shows just what it shows without it.
+    s.test("popover glass: a fresh + menu's glass points its tip where its outline does, every time it opens",
+           requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      if !E2EMotionFrames.isTwin { try ctx.skip("today's app's popover isn't read this way (PopoverGlassProbe.tipCheck)") }
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme
+      let animations = app.preferences.enableAnimations
+      defer { app.colorScheme = previousScheme }
+      ctx.onCleanup { app.preferences.enableAnimations = animations }
+      app.preferences.enableAnimations = false
+      try workspaceRowOn(ctx, app)
+      _ = try await ctx.workspace(d, "Popover tip", tree: [("a", [])])
+      try await ctx.env.ensureForeground(w)
+      // The capability: can this host compose our windows at all? Only that skips.
+      if PopoverGlassProbe.composite([w], always: true, frames: true) == nil {
+        try ctx.skip("this host can't compose the app's windows (CGWindowListCreateImageFromArray gave nothing)")
+      }
+      @MainActor func menuWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("sidebar.createMenu", in: $0) != nil }
+      }
+      var firstSize: CGSize?
+      var checked = 0
+      for (round, scheme) in [ColorSchemeSetting.light, .light, .light, .dark, .dark].enumerated() {
+        app.colorScheme = scheme
+        await ctx.sleep(0.5)
+        let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+        await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("open \(round + 1): the + menu opens", timeout: 3) { menuWindow() != nil }
+        let menu = try ctx.unwrap(menuWindow(), "the + menu's window")
+        let name = "fresh-create-menu-\(round + 1)-\(scheme.rawValue)"
+        let geometry = try ctx.unwrap(PopoverGlassProbe.tipCheck(menu), "\(name): the bubble's geometry")
+        ctx.expect(geometry.side == "bottom", "\(name): the + menu sits above its + with its tip at the bottom (\(geometry.side))")
+        if let firstSize {
+          ctx.expect(geometry.size == firstSize, "\(name): the same fixed size each time (\(geometry.size) vs \(firstSize))")
+        } else {
+          firstSize = geometry.size
+        }
+        if await PopoverGlassProbe.checkBesideTip(ctx, w, menu, name, geometry: geometry) == true { checked += 1 }
+        await E2EInput.press(.escape, in: menu)
+        try await ctx.waitUntil("open \(round + 1): Esc closes the + menu", timeout: 3) {
+          menuWindow() == nil && !app.layout.showingSidebarCreateMenu
+        }
+      }
+      ctx.expect(checked == 5, "all five opens were clear beside the tip (\(checked) of 5)")
     }
   }
 }
 
-/// A bubble's content cut, read before any window has its layers (`PopoverGlassProbe.shortChainCut`).
-struct PopoverShortChainCut {
-  let tipAtBottom: Bool
-  /// Just inside the body's top edge, a quarter of the way along.
-  let bodyTop: Bool
-  /// Half a tip's length above the bottom edge, a quarter of the way along: beside the tip, outside the bubble.
-  let besideTipAtBottom: Bool
+/// A look the popover captures take, a theme in its light or dark. `DEW_E2E_POPOVER_LOOKS` picks
+/// them, a comma list of names or `all`; by default `light,dark`, the Light and Dark themes, with the captures' names as
+/// they always were. The others: System (the Mac's light or dark, set on the app), Magic over a fixed new page picture
+/// (day 1's), Personal (a bold custom theme: Sunrise at full strength), Incognito (its own dark look, in a private
+/// workspace of its own).
+@MainActor
+struct PopoverGlassLook {
+  enum Theme { case light, dark, system, magic, personal, incognito }
+  let name: String
+  let theme: Theme
+  let dark: Bool
+
+  static let all: [PopoverGlassLook] = [
+    .init(name: "light", theme: .light, dark: false), .init(name: "dark", theme: .dark, dark: true),
+    .init(name: "system-light", theme: .system, dark: false), .init(name: "system-dark", theme: .system, dark: true),
+    .init(name: "magic-light", theme: .magic, dark: false), .init(name: "magic-dark", theme: .magic, dark: true),
+    .init(name: "personal-light", theme: .personal, dark: false), .init(name: "personal-dark", theme: .personal, dark: true),
+    .init(name: "incognito", theme: .incognito, dark: true),
+  ]
+
+  /// The looks this run asks for, without Incognito where a test's popovers need its own workspace.
+  static func selected(incognito: Bool = true) -> [PopoverGlassLook] {
+    let raw = ProcessInfo.processInfo.environment["DEW_E2E_POPOVER_LOOKS"] ?? "light,dark"
+    let names = raw == "all" ? all.map(\.name) : raw.split(separator: ",").map { String($0) }
+    return names.compactMap { name in all.first { $0.name == name } }.filter { incognito || $0.theme != .incognito }
+  }
+}
+
+/// Puts the app in each `PopoverGlassLook` in turn for one test, and everything back at its end: the theme, the custom
+/// theme, the app's appearance, the new page's pinned day and the current workspace.
+@MainActor
+final class PopoverGlassLooks {
+  private let ctx: E2EContext
+  private let app: AppState
+  private let d: any E2EShellDriving
+  private let home: Workspace?
+  private var privateWorkspace: Workspace?
+  /// The app's appearance as the test found it: every look but System and Magic keeps it.
+  private let baseAppearance: NSAppearance?
+
+  init(_ ctx: E2EContext, _ app: AppState, _ d: any E2EShellDriving, home: Workspace?) {
+    self.ctx = ctx
+    self.app = app
+    self.d = d
+    self.home = home
+    let (scheme, theme, appearance, pinned) = (app.preferences.colorScheme, app.preferences.customTheme, NSApp.appearance,
+                                              NewPageLook.pinnedDate)
+    baseAppearance = appearance
+    // Held until the test's end (not weakly: the test's own reference is gone by then, and Incognito's workspace with it).
+    ctx.onCleanup { [self] in
+      if let home { app.actions.goToWorkspace(home) }
+      if let made = privateWorkspace { await d.e2eDeleteWorkspace(id: made.id.uuidString) }
+      NSApp.appearance = appearance
+      NewPageLook.pinnedDate = pinned
+      app.preferences.customTheme = theme
+      app.preferences.colorScheme = scheme
+      app.updatePalette()
+    }
+  }
+
+  /// Puts the app in `look`; the workspace its popovers belong to (`home`, or Incognito's own).
+  @discardableResult
+  func apply(_ look: PopoverGlassLook) async throws -> Workspace? {
+    if look.theme != .incognito, let home, app.currentWorkspace !== home { app.actions.goToWorkspace(home) }
+    NSApp.appearance = look.theme == .system || look.theme == .magic ? NSAppearance(named: look.dark ? .darkAqua : .aqua) : baseAppearance
+    NewPageLook.pinnedDate = look.theme == .magic ? Calendar.current.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12)) : nil
+    switch look.theme {
+    case .light: app.colorScheme = .light
+    case .dark: app.colorScheme = .dark
+    case .system: app.colorScheme = .system
+    case .magic: app.colorScheme = .magic
+    case .personal:
+      var theme = CustomTheme.default.taking(CustomTheme.gradientPresets[0])
+      theme.intensity = 1
+      theme.appearance = look.dark ? .dark : .light
+      app.colorScheme = .custom
+      app.customTheme = theme
+    case .incognito:
+      app.colorScheme = .magic
+      if privateWorkspace == nil {
+        let made = app.actions.createPrivateWorkspace()
+        privateWorkspace = made
+        _ = try ctx.unwrap(app.actions.createTab(in: made, url: try ctx.fixture("/tab"), switchToTab: true), "incognito page")
+      }
+      if let made = privateWorkspace { app.actions.goToWorkspace(made) }
+      try await ctx.waitUntil("the incognito workspace is current", timeout: 3) { self.app.showsIncognito }
+    }
+    await ctx.sleep(0.8)
+    return look.theme == .incognito ? privateWorkspace : home
+  }
+}
+
+/// A popover's bubble as placed, for the check beside its tip (`PopoverGlassProbe.tipCheck`), in its window's top-down
+/// points: the tip's side, the bubble's size, a spot inside the tip and one in the body's middle (the popover shows there),
+/// and the strips outside the bubble either side of the tip (nothing of it shows there).
+struct PopoverTipCheck {
+  let side: String
+  let size: CGSize
+  let inTip: CGRect
+  let middle: CGRect
+  let strips: [CGRect]
 }
 
 /// The stand-in spot's popover: which one shows.
@@ -247,15 +395,104 @@ enum PopoverGlassProbe {
   static let build = "our glass, DewPopover"
 
   /// Our own `windows` (front to back) composed as on screen (`CGWindowListCreateImageFromArray`), with
-  /// `DEW_E2E_POPOVER_COMPOSITE=1` only.
-  static func composite(_ windows: [NSWindow]) -> CGImage? {
-    guard ProcessInfo.processInfo.environment["DEW_E2E_POPOVER_COMPOSITE"] == "1",
+  /// `DEW_E2E_POPOVER_COMPOSITE=1` only, unless a check asks (`always`). `frames`: the image is the windows' frames,
+  /// without their framing (shadows), at their best resolution.
+  static func composite(_ windows: [NSWindow], always: Bool = false, frames: Bool = false, on rect: CGRect? = nil) -> CGImage? {
+    guard always || ProcessInfo.processInfo.environment["DEW_E2E_POPOVER_COMPOSITE"] == "1",
           let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImageFromArray") else { return nil }
     typealias Fn = @convention(c) (CGRect, CFArray, UInt32) -> Unmanaged<CGImage>?
     let fn = unsafeBitCast(sym, to: Fn.self)
     var values = windows.map { UnsafeRawPointer(bitPattern: UInt($0.windowNumber)) }
     guard let array = CFArrayCreate(nil, &values, values.count, nil) else { return nil }
-    return fn(.null, array, 1 << 3)?.takeRetainedValue()
+    // kCGWindowImageBestResolution, plus kCGWindowImageBoundsIgnoreFraming when the frames are asked for.
+    // `rect` (screen points, Cocoa's bottom-left origin) as CoreGraphics' top-left global rectangle.
+    let grid = rect.map { r in
+      CGRect(x: r.minX, y: (NSScreen.screens.first?.frame.maxY ?? r.maxY) - r.maxY, width: r.width, height: r.height)
+    } ?? .null
+    return fn(grid, array, (1 << 3) | (frames ? 1 << 0 : 0))?.takeRetainedValue()
+  }
+
+  /// Beside the popover's tip, outside its bubble (`PopoverTipCheck.strips`), the window composed with the popover shows
+  /// just what the window shows alone: the popover draws nothing there (its shadow is another window, left out). Inside
+  /// its tip and in its body's middle the popover shows (the composite holds it). Bold stripes are laid under it first,
+  /// so a glass there (its blur) or a colour shows; over white lines a light popover changed too few pixels to tell. Attaches both pictures when it fails. nil only where the check can't apply: no
+  /// composite of the window alone on this host, or a build whose popover has no bubble to read; false: it failed (a
+  /// missing or unreadable sample on a host that composes fails too); true: clear beside the tip.
+  static func checkBesideTip(_ ctx: E2EContext, _ w: NSWindow, _ popover: NSWindow, _ name: String,
+                             geometry: PopoverTipCheck? = nil) async -> Bool? {
+    guard let content = w.contentView, let geometry = geometry ?? tipCheck(popover) else { return nil }
+    let under = PopoverGlassStripes(frame: content.convert(w.convertFromScreen(popover.frame.insetBy(dx: -30, dy: -30)), from: nil)
+      .intersection(content.bounds))
+    content.addSubview(under, positioned: .above, relativeTo: nil)
+    defer { under.removeFromSuperview() }
+    await ctx.sleep(0.4)
+    // Both pictures on one grid, the popover's and its window's frames together: where the popover hangs past its
+    // window (the mini-window's list) the window alone shows nothing there, and nor may the popover beside its tip.
+    let union = popover.frame.union(w.frame)
+    guard let alone = composite([w], always: true, frames: true, on: union) else { return nil }
+    func fail(_ why: String) -> Bool {
+      ctx.expect(false, "\(name): \(why)")
+      return false
+    }
+    guard let both = composite([popover, w], always: true, frames: true, on: union) else {
+      return fail("no composite of the popover with its window")
+    }
+    guard alone.width == both.width, alone.height == both.height else {
+      return fail("the two pictures differ in size (\(alone.width)×\(alone.height), \(both.width)×\(both.height))")
+    }
+    let scale = CGFloat(both.width) / union.width
+    /// The share of `spot` (the popover's top-down points) that changes with the popover there; nil: unreadable.
+    func changed(_ spot: CGRect) -> Double? {
+      let inPixels = CGRect(x: (popover.frame.minX - union.minX + spot.minX) * scale,
+                            y: (union.maxY - popover.frame.maxY + spot.minY) * scale,
+                            width: spot.width * scale, height: spot.height * scale).integral
+      guard let a = alone.cropping(to: inPixels), let b = both.cropping(to: inPixels) else { return nil }
+      return changedShare(a, b)
+    }
+    if geometry.strips.isEmpty { return fail("no strips beside the tip to read") }
+    // The popover is in the composite: its tip and its body change what's under them.
+    guard let tip = changed(geometry.inTip), let middle = changed(geometry.middle) else {
+      return fail("the tip or the body's middle couldn't be read")
+    }
+    ctx.log("\(name): \(geometry.side) tip; inside the tip \(String(format: "%.0f", tip * 100)) % changed, the body's middle \(String(format: "%.0f", middle * 100)) %")
+    var clear = tip >= 0.5 && middle >= 0.5
+    if !clear { ctx.expect(false, "\(name): the composite shows the popover in its tip and body (tip \(tip), middle \(middle))") }
+    for (i, strip) in geometry.strips.enumerated() {
+      guard let share = changed(strip) else { return fail("strip \(i) \(NSStringFromRect(strip)) couldn't be read") }
+      ctx.log("\(name): strip \(i) \(NSStringFromRect(strip)) beside the tip: \(String(format: "%.1f", share * 100)) % of its pixels changed")
+      if share > 0.02 {
+        clear = false
+        ctx.expect(false, "\(name): beside the tip, outside the bubble, the popover draws nothing (strip \(i): \(String(format: "%.1f", share * 100)) % changed; a glass the other way up covers it)")
+      }
+    }
+    if !clear {
+      if let png = E2ECapture.pngData(both) { _ = ctx.attach(png, name: "popover-\(name)-tip-both.png") }
+      if let png = E2ECapture.pngData(alone) { _ = ctx.attach(png, name: "popover-\(name)-tip-alone.png") }
+    }
+    return clear
+  }
+
+  /// The share of pixels that differ by more than 12 levels in a channel between two pictures of one size; nil when
+  /// they can't be read or differ in size.
+  static func changedShare(_ a: CGImage, _ b: CGImage) -> Double? {
+    let w = a.width, h = a.height
+    guard w > 0, h > 0, b.width == w, b.height == h, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    func pixels(_ image: CGImage) -> [UInt8]? {
+      var bytes = [UInt8](repeating: 0, count: w * h * 4)
+      let drawn = bytes.withUnsafeMutableBytes { raw -> Bool in
+        guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return true
+      }
+      return drawn ? bytes : nil
+    }
+    guard let pa = pixels(a), let pb = pixels(b) else { return nil }
+    var changed = 0
+    for i in stride(from: 0, to: pa.count, by: 4) where (0..<3).contains(where: { abs(Int(pa[i + $0]) - Int(pb[i + $0])) > 12 }) {
+      changed += 1
+    }
+    return Double(changed) / Double(w * h)
   }
 
   /// Lines under the popover's window and 30 pt round it (its shadow's room), then the popover, its window and, when the
@@ -289,6 +526,8 @@ enum PopoverGlassProbe {
       ctx.log("\(name): composite \(both.width)×\(both.height), popover \(NSStringFromRect(popover.frame)), window \(NSStringFromRect(w.frame))")
     }
     under.removeFromSuperview()
+    // Every popover: nothing of it beside its tip, outside its bubble (its glass the way its outline points).
+    if await checkBesideTip(ctx, w, popover, name) == nil { ctx.log("\(name): beside the tip not checked (no composite or no strips)") }
   }
 
   /// The least alpha in the middle half of `image` each way, nil when it can't be read.
@@ -311,6 +550,31 @@ enum PopoverGlassProbe {
     NSApp.windows.first { $0 !== w && $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
   }
 
+}
+
+/// Bold diagonal stripes in three colours under a popover, for the check beside its tip: a glass's blur or a colour
+/// over them changes almost every pixel, and nothing over them changes none. Takes no clicks.
+final class PopoverGlassStripes: NSView {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func draw(_ dirtyRect: NSRect) {
+    let colours: [NSColor] = [NSColor(srgbRed: 0.85, green: 0.15, blue: 0.2, alpha: 1),
+                              NSColor(srgbRed: 0.1, green: 0.3, blue: 0.85, alpha: 1),
+                              NSColor(srgbRed: 0.95, green: 0.8, blue: 0.1, alpha: 1)]
+    let band: CGFloat = 5
+    var x = -bounds.height, i = 0
+    while x < bounds.maxX {
+      let path = NSBezierPath()
+      path.move(to: NSPoint(x: x, y: 0))
+      path.line(to: NSPoint(x: x + band, y: 0))
+      path.line(to: NSPoint(x: x + band + bounds.height, y: bounds.height))
+      path.line(to: NSPoint(x: x + bounds.height, y: bounds.height))
+      path.close()
+      colours[i % colours.count].setFill()
+      path.fill()
+      x += band
+      i += 1
+    }
+  }
 }
 
 /// Black-on-white lines, a dense page under a popover; takes no clicks.

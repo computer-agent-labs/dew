@@ -4,6 +4,13 @@ import DewCore
 // The stoplights' system zoom button (moved out of TrafficLightsView.swift): SwiftUI-free, so the AppKit twin
 // shares it.
 
+/// The stoplights' hovered glyphs (×, −, the full-screen arrows): dark ink over each light, as macOS's own stoplights
+/// draw them, so they read on every accent. They were the light's colour at 50 % multiplied over it, which a light
+/// accent (fig) all but hid.
+enum StoplightGlyph {
+  static let ink = NSColor.black.withAlphaComponent(0.6)
+}
+
 final class NativeZoomButtonNSView: TopBarTrackingNSView {
   /// Transparent parent: the button is still hit-tested, hover-tracked and accessible, but never drawn.
   private let veil = NSView()

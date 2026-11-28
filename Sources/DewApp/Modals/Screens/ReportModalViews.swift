@@ -254,7 +254,7 @@ struct ReportSheetView: View {
     let path = request.crashReportPath
     let fromNote = request.fromCrashNote
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
-    let bundleID = Bundle.main.bundleIdentifier ?? "com.dewbrowser.macos"
+    let bundleID = Bundle.main.bundleIdentifier ?? LaunchOptions.productionBundleIdentifier
     let directories = ReportSheetView.crashDirectories
     Task {
       let found = await Task.detached(priority: .userInitiated) {

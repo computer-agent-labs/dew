@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -10,8 +13,8 @@ import DewCore
 ///
 /// The cards are the real system's: `HintSystem` builds each model (the catalogue's words, the keys as they are) and
 /// shows it through its scenario entry (`showForScenario`), since Tips' pacing is off in a scenario run; the tour's
-/// steps are in the real Playground with its practice rows. What the card UI then does (placing, "Got it!", the unread
-/// fade, a mastered card's ✓) runs as in use.
+/// steps are in the real Playground with its practice rows. What the card UI then does (placing, "Got it!", a mastered
+/// card's ✓) runs as in use.
 @MainActor
 enum HintScenarios {
   /// The window's frame before `hintnarrow` made it as narrow as it goes (its reset puts it back).
@@ -32,8 +35,8 @@ enum HintScenarios {
     // `-hintLive`: on the shown desktop the frame's glass and the cards' show what's really behind them.
     if HintLook.live { app.showsStandInDesktop = false }
     if HintLook.rowSidebar { app.setBoolPreference(.classicSidebar, false) }
-    if HintLook.traditionalKeys, let env = app.commandSystem?.env, env.shortcuts.mappingMode != .traditional {
-      env.setMappingMode(.traditional)
+    if HintLook.classicKeys, let env = app.commandSystem?.env, env.shortcuts.mappingMode != .classic {
+      env.setMappingMode(.classic)
     }
     app.updatePalette()
     if scene == "hintnarrow" {
@@ -313,10 +316,10 @@ enum HintScenarios {
 
   @MainActor private final class Reports { var lines: [String] = [] }
 
-  /// What a scenario can prove without a real pointer (`hintchecks.txt`): a hint left alone for 12 s goes and the
-  /// system hears `timedOut` (on Tips' own clock, moved here: no 12 s wait); the pointer on the card holds that, and
-  /// leaving starts the 12 s again (pointer moves handed to the card's own view); outside the card's outline the panel
-  /// takes no click and is clear, so the window under the pointer there is the main one.
+  /// What a scenario can prove without a real pointer (`hintchecks.txt`): a hint left alone never times out (Tips' own
+  /// clock moved a minute: it's still up, no ending heard); the pointer on the card and off it change nothing (pointer
+  /// moves handed to the card's own view); outside the card's outline the panel takes no click and is clear, so the
+  /// window under the pointer there is the main one.
   private static func checks(app: AppState, window: NSWindow, hints: HintSystem) async {
     var lines: [String] = []
     // The system's timers only move with `advance` from here on (the scenario's reset lets them run again).
@@ -327,7 +330,7 @@ enum HintScenarios {
       return token
     }
     func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
-    func timedOut(_ token: Int) -> Bool { hints.lastCardEnding.map { $0.token == token && $0.ending == .timedOut } ?? false }
+    func ended(_ token: Int) -> Bool { hints.lastCardEnding.map { $0.token == token } ?? false }
     func panelUp() -> Bool { NSApp.windows.contains { $0 is HintPanel && $0.isVisible } }
     func moved(to point: NSPoint, in panel: NSWindow) {
       guard let view = panel.contentView as? HintHostingView,
@@ -338,20 +341,19 @@ enum HintScenarios {
     }
 
     // 1. Left alone.
-    lines.append("the unread time is the system's (12 s on Tips' clock, moved with advance)")
+    lines.append("a card never times out (Tips' clock, moved with advance)")
     let first = show()
     await wait(600)
     lines.append("1. left alone: the card UI said it's on screen: \(hints.isCardOnScreen); its panel is up: \(panelUp())")
     // (The clock is the real one moved on: the waits here count too.)
-    hints.advance(by: 10)
+    hints.advance(by: 60)
     await wait(300)
-    lines.append("   10 s on: still up: \(hints.card != nil); timedOut heard: \(timedOut(first))")
-    hints.advance(by: 3)
-    lines.append("   13 s on: timedOut heard: \(timedOut(first)); the system's card cleared: \(hints.card == nil)")
+    lines.append("   a minute on: still up: \(hints.card != nil && panelUp()); an ending heard: \(ended(first))")
+    hints.showForScenario(card: nil)
     await wait(600)
-    lines.append("   0.6 s later its panel is gone: \(!panelUp())")
+    lines.append("   taken down: its panel is gone: \(!panelUp())")
 
-    // 2. The pointer on the card holds it; off the card, the time starts again.
+    // 2. The pointer on the card and off it: it stays either way.
     await wait(300)
     let second = show()
     await wait(600)
@@ -360,14 +362,14 @@ enum HintScenarios {
       moved(to: inside, in: panel)
       hints.advance(by: 60)
       await wait(300)
-      lines.append("2. pointer on the card for 60 s: still up: \(hints.card != nil && panelUp()); timedOut heard: \(timedOut(second))")
+      lines.append("2. pointer on the card for 60 s: still up: \(hints.card != nil && panelUp()); an ending heard: \(ended(second))")
       moved(to: outside, in: panel)
-      hints.advance(by: 10)
+      hints.advance(by: 60)
       await wait(300)
-      lines.append("   pointer off the card, 10 s later: still up: \(hints.card != nil)")
-      hints.advance(by: 3)
+      lines.append("   pointer off the card, 60 s later: still up: \(hints.card != nil && panelUp()); an ending heard: \(ended(second))")
+      hints.showForScenario(card: nil)
       await wait(600)
-      lines.append("   13 s after it left: timedOut heard: \(timedOut(second)); the system's card cleared: \(hints.card == nil); its panel is gone: \(!panelUp())")
+      lines.append("   taken down: its panel is gone: \(!panelUp())")
     } else {
       lines.append("2. no panel")
     }

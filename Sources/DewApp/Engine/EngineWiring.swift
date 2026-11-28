@@ -8,7 +8,9 @@ enum EngineWiring {
   /// Launch flags consumed by the engine harness / self-tests; never forwarded to Chromium.
   static let harnessOnlySwitches: Set<String> = ["e2e-background", "e2e-space", "engine-selftest", "fixtures-dir", "engine-perf", "harness-url", "no-sandbox-helpers", "real-media",
                                                   "engine-quit-test", "engine-webstore-test", "system-notifications",
-                                                  PowerSourceOverride.launchSwitch, NewerEngineGuard.forceSwitch]
+                                                  PowerSourceOverride.launchSwitch, NewerEngineGuard.forceSwitch,
+                                                  InstallerHandoff.forceSwitch,
+                                                  "installer-check-answer"]
 
   private(set) static var liveEngine: (any BrowserEngine)?
   /// Pages' tools for agents (WebMCP) were turned on at this launch (`dew tools`).
@@ -143,6 +145,9 @@ enum EngineWiring {
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
     engineOptions.liveMainFrameRate = true
+    // Dew's own Keychain item for the data key ("Dew Safe Storage"; dev copies and test runs another), never Chromium's
+    // default "Chromium Safe Storage".
+    engineOptions.keychainNames = SafeStorage.names(bundleIdentifier: Bundle.main.bundleIdentifier)
     engineOptions.mainFrameFullRate = refreshRate.pagesAtFullRate
     // Sites' notifications through macOS (as above): on an engine with patch 0038 Chromium posts them through
     // UNUserNotificationCenter and shares the centre's delegate with Dew's own (`AgentNotifications`).
@@ -173,16 +178,13 @@ enum EngineWiring {
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
       liveEngine = engine
 #if DEW_E2E
-      introspection.engine = engine
+      Harness.hooks?.engineStarted(engine)
 #endif
       // A site's camera / microphone turned off for Dew in System Settings, or screen sharing without Screen Recording:
       // the permission guide takes the user there and the request goes on (a share, after "Quit & Reopen").
       DewEngineBootstrap.systemMediaAccessHandler = { kinds, site, done in
         PermissionGuide.shared.siteNeeds(kinds, site: site, done: done)  // taken back if the page closes first
       }
-#if DEW_E2E
-      E2EDrivers.engineIntrospection = introspection
-#endif
       // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.
       let hosts = NativeMessagingHostSync(chromiumUserDataDirectory: engineOptions.userDataDirectory)
       nativeMessagingHosts = hosts
@@ -200,8 +202,7 @@ enum EngineWiring {
         }
       }
 #if DEW_E2E
-      if let spec = TestLaunch.value("engine-quit-test") { scheduleQuitTest(spec, output: options.e2eOutput) }
-      if TestLaunch.has("engine-webstore-test") { scheduleWebStoreTest(output: options.e2eOutput) }
+      Harness.hooks?.scheduleEngineTests(options: options)
 #endif
       return engine
     }
@@ -260,10 +261,11 @@ enum EngineWiring {
   static func accountProfile(_ options: LaunchOptions) -> String? {
     if let folder = options.accountDirectory { return folder.lastPathComponent }
 #if DEW_E2E
-    if options.engineHarness, options.accountData == true { return SelfTestAccounts.folderA }
-    if options.engineHarness, case let .some(.some(suite)) = options.passthroughSwitches["engine-selftest"],
-       suite.split(separator: ",").contains("accounts") {
-      return SelfTestAccounts.folderA
+    if let folder = Harness.hooks?.selfTestAccountFolder, options.engineHarness {
+      if options.accountData == true { return folder }
+      if case let .some(.some(suite)) = options.passthroughSwitches["engine-selftest"], suite.split(separator: ",").contains("accounts") {
+        return folder
+      }
     }
 #endif
     return nil

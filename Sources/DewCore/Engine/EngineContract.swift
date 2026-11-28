@@ -768,6 +768,8 @@ public struct PageCapabilities: Sendable, Equatable {
   /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
   /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
   func setNotificationsMuted(_ muted: Bool)
+  /// Enables strict navigation policy routing (including ordinary http/https subframes) while a hidden spare preloads.
+  func setSpeculativePreload(_ enabled: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
@@ -886,6 +888,9 @@ public extension BrowserHandle {
 
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest)
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest)
+  /// True when a hidden preloaded / loaded-ahead page must not automatically activate preapproved camera or microphone
+  /// capture before the user actually navigates to it.
+  func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool
   /// Before a camera / microphone request the engine doesn't answer from its own settings is refused (blocked for the
   /// site, e.g. by the default) or asked: true when the app's own settings for the site answered it. They may also just
   /// write some of its kinds' settings (false): the engine then reads them again and asks only what is undecided.
@@ -1252,6 +1257,10 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
   /// another site's frames.
   var canReadPageContent: Bool { get }
+  /// Extensions allowed in incognito see private pages (Chromium patch 0052): a web page one opens from a private page
+  /// is made in that page's own context. Without it, `TabRuntime.unparented` keeps its old handling of a kept profile's
+  /// tab over a private workspace, so people see no change until a release engine carries the patch.
+  var extensionsSeePrivatePages: Bool { get }
   /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

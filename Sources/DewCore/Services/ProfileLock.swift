@@ -7,7 +7,7 @@ import Foundation
 /// (main.swift). A lock that can't be taken at all (a read-only folder, a filesystem without flock) isn't another copy:
 /// the app runs without it.
 public final class ProfileLock: @unchecked Sendable {
-  public static let fileName = "Dew.lock"
+  public static let fileName = DewWire.lockFileName
 
   public enum Outcome {
     /// This process owns the profile.

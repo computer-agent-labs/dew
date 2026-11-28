@@ -269,6 +269,7 @@ final class AppState {
 
     toasts.onPost = { [weak self] in self?.ensureOverlayLayer?(.toast) }
     modals.onPresent = { [weak self] in self?.ensureOverlayLayer?(.modal) }
+    modals.onShownChange = { [weak self] showing in self?.shellModalShownChanged(showing) }
 
     rightPanel.windowWidthProvider = { [weak self] in self?.windowWidth }
     rightPanel.didOpenStep = { [weak self] in self?.showSidePageAtOpenStep() }
@@ -882,6 +883,65 @@ final class AppState {
     }
   }
 
+  /// What had the keyboard when the first of the window's own modals (`modals`: What's new, a page's question, a
+  /// confirmation) came up: given back once the last one goes (design rule M12).
+  @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
+  /// That field's selection then (a field taking the keyboard back selects all of its text).
+  @ObservationIgnored private var selectionBeforeShellModal: NSRange?
+  /// Where `modals` draw when not in the root (today's `MainWindowController.modalLayer`, the AppKit app's
+  /// `TwinRootView.shellModals`): a field left in it as a card fades out isn't one that took the keyboard.
+  @ObservationIgnored weak var shellModalLayer: NSView?
+
+  /// The first shell modal came up: what has the keyboard is remembered. The last one went: on the next turn (its views
+  /// leave in the update after the close, a card's field with them), the keyboard goes back to what had it, if that is
+  /// still in this window and nothing else took it meanwhile; with nothing remembered (What's new at launch, shown
+  /// before any page had the keyboard) or that gone, the focus pass the modal held back runs (`focusDisplayedPage`).
+  /// Not `refocusDisplayedPage`: that gives the page the keyboard even when a field had it.
+  func shellModalShownChanged(_ showing: Bool) {
+    guard let window else { return }
+    if showing {
+      keyboardBeforeShellModal = Self.keyboardHolder(in: window)
+      selectionBeforeShellModal = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.selectedRange() : nil }
+      return
+    }
+    let before = keyboardBeforeShellModal, selection = selectionBeforeShellModal
+    keyboardBeforeShellModal = nil
+    selectionBeforeShellModal = nil
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.isClosed, self.modals.current == nil, !self.isCommandModalShowing, let window = self.window else { return }
+      let now = Self.keyboardHolder(in: window)
+      if let before, now === before { return }
+      // A field of Dew's took it meanwhile (a click through a page question's backdrop to the sidebar): it stays there.
+      // Not a field left in the modal's own layer, nor a page taking it back by itself (the engine after its dialog).
+      let layer = self.shellModalLayer ?? (window.windowController as? MainWindowController)?.modalLayer
+      if let field = now as? NSView, field.window === window, field is NSText || field is NSTextField,
+         self.webArea(containing: field) == nil, !(layer.map { field.isDescendant(of: $0) } ?? false) { return }
+      if window.isKeyWindow, let view = before as? NSView, view.window === window, view.acceptsFirstResponder,
+         window.makeFirstResponder(view) {
+        if let selection, let editor = (view as? NSTextField)?.currentEditor() as? NSTextView,
+           NSMaxRange(selection) <= (editor.string as NSString).length {
+          editor.setSelectedRange(selection)
+        }
+        return
+      }
+      // A card's field can still hold the keyboard as the card goes (the AppKit app leaves a removed field's editor as
+      // first responder, `TwinModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
+      // leave the keyboard on nothing.
+      if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView,
+         field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) {
+        window.makeFirstResponder(nil)
+      }
+      self.focusDisplayedPage()
+    }
+  }
+
+  /// What holds `window`'s keyboard: a text field rather than the field editor typing for it, nil for the window itself.
+  private static func keyboardHolder(in window: NSWindow) -> NSResponder? {
+    let responder = window.firstResponder
+    if let editor = responder as? NSTextView, editor.isFieldEditor { return editor.delegate as? NSView }
+    return responder === window ? nil : responder
+  }
+
   /// The window became key: a focus pass that found it in the background runs now, when no view has the focus (the
   /// window itself is the first responder), with the pass's own rules (a modal up, a New Page: nothing).
   func windowBecameKey() {
@@ -1004,6 +1064,8 @@ final class AppState {
       // YouTube pages loaded from now on get the script (or no longer do).
       PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
+    case .preloadTopSites:
+      if !preferences.preloadTopSites { runtime.cancelSparePreload() }
     case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
       // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)

@@ -162,12 +162,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
-    LaunchMarks.mark("root.viewStart")
-    let rootView = MainWindowController.makeRootView(app: app)
     // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
     // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
     if contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: initialFrame.size)
       LaunchMarks.mark("root.viewMade")
     }
     super.init(window: window)
@@ -179,7 +178,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     launchFrame = (saved, window.frame)
     LaunchMarks.mark("controller.frameRestored")
     if !contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      let contentSize = window.contentRect(forFrameRect: window.frame).size
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: contentSize)
       LaunchMarks.mark("root.viewMade")
     }
     self.deferOverlays = deferOverlays

@@ -9,14 +9,18 @@
 # The app opens behind whatever the user is working in and never makes itself the active app (`open -g`,
 # `--no-activate`), so a scripted run doesn't take the user's focus; --foreground brings it in front instead.
 #
-# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
+# Usage: scripts/dev-app.sh [start] [--name N] [--signed-out] [--setup] [--reset] [--foreground] [--release] [--sigmaos-offer] [--search-from-any-app]
 #                          [--first-launch] [--real-profile [--title T]] [--backend dev|URL] [-- app args...]
 #        scripts/dev-app.sh stop [--name N|--all] [--purge]   quit the instance and its mock (--all: every instance of
 #                                                          this checkout; --purge: delete their data too)
 #        scripts/dev-app.sh status [--name N]             profile, backend URL and pids
 #        scripts/dev-app.sh list                          every instance in this repository's worktrees, running or not
 #   --name N       a second (third, …) instance of the same checkout
-#   --signed-out   start signed out (the mock still runs, so signing in by email works against it)
+#   A signed-in copy opens past Dew's setup: the demo account's folder in the profile says setup is finished
+#   (onboarding.json, as finishing setup writes it), made before a fresh profile's first start.
+#   --signed-out   start signed out (the mock still runs, so signing in by email works against it), on setup when the
+#                  profile hasn't finished it
+#   --setup        signed in, but on Dew's setup (from its start if the demo account had finished it)
 #   --reset        start from an empty profile
 #   --foreground   open in front and let the app activate itself, as when the user opens it
 #   --this-desktop open on the desktop in use, behind the app in front, not on the last other desktop (a Debug build's
@@ -74,13 +78,14 @@ DEMO_ID=DE000000-0000-4000-8000-000000000001
 
 cmd=start
 [[ $# -gt 0 && "$1" != -* ]] && { cmd="$1"; shift }
-name="" signed_out=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
+name="" signed_out=0 setup=0 reset=0 purge=0 all=0 foreground=0 this_desktop=0 config=Debug app_override="" sigmaos_offer=0 search_any_app=0 real=0 title="" first=0 maxglass=0 backend=""
 typeset -a app_args
 while (( $# )); do
   case "$1" in
     --name) name="${2:?--name needs a value}"; shift ;;
     --name=*) name="${1#*=}" ;;
     --signed-out) signed_out=1 ;;
+    --setup) setup=1 ;;
     --reset) reset=1 ;;
     --foreground) foreground=1 ;;
     --this-desktop) this_desktop=1 ;;
@@ -230,6 +235,7 @@ if (( real )) && [[ ! -f "$PROFILE/.profile-snapshot" ]]; then
   "$ROOT/scripts/profile-snapshot.sh" make "$PROFILE" --settings-file >/dev/null || exit 1
 fi
 mkdir -p "$PROFILE"
+fresh=0; [[ -z "$(ls -A "$PROFILE")" ]] && fresh=1
 
 rm -f "$INSTANCE/backend"
 typeset -a backend_args
@@ -257,6 +263,30 @@ if (( ! signed_out )); then
     || { print -u2 "could not create the demo account"; stop_instance "$INSTANCE"; exit 1 }
   print -rn -- "$DEMO_TOKEN" > "$TOKEN_FILE"
   chmod 600 "$TOKEN_FILE"
+  # Past setup (--setup: on it): the demo account's folder's onboarding.json, as OnboardingStateStore.markCompleted
+  # writes it (a plain JSONEncoder: the date in seconds from 2001; the registry's are ISO 8601). A fresh profile gets
+  # the folder first, registered as the app registers one (AccountDataFolders: the registry, the folder's account.json,
+  # the Mac signed in under the token's digest), so its first start opens it.
+  node - "$PROFILE/Accounts" "$DEMO_ID" "$DEMO_EMAIL" "$(print -rn -- "$DEMO_TOKEN" | shasum -a 256 | cut -c1-32)" $fresh $setup <<'JS' \
+    || print -u2 "note: could not mark setup finished; the copy may open on setup"
+const fs = require('fs'), path = require('path'), [dir, id, email, digest, fresh, setup] = process.argv.slice(2)
+const registryFile = path.join(dir, 'accounts.json'), write = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2))
+const registry = fs.existsSync(registryFile) ? JSON.parse(fs.readFileSync(registryFile, 'utf8')) : null
+let folder = registry?.folders?.find(f => f.accountID === id && (f.state ?? 'ready') === 'ready')?.name
+if (!folder && fresh === '1') {
+  folder = require('crypto').randomUUID().toUpperCase()
+  fs.mkdirSync(path.join(dir, folder), { recursive: true })
+  write(path.join(dir, folder, 'account.json'), { accountID: id, email })
+  const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+  write(registryFile, { version: 1, folders: [{ name: folder, accountID: id, email, state: 'ready', created: now, claimed: now }],
+                        signedIn: { accountID: id, email, tokenDigest: digest } })
+}
+if (!folder) process.exit(0)
+const file = path.join(dir, folder, 'onboarding.json')
+const completed = fs.existsSync(file) && JSON.parse(fs.readFileSync(file, 'utf8')).completed === true
+if (setup === '1') { if (completed) fs.rmSync(file) }
+else if (!completed) write(file, { completed: true, completedAt: Date.now() / 1000 - 978307200 }) // Foundation's Date: from 2001
+JS
 fi
 
 # Through LaunchServices (a direct exec makes Chromium treat the window as occluded). The Keychain is never used, even

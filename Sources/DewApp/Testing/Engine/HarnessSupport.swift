@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// In-process capture of our own windows. CGWindowListCreateImage is unavailable in the macOS 15 SDK but

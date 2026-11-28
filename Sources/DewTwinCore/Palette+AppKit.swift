@@ -158,7 +158,17 @@ public final class Palette {
   /// the chip always contrasts with the theme's part of the glass; over any desktop it changes the lightness by at
   /// least the `highlighted(.low)` step. A white chip on light glass (it was 50 %) was invisible over a
   /// near-white frame.
-  public var frameHighlight: NSColor { glassFrame ? Self.glassHighlight : background.highlighted(.low) }
+  public var frameHighlight: NSColor { glassFrame ? Self.glassHighlight : highlightedBackground(background) }
+
+  /// Selected workspace tile fill when not incognito (`accentComplement.opacity(0.25)`), memoised per
+  /// `accentComplement` so `Equatable` tile snapshots preserve identity when the accent is unchanged.
+  public var accentTileSelection: NSColor {
+    let source = accentComplement
+    if let memo = tileAccentMemo, memo.accent == source { return memo.color }
+    let color = source.opacity(0.25)
+    tileAccentMemo = (source, color)
+    return color
+  }
 
   /// The selected page's pill and the selected workspace tile, on the frame: their accent tint (nil), or plain glass:
   /// in incognito the neutral white of the Ink glass look (`InkGlass.selection` / `tileSelection`); where the theme has
@@ -231,6 +241,31 @@ public final class Palette {
   @ObservationIgnored private var lastInputs: Inputs?
   @ObservationIgnored private var suppressRecompute = false
   @ObservationIgnored private var magicAccentMemo: (source: RGBA, color: NSColor)?
+  @ObservationIgnored private var magicAccentAltMemo: (source: RGBA, color: NSColor)?
+  @ObservationIgnored private var matchedStaticBgMemo: (accent: NSColor, color: NSColor)?
+  @ObservationIgnored private var backgroundHighlightMemo: (bg: NSColor, color: NSColor)?
+  @ObservationIgnored private var tileAccentMemo: (accent: NSColor, color: NSColor)?
+
+  private func highlightedBackground(_ bg: NSColor) -> NSColor {
+    if let memo = backgroundHighlightMemo, memo.bg == bg { return memo.color }
+    let color = bg.highlighted(.low)
+    backgroundHighlightMemo = (bg, color)
+    return color
+  }
+
+  private func matchedStaticBackground(to targetAccent: NSColor) -> NSColor {
+    if let memo = matchedStaticBgMemo, memo.accent == targetAccent { return memo.color }
+    let color = NSColor.staticBackground.matchHue(to: targetAccent)
+    matchedStaticBgMemo = (targetAccent, color)
+    return color
+  }
+
+  @inline(__always)
+  private func write<T: Equatable>(_ keyPath: ReferenceWritableKeyPath<Palette, T>, _ newValue: T) {
+    if Self.writesEqualUpdates || self[keyPath: keyPath] != newValue {
+      self[keyPath: keyPath] = newValue
+    }
+  }
   /// `NSColor.defaultTargetSaturation`, fixed at creation.
   @ObservationIgnored public let colorfulTargetSaturation: Double
 
@@ -376,20 +411,20 @@ public final class Palette {
     guard inputs != lastInputs else { return }
     lastInputs = inputs
 
-    frameGradient = nil
-    frameGrain = 0
-    frameGlassBoost = 0
-    self.plainGlassSelection = inputs.plainGlassSelection
+    write(\.plainGlassSelection, inputs.plainGlassSelection)
     guard !incognito else {
       // Ink glass: the frame and the toolbar bands ink, the brand accents (their dark shades), always dark.
-      background = InkGlass.frame
-      titleBar = InkGlass.band
-      accent = .accentMain
-      accentAlt = .accentSide
-      accentComplement = .accentComplement
-      accentHereModifier = Swatch.raspberry
-      preferredColorScheme = .dark
-      titleBarColorScheme = .dark
+      write(\.frameGradient, nil)
+      write(\.frameGrain, 0)
+      write(\.frameGlassBoost, 0)
+      write(\.background, InkGlass.frame)
+      write(\.titleBar, InkGlass.band)
+      write(\.accent, .accentMain)
+      write(\.accentAlt, .accentSide)
+      write(\.accentComplement, .accentComplement)
+      write(\.accentHereModifier, Swatch.raspberry)
+      write(\.preferredColorScheme, .dark)
+      write(\.titleBarColorScheme, .dark)
       return
     }
 
@@ -398,15 +433,20 @@ public final class Palette {
       return
     }
 
+    write(\.frameGradient, nil)
+    write(\.frameGrain, 0)
+    write(\.frameGlassBoost, 0)
+
     guard setting == .magic else {
-      background = .staticBackground
-      titleBar = Self.staticTitleBar
-      accent = .accentMain
-      accentAlt = .accentSide
-      accentComplement = .accentComplement
-      accentHereModifier = Swatch.raspberry
-      preferredColorScheme = setting == .light ? .light : setting == .dark ? .dark : nil
-      titleBarColorScheme = preferredColorScheme
+      write(\.background, .staticBackground)
+      write(\.titleBar, Self.staticTitleBar)
+      write(\.accent, .accentMain)
+      write(\.accentAlt, .accentSide)
+      write(\.accentComplement, .accentComplement)
+      write(\.accentHereModifier, Swatch.raspberry)
+      let scheme: ColorScheme? = setting == .light ? .light : setting == .dark ? .dark : nil
+      write(\.preferredColorScheme, scheme)
+      write(\.titleBarColorScheme, scheme)
       return
     }
 
@@ -419,54 +459,71 @@ public final class Palette {
       magicAccentMemo = (source, color)
       return color
     }
-    accent = magicAccent ?? .accentMain
-    accentHereModifier = magicAccent ?? Swatch.raspberry
-    accentComplement = accent
+    let nextAccent: NSColor = magicAccent ?? .accentMain
+    write(\.accent, nextAccent)
+    write(\.accentHereModifier, magicAccent ?? Swatch.raspberry)
+    write(\.accentComplement, nextAccent)
 
     // accentAlt: fig when the accent is monochrome, else the accent re-hued to 273.2; with no accent source, fig itself,
     // as Light and Dark (re-hued mandarin was a washed lavender, #C6ACFF, that the Side drop area's lightened text all but
     // lost on Magic's sidebar: the onboarding thread's finding, 2026-11-26).
+    let nextAccentAlt: NSColor
     if let accentSource {
-      accentAlt = Self.accentAlt(for: accentSource)
+      if let memo = magicAccentAltMemo, memo.source == accentSource {
+        nextAccentAlt = memo.color
+      } else {
+        let color = Self.accentAlt(for: accentSource)
+        magicAccentAltMemo = (accentSource, color)
+        nextAccentAlt = color
+      }
     } else {
-      accentAlt = .accentSide
+      nextAccentAlt = .accentSide
     }
+    write(\.accentAlt, nextAccentAlt)
 
     // background: page colour; the static background is hue-matched to the accent
+    let nextBackground: NSColor
     switch effectivePageColor {
     case nil:
-      background = .staticBackground
+      nextBackground = .staticBackground
     case .staticBackground?:
-      background = NSColor.staticBackground.matchHue(to: accent)
+      nextBackground = matchedStaticBackground(to: nextAccent)
     case .color(let color)?:
-      background = Self.isStaticBackground(color) ? NSColor.staticBackground.matchHue(to: accent) : NSColor(themeRGBA: color)
+      nextBackground = Self.isStaticBackground(color) ? matchedStaticBackground(to: nextAccent) : NSColor(themeRGBA: color)
     }
+    write(\.background, nextBackground)
 
     // Appearance: from page colour lightness; static background (or none) follows the system.
+    let nextScheme: ColorScheme?
     switch effectivePageColor {
     case .color(let color)?:
-      preferredColorScheme = color.prefersLightScheme ? .light : .dark
+      nextScheme = color.prefersLightScheme ? .light : .dark
     case .staticBackground?, nil:
-      preferredColorScheme = nil
+      nextScheme = nil
     }
+    write(\.preferredColorScheme, nextScheme)
 
     // titleBar: page title colour ?? background.highlighted(.low), and the appearance on it.
+    let nextTitleBar: NSColor
+    let nextTitleScheme: ColorScheme?
     switch titleSource {
     case nil:
-      titleBar = background.highlighted(.low)
-      titleBarColorScheme = nil
+      nextTitleBar = highlightedBackground(nextBackground)
+      nextTitleScheme = nil
     case .color(let color)?:
-      titleBar = NSColor(themeRGBA: color)
-      titleBarColorScheme = color.prefersLightScheme ? .light : .dark
+      nextTitleBar = NSColor(themeRGBA: color)
+      nextTitleScheme = color.prefersLightScheme ? .light : .dark
     case let .neutral(light, dark)?:
       // The wallpaper's neutral for the window's appearance (the wallpaper average's, else the Mac's), chosen here with
       // its own appearance: a light/dark pair resolved by the window while the appearance came from the Mac gave dark
       // controls on the dark neutral of a dark wallpaper on a light Mac (and the reverse).
-      let windowIsDark = preferredColorScheme.map { $0 == .dark } ?? systemIsDark
+      let windowIsDark = nextScheme.map { $0 == .dark } ?? systemIsDark
       let resolved = (windowIsDark ? dark : light).highlighted(.low)
-      titleBar = NSColor(themeRGBA: resolved)
-      titleBarColorScheme = resolved.prefersLightScheme ? .light : .dark
+      nextTitleBar = NSColor(themeRGBA: resolved)
+      nextTitleScheme = resolved.prefersLightScheme ? .light : .dark
     }
+    write(\.titleBar, nextTitleBar)
+    write(\.titleBarColorScheme, nextTitleScheme)
   }
 
   /// The Custom theme (`CustomTheme`): its frame colour and gradient on the HSLuv rails, its accent (mandarin for a grey
@@ -477,27 +534,36 @@ public final class Palette {
       if let fixedDark { return NSColor(themeRGBA: make(fixedDark)) }
       return .dynamic(light: make(false), dark: make(true))
     }
-    background = color { theme.frameColor(dark: $0) }
-    titleBar = background.highlighted(.low)
+    let nextBackground = color { theme.frameColor(dark: $0) }
+    write(\.background, nextBackground)
+    write(\.titleBar, highlightedBackground(nextBackground))
     if theme.isGradient, let light = theme.frameGradient(dark: false), let dark = theme.frameGradient(dark: true) {
-      frameGradient = zip(light, dark).map { pair in
+      let stops = zip(light, dark).map { pair in
         if let fixedDark { return NSColor(themeRGBA: fixedDark ? pair.1 : pair.0) }
         return .dynamic(light: pair.0, dark: pair.1)
       }
-    }
-    frameGrain = theme.grainOpacity
-    frameGlassBoost = 0.04 * theme.intensity
-    if let lightAccent = theme.accent(dark: false), let darkAccent = theme.accent(dark: true) {
-      accent = color { $0 ? darkAccent : Palette.readableOnLight(lightAccent) }
-      accentAlt = color { ($0 ? darkAccent : Palette.readableOnLight(lightAccent)).withHue(273.2) }
+      write(\.frameGradient, stops)
     } else {
-      accent = .accentMain
-      accentAlt = .accentSide
+      write(\.frameGradient, nil)
     }
-    accentComplement = accent
-    accentHereModifier = theme.hasOwnAccent ? accent : Swatch.raspberry
-    preferredColorScheme = fixedDark.map { $0 ? .dark : .light }
-    titleBarColorScheme = preferredColorScheme
+    write(\.frameGrain, theme.grainOpacity)
+    write(\.frameGlassBoost, 0.04 * theme.intensity)
+    let nextAccent: NSColor
+    let nextAccentAlt: NSColor
+    if let lightAccent = theme.accent(dark: false), let darkAccent = theme.accent(dark: true) {
+      nextAccent = color { $0 ? darkAccent : Palette.readableOnLight(lightAccent) }
+      nextAccentAlt = color { ($0 ? darkAccent : Palette.readableOnLight(lightAccent)).withHue(273.2) }
+    } else {
+      nextAccent = .accentMain
+      nextAccentAlt = .accentSide
+    }
+    write(\.accent, nextAccent)
+    write(\.accentAlt, nextAccentAlt)
+    write(\.accentComplement, nextAccent)
+    write(\.accentHereModifier, theme.hasOwnAccent ? nextAccent : Swatch.raspberry)
+    let nextScheme = fixedDark.map { $0 ? ColorScheme.dark : .light }
+    write(\.preferredColorScheme, nextScheme)
+    write(\.titleBarColorScheme, nextScheme)
   }
 
   /// The frame colour from the wallpaper (New Page, an empty workspace, setup): its average when that is light on a light

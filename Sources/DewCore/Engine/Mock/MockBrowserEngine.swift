@@ -23,6 +23,7 @@ public final class MockBrowserEngine: BrowserEngine {
 
   /// Pages are freed in place, keeping their history (an engine with patch 0009); off by default, like a stock engine.
   public var canDiscardPages = false
+  public var extensionsSeePrivatePages = false
   /// Hosts whose server is down: a load there fails with ERR_CONNECTION_REFUSED without committing anything, as in
   /// Chromium (the previous page stays; the error replaces it). Take one out and the next load, or retry, gets through.
   public var unreachableHosts: Set<String> = []
@@ -559,7 +560,45 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   public func stopFinding(clearSelection: Bool) { findText = ""; findOrdinal = 0 }
 
   public func setZoomLevel(_ level: Double) { state.zoomLevel = level; notify(.zoom) }
+  public private(set) var speculativePreload = false
+  public private(set) var notificationsMuted = false
   public func setAudioMuted(_ muted: Bool) { state.isMuted = muted; notify(.audio) }
+  public func setSpeculativePreload(_ enabled: Bool) { speculativePreload = enabled }
+  public func setNotificationsMuted(_ muted: Bool) { notificationsMuted = muted }
+  /// Simulates an in-flight pre-commit navigation where Chromium has set `state.url` (with a stale `mainContentLoadedAt`
+  /// and active `navigationPendingSince`) before `documentURL` commits.
+  public func simulatePreCommitState(url: URL) {
+    loadTask?.cancel()
+    state.url = url
+    state.documentURL = nil
+    state.isLoading = true
+    state.progress = 0.1
+    state.lastError = nil
+    state.mainContentLoadedAt = Date()
+    state.navigationPendingSince = state.navigationPendingSince ?? Date()
+  }
+
+  /// Simulates a navigation that ended without committing a document (e.g. HTTP 204 No Content).
+  public func simulateUncommittedLoadEnd() {
+    loadTask?.cancel()
+    state.documentURL = nil
+    state.isLoading = false
+    state.progress = 1.0
+    state.lastError = nil
+    notify(.loading)
+  }
+
+  /// Simulates an SPA `history.pushState` route change where `state.url` diverges from `state.documentURL`.
+  public func simulateSPARouteChange(to url: URL) {
+    state.url = url
+    notify(.url)
+  }
+
+  /// Simulates a late subframe load-end notification after the main document already finished loading.
+  public func simulateLateLoadingEndNotification() {
+    state.isLoading = false
+    notify(.loading)
+  }
   /// Every control asked of the page's media session, in order. Play and pause change the session as a page would.
   public private(set) var mediaControls: [MediaControlAction] = []
   public func mediaControl(_ action: MediaControlAction) {
