@@ -1895,8 +1895,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     launchRun = (run, CrashReports.recordLaunch(run, in: defaults))
   }
 
+  /// How long after the window's first frame the previous run's crashes are looked for (`lookForPreviousRunCrashes`):
+  /// past the launch's fresh-idle window and well before its two-minute settled idle. The relaunch spec waits from it.
+  static let previousRunCrashLookDelay: TimeInterval = 65
+
   /// What crashed in this profile's previous run (`CrashReports`): Dew's own crash report, looked for off the main
-  /// actor 10 s after launch (macOS writes it a few seconds after a crash, and a relaunch right after one still finds it),
+  /// actor `previousRunCrashLookDelay` after launch (macOS writes it a few seconds after a crash, and a relaunch right
+  /// after one still finds it),
   /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
   /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
@@ -1904,8 +1909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in
-      // Cleanly past the initial post-launch fresh-idle window and well before 2-min settled idle.
-      try? await Task.sleep(for: .seconds(65))
+      try? await Task.sleep(for: .seconds(Self.previousRunCrashLookDelay))
       await Self.lookAtPreviousRun(previous, in: CrashReports.directories, appName: appName, appBundleID: bundleID, app: app)
     }
   }
