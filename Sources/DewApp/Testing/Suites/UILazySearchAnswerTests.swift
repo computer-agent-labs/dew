@@ -69,9 +69,13 @@ extension UISuites {
             ctx.log("⌘C not pressable in background mode: the answer copied as ⌘C does")
             ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
           }
-        } else {
-          // A click on the answer (on its "Copy ⌘C", clear of the ⓘ).
+        } else if real {
+          // A click on the answer (on its "Copy ⌘C", clear of the ⓘ). With Dew in front only: the answer's tap is a
+          // gesture, not a button, and takes no click in a window that isn't key, which a background run's Dew never has.
           await E2EInput.click(at: NSPoint(x: answer.maxX - 40, y: answer.minY + 30), in: w)
+        } else {
+          ctx.log("a click on the answer needs Dew in front (its tap is a gesture): the answer copied as the click does")
+          ctx.expect(model.copyAnswerAboveBar(), "\(text): copied")
         }
         try await ctx.waitUntil("\(text): the bar closed", timeout: 3) { system.currentLazySearchModel == nil }
         ctx.expectEqual(NSPasteboard.general.string(forType: .string), copied, "\(text): copied, without the unit")
