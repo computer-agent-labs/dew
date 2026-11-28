@@ -206,8 +206,9 @@ final class TwinCornerWell: NSView, TwinCornerPart {
 
 /// Buttons that sit together (design rule K3, `NeedsYouButtonRow`): side by side, one width, at least 128 each, 8 apart, trailing,
 /// the way out first and the one main action last and filled, a dialog button's height (40); no keys (nothing
-/// approves by default). More than fit in one row: none (a needs-you card's Go to it is its way to them), or, for a page
-/// card (`sharesRow`), the row shared equally, their words cut short, never stacked.
+/// approves by default). A button with more answers is a split button (`Don't allow ⌄` too: R7-1)
+/// whose list shows every row whole (A12). More than fit in one row: none (a needs-you card's ↗ is its way to them), or,
+/// for a page card (`sharesRow`), the row shared equally, their words cut short, never stacked.
 @MainActor
 final class TwinCornerButtonRow: NSView, TwinCornerPart {
   static let minWidth: CGFloat = 128
@@ -227,8 +228,9 @@ final class TwinCornerButtonRow: NSView, TwinCornerPart {
     for spec in ordered {
       var spec = spec
       spec.shortcutEnabled = false
+      spec.moreWholeRows = !spec.more.isEmpty
       let view: NSView
-      if spec.role == .mainAction {
+      if spec.role == .mainAction || !spec.more.isEmpty {
         let button = TwinPromptCard.makeButton(app: app, spec: spec)
         button.showsKeys = false
         view = button
@@ -353,137 +355,5 @@ final class TwinCornerTextAction: NSView, TwinCornerPart {
     super.layout()
     let s = pill.fittingSize
     pill.frame = CGRect(x: 0, y: 0, width: ceil(s.width), height: bounds.height)
-  }
-}
-
-/// A card's reply field (`NeedsYouReplyField`): the chat's own field (`DewAgentFieldTextView`), plain, the
-/// caret only, in a carved well 9 pt in, with "Reply (optional)" (no ellipsis) while empty; one line, growing to three
-/// while what's typed needs them, then scrolling. It never takes the keyboard by itself; in a mini-window a click makes it
-/// key only by `PanelKeyboard`'s rule. Return sends (never while an input method composes); Esc leaves it and answers
-/// nothing; the page gets the keyboard back after either, when it gives the keyboard up, and when the card goes while it
-/// has it. The words are kept by the card's entry (`NeedsYou.drafts`); another agent's typing into it is refused.
-@MainActor
-final class TwinCornerReplyField: NSView, TwinCornerPart {
-  private let app: AppState
-  private let entryID: String
-  private let host: NeedsYou.Host
-  private let send: () -> Void
-  private let well: TwinAgentInsetCardWell
-  private let scroll = NSScrollView()
-  let field = ReplyTextView()
-  private let placeholder = TwinLabel(labelWithString: "")
-  private var lastHeight: CGFloat = 0
-
-  private var needsYou: NeedsYou { app.services.needsYou }
-
-  init(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host, placeholder words: String = "Reply (optional)", send: @escaping () -> Void) {
-    self.app = app
-    entryID = entry.id
-    self.host = host
-    self.send = send
-    well = TwinAgentInsetCardWell(app: app)
-    super.init(frame: .zero)
-    addSubview(well)
-    field.configure()
-    let id = NeedsYou.replyFieldID + entry.id
-    field.setAccessibilityIdentifier(id)
-    field.focusRingType = .none
-    field.string = needsYou.drafts[entry.id] ?? ""
-    scroll.drawsBackground = false
-    scroll.hasVerticalScroller = false
-    scroll.verticalScrollElasticity = .none
-    scroll.horizontalScrollElasticity = .none
-    scroll.documentView = field
-    addSubview(scroll)
-    placeholder.stringValue = words
-    placeholder.font = DewAgentFieldTextView.font
-    placeholder.textColor = .secondaryLabelColor
-    placeholder.maximumNumberOfLines = 1
-    placeholder.setAccessibilityElement(false)
-    addSubview(placeholder)
-    E2EViewFramesTwin.tag(self, id)
-    field.onSubmit = { [weak self] in self?.send() }
-    field.onEscape = { [weak self] in
-      guard let self else { return false }
-      self.needsYou.keysBack(from: self.host, now: true)
-      return true
-    }
-    field.onFocus = { [weak self] focused in
-      guard let self, !focused else { return }
-      self.needsYou.keysBack(from: self.host)
-    }
-    field.onEdit = { [weak self] byAgent in self?.edited(byAgent: byAgent) }
-    field.panelKeyboardRule = true
-    // A click outside the well (a page, a view that takes no keyboard) gives the keyboard up, as Esc does, so Return
-    // never stays wired to Send.
-    field.clickRegion = self
-    updatePlaceholder()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  private func edited(byAgent: Bool) {
-    let words = field.string
-    // Another agent's typing into it is refused: the person's words stay.
-    if AgentInput.refuse(AgentPresence.onlyYouAnswer) {
-      field.string = needsYou.drafts[entryID] ?? ""
-      return
-    }
-    if needsYou.drafts[entryID] != words { needsYou.problems[entryID] = nil }
-    needsYou.drafts[entryID] = words
-    updatePlaceholder()
-    // A line more or less: the card lays itself out again.
-    if fieldHeight(bounds.width) != lastHeight { cornerCardResized() }
-  }
-
-  private func updatePlaceholder() { placeholder.isHidden = !field.string.isEmpty }
-
-  /// One line, up to three while what's typed needs them.
-  private func fieldHeight(_ width: CGFloat) -> CGFloat {
-    let line = DewAgentFieldTextView.lineHeight
-    let most = 3 * line + 2 * DewAgentFieldTextView.lineSpacing
-    guard let layout = field.layoutManager, let container = field.textContainer else { return line }
-    container.containerSize = NSSize(width: max(1, width - 18), height: .greatestFiniteMagnitude)
-    layout.ensureLayout(for: container)
-    let used = ceil(layout.usedRect(for: container).height)
-    return min(max(used, line), most)
-  }
-
-  func height(width: CGFloat) -> CGFloat { fieldHeight(width) + 18 }
-
-  override func layout() {
-    super.layout()
-    well.frame = bounds
-    let fh = fieldHeight(bounds.width)
-    lastHeight = fh
-    scroll.frame = CGRect(x: 9, y: 9, width: max(0, bounds.width - 18), height: fh)
-    field.frame = CGRect(x: 0, y: 0, width: scroll.frame.width, height: max(fh, field.frame.height))
-    field.minSize = NSSize(width: scroll.frame.width, height: fh)
-    let ps = placeholder.intrinsicContentSize
-    placeholder.frame = CGRect(x: 9 - 2, y: 9, width: min(ps.width, bounds.width - 18 + 4), height: ps.height)
-  }
-
-  /// Leaving its window with the keyboard (its card settled or moved): the page takes it back (design rule M12).
-  override func viewWillMove(toWindow newWindow: NSWindow?) {
-    if newWindow == nil, let window, window.firstResponder === field {
-      let host = self.host
-      let needsYou = self.needsYou
-      DispatchQueue.main.async { needsYou.keysBack(from: host) }
-    }
-    super.viewWillMove(toWindow: newWindow)
-  }
-
-  /// The chat's field, with `DewAgentChatTextView.panelKeyboardRule`: in a non-activating panel (a mini-window) a click
-  /// makes the panel key only by `PanelKeyboard`'s rule (design rule M9), so it never takes the Mac's keyboard over another app.
-  final class ReplyTextView: DewAgentFieldTextView {
-    var panelKeyboardRule = false
-
-    override var needsPanelToBecomeKey: Bool {
-      guard panelKeyboardRule, let window, window.styleMask.contains(.nonactivatingPanel) else { return super.needsPanelToBecomeKey }
-      return PanelKeyboard.decide(opener: window, personAsked: false) == .take
-    }
   }
 }

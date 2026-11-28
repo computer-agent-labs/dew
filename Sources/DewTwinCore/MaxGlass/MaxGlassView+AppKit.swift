@@ -77,6 +77,8 @@ public final class MaxGlassView: NSView {
   }
   private var cutChanged = true
   private var laidOutSize: CGSize?
+  /// Which way the layers above lay (`MaxGlassOutline.liesTopDown`) when a free path's cut was laid out; nil for a corner cut.
+  private var cutTopDown: Bool?
   public var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
   private(set) var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
@@ -244,6 +246,7 @@ public final class MaxGlassView: NSView {
       let mask = shapeMask ?? CAShapeLayer()
       mask.frame = bounds
       mask.path = MaxGlassOutline.mask(shape(bounds), in: bounds, for: root)
+      cutTopDown = MaxGlassOutline.liesTopDown(root)
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
     updateEnabled(transaction: false)
@@ -258,7 +261,17 @@ public final class MaxGlassView: NSView {
     if transaction { CATransaction.commit() }
   }
 
+  /// A free path's cut laid out again when the layers above now lie the other way up from when it was cut: a popover's
+  /// glass cut while its window didn't hold all its layers yet stayed upside down (`DewPopoverFrameView`: the needs-you
+  /// list's glass, its body a tip's length high over the tip). Nothing when they lie as they did.
+  public func recutIfTurned() {
+    guard case .path = outline, let cutTopDown, cutTopDown != MaxGlassOutline.liesTopDown(root) else { return }
+    cutChanged = true
+    needsLayout = true
+  }
+
   private func cut(radius: CGFloat, curve: CALayerCornerCurve) {
+    cutTopDown = nil
     if shapeMask != nil { root.mask = nil; shapeMask = nil }
     root.cornerRadius = radius
     root.cornerCurve = curve

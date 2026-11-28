@@ -60,7 +60,7 @@ final class NeedsYou {
     var request: UUID?
     /// Dew Agent's question while its chat is closed (`AgentPresence.Question.isNotice`): answered in its chat, so Go to it only.
     var notice = false
-    /// `dew ask-human --reply`: a reply field with Done and Skip.
+    /// `dew ask-human --reply`: answered in words where it asks, so its card has Go to it only.
     var allowsReply = false
     /// A T3 Code thread's box (`t3Box`): its name is the task, "Waiting for you in T3 Code" the need.
     var t3Box: SourceValue?
@@ -151,10 +151,7 @@ final class NeedsYou {
   /// they're worked out again.
   private(set) var revision = 0
 
-  /// What's typed in each card's reply field, by its entry's id: kept while the card moves windows, reorders or
-  /// folds into "+N more"; gone when its ask settles.
-  var drafts: [String: String] = [:]
-  /// Why a card's reply wasn't taken (`AgentPresence.answerProblem`), shown in it until the words change (design rule K27).
+  /// Why a card's answer didn't go (`AgentPresence.answerProblem`, another Mac's sync off), shown in it.
   var problems: [String: String] = [:]
 
   /// The windows' corner layers (`NeedsYouCornerLayer`): a control in one holding the keyboard is a card's.
@@ -337,30 +334,13 @@ final class NeedsYou {
   /// guard again.
   func placed(_ ids: [String], after old: [String]) {
     let now = Date()
-    for id in NeedsYouPlacement.moved(from: old, to: ids) {
-      placedAt[id] = now
-      if old.contains(id) { replyMoved(id) }
-    }
+    for id in NeedsYouPlacement.moved(from: old, to: ids) { placedAt[id] = now }
     placedAt = placedAt.filter { ids.contains($0.key) || now.timeIntervalSince($0.value) < 5 }
   }
 
   /// A card moved in place without changing its place in the column (`NeedsYouPlacement.shifted`): it waits the guard
   /// again (a resize slides the answers sideways under the pointer).
-  func shifted(_ id: String) {
-    placedAt[id] = Date()
-    replyMoved(id)
-  }
-
-  /// A card whose reply field has the keyboard moved: the keyboard goes back to its window's page, as
-  /// when it settles; what's typed stays its entry's (`drafts`).
-  private func replyMoved(_ id: String) {
-    for window in NSApp?.windows ?? [] {
-      guard let field = window.firstResponder as? NSView, field.accessibilityIdentifier() == Self.replyFieldID + id else { continue }
-      let host: Host? = services?.miniWindows.tabID(for: window).map { .miniWindow($0) }
-        ?? services?.windows?.open.first { $0.window === window }.map(host(of:))
-      if let host { keysBack(from: host, now: true) } else { window.makeFirstResponder(nil) }
-    }
-  }
+  func shifted(_ id: String) { placedAt[id] = Date() }
 
   /// In the guard after its card came up or moved: a press answers nothing.
   func inGuard(_ id: String) -> Bool {
@@ -415,13 +395,10 @@ final class NeedsYou {
     }
   }
 
-  /// A card's reply field gave up the keyboard, or its card went with it (Send, Esc, settled, moved: design rule M12): the page in
-  /// `host` takes it back, unless something else took it meanwhile (a click elsewhere leaves it there).
+  /// A card's control was pressed or its card went (design rule M12): the page in `host` takes the keyboard back,
+  /// unless something else took it meanwhile (a click elsewhere leaves it there).
   func keysBack(from host: Host, now: Bool = false) {
     guard let window = nsWindow(of: host) else { return }
-    if now, let field = window.firstResponder as? NSView, field.accessibilityIdentifier().hasPrefix(Self.replyFieldID) {
-      window.makeFirstResponder(nil)
-    }
     DispatchQueue.main.async { [weak self, weak window] in
       MainActor.assumeIsolated {
         guard let self, let window, window.firstResponder == nil || window.firstResponder === window else { return }
@@ -432,9 +409,6 @@ final class NeedsYou {
       }
     }
   }
-
-  /// The reply fields' accessibility id's start (`needsYou.reply.<entry id>`).
-  static let replyFieldID = "needsYou.reply."
 
   // MARK: Held page questions
 
@@ -717,11 +691,13 @@ final class NeedsYou {
       heldInfo[id] = nil
       removeNotification(info)
     }
-    // Asks that settled: their first-seen times and ✕ go.
-    let liveIDs = Set(liveAsks().map(\.entry.id))
+    // Asks that settled: their first-seen times and ✕ go. An open Agent access ask between chats (moved into one with
+    // another card up, where it waits its turn) has no card for a moment, but hasn't settled: it keeps both, by its
+    // request.
+    let betweenChats = services.flatMap { AppExtras.needsYouAgents?.openAskIDs(services: $0) } ?? []
+    let liveIDs = Set(liveAsks().map(\.entry.id)).union(betweenChats)
     firstSeen = firstSeen.filter { liveIDs.contains($0.key) }
     closedByPerson = closedByPerson.filter { liveIDs.contains($0) || $0.hasPrefix("held.") && heldInfo[String($0.dropFirst(5))] != nil }
-    if !drafts.isEmpty { drafts = drafts.filter { liveIDs.contains($0.key) } }
     if !problems.isEmpty { problems = problems.filter { liveIDs.contains($0.key) } }
     // What's on screen changed what shows (M): the cards are worked out again only then, not on every window notification.
     let shown = shownNow()
@@ -799,4 +775,36 @@ protocol NeedsYouCardSource: AnyObject {
   var cards: [NeedsYou.Entry] { get }
   /// An agent's ask a card's controls are drawn from (by the card's id).
   func ask(for entryID: String) -> AgentAsk?
+}
+
+// MARK: Quick and big asks
+
+extension NeedsYou {
+  /// Whether `entry`'s card answers it in place: a quick ask's answers on the card, with the ↗ Go to it on
+  /// its title's line; else a big ask's card, Go to it only. A held page ask, an agent's ask, another
+  /// Mac's ask and `dew ask-human` without `--reply` answer here; an outside agent's command whose call wraps to more
+  /// than `promptLines` lines, a Dew Agent question with a message, words to type, many or long choices, Help, Set Up and a
+  /// notice go there. A T3 Code thread's card has only its Open T3 here, and no Go to it.
+  func answersInCard(_ entry: Entry) -> Bool {
+    if heldModal(entry) != nil || agentAsk(entry) != nil { return true }
+    if entry.kind == .t3Box { return true }
+    if entry.kind == .askHuman { return pageAskAnswersInCard(entry) }
+    return AppExtras.needsYouAgents?.answersInCard(entry, needsYou: self) ?? false
+  }
+
+  /// The longest a hand-off's chip is on a card (1 to 3 of them, 24 characters or fewer each).
+  static let chipLimit = 24
+  /// An outside agent's call answered on the card wraps to at most this many lines in its well.
+  static let promptLines = 3
+  /// The well's words' width on a 350 pt card: its 11 pt insets and the well's 9 pt.
+  static let wellTextWidth: CGFloat = 350 - 2 * 11 - 2 * 9
+
+  /// An outside agent's call fits its card: it wraps to `promptLines` lines or fewer in the well (12 pt monospaced).
+  static func callFits(_ call: String) -> Bool {
+    let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    let height = (call as NSString).boundingRect(with: NSSize(width: wellTextWidth, height: .greatestFiniteMagnitude),
+                                                 options: [.usesLineFragmentOrigin], attributes: [.font: font]).height
+    let line = NSLayoutManager().defaultLineHeight(for: font)
+    return Int((height / line).rounded()) <= promptLines
+  }
 }

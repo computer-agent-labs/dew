@@ -77,6 +77,8 @@ struct HintA2StripBody: View {
   var titleLineLimit: Int? = 1
   /// The title's E2E frame id, where a test reads it.
   var titleID: String? = nil
+  /// Drawn on the title's line just before its trailing control (a needs-you card's ↗ Go to it); none on a tip.
+  var titleAccessory: AnyView? = nil
   @State private var hoveringGotIt = false
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
@@ -87,7 +89,7 @@ struct HintA2StripBody: View {
 
   init(icon: String, iconImage: NSImage? = nil, title: String, bodyParts: [HintTextPart], ink: HintInk, mastered: Bool = false,
        gotIt: @escaping () -> Void = {}, trailing: Trailing = .gotIt, bodyLineLimit: Int? = nil, below: AnyView? = nil,
-       titleLineLimit: Int? = 1, titleID: String? = nil) {
+       titleLineLimit: Int? = 1, titleID: String? = nil, titleAccessory: AnyView? = nil) {
     self.icon = icon
     self.iconImage = iconImage
     self.title = title
@@ -100,6 +102,7 @@ struct HintA2StripBody: View {
     self.below = below
     self.titleLineLimit = titleLineLimit
     self.titleID = titleID
+    self.titleAccessory = titleAccessory
   }
 
   var body: some View {
@@ -114,6 +117,7 @@ struct HintA2StripBody: View {
           .fixedSize(horizontal: false, vertical: titleLineLimit == nil)
           .modifier(OptionalE2EFrame(id: titleID))
         Spacer(minLength: 4)
+        if let titleAccessory { titleAccessory }
         switch trailing {
         case .gotIt:
           Button(action: gotIt) {
