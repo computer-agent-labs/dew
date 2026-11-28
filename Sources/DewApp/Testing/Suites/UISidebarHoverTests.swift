@@ -179,6 +179,13 @@ extension UISuites {
       try await ctx.waitUntil("no row hovered under the modal", timeout: 2) { hoveredID() == nil }
       app.modals.dismiss()
       try await ctx.waitUntil("the row hovered again once the modal is gone", timeout: 3) { hoveredID() == next }
+      // Settings too (a command modal, in its own layer): no row hovered under it; closed, the hover is back.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      env.modals.present(.accountPreferences(.general))
+      ctx.onCleanup { env.modals.dismiss() }
+      try await ctx.waitUntil("no row hovered under Settings", timeout: 2) { hoveredID() == nil }
+      env.modals.dismiss()
+      try await ctx.waitUntil("the row hovered again once Settings is gone", timeout: 3) { hoveredID() == next }
       let samples = SidebarCellCounters.hoverSamples
       ctx.log("row hover: \(samples) pointer samples, \(SidebarCellCounters.hoverMs / Double(max(1, samples))) ms each")
     }
