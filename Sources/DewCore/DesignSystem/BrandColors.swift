@@ -12,9 +12,10 @@ extension Bundle {
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
-  /// Mandarin as the app's accent (`Color.accentMain`): in light windows a little deeper (sRGB #E76E00 against the
-  /// brand's P3 #FF9638), so text and marks in it read at 3:1 on the light glass; the brand's own in dark windows. The
-  /// brand's art (the sign-in spark, the update icon) keeps `mandarin`.
+  /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3
+  /// #F75C00 in light windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957
+  /// in dark ones. Raspberry (#FF405C / #FF859E) and fig (#9C6BFF / #C7A8FF) changed the same way. The stoplights, the
+  /// brand's art and every accent read these.
   case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
