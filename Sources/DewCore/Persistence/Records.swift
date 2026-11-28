@@ -508,6 +508,9 @@ public struct ChangeBatch: Sendable, Equatable {
 public enum AppStateKey {
   public static let currentWorkspaceId = "currentWorkspaceId"
   public static let legacyImportMarker = "legacyImport.sourceStoreUUID"
+  /// Set once a SigmaOS import read every login store it found (`LegacyImportFlow.importCookies`): "Bring it over"
+  /// then doesn't run the data half again for the logins (`DewBackend.sigmaOSLoginsImported`).
+  public static let legacyLoginsMarker = "legacyImport.loginsRead"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Locked section (`BrowserActions.repairLockedSections`).
   public static let didMigrateLockedSection = "didMigrateLockedSection"

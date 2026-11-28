@@ -130,7 +130,12 @@ extension AppDelegate {
     // Dev copies and test runs don't offer it: it would copy the Mac's real SigmaOS data into their profile.
     backend.offersSigmaOSData = options.offersSigmaOSData
     backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
-    backend.importSigmaOSData = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
+    backend.sigmaOSLoginsImported = { [weak app] in app?.hasImportedSigmaOSLogins ?? false }
+    backend.importSigmaOSData = { [weak app] in if let app { await LegacyImportFlow.importData(app: app) } }
+    backend.allowReadingSigmaOS = { [weak app] in
+      guard let app else { return false }
+      return await LegacyImportFlow.allowReadingForBringOver(app: app)
+    }
     backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in

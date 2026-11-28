@@ -99,6 +99,8 @@ enum UIScenarios {
   /// `importsheetmany` / `importsheetshort`: the importer's SigmaOS tile hook and the window's frame before (their reset
   /// puts them back).
   static var importLegacyBefore: (() -> Void)??
+  /// `sigmaosfolder`'s stand-in home for SigmaOS's container (a folder of its own in the home folder).
+  static let sigmaOSStandInHome = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Dew Scenario", isDirectory: true)
   static var importWindowBefore: (window: NSWindow, frame: NSRect)?
   /// The page `visitname*` / `hindsight*` found the shown tab on, for after.
   static var visitNameTabURL: URL?
@@ -298,7 +300,7 @@ enum UIScenarios {
       importpasswordschrome, importpasswordschromedark, renamemodal, listmodal, lockedurl,
       guidedrop, guidelow, guidescreen, guideswitch, guidemic, guidefolders, guidefoldersindew, guidefoldersclosed, guidegranted, guidelater,
       guideindew, guiderelaunch, guideclosed, guidedark, signin, signindark, dewmark, dewmarkdark, dewmarkoverview, dewmarkoverviewdark, dewmarklive, dewmarkloading, dewmarksearch, dewmarksearchdark,
-      guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow,
+      guideopening, guideopeningdark, folderguide, folderguidefirst, folderguidesecond, folderguidelow, sigmaosfolder,
       setupchromeauthorize, importchromeauthorize, importchromewaiting, migrationmodal,
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
@@ -432,7 +434,7 @@ enum UIScenarios {
           await PermissionGuideSnapshots.run(R(permission: .microphone), phase: .waiting,
                                              settingsGone: true, pane: .camera, name: rawValue, dir: dir)
         }
-      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
+      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow, .sigmaosfolder:
         // Safari's folder panel (the real one) with its guide docked under it (`ImportFolderGuide`): one folder, step 1
         // and 2 of 2, and at the screen's bottom edge (the strip inside, pointing down). Never authorizes: it's closed
         // after the capture. `<name>.png` is Dew's own capture of the two windows; `<name>-window.txt` the panel's window
@@ -441,10 +443,21 @@ enum UIScenarios {
         app.updatePalette()
         let locator = BrowserImportLocator()
         let second = self == .folderguidesecond
-        let folder = second ? locator.safariContainer : locator.dataDirectory(for: .safari)
+        var folder = second ? locator.safariContainer : locator.dataDirectory(for: .safari)
         let names = second ? "tabs and logins" : self == .folderguide ? "bookmarks" : "bookmarks and history"
         let step: (index: Int, count: Int)? = self == .folderguide ? nil : (second ? 2 : 1, 2)
-        let prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
+        var prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import your \(names)", step: step)
+        if self == .sigmaosfolder {
+          // SigmaOS's import (`LegacyImportFlow.allowReading`): its container's Data folder, here a stand-in with
+          // SigmaOS's layout under the home folder, so the panel's columns read like a real one (the snapshot host has
+          // no SigmaOS; the reset removes it).
+          let home = UIScenarios.sigmaOSStandInHome
+          folder = LegacyStoreLocator(homeDirectory: home).containerDataDirectory(bundleID: LegacyStoreLocator.releaseBundleID)
+          for sub in ["Library/Application Support/SigmaOS", "Documents/DataStores", "Library/Preferences"] {
+            try? FileManager.default.createDirectory(at: folder.appendingPathComponent(sub), withIntermediateDirectories: true)
+          }
+          prompt = LegacyImportFlow.folderPrompt
+        }
         Task { @MainActor in _ = await ImportFolderPanel.authorize(folder, prompt: prompt) }
         try? await Task.sleep(for: .milliseconds(1500))
         guard let panel = NSApp.windows.first(where: { $0 is NSOpenPanel && $0.isVisible }) else { break }
@@ -458,8 +471,13 @@ enum UIScenarios {
         let geometry = "panel \(panel.frame) screen \(panel.screen?.visibleFrame ?? .zero)\n"
           + (panel.childWindows ?? []).map { "strip \($0.frame) visible \($0.isVisible)\n" }.joined()
         try? geometry.write(to: dir.appendingPathComponent("\(rawValue)-geometry.txt"), atomically: true, encoding: .utf8)
-        // Time for the capture from outside.
-        try? await Task.sleep(for: .seconds(6))
+        // Time for the capture from outside, and for the panel to list the folder.
+        try? await Task.sleep(for: .seconds(5))
+        // The screen as it is (Dew's own windows, the panel's drawing included; `--e2e-screen-capture`): `<name>-screen.png`.
+        if let screen = panel.screen, let image = E2ECapture.screenImage(screen), let png = E2ECapture.pngData(image) {
+          try? png.write(to: dir.appendingPathComponent("\(rawValue)-screen.png"))
+        }
+        try? await Task.sleep(for: .seconds(1))
         ImportFolderPanel.cancel()
         try? await Task.sleep(for: .milliseconds(400))
       case .guideopening, .guideopeningdark:
@@ -2134,8 +2152,9 @@ enum UIScenarios {
            .tourstep1, .tourstep1dark, .tourstep2, .tourstep2dark, .tourstep3, .tourstep3dark, .tourstep4, .tourstep5, .tourstep5dark, .toursidebar, .toursidebar2, .toursidebar3, .toursidebar4, .tourrow, .tourhop, .tourhopback,
            .tourfinale, .tourfinaledark:
         await HintScenarios.reset(rawValue, app: app, window: app.window)
-      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow:
+      case .folderguide, .folderguidefirst, .folderguidesecond, .folderguidelow, .sigmaosfolder:
         ImportFolderPanel.cancel()
+        if self == .sigmaosfolder { try? FileManager.default.removeItem(at: UIScenarios.sigmaOSStandInHome) }
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .guideopening, .guideopeningdark:

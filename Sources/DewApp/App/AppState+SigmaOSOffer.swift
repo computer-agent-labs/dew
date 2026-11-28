@@ -33,4 +33,9 @@ extension AppState {
   var hasImportedSigmaOSData: Bool {
     (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyImportMarker) }) != nil
   }
+
+  /// That import read SigmaOS's login stores too (`LegacyImportFlow.importCookies`).
+  var hasImportedSigmaOSLogins: Bool {
+    (try? database.writer.read { db in try AppStateRecord.fetchOne(db, key: AppStateKey.legacyLoginsMarker) }) != nil
+  }
 }
