@@ -84,10 +84,12 @@ final class PixelModals {
       NSApp.appearance = appearance
       attachManifest()
     }
-    // One fixed content rect inside the screen's visible part in both apps (a 1280x800 screen has no room for 760
-    // pt under the menu bar, and each app clamped the asked-for size its own way: 698 vs 696 pt). The part is
-    // `PixelScreen.area`, not the live visible frame, which grows as the test Mac's Dock settles during a run.
-    if let screen = w.screen ?? NSScreen.main {
+    // One fixed content rect inside the screen's visible part, so every run captures at one size (a test Mac's 1280x800
+    // screen has no room for 760 pt under the menu bar, and a window clamped to it came out 698 or 696 pt). The part
+    // is `PixelScreen.area`, not the live visible frame, which grows as the test Mac's Dock settles during a run. In
+    // a 2x run (`DEW_E2E_PIXEL_2X=1`) the window goes on the run's Retina screen.
+    let retina = await PixelScreen.twoX(ctx)
+    if let screen = retina ?? w.screen ?? NSScreen.main {
       let visible = PixelScreen.area(screen)
       let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
       let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
@@ -159,6 +161,7 @@ final class PixelModals {
   /// Captures the window as `pixel/modals/<surface>/<state>/<look>`.
   func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.9) async {
     await ctx.sleep(settle)
+    logKey("shot \(surface)/\(state)")
     // The window settles a moment after a run's first test begins (its height 2 pt short then): put it back before the
     // capture, so every capture is taken at one size.
     if let targetContent {
@@ -175,6 +178,7 @@ final class PixelModals {
     await ctx.sleep(0.05)
     let name = "pixel/modals/\(surface)/\(state)/\(look)"
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
+    ctx.attach(Data(PixelAX.dump().utf8), name: E2EContext.slug(name) + ".ax.txt", allowedWhenPrivate: true)
     ctx.log("shot \(name): modal \(E2EDrivers.commands?.e2ePresentedModalID ?? "none")")
     logField(name)
     logNamedLayers(name)
@@ -235,7 +239,16 @@ final class PixelModals {
 
   func present(_ modal: Modal) async {
     if env.modals.modal != nil { await close() }
+    logKey("closed, before present")
     env.modals.present(modal)
+  }
+
+  /// Which window is key and what holds the keys: the window's active look (window buttons, sidebar material, the
+  /// backdrop's blend over it) follows it, and a capture taken with another window key isn't the look in use.
+  private func logKey(_ when: String) {
+    let key = NSApp.keyWindow
+    let responder = key?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+    ctx.log("key \(when): \(key === window ? "main" : key.map { "\(type(of: $0)) '\($0.title)'" } ?? "none"), responder \(responder), active \(NSApp.isActive)")
   }
 
   /// Holds ⇧ (or ⌥) in the window while `body` runs.

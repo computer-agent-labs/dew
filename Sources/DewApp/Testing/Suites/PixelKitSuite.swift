@@ -416,6 +416,8 @@ final class PixelKit {
       NSApp.appearance = NSAppearance(named: look.scheme == .dark ? .darkAqua : .aqua)
     }
     await ctx.sleep(settle)
+    // The toasts in the stack's order (oldest first; the front card is the last): two posted at once can land either way.
+    ctx.log("toasts: \(app.toasts.visibleToasts.map(\.title))")
     await shoot("\(state)/\(leaf)")
     if reset {
       await scenario.reset(app: app)

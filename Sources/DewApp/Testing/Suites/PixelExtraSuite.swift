@@ -45,13 +45,28 @@ enum PixelExtra {
     r.app.colorScheme = r.savedScheme
   }
 
+  /// The shell suite's rig, on the run's Retina screen in a 2x run (`DEW_E2E_PIXEL_2X=1`; `PixelScreen.twoX`).
+  static func rig(_ ctx: E2EContext) async throws -> Rig {
+    let retina = await PixelScreen.twoX(ctx)
+    let r = try await PixelShell.rig(ctx)
+    if let retina, r.w.screen != retina {
+      let v = PixelScreen.area(retina)
+      r.w.setFrameOrigin(NSPoint(x: v.minX + 8, y: v.maxY - r.w.frame.height - 8))
+      await ctx.sleep(0.3)
+      PixelShell.place(r.w)
+      await ctx.sleep(0.3)
+      ctx.log("pixel 2x: window \(r.w.frame) at \(r.w.backingScaleFactor)x")
+    }
+    return r
+  }
+
   /// A mini-window for `id`, at one place and size (640×520, as the shell suite's), key, its page loaded.
   static func mini(_ r: Rig, _ id: String) async throws -> NSWindow {
     await r.d.e2eOpenMiniWindow(tabID: id)
     try await r.ctx.waitUntil("the mini-window is up", timeout: 5) { r.d.e2eMiniWindow(tabID: id) != nil }
     let mini = try r.ctx.unwrap(r.d.e2eMiniWindow(tabID: id), "mini-window")
     r.ctx.onCleanup { mini.close() }
-    if let screen = mini.screen ?? NSScreen.main {
+    if let screen = await PixelScreen.twoX(r.ctx) ?? mini.screen ?? NSScreen.main {
       let v = PixelScreen.area(screen)
       mini.setFrame(NSRect(x: v.minX + 380, y: v.minY + 60, width: 640, height: 520), display: true)
     }
@@ -103,7 +118,7 @@ enum PixelExtra {
 
     // The find bar in a mini-window: open and empty, with matches, with none.
     s.test("extra: mini-window find bar", timeout: 120, requires: web) { ctx in
-      let r = try await PixelShell.rig(ctx)
+      let r = try await rig(ctx)
       let (_, tabs) = try await PixelShell.workspace(r, "Pixel mini find", [try PixelShell.tabPage(r, 2), try ctx.fixture("/find/words.html")])
       try await PixelShell.show(r, tabs[0])
       let w = try await mini(r, tabs[1])
@@ -114,7 +129,7 @@ enum PixelExtra {
 
     // The find bar in Peek: open and empty, with matches, with none.
     s.test("extra: peek find bar", timeout: 120, requires: web.union([.foreground])) { ctx in
-      let r = try await PixelShell.rig(ctx)
+      let r = try await rig(ctx)
       let system = try ctx.unwrap(r.app.commandSystem, "command system")
       let (_, tabs) = try await PixelShell.workspace(r, "Pixel peek find", [try PixelShell.tabPage(r, 6)])
       let page = try PixelShell.tab(r, tabs[0])
@@ -145,7 +160,7 @@ enum PixelExtra {
 
     // Peek over a mini-window's page (⌘⌥-click a link in it): at rest, and its find bar open.
     s.test("extra: peek in a mini-window", timeout: 120, requires: web.union([.foreground])) { ctx in
-      let r = try await PixelShell.rig(ctx)
+      let r = try await rig(ctx)
       let system = try ctx.unwrap(r.app.commandSystem, "command system")
       let (_, tabs) = try await PixelShell.workspace(r, "Pixel mini peek", [try PixelShell.tabPage(r, 3), try ctx.fixture("/popup/links.html")])
       try await PixelShell.show(r, tabs[1])
@@ -191,7 +206,7 @@ enum PixelExtra {
     // A page's own HTML full screen (element.requestFullscreen, a posted click on the page's button): its full-screen
     // window. A virtual test Mac may refuse the full-screen Space: then the row goes to a physical one.
     s.test("extra: html full screen", timeout: 120, requires: web.union([.foreground])) { ctx in
-      let r = try await PixelShell.rig(ctx)
+      let r = try await rig(ctx)
       let (_, tabs) = try await PixelShell.workspace(r, "Pixel html full screen", [try PixelShell.tabPage(r, 9)])
       let b = try await PixelShell.show(r, tabs[0])
       let fw = try await ctx.enterHTMLFullscreen(r.d, r.w, tabs[0], b)
@@ -280,6 +295,14 @@ enum PixelExtra {
         PixelMotion.hideCaret(in: quick)
         ctx.log("⌥⌘N's panel \(type(of: quick)) \(quick.frame), options \(p.bar.model?.flatOptions.count ?? -1)")
         ctx.capture(quick, "pixel/modals/results/applet/\(p.look)")
+        // And as the screen shows it (a run in front with --screen-capture): its glass as the window server composites it
+        // over what's behind, which a capture of the window alone doesn't hold in today's app (its panel is translucent
+        // there, the twin's draws its glass in; parity check, 27 Nov). The panel's place is logged above, to compare.
+        if let image = E2ECapture.screenImage(in: quick.frame), let png = E2ECapture.pngData(image) {
+          ctx.attach(png, name: E2EContext.slug("pixel/modals/results/applet-screen/\(p.look)") + ".png", allowedWhenPrivate: true)
+        } else {
+          ctx.log("⌥⌘N's panel on screen: no capture (\(E2ECapture.screenCaptureSkipReason ?? "background mode"))")
+        }
         delegate.quickSearch.hide()
         await ctx.sleep(0.6)
         p.env.modals.dismiss()

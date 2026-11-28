@@ -21,9 +21,11 @@ final class PixelSymbolsSuites: E2ESuiteProvider {
 
       s.test("symbols: grid", timeout: 120, requires: [.captures]) { ctx in
         ctx.log("symbols: \(PixelSymbols.note) on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)")
+        // A 2x run (`DEW_E2E_PIXEL_2X=1`): the grid's windows go on the run's Retina screen.
+        let retina = await PixelScreen.twoX(ctx)
         for dark in [false, true] {
           let size = CGSize(width: PixelSymbols.cell * 8, height: PixelSymbols.cell * 8)
-          let window = PixelSymbols.window(size: size, dark: dark)
+          let window = PixelSymbols.window(size: size, dark: dark, on: retina)
           ctx.onCleanup { window.orderOut(nil) }
           let scale = window.backingScaleFactor
           let grid = PixelSymbols.grid(dark: dark, scale: scale)
@@ -115,8 +117,8 @@ enum PixelSymbols {
   }
 
   /// A borderless window of `size` (content) near the screen's bottom left, the grid's background.
-  static func window(size: CGSize, dark: Bool) -> NSWindow {
-    let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+  static func window(size: CGSize, dark: Bool, on screen: NSScreen? = nil) -> NSWindow {
+    let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
     let window = NSWindow(contentRect: NSRect(origin: CGPoint(x: visible.minX + 40, y: visible.minY + 40), size: size), styleMask: [.borderless],
                           backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
