@@ -450,7 +450,16 @@ final class TwinAgentDialogCard: TwinG3Modal {
 
   private func titleRowHeight(_ content: CGFloat) -> CGFloat {
     titleLabel.preferredMaxLayoutWidth = content - 30 + 4
-    return max(20, ceil(titleLabel.intrinsicContentSize.height))
+    return max(20, titleLead + ceil(titleLabel.intrinsicContentSize.height))
+  }
+
+  /// How far the title starts under the row's top: at a chat's 14 pt the icon (its bottom 4 pt under the first baseline)
+  /// reaches above the title's line, so the title row starts at the icon's top and the title sits under it, as the
+  /// `.firstTextBaseline` HStack places them. The dialog's 15 pt keeps its own placement.
+  private var titleLead: CGFloat {
+    guard inline else { return 0 }
+    let font = titleLabel.font ?? .systemFont(ofSize: SelectableText.chatFontSize, weight: .semibold)
+    return max(0, (20 - 4 - 1 - font.ascender).rounded())
   }
 
   private func wrapped(_ label: TwinWrapLabel, width: CGFloat) -> CGFloat {
@@ -530,9 +539,9 @@ final class TwinAgentDialogCard: TwinG3Modal {
     // The title row: the icon's bottom 4 pt under the title's first baseline.
     let th = titleRowHeight(content)
     titleLabel.textColor = .labelColor
-    titleLabel.frame = CGRect(x: x + 30 - 2, y: y, width: content - 30 + 4, height: th)
+    titleLabel.frame = CGRect(x: x + 30 - 2, y: y + titleLead, width: content - 30 + 4, height: th - titleLead)
     let font = titleLabel.font ?? .systemFont(ofSize: inline ? SelectableText.chatFontSize : 15, weight: .semibold)
-    let baseline = y + 1 + font.ascender
+    let baseline = y + titleLead + 1 + font.ascender
     let tile = CGRect(x: x, y: (baseline + 4 - 20).rounded(), width: 20, height: 20)
     iconTile.frame = tile
     iconTile.borderColor = NSColor.labelColor.opacity(0.16).cgColor(in: appearance)
