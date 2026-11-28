@@ -134,11 +134,10 @@ extension UISuites {
       }
     }
 
-    // Today's tap areas (an `.onTapGesture` in a hosting view, not a `Button`) do nothing with the click that brings Dew's
-    // window forward, and the AppKit app's stand-ins keep AppKit's no to match: the Settings sheet's dim (closes the
-    // sheet), Dew Agent's report outside its card (minimises it) and the minimised card (restores it), and Dew Agent's field box
-    // around the field (focuses it). The next click, with the window key, acts.
-    s.test("first click: tap areas (the Settings sheet's dim, the report's outside and minimised card, Dew Agent's field box) wait for Dew's window to be key",
+    // Tap areas do nothing with the click that brings Dew's window forward (AppKit's no to the first click): the
+    // Settings sheet's dim (closes the sheet) and a Settings search result's words (jumps to it); Dew Agent's in Private/.
+    // The next click, with the window key, acts.
+    s.test("first click: tap areas (the Settings sheet's dim, a search result's words) wait for Dew's window to be key",
            timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let decoy = ctx.keyDecoy(for: w)
@@ -163,6 +162,24 @@ extension UISuites {
         await ctx.sleep(0.6)
         try await tap("settings dim", at: NSPoint(x: dim.minX + 12, y: dim.midY)) { UIAnchors.frame("preferences.sheet.dim", in: w) == nil }
       }
+      // A Settings search result's words (Theme, for "dark"): the row's label, or a point on the row where it has none.
+      px.env.modals.dismiss()
+      await ctx.sleep(0.3)
+      try await ctx.env.ensureForeground(w)
+      px.env.modals.present(.accountPreferences(nil))
+      try await ctx.waitUntil("Settings with its search field", timeout: 4) { E2EViewFrames.frame("preferences.search", in: w) != nil }
+      await ctx.sleep(0.5)
+      await E2EInput.type("dark", in: w)
+      let resultID = "preferences.search.result.settings.theme"
+      try await ctx.waitUntil("Theme is a result", timeout: 3) { E2EViewFrames.frame(resultID, in: w) != nil }
+      await ctx.sleep(0.4)
+      let result = try ctx.unwrap(E2EViewFrames.frame(resultID, in: w), "Theme's result")
+      let rowView = ctx.hitView(w, NSPoint(x: result.minX + 60, y: result.midY))
+      let words = rowView?.subviews.compactMap { $0 as? NSTextField }.first { !$0.stringValue.isEmpty }
+        .map { $0.convert(NSPoint(x: min(20, $0.bounds.midX), y: $0.bounds.midY), to: nil) }
+        ?? NSPoint(x: result.minX + 60, y: result.midY)
+      try await tap("search result words", at: words) { E2EViewFrames.frame("preferences.search.page", in: w) == nil }
+      SettingsJump.clear()
       px.finish()
     }
   }

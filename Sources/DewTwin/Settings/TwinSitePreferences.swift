@@ -340,8 +340,10 @@ final class TwinPreferencesListModal: NSView {
 /// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
 @MainActor
 final class TwinSitePreferenceRow: NSView {
-  // No first mouse, as today's site row: an `.onTapGesture`, which SwiftUI keeps from the click that makes
-  // the window key (the first-click spec's tap areas).
+  // No first mouse, as today's site row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
+  // window key (the first-click spec's tap areas). Its words are its own: a label says yes to that click and hands
+  // it on.
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
   private let app: AppState
   private let host: String
   private let selected: Bool

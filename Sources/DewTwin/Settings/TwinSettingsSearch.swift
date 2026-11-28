@@ -131,8 +131,14 @@ final class TwinSettingsSearchPage: NSView {
 /// results stay) or a chevron. A click elsewhere on the row jumps. Held: the page row's emboss on the accent at 14 %, r8.
 @MainActor
 final class TwinSettingsSearchRow: NSView {
-  // No first mouse, as today's result row (its switch or menu answers for itself): an `.onTapGesture`, which SwiftUI keeps from the click that makes
-  // the window key (the first-click spec's tap areas).
+  // No first mouse, as today's result row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
+  // window key (the first-click spec's tap areas). Its words are its own (a label says yes to that click and hands it
+  // on); its switch or menu answers for itself.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    if let control, hit === control || hit.isDescendant(of: control) { return hit }
+    return self
+  }
   static let height: CGFloat = 44
   static let menuWidth: CGFloat = 150
 

@@ -567,8 +567,10 @@ final class TwinPasswordsLock: NSView {
 /// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinCredentialRow: NSView {
-  // No first mouse, as today's login row: an `.onTapGesture`, which SwiftUI keeps from the click that makes
-  // the window key (the first-click spec's tap areas).
+  // No first mouse, as today's login row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
+  // window key (the first-click spec's tap areas). Its words are its own: a label says yes to that click and hands
+  // it on.
+  override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void
