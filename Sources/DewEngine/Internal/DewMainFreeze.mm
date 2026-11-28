@@ -445,6 +445,7 @@ NSDictionary* MainFreezeStats() {
     @"watcherTicks" : @(g_ticks.load()),
     @"watcherParks" : @(g_parks.load()),
     @"watcherCPUMs" : @((double)ThreadCPUNs(g_watcher_port.load(), nullptr) / 1e6),
+    @"symbolLookups" : PumpWatchSymbolLookups(),
     @"input" : input,
   } mutableCopy];
   if (g_recorded.load()) {

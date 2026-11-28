@@ -342,6 +342,8 @@ uintptr_t PumpWatchMainStackTop();
 // dladdr's names for sampled stacks (the first address of each is a pc, the rest return addresses), waited for at most a
 // second on a thread of its own; `missing` set when they didn't come in time.
 std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing);
+// What those lookups took: {count, missed (past the second), busy (an earlier one still running), lastMs, longestMs}.
+NSDictionary* PumpWatchSymbolLookups();  // any thread
 bool PumpWatchCurrentTurn(uint64_t* start_ns, const char** wake);  // any thread: false when no pump turn is running
 uint64_t PumpWatchTurnsEnded();                                    // any thread
 std::string PumpWatchLoopModes();                                  // any thread: "depth 1: default"

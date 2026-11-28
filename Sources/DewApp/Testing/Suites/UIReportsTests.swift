@@ -231,6 +231,26 @@ extension UISuites {
       let kept = services.flightRecorder.freezes.count
       let journalBefore = FlightJournal.shared.events().filter { $0.kind == .freeze }.count
       func held(_ freeze: MainFreeze) -> Bool { freeze.lines.contains { $0.contains("usleep") } }
+      @MainActor func tally() -> String {
+        ["freezes", "recorded", "notRecorded", "watcherTicks", "watcherParks"].map { "\($0) \(count($0))" }.joined(separator: ", ")
+          + "; lengths \(stats()["freezeLengths"] ?? "?"); symbol lookups \(lookups())"
+      }
+      /// Naming the records' frames (dladdr, waited for a second): how many, missed, busy, the last and longest in ms.
+      @MainActor func lookups() -> String {
+        guard let l = stats()["symbolLookups"] as? [String: Any] else { return "?" }
+        return ["count", "missed", "busy", "lastMs", "longestMs"].map { "\($0) \(l[$0] ?? "?")" }.joined(separator: ", ")
+      }
+      ctx.log("before the holds: \(tally())")
+      // What was recorded after the holds: a record of about 400 ms without "usleep" was named too late ("no symbol
+      // names", the lookups' times say how late), or sampled too late ("no samples"); none at all, with freezes up and
+      // recorded not, was seen too late.
+      ctx.onCleanup {
+        ctx.log("after the holds: \(tally())")
+        for freeze in services.flightRecorder.freezes.dropFirst(kept) {
+          let notes = freeze.lines.filter { $0.contains("no symbol names") || $0.contains("no samples") }
+          ctx.log("record \(Int(freeze.ms)) ms: \(freeze.lines.prefix(2).joined(separator: " | ")) \(notes)")
+        }
+      }
 
       // A key press (F19: nothing in Dew takes it) made now, so it queues behind the hold and waits for it.
       let f19 = String(Character(UnicodeScalar(NSF19FunctionKey)!))
@@ -250,6 +270,9 @@ extension UISuites {
       ctx.expectEqual(ours.count, 1, "one record for the two holds: the 400 ms one")
       let freeze = try ctx.unwrap(ours.first, "the record")
       ctx.metric("main_freeze.recorded_length", freeze.ms)
+      if let l = stats()["symbolLookups"] as? [String: Any], let ms = l["lastMs"] as? Double {
+        ctx.metric("main_freeze.symbol_lookup", ms)   // naming the hold's frames, waited for at most 1000 ms
+      }
       ctx.expect(freeze.ms >= 395 && freeze.ms < 700, "about 400 ms long", "\(freeze.ms) ms")
       let text = freeze.lines.joined(separator: "\n")
       ctx.log(text)
