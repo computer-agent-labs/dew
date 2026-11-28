@@ -1482,6 +1482,9 @@ extension UISuites {
     // Dew in front by default: this test puts it behind (`frontOverride`).
     s.test("dew cli: with Dew behind, dew run opening a popover or Quick Search exits 18 and opens nothing; in front it opens; ⌥⌘N still types",
            timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      // Background mode only: with Dew really in front, a menu it opens takes the keyboard from no other app, so the
+      // keyboard check (`expectKeyboardCheckWorks`) has nothing to see.
+      if !E2EBackground.enabled { try ctx.envBlocked("needs Dew in the background: in front, its menus take the keyboard from no other app") }
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
