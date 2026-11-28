@@ -43,26 +43,6 @@ enum E2EAXDump {
     }.value
   }
 
-  /// Every layer in `window` that still has an animation, or shows another opacity than its model's, one a line: its
-  /// delegate's class, animation keys, model and presentation opacity, and the window's root clock (speed, offset,
-  /// begin). For a still that shows a surface mid-motion seconds after it should have settled.
-  static func layerNotes(of window: NSWindow) -> [String] {
-    guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return ["no root layer"] }
-    var lines = ["root speed=\(root.speed) timeOffset=\(root.timeOffset) beginTime=\(root.beginTime) now=\(CACurrentMediaTime())"]
-    func walk(_ layer: CALayer, _ depth: Int) {
-      guard lines.count < 80, depth < 60 else { return }
-      let keys = layer.animationKeys() ?? []
-      let shown = layer.presentation()?.opacity ?? layer.opacity
-      if !keys.isEmpty || abs(shown - layer.opacity) > 0.01 || layer.speed != 1 {
-        let owner = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
-        lines.append("\(owner) keys=\(keys) opacity=\(layer.opacity) shown=\(shown) speed=\(layer.speed) frame=\(NSStringFromRect(layer.frame))")
-      }
-      for sub in layer.sublayers ?? [] { walk(sub, depth + 1) }
-    }
-    walk(root, 0)
-    return lines
-  }
-
   /// The view under `point` (window coordinates) and its superviews up to the window's content: each one's class, alpha,
   /// its layer's opacity and whether that layer is in its superview's layer tree (a hover fade that didn't reach a label).
   static func alphaChain(at point: NSPoint, in window: NSWindow) -> [String] {

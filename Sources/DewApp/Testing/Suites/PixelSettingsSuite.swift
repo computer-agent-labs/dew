@@ -144,9 +144,6 @@ final class PixelSettingsSuites: E2ESuiteProvider {
               await px.click("preferences.button.linkRules.manage")
               if await px.waitFor("preferences.sheet.waypoints") {
                 await px.shot("sheet-waypoints/\(name)/\(look.name)")
-                if E2EAXDump.enabled, let menu = E2EViewFrames.frame("preferences.linkRules.new.workspace", in: px.w) {
-                  for line in E2EAXDump.alphaChain(at: NSPoint(x: menu.midX, y: menu.midY), in: px.w) { ctx.log("alpha waypoints \(name): \(line)") }
-                }
               }
             }
           }
