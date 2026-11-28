@@ -63,7 +63,9 @@ extension CommandTrackSuites {
           if e.type == .keyDown && i + 1 < events.count { await ctx.sleep(0.03) }
         }
       }
-      for round in 0..<9 {
+      // A first round to settle, then 3 each way: what's checked is a count of row layouts (the same every closing),
+      // not a time; the times are logged for comparisons.
+      for round in 0..<4 {
         for old in round % 2 == 0 ? [false, true] : [true, false] {
           let arm = old ? "old" : "new"
           if BrowserTab.readsPaneSlotsEachTime != old {
