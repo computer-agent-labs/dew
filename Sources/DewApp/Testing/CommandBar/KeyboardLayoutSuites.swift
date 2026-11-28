@@ -142,7 +142,8 @@ extension CommandTrackSuites {
         ctx.log("\(original): page keys \(zip(seen, physical).map { "\($0)/\($1)" })")
       }
 
-      // 5. The menus' key equivalents are the labels Dew shows (`ShortcutStore.keycap`), rebuilt for this layout.
+      // 5. The menus' key equivalents are the labels Dew shows (`ShortcutStore.keycap`), rebuilt for this layout: a letter
+      // with ⇧ as its capital, which AppKit reads as the ⇧ (`Shortcut.menuKeyEquivalent`).
       try await ctx.step("the menus show the keys pressed on this layout") {
         var checked: [String] = []
         @MainActor func walk(_ menu: NSMenu) {
@@ -150,7 +151,7 @@ extension CommandTrackSuites {
             if let submenu = item.submenu { walk(submenu) }
             guard !item.keyEquivalent.isEmpty, let raw = item.representedObject as? String,
                   let shown = env.shortcuts.displayShortcut(for: CommandID(rawValue: raw)) else { continue }
-            ctx.expectEqual(item.keyEquivalent, String(shown.key.character).lowercased(), "\(original): \(item.title)'s key")
+            ctx.expectEqual(item.keyEquivalent, shown.menuKeyEquivalent.key, "\(original): \(item.title)'s key")
             ctx.expect(!item.allowsAutomaticKeyEquivalentLocalization, "\(original): \(item.title) isn't moved by AppKit again", "")
             checked.append("\(item.title) \(shown.glyphDescription)")
           }
