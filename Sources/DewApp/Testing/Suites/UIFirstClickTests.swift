@@ -101,6 +101,9 @@ extension UISuites {
       try await ctx.waitUntil("quit notice gone", timeout: 3, poll: 0.005) { !d.e2ePresentedModalIDs().contains { $0.contains("Quitting") } }
       try await ctx.expectFirstClickFocuses(br, w, "#text", "quit notice, click right after it went away")
     }
+
+    // Dew Agent's panel buttons run on a click while Dew's window isn't key (Private/).
+    s.addTests(at: "firstClick.dewAgent")
   }
 }
 

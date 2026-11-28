@@ -475,6 +475,12 @@ extension UISuites {
         try await ctx.waitUntil("Send says it's reading the log", timeout: 2) { E2EViewFrames.frame("report.sendWaitsForLog", in: w) != nil }
       } catch {
         ctx.capture(w, "reports-send-waits-for-log-missing")
+        // What the click landed on, and whether the window was key (an unanswered first click only makes it key).
+        ctx.log("send click: window key \(w.isKeyWindow), app active \(NSApp.isActive)")
+        for line in E2EAXDump.alphaChain(at: NSPoint(x: send.midX, y: send.midY), in: w) { ctx.log("under Send: \(line)") }
+        if let view = UIAnchors.taggedView("report.send", in: w) {
+          for line in E2EAXDump.frameChain(of: view, point: NSPoint(x: send.midX, y: send.midY)) { ctx.log("Send's chain: \(line)") }
+        }
         throw error
       }
       await ctx.sleep(0.4)

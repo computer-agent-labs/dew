@@ -124,6 +124,12 @@ final class E2EContext {
     }
     guard let image = grabbed else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
+    if E2EAXDump.enabled, name.hasPrefix("pixel/") {
+      attach(Data(E2EAXDump.text(of: window).utf8), name: E2EContext.slug(name) + ".ax.txt", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      if E2EAXDump.apiEnabled, let api = E2EAXDump.apiText(of: window) {
+        attach(Data(api.utf8), name: E2EContext.slug(name) + ".axapi.txt", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+    }
     return image
   }
 
