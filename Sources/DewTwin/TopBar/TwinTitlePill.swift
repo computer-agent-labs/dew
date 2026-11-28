@@ -148,6 +148,9 @@ final class TwinTitlePill: NSView {
     var title = ""
     /// A thread's chat: its agent's name, whose "Dew Agent · " is drawn as quiet as the breadcrumb.
     var threadAgentName: String?
+    /// A coding agent's run thread with the composer's header: its header already says its title,
+    /// so the bar doesn't say it again (no favicon, no words).
+    var titleInThreadHeader = false
     var url: URL?
     var host: String?
     /// `app.runtime.canGoBack(tab)` (back to its opener too).
@@ -502,7 +505,11 @@ final class TwinTitlePill: NSView {
     s.tabID = tab.id
     // A dev template's title is drawn as its project's (`drawnTitle`; only drawn, never sent).
     s.title = tab.drawnTitle ?? ""
-    if tab.dewPage == .agentThread { s.threadAgentName = app.library.agentThread(tab: tab.id)?.agentName }
+    if tab.dewPage == .agentThread {
+      let thread = app.library.agentThread(tab: tab.id)
+      s.threadAgentName = thread?.agentName
+      if let thread, thread.kind == .outside { s.titleInThreadHeader = AppExtras.topBar?.threadHasRun(thread.id) == true }
+    }
     s.url = tab.url
     s.host = tab.url?.host()
     s.canBack = app.runtime.canGoBack(tab)
@@ -1152,6 +1159,9 @@ final class TwinTitlePill: NSView {
       shownGroupOpacity = CGFloat(opacity)
       titleGroup.alphaValue = CGFloat(opacity)
     }
+    // The favicon and the words only: the workspace crumb stays (today's `if !titleInThreadHeader` round the two).
+    if favicon.isHidden != s.titleInThreadHeader { favicon.isHidden = s.titleInThreadHeader }
+    if title.isHidden != s.titleInThreadHeader { title.isHidden = s.titleInThreadHeader }
     // Carried off by its title, the favicon and the words leave the bar (today's `.opacity(… ? 0 : 1)` under
     // `.animationWrapper(.fastSnap, …)` on the favicon-and-title stack; the workspace crumb stays).
     if shownAddressDragged != s.addressDragged {
@@ -1204,6 +1214,7 @@ final class TwinTitlePill: NSView {
     // the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as before.
     if let restTitle {
       let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
+        && !s.titleInThreadHeader
       restTitle.layer.isHidden = !words
       if words {
         let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
