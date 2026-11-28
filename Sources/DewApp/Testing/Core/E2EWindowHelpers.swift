@@ -28,9 +28,11 @@ enum E2EWindowHelpers {
     return (window, frame)
   }
 
-  /// `window` light then dark, for people (review stills).
+  /// `window` light then dark, for people (review stills), in a shots run only (`E2EShots`): a routine run takes none,
+  /// and skips the theme flips and the waits for them.
   static func captureBothAppearances(_ ctx: E2EContext, _ window: NSWindow, _ name: String, always: Bool = false,
                                      includingToolTips: Bool = false, prepare: (@MainActor () async throws -> Void)? = nil) async throws {
+    guard always || E2EShots.enabled else { return }
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let saved = app.preferences.colorScheme
     defer { app.colorScheme = saved }

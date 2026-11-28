@@ -54,9 +54,12 @@
 #                   with its preferences suite, never reset, and deleted afterwards. The source must not be open.
 #   --open          open the artifacts folder afterwards
 #   --screenshots-appear-active  background mode draws Dew as in front, for captures that are for people (shots in a PR
-#                   or a brief): Dew's own reads of key window, main window and app-active say yes (app:
+#                   or a write-up): Dew's own reads of key window, main window and app-active say yes (app:
 #                   --e2e-screenshots-appear-active). Never for tests that check focus or activity (refused with
-#                   --foreground-tests only)
+#                   --foreground-tests only). It also takes the stills --shots takes
+#   --shots         take the pictures for people (light and dark stills: DewAgentE2E.captureBothAppearances),
+#                   which a routine run skips with their theme flips and waits (app: --e2e-shots); --screen-capture
+#                   takes them too
 #   --foreground-tests only|skip  only the tests that require .foreground, or only the others (app: --e2e-foreground;
 #                   refused for a spec that is several launches):
 #                   a runner can run a mixed spec's untagged tests as a background pass and only the tagged ones in the
@@ -101,6 +104,7 @@ while (( $# )); do
     --profile) SOURCE_PROFILE="${2:A}"; shift ;;
     --open) OPEN=1 ;;
     --screenshots-appear-active) EXTRA="${EXTRA:+$EXTRA }--e2e-screenshots-appear-active" ;;
+    --shots) EXTRA="${EXTRA:+$EXTRA }--e2e-shots" ;;
     --foreground-tests) FG_TESTS="$2"; shift ;;
     --list-phases) LIST_PHASES=1 ;;
     --strict-foreground) STRICT_FG=1 ;;   # never run while another process's alert keeps the app inactive
