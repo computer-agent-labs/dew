@@ -4,12 +4,68 @@
 import AppKit
 import DewCore
 
-/// Dew's own workspaces' tiles (Quick, Agents, Shared with me) draw their glyph like the All workspaces box
+/// Dew's own workspaces' tiles (Quick, Agents) draw their glyph like the All workspaces box
 /// (`SpecialWorkspaceGlyph`): quiet at rest, parts springing out on hover. The design's pictures come from here:
-/// every glyph, picked and backup, in the real sidebar, at rest and hovered, in Light and Dark.
+/// every glyph, picked and backup, in the real sidebar, at rest and hovered, in Light and Dark. Pictures, so their own
+/// suite, run only when named (`special-workspace-icons`); the routine check is `ui/special workspace icons: the Agent
+/// hub's title…` below.
+final class UISpecialWorkspaceIconSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("special-workspace-icons", explicitOnly: true) { s in
+      s.summary = "Quick and Agents: every glyph and backup in the bottom bar, their active states and the sidebar title's, light and dark (pictures)."
+      UISuites().addSpecialWorkspaceIconTests(s)
+    }]
+  }
+}
+
 extension UISuites {
+  /// The Agent hub's title draws the hub's glyph, never the Dew Agent sparkle stored as its icon (`Workspace.agentsIcon`).
+  /// A person's workspace with that same icon draws the sparkle in the same place; the
+  /// hub's title must look clearly different there (its glyph, `WorkspaceIconOrGlyph`). No reference picture: one window,
+  /// one appearance, the two titles' icons compared.
+  func addAgentsTitleGlyphTest(_ s: E2ESuite) {
+    s.test("special workspace icons: the Agent hub's title draws its own glyph, not the Dew Agent sparkle it had",
+           timeout: 60, requires: [.shellDriver, .captures]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let rowWasOn = app.preferences.enableWorkspaceRow
+      let previous = app.currentWorkspace
+      app.preferences.enableWorkspaceRow = true
+      app.workspaceRowSettingChanged()
+      let agents = app.actions.ensureAgents()
+      ctx.expect(SpecialWorkspaceGlyph.glyph(for: agents) != nil, "the Agent hub has a glyph")
+      let sparkle = app.actions.createWorkspace(title: "Sparkle", icon: Workspace.agentsIcon, goTo: false)
+      ctx.onCleanup {
+        if let previous { app.pickWorkspace(previous) }
+        app.actions.deleteWorkspace(sparkle, undoable: false, userInitiated: false)
+        app.preferences.enableWorkspaceRow = rowWasOn
+        app.workspaceRowSettingChanged()
+      }
+      /// The title's icon (the pointer away, so it shows the icon, not the chevron): a 14 pt square at its centre, clear
+      /// of the name beside it.
+      @MainActor func titleIcon(_ ws: Workspace) async throws -> E2ERegion {
+        app.pickWorkspace(ws)
+        try await ctx.waitUntil("\(ws.displayTitle) is current", timeout: 5) { app.currentWorkspace === ws }
+        await E2EInput.hover(to: NSPoint(x: w.frame.width - 40, y: w.frame.height / 2), in: w)
+        await ctx.sleep(0.8)
+        let icon = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "\(ws.displayTitle)'s title icon")
+        let image = try ctx.unwrap(ctx.capture(w, "title-\(ws === agents ? "agents" : "sparkle")"), "window capture")
+        let square = NSRect(x: (icon.midX - 7).rounded(), y: (icon.midY - 7).rounded(), width: 14, height: 14)
+        return try ctx.unwrap(E2ERegion(image, square, windowHeight: w.frame.height, scale: CGFloat(image.width) / w.frame.width),
+                              "\(ws.displayTitle)'s title icon pixels")
+      }
+      let drawnSparkle = try await titleIcon(sparkle)
+      let hub = try await titleIcon(agents)
+      try ctx.require(hub.count == drawnSparkle.count, "the two icons cut to the same size", "\(hub.count) vs \(drawnSparkle.count) pixels")
+      let differing = hub.fractionDiffering(from: drawnSparkle, by: 24)
+      ctx.log(String(format: "the hub's title icon against a workspace drawing the sparkle: %.1f %% of pixels differ", differing * 100))
+      ctx.expect(differing > 0.02, "the Agent hub's title draws its glyph, not the sparkle",
+                 String(format: "%.1f %% of the icon differs", differing * 100))
+    }
+  }
+
   func addSpecialWorkspaceIconTests(_ s: E2ESuite) {
-    s.test("special workspace icons: Quick, Agents and Shared with me draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
+    s.test("special workspace icons: Quick and Agents draw their glyphs in the sidebar's bottom bar; the picked glyphs and their backups at rest and hovered, Light and Dark",
            timeout: 300, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -20,13 +76,10 @@ extension UISuites {
       let rowWasOn = app.preferences.enableWorkspaceRow
       app.preferences.enableWorkspaceRow = true
       app.workspaceRowSettingChanged()
-      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
-      // Shared with me holds a page.
-      let page = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents()
       ctx.onCleanup {
         choice.quick = quickWas
         choice.agents = agentsWas
-        if let page { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
         app.preferences.enableWorkspaceRow = rowWasOn
         app.workspaceRowSettingChanged()
         NSApp.appearance = appearanceWas
@@ -57,8 +110,6 @@ extension UISuites {
         app.colorScheme = dark ? .dark : .light
         await ctx.sleep(0.6)
         let look = dark ? "dark" : "light"
-        ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: inbox), .e3, "Shared with me draws E3")
-        try await shoot(inbox, "E3-shared-\(look)")
         for glyph in SpecialWorkspaceGlyphChoice.quickGlyphs {
           choice.quick = glyph
           ctx.expectEqual(SpecialWorkspaceGlyph.glyph(for: quick), glyph, "Quick draws \(glyph.rawValue)")
@@ -72,7 +123,7 @@ extension UISuites {
       }
     }
 
-    s.test("special workspace icons: active states: Quick empty, with pages and current; Agents idle, working, needing the person and current; Shared with me with pages, unread and current; Light and Dark",
+    s.test("special workspace icons: active states: Quick empty, with pages and current; Agents idle, working, needing the person and current; Light and Dark",
            timeout: 400, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -83,9 +134,7 @@ extension UISuites {
       let previous = app.currentWorkspace
       app.preferences.enableWorkspaceRow = true
       app.workspaceRowSettingChanged()
-      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
-      let badgeWas = inbox.showBadge
-      let inboxPage = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents()
       var quickPage: BrowserTab?
       let thread = AgentThread(title: "Icon states", sourceWorkspaceID: nil, sourceProfileID: nil, surface: .hub)
       ctx.onCleanup {
@@ -93,8 +142,6 @@ extension UISuites {
         choice.agents = agentsWas
         app.library.removeAgentThread(thread.id)
         if let quickPage { app.actions.removeTab(quickPage, userInitiated: false, canUndo: false) }
-        if let inboxPage { app.actions.removeTab(inboxPage, userInitiated: false, canUndo: false) }
-        inbox.showBadge = badgeWas
         if let previous { app.pickWorkspace(previous) }
         app.preferences.enableWorkspaceRow = rowWasOn
         app.workspaceRowSettingChanged()
@@ -131,14 +178,6 @@ extension UISuites {
         await ctx.sleep(0.6)
         let look = dark ? "dark" : "light"
 
-        // Shared with me: its plain look first, without the unread dot.
-        inbox.showBadge = false
-        try await shoot(inbox, "E3-shared-pages-\(look)")
-        inbox.showBadge = true
-        try await shoot(inbox, "E3-shared-unread-\(look)")
-        inbox.showBadge = false
-        try await current(inbox, "E3-shared-current-\(look)")
-
         for glyph in SpecialWorkspaceGlyphChoice.quickGlyphs {
           choice.quick = glyph
           if let page = quickPage { app.actions.removeTab(page, userInitiated: false, canUndo: false); quickPage = nil }
@@ -173,7 +212,7 @@ extension UISuites {
 
     // The Agent hub's title draws its own glyph, not the Dew Agent sparkle stored as its icon. The title
     // (and every place the name shows its icon, `WorkspaceIconOrGlyph`) draws the tile's glyph; these are its pictures.
-    s.test("special workspace icons: the sidebar title draws the current glyph (Agent hub, Junk drawer, External links), not its old icon; Light and Dark",
+    s.test("special workspace icons: the sidebar title draws the current glyph (Agent hub, Junk drawer), not its old icon; Light and Dark",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -182,10 +221,8 @@ extension UISuites {
       let previous = app.currentWorkspace
       app.preferences.enableWorkspaceRow = true
       app.workspaceRowSettingChanged()
-      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents(), inbox = app.actions.ensureSharedWithMe()
-      let page = app.actions.createTab(in: inbox, url: try ctx.fixture("/nav/a.html"))
+      let quick = app.actions.ensureQuick(), agents = app.actions.ensureAgents()
       ctx.onCleanup {
-        if let page { app.actions.removeTab(page, userInitiated: false, canUndo: false) }
         if let previous { app.pickWorkspace(previous) }
         app.preferences.enableWorkspaceRow = rowWasOn
         app.workspaceRowSettingChanged()
@@ -196,7 +233,7 @@ extension UISuites {
         NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         app.colorScheme = dark ? .dark : .light
         await ctx.sleep(0.6)
-        for (ws, name) in [(agents, "agents"), (quick, "quick"), (inbox, "shared")] {
+        for (ws, name) in [(agents, "agents"), (quick, "quick")] {
           app.pickWorkspace(ws)
           try await ctx.waitUntil("\(ws.displayTitle) is current", timeout: 5) { app.currentWorkspace === ws }
           ctx.expect(SpecialWorkspaceGlyph.glyph(for: ws) != nil, "\(ws.displayTitle) has a glyph")
