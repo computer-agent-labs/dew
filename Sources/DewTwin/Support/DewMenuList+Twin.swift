@@ -154,7 +154,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     return CGSize(width: width, height: min(height, DewMenuList.maxHeight))
   }
 
-  /// In the popover now: its fill goes to the bubble's clip, its superview (`TwinPopoverFill`), over the tip too.
+  /// In the popover now: its colour goes to the popover (`DewPopoverFill`), over the tip too.
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     needsLayout = true
@@ -170,7 +170,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     let appearance = effectiveAppearance
     // Filled solid with the theme's background (the list was see-through over a card's words; main
     // d232ae139), 60 pt past its edges as today's (`.background(… .padding(-60))`): the tip too, which showed bare glass.
-    TwinPopoverFill.apply(app.palette.background.withAlphaComponent(1).cgColor(in: appearance), to: self)
+    DewPopoverFill.paint(.solid, DewPopoverFill.Colors(app.palette), under: self, appearance: appearance)
     var y: CGFloat = 6
     let w = bounds.width - 12
     for (index, view) in views.enumerated() {

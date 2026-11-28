@@ -1,8 +1,10 @@
 import Foundation
 
-/// The version people see. Published builds carry the publisher's version and build number ("0.0.4 (5)") and an update
-/// feed; local builds have no feed and show "Development", with the commit when the build was given one
-/// (`DewBuildCommit`, from `DEW_BUILD_COMMIT`).
+/// The version people see. Published builds carry an update feed and show the publisher's version, with the release
+/// process's label for the build when it wrote one (`DewReleaseLabel`, "0.0.158 (0.0.158.3)": the third build allocated
+/// for 0.0.158), else the version alone ("0.0.158"). The build number (`build`, what the updater compares and reports send)
+/// drifts from the version with every abandoned attempt, so people don't see it. Local builds have no feed and show
+/// "Development", with the commit when the build was given one (`DewBuildCommit`, from `DEW_BUILD_COMMIT`).
 public enum AppVersion {
   public static func display(info: [String: Any]? = Bundle.main.infoDictionary) -> String {
     let short = value("CFBundleShortVersionString", in: info)
@@ -10,7 +12,25 @@ public enum AppVersion {
       return value("DewBuildCommit", in: info).map { "Development (\($0))" } ?? "Development"
     }
     guard let short else { return "unknown" }
-    return build(info: info).map { "\(short) (\($0))" } ?? short
+    return label(info: info).map { "\(short) (\($0))" } ?? short
+  }
+
+  /// The version for engineers (the flight recorder, HAR exports, the command catalogue): a published build keeps its
+  /// build number too, "0.0.158 (0.0.158.3, build 198)" or "0.0.158 (198)" without a label, so two builds of one version
+  /// stay apart. Local builds as `display`.
+  public static func diagnostic(info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+    guard isPublished(info: info), let short = value("CFBundleShortVersionString", in: info),
+          let build = build(info: info) else { return display(info: info) }
+    return label(info: info).map { "\(short) (\($0), build \(build))" } ?? "\(short) (\(build))"
+  }
+
+  /// A published build's label (`DewReleaseLabel`): the version, a dot and the attempt ("0.0.158.3"). Anything else
+  /// (missing, another version's, not a whole number after it) is no label.
+  public static func label(info: [String: Any]? = Bundle.main.infoDictionary) -> String? {
+    guard let short = value("CFBundleShortVersionString", in: info), let label = value("DewReleaseLabel", in: info),
+          label.hasPrefix(short + "."), let attempt = Int(label.dropFirst(short.count + 1)), attempt > 0,
+          label.dropFirst(short.count + 1).allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+    return label
   }
 
   /// `CFBundleVersion` as a number (what the updater compares).

@@ -184,13 +184,23 @@ extension AppState: CommandContext {
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
                                       parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
+    if let allowHTTPSUpgrade = options.commandBarPreloadUpgrade {
+      runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
+    }
     if options.switchToTab, ws === currentWorkspace { refreshDisplayedTabs(immediately: true) }
     return tab.id
   }
 
   func navigate(tabID: UUID, to url: URL) {
+    navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: nil)
+  }
+
+  func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?) {
     guard let tab = findTab(tabID) else { return }
     let hadBrowser = runtime.browser(for: tab) != nil
+    if !hadBrowser, let allowHTTPSUpgrade = commandBarPreloadUpgrade {
+      runtime.bindCommandBarSubmission(tabID: tab.id, url: url, allowHTTPSUpgrade: allowHTTPSUpgrade)
+    }
     let isDisplayed = displayedPrimaryTab === tab || displayedSecondaryTab === tab
     runtime.navigate(tab, to: url, startsHidden: isDisplayed ? false : nil)
     if !hadBrowser, displayedPrimaryTab === tab, runtime.browser(for: tab) != nil,
@@ -495,11 +505,12 @@ extension AppState: CommandContext {
     updateMouseShield()
   }
 
+  /// ⌘→. Not in an animated transaction (`withAppAnimation`): the root's own animation for the panel's width
+  /// (`.fastSnap`) moves the cards, as it does the open's width step. In one, on macOS 26, the root's waiting update
+  /// ran inside the change, before the new width was stored: the root missed it and the window stayed open.
   func toggleSplitScreen() {
-    withAppAnimation(.fastSnap) {
-      if !rightPanel.isShowingOrOpening, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
-      rightPanel.toggleShowing()
-    }
+    if !rightPanel.isShowingOrOpening, currentWorkspace?.secondaryTab != nil { rightPanel.sideViewType = .sideWebView }
+    rightPanel.toggleShowing()
     refreshDisplayedTabs()
   }
 
@@ -511,7 +522,10 @@ extension AppState: CommandContext {
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
     }
-    withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
+    // Not in an animated transaction, as ⌘→ (`toggleSplitScreen`): the root's width animation moves the cards, and a new
+    // side view comes in at once. In one, on macOS 26, the cheat sheet's own key (C) left the window open about 1 close in
+    // 2 at a half-second rhythm.
+    rightPanel.toggleSideView(type)
     refreshDisplayedTabs()
     // The cheat sheet came up (the same command hides it again: that isn't opening it).
     if kind == .cheatSheet, rightPanel.isShowingOrOpening, rightPanel.sideViewType == .cheatSheet { actions.hints.signal(.cheatSheetOpened) }

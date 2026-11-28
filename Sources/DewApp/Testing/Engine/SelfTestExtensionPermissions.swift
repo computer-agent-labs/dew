@@ -1,6 +1,15 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
+
+private final class ReEnableWindows { var windows: [String] = []; var watching = true }
+
+private final class Prompts { var got: [any ExtensionPromptRequest] = [] }
+
+private final class RemovalWindows { var windows: Set<String> = []; var watching = true; var phase = "before the answer" }
 
 // Engine self-test `extpermissions`: an extension whose update asks for more (Chrome's "permissions increase").
 //
@@ -134,8 +143,7 @@ extension SelfTestRunner {
     let madeBefore = DewEngineBootstrap.viewsDialogWindowsMade
 
     // 4. The user accepts in Dew: Chrome's re-enable path, its question answered by the engine, nothing seen.
-    final class Seen { var windows: [String] = []; var watching = true }
-    let seen = Seen()
+    let seen = ReEnableWindows()
     Task { @MainActor in
       while seen.watching {
         seen.windows.append(contentsOf: self.visibleChromeWindows().filter { !seen.windows.contains($0) })
@@ -162,7 +170,6 @@ extension SelfTestRunner {
           "err=\(reenableError ?? "nil") enabled=\(String(describing: again?.isEnabled))")
 
     // 6. The extension's own requests from its popup: Dew gets the request, and its answer is Chrome's.
-    final class Prompts { var got: [any ExtensionPromptRequest] = [] }
     let prompts = Prompts()
     ext.onExtensionPrompt = { prompts.got.append($0) }
     defer { ext.onExtensionPrompt = nil }
@@ -178,8 +185,7 @@ extension SelfTestRunner {
         ("uninstall-self-remove", "chrome.management.uninstallSelf({showConfirmDialog: true})", true, ""),
       ] {
         prompts.got = []
-        final class Seen { var windows: Set<String> = []; var watching = true; var phase = "before the answer" }
-        let seen = Seen()
+        let seen = RemovalWindows()
         Task { @MainActor in
           while seen.watching {
             seen.windows.formUnion(self.visibleChromeWindows().map { "\(seen.phase): \($0)" })

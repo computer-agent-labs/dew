@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// How legible text under a glass surface is, from window captures (`UIGlassLegibilityTests`).

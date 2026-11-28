@@ -5,11 +5,14 @@ import Foundation
 /// without one the app reads `SUFeedURL` as before and shows no switch. App-wide, in the standard defaults (where
 /// Sparkle keeps its own), not per profile.
 ///
-/// The first launch that has the switch decides it once and stores it: on when this install had already checked for
-/// updates (Sparkle's `SULastCheckTime`: testers from before stay on the 3-hour train), off for a fresh install.
-/// Turning it off while a newer nightly is installed waits for stable to pass it (Sparkle never downgrades).
+/// On unless set otherwise: new installs get nightly. The server can move a Mac to either feed
+/// (`updateChannel` in the account's answer), but only while nobody on this Mac has flipped
+/// the switch themselves (`chosenKey`). Installs from before the marker count as not chosen. Turning it off while a
+/// newer nightly is installed waits for stable to pass it (Sparkle never downgrades).
 public enum NightlyUpdates {
   public static let key = "DewNightlyUpdates"
+  /// Someone flipped the switch in Settings on this Mac: the server's channel no longer moves it.
+  public static let chosenKey = "DewNightlyUpdatesChosen"
   /// Posted when the switch changes (`AppUpdater` checks the other feed).
   public static let didChange = Notification.Name("DewNightlyUpdatesDidChange")
 
@@ -23,20 +26,43 @@ public enum NightlyUpdates {
     betaFeedURL(info: info) != nil
   }
 
-  /// The switch, deciding and storing it first if it was never set. Call before Sparkle's first check of the launch,
-  /// which writes `SULastCheckTime`.
+  /// The switch: on when nothing is stored (stored then, so it reads the same for the rest of the launch).
   @discardableResult
   public static func isOn(defaults: UserDefaults = .standard) -> Bool {
-    if let chosen = defaults.object(forKey: key) as? Bool { return chosen }
-    let checkedBefore = defaults.object(forKey: "SULastCheckTime") != nil
-    defaults.set(checkedBefore, forKey: key)
-    return checkedBefore
+    if let stored = defaults.object(forKey: key) as? Bool { return stored }
+    defaults.set(true, forKey: key)
+    return true
   }
 
+  /// Someone's own flip (Settings): stored, and the server's channel stops moving this Mac.
   public static func set(_ on: Bool, defaults: UserDefaults = .standard) {
-    guard isOn(defaults: defaults) != on else { return }
+    defaults.set(true, forKey: chosenKey)
+    store(on, defaults: defaults)
+  }
+
+  /// Someone on this Mac chose the feed themselves.
+  public static func isChosen(defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: chosenKey) }
+
+  /// The server's channel from the account's answer (`DewUser.updateChannel`): "nightly" turns the switch on and
+  /// "stable" off, unless someone here chose. Nil or anything else moves nothing. True when the switch changed.
+  @discardableResult
+  public static func applyServerChannel(_ channel: String?, defaults: UserDefaults = .standard) -> Bool {
+    guard !isChosen(defaults: defaults) else { return false }
+    let on: Bool
+    switch channel {
+    case "nightly": on = true
+    case "stable": on = false
+    default: return false
+    }
+    return store(on, defaults: defaults)
+  }
+
+  @discardableResult
+  private static func store(_ on: Bool, defaults: UserDefaults) -> Bool {
+    guard isOn(defaults: defaults) != on else { return false }
     defaults.set(on, forKey: key)
     NotificationCenter.default.post(name: didChange, object: nil)
+    return true
   }
 
   /// The feed Sparkle should read instead of `SUFeedURL`: the beta one when the switch is on, else nil.

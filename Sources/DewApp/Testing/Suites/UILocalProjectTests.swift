@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -156,6 +159,66 @@ extension UISuites {
       ctx.expect(app.localProjects.portChecks == checks, "no port check with the switch off", "\(app.localProjects.portChecks - checks) made")
       try await startServer()
       ctx.capture(w, "local-project-refused-switch-off")
+    }
+
+    // Both apps: today's card toggles the QR under `withAppAnimation`, so the twin's must fade it too (a rebuild that
+    // snaps fails `expectMotion`). The closing is captured for comparison only (nothing below the QR moves).
+    s.test("local projects: Open on your phone fades the card's QR in and out",
+           timeout: 90, requires: [.shellDriver, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let wasOn = app.preferences.localProjects
+      app.setBoolPreference(.localProjects, true)
+      ctx.onCleanup { app.setBoolPreference(.localProjects, wasOn) }
+      // The phone row needs a network address: a Mac with none has nothing to show (skipped, not failed).
+      guard ProjectApps.networkAddress() != nil else { try ctx.skip("this Mac has no network address for the phone row") }
+      let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dew-e2e-\(UUID().uuidString.prefix(6).lowercased())")
+      let folder = base.appendingPathComponent("storefront", isDirectory: true)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      ctx.onCleanup { try? FileManager.default.removeItem(at: base) }
+      try #"{"name": "storefront"}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+      try "<!doctype html><title>Storefront</title><h1>Northwind Coffee</h1>".write(to: folder.appendingPathComponent("index.html"),
+                                                                                  atomically: true, encoding: .utf8)
+      // Every interface, as `vite --host` serves: the card offers the phone.
+      let port = try ctx.unwrap(Self.freePort(), "a free port")
+      let server = Process()
+      server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+      server.arguments = ["-m", "http.server", String(port), "--bind", "0.0.0.0"]
+      server.currentDirectoryURL = folder
+      server.standardOutput = FileHandle.nullDevice
+      server.standardError = FileHandle.nullDevice
+      try server.run()
+      ctx.onCleanup { server.terminate() }
+      try await ctx.waitUntil("the server listens on \(port)", timeout: 20, poll: 0.2) { PortProbe.isListening(port: port) }
+
+      let url = try ctx.unwrap(URL(string: "http://localhost:\(port)/"), "url")
+      let t = try await ctx.workspace(d, "Phone", tree: [("page", [])], urls: [url])
+      let id = try ctx.unwrap(t["page"], "page")
+      try await ctx.clickRow(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.waitUntil("Dew finds the project serving the page", timeout: 15) { app.localProjects.found(for: tab.url) != nil }
+      ctx.expect(app.localProjects.found(for: tab.url)?.allInterfaces == true, "served on every interface")
+
+      let chip = try await ctx.visibleControl("topbar.localProject", in: w, "project button")
+      await E2EInput.click(at: NSPoint(x: chip.midX, y: chip.midY), in: w)
+      let phone = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.phone", timeout: 5)
+      let card = phone.window
+      await ctx.sleep(0.6)
+      ctx.expect(E2EViewFrames.frame("localProject.qr", in: card) == nil, "no QR until asked")
+      let closed = card.frame.height
+      try await ctx.expectMotion(card, "pixel/local-projects/card/qr-open", of: "localProject.qr", "the QR's appearing", fade: .appears) {
+        await E2EInput.click(at: NSPoint(x: phone.frame.midX, y: phone.frame.midY), in: card)
+      }
+      await ctx.sleep(0.4)
+      ctx.expect(card.frame.height > closed + 140, "the card grew by the QR", "\(closed) → \(card.frame.height)")
+      ctx.capture(card, "local-project-card-qr")
+      let row = try ctx.unwrap(E2EViewFrames.frame("localProject.phone", in: card), "the phone row")
+      try await ctx.captureMotion(card, "pixel/local-projects/card/qr-close", appearance: "light", frames: [0, 15, 30, 45, 60, 90, 120, 150, 200, 300]) {
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: card)
+      }
+      await ctx.sleep(0.4)
+      ctx.expect(E2EViewFrames.frame("localProject.qr", in: card) == nil, "the QR goes on a second click")
+      ctx.expect(abs(card.frame.height - closed) < 1, "the card is back to its height", "\(closed) → \(card.frame.height)")
     }
   }
 

@@ -169,12 +169,12 @@ final class TwinMaxGlassView: NSView {
   /// A sidebar parked or unparked (`TwinSidebar.setParked`): today's `maxGlassParked`, which reaches every glass in the
   /// sidebar's subtree (the panel, the now-playing and update cards, the workspace row). Unparked in the same turn the
   /// sidebar starts to come back, so its backdrop is on for the slide in (`MaxGlassView.parked`).
-  @objc private func parkingChanged() { own?.parked = TwinSidebar.isParked(self) }
+  @objc private func parkingChanged() { own?.setParked(TwinSidebar.isParked(self), immediately: true) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     arrange()
-    own?.parked = TwinSidebar.isParked(self)
+    own?.setParked(TwinSidebar.isParked(self), immediately: true)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -291,7 +291,7 @@ final class TwinMaxGlassView: NSView {
       let glass = MaxGlassView(frame: bounds)
       glass.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-      glass.parked = TwinSidebar.isParked(self)
+      glass.setParked(TwinSidebar.isParked(self), immediately: true)
       addSubview(glass)
       own = glass
       addSubview(clip)

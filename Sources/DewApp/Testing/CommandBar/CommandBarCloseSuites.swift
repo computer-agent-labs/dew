@@ -1,6 +1,18 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+private final class Box {
+  var pre: TimeInterval?
+  var closedAtPre = false
+  var commitEnd: TimeInterval?
+  var rows = (n: 0, ms: 0.0), roots = (n: 0, ms: 0.0)
+}
+
+private struct Close { var old: Bool; var commitEnd: Double; var rows: Int; var rowMs: Double; var roots: Int; var rootMs: Double; var frame: Double? }
 
 /// ⌘T's bar closed with nothing typed (Esc): the New Page goes, the page ⌘T was pressed on shows again.
 extension CommandTrackSuites {
@@ -38,13 +50,6 @@ extension CommandTrackSuites {
       let whole = content.convert(content.bounds, to: nil)
       await ctx.sleep(0.8)
 
-      final class Box {
-        var pre: TimeInterval?
-        var closedAtPre = false
-        var commitEnd: TimeInterval?
-        var rows = (n: 0, ms: 0.0), roots = (n: 0, ms: 0.0)
-      }
-      struct Close { var old: Bool; var commitEnd: Double; var rows: Int; var rowMs: Double; var roots: Int; var rootMs: Double; var frame: Double? }
       var closes: [Close] = []
       var stills: [Bool: (open: E2ERegion, closed: E2ERegion)] = [:]
       @MainActor func region(_ name: String) throws -> E2ERegion {

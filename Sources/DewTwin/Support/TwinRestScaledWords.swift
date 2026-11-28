@@ -1,5 +1,6 @@
 import AppKit
 import CoreText
+import DewCore
 
 /// Words as SwiftUI draws a `Text` inside a `BouncyButtonStyle` label at rest,
 /// with public API only (Core Text, Core Graphics, Core Animation). Not RenderBox: SwiftUI hands such a `Text` to Core
@@ -36,9 +37,10 @@ final class TwinRestScaledWords {
   }
 
   /// `text` at `size` pt (system font) in `color`, in the words' own `frame` (the parent layer's coordinates), scaled at
-  /// rest about `centre` (the button label's centre, same coordinates).
+  /// rest about `centre` (the button label's centre, same coordinates). `animation`: the curve a move to a new place runs
+  /// on (the top bar's pill moving its words with a shell change, as SwiftUI moves the `Text`); nil: there at once.
   func update(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frame: CGRect, centre: CGPoint,
-              appearance: NSAppearance, scale: CGFloat) {
+              appearance: NSAppearance, scale: CGFloat, animation: Animation? = nil) {
     let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     let resolved = color.cgColor(in: appearance).converted(to: srgb, intent: .defaultIntent, options: nil) ?? CGColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
     let box = CGSize(width: ceil(frame.width * scale) / scale, height: ceil(frame.height * scale) / scale)
@@ -47,10 +49,18 @@ final class TwinRestScaledWords {
       layer.contentsScale = scale
       drawn = (text, size, weight.rawValue, resolved, box, scale)
     }
+    place(frame: CGRect(origin: frame.origin, size: box), centre: centre, animation: animation)
+  }
+
+  /// Puts the words' layer at `frame` (its picture's box), scaled at rest about `centre`, without redrawing it: also while
+  /// it's hidden, so a move that shows it again runs from where the last layout had it, not from an old place.
+  func place(frame: CGRect, centre: CGPoint, animation: Animation? = nil) {
     let k = Self.restScale
-    layer.bounds = CGRect(origin: .zero, size: box)
-    layer.position = CGPoint(x: centre.x + k * (frame.minX - centre.x), y: centre.y + k * (frame.minY - centre.y))
     layer.setAffineTransform(CGAffineTransform(scaleX: k, y: k))
+    // The anchor is the top-left corner, so the layer's frame origin is its position. Set without a curve, a move with the
+    // shell put the words at their new place in the pill at once while the pill's other parts moved there.
+    let position = CGPoint(x: centre.x + k * (frame.minX - centre.x), y: centre.y + k * (frame.minY - centre.y))
+    TwinLayerMotion.set(layer, frame: CGRect(origin: position, size: frame.size), animation: animation)
   }
 
   /// SwiftUI's mask (above), tinted: premultiplied BGRA, the colour at full alpha times the mask.

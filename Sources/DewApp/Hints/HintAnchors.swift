@@ -51,6 +51,19 @@ enum HintAnchors {
     guard let app = (NSApp.delegate as? AppDelegate)?.services?.windows.open.first(where: { $0.window === window }) else { return false }
     return app.rightPanel.showing && !app.rightPanel.showHover && app.rightPanel.sideViewType == .assistant
   }
+
+  /// The controls that are in the sidebar (`Sidebar/`): the page rows, the workspaces, the sidebar's parts and its
+  /// buttons. (Lazy Search's 🔍 is in the top bar's left part, which the floating sidebar's panel carries when out.)
+  static let inSidebar: Set<HintAnchorID> = [
+    .activePageRow, .playgroundPageRow, .folderTarget, .practiceDoneButton, .homeWorkspaceTile, .workspaceRow, .tidyBroom,
+    .clearButton, .allWorkspacesButton, .quickButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton,
+    .agentsNewChatButton, .sharedWithMeButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide,
+  ]
+
+  /// `window`'s sidebar is on screen: shown, or held out over the page (a drag, a popover of it, a Help guide).
+  static func sidebarOnScreen(in window: NSWindow) -> Bool {
+    (NSApp.delegate as? AppDelegate)?.services?.windows.open.first { $0.window === window }?.layout.sidebarVisible ?? true
+  }
   /// The tag of one of several like controls: the ✓ of this page's row, this workspace's tile.
   static func key(_ id: HintAnchorID, of item: UUID) -> String { "\(id.rawValue).\(item.uuidString)" }
 
@@ -82,6 +95,9 @@ enum HintAnchors {
     // Dew Agent's panel closed slides out past the window's right edge on Core Animation, its views left where they were:
     // its controls are in sight only while it shows (the card rang the empty page where its prompt had been).
     if id == .dewAgentSetupPrompt || id == .dewAgentNewChat, !dewAgentPanelShown(in: window) { return nil }
+    // A control in a hidden sidebar is never in sight, wherever its view was left (some of them still read as inside
+    // the window: the ring was drawn over the page, by the window's left edge).
+    if inSidebar.contains(id), !sidebarOnScreen(in: window) { return nil }
     let key: String
     switch id {
     case .activePageRow, .playgroundPageRow, .folderTarget:
@@ -91,7 +107,8 @@ enum HintAnchors {
       key = Self.key(id, of: item)
     case .lazySearchButton, .workspaceRow, .tidyBroom, .clearButton, .dewAgentButton, .allWorkspacesButton, .quickButton,
          .focusModeButton, .sidebarCreateButton, .nowPlayingCard, .agentsHubButton, .sharedWithMeButton,
-         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat:
+         .agentsNewChatButton, .sidebarParts, .sidebarLocked, .sidebarPages, .sidebarSide, .dewAgentSetupPrompt, .dewAgentNewChat,
+         .sidebarToggle:
       key = Self.key(id)
     }
     // A part of the sidebar is the one in the sidebar that shows: the workspace swipe keeps the neighbouring

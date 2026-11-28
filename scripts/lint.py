@@ -53,6 +53,28 @@
    time beyond `"base\\(flag ? "a" : "b")"` and the built set, a one-word name passed through a plain variable, names
    new in macOS 27. A listed name the tables leave out by design passes, and a word that isn't an icon can go on the list
    without remaking the tables. Checked for the checkout's own tools.
+10. No harness function body declares a type (`struct`, `enum`, `class`, `actor`) under Sources/DewApp/Testing or
+   Sources/DewTwin/Testing: it goes at file scope, `private`. Every build type-checks the app module's declarations
+   (Swift's emit-module job), and that job skips function bodies only when they declare no type, so one local
+   `final class Flag` kept a whole 3,000-line suite function, closures and all, in every build. Hoisting the suites'
+   102 local types took a one-line edit's emit-module, in today's app and the twin, from 50–110 s to 19–38 s (a test Mac,
+   2026-11-26, the range moving with the host's load). A type nested in a type or an extension is fine. Text inside
+   `\"\"\"` strings (the suites' JavaScript) and `/* */` comments isn't code.
+11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
+   `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
+   as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
+12. The right panel opens and closes outside an animated transaction. No write that opens or closes it
+   (`rightPanel.showing =`, `.toggleShowing()`, `.toggleSideView(`, `.showExtensionSidePanel(`,
+   `.hideExtensionSidePanel(`, `toggleSplitScreen()`) sits in a `withAppAnimation`, `withAnimation` or
+   `withAnimationWrapper` block: on macOS 26 a hosting view in the window that watches the panel's state made SwiftUI
+   flush the root's waiting update inside the change, and the root missed it (⌘→ every half second left the window
+   open). The root's own animation for the panel's width moves it. Tests are skipped.
+13. The shortcut style is Modern or Classic, never Traditional, its old name. No .swift, .json or .md under
+   Sources says
+   "traditional", in any case, code and comments alike, but where it means something else (the language "Chinese
+   (Traditional)") or keeps the old name on purpose: a line saying `Old name:` (or a .swift line under comment lines
+   that do), such as the style's saved value and the words search still finds it by, and a Help page's or guide's
+   `keywords` line.
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -145,6 +167,109 @@ HARNESS_ROOT = "DewApp/Testing/"
 # The AppKit twin's own harness (Config/Twin.xcconfig's DEW_HARNESS_EXCLUDES_Release), left out of its Release the same way.
 HARNESS_ROOTS = (HARNESS_ROOT, "DewTwin/Testing/")
 HARNESS_DEPTH = 2
+# 10. Local types in the harness: a type declaration, and a declaration that opens a type's scope (members inside it
+# aren't in a body). `class var`, `class func`, `class override func` and the like are members, not types.
+NOT_A_TYPE = r"(?!(?:var|let|func|subscript|init|override|required|convenience|final|dynamic|nonisolated)\b)"
+DECL_PREFIX = r"(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:public|internal|private|fileprivate|package|final|open|indirect|nonisolated|static)\s+)*"
+LOCAL_TYPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor)\s+" + NOT_A_TYPE + r"([A-Z_]\w*)")
+TYPE_SCOPE = re.compile(r"^\s*" + DECL_PREFIX + r"(struct|enum|class|actor|extension|protocol)\s+" + NOT_A_TYPE + r"[\w.]")
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def harness_local_types(rel, lines):
+    """Types declared inside a function, closure or accessor body in a harness file: (rel, line, code, why)."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    found = []
+    scopes = []  # (indent, opens a type's scope) of the code lines still open above
+    in_string = in_comment = False
+    for i, line in enumerate(lines):
+        if in_string:
+            in_string = line.count('"""') % 2 == 0
+            continue
+        if in_comment:
+            in_comment = "*/" not in line
+            continue
+        code = line.strip(WHITESPACES)
+        if code.startswith("/*"):
+            in_comment = "*/" not in code[2:]
+            continue
+        # Compiler directives (`#if`, `#endif`); a raw string's `#"""` is code, and opens the string below.
+        if not code or code.startswith("//") or re.match(r"#[A-Za-z]", code):
+            continue
+        ind = indent_of(line)
+        while scopes and scopes[-1][0] >= ind:
+            scopes.pop()
+        m = LOCAL_TYPE.match(line)
+        if m and scopes and not scopes[-1][1]:
+            found.append((rel, i + 1, code, f"a type declared inside a function body (`{m.group(2)}`): put it at file "
+                          "scope as `private`. Swift's emit-module skips a body only when it declares no type, so this "
+                          "body is type-checked in every build"))
+        scopes.append((ind, bool(TYPE_SCOPE.match(line))))
+        if code_of(line).count('"""') % 2 == 1:
+            in_string = True
+    return found
+
+# 13. The shortcut style's old name.
+OLD_STYLE_NAME = re.compile(r"traditional", re.IGNORECASE)
+OLD_STYLE_OTHER = re.compile(r"Chinese \(Traditional\)|chinese traditional")  # the language and its search words
+OLD_NAME_MARK = "Old name:"
+OLD_NAME_KEYWORDS = re.compile(r'^\s*("keywords"\s*:|keywords:)')  # a guide's or Help page's search words
+OLD_NAME_TEXT_FILES = (".json", ".md")
+
+
+def old_style_name(rel, lines):
+    """Lines that say "Traditional" for the shortcut style (rule 13)."""
+    swift = rel.endswith(".swift")
+    found = []
+    for i, line in enumerate(lines):
+        if not OLD_STYLE_NAME.search(OLD_STYLE_OTHER.sub("", line)) or OLD_NAME_MARK in line:
+            continue
+        if not swift and OLD_NAME_KEYWORDS.match(line):
+            continue
+        if swift:
+            above = i - 1
+            while above >= 0 and lines[above].strip(WHITESPACES).startswith("//"):
+                if OLD_NAME_MARK in lines[above]:
+                    break
+                above -= 1
+            if above >= 0 and OLD_NAME_MARK in lines[above]:
+                continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), "the shortcut style is Classic now, not Traditional: say "
+                      "Classic (`ShortcutMappingMode.classic`), or mark a line that keeps the old name on purpose with "
+                      f"`{OLD_NAME_MARK} why`"))
+    return found
+
+
+def text_files(sources):
+    """Every .json and .md file under `sources` (Help pages, guides), as paths from it."""
+    out = []
+    for folder, dirs, files in os.walk(sources):
+        dirs.sort()
+        out += [os.path.relpath(os.path.join(folder, name), sources).replace(os.sep, "/")
+                for name in sorted(files) if name.endswith(OLD_NAME_TEXT_FILES)]
+    return out
+
+
+# 11. The harness's view of the app.
+HARNESS_IMPORT = ["#if DEW_HARNESS_BUNDLE", "@testable import Dew", "#endif"]
+OTHER_IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s")
+
+def harness_import(rel, lines):
+    """A harness file without the guarded `@testable import Dew` above its other imports."""
+    if not any(rel.startswith(r) for r in HARNESS_ROOTS):
+        return []
+    first = next((i for i, line in enumerate(lines) if OTHER_IMPORT.match(line) and line.strip() != HARNESS_IMPORT[1]), len(lines))
+    head = [line.strip() for line in lines[:first]]
+    if any(head[i:i + 3] == HARNESS_IMPORT for i in range(len(head))):
+        return []
+    return [(rel, first + 1 if first < len(lines) else 1, lines[first].strip() if first < len(lines) else rel,
+             "a harness file sees the app through `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above "
+             "its other imports: Debug compiles the harness as a module of its own (DewHarness)")]
+
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -280,6 +405,38 @@ def test_switches(rel, lines):
     return found
 
 
+# A glass that works out its own way up: `MaxGlassView` cut its free path once by counting flipped
+# layers up to the window, before the window had them, and the + menu's glass lay upside down for good (0.0.156). The
+# AppKit app cuts a tipped or free shape with a flipped layer-backed host's `layer.mask` and the path as it is.
+GLASS_GUESS = re.compile(r"\bliesTopDown\b|\bMaxGlassOutline\.mask\b|\boutline\s*=\s*\.path\b")
+FLIP_READ = re.compile(r"\bisGeometryFlipped\b(?!\s*=[^=])")
+FLIP_READ_SCOPE = ("DewTwinCore/MaxGlass/", "DewTwin/Support/DewPopover+Twin.swift")
+# A popover's colour painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
+POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundColor|masksToBounds)\s*=[^=]")
+
+
+def glass_cuts(rel, lines):
+    """In the AppKit app: a glass cut by a guessed way up, a read of a layer's flip where glass and popovers are cut,
+    or a popover's colour painted on its frame by the content."""
+    if not (rel.startswith("DewTwin/") or rel.startswith("DewTwinCore/")):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        if GLASS_GUESS.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a glass cut by working out its own way up: cut a tipped or "
+                          "free shape with a flipped layer-backed host's `layer.mask` and its top-down path as it is "
+                          "(DewPopoverFrameView's glassHost, HintCardView's glassClip)"))
+        if rel.startswith(FLIP_READ_SCOPE) and FLIP_READ.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a read of `isGeometryFlipped` where glass and popovers are "
+                          "cut: AppKit resets a hosted layer's flag under a flipped view and a layer's chain isn't whole "
+                          "before its window takes it in; don't decide a cut from it"))
+        if rel != "DewTwin/Support/DewPopover+Twin.swift" and POPOVER_PAINT.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a popover's colour painted by its content: name its rule "
+                          "with `DewPopoverFill.paint` (the popover paints it)"))
+    return found
+
+
 def harness_depth(rel):
     """A harness file deeper than Release's excludes reach: it would ship."""
     root = next((r for r in HARNESS_ROOTS if rel.startswith(r)), None)
@@ -287,6 +444,49 @@ def harness_depth(rel):
         return [(rel, 1, rel, f"deeper than Release's harness excludes reach (`Testing/*` and `Testing/*/*`, project.yml's "
                  "DEW_HARNESS_EXCLUDES_Release), so Release would compile it: move it up a folder or add a pattern")]
     return []
+
+
+# 12. The right panel opens and closes outside an animated transaction.
+ANIMATED_BLOCK = re.compile(r"\bwith(AppAnimation|Animation|AnimationWrapper)\s*[({]")
+PANEL_WRITE = re.compile(r"rightPanel\s*\.\s*(showing\s*=(?!=)|toggleShowing\(|toggleSideView\(|showExtensionSidePanel\(|"
+                         r"hideExtensionSidePanel\()|\btoggleSplitScreen\(\)")
+
+
+def animated_panel_writes(rel, lines):
+    """A write that opens or closes the right panel inside an animated transaction's block."""
+    if SKIPPED.search("/" + rel):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        start = ANIMATED_BLOCK.search(code)
+        if not start:
+            continue
+        brace = code.find("{", start.end() - 1)
+        if brace < 0:
+            continue
+        # The block: from its `{` to the matching `}`, over as many lines as it takes (code only, no comments).
+        depth, j, text = 0, i, code[brace:]
+        block = []
+        while True:
+            for c in text:
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                block.append(c)
+            if depth == 0 or j + 1 >= len(lines):
+                break
+            j += 1
+            block.append("\n")
+            text = code_of(lines[j])
+        if PANEL_WRITE.search("".join(block)):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "the right panel opened or closed in an animated transaction: "
+                          "write it outside one (the root's width animation moves it); in one, on macOS 26, a hosting view "
+                          "watching the panel made SwiftUI flush the root mid-change and the window missed it"))
+    return found
 
 
 def load_known(root):
@@ -318,9 +518,16 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += panel_keys(rel, lines)
         findings += test_switches(rel, lines)
         findings += harness_depth(rel)
+        findings += harness_local_types(rel, lines)
+        findings += harness_import(rel, lines)
+        findings += animated_panel_writes(rel, lines)
+        findings += glass_cuts(rel, lines)
+        findings += old_style_name(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
+    for rel in text_files(sources) if os.path.isdir(sources) else []:
+        findings += old_style_name(rel, read_lines(os.path.join(sources, rel)))
     problems = []
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
@@ -381,7 +588,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Dew's source-text rules (no system tooltips, pointer-action marks, "
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
-                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list).")
+                                                 "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
+                                                 "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
+                                                 "never called Traditional).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -81,6 +84,10 @@ extension UISuites {
   }
 }
 
+private final class Samples { var rows: [[NSRect?]] = [] }
+
+private struct Track { let name: String; let values: [CGFloat?]; let from: CGFloat; let to: CGFloat }
+
 /// Follows the shell's moving parts through one press, sampled every run-loop turn (as `UIFocusModeResizeTests`).
 @MainActor enum RootAnimationScope {
   /// A followed part: its frame in window coordinates, nil when it isn't there.
@@ -117,7 +124,6 @@ extension UISuites {
                      reached: @MainActor () -> Bool) async throws {
     let ctx = rig.ctx
     let parts = parts(rig)
-    final class Samples { var rows: [[NSRect?]] = [] }
     let samples = Samples()
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
       MainActor.assumeIsolated { samples.rows.append(parts.map { $0.frame() }) }
@@ -138,7 +144,6 @@ extension UISuites {
     try ctx.require(got, "\(name): the shell reached its state")
 
     // Each part's coordinate that moved most (an edge or the width), from rest to rest.
-    struct Track { let name: String; let values: [CGFloat?]; let from: CGFloat; let to: CGFloat }
     var tracks: [Track] = []
     for (i, part) in parts.enumerated() {
       let rects = samples.rows.map { $0[i] }

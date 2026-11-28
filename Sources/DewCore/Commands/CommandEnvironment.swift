@@ -463,7 +463,7 @@ public final class CommandEnvironment {
     modals.present(.modalAlert(ModalContent(
       title: "About Shortcuts…",
       icon: .shortcuts(shortcuts.keycaps(for: classic.shortcut), changedTo: suggested.strings),
-      text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable traditional shortcuts!",
+      text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable Classic shortcuts!",
       buttons: [
         ModalButton(title: "Stick to Dew shortcuts", style: .mainAction) { [weak self] in
           guard let self else { return }
@@ -472,15 +472,15 @@ public final class CommandEnvironment {
             self.context.toggleSideView(.cheatSheet)
           }
         },
-        ModalButton(title: "Allow Traditional Shortcuts", style: .cancelAction, shortcutEnabled: false) { [weak self] in
+        ModalButton(title: "Allow Classic shortcuts", style: .cancelAction, shortcutEnabled: false) { [weak self] in
           guard let self else { return }
-          self.setMappingMode(.traditional)
+          self.setMappingMode(.classic)
           self.modals.dismiss()
         },
       ]), large: false))
   }
 
-  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Traditional turns
+  /// Change the default mapping. Switching to Modern forces single-key shortcuts on; switching to Classic turns
   /// single-key shortcuts off by default (opt-in in Settings › Shortcuts). Switching style also moves "When shortcuts
   /// clash" to the new style's default, unless it was picked by hand.
   public func setMappingMode(_ mode: ShortcutMappingMode) {

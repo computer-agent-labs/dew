@@ -79,7 +79,7 @@ final class PaletteRowCacheTests: XCTestCase {
     assertSameRows(env, "a user command added")
     XCTAssertTrue(rows(env, cached: true).contains { $0.id == UserCommands.id(tweak.id) }, "the user command shows up")
 
-    env.setMappingMode(env.shortcuts.mappingMode == .modern ? .traditional : .modern)
+    env.setMappingMode(env.shortcuts.mappingMode == .modern ? .classic : .modern)
     assertSameRows(env, "shortcut mode change")
 
     XCTAssertEqual(env.registry.fixedRowBuilds, builds, "no change rebuilt a fixed row")
@@ -99,7 +99,7 @@ final class PaletteRowCacheTests: XCTestCase {
     XCTAssertEqual(registry.fixedRowBuilds, fixed.count)
     context.primaryTabID = context.tabs[1].id
     context.currentWorkspaceID = context.workspaces[1].id
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     for definition in registry.definitions { _ = registry.row(of: definition, in: env) }
     XCTAssertEqual(registry.fixedRowBuilds, fixed.count, "built once")
 

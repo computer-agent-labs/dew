@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -39,6 +42,7 @@ extension UISuites {
       let second = windows.openWindow(showing: workspace, frame: b, makeKey: false)
       let w2 = try ctx.unwrap(second.window, "the second window")
       ctx.env.registerOwnWindow(w2)
+      ctx.keptOpenWindows.append(second)  // open at quit: the runner leaves it (`E2ELeftoverWindows`), so the relaunches find it
       try await ctx.waitUntil("the second window is at B", timeout: 3) { w2.frame == b }
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the first window is the active one", timeout: 3) { windows.active === app }

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -53,7 +56,7 @@ enum TwinPermissionGuideSnapshots {
     if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: url) }
   }
 
-  enum StandInPane { case camera, fullDiskAccess, screenRecording, filesAndFolders }
+  enum StandInPane { case camera, fullDiskAccess, screenRecording, accessibility, filesAndFolders }
 
   /// A window the size of System Settings' (macOS 26, 715 × 620), drawn like it: the sidebar, the pane's title and its
   /// list, Dew's switch off. A stand-in only: the snapshots are labelled so. Near the screen's top, with room below for
@@ -99,6 +102,7 @@ final class TwinStandInSettingsView: NSView {
     case .camera: return "Camera"
     case .fullDiskAccess: return "Full Disk Access"
     case .screenRecording: return "Screen & System Audio Recording"
+    case .accessibility: return "Accessibility"
     case .filesAndFolders: return "Files & Folders"
     }
   }
@@ -108,11 +112,12 @@ final class TwinStandInSettingsView: NSView {
     case .camera: return [("Dew", "dew"), ("FaceTime", "video.fill"), ("zoom.us", "video.circle.fill")]
     case .fullDiskAccess: return [("Terminal", "terminal.fill"), ("Backup Helper", "externaldrive.fill")]
     case .screenRecording: return [("zoom.us", "video.circle.fill")]
+    case .accessibility: return [("Terminal", "terminal.fill")]
     case .filesAndFolders: return [("Dew", "dew"), ("Google Chrome", "globe")]
     }
   }
 
-  private var showsPlusMinus: Bool { pane == .fullDiskAccess || pane == .screenRecording }
+  private var showsPlusMinus: Bool { pane == .fullDiskAccess || pane == .screenRecording || pane == .accessibility }
 
   init(pane: TwinPermissionGuideSnapshots.StandInPane) {
     self.pane = pane
@@ -136,7 +141,8 @@ final class TwinStandInSettingsView: NSView {
     title.stringValue = paneTitle
     title.font = .systemFont(ofSize: 15, weight: .semibold)
     addSubview(title)
-    caption.stringValue = "Allow the applications below to access your \(paneTitle.lowercased())."
+    caption.stringValue = pane == .accessibility ? "Allow the applications below to control your computer."
+      : "Allow the applications below to access your \(paneTitle.lowercased())."
     caption.font = .systemFont(ofSize: 11.5)
     caption.textColor = .secondaryLabelColor
     caption.lineBreakMode = .byTruncatingTail

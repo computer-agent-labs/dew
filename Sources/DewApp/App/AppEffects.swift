@@ -79,7 +79,9 @@ final class ModalPresenter {
     var isPopup: Bool { if case .popup = self { return true } else { return false } }
   }
 
-  private(set) var stack: [Modal] = []
+  private(set) var stack: [Modal] = [] {
+    didSet { if !oldValue.isEmpty, stack.isEmpty { onShownChange?(false) } }
+  }
   var current: Modal? { stack.last }
   /// The page each question was asked for (by modal id; a popup's is its `sourceTabID`), so a page's questions can
   /// follow it between the main window and its mini-window (`take(for:)`).
@@ -87,11 +89,16 @@ final class ModalPresenter {
 
   /// Called when a modal is presented so deferred overlay layers can mount on demand.
   @ObservationIgnored var onPresent: (@MainActor () -> Void)?
+  /// The first modal is about to come up (true: before anything of it mounts or takes the keyboard, so what had it is
+  /// still there) or the last one went (false), however it went: answered, dismissed, taken with its page
+  /// (`AppState.shellModalShownChanged`: the keyboard goes back to where it was, design rule M12).
+  @ObservationIgnored var onShownChange: (@MainActor (_ showing: Bool) -> Void)?
 
   func present(_ modal: Modal, for tabID: UUID? = nil) {
+    if stack.isEmpty { onShownChange?(true) }
     onPresent?()
-    stack.removeAll { $0.id == modal.id }
-    stack.append(modal)
+    // One change: a modal shown again on its own never leaves the stack empty in between (`onShownChange`).
+    stack = stack.filter { $0.id != modal.id } + [modal]
     askers = askers.filter { id, _ in stack.contains { $0.id == id } }
     askers[modal.id] = tabID
     // A dialog its page no longer waits for (it went to another site or closed) goes, from wherever it shows now.

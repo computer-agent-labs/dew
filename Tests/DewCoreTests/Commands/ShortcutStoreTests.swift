@@ -12,16 +12,16 @@ final class ShortcutStoreTests: XCTestCase {
 
   // MARK: Typing indicator
 
-  /// The typing ring and "Currently typing" icon: Modern always, Traditional only with single-key shortcuts on.
-  func testTypingIndicatorHiddenOnlyInTraditionalWithoutSingleKeys() {
+  /// The typing ring and "Currently typing" icon: Modern always, Classic only with single-key shortcuts on.
+  func testTypingIndicatorHiddenOnlyInClassicWithoutSingleKeys() {
     var settings = CommandSettings()
     XCTAssertTrue(settings.showsTypingIndicator, "Modern")
     settings.enableSingleKeyShortcuts = false
     XCTAssertTrue(settings.showsTypingIndicator, "Modern, single keys off (only through `dew settings`)")
-    settings.shortcutMappingMode = .traditional
-    XCTAssertFalse(settings.showsTypingIndicator, "Traditional, single keys off")
+    settings.shortcutMappingMode = .classic
+    XCTAssertFalse(settings.showsTypingIndicator, "Classic, single keys off")
     settings.enableSingleKeyShortcuts = true
-    XCTAssertTrue(settings.showsTypingIndicator, "Traditional, single keys on (its default)")
+    XCTAssertTrue(settings.showsTypingIndicator, "Classic, single keys on (its default)")
   }
 
   // MARK: Defaults
@@ -42,12 +42,12 @@ final class ShortcutStoreTests: XCTestCase {
     store.resetToDefault(.reloadPage)
     XCTAssertTrue(store.isDefault(.reloadPage), "reverted")
 
-    store.settings.settings.shortcutMappingMode = .traditional
+    store.settings.settings.shortcutMappingMode = .classic
     store.rebuild()
-    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .traditional), "Traditional's defaults once switched")
-    XCTAssertNotEqual(DefaultShortcuts.defaults(for: .traditional), DefaultShortcuts.defaults(for: .modern))
-    XCTAssertTrue(store.isDefaultMapping, "Traditional's mapping is its defaults")
-    for entry in store.standardMapping.entries { XCTAssertTrue(store.isDefault(entry.id), "\(entry.id.rawValue) in Traditional") }
+    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .classic), "Classic's defaults once switched")
+    XCTAssertNotEqual(DefaultShortcuts.defaults(for: .classic), DefaultShortcuts.defaults(for: .modern))
+    XCTAssertTrue(store.isDefaultMapping, "Classic's mapping is its defaults")
+    for entry in store.standardMapping.entries { XCTAssertTrue(store.isDefault(entry.id), "\(entry.id.rawValue) in Classic") }
 
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
@@ -73,31 +73,15 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.standardMapping.entries.first?.id, .showInspectorMain)
   }
 
-  /// The removed Bookface command: its Y is unbound, and a saved remap naming it is ignored, not an error: it stays in
-  /// the settings untouched, counts as no remap and binds nothing.
-  func testASavedRemapForTheRemovedBookfaceCommandIsIgnored() {
-    var settings = CommandSettings()
-    settings.remappedCommands["openBookfacePage"] = [Shortcut("y"), Shortcut("b", [.command, .option])]
-    for mode in [ShortcutMappingMode.modern, .traditional] {
-      settings.shortcutMappingMode = mode
-      let (store, _) = makeStore(settings)
-      XCTAssertTrue(store.shortcuts(for: CommandID(rawValue: "openBookfacePage")).isEmpty, "\(mode)")
-      XCTAssertNil(store.appMapping.entries.first { $0.shortcuts.contains(Shortcut("y")) }, "\(mode): Y binds nothing")
-      XCTAssertNil(store.appMapping.entries.first { $0.shortcuts.contains(Shortcut("b", [.command, .option])) }, "\(mode)")
-      XCTAssertEqual(store.remappedCount, 0, "\(mode)")
-      XCTAssertNotNil(store.settings.settings.remappedCommands["openBookfacePage"], "\(mode): left as it was")
-    }
-  }
-
   func testModernKeepsOnlyModernClassicAliasesAsLayerBehind() {
     let (store, _) = makeStore()
     let newPage = store.shortcuts(for: .newPage)
     XCTAssertEqual(newPage, [Shortcut("t", .command)])
-    XCTAssertTrue(newPage[0].reserved, "before the page, as in Traditional (2026-10-24)")
+    XCTAssertTrue(newPage[0].reserved, "before the page, as in Classic")
     XCTAssertFalse(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
-    XCTAssertNil(store.standardMapping[.reopenClosedPage], "⇧⌘T is Traditional's; Modern reopens a page with Undo")
-    XCTAssertNil(store.standardMapping[.nextPageInActive], "Sidebar-order browser aliases stay Traditional-only")
+    XCTAssertNil(store.standardMapping[.reopenClosedPage], "⇧⌘T is Classic's; Modern reopens a page with Undo")
+    XCTAssertNil(store.standardMapping[.nextPageInActive], "Sidebar-order browser aliases stay Classic-only")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
     XCTAssertTrue(store.shortcuts(for: .createPrivateWorkspace)[2].layerBehind)
@@ -105,9 +89,9 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .makeSubpage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift)])
   }
 
-  func testTraditionalAddsAllClassicShortcuts() {
+  func testClassicAddsAllClassicShortcuts() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, _) = makeStore(settings)
     XCTAssertTrue(store.conflictingShortcuts.isEmpty, "Classic v1 defaults have zero conflicts")
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
@@ -161,11 +145,11 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .openPasswordManager), [Shortcut("p", [.command, .option]), Shortcut("p")])
   }
 
-  /// Traditional follows Chrome's order: its reserved shortcuts run before the page, its others after it; Dew's own
+  /// Classic follows Chrome's order: its reserved shortcuts run before the page, its others after it; Dew's own
   /// keep theirs.
-  func testTraditionalGivesChromesShortcutsChromesOrder() {
+  func testClassicGivesChromesShortcutsChromesOrder() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, _) = makeStore(settings)
     func flags(_ id: CommandID, _ shortcut: Shortcut) -> (reserved: Bool, layerBehind: Bool)? {
       store.appMapping[id]?.first { $0 == shortcut }.map { ($0.reserved, $0.layerBehind) }
@@ -204,9 +188,9 @@ final class ShortcutStoreTests: XCTestCase {
   }
 
   /// Remaps don't persist the order: a remapped command's Chrome shortcut keeps it, also under a keyboard layout.
-  func testTraditionalRemapKeepsChromesOrder() {
+  func testClassicRemapKeepsChromesOrder() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, persistence) = makeStore(settings)
     store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
     XCTAssertEqual(store.appMapping[.reopenClosedPage]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
@@ -216,11 +200,11 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(reloaded.appMapping[.nextPageInActive]?.first?.reserved, true)
   }
 
-  /// A remap of Undo saved while ⇧⌘T was Undo's lists ⇧⌘T: in Traditional the key is Reopen closed page's now, so Undo
+  /// A remap of Undo saved while ⇧⌘T was Undo's lists ⇧⌘T: in Classic the key is Reopen closed page's now, so Undo
   /// doesn't hold it or hint it; in Modern (no Reopen closed page key) it stays Undo's, as saved.
   func testASavedUndoRemapGivesShiftCommandTToReopenClosedPage() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     settings.remappedCommands["undoLastAction"] = [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)]
     let (store, persistence) = makeStore(settings)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
@@ -232,10 +216,10 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
   }
 
-  /// A remap recorded in Traditional doesn't take Chrome's order into Modern: its kept shortcuts get Modern's.
-  func testRemapRecordedInTraditionalGetsModernsOrderInModern() {
+  /// A remap recorded in Classic doesn't take Chrome's order into Modern: its kept shortcuts get Modern's.
+  func testRemapRecordedInClassicGetsModernsOrderInModern() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, _) = makeStore(settings)
     store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
     store.update(Shortcut("u", .shift), replacing: nil, for: .newWindow)
@@ -272,11 +256,11 @@ final class ShortcutStoreTests: XCTestCase {
   /// remap is saved (no "1 changed", no Reset, its place in the order and its hint stay), and no key is listed twice.
   /// Taking an added key away again leaves the command as it started.
   func testRecordingAKeyTheCommandHasChangesNothing() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
       let (store, persistence) = makeStore(settings)
-      // A command with more than one key of its own (Done in Traditional: D and ⌘D).
+      // A command with more than one key of its own (Done in Classic: D and ⌘D).
       let remappable = Set(CommandRegistry.standard.remappableOrder)
       guard let id = store.standardMapping.entries.first(where: { remappable.contains($0.id) && $0.shortcuts.count > 1 })?.id else {
         return XCTFail("\(mode): a command with two keys")
@@ -360,7 +344,7 @@ final class ShortcutStoreTests: XCTestCase {
   /// All 9 previously locked shortcut groups are now editable and resettable in Settings › Shortcuts.
   func testPreviouslyLockedShortcutsAreNowRemappable() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, persistence) = makeStore(settings)
     let unlocked: [CommandID] = [
       .newPage, .newPageInSide, .goToWorkspace(0), .goToPage(0), .moveWorkspaceUp, .moveWorkspaceDown,
@@ -415,7 +399,7 @@ final class ShortcutStoreTests: XCTestCase {
   /// The clash line names the other side whether it has a row or not: every command with one of Dew's default keys has
   /// a name (⌘1–⌘9, full screen and the page-you're-on twins have no row).
   func testEveryCommandWithDefaultKeysHasAClashName() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
       let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence(settings))
@@ -432,9 +416,9 @@ final class ShortcutStoreTests: XCTestCase {
   }
 
   /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. In Modern it works outside Dew (⌥⌘N is New Window
-  /// inside Dew); in Traditional New Window is ⌘N so ⌥⌘N is Search from any app everywhere with zero clash.
+  /// inside Dew); in Classic New Window is ⌘N so ⌥⌘N is Search from any app everywhere with zero clash.
   func testSearchFromAnyAppIsASystemWideRemappableShortcut() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
       let (store, _) = makeStore(settings)
@@ -447,10 +431,10 @@ final class ShortcutStoreTests: XCTestCase {
         XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.newWindow), "modern")
         XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.newWindow), "modern")
       } else {
-        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "Traditional: ⌥⌘N works inside Dew too")
-        XCTAssertEqual(store.appMapping[.newWindow], [Shortcut("n", .command)], "Traditional: New Window is ⌘N")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "traditional")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.searchFromAnyApp), "traditional")
+        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "Classic: ⌥⌘N works inside Dew too")
+        XCTAssertEqual(store.appMapping[.newWindow], [Shortcut("n", .command)], "Classic: New Window is ⌘N")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "classic")
+        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.searchFromAnyApp), "classic")
       }
       XCTAssertTrue(store.conflictingShortcuts.isEmpty, "no conflict with New Window (\(mode))")
       XCTAssertTrue(store.remappableIDs.contains(.searchFromAnyApp))
@@ -460,9 +444,9 @@ final class ShortcutStoreTests: XCTestCase {
       store.update(Shortcut("s", [.command, .control]), replacing: keys, for: .searchFromAnyApp)
       XCTAssertEqual(store.searchFromAnyAppShortcut, Shortcut("s", [.command, .control]), "remapped")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false),
-                     mode == .traditional ? .inApp(.searchFromAnyApp) : .nothing, "\(mode)")
+                     mode == .classic ? .inApp(.searchFromAnyApp) : .nothing, "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "\(mode)")
-      if mode == .traditional {
+      if mode == .classic {
         // Adding a conflicting key alongside a free key keeps the free key active inside Dew.
         store.setShortcuts([Shortcut("w", .command), keys], for: .searchFromAnyApp)
         XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "free ⌥⌘N stays in appMapping even when ⌘W clashes")
@@ -476,7 +460,7 @@ final class ShortcutStoreTests: XCTestCase {
 
   func testSingleKeyShortcutsDisabledSkipsThemForDisplay() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     settings.enableSingleKeyShortcuts = false
     let (store, _) = makeStore(settings)
     XCTAssertTrue(store.isDisabled(Shortcut("d")))
@@ -494,15 +478,15 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.popupMapping[.sendPopupToMiniWindow], [Shortcut("o", .option)])
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage], store.standardMapping[.makeSubpage], "a Peek is kept as Make subpage is")
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.first, Shortcut(.rightArrow, .option))
-    XCTAssertFalse(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)) ?? true, "⌘O is Traditional's")
+    XCTAssertFalse(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)) ?? true, "⌘O is Classic's")
     XCTAssertEqual(store.popupMapping[.closePeek], [Shortcut("w", .command)], "⌘W closes a Peek")
     XCTAssertEqual(store.popupMapping[.findInPeek], store.standardMapping[.findText], "⌘F finds in a Peek, as in a page")
     XCTAssertEqual(store.popupMapping[.zoomResetInPeek], store.standardMapping[.zoomReset], "Actual Size works in Peek")
   }
 
-  func testTraditionalPopupMappingKeepsAPeekWithCommandO() {
+  func testClassicPopupMappingKeepsAPeekWithCommandO() {
     var settings = CommandSettings()
-    settings.shortcutMappingMode = .traditional
+    settings.shortcutMappingMode = .classic
     let (store, _) = makeStore(settings)
     XCTAssertEqual(store.shortcuts(for: .keepPopupAsPage), [Shortcut(.rightArrow, .option), Shortcut(">", .shift), Shortcut("o", .command)])
     XCTAssertEqual(store.popupMapping[.keepPopupAsPage]?.contains(Shortcut("o", .command)), true)

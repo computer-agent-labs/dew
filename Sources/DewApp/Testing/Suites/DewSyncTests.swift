@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -270,7 +273,7 @@ final class DewSyncSuites: E2ESuiteProvider {
           env.settings.restore(savedCommands)
           env.shortcuts.rebuild()
         }
-        let otherStyle: ShortcutMappingMode = savedCommands.shortcutMappingMode == .modern ? .traditional : .modern
+        let otherStyle: ShortcutMappingMode = savedCommands.shortcutMappingMode == .modern ? .classic : .modern
         let theirKeys = [Shortcut("y", [.command, .option])]
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "commandsettings", "id": "all", "create": true, "set": set(["style": otherStyle.rawValue, "searchEngine": "duckDuckGo"])],
