@@ -458,7 +458,10 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.expect(abs(folderCaret.width - Metrics.leftIconWidth) < 0.5 && abs(folderCaret.height - 26) < 0.5,
                  "the folder caret's box is a page caret's 25 × 26 pt", "\(folderCaret.size)")
-      ctx.expect(abs(folderCaret.midY - folderIcon.midY) < 0.5, "the folder caret's box is level with its icon",
+      // Level to the pixel: the 17 pt icon can't sit centred in the 26 pt box at 1x, where its origin goes to a whole
+      // pixel (SwiftUI's rounding, which the AppKit app's frames show), half a point off.
+      let pixel = 1 / max(1, w.backingScaleFactor)
+      ctx.expect(abs(folderCaret.midY - folderIcon.midY) <= pixel / 2 + 0.01, "the folder caret's box is level with its icon",
                  "\(folderCaret) and \(folderIcon)")
       ctx.capture(w, "folder-caret-hovered")
       ctx.expect(E2EViewFrames.frame(optionsTag, in: w) == nil, "the divider's ⋯ goes with the pointer")
