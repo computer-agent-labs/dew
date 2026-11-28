@@ -348,6 +348,8 @@ public final class TabRuntime {
     var id: Int
   }
   var toolbarHoldDuration: TimeInterval = 1.5
+  /// Ends a hold at its deadline (tests set a `ManualScheduler`).
+  var toolbarHoldScheduler: any ShellScheduler = ClockScheduler()
   /// The error card's own retries (`ErrorAutoRetry`): fed from the engine's state (`apply`) and the pages on screen; the
   /// app tells it about the Mac's connection (`setOnline`).
   /// The page's window is really on screen (not minimised, not on another desktop or covered, the app not hidden): set
@@ -2016,12 +2018,17 @@ public final class TabRuntime {
   public var closedWindowGracePeriod: Duration = .seconds(10)
   /// Between two pages freed: one page's browser closes per run-loop turn, never a burst in one frame.
   var closedWindowReleaseSpacing: Duration = .milliseconds(16)
+  /// The time closed windows' passes read (since launch) and sleep on: macOS's clock, or a test's virtual one.
+  var closedWindowNow: @MainActor () -> Duration = { ContinuousClock.now - TabRuntime.closedWindowClockOrigin }
+  var closedWindowSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+  nonisolated private static let closedWindowClockOrigin = ContinuousClock.now
   /// Workspaces a closed window showed that no window has shown since, with when they're next looked at: the end of
   /// their grace period, then every grace period while a page is kept for what it's doing (capturing, in a mini-window,
   /// typed into…), so it's freed soon after that ends.
   private var closedWorkspaces: [UUID: ClosedWorkspace] = [:]
   private struct ClosedWorkspace {
-    var due: ContinuousClock.Instant
+    /// On `closedWindowNow`'s clock.
+    var due: Duration
     /// Which closing this is: a workspace shown and closed again gets a new one, and a pass that started on the old one
     /// leaves it alone.
     var generation: Int
@@ -2050,7 +2057,7 @@ public final class TabRuntime {
   public func releasePagesOfClosedWindow(showing workspace: Workspace) {
     guard !isShown(workspace) else { return }
     closedWorkspaceGeneration += 1
-    closedWorkspaces[workspace.id] = ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: closedWorkspaceGeneration)
+    closedWorkspaces[workspace.id] = ClosedWorkspace(due: closedWindowNow() + closedWindowGracePeriod, generation: closedWorkspaceGeneration)
     observeShownWorkspaces()
     scheduleClosedWorkspaceTimer()
   }
@@ -2097,8 +2104,10 @@ public final class TabRuntime {
     closedWorkspaceTimer?.cancel()
     closedWorkspaceTimer = nil
     guard let deadline = closedWorkspaces.values.map(\.due).min() else { return }
+    let sleep = closedWindowSleep, wait = max(.zero, deadline - closedWindowNow())
     closedWorkspaceTimer = Task { @MainActor [weak self] in
-      do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+      do { try await sleep(wait) } catch { return }
+      guard !Task.isCancelled else { return }
       // Its own task: a window showing one of them meanwhile cancels the timer, not a pass that's freeing pages.
       Task { @MainActor [weak self] in await self?.releaseClosedWorkspacePages() }
     }
@@ -2109,7 +2118,7 @@ public final class TabRuntime {
   private func releaseClosedWorkspacePages() async {
     guard !releasingClosedWorkspaces else { return }
     forgetShownWorkspaces()
-    let now = ContinuousClock.now
+    let now = closedWindowNow()
     let due = closedWorkspaces.filter { $0.value.due <= now }.map { ($0.key, $0.value.generation) }
     guard !due.isEmpty else { scheduleClosedWorkspaceTimer(); return }
     releasingClosedWorkspaces = true
@@ -2134,11 +2143,11 @@ public final class TabRuntime {
         free(tab, orClose: true)
         pass.freed += 1
         closedWindowFreedCount += 1
-        try? await Task.sleep(for: closedWindowReleaseSpacing)
+        try? await closedWindowSleep(closedWindowReleaseSpacing)
       }
       // Done once nothing is kept; a page kept for now is looked at again a grace period later.
       if closedWorkspaces[id]?.generation == generation {
-        closedWorkspaces[id] = kept ? ClosedWorkspace(due: ContinuousClock.now + closedWindowGracePeriod, generation: generation) : nil
+        closedWorkspaces[id] = kept ? ClosedWorkspace(due: closedWindowNow() + closedWindowGracePeriod, generation: generation) : nil
       }
     }
     lastClosedWindowRelease = pass
@@ -3032,9 +3041,7 @@ public final class TabRuntime {
     toolbarHoldCount += 1
     let id = toolbarHoldCount
     toolbarHolds[tab.id] = ToolbarHold(origin: origin, until: .now + .seconds(toolbarHoldDuration), id: id)
-    let duration = toolbarHoldDuration
-    Task { @MainActor [weak self, weak tab] in
-      try? await Task.sleep(for: .seconds(duration))
+    toolbarHoldScheduler.schedule(after: .seconds(toolbarHoldDuration)) { [weak self, weak tab] in
       guard let self, let tab, self.toolbarHolds[tab.id]?.id == id else { return }
       self.toolbarHolds[tab.id] = nil
       if let browser = self.browsers[tab.id] { self.updateToolbar(of: tab, state: browser.state) }

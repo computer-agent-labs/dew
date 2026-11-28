@@ -55,7 +55,12 @@ final class TabRuntimeTests: XCTestCase {
     runtime.linkClickModifiers = { [] }
   }
 
-  private func openTab(_ url: String) -> BrowserTab {
+  override func tearDown() async throws {
+    closedWindowTime.finish()
+    try await super.tearDown()
+  }
+
+  func openTab(_ url: String) -> BrowserTab {
     let tab = actions.createTab(in: ws, url: URL(string: url)!, switchToTab: true)!
     runtime.ensureBrowser(for: tab)
     return tab
@@ -64,6 +69,13 @@ final class TabRuntimeTests: XCTestCase {
   func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
 
   private func nextTurn() async { await Task.yield(); try? await Task.sleep(for: .milliseconds(10)) }
+
+  /// The band's holds end when the test moves this scheduler past their deadline.
+  private func holdScheduler() -> ManualScheduler {
+    let scheduler = ManualScheduler()
+    runtime.toolbarHoldScheduler = scheduler
+    return scheduler
+  }
 
   func testDocumentLifecycleIgnoresGenericLoadingUpdatesButIncludesReload() {
     var documents: [UUID] = []
@@ -360,7 +372,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testHoldEndsWithABusyTopOrTheDeadline() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://site.test/")
     let browser = mock(tab)
     browser.simulateColors(background: white, top: header, sampled: true)
@@ -374,12 +386,12 @@ final class TabRuntimeTests: XCTestCase {
     browser.simulateColors(background: white, top: header, sampled: true)
     browser.load(URL(string: "https://site.test/slow-sample")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
   func testAPageShownAgainStartsWithItsOwnLook() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://site.test/a")
     let browser = mock(tab)
     browser.simulateColors(background: white, top: header, sampled: true)
@@ -390,14 +402,14 @@ final class TabRuntimeTests: XCTestCase {
     browser.samplesTopOnLoad = false
     browser.goBack()
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "a's own look at once")
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "…and past the same-site hold's deadline")
     browser.simulateColors(background: white, top: RGBA(hex: "0B2A6F")!, sampled: true)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(RGBA(hex: "0B2A6F")!), "sampled at its top again: the new look")
   }
 
   func testASampleAfterASameDocumentNavigationIsRememberedForThatPage() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://app.test/a")
     let browser = mock(tab)
     browser.simulateColors(background: white, top: header, sampled: true)
@@ -408,12 +420,12 @@ final class TabRuntimeTests: XCTestCase {
     // /a loaded again, restored scrolled down: its own black, not b's blue.
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://app.test/a")!)
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header))
   }
 
   func testAColourReportAfterASameDocumentNavigationIsntRememberedForThePreviousPage() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://app.test/a")
     let browser = mock(tab)
     // /a's top is busy: its look comes from its background.
@@ -426,12 +438,12 @@ final class TabRuntimeTests: XCTestCase {
     // /a loaded again, restored scrolled down: /a's own look, not /b's background.
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://app.test/a")!)
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white))
   }
 
   func testACaptureAndALaterReportDeliveredTogetherRememberTheCapturesColours() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://app.test/a")
     let browser = mock(tab)
     // /a's busy top accepted (its background white), then, before the engine's notification goes out, a pushState and
@@ -442,19 +454,19 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the band shows what the page reports now")
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://app.test/a")!)
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "/a remembered with its colours at the capture")
   }
 
   func testAnotherPageOfTheSameSiteIsntGivenThisPagesLookForLong() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://site.test/a")
     let browser = mock(tab)
     browser.simulateColors(background: white, top: header, sampled: true)
     browser.samplesTopOnLoad = false
     browser.load(URL(string: "https://site.test/never-seen#section")!)
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(header), "held briefly")
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(white), "then its own reported colours, not a's look")
   }
 
@@ -494,7 +506,7 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   func testAPageOpenedScrolledShowsWhatsUnderTheBarRatherThanAHold() async throws {
-    runtime.toolbarHoldDuration = 0.05
+    let holds = holdScheduler()
     let tab = openTab("https://site.test/a")
     let browser = mock(tab)
     browser.simulateColors(background: white, top: header, sampled: true)
@@ -504,7 +516,7 @@ final class TabRuntimeTests: XCTestCase {
     let blue = RGBA(hex: "0B2A6F")!
     browser.simulateScroll(fromTop: true, underBar: .color(blue))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "opened scrolled: what's under the bar")
-    try await Task.sleep(for: .milliseconds(150))
+    holds.advance(by: .seconds(runtime.toolbarHoldDuration))
     XCTAssertEqual(tab.liveState.toolbarAppearance, .solid(blue), "the hold's deadline doesn't take it back")
   }
 
@@ -579,11 +591,13 @@ final class TabRuntimeTests: XCTestCase {
     await nextTurn()
     XCTAssertEqual(host.redirected.count, 1)
     XCTAssertTrue(host.redirected.first === tab)
-    try await Task.sleep(for: .milliseconds(400))
-    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+    let loaded = await pollUntil(timeout: 5) { tab.liveState.loadState == .loaded(nil) }
+    XCTAssertTrue(loaded)
     XCTAssertFalse(tab.liveState.openingFromExternalLink, "over once the first page has loaded")
+    engine.loadDuration = .zero
     mock(tab).load(URL(string: "https://example.com")!)
-    try await Task.sleep(for: .milliseconds(400))
+    await nextTurn()
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
     XCTAssertEqual(host.redirected.count, 1, "later navigations stay where the page is")
   }
 
@@ -1955,10 +1969,20 @@ final class TabRuntimeTests: XCTestCase {
     runtime.setVisibleTabs([])
     runtime.closedWindowGracePeriod = .milliseconds(100)
     runtime.closedWindowReleaseSpacing = .zero
+    let time = closedWindowTime
+    runtime.closedWindowNow = { time.now }
+    runtime.closedWindowSleep = { duration in
+      await time.sleep(duration)
+      if time.isFinished { throw CancellationError() }  // the test is over: no pass after it
+    }
     return (closed, tabs)
   }
 
-  private func waitForClosedWindowRelease() async { try? await Task.sleep(for: .milliseconds(400)) }
+  /// The closed windows' passes' clock (`closedWindowWorkspace` puts the runtime on it).
+  private let closedWindowTime = VirtualTime()
+
+  /// Four grace periods go by: the pass at the end of the first, and the looks again after it.
+  private func waitForClosedWindowRelease() async { await closedWindowTime.advance(by: .milliseconds(400)) }
 
   func testClosedWindowFreesItsWorkspacesPagesAfterTheGracePeriodWithHistoryAndRecentPages() async {
     let (closed, tabs) = closedWindowWorkspace(["https://a.test/", "https://b.test/one", "https://c.test/"])
@@ -2077,9 +2101,9 @@ final class TabRuntimeTests: XCTestCase {
     }
     runtime.setVisibleTabs([])
     runtime.releasePagesOfClosedWindow(showing: first)
-    try? await Task.sleep(for: .milliseconds(50))
+    await closedWindowTime.advance(by: .milliseconds(50))
     runtime.releasePagesOfClosedWindow(showing: second)
-    try? await Task.sleep(for: .milliseconds(1_200))
+    await closedWindowTime.advance(by: .milliseconds(1_200))
     XCTAssertTrue((firstTabs + secondTabs).allSatisfy { runtime.browser(for: $0) == nil }, "both freed")
     XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
   }
@@ -2089,15 +2113,16 @@ final class TabRuntimeTests: XCTestCase {
     runtime.closedWindowReleaseSpacing = .milliseconds(40)
     runtime.closedWindowGracePeriod = .milliseconds(300)
     runtime.releasePagesOfClosedWindow(showing: closed)
-    // The pass has started and freed a page or two; the workspace comes to a window and its window closes again.
-    _ = await pollUntil(timeout: 2) { tabs.contains { self.runtime.browser(for: $0) == nil } }
+    // The pass has started and freed a page; the workspace comes to a window and its window closes again.
+    await closedWindowTime.run(until: { tabs.contains { self.runtime.browser(for: $0) == nil } })
+    XCTAssertEqual(tabs.filter { runtime.browser(for: $0) == nil }.count, 1, "the pass is under way")
     library.otherWindowsWorkspaces = [closed]
     library.otherWindowsWorkspaces = []
     runtime.releasePagesOfClosedWindow(showing: closed)
     let loaded = tabs.filter { runtime.browser(for: $0) != nil }.count
-    try? await Task.sleep(for: .milliseconds(150))
+    await closedWindowTime.advance(by: .milliseconds(290))
     XCTAssertEqual(tabs.filter { runtime.browser(for: $0) != nil }.count, loaded, "nothing more goes before the new grace period ends")
-    try? await Task.sleep(for: .milliseconds(1_000))
+    await closedWindowTime.advance(by: .milliseconds(1_000))
     XCTAssertTrue(tabs.allSatisfy { runtime.browser(for: $0) == nil }, "then everything goes")
     XCTAssertTrue(runtime.closedWorkspaceIDs.isEmpty)
   }

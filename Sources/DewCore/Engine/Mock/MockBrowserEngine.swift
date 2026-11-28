@@ -16,6 +16,8 @@ public final class MockBrowserEngine: BrowserEngine {
   public var versionDescription: String { "Mock engine" }
   /// Total simulated load time (0 = synchronous commit; tests use 0).
   public var loadDuration: Duration
+  /// Loads commit and then wait for the test (`simulateMainContent()`), instead of running on `loadDuration`'s clock.
+  public var holdsLoads = false
   public private(set) var browsers: [BrowserID: MockBrowserHandle] = [:]
   public private(set) var userScripts: [UserScript] = []
   public private(set) var contentSettings: [String: ContentSettingValue] = [:]
@@ -342,6 +344,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     if url.host() == "nocontent.test" {
       return  // committed, and its HTML never finishes arriving: loading for ever, no main content
     }
+    if engine?.holdsLoads == true { return }  // committed: the test brings its main content in
     let duration = url.host() == "slow.test" ? Duration.seconds(2) : (engine?.loadDuration ?? .zero)
     if duration == .zero {
       finishLoad(url)
@@ -588,6 +591,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     notify(.loading)
   }
 
+  /// A held load's main content comes in (`MockBrowserEngine.holdsLoads`), as at a timed load's 55 %.
+  public func simulateMainContent() {
+    state.progress = 0.55
+    state.mainContentLoadedAt = Date()
+    notify([.loading, .content])
+  }
+
   /// Simulates an SPA `history.pushState` route change where `state.url` diverges from `state.documentURL`.
   public func simulateSPARouteChange(to url: URL) {
     state.url = url
@@ -626,10 +636,13 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
   }
   /// A controlled reply to the engine switch's draw check.
   public var engineSwitchDrawReply: (@MainActor () async throws -> String?)?
+  /// A controlled reply to a comeback's wait for two frames (`PageComebacks.twoFrames`).
+  public var comebackDrawReply: (@MainActor () async throws -> String?)?
   public func evaluateJavaScript(_ script: String) async throws -> String? { try await evaluateJavaScript(script, userGesture: false) }
   public func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
     evaluatedScripts.append(script)
     if script == TabRuntime.drawnAfterContent, let engineSwitchDrawReply { return try await engineSwitchDrawReply() }
+    if script == PageComebacks.twoFrames, let comebackDrawReply { return try await comebackDrawReply() }
     if scriptBusyMainThread > 0 {
       let busyUntil = Date().addingTimeInterval(scriptBusyMainThread)
       while Date() < busyUntil {}   // the main thread kept busy: nothing else runs on it meanwhile

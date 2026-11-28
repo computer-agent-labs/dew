@@ -234,6 +234,8 @@ public final class LazySearchModel {
   @ObservationIgnored public private(set) var lastHistoryEditMs: Double = 0
   /// Length of each step, sliding and closing the gap (0.3 s; 0: at once, as tests use).
   @ObservationIgnored public var historyLeaveDelay: TimeInterval = 0.3
+  /// Runs those steps (tests set a `ManualScheduler`).
+  @ObservationIgnored var historyScheduler: any ShellScheduler = ClockScheduler()
   /// The last row picked: ⇧-click picks from it.
   @ObservationIgnored private var historyPickAnchor: URL?
   /// The look-alike addresses each picked row stood for when picked: a search can hide the row before Remove.
@@ -1321,14 +1323,15 @@ public final class LazySearchModel {
     historyEdits += 1
     let op = claimHistoryRows(going)
     guard historyLeaveDelay > 0 else { return finishLeaving(removed, rows: going) }
-    let delay = UInt64(historyLeaveDelay * 1_000_000_000)
-    Task { [weak self] in
-      try? await Task.sleep(nanoseconds: delay)
+    let delay = Duration.seconds(historyLeaveDelay)
+    historyScheduler.schedule(after: delay) { [weak self] in
       guard let self else { return }
       self.gapClosedHistoryURLs.formUnion(self.historyRows(going, ownedBy: op))
       self.historyEdits += 1
-      try? await Task.sleep(nanoseconds: delay)
-      self.finishLeaving(removed, rows: self.historyRows(going, ownedBy: op))
+      self.historyScheduler.schedule(after: delay) { [weak self] in
+        guard let self else { return }
+        self.finishLeaving(removed, rows: self.historyRows(going, ownedBy: op))
+      }
     }
   }
 
@@ -1395,19 +1398,20 @@ public final class LazySearchModel {
     slidOutHistoryURLs.formUnion(returning.intersection(back))
     gapClosedHistoryURLs.formUnion(returning.intersection(back))
     recompute()
-    let delay = UInt64(historyLeaveDelay * 1_000_000_000)
+    let delay = Duration.seconds(historyLeaveDelay)
     let hadGap = !returning.isDisjoint(with: gapClosedHistoryURLs)
-    Task { [weak self] in
-      // One frame first, so the rows are drawn where they start.
-      try? await Task.sleep(nanoseconds: 20_000_000)
+    let slideIn: @MainActor () -> Void = { [weak self] in
       guard let self else { return }
-      if hadGap {
-        self.gapClosedHistoryURLs.subtract(self.historyRows(returning, ownedBy: op))
-        self.historyEdits += 1
-        try? await Task.sleep(nanoseconds: delay)
-      }
       self.slidOutHistoryURLs.subtract(self.historyRows(returning, ownedBy: op))
       self.historyEdits += 1
+    }
+    // One frame first, so the rows are drawn where they start.
+    historyScheduler.schedule(after: .milliseconds(20)) { [weak self] in
+      guard let self else { return }
+      guard hadGap else { return slideIn() }
+      self.gapClosedHistoryURLs.subtract(self.historyRows(returning, ownedBy: op))
+      self.historyEdits += 1
+      self.historyScheduler.schedule(after: delay, slideIn)
     }
   }
 
