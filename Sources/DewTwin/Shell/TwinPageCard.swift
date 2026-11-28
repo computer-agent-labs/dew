@@ -1099,7 +1099,8 @@ final class TwinPageCard: NSView {
     }
     // A chat's words on frosted glass, not on the picture's dots (`NewPageBackgroundView(frosted:)`, main b09137479): an
     // Dew Agent chat's tab, and a setup's live chat over the hub's page.
-    newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil
+    // Agents at work too (`dew://agents/live`): the hub's wall on the chats' frosted glass.
+    newPage?.frosted = page.dewPage == .agentThread || page.hubLiveChat != nil || NativePages.isLive(page.tab?.url)
     // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
     // before the root's layout): `showsWallpaper` goes back to what the counted backdrops say (off unless another shows),
     // as the New Page's leaving would have put it; the count itself stays as it was.
@@ -1121,11 +1122,7 @@ final class TwinPageCard: NSView {
     // The Agents hub's pages: an agent thread's chat, Agents at work, `dew://agents`, and a setup's live chat in the hub's
     // middle (`ShellExtras.agentPage`); nil for every other page.
     let agent = AppExtras.shell?.agentPage(app: app, tab: tab, page: page, liveChat: self.page.hubLiveChat)
-    if self.page.hubLiveChat != nil, let agent {
-      // A setup started in the hub over a chat with words: its own chat here, whatever the page under it is (Agents at
-      // work too).
-      made = agent.make
-    } else if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
+    if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
       // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
       made = { TwinRaccoonGamePage(app: app, tab: tab) }
     } else if page == .unpackedExtensions, let extensions = self.page.extensions {
