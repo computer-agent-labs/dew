@@ -130,7 +130,7 @@ struct LazySearchOptionsBuilder {
     let search = searchSection().options
     // The open pages to jump to on top: the one named, then Go to's site's.
     var jumps: [LazySearchOption] = []
-    if symbolMode == nil, let named = openPageNamed(in: pages) {
+    if symbolMode == nil, !walkthroughPages, let named = openPageNamed() {
       top.append(named)
       jumps.append(named)
     }
@@ -836,16 +836,24 @@ struct LazySearchOptionsBuilder {
   }
 
   /// The open page whose title is what's typed, whole ("page two" → the tour's Page two): the first top row, above Go
-  /// to and Search, so ⏎ goes to it and the engine's completion ("page two publishing") never takes ⏎ from it
-  /// (typing an open page's name and pressing Return goes to that page). A title only starting alike stays
-  /// with the pages. `pages` best first: of two pages so titled, the better one.
-  private func openPageNamed(in pages: [(hit: LazySearchSnapshot.TopHit, score: Int, switchTo: Bool, bySite: Bool)])
-    -> LazySearchOption? {
-    func words(_ title: String) -> String { title.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-    let typed = words(text)
-    guard typed.count >= 2 else { return nil }
-    let hit = pages.first { page in page.hit.tab.map(canJump) == true && words(page.hit.title) == typed }?.hit
-    return hit.map { topHitOption($0, section: "Jump") }
+  /// to and Search, so ⏎ goes to it and the engine's completion ("page two publishing") never takes ⏎ from it. A title
+  /// only starting alike stays with the pages. The title as it reads, in any case ("X", "🎈🎉", "STRASSE" for "Straße"),
+  /// among every open page ⏎ may jump to, before the pages' own one-row-per-title and count limits (one in front, or
+  /// closing, with that title hides no other). Of several so titled, this workspace's, then the one used last. Not for
+  /// an address or a folder typed: Go to stays first, whatever a page's title says ("https://example.com/docs" on
+  /// another site).
+  private func openPageNamed() -> LazySearchOption? {
+    guard !addressText.isEmpty, !URL.isWebsite(addressText), !URL.isLocalPath(addressText) else { return nil }
+    func named(_ title: String) -> Bool {
+      title.trimmingCharacters(in: .whitespacesAndNewlines).compare(addressText, options: .caseInsensitive) == .orderedSame
+    }
+    var best: (hit: LazySearchSnapshot.TopHit, rank: (Int, Date))?
+    for candidate in snapshot.tabCandidates where named(candidate.title) {
+      guard let hit = snapshot.topHit(forKey: candidate.key), let tab = hit.tab, named(hit.title), canJump(to: tab) else { continue }
+      let rank = (tab.workspaceID == model.destinationWorkspaceID ? 1 : 0, tab.lastAccessed ?? .distantPast)
+      if best.map({ rank > $0.rank }) ?? true { best = (hit, rank) }
+    }
+    return best.map { topHitOption($0.hit, section: "Jump") }
   }
 
   private func searchSection() -> LazySearchSection {

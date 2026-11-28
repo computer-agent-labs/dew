@@ -368,6 +368,32 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(top(start), ["search", "dewAgent"])
   }
 
+  /// Which open page a title typed whole names: the title as it reads, in any case, short or not a word; one in front
+  /// with that title hides no other; and an address typed is Go to's, whatever a page's title says.
+  func testWhichOpenPageATitleTypedWholeNames() {
+    let here = context.workspaces[0].id
+    func open(_ title: String, _ url: String, ago: TimeInterval = 60) -> TabSummary {
+      let tab = TabSummary(workspaceID: here, title: title, url: URL(string: url), lastAccessed: Date(timeIntervalSinceNow: -ago))
+      context.tabs.append(tab)
+      return tab
+    }
+    let x = open("X", "https://x.com/home")
+    let party = open("🎈🎉", "https://party.example/")
+    let street = open("Straße", "https://strasse.example/")
+    let front = open("Plans", "https://plans.example/front", ago: 1)
+    let plans = open("Plans", "https://plans.example/other", ago: 600)
+    _ = open("https://example.com/docs", "https://elsewhere.example/docs")
+    context.primaryTabID = front.id
+    for (typed, tab) in [("x", x), ("🎈🎉", party), ("STRASSE", street), ("plans", plans)] {
+      let model = makeModel()
+      model.searchText = typed
+      XCTAssertTrue(isJump(model.flatOptions.first, to: tab.id), "\(typed): \(model.flatOptions.prefix(3).map(\.title))")
+    }
+    let address = makeModel()
+    address.searchText = "https://example.com/docs"
+    XCTAssertEqual(top(address).first, "go", "an address typed goes to it, not to a page titled so")
+  }
+
   /// A row closed under the highlight: Ask Dew never takes it (⏎ would have sent the text to Dew Agent); the first row
   /// (Search) does. The jump row closed leaves the highlight on a row of the web.
   func testClosingARowNeverLeavesAskDewHighlighted() throws {

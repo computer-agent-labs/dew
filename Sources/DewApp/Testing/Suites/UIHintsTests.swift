@@ -1961,9 +1961,10 @@ extension UISuites {
       return (w, app, hints, env, film)
     }
 
-    /// Lazy Search is open on the tour's step: "page two" goes into its field (through the field editor) and Page two's
-    /// row is picked. With Dew in front, by real keys: ↓ to the row unless it's highlighted already, and Return. In a
-    /// background run keys don't reach a field (Dew has no key window), so by the row's own pick, as a click on it.
+    /// Lazy Search is open on the tour's step: "page two" goes into its field (through the field editor), the engine
+    /// completes it to another search ("page two publishing", as Google did on 0.0.154), and Return goes straight away,
+    /// as the step's words say: Page two comes in front. With Dew in front, by the real key. In a background run keys
+    /// don't reach a field (Dew has no key window), so by the highlighted row's own pick, as Return does.
     @MainActor @discardableResult
     func pickPageTwo(_ ctx: E2EContext, _ system: CommandSystem, _ w: NSWindow, playground: Workspace,
                      film: E2EWindowFilm? = nil) async throws -> BrowserTab {
@@ -1988,24 +1989,18 @@ extension UISuites {
         ctx.log("searched \"\(model.searchText)\": \(model.flatOptions.prefix(8).map { "\($0.title) [\($0.action)]".prefix(90) })")
         throw error
       }
+      // The engine's completion of what's typed, on the Search row: it never takes Return from the open page.
+      model.setAutocompleteSuggestion("page two publishing")
       let target = try ctx.unwrap(model.flatOptions.firstIndex(where: isWanted), "Page two's row")
       ctx.log("rows for \"page two\": \(model.flatOptions.count), Page two at \(target), highlighted \(model.highlightedIndex)")
       if ctx.canUseRealInput(w) {
-        // Down to it and Return, as a person would.
-        for _ in 0..<target where !isWanted(model.selectedOption) {
-          let before = model.highlightedIndex
-          film?.key("↓")
-          await E2EInput.press(.downArrow, in: w)
-          _ = await ctx.poll(timeout: 0.5) { model.highlightedIndex != before }
-        }
-        try ctx.require(isWanted(model.selectedOption), "↓ moves the highlight down to Page two",
-                        "highlighted \(model.highlightedIndex): \(String(describing: model.selectedOption?.action))")
         film?.key("Return")
         await E2EInput.press(.returnKey, in: w)
       } else {
-        ctx.log("no real keys in this run: picking the row through Lazy Search's model")
-        model.choose(at: target)
+        ctx.log("no real keys in this run: picking the highlighted row through Lazy Search's model, as Return")
+        model.choose(at: model.highlightedIndex)
       }
+      try await ctx.waitUntil("Return brought Page two in front", timeout: 3) { playground.primaryTab?.id == wanted.id }
       return wanted
     }
 
