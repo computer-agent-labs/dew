@@ -194,10 +194,17 @@ extension UISuites {
       let compiled = await Self.appleScript("execute (first tab whose id is \"\(page)\") javascript \"location.pathname\"")
       ctx.expectEqual(compiled.out, "\"/nav/a.html\"", "a tab by id, as Raycast's Brave script finds one")
 
-      // A javascript: address runs in the page.
-      try ctx.require(await Self.appleScript("set URL of active tab of front window to \"javascript:document.title='Changed'\"").ok,
+      // A javascript: address runs in the page. As a bookmarklet, with `void`: a javascript: address that comes to a string
+      // replaces the page's document with that text (as in Chrome), so the title it set lasts only until the new, untitled
+      // document, and whether the tab sees it in between is the engine's timing.
+      try ctx.require(await Self.appleScript("set URL of active tab of front window to \"javascript:void(document.title='Changed')\"").ok,
                       "set URL to a javascript: address")
-      try await ctx.waitUntil("the script ran in the page", timeout: 5) { mainTitle() == "Changed" }
+      let ran = await ctx.poll(timeout: 5) { mainTitle() == "Changed" }
+      if !ran {
+        let page = await run("JSON.stringify({title: document.title, text: (document.body ? document.body.innerText : '').slice(0, 40), url: location.href})")
+        ctx.log("after the javascript: address: the tab's title \(mainTitle() ?? "nil"); the page \(page.out) \(page.err)")
+      }
+      try ctx.require(ran, "the script ran in the page", mainTitle() ?? "nil")
       ctx.expectEqual(await Self.appleScript("get URL of active tab of front window").out, "\"\(a)\"", "and the page kept its address")
 
       // dew, through AppleScript.
