@@ -1896,14 +1896,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// How long after the window's first frame the previous run's crashes are looked for (`lookForPreviousRunCrashes`):
-  /// past the launch's fresh-idle window and well before its two-minute settled idle. The relaunch spec waits from it.
-  static let previousRunCrashLookDelay: TimeInterval = 65
+  /// 25 s, so the note after a crash shows soon after the relaunch, with time for macOS to have
+  /// written Dew's own crash report. The relaunch spec waits from it.
+  static let previousRunCrashLookDelay: TimeInterval = 25
 
   /// What crashed in this profile's previous run (`CrashReports`): Dew's own crash report, looked for off the main
-  /// actor `previousRunCrashLookDelay` after launch (macOS writes it a few seconds after a crash, and a relaunch right
-  /// after one still finds it),
-  /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
-  /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
+  /// actor `previousRunCrashLookDelay` after the first frame (macOS writes it a few seconds after a crash, so a relaunch
+  /// right after one still finds it), and the page crashes that run counted. This run counts its own as they happen. A
+  /// note not acted on yet shows at once; the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
     crashLookStarted = true
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
