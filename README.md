@@ -41,7 +41,8 @@ ports, and nothing reaches the production backend:
   copy, except that its windows live on that desktop: Picture-in-Picture and full screen need `--this-desktop`); `--this-desktop` opens it behind the app in front on the desktop in use instead (`make try` does), and
   `--foreground` opens it in front, as when you open the app yourself;
 - `--name N` starts another instance of the same checkout, with its own profile and mock;
-- `--signed-out` starts without a session; `--reset` starts from an empty profile;
+- a signed-in copy opens past Dew's setup (its demo account's folder says setup is finished); `--setup` shows setup
+  to a signed-in copy, `--signed-out` starts without a session (on setup), `--reset` starts from an empty profile;
 - `--real-profile` opens it on a snapshot of this Mac's real Dew profile instead (`scripts/profile-snapshot.sh`: your
   workspaces, pages, applets and settings), signed out of Dew so it never syncs. It only opens a build with a dev bundle
   id (`Config/identity.local.xcconfig`), so the copy gets its own Dock tile and dev icon, and the Dock names it
