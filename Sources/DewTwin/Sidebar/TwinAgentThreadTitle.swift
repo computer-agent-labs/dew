@@ -12,10 +12,10 @@ enum TwinAgentThreadTitle {
     return (prefix, String(name.dropFirst(prefix.count)))
   }
 
-  /// What the row says: a thread not asked anything yet (its name the agent's alone) is "New chat", as quick access's
-  /// list says.
+  /// What the row says: a Dew Agent thread not asked anything yet (its name Dew Agent's alone) is "New chat", as quick
+  /// access's list says; an outside agent's session named after its agent keeps that name.
   static func shown(_ name: String, agentName: String?) -> String {
-    if let agentName, name == agentName { return "New chat" }
+    if let agentName, name == agentName, agentName == "Dew Agent" { return "New chat" }
     return name
   }
 
