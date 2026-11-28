@@ -1138,7 +1138,7 @@ extension UISuites {
       let restoreSidebar = LagLayout.dock(app)
       ctx.onCleanup { restoreSidebar() }
       await ctx.sleep(0.5)
-      /// The pill's "…" (its default buttons fold only Copy link): shown while it has folded.
+      /// The pill's "…": shown while it has folded.
       @MainActor func folded() -> Bool { E2EViewFrames.frame("topbar.overflow.titleBar", in: w) != nil }
       /// The window by its corner to 600 × 380 pt and set back to its size: whether the pill folded while narrow, and
       /// unfolded with the docked sidebar back once wide.
@@ -1151,7 +1151,10 @@ extension UISuites {
         await ctx.sleep(0.8)
         return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
       }
-      // Each phase folds the pill while narrow and unfolds it as the sidebar comes back: it tests a fold.
+      // The side panel and split screen phases fold the pill while narrow and unfold it as the sidebar comes back: they
+      // test a fold. One page alone doesn't fold at the window's least width: with the sidebar hidden the pill follows
+      // the band's buttons and keeps room to spare, also with four of the person's own buttons in each bar.
+      // It still narrows and widens, and is checked for views laid out at absurd places.
       let outcome = Outcomes()
       let phases: [(String, @MainActor () async throws -> Void)] = [
         ("one page", { outcome.by["one page"] = await narrowAndBack() }),
@@ -1178,8 +1181,12 @@ extension UISuites {
         let o = outcome.by[name]
         ctx.log("\(name): folded while narrow \(o?.folded == true), unfolded once wide \(o?.unfolded == true), sidebar docked \(o?.docked == true)")
         ctx.expect(o?.docked == true, "\(name): the sidebar came back docked")
-        ctx.expect(o?.folded == true && o?.unfolded == true, "\(name): the pill folded while narrow and unfolded as the sidebar came back",
-                   "folded \(o?.folded == true), unfolded \(o?.unfolded == true)")
+        if name == "one page" {
+          ctx.expect(o?.unfolded == true, "\(name): the pill shows all its buttons once wide", "unfolded \(o?.unfolded == true)")
+        } else {
+          ctx.expect(o?.folded == true && o?.unfolded == true, "\(name): the pill folded while narrow and unfolded as the sidebar came back",
+                     "folded \(o?.folded == true), unfolded \(o?.unfolded == true)")
+        }
       }
 
       // Its hover still fades: reload comes into the pill on the pill's hover animation, with frames between. Slowed down
@@ -1193,23 +1200,24 @@ extension UISuites {
       for attempt in 1...3 where fade == nil {
         await E2EInput.hover(to: away, in: w)
         await ctx.sleep(1)
-        let link = try ctx.unwrap(UIAnchors.frame("topbar.button.link", in: w), "copy link")
         let title = try ctx.unwrap(UIAnchors.frame("topbar.title.\(tabID.uuidString)", in: w), "the title")
-        let reload = NSRect(x: link.minX - 28, y: link.minY, width: 26, height: link.height)
-        let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
+        // The window as it is, then every 30 ms from the hover on, read once reload is in at its own place: buttons can
+        // sit between it and Copy link (pinned extensions, a page's situational ones, the person's own).
+        let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before"), "a capture")
         await E2EInput.hover(to: NSPoint(x: title.midX, y: title.midY), in: w)
-        var samples: [Double] = []
+        var frames: [CGImage] = []
         for _ in 0..<12 {
           await ctx.sleep(0.03)
-          if let image = E2ECapture.windowImage(w) { samples.append(WindowLayoutScan.luma(image, reload, in: w)) }
+          if let image = E2ECapture.windowImage(w) { frames.append(image) }
         }
         await ctx.sleep(1.2)
-        guard E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) != nil else {
+        guard let reload = E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) else {
           ctx.log("hover \(attempt): reload didn't come (the pointer's hover didn't reach the pill)")
           continue
         }
-        let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
-        fade = (before, after, samples.map { abs(after - before) < 0.01 ? 0 : ($0 - before) / (after - before) })
+        let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after"), "a capture")
+        let (from, to) = (WindowLayoutScan.luma(before, reload, in: w), WindowLayoutScan.luma(after, reload, in: w))
+        fade = (from, to, frames.map { abs(to - from) < 0.01 ? 0 : (WindowLayoutScan.luma($0, reload, in: w) - from) / (to - from) })
       }
       let hover = try ctx.unwrap(fade, "reload in the pill once the title is hovered")
       ctx.log(String(format: "hover: reload's place luma %.2f → %.2f, every 30 ms: ", hover.before, hover.after)
