@@ -143,8 +143,8 @@ final class KeyboardLayoutTests: XCTestCase {
     try checkEveryShortcutFollowsTheLabel(mode: .modern)
   }
 
-  func testEveryShortcutIsOnTheKeyThatPrintsItsCharacterTraditional() throws {
-    try checkEveryShortcutFollowsTheLabel(mode: .traditional)
+  func testEveryShortcutIsOnTheKeyThatPrintsItsCharacterClassic() throws {
+    try checkEveryShortcutFollowsTheLabel(mode: .classic)
   }
 
   private func checkEveryShortcutFollowsTheLabel(mode: ShortcutMappingMode) throws {
@@ -195,7 +195,7 @@ final class KeyboardLayoutTests: XCTestCase {
   // MARK: Named cases
 
   func testDvorakCommandTIsTheKeyLabelledT() throws {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       let dvorak = try rig("com.apple.keylayout.Dvorak", mode: mode)
       let t = try XCTUnwrap(key(dvorak, "t", .command))
       XCTAssertEqual(t, USKeyLayout.keyCode(for: "k"), "Dvorak prints T on the US K key")
@@ -204,12 +204,12 @@ final class KeyboardLayoutTests: XCTestCase {
     }
   }
 
-  /// Traditional: ⌘ + the key labelled W is Done (reserved), ⌘ + the key labelled , is Preferences once the page passes.
-  func testDvorakCommandWAndCommaInTraditional() throws {
-    let dvorak = try rig("com.apple.keylayout.Dvorak", mode: .traditional)
+  /// Classic: ⌘ + the key labelled W is Done (reserved), ⌘ + the key labelled , is Preferences once the page passes.
+  func testDvorakCommandWAndCommaInClassic() throws {
+    let dvorak = try rig("com.apple.keylayout.Dvorak", mode: .classic)
     XCTAssertEqual(press(dvorak, "w", .command)?.before, .consume)
     XCTAssertEqual(dvorak.env.lastExecutedCommandID, .doneActivePage)
-    let comma = try XCTUnwrap(press(try rig("com.apple.keylayout.Dvorak", mode: .traditional), ",", .command))
+    let comma = try XCTUnwrap(press(try rig("com.apple.keylayout.Dvorak", mode: .classic), ",", .command))
     XCTAssertEqual(comma.before, .passThrough, "page first")
     XCTAssertEqual(comma.afterPage, true)
     XCTAssertEqual(comma.command, .accountPreferences)
@@ -279,7 +279,7 @@ final class KeyboardLayoutTests: XCTestCase {
 
   /// Dvorak – Left / Right Hand rearrange the number row: there ⌘ + those keys follow their labels (Chrome's exception).
   func testDvorakOneHandedNumberRowsFollowTheirLabels() throws {
-    let left = try rig("com.apple.keylayout.Dvorak-Left", mode: .traditional)
+    let left = try rig("com.apple.keylayout.Dvorak-Left", mode: .classic)
     XCTAssertNil(left.layout.shortcutCharacters(forKeyCode: 18, command: true).numberRowDigit)
     XCTAssertEqual(left.layout.eventCharacters(forKeyCode: 18, flags: []), "[", "the US 1 key types [")
     let back = press(left, keyCode: 18, .command)
@@ -312,20 +312,20 @@ final class KeyboardLayoutTests: XCTestCase {
   /// ⌘[ / ⌘] are ⌘^ / ⌘$, German ⌘Ö / ⌘Ä, French PC's Zoom Out ⌘), German ⌘; (focus main ↔ split) ⌘Ü. The key typing
   /// the character with ⌥ / ⌥⇧ is nothing.
   func testACommandShortcutNoKeyPrintsIsOnTheKeyMacOSGivesIt() throws {
-    let french = try rig("com.apple.keylayout.French", mode: .traditional)
+    let french = try rig("com.apple.keylayout.French", mode: .classic)
     XCTAssertEqual(press(french, keyCode: 33, .command).command, .goBackInActive, "⌘^")
-    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 30, .command).command, .goForwardInActive, "⌘$")
-    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 33, [.command, .shift]).command,
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .classic), keyCode: 30, .command).command, .goForwardInActive, "⌘$")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.French", mode: .classic), keyCode: 33, [.command, .shift]).command,
                    .previousPageInActive, "⇧⌘^ is ⇧⌘[")
-    XCTAssertNil(press(try rig("com.apple.keylayout.French", mode: .traditional), keyCode: 23, [.command, .shift, .option]).command,
+    XCTAssertNil(press(try rig("com.apple.keylayout.French", mode: .classic), keyCode: 23, [.command, .shift, .option]).command,
                  "⌥⇧⌘( (it types [) is nothing")
     XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goBackInActive), Shortcut("^", .command))
     XCTAssertEqual(french.env.shortcuts.displayShortcut(for: .goForwardInActive), Shortcut("$", .command))
 
-    let german = try rig("com.apple.keylayout.German", mode: .traditional)
+    let german = try rig("com.apple.keylayout.German", mode: .classic)
     XCTAssertEqual(press(german, keyCode: 41, .command).command, .goBackInActive, "⌘Ö")
-    XCTAssertEqual(press(try rig("com.apple.keylayout.German", mode: .traditional), keyCode: 39, .command).command, .goForwardInActive, "⌘Ä")
-    XCTAssertNil(press(try rig("com.apple.keylayout.German", mode: .traditional), keyCode: 23, [.command, .option]).command, "⌘⌥5 is nothing")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.German", mode: .classic), keyCode: 39, .command).command, .goForwardInActive, "⌘Ä")
+    XCTAssertNil(press(try rig("com.apple.keylayout.German", mode: .classic), keyCode: 23, [.command, .option]).command, "⌘⌥5 is nothing")
     XCTAssertEqual(press(try rig("com.apple.keylayout.German"), keyCode: 33, .command).command, .toggleFocus, "⌘Ü is ⌘;")
     XCTAssertEqual(german.env.shortcuts.displayShortcut(for: .goBackInActive)?.glyphDescription, "⌘Ö")
     XCTAssertEqual(press(try rig("com.apple.keylayout.German"), keyCode: 23, .option).command, .previousLastAccessedPage, "⌥5 alone, the table's")
@@ -337,7 +337,7 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(pc.env.shortcuts.displayShortcut(for: .zoomOut)?.glyphDescription, "⌘)")
 
     // A layout printing the character keeps its key: Dvorak's ⌘[ is the key labelled [.
-    XCTAssertEqual(press(try rig("com.apple.keylayout.Dvorak", mode: .traditional), "[", .command)?.command, .goBackInActive)
+    XCTAssertEqual(press(try rig("com.apple.keylayout.Dvorak", mode: .classic), "[", .command)?.command, .goBackInActive)
     XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goBackInActive)?.glyphDescription, "⌘[")
   }
 
@@ -346,7 +346,7 @@ final class KeyboardLayoutTests: XCTestCase {
   /// AppKit nothing, and nothing is on a moved key.
   func testMacOSIsAskedOnlyForShortcutsNoKeyHas() throws {
     let all = { (id: String) throws -> [Shortcut] in
-      let shortcuts = try self.rig(id, mode: .traditional).env.shortcuts
+      let shortcuts = try self.rig(id, mode: .classic).env.shortcuts
       return shortcuts.appMapping.entries.flatMap(\.shortcuts) + shortcuts.popupMapping.entries.flatMap(\.shortcuts)
     }
     for id in ["com.apple.keylayout.US", "com.apple.keylayout.Dvorak", "com.apple.keylayout.Russian"] {
@@ -368,15 +368,15 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(try rig("com.apple.keylayout.US").env.shortcuts.displayShortcut(for: .goToWorkspace(0))?.glyphDescription, "⌘1")
   }
 
-  /// Hints go through the layout's labels (`ShortcutStore.displayShortcut` / `keycaps(for:)`): Traditional's
-  /// Back tooltip is Go back's active-page twin, ⌘[, which French gives the ^ key;
-  /// the Workspace 1 tile is ⌘& on AZERTY; a remap reads the same way; a fixed key (⌘⎋) too.
+  /// Hints go through the layout's labels (`ShortcutStore.displayShortcut` / `keycaps(for:)`): Classic's Back tooltip
+  /// is Go back's active-page twin, ⌘[, which French gives the ^ key; the Workspace 1 tile is ⌘& on AZERTY; a remap
+  /// reads the same way; a fixed key (⌘⎋) too.
   func testHintsReadAsTheLayoutsKeys() throws {
-    let french = try rig("com.apple.keylayout.French", mode: .traditional)
-    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goBack), ["command", "^"], "Back in Traditional on French")
+    let french = try rig("com.apple.keylayout.French", mode: .classic)
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goBack), ["command", "^"], "Back in Classic on French")
     XCTAssertEqual(french.env.shortcuts.glyphs(for: .goForward), "⌘$")
-    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToPage(0)), ["command", "&"], "Page 1 on AZERTY in Traditional")
-    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["control", "1"], "Workspace 1 in Traditional")
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToPage(0)), ["command", "&"], "Page 1 on AZERTY in Classic")
+    XCTAssertEqual(french.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["control", "1"], "Workspace 1 in Classic")
     french.env.shortcuts.setShortcuts([Shortcut("[", .command)], for: .goBack)
     XCTAssertEqual(french.env.shortcuts.glyphs(for: .goBack), "⌘^", "a remap to ⌘[ reads as its key")
 
@@ -384,7 +384,7 @@ final class KeyboardLayoutTests: XCTestCase {
     XCTAssertEqual(modern.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["command", "&"])
     XCTAssertEqual(modern.env.shortcuts.keycaps(for: Shortcut(.escape, .command)), Shortcut(.escape, .command).strings)
 
-    let us = try rig("com.apple.keylayout.US", mode: .traditional)
+    let us = try rig("com.apple.keylayout.US", mode: .classic)
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goBack), ["command", "["])
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToPage(0)), ["command", "1"])
     XCTAssertEqual(us.env.shortcuts.keycaps(for: .goToWorkspace(0)), ["control", "1"])
@@ -450,10 +450,10 @@ final class KeyboardLayoutTests: XCTestCase {
 
   /// ⌃ + a letter types a control character (⌃I is a tab): it isn't ⌃Tab (next page).
   func testControlLetterIsNotTheControlCharacterItTypes() throws {
-    let us = try rig("com.apple.keylayout.US", mode: .traditional)
+    let us = try rig("com.apple.keylayout.US", mode: .classic)
     XCTAssertEqual(us.layout.eventCharacters(forKeyCode: USKeyLayout.keyCode(for: "i")!, flags: .control), "\t")
     XCTAssertNil(press(us, "i", .control)?.command)
-    XCTAssertEqual(press(try rig("com.apple.keylayout.US", mode: .traditional), keyCode: 48, .control).command, .recentPageNext, "⌃Tab")
+    XCTAssertEqual(press(try rig("com.apple.keylayout.US", mode: .classic), keyCode: 48, .control).command, .recentPageNext, "⌃Tab")
   }
 
   /// Inside a page's field the page hands an unused ⌘ key back and Dew offers it to the main menu before the second
@@ -530,12 +530,12 @@ final class KeyboardLayoutTests: XCTestCase {
       return try (inTextField ? menuRuns() ?? secondPass() : secondPass() ?? menuRuns()) ?? "nothing"
     }
     for (id, zoomOut) in [("com.apple.keylayout.French", "-"), ("com.apple.keylayout.French-PC", ")")] {
-      for mode in [ShortcutMappingMode.modern, .traditional] {
+      for mode in [ShortcutMappingMode.modern, .classic] {
         let rig = try rig(id, mode: mode)
         let name = "\(id) \(mode)"
         XCTAssertEqual(rig.layout.eventCharacters(forKeyCode: 29, flags: []), "à")
         XCTAssertEqual(zoom.map { rig.env.shortcuts.displayShortcut(for: $0)?.glyphDescription }, ["⌘À", "⌘=", "⌘\(zoomOut)"], name)
-        // Modern takes ⌘= / ⌘- / ⌘0 before a page, Traditional after (Chrome's page-first keys); in a text field the
+        // Modern takes ⌘= / ⌘- / ⌘0 before a page, Classic after (Chrome's page-first keys); in a text field the
         // page has them first either way.
         let onPage = mode == .modern ? "first pass" : "second pass"
         let sixCommand = mode == .modern ? CommandID.goToWorkspace(5).rawValue : CommandID.goToPage(5).rawValue

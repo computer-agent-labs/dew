@@ -634,7 +634,7 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   if (main && b.isVisible) {
     DewPumpNoteActivity();  // visible main-frame navigation starts: keep the busy bound for 2 s (DewPumpBound.h)
   }
-  if (!main && !is_redirect && b.skipsSimpleSubframePolicy) {
+  if (!main && !is_redirect && b.skipsSimpleSubframePolicy && !b.speculativePreload) {
     const std::string raw = request->GetURL().ToString();
     if ((raw.size() > 7 && strncasecmp(raw.c_str(), "http://", 7) == 0) ||
         (raw.size() > 8 && strncasecmp(raw.c_str(), "https://", 8) == 0)) {
@@ -1341,6 +1341,9 @@ void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> 
   // own) has only this once visibility has changed since creation.
   if (b && frame && [b needsShownSync]) {
     [b sendShownStateToFrame:frame];
+  }
+  if (b && frame && [b needsSpeculativePreloadSync]) {
+    [b sendSpeculativePreloadStateToFrame:frame];
   }
 }
 

@@ -462,7 +462,11 @@ final class TwinSidebar: NSView {
       panelBackground.cornerRadius = radius
       TwinLayerMotion.set(panelBackground, frame: local, animation: motion)
       panelShadow.frame = local
-      panelShadow.show([TwinCardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: motion)
+      // `FloatingSidebarShadow`'s room: the inset to the window's left and bottom edges, round its rounded corner, where
+      // the shadow fades to nothing (design rule G9).
+      let inset = ShellGeometry.floatingSidebarInset
+      panelShadow.show([TwinCardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)],
+                       fade: TwinShadowFade(leading: inset, bottom: inset, cornerRadius: app.layout.windowCornerRadius), animation: motion)
     }
     isHidden = false
     // Today's sidebar is no element of its own: its controls sit straight in the window's tree;
@@ -605,7 +609,7 @@ final class TwinSidebar: NSView {
     let tipCard: NSView? = tip.map { model in
       TwinSidebarTipCard(app: app, model: model,
                          gotIt: { [weak app] in app?.hints?.footerCardDismissed(model.token) },
-                         onHover: { [weak app] inside in app?.hints?.footerCardHover(model.token, inside: inside) })
+                         turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
     }
     if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) ?? tipCard {
       columnHost.addSubview(card)

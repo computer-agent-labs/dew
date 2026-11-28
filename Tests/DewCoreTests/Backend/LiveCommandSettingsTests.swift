@@ -6,7 +6,7 @@ import XCTest
 final class LiveCommandSettingsRecordsTests: XCTestCase {
   func testTheRecordHoldsWhatGoesWithTheAccountAndNotThisMacsOwn() {
     var s = CommandSettings()
-    s.shortcutMappingMode = .traditional
+    s.shortcutMappingMode = .classic
     s.enableSingleKeyShortcuts = false
     s.shortcutPreference = .preferWebsite
     s.overrideModifier = .control
@@ -156,8 +156,8 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     XCTAssertEqual(result.failed, [remap], "an unreadable remap waits, unapplied")
     XCTAssertEqual(store.settings.settings.shortcutPreference, CommandSettings().shortcutPreference)
     XCTAssertEqual(store.settings.settings.preferredSearchEngine, .google)
-    XCTAssertEqual(store.settings.settings.shortcutMappingMode, .traditional, "what it reads is applied")
-    XCTAssertEqual(store.mappingMode, .traditional)
+    XCTAssertEqual(store.settings.settings.shortcutMappingMode, .classic, "what it reads is applied")
+    XCTAssertEqual(store.mappingMode, .classic)
     XCTAssertNil(store.settings.settings.remappedCommands["createWorkspace"])
   }
 }
@@ -180,7 +180,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
   private func noted() async throws { try await Task.sleep(for: .milliseconds(20)) }
 
   /// A's settings as the person might have them.
-  private func customize(_ mac: LiveMac, style: ShortcutMappingMode = .traditional, engine: SearchEngine = .duckDuckGo) {
+  private func customize(_ mac: LiveMac, style: ShortcutMappingMode = .classic, engine: SearchEngine = .duckDuckGo) {
     var s = mac.shortcuts.settings.settings
     s.shortcutMappingMode = style
     s.enableSingleKeyShortcuts = true
@@ -207,13 +207,13 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.round()
     let mine = b.shortcuts.settings.settings
     XCTAssertTrue(mine.sameForAccount(as: a.shortcuts.settings.settings))
-    // As they are: Traditional with single keys on and "Always Dew", not what switching style here would pick.
-    XCTAssertEqual(mine.shortcutMappingMode, .traditional)
+    // As they are: Classic with single keys on and "Always Dew", not what switching style here would pick.
+    XCTAssertEqual(mine.shortcutMappingMode, .classic)
     XCTAssertTrue(mine.enableSingleKeyShortcuts)
     XCTAssertEqual(mine.shortcutPreference, .preferDew)
     XCTAssertEqual(mine.overrideModifier, .function, "the override key is this Mac's")
     XCTAssertFalse(mine.untouched)
-    XCTAssertEqual(b.shortcuts.mappingMode, .traditional)
+    XCTAssertEqual(b.shortcuts.mappingMode, .classic)
     XCTAssertEqual(b.shortcuts.shortcuts(for: .createWorkspace), [Shortcut("j", [.command, .shift])], "the shortcuts were rebuilt")
     XCTAssertFalse(b.live.state.hasPending, "what came down isn't sent back")
   }
@@ -277,7 +277,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
   func testTheFirstMacToSyncKeepsItsSettings() async throws {
     try await a.start()
     try await b.start()
-    customize(a, style: .traditional, engine: .bing)
+    customize(a, style: .classic, engine: .bing)
     customize(b, style: .modern, engine: .ecosia)
     b.shortcuts.setShortcuts([Shortcut("k", .option)], for: .createWorkspace)
     // A command A left at its default: B's remap of it goes too (the first Mac's keyboard wins whole).
@@ -291,7 +291,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await a.round()
     for mac in [a!, b!] {
       XCTAssertEqual(mac.shortcuts.settings.settings.preferredSearchEngine, .bing)
-      XCTAssertEqual(mac.shortcuts.settings.settings.shortcutMappingMode, .traditional)
+      XCTAssertEqual(mac.shortcuts.settings.settings.shortcutMappingMode, .classic)
       XCTAssertEqual(mac.shortcuts.settings.settings.remappedCommands[CommandID.createWorkspace.rawValue], [Shortcut("l", .option)])
       XCTAssertNil(mac.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue], "B's extra remap went")
       XCTAssertEqual(mac.shortcuts.shortcuts(for: .tidyWorkspace), mac.shortcuts.defaultStandardMapping[.tidyWorkspace] ?? [])
@@ -340,7 +340,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.round()
     XCTAssertNotNil(server.row(LiveSyncRecords.commandSettings, "all"), "B's push went in")
     XCTAssertFalse(b.live.state.commandsJoined, "B never heard back")
-    customize(a, style: .traditional, engine: .bing)
+    customize(a, style: .classic, engine: .bing)
     a.shortcuts.setShortcuts([Shortcut("l", .option)], for: .createWorkspace)
     a.clock += 60
     try await noted()
@@ -372,7 +372,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     b.shortcuts.setShortcuts([Shortcut("j", .option)], for: .tidyWorkspace)
     b.olderBuild = true
     try await b.relaunch()
-    customize(a, style: .traditional, engine: .bing)
+    customize(a, style: .classic, engine: .bing)
     a.shortcuts.setShortcuts([Shortcut("l", .option)], for: .createWorkspace)
     try await a.start()
     try await b.start()
@@ -389,7 +389,7 @@ final class LiveCommandSettingsTwoMacsTests: XCTestCase {
     try await b.round()
     try await a.round()
     XCTAssertEqual(b.shortcuts.settings.settings.preferredSearchEngine, .bing)
-    XCTAssertEqual(b.shortcuts.settings.settings.shortcutMappingMode, .traditional)
+    XCTAssertEqual(b.shortcuts.settings.settings.shortcutMappingMode, .classic)
     XCTAssertEqual(b.shortcuts.settings.settings.remappedCommands[CommandID.createWorkspace.rawValue], [Shortcut("l", .option)])
     XCTAssertNil(b.shortcuts.settings.settings.remappedCommands[CommandID.tidyWorkspace.rawValue], "B's own extra remap went")
     XCTAssertNil(server.row(LiveSyncRecords.remap, CommandID.tidyWorkspace.rawValue))

@@ -110,6 +110,22 @@ final class DewAccountTests: XCTestCase {
     XCTAssertEqual(DewAccount.storedFlags(in: defaults), [], "signed out: none")
   }
 
+  /// The server's update channel reaches the app with the account, at sign-in and every check-in; an answer without it
+  /// (a server from before) is none.
+  func testTheServersUpdateChannelComesWithTheAccount() async {
+    serve(userFields: ["updateChannel": "stable"])
+    let a = account()
+    var channels: [String?] = []
+    a.onUserRefreshed = { user, _ in channels.append(user.updateChannel) }
+    await a.signIn(email: "ann@x.com")
+    await a.submitCode("123456")
+    serve(userFields: ["updateChannel": "nightly"])
+    await a.checkIn()
+    serve(userFields: [:])
+    await a.checkIn()
+    XCTAssertEqual(Array(channels.suffix(3)), ["stable", "nightly", nil])
+  }
+
   func testEmailCodeSignsIn() async {
     serve(head: DewTestConfig.head(version: 2))
     let store = MemoryDewTokenStore()
@@ -248,9 +264,17 @@ final class DewAccountTests: XCTestCase {
     await b.signIn(email: "ann@x.com")
     await b.submitCode("123456")
     XCTAssertEqual(b.signInStep, .askForName)
+    let before = transport.requests("PATCH", "/v1/me").count
+    let mascot = MemberMascot.name(MemberMascot.key(for: "u_1"))
+    transport.set("PATCH", "/v1/me", .json(["user": DewTestConfig.user(email: "ann@x.com", name: mascot)]))
     b.skipName()
     XCTAssertEqual(b.signInStep, .idle)
     XCTAssertTrue(b.isSignedIn)
+    await b.mascotNameSave?.value
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").count, before + 1)
+    XCTAssertEqual(transport.requests("PATCH", "/v1/me").last?.jsonBody as? [String: String], ["name": mascot],
+                   "Skip names the account after its mascot")
+    XCTAssertEqual(b.profile?.name, mascot)
   }
 
   /// The name step stays up while the name saves (the welcome window's card is held only for it), and a failure is said

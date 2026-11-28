@@ -149,7 +149,7 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public static func linkFallbackChoices(_ workspaces: [WorkspaceSummary]) -> [(title: String, place: PagePreference.OpenInWorkspace)] {
     let own: [(title: String, place: PagePreference.OpenInWorkspace)] = workspaces.filter { (!$0.isBuiltIn || $0.isQuick) && !$0.isPrivate }
       .map { (IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString)) }
-    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "Shared with me 📬"
+    let shared = workspaces.first(where: \.isSharedWithMe).map { IconText.titleWithIcon($0) } ?? "\(Workspace.sharedWithMeTitle) 📬"
     return own + [(shared, .sharedWithMe)]
   }
 
@@ -270,8 +270,13 @@ public struct TabOpenOptions: Sendable, Hashable {
   public var createLast: Bool
   public var parentID: UUID?
   public var workspaceID: UUID?
-  public init(inSide: Bool = false, switchToTab: Bool = true, createLast: Bool = false, parentID: UUID? = nil, workspaceID: UUID? = nil) {
-    self.inSide = inSide; self.switchToTab = switchToTab; self.createLast = createLast; self.parentID = parentID; self.workspaceID = workspaceID
+  /// Non-nil only for tabs opened directly by Lazy Search submission: `true` permits adopting a preloaded `https://`
+  /// spare for a bare typed host (`SearchNavigation` `http://`), `false` requires exact URL / verified redirect match.
+  public var commandBarPreloadUpgrade: Bool?
+  public init(inSide: Bool = false, switchToTab: Bool = true, createLast: Bool = false, parentID: UUID? = nil,
+              workspaceID: UUID? = nil, commandBarPreloadUpgrade: Bool? = nil) {
+    self.inSide = inSide; self.switchToTab = switchToTab; self.createLast = createLast; self.parentID = parentID
+    self.workspaceID = workspaceID; self.commandBarPreloadUpgrade = commandBarPreloadUpgrade
   }
 }
 
@@ -337,6 +342,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case onlyColorLoadedTabIcons, glassBackground
   /// Experimental: YouTube is told AV1 isn't supported on a Mac that decodes it in software (`YouTubeVideoCodec`).
   case preferHardwareVideoOnYouTube
+  /// Settings › Advanced › Performance: preload top Lazy Search site matches in Dew's spare browser while typing.
+  case preloadTopSites
   /// Experimental "Play protected video with WebKit" (`WebKitRouting`): pages on the DRM list open in a WebKit page.
   case playProtectedVideoWithWebKit
   /// Preferences › External links: links applets and locked pages open as new pages show in Peek.

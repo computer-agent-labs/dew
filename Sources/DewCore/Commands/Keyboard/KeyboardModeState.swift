@@ -10,7 +10,12 @@ public final class KeyboardModeState {
   public internal(set) var overrideMode = false
 
   /// Currently held modifiers (∩ flagsThatMatter).
-  public internal(set) var currentModifiers: ShortcutModifiers = []
+  public internal(set) var currentModifiers: ShortcutModifiers = [] {
+    didSet { if currentModifiers != oldValue { onCommandPreloadModifiersChanged?() } }
+  }
+  /// Invoked when `currentModifiers` changes (owned exclusively by `CommandSystem` to re-evaluate speculative
+  /// preloading when `⌥` / `⌘` / `⇧` changes while Lazy Search is open). Never observed by views.
+  @ObservationIgnored public var onCommandPreloadModifiersChanged: (@MainActor () -> Void)?
   public internal(set) var currentModifiersTimestamp: TimeInterval = 0
   /// Current modifiers were held ≥ 0.8 s (long press).
   public internal(set) var modifiersLongPressed = false

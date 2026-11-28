@@ -154,6 +154,20 @@ final class EdgeRevealController {
     app.updateMouseShield()
   }
 
+  /// The floating sidebar is out only for now: by the pointer at the left edge, or a lease (⌘ held), and it goes
+  /// again by itself. The tour counts it as closed (`HintSystem.sidebarOut`).
+  var isPeeking: Bool { layout.leftPanelFloatingEnabled && layout.showLeftPanel && (revealedByHover || revealedByLease) }
+
+  /// A sidebar out for now stays out, as if shown (the tour's Open sidebar): the pointer leaving it, or the last lease
+  /// letting go, doesn't hide it.
+  func keepOut() {
+    cancelSidebarTimers()
+    hideTask?.cancel()
+    hideTask = nil
+    revealedByHover = false
+    revealedByLease = false
+  }
+
   private func cancelSidebarTimers() {
     restWork?.cancel(); restWork = nil
     maxTask?.cancel(); maxTask = nil

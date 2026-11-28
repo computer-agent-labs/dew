@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 /// What keeps an object alive, for the E2E account switch's leak check (`AppDelegate.switchAccountData`).

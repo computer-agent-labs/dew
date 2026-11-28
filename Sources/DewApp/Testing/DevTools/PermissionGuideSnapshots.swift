@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import SwiftUI
@@ -49,7 +52,7 @@ enum PermissionGuideSnapshots {
     if let png = rep.representation(using: .png, properties: [:]) { try? png.write(to: url) }
   }
 
-  enum StandInPane { case camera, fullDiskAccess, screenRecording, filesAndFolders }
+  enum StandInPane { case camera, fullDiskAccess, screenRecording, accessibility, filesAndFolders }
 
   /// A window the size of System Settings' (macOS 26, 715 × 620), drawn like it: the sidebar, the pane's title and its
   /// list, Dew's switch off. A stand-in only: the snapshots are labelled so. Near the screen's top, with room below for
@@ -76,6 +79,7 @@ private struct StandInSettingsView: View {
     case .camera: return "Camera"
     case .fullDiskAccess: return "Full Disk Access"
     case .screenRecording: return "Screen & System Audio Recording"
+    case .accessibility: return "Accessibility"
     case .filesAndFolders: return "Files & Folders"
     }
   }
@@ -85,6 +89,7 @@ private struct StandInSettingsView: View {
     case .camera: return [("Dew", "dew"), ("FaceTime", "video.fill"), ("zoom.us", "video.circle.fill")]
     case .fullDiskAccess: return [("Terminal", "terminal.fill"), ("Backup Helper", "externaldrive.fill")]
     case .screenRecording: return [("zoom.us", "video.circle.fill")]
+    case .accessibility: return [("Terminal", "terminal.fill")]
     case .filesAndFolders: return [("Dew", "dew"), ("Google Chrome", "globe")]
     }
   }
@@ -109,7 +114,8 @@ private struct StandInSettingsView: View {
       .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.04)).padding(8))
       VStack(alignment: .leading, spacing: 12) {
         Text(title).font(.system(size: 15, weight: .semibold)).padding(.top, 14)
-        Text("Allow the applications below to access your \(title.lowercased()).").font(.system(size: 11.5)).foregroundStyle(.secondary)
+        Text(pane == .accessibility ? "Allow the applications below to control your computer."
+             : "Allow the applications below to access your \(title.lowercased()).").font(.system(size: 11.5)).foregroundStyle(.secondary)
         VStack(spacing: 0) {
           ForEach(rows, id: \.0) { row in
             HStack(spacing: 8) {
@@ -125,7 +131,7 @@ private struct StandInSettingsView: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
           }
-          if pane == .fullDiskAccess || pane == .screenRecording {
+          if pane == .fullDiskAccess || pane == .screenRecording || pane == .accessibility {
             HStack { Text("+   −").font(.system(size: 13)).foregroundStyle(.secondary); Spacer() }.padding(.horizontal, 10).padding(.vertical, 5)
           }
         }

@@ -5,14 +5,14 @@ import DewCore
 import QuartzCore
 
 /// The page cards' levitation shadow (Surfaces.swift's `CardLevitationShadow`, on Core Animation): a soft lift below each
-/// card and a faint contact edge all around it, black, stronger on a dark frame. The same design: the blurred shapes are
+/// card, black, stronger on a dark frame, and no contact line all round it (design rule G2). The same design: the blurred shapes are
 /// drawn once per radius, appearance and scale for a card just big enough for both corners (the slice), and each card's
 /// layer stretches it between the corners (eight pieces: four corners, four edges), so a card that resizes or slides is
 /// never blurred again. Each card's cut-out is baked into its pieces; a mask cutting out every card is put on only while
 /// one card's shadow can fall on its neighbour (split screen), and there only while the cards move: once they have
 /// settled, every card's cut-out is baked into each piece's own picture and the mask comes off.
 ///
-/// The numbers are today's (`lift`: 7 % light / 22 % dark, blur 6, 3 down; `contact`: 4 % / 14 %, blur 1.5, 0.5 down).
+/// The numbers are today's (`lift`: 7 % light / 22 % dark, blur 6, 3 down).
 /// The blur is Core Image's Gaussian with SwiftUI's radius as its sigma; checked against today's pixels.
 @MainActor
 final class TwinCardShadow: NSView {
@@ -26,11 +26,13 @@ final class TwinCardShadow: NSView {
     var lightOpacity: Double
     var darkOpacity: Double
     var blur: CGFloat
+    var x: CGFloat = 0
     var y: CGFloat
   }
 
-  /// The shadow's layers: the cards' levitation, or a floating glass panel's (LiquidGlass.swift's `GlassPanelShadow`:
-  /// 11 % light / 32 % dark, blur 16, 3 down; 7 % / 30 %, blur 1.5, 0.5 down; outside the panel only).
+  /// The shadow's layers: the cards' levitation, or a floating glass panel's (LiquidGlass.swift's `GlassPanelShadow`,
+  /// `OuterShadowSlice.Spec.floatingPanel`, design rule G9: 14 % light / 38 % dark, blur 12, 2 right and 10 down, nothing
+  /// above it; outside the panel only).
   struct Style: Hashable {
     var layers: [Layer]
     /// Today's layers are chained `.shadow`s on the filled shape (`GlassPanelShadow`'s `.shadow(…).shadow(…)`), not side
@@ -38,25 +40,31 @@ final class TwinCardShadow: NSView {
     /// so the contact shadow also darkens the soft one (about 1.3 × it past the edge). Measured on macOS 27 at 2x:
     /// side by side, the ⌘K panel's shadow was 5-9 levels lighter than today's next to its edge.
     var stacked = false
-    /// How far past a card its shadow reaches: an offset plus three blur radii.
-    var reach: CGFloat { (layers.map { $0.y + 3 * $0.blur }.max() ?? 0).rounded(.up) }
+    /// Nothing above the card's top edge, and beside it the shadow fades in from nothing over this many points down
+    /// (`OuterShadowSlice.Spec.topFade`: eased, the stops 0, 0.156, 0.5, 0.844, 1). 0: as it falls, all round.
+    var topFade: CGFloat = 0
+    /// The room today's shadow is drawn in past the card (its slice's padding and `maskedOutside(reach:)`: the caller's
+    /// reach), so nothing past it; the edge fades' reach too (`show`'s `fade`). Nil: as far as the blur goes.
+    var limit: CGFloat?
+    /// How far past a card its shadow reaches: `limit`, else an offset plus three blur radii.
+    var reach: CGFloat { limit ?? (layers.map { max($0.y, abs($0.x)) + 3 * $0.blur }.max() ?? 0).rounded(.up) }
     func cornerExtent(cornerRadius: CGFloat) -> CGFloat { cornerRadius + reach }
 
-    static let levitation = Style(layers: [Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3),
-                                           Layer(lightOpacity: 0.04, darkOpacity: 0.14, blur: 1.5, y: 0.5)])
-    /// The floating sidebar panel's (LiquidGlass.swift's `FloatingSidebarShadow`): 14 % light / 35 % dark, blur 18, 4
-    /// down; 8 % / 30 %, blur 2, 1 down. Chained there too (`.shadow(…).shadow(…)`), so stacked: measured on macOS 27 at
-    /// 2x (dark captures), today's shadow on the page next to the panel is 1.21-1.33 × the twin's side
-    /// by side one, the stacked model's 1 + 0.3 × (1 − s).
-    static let floatingSidebar = Style(layers: [Layer(lightOpacity: 0.14, darkOpacity: 0.35, blur: 18, y: 4),
-                                                Layer(lightOpacity: 0.08, darkOpacity: 0.3, blur: 2, y: 1)], stacked: true)
-    static let glassPanel = Style(layers: glassPanelLayers, stacked: true)
-    /// The sign-in card's glass and its app picture, which the first-launch intro reveals: `glassPanel` with its layers
-    /// side by side, as before (the intro's look doesn't change in a sweep). The setup's app picture is
-    /// `glassPanel`.
-    static let glassPanelIntro = Style(layers: glassPanelLayers)
-    private static let glassPanelLayers = [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
-                                           Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)]
+    static let levitation = Style(layers: [Layer(lightOpacity: 0.07, darkOpacity: 0.22, blur: 6, y: 3)])
+    /// The floating sidebar panel's (LiquidGlass.swift's `FloatingSidebarShadow`): a floating panel's, in its 48 pt room.
+    /// One `.shadow` on the filled shape, the shape over it (stacked), cut out after.
+    static let floatingSidebar = Style(layers: [floatingPanel], stacked: true, topFade: floatingPanelTopFade, limit: 48)
+    /// Every floating glass panel's (`GlassPanelShadow`'s `.downward`), in its 40 pt room.
+    static let glassPanel = Style(layers: [floatingPanel], stacked: true, topFade: floatingPanelTopFade, limit: 40)
+    /// The sign-in card's glass and its app picture, which the first-launch intro reveals: the panels' shadow before
+    /// 2026-11-25 (all round, with a contact line: `GlassPanelShadow`'s `.intro`, design rule X8), its layers side by side, as
+    /// before (the intro's look doesn't change). The setup's app picture is `glassPanel`.
+    static let glassPanelIntro = Style(layers: [Layer(lightOpacity: 0.11, darkOpacity: 0.32, blur: 16, y: 3),
+                                                Layer(lightOpacity: 0.07, darkOpacity: 0.3, blur: 1.5, y: 0.5)])
+    /// `OuterShadowSlice.Spec.floatingPanel` (design rule G9).
+    private static let floatingPanel = Layer(lightOpacity: 0.14, darkOpacity: 0.38, blur: 12, x: 2, y: 10)
+    /// `OuterShadowSlice.Spec.floatingPanelTopFade`.
+    private static let floatingPanelTopFade: CGFloat = 16
   }
 
   let style: Style
@@ -64,6 +72,18 @@ final class TwinCardShadow: NSView {
 
   /// Each card's eight pieces: its four corners at their own size, its four edges stretched along it, outside the card.
   private var pieceLayers: [[CALayer]] = []
+  /// Everything the shadow draws (the pieces and `cornerHolder`), under the edge fades' mask (`fadeMask`) when there are
+  /// any; the view's own layer keeps the split screen's mask.
+  private let content = TwinStillLayer()
+  /// The edge fades (`show`'s `fade`): nothing past the room's edge, whole at the card's.
+  private let fadeMask = TwinStillLayer()
+  private var fadePieces: [CALayer] = []
+  private var fadeShown: FadeShown?
+  /// The mask's plane as last made, kept for this shadow alone: a gap that changes with the window (an extension popup's,
+  /// Lazy Search's sides in a live resize) replaces it instead of piling up.
+  private var fadeMade: FadeImage?
+  /// The pieces' layout the mask was last shown with (`FadePlane.layout`): another one takes its place at once.
+  private var fadeLayout: [Int] = []
   /// The cards' corner pieces (the only ones that reach into a card), under today's cut (`showCut`) while no card's shadow
   /// reaches another.
   private let cornerHolder = TwinStillLayer()
@@ -84,6 +104,13 @@ final class TwinCardShadow: NSView {
     var size: CGSize
   }
   private var shown: Shown?
+
+  /// What the fade mask was last made for.
+  private struct FadeShown: Equatable {
+    var fade: TwinShadowFade
+    var frame: CGRect
+    var scale: CGFloat
+  }
   /// The mask's path is where the cards are now (it's kept while the pieces carry the cut themselves, so the next motion
   /// starts the mask from there).
   private var maskPathCurrent = false
@@ -122,24 +149,32 @@ final class TwinCardShadow: NSView {
   ///
   /// `cutouts`: cards that cut the shadow out but cast none here (`CardLevitationShadow`'s `cutouts`: theirs is drawn in
   /// another layer, the sliding side card's in its own host, `SideCardHostView`).
-  func show(_ newCards: [Card], cutouts newCutouts: [Card] = [], animation: Animation?, gated: Bool = true) {
+  ///
+  /// `fade`: the room past `fadeFrame`'s edges (the first card's rect by default: the frame today's `shadowFade` mask is
+  /// laid out on) before something cuts the shadow off, a window's edge (`panelShadowRoom`): it fades to nothing within
+  /// it, on the cards' motion. Only the room under the style's reach counts (`within`).
+  func show(_ newCards: [Card], cutouts newCutouts: [Card] = [], fade: TwinShadowFade = .none, fadeFrame: CGRect? = nil,
+            animation: Animation?, gated: Bool = true) {
     let cards = newCards.filter { $0.cornerRadius > 0 }
     let cutouts = newCutouts.filter { $0.cornerRadius > 0 }
     self.cards = cards
     guard let layer else { return }
     let dark = ColorMath.isDark(effectiveAppearance)
     let scale = window?.backingScaleFactor ?? 2
+    if content.superlayer !== layer { layer.addSublayer(content) }
+    if content.frame != layer.bounds { content.frame = layer.bounds }
+    showFade(fade.within(reach: reach), frame: fadeFrame ?? cards.first?.rect, scale: scale, animation: animation, gated: gated)
     // Nothing new: every set below would change nothing (a motion under way goes on), and baked pieces stay baked.
     let now = Shown(cards: cards, cutouts: cutouts, dark: dark, scale: scale, size: bounds.size)
     guard now != shown else { return }
     shown = now
-    if cornerHolder.superlayer !== layer { layer.addSublayer(cornerHolder) }
-    cornerHolder.frame = layer.bounds
+    if cornerHolder.superlayer !== content { content.addSublayer(cornerHolder) }
+    cornerHolder.frame = content.bounds
     while pieceLayers.count < cards.count {
       let pieces = (0..<8).map { index -> CALayer in
         let piece = TwinStillLayer()
         piece.actions = ["contents": NSNull()]
-        (index < 4 ? cornerHolder : layer).addSublayer(piece)
+        (index < 4 ? cornerHolder : content).addSublayer(piece)
         return piece
       }
       pieceLayers.append(pieces)
@@ -207,6 +242,55 @@ final class TwinCardShadow: NSView {
       motionEnds = max(motionEnds, CACurrentMediaTime() + animation.duration)
     }
     scheduleSettle()
+  }
+
+  /// The edge fades over everything drawn (today's `shadowFade(room.within(reach:), reach:)`): a mask over `frame` grown by
+  /// the reach, nothing past it, in up to six pieces (`fadePlane`): the fades' corners at their own size, the stretches
+  /// between them one pixel wide or tall, so a panel that grows or moves (Lazy Search's rows, the theme picker's fit) is
+  /// never blurred again. None: no mask, the shadow as it falls.
+  private func showFade(_ fade: TwinShadowFade, frame: CGRect?, scale: CGFloat, animation: Animation?, gated: Bool) {
+    guard !fade.isNone, let frame, frame.width > 0, frame.height > 0 else {
+      fadeShown = nil
+      if content.mask != nil { content.mask = nil }
+      return
+    }
+    let reach = self.reach
+    let outer = frame.insetBy(dx: -reach, dy: -reach)
+    let now = FadeShown(fade: fade, frame: frame, scale: scale)
+    guard now != fadeShown else { return }
+    let attached = content.mask === fadeMask
+    guard let result = Self.fadePlane(fade, reach: reach, size: outer.size, scale: scale, made: fadeMade) else {
+      // Tried again on the next `show`.
+      fadeShown = nil
+      if content.mask != nil { content.mask = nil }
+      return
+    }
+    let (plane, made) = result
+    let moving = attached && fadeShown?.fade == fade && fadeShown?.scale == scale && fadeLayout == plane.layout
+    fadeShown = now
+    fadeMade = made
+    fadeLayout = plane.layout
+    while fadePieces.count < plane.pieces.count {
+      let piece = TwinStillLayer()
+      piece.actions = ["contents": NSNull()]
+      fadeMask.addSublayer(piece)
+      fadePieces.append(piece)
+    }
+    // A piece made now (or a mask coming back) takes its place at once; one already there moves with the card. A new
+    // layout also ends what was moving, where a frame stays the same (`set` leaves a motion on an unchanged frame).
+    let motion = moving ? animation : nil
+    if !moving {
+      for layer in fadePieces + [fadeMask] { ["bounds.size", "position"].forEach { TwinLayerMotion.stop(layer, $0) } }
+    }
+    for (k, piece) in fadePieces.enumerated() {
+      piece.isHidden = k >= plane.pieces.count
+      guard k < plane.pieces.count else { continue }
+      piece.contents = plane.pieces[k].image
+      piece.contentsScale = scale
+      TwinLayerMotion.set(piece, frame: plane.pieces[k].frame, animation: motion, gated: gated)
+    }
+    TwinLayerMotion.set(fadeMask, frame: outer, animation: motion, gated: gated)
+    if !attached { content.mask = fadeMask }
   }
 
   /// Today's cut over the corner pieces (`CardLevitationShadow`'s `maskedOutside`: an opaque rectangle with each card's
@@ -572,9 +656,10 @@ final class TwinCardShadow: NSView {
       }
       return drawn ? mask.map { Float($0) / 255 } : nil
     }
-    guard var total = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { down, alpha in
-      coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY - down, width: cardW, height: cardH), radius: cornerRadius), alpha: alpha)
+    guard var total = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { dx, down, alpha in
+      coverage(TwinShapes.roundedRect(CGRect(x: reach + dx, y: cardY - down, width: cardW, height: cardH), radius: cornerRadius), alpha: alpha)
     }) else { return nil }
+    Self.fadeIn(&total, width: pixels, height: pixels, top: reach, over: style.topFade, scale: scale)
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: cardY, width: cardW, height: cardH), radius: coverRadius), alpha: 1)
     else { return nil }
     for i in 0..<count { total[i] *= 1 - cover[i] }
@@ -639,11 +724,13 @@ final class TwinCardShadow: NSView {
       for i in 0..<count { total[i] = Float(picture.alpha[i]) / 255 }
     } else {
       // The card's shape moved down (Core Graphics' origin is at the bottom: "down" is −y).
-      guard let layers = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { down, alpha in
-        coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach - down, width: inner, height: inner), radius: cornerRadius), alpha: alpha)
+      guard let layers = layersCoverage(style, dark: dark, scale: scale, pixels: pixels, shape: { dx, down, alpha in
+        coverage(TwinShapes.roundedRect(CGRect(x: reach + dx, y: reach - down, width: inner, height: inner), radius: cornerRadius), alpha: alpha)
       }) else { return nil }
       total = layers
     }
+    // Nothing above the card, fading in beside it (`topFade`): the shape and its shadow under today's top mask.
+    Self.fadeIn(&total, width: pixels, height: pixels, top: reach, over: style.topFade, scale: scale)
     // The cut-out: nothing under the card's cover shape, its edge antialiased as the mask's was.
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
     else { return nil }
@@ -716,6 +803,155 @@ final class TwinCardShadow: NSView {
                                      scale: scale)
   }
 
+  /// `topFade`'s mask on a plane (rows from the top): nothing above `top` (points), fading in from nothing to whole
+  /// `over` points below it on today's eased stops (0, 0.156, 0.5, 0.844, 1, a linear gradient between them, sampled at
+  /// each row's centre). Nothing when `over` is 0.
+  static func fadeIn(_ plane: inout [Float], width: Int, height: Int, top: CGFloat, over: CGFloat, scale: CGFloat) {
+    guard over > 0, scale > 0 else { return }
+    let ease: [Float] = [0, 0.156, 0.5, 0.844, 1]
+    for row in 0..<height {
+      let t = Float(((CGFloat(row) + 0.5) / scale - top) / over)
+      let f: Float
+      if t <= 0 {
+        f = 0
+      } else if t >= 1 {
+        f = 1
+      } else {
+        let p = t * 4, i = min(3, Int(p))
+        f = ease[i] + (ease[i + 1] - ease[i]) * (p - Float(i))
+      }
+      guard f < 1 else { continue }
+      for x in 0..<width { plane[row * width + x] *= f }
+    }
+  }
+
+  /// The edge fades' mask, in pieces laid out over a frame of `size` (the card's fade frame grown by `reach`, the card at
+  /// (`reach`, `reach`)): Surfaces.swift's `ShadowFade.drawMask`. Each limited edge's room is a rectangle feathered inward
+  /// on that edge alone (a Gaussian of a fifth of its gap, 0.6 of the gap in), so it is nothing at the room's edge and
+  /// whole at the card's, and the edges' masks multiply; where a rounded corner joins two limited edges with the bottom
+  /// (`cornerRadius`, a window's corner) they are one rounded rectangle, feathered by the narrower gap.
+  ///
+  /// Only near the limited edges does the mask change: it is made on a small plane holding them (`2 × reach + the corner`
+  /// each, a pixel between) and the rest is that pixel stretched, so a panel of any size has the same pieces; a panel
+  /// too small for that gets its whole mask at its own size.
+  struct FadePlane {
+    var pieces: [(image: CGImage, frame: CGRect)]
+    /// The plane's cells and whether they stretch: the same layout moves its pieces, another replaces them.
+    var layout: [Int]
+  }
+
+  /// A mask plane as made (`fadeImage`), and what for.
+  struct FadeImage {
+    fileprivate var key: FadeKey
+    var image: CGImage
+    var columns: [Int]
+    var rows: [Int]
+  }
+
+  fileprivate struct FadeKey: Hashable {
+    var fade: TwinShadowFade
+    var reach: CGFloat
+    var scale: CGFloat
+    /// The frame in pixels where a whole mask is made (0 where the pieces stretch).
+    var width: Int
+    var height: Int
+  }
+  /// `made`: the plane this shadow last made, used again when it's the same.
+  static func fadePlane(_ fade: TwinShadowFade, reach: CGFloat, size: CGSize, scale: CGFloat,
+                        made previous: FadeImage?) -> (FadePlane, FadeImage)? {
+    guard scale > 0, !fade.isNone else { return nil }
+    let wp = Int((size.width * scale).rounded()), hp = Int((size.height * scale).rounded())
+    guard wp > 0, hp > 0 else { return nil }
+    let margin = Int(((2 * reach + fade.cornerRadius) * scale).rounded(.up))
+    let lp = fade.leading != nil ? margin : 0, rp = fade.trailing != nil ? margin : 0, bp = fade.bottom != nil ? margin : 0
+    // Pixel columns: the left fade, a stretched pixel, the right fade (or the whole width); rows: a stretched pixel, then
+    // the bottom fade (or the whole height). Nothing is limited above.
+    let stretchX = lp + rp + 1 < wp, stretchY = bp + 1 < hp
+    let columns = stretchX ? [lp, 1, rp] : [wp]
+    let rows = stretchY ? [1, bp] : [hp]
+    let key = FadeKey(fade: fade, reach: reach, scale: scale, width: stretchX ? 0 : wp, height: stretchY ? 0 : hp)
+    let made: FadeImage
+    if let previous, previous.key == key {
+      made = previous
+    } else {
+      guard let image = fadeImage(fade, reach: reach, full: (wp, hp), columns: columns, rows: rows, scale: scale) else { return nil }
+      made = FadeImage(key: key, image: image, columns: columns, rows: rows)
+    }
+    // The pieces: each cell of the plane at its own size, the stretched ones across the rest of the frame.
+    func spans(_ cells: [Int], full: Int, stretched: Bool) -> [(source: Int, length: Int, at: Int, to: Int)] {
+      guard stretched else { return [(0, full, 0, full)] }
+      if cells.count == 3 {
+        return [(0, cells[0], 0, cells[0]), (cells[0], 1, cells[0], full - cells[2]), (cells[0] + 1, cells[2], full - cells[2], full)]
+      }
+      return [(0, 1, 0, full - cells[1]), (1, cells[1], full - cells[1], full)]
+    }
+    var pieces: [(image: CGImage, frame: CGRect)] = []
+    for column in spans(made.columns, full: wp, stretched: stretchX) where column.length > 0 && column.to > column.at {
+      for row in spans(made.rows, full: hp, stretched: stretchY) where row.length > 0 && row.to > row.at {
+        guard let image = made.image.cropping(to: CGRect(x: column.source, y: row.source, width: column.length, height: row.length))
+        else { return nil }
+        let frame = CGRect(x: CGFloat(column.at) / scale, y: CGFloat(row.at) / scale,
+                           width: CGFloat(column.to - column.at) / scale, height: CGFloat(row.to - row.at) / scale)
+        pieces.append((image, frame))
+      }
+    }
+    return (FadePlane(pieces: pieces, layout: made.columns + made.rows + [stretchX ? 1 : 0, stretchY ? 1 : 0]), made)
+  }
+
+  /// The mask's plane (`columns` × `rows` pixels, rows from the top), the full frame's (`full` pixels) with its stretched
+  /// middle taken out: the far edges' rooms move in by what was taken out.
+  private static func fadeImage(_ fade: TwinShadowFade, reach: CGFloat, full: (Int, Int), columns: [Int], rows: [Int],
+                                scale: CGFloat) -> CGImage? {
+    let width = columns.reduce(0, +), height = rows.reduce(0, +)
+    let count = width * height
+    let size = CGSize(width: CGFloat(full.0) / scale, height: CGFloat(full.1) / scale)
+    let cutX = CGFloat(full.0 - width) / scale, cutY = CGFloat(full.1 - height) / scale
+    // Past an edge with no limit the room runs well off the mask, so nothing there fades.
+    let outside = size.width + size.height + 2 * reach
+    /// The room, feathered: each limited edge moved in by 0.6 of its own gap; on the plane (the far edges moved in).
+    func room(leading: CGFloat?, bottom: CGFloat?, trailing: CGFloat?) -> CGRect {
+      let minX = leading.map { reach - $0 + 0.6 * $0 } ?? -outside
+      let maxX = trailing.map { size.width - reach + $0 - 0.6 * $0 - cutX } ?? size.width + outside
+      let maxY = bottom.map { size.height - reach + $0 - 0.6 * $0 - cutY } ?? size.height + outside
+      return CGRect(x: minX, y: -outside, width: max(0, maxX - minX), height: max(0, maxY + outside))
+    }
+    /// The room's rect (or rounded rect) filled, then blurred.
+    func limit(_ rect: CGRect, blur: CGFloat, cornerRadius: CGFloat = 0) -> [Float]? {
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        // Points from the top left (rows from the top).
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: scale, y: -scale)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.addPath(cornerRadius > 0 ? TwinShapes.continuous(rect, radius: cornerRadius) : CGPath(rect: rect, transform: nil))
+        context.fillPath()
+        return true
+      }
+      guard drawn else { return nil }
+      var plane = mask.map { Float($0) / 255 }
+      gaussianBlur(&plane, width: width, height: height, sigma: Float(blur * scale))
+      return plane
+    }
+    var total = [Float](repeating: 1, count: count)
+    func multiply(_ plane: [Float]?) -> Bool {
+      guard let plane else { return false }
+      for i in 0..<count { total[i] *= plane[i] }
+      return true
+    }
+    let limited = [fade.leading, fade.bottom, fade.trailing].compactMap { $0 }
+    if fade.cornerRadius > 0, fade.bottom != nil, limited.count >= 2, let narrowest = limited.min() {
+      guard multiply(limit(room(leading: fade.leading, bottom: fade.bottom, trailing: fade.trailing), blur: 0.2 * narrowest,
+                           cornerRadius: max(0, fade.cornerRadius - 0.6 * narrowest))) else { return nil }
+    } else {
+      if let leading = fade.leading, !multiply(limit(room(leading: leading, bottom: nil, trailing: nil), blur: 0.2 * leading)) { return nil }
+      if let bottom = fade.bottom, !multiply(limit(room(leading: nil, bottom: bottom, trailing: nil), blur: 0.2 * bottom)) { return nil }
+      if let trailing = fade.trailing, !multiply(limit(room(leading: nil, bottom: nil, trailing: trailing), blur: 0.2 * trailing)) { return nil }
+    }
+    return blackImage(alpha: total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }, width: width, height: height)
+  }
+
   /// Premultiplied black in sRGB: only the alpha byte carries anything.
   private static func blackImage(alpha: [UInt8], width: Int, height: Int) -> CGImage? {
     var rgba = [UInt8](repeating: 0, count: alpha.count * 4)
@@ -744,54 +980,83 @@ final class TwinCardShadow: NSView {
     }
   }
 
-  /// The layers' coverage, black, on a square plane of `pixels`; `shape(down, alpha)` is the card's shape moved `down`
-  /// points at `alpha`. Side by side (`Cast`), each layer's blurred shape lies over the ones before it (`a + below ×
+  /// The layers' coverage, black, on a square plane of `pixels`; `shape(dx, down, alpha)` is the card's shape moved `dx`
+  /// right and `down` points at `alpha`. Side by side (`Cast`), each layer's blurred shape lies over the ones before it (`a + below ×
   /// (1 − a)`). Stacked (`Style.stacked`), each shadow is the blur of everything before it (the shape over its shadows so
   /// far) moved down, at the layer's opacity, under it: the shape's own coverage stays in, for the cover to cut out.
   private static func layersCoverage(_ style: Style, dark: Bool, scale: CGFloat, pixels: Int,
-                                     shape: (_ down: CGFloat, _ alpha: Double) -> [Float]?) -> [Float]? {
+                                     shape: (_ dx: CGFloat, _ down: CGFloat, _ alpha: Double) -> [Float]?) -> [Float]? {
     let count = pixels * pixels
     func opacity(_ layer: Layer) -> Double { dark ? layer.darkOpacity : layer.lightOpacity }
     guard style.stacked else {
       var total = [Float](repeating: 0, count: count)
       for layer in style.layers {
-        guard var plane = shape(layer.y, opacity(layer)) else { return nil }
+        guard var plane = shape(layer.x, layer.y, opacity(layer)) else { return nil }
         gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
         for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
       }
       return total
     }
-    // The view after `n` shadows, moved `down`: the one before over its shadow.
-    func view(_ n: Int, down: CGFloat) -> [Float]? {
-      guard n > 0 else { return shape(down, 1) }
+    // The view after `n` shadows, moved `dx` right and `down`: the one before over its shadow.
+    func view(_ n: Int, dx: CGFloat, down: CGFloat) -> [Float]? {
+      guard n > 0 else { return shape(dx, down, 1) }
       let layer = style.layers[n - 1]
-      guard var above = view(n - 1, down: down), var cast = view(n - 1, down: down + layer.y) else { return nil }
+      guard var above = view(n - 1, dx: dx, down: down), var cast = view(n - 1, dx: dx + layer.x, down: down + layer.y) else { return nil }
       gaussianBlur(&cast, side: pixels, sigma: Float(layer.blur * scale))
       let alpha = Float(opacity(layer))
       for i in 0..<count { above[i] += alpha * cast[i] * (1 - above[i]) }
       return above
     }
-    return view(style.layers.count, down: 0)
+    return view(style.layers.count, dx: 0, down: 0)
   }
 
   /// A separable Gaussian of `sigma` pixels over a square plane, 3 sigma each way, the edge pixels extended past the edges.
   private static func gaussianBlur(_ plane: inout [Float], side: Int, sigma: Float) {
-    guard sigma > 0 else { return }
+    gaussianBlur(&plane, width: side, height: side, sigma: sigma)
+  }
+
+  /// `gaussianBlur(_:side:sigma:)` over a `width` × `height` plane.
+  private static func gaussianBlur(_ plane: inout [Float], width: Int, height: Int, sigma: Float) {
+    guard sigma > 0, width > 0, height > 0 else { return }
     let radius = Int((3 * sigma).rounded(.up))
     var kernel = (-radius...radius).map { x -> Float in exp(-Float(x * x) / (2 * sigma * sigma)) }
     let sum = kernel.reduce(0, +)
     kernel = kernel.map { $0 / sum }
     var scratch = [Float](repeating: 0, count: plane.count)
-    let rowBytes = side * MemoryLayout<Float>.stride
+    let rowBytes = width * MemoryLayout<Float>.stride
     plane.withUnsafeMutableBytes { src in
       scratch.withUnsafeMutableBytes { dst in
-        var a = vImage_Buffer(data: src.baseAddress, height: vImagePixelCount(side), width: vImagePixelCount(side), rowBytes: rowBytes)
-        var b = vImage_Buffer(data: dst.baseAddress, height: vImagePixelCount(side), width: vImagePixelCount(side), rowBytes: rowBytes)
+        var a = vImage_Buffer(data: src.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
+        var b = vImage_Buffer(data: dst.baseAddress, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: rowBytes)
         let n = UInt32(kernel.count)
         // Across, into the scratch plane; then down, back into the plane.
         vImageConvolve_PlanarF(&a, &b, nil, 0, 0, kernel, 1, n, 0, vImage_Flags(kvImageEdgeExtend))
         vImageConvolve_PlanarF(&b, &a, nil, 0, 0, kernel, n, 1, 0, vImage_Flags(kvImageEdgeExtend))
       }
     }
+  }
+}
+
+/// Where a panel's shadow stops short of its reach (Surfaces.swift's `ShadowFade`, the room it's given: today's
+/// `panelShadowRoom`): `leading`, `bottom`, `trailing`, the room past that edge before something cuts the shadow off (a
+/// window's edge), where it fades to nothing, following a window's rounded corner where two of them meet
+/// (`cornerRadius`). nil, or room as far as the shadow reaches: as it falls. Nothing is above a panel's shadow anyway
+/// (its style's `topFade`).
+struct TwinShadowFade: Hashable {
+  var leading: CGFloat?
+  var bottom: CGFloat?
+  var trailing: CGFloat?
+  /// The corner radius where two limited edges meet (a window's corner); 0: square.
+  var cornerRadius: CGFloat = 0
+
+  /// No fades: the shadow as it falls.
+  static let none = TwinShadowFade()
+
+  var isNone: Bool { leading == nil && bottom == nil && trailing == nil }
+
+  /// Only the room under `reach` (the rest needs no fade); a gap of nothing fades within a quarter point.
+  func within(reach: CGFloat) -> TwinShadowFade {
+    func room(_ value: CGFloat?) -> CGFloat? { value.flatMap { $0 < reach ? max(0.25, $0) : nil } }
+    return TwinShadowFade(leading: room(leading), bottom: room(bottom), trailing: room(trailing), cornerRadius: cornerRadius)
   }
 }

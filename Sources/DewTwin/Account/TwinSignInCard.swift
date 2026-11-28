@@ -1440,11 +1440,13 @@ final class TwinSignInLinks: NSView, TwinListRow {
   }
 }
 
-/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser).
+/// "© Computer Agent Labs, Inc. <year> · Privacy Policy" (11 pt, grey at 80 %; the policy in the default browser, or
+/// `open`: the modal in the app opens it in a page).
 @MainActor
 final class TwinSignInFooter: NSView {
   private let label = TwinLabel(labelWithString: "")
   private let link = TwinLabel(labelWithString: "")
+  var open: (() -> Void)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1482,7 +1484,8 @@ final class TwinSignInFooter: NSView {
 
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
-    if link.frame.contains(convert(event.locationInWindow, from: nil)) { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
+    guard link.frame.contains(convert(event.locationInWindow, from: nil)) else { return }
+    if let open { open() } else { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
   }
 }
 

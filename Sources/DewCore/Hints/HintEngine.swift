@@ -12,7 +12,8 @@ public struct HintPacing: Sendable, Equatable {
   public var quietAfterLaunch: TimeInterval = 60
   /// Use (active time) between the tour's end and the first hint.
   public var quietAfterTour: TimeInterval = 5 * 60
-  /// Use (active time) between two hints, by back-off step (it steps up while hints go unread).
+  /// Use (active time) between two hints, counted from when the last one left the screen, by back-off step (it steps
+  /// up while hints are left alone).
   public var gaps: [TimeInterval] = [10, 20, 40, 60, 120].map { $0 * 60 }
   public var perDay = 4
   public var perDayReduced = 2
@@ -24,19 +25,16 @@ public struct HintPacing: Sendable, Equatable {
   public var chanceLifetime: TimeInterval = 120
   /// "Later": not before this long, the first and the second time. A third "Later" retires the hint.
   public var laterDelays: [TimeInterval] = [1, 3].map { $0 * 86_400 }
-  /// Faded untouched: not before this long. The third time retires it.
-  public var unreadDelay: TimeInterval = 86_400
-  public var unreadsToRetire = 3
-  /// Hints in a row nobody read before the gap doubles.
+  /// Hints never time out: a tip doesn't dismiss itself. One hidden by its moment passing
+  /// after it was seen is never retired by that: it may come back at its next moment, not before this long.
+  public var hiddenDelay: TimeInterval = 2 * 3600
+  /// Hints in a row left alone (hidden after they were seen, or "Got it!" too soon to read) before the gap steps up.
   public var unreadStreakToBackOff = 3
   /// "Got it!" sooner than this wasn't read.
   public var readTime: TimeInterval = 1.5
-  /// A card taken down sooner than this never counted as shown…
+  /// A hint taken down sooner than this never counted as shown, and may come back after `withdrawnDelay`.
   public var seenTime: TimeInterval = 3
-  /// …and may come back after this long…
   public var withdrawnDelay: TimeInterval = 30 * 60
-  /// …but the third time counts as shown and not read.
-  public var withdrawalsToUnread = 3
   /// Doing what a hint taught within this long of seeing it: the hint worked (the gap goes back to normal).
   public var creditWindow: TimeInterval = 7 * 86_400
   /// A chance to use a key, this many times in `shortcutWindow`, before "Next time, use the shortcut!".
@@ -128,6 +126,7 @@ public struct HintEngine: Sendable {
     var effects: [HintEffect] = [.save]
     if let card = showing, card.hint == hint {
       showing = nil
+      if card.presentedAt != nil { ledger.lastImpressionActive = ledger.activeSeconds }
       effects.insert(.withdraw(token: card.token, mastered: why == .mastered), at: 0)
     }
     if pending?.hint == hint { pending = nil }
@@ -303,7 +302,7 @@ public struct HintEngine: Sendable {
   }
 
   private mutating func startTour(cohort: TourCohort, now: Date, effects: inout [HintEffect]) {
-    takeDown(mastered: false, now: now, effects: &effects)
+    takeDown(mastered: false, blameless: true, now: now, effects: &effects)
     pending = nil
     chances = [:]
     // Allow the skip receipt once for this tour run if the person explicitly skips again after Restart walkthrough.
@@ -672,8 +671,10 @@ public struct HintEngine: Sendable {
     var record = storedRecord(card.hint, card.command)
     switch ending {
     case .gotIt:
+      // Dismissed once, never again.
       retire(&record, .gotIt, hint: card.hint, now: now)
       ledger.unreadStreak = visibleFor < pacing.readTime ? ledger.unreadStreak + 1 : 0
+      ledger.lastImpressionActive = ledger.activeSeconds
       ledger.stats.count(card.hint.rawValue, "gotIt")
     case .later:
       if card.hint == .tourSkipped {
@@ -687,57 +688,52 @@ public struct HintEngine: Sendable {
         }
       }
       ledger.unreadStreak = 0
+      ledger.lastImpressionActive = ledger.activeSeconds
       ledger.stats.count(card.hint.rawValue, "later")
-    case .timedOut:
-      if card.hint == .tourSkipped {
-        retire(&record, .unread, hint: card.hint, now: now)
-      } else {
-        record.unreads += 1
-        if record.unreads >= pacing.unreadsToRetire {
-          retire(&record, .unread, hint: card.hint, now: now)
-        } else {
-          record.notBefore = now.addingTimeInterval(pacing.unreadDelay)
-        }
-      }
-      ledger.unreadStreak += 1
-      ledger.stats.count(card.hint.rawValue, "unread")
     case .withdrawn:
       withdrawn(&record, card: card, visibleFor: visibleFor, now: now)
     }
     setRecord(record, card.hint, card.command)
-    if ledger.unreadStreak >= pacing.unreadStreakToBackOff {
-      ledger.unreadStreak = 0
-      ledger.backoff = min(pacing.gaps.count - 1, ledger.backoff + 1)
-    }
+    backOffIfIgnored()
   }
 
-  /// Takes the card down for a reason that isn't the person's choice: a quiet moment began, Tips went off, the tour
-  /// started, or they just did what it teaches.
-  private mutating func takeDown(mastered: Bool, now: Date, effects: inout [HintEffect]) {
+  /// Hints left alone in a row: the gap steps up.
+  private mutating func backOffIfIgnored() {
+    guard ledger.unreadStreak >= pacing.unreadStreakToBackOff else { return }
+    ledger.unreadStreak = 0
+    ledger.backoff = min(pacing.gaps.count - 1, ledger.backoff + 1)
+  }
+
+  /// Takes the card down for a reason that isn't the person's choice: a quiet moment began, or they just did what it
+  /// teaches. `blameless`: Tips went off or the tour started, which says nothing about the hint: it is only counted.
+  private mutating func takeDown(mastered: Bool, blameless: Bool = false, now: Date, effects: inout [HintEffect]) {
     guard let card = showing else { return }
     showing = nil
     chances[card.hint] = nil
     effects.append(.withdraw(token: card.token, mastered: mastered))
-    guard !mastered, let presentedAt = card.presentedAt else { return }
+    guard let presentedAt = card.presentedAt else { return }
+    if mastered || blameless {
+      // The gap still counts from now: a hint that stayed up a long while never means the next one comes at once.
+      ledger.lastImpressionActive = ledger.activeSeconds
+      if blameless { ledger.stats.count(card.hint.rawValue, "withdrawn") }
+      return
+    }
     var record = storedRecord(card.hint, card.command)
     withdrawn(&record, card: card, visibleFor: now.timeIntervalSince(presentedAt), now: now)
     setRecord(record, card.hint, card.command)
+    backOffIfIgnored()
   }
 
-  /// A card taken down by a quiet moment. Too soon to have been seen: as if it never showed, and it may come back in a
-  /// while; the third time that happens counts as shown and not read, so it can't keep popping up under someone's typing.
+  /// A hint hidden by its moment passing (a quiet moment, its control or window gone). It never retires a hint: it
+  /// comes back at its next moment, not before `hiddenDelay` once it was seen. Too soon to have been seen: as if it never
+  /// showed, and it may come back in a while.
   private mutating func withdrawn(_ record: inout HintRecord, card: Showing, visibleFor: TimeInterval, now: Date) {
     ledger.stats.count(card.hint.rawValue, "withdrawn")
-    guard visibleFor < pacing.seenTime else { return }
-    record.withdrawals += 1
-    if record.withdrawals >= pacing.withdrawalsToUnread {
-      record.withdrawals = 0
-      record.unreads += 1
-      if record.unreads >= pacing.unreadsToRetire {
-        retire(&record, .unread, hint: card.hint, now: now)
-      } else {
-        record.notBefore = now.addingTimeInterval(pacing.unreadDelay)
-      }
+    guard visibleFor < pacing.seenTime else {
+      record.hides += 1
+      record.notBefore = now.addingTimeInterval(pacing.hiddenDelay)
+      ledger.unreadStreak += 1
+      ledger.lastImpressionActive = ledger.activeSeconds
       return
     }
     record.shows = max(0, record.shows - 1)
@@ -751,7 +747,7 @@ public struct HintEngine: Sendable {
   }
 
   private mutating func reset(now: Date, effects: inout [HintEffect]) {
-    takeDown(mastered: false, now: now, effects: &effects)
+    takeDown(mastered: false, blameless: true, now: now, effects: &effects)
     pending = nil
     chances = [:]
     netCooldowns = [:]
@@ -774,6 +770,14 @@ public struct HintEngine: Sendable {
 
   /// The moments a card already up gives way to (a click or a resize isn't one: it stays, the app moves it).
   public static let withdrawing: HintBusy = [.typing, .modal, .focusMode, .miniWindow, .privatePage, .media, .inactive, .agent, .attention]
+  /// The sidebar footer strip covers nothing, so it stays through typing, a video and Dew leaving the front; it gives
+  /// way to the rest as a card does (and goes with the sidebar or the footer, the
+  /// app's to say).
+  public static let stripWithdrawing: HintBusy = withdrawing.subtracting([.typing, .media, .inactive])
+
+  private func withdrawing(_ hint: HintID) -> HintBusy {
+    HintCatalogue.definition(hint, in: catalogue)?.style == .compact ? Self.stripWithdrawing : Self.withdrawing
+  }
 
   /// What holds this hint back right now: the busy moments, less the ones it's about (a hint about the video that
   /// just began isn't held back by the video).
@@ -831,7 +835,9 @@ public struct HintEngine: Sendable {
     // 1. The card that's up, when the moment stopped being right (or Reduce hints turned on for a shortcut nudge).
     if let card = showing {
       let reducedOut = context.reduceHints && HintCatalogue.definition(card.hint, in: catalogue)?.showsWhenReduced == false
-      if !mayShowAtAll(context) || reducedOut || !busy(context, for: card.hint).intersection(Self.withdrawing).isEmpty {
+      if !mayShowAtAll(context) || reducedOut {
+        takeDown(mastered: false, blameless: true, now: now, effects: &effects)
+      } else if !busy(context, for: card.hint).intersection(withdrawing(card.hint)).isEmpty {
         takeDown(mastered: false, now: now, effects: &effects)
       }
     }

@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import Foundation
 
 // Shared by the crash note suite (UICrashNoteComebackTests) and Help's reports suite (UIReportsTests), so a suite the

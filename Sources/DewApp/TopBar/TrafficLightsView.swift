@@ -5,26 +5,37 @@ import SwiftUI
 /// Custom stoplights:
 /// three 12 pt circles, spacing 7 — raspberry (close), mandarin (minimize), fig (the system's zoom button underneath:
 /// hover opens macOS's window menu, click = full screen, ⌥-click zooms; `nativeZoomButton`).
-/// Fill = colour with a 1 pt `colour@50%` multiply stroke; hovering a button reveals its heavy rounded glyph
-/// (colour@50%, multiply). Window not key → fill `gray@50%`, stroke `secondary@50%`, on easeInOut 0.2 s
+/// Fill = colour with a 1 pt `colour@50%` multiply stroke; hovering any of the three reveals all three heavy rounded
+/// glyphs (`StoplightGlyph.ink`), as macOS's own stoplights do. Window not key → fill `gray@50%`, stroke `secondary@50%`, on easeInOut 0.2 s
 /// (`keyWindowFade`). `easeInOut(0.1)` hover.
 /// The container hides it in full screen (native stoplights are shown there).
 struct TrafficLightsView: View {
   @Environment(AppState.self) private var app
+  /// The pointer over the group's shape (the lights and the gaps between them), SwiftUI's hover.
+  @State private var groupHovered = false
+  /// The pointer over the fig light's system zoom button, an AppKit view SwiftUI's hover doesn't see through.
+  @State private var zoomHovered = false
 
   var body: some View {
     let isKey = app.isKeyWindow
+    let glyphs = (groupHovered || zoomHovered) && !app.sidebar.isDragging
     HStack(spacing: Metrics.stoplightSpacing) {
-      TrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey, identifier: "topbar.trafficLights.close") {
+      TrafficLightButton(color: .accentComplement, icon: "multiply", label: "Close", isKey: isKey, glyphs: glyphs,
+                         identifier: "topbar.trafficLights.close") {
         closeWindow()
       }
-      TrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey, identifier: "topbar.trafficLights.minimize") {
+      TrafficLightButton(color: Swatch.mandarin, icon: "minus", label: "Minimize", isKey: isKey, glyphs: glyphs,
+                         identifier: "topbar.trafficLights.minimize") {
         mainWindow?.miniaturize(nil)
       }
       TrafficLightButton(color: .accentSide, icon: "arrow.up.backward.and.arrow.down.forward", label: nil, isKey: isKey,
-                         identifier: "topbar.trafficLights.fullScreen", action: nil)
+                         glyphs: glyphs, identifier: "topbar.trafficLights.fullScreen", onZoomHover: { zoomHovered = $0 },
+                         action: nil)
     }
     .contentShape(RoundedRectangle(cornerRadius: (Metrics.stoplightSize + 10) / 2))
+    // Pointer action: none — the lights' glyphs
+    .onHover { groupHovered = $0 }
+    .animationWrapper(.easeInOut(duration: 0.1), value: glyphs)
     .frame(alignment: .leading)
     // Grey while the window isn't key, fading on the dim's 0.2 s curve (the root no longer carries a key change).
     .keyWindowFade()
@@ -51,12 +62,13 @@ private struct TrafficLightButton: View {
   /// speaks for it.
   let label: String?
   let isKey: Bool
+  /// The glyph shows: the pointer is over the group (`TrafficLightsView`).
+  let glyphs: Bool
   let identifier: String
+  /// The fig light's system zoom button's hover, reported to the group.
+  var onZoomHover: @MainActor (Bool) -> Void = { _ in }
   /// nil: the system's zoom button takes the clicks (`nativeZoomButton`).
   let action: (() -> Void)?
-
-  @Environment(AppState.self) private var app
-  @State private var hovered = false
 
   private let size = Metrics.stoplightSize
 
@@ -68,15 +80,12 @@ private struct TrafficLightButton: View {
       if let action {
         Button(action: action) { light }
           .buttonStyle(.dewPlain)
-          // Pointer action: none — the lights' glyphs
-          .onHover { hover($0) }
           .accessibilityLabel(label ?? "")
       } else {
-        light.nativeZoomButton { hover($0) }
+        light.nativeZoomButton(onHover: onZoomHover)
           .accessibilityHidden(true)
       }
     }
-    .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .accessibilityIdentifier(identifier)
   }
 
@@ -92,15 +101,12 @@ private struct TrafficLightButton: View {
       Image(systemName: icon)
         .resizable()
         .font(.system(size: 12, weight: .heavy, design: .rounded))
-        .foregroundStyle(color.opacity(0.5))
-        .opacity(hovered ? 1 : 0)
-        .blendMode(.multiply)
+        .foregroundStyle(Color(nsColor: StoplightGlyph.ink))
+        .opacity(glyphs ? 1 : 0)
         .aspectRatio(contentMode: .fit)
         .frame(width: glyphSize, height: glyphSize)
     }
   }
-
-  private func hover(_ hovering: Bool) { hovered = hovering && !app.sidebar.isDragging }
 }
 
 extension EnvironmentValues {

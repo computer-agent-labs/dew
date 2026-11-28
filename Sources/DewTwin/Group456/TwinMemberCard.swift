@@ -934,7 +934,8 @@ enum MascotSheet {
     NSGraphicsContext.restoreGraphicsState()
     guard let image = cg.makeImage(),
           let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
-    try? data.write(to: UIScenarios.snapshotDir.appendingPathComponent("mascots-\(shape.rawValue)-\(dark ? "dark" : "light").png"))
+    guard let folder = Harness.hooks?.snapshotDirectory else { return }
+    try? data.write(to: folder.appendingPathComponent("mascots-\(shape.rawValue)-\(dark ? "dark" : "light").png"))
   }
 }
 #endif
