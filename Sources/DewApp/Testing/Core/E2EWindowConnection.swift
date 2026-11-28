@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// Test-only: captures of the app's own windows on a window-server connection of their own (SkyLight's

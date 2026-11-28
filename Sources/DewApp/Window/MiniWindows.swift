@@ -570,8 +570,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     }
     window.delegate = self
     // Like the main window's: a question owns the keys until it is answered, even if Chromium refocuses the page.
+    // And, as the main window's, the page doesn't take the keys from the mini-window's own field (its address) while the
+    // engine activates it for Chromium (`BrowserEngine.holdsPageFocus`).
     window.acceptsResponder = { [weak self] responder in
-      guard let self, self.isPrompting, let view = responder as? NSView, let page = self.pageView else { return true }
+      guard let self, self.isPrompting || self.app.engine.holdsPageFocus, let view = responder as? NSView,
+            let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
     }
     if deferSwiftUIChrome {

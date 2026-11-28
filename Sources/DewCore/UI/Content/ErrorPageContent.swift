@@ -140,11 +140,12 @@ public struct ErrorPageContent: Equatable, Sendable {
     }
   }
 
-  /// A mini-window shows Chromium's own error page (it retries on its own timer), except for these, where Dew's card is
-  /// drawn over it there too: a blocked page (Chromium's would say "Your organization doesn't allow you to view this
-  /// site") and a certificate warning (Chromium's has no way past, and a WebKit page has none of its own).
-  public static func showsInMiniWindow(code: Int) -> Bool {
-    code == NetError.blockedPage || NetError.certErrors.contains(code)
+  /// A Chromium page in a mini-window shows Chromium's own error page (it retries on its own timer), except for these,
+  /// where Dew's card is drawn over it there too: a blocked page (Chromium's would say "Your organization doesn't allow
+  /// you to view this site") and a certificate warning (Chromium's has no way past). A WebKit page has no error page of
+  /// its own (a failed load never commits, so WebKit keeps the page it had): Dew's card for every failure, as in a pane.
+  public static func showsInMiniWindow(code: Int, engine: PageEngine) -> Bool {
+    engine == .webkit || code == NetError.blockedPage || NetError.certErrors.contains(code)
   }
 
   /// A certificate warning's text. `noWayPast` (a host that only allows secure connections, HSTS): the short reason

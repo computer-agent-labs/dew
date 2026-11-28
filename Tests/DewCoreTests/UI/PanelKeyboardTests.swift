@@ -106,4 +106,17 @@ final class PanelKeyboardTests: XCTestCase {
     XCTAssertFalse(PanelKeyboard.FrontApp.shared.isFront)
     XCTAssertEqual(heard.value, 1, "going behind isn't coming forward")
   }
+
+  /// What shows only while Dew is active (a page's hover card, tooltips) reads macOS's answer outside tests, and the test
+  /// runner's in-front switch while one sets it (a background run counts as Dew in front).
+  func testAppIsActiveIsMacOSsAnswerUnlessATestSaysOtherwise() {
+    _ = NSApplication.shared  // it reads NSApp.isActive; the test bundle has no host app
+    defer { PanelKeyboard.frontOverride = nil }
+    PanelKeyboard.frontOverride = nil
+    XCTAssertEqual(PanelKeyboard.appIsActive, NSApp.isActive, "no switch: macOS's answer")
+    PanelKeyboard.frontOverride = true
+    XCTAssertTrue(PanelKeyboard.appIsActive, "a run that counts as Dew in front")
+    PanelKeyboard.frontOverride = false
+    XCTAssertFalse(PanelKeyboard.appIsActive, "a test that puts Dew behind")
+  }
 }

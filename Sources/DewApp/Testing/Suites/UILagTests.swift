@@ -1,5 +1,18 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Seen { var downs = 0; var ups = 0 }
+
+private enum Expected {
+  case rgb([Double])
+  /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
+  case drawn
+  /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
+  case defaultCanvas
+}
 
 /// Lag the perf study measured on a large profile (2026-10-26): a page switch waited 100 ms before showing the page,
 /// 1 in 20 workspace tile clicks did nothing, and chrome animations / the split divider / live resize resized the page on
@@ -31,7 +44,6 @@ extension UISuites {
       }
       ctx.log("tile targets: \(targets.count), pages \(targets.map { id in app.library.workspaces.first { $0.id.uuidString == id }?.tabs.count ?? 0 })")
 
-      final class Seen { var downs = 0; var ups = 0 }
       let seen = Seen()
       let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
         nonisolated(unsafe) let event = event
@@ -253,9 +265,8 @@ extension UISuites {
     // While the shell moves, the root view answers AppKit's first-responder question from its last answer
     // (`RootHostingView.acceptsFirstResponder`); a key press or click asks again. Keys
     // pressed during a slide go where they go after the same toggle at rest: ⌘L opens Lazy Search (in the root view),
-    // every letter typed at once lands in it, and after Esc the keyboard is with the page or the window, as at rest —
-    // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused on the next
-    // turn after the modal closes unless Lazy Search's field still has the keyboard then, `AppState.refocusDisplayedPage`.)
+    // every letter typed at once lands in it, and after Esc the keyboard is with the page, as at rest — never left in a
+    // view of the shell, nor on the window (design rule M12, keyboard home: `KeyboardHome`).
     s.test("lag: keys pressed while the sidebar slides go where they would at rest (⌘L, typing, Esc)", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
@@ -297,7 +308,7 @@ extension UISuites {
         let onPage = (responder as? NSView).map { view in page.map { view.isDescendant(of: $0) } ?? false } ?? false
           || name.hasPrefix("RenderWidgetHostView")   // Chromium's view for the page
         ctx.log("\(label): after Esc the keyboard is with \(name)\(onPage ? " (the page)" : "")")
-        ctx.expect(onPage || responder === w, "\(label): after Esc the keyboard is with the page or the window", name)
+        ctx.expect(onPage, "\(label): after Esc the keyboard is with the page", name)
         return name
       }
 
@@ -621,13 +632,6 @@ extension UISuites {
         return [c.redComponent * 255, c.greenComponent * 255, c.blueComponent * 255]
       }
       @MainActor func describe(_ v: [Double]?) -> String { v.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0[0], $0[1], $0[2]) } ?? "none" }
-      enum Expected {
-        case rgb([Double])
-        /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
-        case drawn
-        /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
-        case defaultCanvas
-      }
       // (what, root's and body's styles, the canvas expected within 3). On a Mac whose system preference is light, a
       // root asking for a dark scheme has a dark canvas all the same.
       let cases: [(String, String, String, Expected)] = [

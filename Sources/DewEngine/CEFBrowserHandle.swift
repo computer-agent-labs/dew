@@ -274,6 +274,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   func setAutoResize(minimum: CGSize, maximum: CGSize) { core.enableAutoResizeMin(minimum, max: maximum) }
   func setAudioMuted(_ muted: Bool) { core.setAudioMuted(muted) }
+  func setSpeculativePreload(_ enabled: Bool) { core.speculativePreload = enabled }
 
   func evaluateJavaScript(_ script: String) async throws -> String? {
     try await evaluateJavaScript(script, userGesture: false)
@@ -547,6 +548,11 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
     case .mediaCapture:
       let capture = CEFMediaCaptureRequest(core: request)
+      // Hidden preloaded / loaded-ahead pages must never silently activate a previously preapproved camera or mic.
+      if delegate.browserSuppressesPreapprovedMedia(self) {
+        capture.respond(allowed: [], remember: false)
+        return
+      }
       // The site already allows it (an earlier "Allow", Website settings): no prompt; macOS still has to allow Dew.
       // Where macOS has turned the camera / microphone off for Dew, the app's prompt says so first: System Settings
       // opens only after a click there, never by itself as a page loads.

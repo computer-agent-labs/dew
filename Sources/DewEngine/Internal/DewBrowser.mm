@@ -707,6 +707,16 @@ static BOOL RWHVShielded(NSView* rwhv) {
   return owner && [owner ignoresMouseMoves];
 }
 
+// Up around `-makeChromeLastActive`'s synthetic activation while one of Dew's text fields has the keys
+// (`DewPageFocusHeld`, `-[DewEngineCore holdsPageFocus]`): Chromium restores focus to the page as its widget activates
+// (`[window makeFirstResponder:]` on the page's view), and AppKit ends the field's editing (a sidebar rename) before it
+// asks the page. The window's own gate refuses the page then (`MainWindow.acceptsResponder`), before anything resigns.
+static BOOL gPageFocusHeld = NO;
+
+BOOL dew::DewPageFocusHeld(void) {
+  return gPageFocusHeld;
+}
+
 static void InstallRWHVHooks(Class cls) {
   SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
   Hook(cls, ignoreSel, ^id(IMP orig) {
@@ -1226,6 +1236,8 @@ static const char kHostWindowLastVisiblePageAt = 0;
   std::unordered_set<std::string> _scriptsSyncedProcesses;
   BOOL _hasShownAtCreate;
   BOOL _shownChangedSinceCreate;
+  BOOL _speculativePreload;
+  BOOL _speculativePreloadEverSet;
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1803,6 +1815,46 @@ static NSURL* WithStandIn(NSURL* url) {
 
 - (void)setEmptySpare:(BOOL)emptySpare {
   _emptySpare = emptySpare;
+}
+
+- (BOOL)speculativePreload {
+  return _speculativePreload;
+}
+
+- (void)setSpeculativePreload:(BOOL)speculativePreload {
+  if (_speculativePreload == speculativePreload && _speculativePreloadEverSet) {
+    return;
+  }
+  _speculativePreload = speculativePreload;
+  _speculativePreloadEverSet = YES;
+  [self sendSpeculativePreloadStateToFrame:nullptr];
+}
+
+- (BOOL)needsSpeculativePreloadSync {
+  return _speculativePreloadEverSet;
+}
+
+- (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_cefBrowser || _closed) {
+    return;
+  }
+  auto send = [&](CefRefPtr<CefFrame> f) {
+    if (!f || !f->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_SPECULATIVE_PRELOAD);
+    msg->GetArgumentList()->SetBool(0, _speculativePreload);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  };
+  if (frame) {
+    send(frame);
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    send(_cefBrowser->GetFrameByIdentifier(fid));
+  }
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
@@ -2878,6 +2930,55 @@ static void InstallOcclusionCheckerHook(void) {
   });
 }
 
+// The checker outlives CefShutdown (a static, its window observers still on), but its delayed
+// `-performOcclusionStateUpdates` first asks Chromium's content client, which CefShutdown frees: one queued by a window
+// closing at quit (Chromium's own, as the engine shuts down) and run after CefShutdown crashed (EXC_BAD_ACCESS on the
+// freed client). `-scheduleOcclusionStateUpdates` queues one only while `_occlusionStateUpdatesAreScheduled` is off and
+// only `-performOcclusionStateUpdates` turns it off, so with it on and the queued one cancelled (as the checker's own
+// -dealloc does) none runs again. Without the ivar (renamed in an engine update) only the queued one is cancelled.
+// DEW_ENGINE_OCCLUSION_AT_SHUTDOWN_OLD=1: left as it was (the quit test's before).
+id dew::QuietOcclusionCheckerForShutdown(void) {
+  Class cls = NSClassFromString(@"WebContentsOcclusionCheckerMac");
+  SEL shared = NSSelectorFromString(@"sharedInstance");
+  if (![cls respondsToSelector:shared]) {
+    return nil;
+  }
+  id checker = ((id (*)(id, SEL))objc_msgSend)(cls, shared);
+  const char* old = getenv("DEW_ENGINE_OCCLUSION_AT_SHUTDOWN_OLD");
+  if (!checker || (old && strcmp(old, "1") == 0)) {
+    return checker;
+  }
+  if (Ivar scheduled = class_getInstanceVariable(cls, "_occlusionStateUpdatesAreScheduled")) {
+    *(BOOL*)((uint8_t*)(__bridge void*)checker + ivar_getOffset(scheduled)) = YES;
+  } else {
+    Log("shutdown: occlusion checker's _occlusionStateUpdatesAreScheduled not found; only its queued update cancelled");
+  }
+  [NSObject cancelPreviousPerformRequestsWithTarget:checker
+                                           selector:NSSelectorFromString(@"performOcclusionStateUpdates")
+                                             object:nil];
+  return checker;
+}
+
+void dew::ScheduleOcclusionUpdateForQuitTest(id checker) {
+  SEL schedule = NSSelectorFromString(@"scheduleOcclusionStateUpdates");
+  if (![checker respondsToSelector:schedule]) {
+    Log("occlusion quit test: no occlusion checker");
+    return;
+  }
+  ((void (*)(id, SEL))objc_msgSend)(checker, schedule);
+  Log("occlusion quit test: asked for an occlusion update after CefShutdown");
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+  // Still scheduled: none ran (only `-performOcclusionStateUpdates` turns it off), not just none that faulted.
+  SEL scheduledForTesting = NSSelectorFromString(@"occlusionStateUpdatesAreScheduledForTesting");
+  if (![checker respondsToSelector:scheduledForTesting]) {
+    Log("occlusion quit test: FAIL: can't tell whether an occlusion update ran (no -%s)", sel_getName(scheduledForTesting));
+  } else if (((BOOL (*)(id, SEL))objc_msgSend)(checker, scheduledForTesting)) {
+    Log("occlusion quit test: PASS: no occlusion update ran");
+  } else {
+    Log("occlusion quit test: FAIL: an occlusion update ran after CefShutdown");
+  }
+}
+
 // `ScheduleChromiumOcclusionUpdate` once this pass's commit is done, once however many pages asked: the checker asks
 // WindowServer for the window list (twice, 10 + 7 ms) and ran inside the frame of a page coming back (Esc out of ⌘T, any
 // page switch).
@@ -3247,8 +3348,19 @@ static std::string ScriptsProcessKey(CefRefPtr<CefFrame> frame) {
   NSResponder* hostResponder = host.firstResponder;
   const BOOL pageHadFocus = host && host.isKeyWindow && [hostResponder isKindOfClass:NSView.class] &&
                             [(NSView*)hostResponder isDescendantOf:_hostView];
+  // One of Dew's own fields is being edited (a rename, the address): since the activation runs after the commit, the page's
+  // view is already in the window, so Chromium's focus restore would take the keys and end the edit (making the field
+  // first responder again afterwards doesn't bring the edit back). The page's focus is held for these two calls: the
+  // window's gate refuses it (`DewPageFocusHeld`). Chromium still activates now.
+  const BOOL dewFieldEditing = [hostResponder isKindOfClass:NSTextView.class] &&
+                               ![(NSView*)hostResponder isDescendantOf:_hostView];
+  const BOOL heldBefore = gPageFocusHeld;
+  if (dewFieldEditing) {
+    gPageFocusHeld = YES;
+  }
   [delegate windowDidBecomeKey:[NSNotification notificationWithName:NSWindowDidBecomeKeyNotification object:ghost]];
   [delegate windowDidResignKey:[NSNotification notificationWithName:NSWindowDidResignKeyNotification object:ghost]];
+  gPageFocusHeld = heldBefore;
   // Chrome may restore focus to the page on first activation; Dew decides about focus (focusContent).
   if (host && hostResponder && host.firstResponder != hostResponder &&
       (!_wantsFocus || [hostResponder isKindOfClass:NSTextView.class])) {

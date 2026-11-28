@@ -7,7 +7,7 @@ public enum HintRetirement: String, Codable, Sendable {
   case gotIt
   /// "Later" three times.
   case later
-  /// Shown twice and never touched.
+  /// Left alone three times, from when hints timed out: kept so older ledgers read the same.
   case unread
 }
 
@@ -16,10 +16,9 @@ public struct HintRecord: Codable, Equatable, Sendable {
   public var shows = 0
   public var lastShown: Date?
   public var laters = 0
-  public var unreads = 0
-  /// Times it was taken down by a quiet moment before anyone could read it.
-  public var withdrawals = 0
-  /// Not before this ("Later", or after fading untouched).
+  /// Times it was hidden by its moment passing after it was seen (it never retires a hint).
+  public var hides = 0
+  /// Not before this ("Later", or after it was hidden).
   public var notBefore: Date?
   public var retired: HintRetirement?
   public var retiredAt: Date?
@@ -168,8 +167,7 @@ extension HintRecord {
     shows = try c.decodeIfPresent(Int.self, forKey: .shows) ?? 0
     lastShown = try c.decodeIfPresent(Date.self, forKey: .lastShown)
     laters = try c.decodeIfPresent(Int.self, forKey: .laters) ?? 0
-    unreads = try c.decodeIfPresent(Int.self, forKey: .unreads) ?? 0
-    withdrawals = try c.decodeIfPresent(Int.self, forKey: .withdrawals) ?? 0
+    hides = try c.decodeIfPresent(Int.self, forKey: .hides) ?? 0
     notBefore = try c.decodeIfPresent(Date.self, forKey: .notBefore)
     retired = try c.decodeIfPresent(HintRetirement.self, forKey: .retired)
     retiredAt = try c.decodeIfPresent(Date.self, forKey: .retiredAt)

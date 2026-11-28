@@ -26,8 +26,8 @@ final class ErrorAutoRetryTests: XCTestCase {
     })
   }
 
-  private func failed(_ error: LoadError? = nil, visible: Bool = true, miniWindow: Bool = false) {
-    pages[id] = ErrorAutoRetry.Page(error: error ?? refused, busy: false, visible: visible, inMiniWindow: miniWindow)
+  private func failed(_ error: LoadError? = nil, visible: Bool = true, miniWindow: Bool = false, engine: PageEngine = .chromium) {
+    pages[id] = ErrorAutoRetry.Page(error: error ?? refused, busy: false, visible: visible, inMiniWindow: miniWindow, engine: engine)
     retry.refresh(id)
   }
 
@@ -149,6 +149,15 @@ final class ErrorAutoRetryTests: XCTestCase {
     failed(miniWindow: true)
     advance(3600)
     XCTAssertTrue(tries.isEmpty, "Chromium's own error page retries there on its timer")
+    // A WebKit page has no error page of its own: Dew's card shows in the mini-window and retries as in a pane.
+    failed(miniWindow: true, engine: .webkit)
+    advance(1)
+    XCTAssertEqual(tries, [id], "a WebKit page in a mini-window: Dew's card's 1 s try")
+    tryFails()
+    advance(4.9)
+    XCTAssertEqual(tries.count, 1, "then Chrome's 5 s gap")
+    advance(0.1)
+    XCTAssertEqual(tries.count, 2)
   }
 
   func testNeverAPostNorAnErrorARetryCantFix() {

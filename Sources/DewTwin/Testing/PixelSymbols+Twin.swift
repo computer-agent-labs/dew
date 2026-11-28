@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// The twin's side of the pixel-symbols suite (Sources/DewApp/Testing/Suites/PixelSymbolsSuite.swift): `TwinSymbols`,

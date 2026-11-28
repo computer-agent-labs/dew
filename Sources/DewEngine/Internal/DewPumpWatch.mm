@@ -178,8 +178,16 @@ bool StillRunning(const Turn& t) {
 
 // Symbol names for the sampled addresses, from dladdr on a thread of its own, waited for at most a second: dladdr can
 // wait for dyld's lock, which the stuck main thread may hold. Then the report goes out with image offsets only (and a
-// lookup still stuck from an earlier report isn't joined by another).
+// lookup still stuck from an earlier report isn't joined by another). The lookup runs at user-initiated QoS: at utility
+// it waited behind the Mac's other work, so on a busy Mac (load 30 to 100 on an 8-core M1) a 400 ms freeze of a main
+// thread asleep in usleep, holding no dyld lock, missed the second and went out unnamed.
 std::atomic<bool> g_symbolizing{false};
+// What the lookups took: each one's length is stored when it ends, after its wait too (`mainFreezes`' `symbolLookups`).
+std::atomic<uint64_t> g_lookups{0};       // started
+std::atomic<uint64_t> g_lookup_misses{0};  // not done within the second
+std::atomic<uint64_t> g_lookup_busy{0};    // not started: one from an earlier report still running
+std::atomic<uint64_t> g_lookup_last_ns{0};
+std::atomic<uint64_t> g_lookup_longest_ns{0};
 
 std::map<uintptr_t, std::string> SymbolNamesBounded(const std::vector<std::vector<uintptr_t>>& samples, bool* missing) {
   struct Lookup {
@@ -201,18 +209,27 @@ std::map<uintptr_t, std::string> SymbolNamesBounded(const std::vector<std::vecto
     return {};
   }
   if (g_symbolizing.exchange(true)) {
+    g_lookup_busy.fetch_add(1);
     *missing = true;
     return {};
   }
+  g_lookups.fetch_add(1);
+  const uint64_t asked = NowNs();
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     for (const auto& [pc, ret] : lookup->pcs) {
       lookup->names.emplace(pc, pumpwatch::SymbolName(pc, ret));
+    }
+    const uint64_t took = NowNs() - asked;
+    g_lookup_last_ns.store(took);
+    uint64_t longest = g_lookup_longest_ns.load();
+    while (took > longest && !g_lookup_longest_ns.compare_exchange_weak(longest, took)) {
     }
     g_symbolizing.store(false);
     dispatch_semaphore_signal(done);
   });
   if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) != 0) {
+    g_lookup_misses.fetch_add(1);
     *missing = true;
     return {};
   }
@@ -526,6 +543,16 @@ void PumpWatchPipeWriteEnd(const std::string& method, size_t bytes) {
 std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples,
                                                       bool* missing) {
   return SymbolNamesBounded(samples, missing);
+}
+
+NSDictionary* PumpWatchSymbolLookups() {
+  return @{
+    @"count" : @(g_lookups.load()),
+    @"missed" : @(g_lookup_misses.load()),
+    @"busy" : @(g_lookup_busy.load()),
+    @"lastMs" : @(pumpwatch::Millis(g_lookup_last_ns.load())),
+    @"longestMs" : @(pumpwatch::Millis(g_lookup_longest_ns.load())),
+  };
 }
 
 const pumpwatch::Images& PumpWatchImages() {

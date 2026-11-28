@@ -1,5 +1,28 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+import Observation
+
+private struct Here {
+  var list: [TwinTabRow] = []
+  var previews: [TwinTabRow] = []
+  var swipes: [TwinWorkspaceSwipeView] = []
+}
+
+private struct Counted {
+  var view: ObjectIdentifier
+  var page: UUID
+  var readings: Int
+  var place: String
+}
+
+private struct Woken {
+  var list: [Counted] = []
+  var previews: [Counted] = []
+  var elsewhere: [Counted] = []
+}
 
 // The twin's speed checks (today's side is UIRowWakeTests+SwiftUI.swift: its rows are SwiftUI's, diffed by
 // SwiftUI, and its labels `Text`, so it has none of these to check):
@@ -111,11 +134,6 @@ extension UISuites {
       try await ctx.waitUntil("no row hovered", timeout: 2) { space.liveState.hoveringTab == nil }
       // The row views of the test's pages in this window as they are in the view tree now (a row the table replaced is no
       // longer one of them): the list's, and the swipe's preview copies; and the swipe column, with the workspace row on.
-      struct Here {
-        var list: [TwinTabRow] = []
-        var previews: [TwinTabRow] = []
-        var swipes: [TwinWorkspaceSwipeView] = []
-      }
       @MainActor func here() -> Here {
         var out = Here()
         @MainActor func walk(_ view: NSView) {
@@ -166,17 +184,6 @@ extension UISuites {
       // rows of the test's workspace (counted), this window's preview copies of the test's pages (another view each;
       // checked to be the same two pages), and everything else (another window, its previews of the test's pages too,
       // another workspace or page: logged, not checked).
-      struct Counted {
-        var view: ObjectIdentifier
-        var page: UUID
-        var readings: Int
-        var place: String
-      }
-      struct Woken {
-        var list: [Counted] = []
-        var previews: [Counted] = []
-        var elsewhere: [Counted] = []
-      }
       let windowID = ObjectIdentifier(w), spaceID = space.id
       @MainActor func sorted(_ wakes: [ObjectIdentifier: TwinTabRow.Wake]) -> Woken {
         var out = Woken()
@@ -595,5 +602,96 @@ extension UISuites {
       p.liveState.sidebarHover = .none
       drawOnlyContract("with the ← after p's caret, parked")
     }
+
+    s.test("sidebar: observation reads once per fire, palette keeps derived identity, and Magic flips skip idle rows (twin)",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let box = ObservationReadBox()
+      var reads = 0
+      var delivered: [Int] = []
+      let obs = TwinObservation(value: {
+        reads += 1
+        _ = box.other
+        return box.count
+      }, onChange: { value, _ in
+        delivered.append(value)
+      })
+      ctx.expect(reads == 1, "init reads value once", "reads=\(reads)")
+      // Mutating another observed property while the derived value stays unchanged re-tracks once and skips onChange.
+      box.other = 1
+      TwinUpdateCycle.shared.flush()
+      ctx.expect(reads == 2 && delivered.isEmpty, "unchanged write reads once and skips onChange", "reads=\(reads) delivered=\(delivered)")
+      // Writing a new value reads once and delivers it directly to onChange.
+      box.count = 7
+      TwinUpdateCycle.shared.flush()
+      ctx.expect(reads == 3 && delivered == [7], "changed write reads once and delivers new value", "reads=\(reads) delivered=\(delivered)")
+      obs.cancel()
+
+      // Palette derived dynamic colour caching and change-guarded writes.
+      let palette = Palette(setting: .magic)
+      palette.apply(page: PageColors(sampledTop: RGBA(hex: "202124"), themeColor: RGBA(hex: "3B5998")))
+      let firstHighlight = palette.frameHighlight
+      let firstTile = palette.accentTileSelection
+      let firstAlt = palette.accentAlt
+      ctx.expect(palette.frameHighlight == firstHighlight, "frameHighlight preserves identity when background is unchanged")
+      ctx.expect(palette.accentTileSelection == firstTile, "accentTileSelection preserves identity when accent is unchanged")
+      var accentWakes = 0
+      let accentWatch = TwinObservation(read: { _ = palette.accent; _ = palette.frameGradient; _ = palette.frameGrain },
+                                        changed: { _ in accentWakes += 1 })
+      // Flipping only the sampled top background between two dark colours must not rewrite unchanged accent/gradient/grain.
+      palette.apply(page: PageColors(sampledTop: RGBA(hex: "302030"), themeColor: RGBA(hex: "3B5998")))
+      TwinUpdateCycle.shared.flush()
+      ctx.expect(accentWakes == 0, "unchanged palette outputs do not wake observers", "accentWakes=\(accentWakes)")
+      ctx.expect(palette.accentAlt == firstAlt, "accentAlt stays memoised for the same accent source")
+      ctx.expect(palette.accentTileSelection == firstTile, "accentTileSelection stays equal for the same accent")
+      accentWatch.cancel()
+
+      // Magic-mode palette colour flips must not wake inactive, unhovered sidebar rows.
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let previousScheme = app.preferences.colorScheme
+      ctx.onCleanup {
+        TwinTabRow.shownWakes = nil
+        app.colorScheme = previousScheme
+      }
+      app.colorScheme = .magic
+      let names = ["a", "b", "c", "d"]
+      let t = try await ctx.workspace(d, "Magic row wakes", tree: names.map { ($0, []) })
+      let tabs = try names.map { name in try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.library.tab(withID:)), "page \(name)") }
+      let space = try ctx.unwrap(tabs[0].workspace, "workspace")
+      for page in tabs { _ = app.runtime.ensureBrowser(for: page, startsHidden: true) }
+      app.actions.goToTab(tabs[0])
+      try await ctx.waitUntil("magic test pages settled", timeout: 20) {
+        app.currentWorkspace === space && space.primaryTab === tabs[0]
+          && tabs.allSatisfy { $0.liveState.loadState != .notLoaded && !$0.liveState.loadState.isLoading }
+      }
+      if NSApp.isActive || E2EBackground.enabled, let content = w.contentView {
+        await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+      }
+      try await ctx.waitUntil("no row hovered", timeout: 2) { space.liveState.hoveringTab == nil }
+      await ctx.sleep(0.2)
+      TwinTabRow.shownWakes = [:]
+      app.palette.apply(page: PageColors(sampledTop: RGBA(hex: "C05050"), themeColor: RGBA(hex: "C05050")))
+      TwinUpdateCycle.shared.flush()
+      app.palette.apply(page: PageColors(sampledTop: RGBA(hex: "5050C0"), themeColor: RGBA(hex: "5050C0")))
+      TwinUpdateCycle.shared.flush()
+      await ctx.sleep(0.1)
+      let wakes = TwinTabRow.shownWakes ?? [:]
+      TwinTabRow.shownWakes = nil
+      let activeID = tabs[0].id
+      let inactiveIDs = Set(tabs.dropFirst().map(\.id))
+      let allScopes = wakes.values.flatMap { $0.readings.keys }
+        .filter { !$0.preview && $0.window == ObjectIdentifier(w) && $0.workspace == space.id }
+      let wokenActive = allScopes.filter { $0.page == activeID }
+      let wokenInactive = allScopes.filter { inactiveIDs.contains($0.page) }
+      ctx.expect(!wokenActive.isEmpty, "Magic palette flips still wake the active row (proving observation is live)",
+                 "wokenActive=\(wokenActive.count)")
+      ctx.expect(wokenInactive.isEmpty, "Magic palette flips wake zero inactive, unhovered rows",
+                 "wokenInactive=\(wokenInactive.count)")
+    }
   }
+}
+
+@MainActor @Observable private final class ObservationReadBox {
+  var count = 0
+  var other = 0
 }

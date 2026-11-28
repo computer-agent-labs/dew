@@ -211,17 +211,20 @@ final class AgentPermissions {
   }
 
   /// Whether `agent` may read and act on `site` (or use its tools): what the person said before, or asks now and waits.
-  /// `notice` tells the tool what it's waiting for.
+  /// `notice` tells the tool what it's waiting for. `asksPerson` false: only what they said before; where that's nothing,
+  /// closed with no question (Dew Agent's own read after a step, `DewAgentAutomaticRead`).
   func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control, title: String? = nil,
-              thread: UUID? = nil, notice: (String) -> Void) async -> Outcome {
+              thread: UUID? = nil, asksPerson: Bool = true, notice: (String) -> Void) async -> Outcome {
     guard asks else { return .allowed }
     switch store.access(for: agent, site: site, kind: kind) {
     case .allowed: return .allowed
     case .allowedOnce(let id):
+      // An Allow once is for the agent's next command, not a read Dew makes by itself.
+      if !asksPerson { return .closed }
       store.remove(id: id)
       return .allowed
     case .denied: return .denied
-    case .ask: break
+    case .ask: if !asksPerson { return .closed }
     }
     // Commands about the same agent, session and site share a question. Callers with no lasting process are one caller
     // per site to the person: a looping agent whose shell is gone doesn't stack card after card.

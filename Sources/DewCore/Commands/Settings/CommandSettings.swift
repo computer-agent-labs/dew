@@ -57,13 +57,13 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public func sameForAccount(as other: CommandSettings) -> Bool { accountSettings == other.accountSettings }
 
   /// Whether typing in a page's field is shown: the accent ring on the page's card and the top bar's "Currently typing"
-  /// icon. There it tells single keys type rather than run shortcuts. Not in Traditional with single-key shortcuts off
-  /// (2026-11-09): its shortcuts are then ⌘ ones, as in other browsers, plus ⌥ combos. The focus tracking itself
+  /// icon. There it tells single keys type rather than run shortcuts. Not in Classic with single-key shortcuts off:
+  /// its shortcuts are then ⌘ ones, as in other browsers, plus ⌥ combos. The focus tracking itself
   /// still routes keys in every mode.
   public var showsTypingIndicator: Bool { shortcutMappingMode == .modern || enableSingleKeyShortcuts }
 
   /// The "When shortcuts clash" choice that goes with a shortcut style: Modern's single keys come
-  /// before the page outside Focus mode; Traditional routes keys as Chrome does ("Always the website").
+  /// before the page outside Focus mode; Classic routes keys as Chrome does ("Always the website").
   public static func defaultShortcutPreference(for mode: ShortcutMappingMode) -> ShortcutModePreference {
     mode == .modern ? .preferWebsiteInFocusMode : .preferWebsite
   }

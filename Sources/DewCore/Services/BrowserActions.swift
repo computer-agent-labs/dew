@@ -2051,30 +2051,33 @@ public final class BrowserActions {
       ]))
   }
 
-  /// The special "Shared with me" inbox (fixed UUID, 📬, after the regular workspaces, hidden while empty and not
+  /// The special External links inbox (fixed UUID, 📬, after the regular workspaces, hidden while empty and not
   /// current). External links and "open in workspace" defaults land here.
   @discardableResult
   public func ensureSharedWithMe() -> Workspace {
-    if let existing = library.workspaces.first(where: \.isSharedWithMe) { return existing }
-    let ws = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me", icon: "📬")
+    if let existing = library.workspaces.first(where: \.isSharedWithMe) {
+      if existing.title != Workspace.sharedWithMeTitle { existing.title = Workspace.sharedWithMeTitle }
+      return existing
+    }
+    let ws = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: Workspace.sharedWithMeTitle, icon: "📬")
     library.addToWorkspaces(ws)
-    // After Quick, in Dew's own order (`Workspace.specialRank`).
+    // After Junk drawer and Agent hub, in Dew's own order (`Workspace.specialRank`).
     library.syncWorkspaceOrder()
     return ws
   }
 
-  /// Quick (fixed id, ⚡️, the first of Dew's own, on the left of the bottom bar; never hidden): where Q goes, and the pages that don't have a
+  /// Junk drawer (fixed id, ⚡️, the first of Dew's own; never hidden): where Q goes, and the pages that don't have a
   /// home yet (2026-11-16). Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureQuick() -> Workspace { library.ensureQuick() }
 
-  /// Agents (fixed id, the Dew Agent sparkle, the middle of Dew's own; never hidden): where agents' threads are. Personal
-  /// always, never incognito, never archived or deleted.
+  /// Agent hub (fixed id, the Dew Agent sparkle, the middle of Dew's own; never hidden): where agents' threads are.
+  /// Personal always, never incognito, never archived or deleted.
   @discardableResult
   public func ensureAgents() -> Workspace { library.ensureAgents() }
 
-  /// "Move this page out of Quick first": Lock in Quick.
-  public static let moveOutOfQuickFirst = "Move this page out of Quick first."
+  /// "Move this page out of Junk drawer first.": Lock in Junk drawer.
+  public static let moveOutOfQuickFirst = "Move this page out of \(Workspace.quickTitle) first."
 
   /// Ensures there is at least one workspace (first launch / everything deleted).
   @discardableResult

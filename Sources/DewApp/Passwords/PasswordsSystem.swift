@@ -75,7 +75,8 @@ final class PasswordsSystem {
     self.settings = settings
     // Always iCloud-synchronizable; only the data-protection Keychain syncs (the login keychain keeps them on this Mac).
     let store = store ?? (Self.usesTestStore ? InMemoryPasswordStore()
-                                             : KeychainPasswordStore(configuration: .init(synchronizable: { true }, account: account)))
+                                             : KeychainPasswordStore(configuration: .init(accessGroup: SystemKeychain().accessGroup(DewKeychainGroup.shared),
+                                                                                                synchronizable: { true }, account: account)))
     self.controller = PasswordsController(store: store, importedPasswords: settings.importedPasswords)
     commands.passwords = self
     controller.isActive = isBuiltInDefault

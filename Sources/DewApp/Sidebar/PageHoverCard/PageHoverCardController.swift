@@ -124,7 +124,7 @@ final class PageHoverCardController {
   /// Whether `tab`'s row may have a card now.
   private func mayShow(_ tab: BrowserTab, in window: NSWindow) -> Bool {
     let sidebar = app.sidebar
-    guard app.preferences.pagePreviews, NSApp.isActive, !tab.isNewPage, !tab.isApplet, !tab.liveState.pendingDeletion,
+    guard app.preferences.pagePreviews, PanelKeyboard.appIsActive, !tab.isNewPage, !tab.isApplet, !tab.liveState.pendingDeletion,
           sidebar.renamingTabID != tab.id, !sidebar.isDragging, sidebar.peekItemID == nil, app.layout.sidebarVisible else { return false }
     // A page on screen has none: it's right there.
     // That's also the row that says "double-click to rename" (never two hints at once).

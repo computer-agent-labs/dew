@@ -1,5 +1,22 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+@MainActor private final class Transitions { var inFlight = 0 }
+
+@MainActor private final class EnterTransitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
+
+@MainActor private final class Times { var entered = 0.0, exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
+
+@MainActor private final class Entry { var started = false; var ended = false }
+
+@MainActor private final class Exit { var running = false }
+
+@MainActor private final class Became { var browser = 0 }
+
+@MainActor private final class MiniKey { var times: [Double] = [] }
 
 /// Found: ⌃⌘F pressed again while the window was still leaving full screen left it windowed
 /// with the app believing it was in full screen (`AppState.isFullScreen`): no stoplights of its own, the system's shown
@@ -11,7 +28,6 @@ extension UISuites {
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      @MainActor final class Transitions { var inFlight = 0 }
       let transitions = Transitions()
       let center = NotificationCenter.default
       var tokens: [NSObjectProtocol] = []
@@ -73,8 +89,7 @@ extension UISuites {
       let mini = try ctx.unwrap(d.e2eMiniWindow(tabID: id), "mini-window")
       let controller = try ctx.unwrap(mini.windowController as? MiniWindowController, "its controller")
       try await ctx.waitUntil("page shown in the mini-window", timeout: 3) { b.view.window === mini }
-      @MainActor final class Transitions { var inFlight = 0; var willEnter = 0; var didEnter = 0 }
-      let transitions = Transitions()
+      let transitions = EnterTransitions()
       let center = NotificationCenter.default
       var tokens: [NSObjectProtocol] = []
       for (name, delta) in [(NSWindow.willEnterFullScreenNotification, 1), (NSWindow.didEnterFullScreenNotification, -1),
@@ -175,7 +190,6 @@ extension UISuites {
       @MainActor func press() async { await E2EInput.press("f", modifiers: [.control, .command], in: NSApp.keyWindow ?? mini) }
       // When macOS hands the keyboard to the browser window, against the exit's start and end (logged: the keeper's
       // window for taking it back, 1.5 s from the end, is meant to cover it).
-      @MainActor final class Times { var entered = 0.0, exitBegan = 0.0, exitEnded = 0.0, browserKey: [Double] = [] }
       let times = Times()
       let center = NotificationCenter.default
       let timeTokens = [
@@ -327,7 +341,6 @@ extension UISuites {
         closed = w2
         closedController = w2.windowController
         try await ctx.env.ensureForeground(w2)
-        @MainActor final class Entry { var started = false; var ended = false }
         let entry = Entry()
         let center = NotificationCenter.default
         let tokens = [
@@ -459,7 +472,6 @@ extension UISuites {
         app.effects.miniWindows.close(tabID: tabID)
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
-      @MainActor final class Exit { var running = false }
       let exit = Exit()
       let center = NotificationCenter.default
       let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
@@ -488,7 +500,6 @@ extension UISuites {
         let before = key()
         // The key, to the key window as a person's would go: its action makes the browser window key (seen by it becoming
         // key, however briefly: the keeper must not take the keyboard back on the next turn).
-        @MainActor final class Became { var browser = 0 }
         let became = Became()
         let token = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: w, queue: .main) { _ in
           MainActor.assumeIsolated { became.browser += 1 }
@@ -534,7 +545,6 @@ extension UISuites {
       }
       @MainActor func key() -> String { NSApp.keyWindow === mini ? "mini" : NSApp.keyWindow === w ? "browser" : NSApp.keyWindow == nil ? "none" : "other" }
       // Whether the mini-window's exit is still under way when the click lands (logged).
-      @MainActor final class Exit { var running = false }
       let exit = Exit()
       let center = NotificationCenter.default
       let tokens = [center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: mini, queue: .main) { _ in MainActor.assumeIsolated { exit.running = true } },
@@ -565,7 +575,6 @@ extension UISuites {
       let point = try ctx.unwrap(browserPoint(), "a point of the browser window outside the mini-window")
       try await enter()
       let takeBacksBefore = ExitKeyKeeper.takeBacks, notedBefore = ExitKeyKeeper.notedInputs
-      @MainActor final class MiniKey { var times: [Double] = [] }
       let miniKey = MiniKey()
       let miniKeyToken = center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: mini, queue: .main) { _ in
         MainActor.assumeIsolated { miniKey.times.append(ProcessInfo.processInfo.systemUptime) }
@@ -727,6 +736,11 @@ extension UISuites {
       ctx.expect(opened, "\(name): hovering the fig light opens macOS's window menu")
       let bounds = menuWindows().first.flatMap { ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } }
       ctx.log("\(name): the window menu at \(bounds.map { NSStringFromRect($0) } ?? "nil"), the fig light at \(NSStringFromRect(window.convertToScreen(light)))")
+      // macOS leaves Move & Resize and Fill & Arrange out for a window that can't move: the AppKit app's title-bar strip
+      // made it unmovable under the pointer, and the menu showed Full Screen alone (about 50 pt tall; whole, over 200).
+      ctx.expect(window.isMovable, "\(name): over the fig light the window stays movable, so the menu can tile it")
+      ctx.expect((bounds?.height ?? 0) > 120, "\(name): the whole window menu (Move & Resize, Fill & Arrange, Full Screen)",
+                 "menu \(bounds.map { NSStringFromRect($0) } ?? "nil")")
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
       _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
       await E2EInput.hover(to: centre, in: window)
@@ -751,6 +765,32 @@ extension UISuites {
         }
       }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
+      // Out of full screen with the pointer away, no glyph is lit: in full screen the lights are hidden, so the hover the
+      // fig light's click left got no exit, and the AppKit app's glyphs came back lit. Today's draws them in SwiftUI, out
+      // of reach here (its hover ends with the view).
+      window.toggleFullScreen(nil)
+      try await ctx.waitUntil("\(name): out of full screen again", timeout: 8) { !window.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1)
+      let module = String(reflecting: UISuites.self).split(separator: ".").first.map(String.init) ?? ""
+      if NSClassFromString("\(module).TwinRootView") != nil {
+        try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
+          window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
+        }
+        let shown = twinGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
+        ctx.expect(shown.count == 3 && !shown.contains(true), "\(name): out of full screen with the pointer away, the lights' glyphs are off",
+                   "glyphs \(shown)")
+      } else {
+        ctx.log("\(name): today's app: its glyphs are SwiftUI's, not checked here")
+      }
+    }
+
+    /// Whether each of the AppKit app's stoplights shows its glyph, in the group holding the fig light's `button` (its
+    /// `TwinTrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
+    /// floating panel's header stays in it, transparent).
+    @MainActor func twinGlyphsShown(of button: NSView) -> [Bool] {
+      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TwinTrafficLights" })
+      else { return [] }
+      return group.subviews.compactMap { light in Mirror(reflecting: light).children.first { $0.label == "shown" }?.value as? Bool }
     }
 
     s.test("window full screen: the fig light's hover opens the window menu, its click goes full screen, where the title bar has the green button",

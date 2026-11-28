@@ -4,7 +4,14 @@ import DewCore
 /// Tracks the Lazy Search text field so the keyboard pipeline can recognise its field editor.
 @MainActor
 enum CommandBarFieldRegistry {
-  static weak var field: NavigableNSTextField?
+  /// Registered before it takes the keyboard. It takes addresses and searches, never a sign-in: with no content type,
+  /// macOS's AutoFill looked the field over as it took the keyboard, and the first time in a launch its one-time-code
+  /// card came up empty over Lazy Search's results for a frame or two and went again (the first-open flicker;
+  /// `SPRoundedWindow` via `NSAutoFillHeuristicController`, traced on two test Macs, 2026-11-27). As an address
+  /// field, AutoFill makes no card.
+  static weak var field: NavigableNSTextField? {
+    didSet { field?.contentType = .URL }
+  }
   /// The field of the presentation (`ModalCenter.modalID`) took the keyboard (`KeyboardMonitor` hands it the keys typed
   /// while the bar was opening).
   static var fieldTookKeyboard: ((_ session: UUID?) -> Void)?

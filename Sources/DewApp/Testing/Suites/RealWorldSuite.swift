@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -506,15 +509,15 @@ final class RealWorldSuites: E2ESuiteProvider {
         ctx.expect(ms.count >= 20, "command bar answered keystrokes", "\(ms.count)")
       }
 
-      // ⌘T with a letter queued right behind it (what a busy app sees), from the shown page: when the bar's field had the
-      // keyboard, when that letter was in it, when the run loop first reached a Core Animation commit point with the card
-      // laid out, all from the key's event time; then ⌘T alone: the empty card's commit point, and when the card's region
-      // of the window first showed it as the window server has it ("on_screen", captures from a background thread).
-      // Three variants, alternating: the field focusing itself on SwiftUI's next pass ("layout_later"), ⌘T's handler
-      // laying the card out and focusing its field ("layout_now"), both hiding the page left behind in the handler; and
-      // layout_now with that hide after the window's first commit ("hide_after"); the safety net's holding and Modern's
-      // reserved ⌘T stay on in all. Last, a frame strip of ⌘T in layout_now and hide_after (Traditional; not in private
-      // runs).
+      // ⌘T with a letter queued right behind it (what a busy app sees), from the shown page: when the bar's field had
+      // the keyboard, when that letter was in it, when the run loop first reached a Core Animation commit point with
+      // the card laid out, all from the key's event time; then ⌘T alone: the empty card's commit point, and when the
+      // card's region of the window first showed it as the window server has it ("on_screen", captures from a
+      // background thread). Three variants, alternating: the field focusing itself on the next layout pass
+      // ("layout_later"), ⌘T's handler laying the card out and focusing its field ("layout_now"), both hiding the page
+      // left behind in the handler; and layout_now with that hide after the window's first commit ("hide_after"); the
+      // safety net's holding and Modern's reserved ⌘T stay on in all. Last, a frame strip of ⌘T in layout_now and
+      // hide_after (Classic; not in private runs).
       s.test(real ? "command bar: ⌘T → field has the keyboard → first letter → commit point, with the real profile"
                    : "command bar: ⌘T → field has the keyboard → first letter → commit point, 1,131 open pages", timeout: 300,
              requires: shell.union([.commandDriver])) { ctx in
@@ -546,7 +549,7 @@ final class RealWorldSuites: E2ESuiteProvider {
         if !E2ECapture.isAvailable { ctx.log("no window captures: on_screen isn't measured") }
         await E2EInput.press(.escape, in: w)
         _ = await ctx.poll(timeout: 2) { !c.e2eIsCommandBarOpen }
-        for mapping in [ShortcutMappingMode.traditional, .modern] {
+        for mapping in [ShortcutMappingMode.classic, .modern] {
           system.env.setMappingMode(mapping)
           var samples: [String: [Double]] = [:]
           var notDirect = 0, failed: [String] = []
@@ -617,7 +620,7 @@ final class RealWorldSuites: E2ESuiteProvider {
 
         // Frame strips: the whole window as the window server had it, ⌘T to 200 ms.
         guard !E2EPrivacy.enabled else { return }
-        system.env.setMappingMode(.traditional)
+        system.env.setMappingMode(.classic)
         for variant in ["layout_now", "hide_after"] {
           setVariant(variant)
           await d.e2eSelectTab(id: page)

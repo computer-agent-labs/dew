@@ -21,7 +21,15 @@ public extension NSWindow {
 @MainActor
 public final class MaxGlassRimView: NSView {
   /// The glass's outline in this view's bounds (top-left, as the twin's flipped views draw it). nil: no line.
-  public var shape: ((CGRect) -> CGPath)? { didSet { needsLayout = true } }
+  public var shape: ((CGRect) -> CGPath)? { didSet { shapeChanged = true; needsLayout = true } }
+  private var shapeChanged = true
+  private struct LaidOut: Equatable {
+    var bounds: CGRect
+    var scale: CGFloat
+    var dark: Bool
+    var drawn: Bool
+  }
+  private var laidOut: LaidOut?
 
   private let line = CAShapeLayer()
   private let clip = CAShapeLayer()
@@ -67,23 +75,43 @@ public final class MaxGlassRimView: NSView {
 
   public override func layout() {
     super.layout()
+    let hasShape = shape != nil
+    guard drawn, hasShape, bounds.width > 0, bounds.height > 0 else {
+      if !line.isHidden || laidOut?.drawn != false {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        line.isHidden = true
+        CATransaction.commit()
+        laidOut = LaidOut(bounds: bounds, scale: 0, dark: false, drawn: false)
+      }
+      shapeChanged = false
+      return
+    }
+    let scale = window?.backingScaleFactor ?? 2
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let key = LaidOut(bounds: bounds, scale: scale, dark: dark, drawn: true)
+    guard shapeChanged || laidOut != key else { return }
+    let geometryChanged = shapeChanged || laidOut?.bounds != bounds || laidOut?.drawn != true
+    let strokeChanged = laidOut?.dark != dark || laidOut?.drawn != true
+    let widthChanged = laidOut?.scale != scale || laidOut?.drawn != true
+    shapeChanged = false
+    laidOut = key
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    guard drawn, let shape, bounds.width > 0, bounds.height > 0 else {
-      line.isHidden = true
-      return
-    }
     line.isHidden = false
-    let path = shape(bounds)
-    line.frame = bounds
-    clip.frame = bounds
-    line.path = path
-    clip.path = path
-    line.lineWidth = MaxGlassRim.lineWidth(displayScale: window?.backingScaleFactor ?? 2)
-    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    let (white, alpha) = MaxGlassRim.colour(dark: dark)
-    line.strokeColor = CGColor(gray: white, alpha: alpha)
+    if geometryChanged, let shape {
+      let path = shape(bounds)
+      line.frame = bounds
+      clip.frame = bounds
+      line.path = path
+      clip.path = path
+    }
+    if widthChanged { line.lineWidth = MaxGlassRim.lineWidth(displayScale: scale) }
+    if strokeChanged {
+      let (white, alpha) = MaxGlassRim.colour(dark: dark)
+      line.strokeColor = CGColor(gray: white, alpha: alpha)
+    }
   }
 }
 

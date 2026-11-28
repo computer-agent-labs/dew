@@ -73,7 +73,7 @@ final class CommandHoldMonitor {
   var workspaceHoldModifier: NSEvent.ModifierFlags? {
     guard let shortcuts = app.commandSystem?.env.shortcuts else { return .command }
     let mapping = shortcuts.appMapping
-    let candidates: [ShortcutModifiers] = shortcuts.mappingMode == .traditional ? [.control, .command] : [.command, .control]
+    let candidates: [ShortcutModifiers] = shortcuts.mappingMode == .classic ? [.control, .command] : [.command, .control]
     for mod in candidates {
       let hasAny = (0..<9).contains { index in
         (mapping[.goToWorkspace(index)] ?? []).contains { $0.modifiers == mod && $0.key.character == Character("\(index + 1)") }
