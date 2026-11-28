@@ -19,7 +19,7 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  // Pointer action: top-bar-drag
+  // Pointer action: top-bar-drag, empty-chrome-click
   override func mouseDown(with event: NSEvent) {
     guard let window else { return }
     // Pointer action: top-bar-drag
@@ -27,8 +27,14 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
       window.zoom(nil)
       return
     }
-    window.makeFirstResponder(nil)
+    // Modern: a click (not a drag) on the empty strip leaves the page's field (`EmptyChromeClick`). With the page holding
+    // the keyboard it keeps it; a Dew field that had it (a rename) ends, and the keyboard goes home (`KeyboardHome`).
+    // Classic: the page gets the keyboard back with its caret where it was.
+    let leaves = EmptyChromeClick.leavesField(in: window)
+    if !(leaves && EmptyChromeClick.pageHasKeyboard(in: window)) { window.makeFirstResponder(nil) }
+    let origin = window.frame.origin
     window.performDrag(with: event)
+    if leaves, window.frame.origin == origin { EmptyChromeClick.clicked(in: window) }
   }
 
   // Pointer action: top-bar-menu

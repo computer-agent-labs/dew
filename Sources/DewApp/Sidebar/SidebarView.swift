@@ -201,6 +201,8 @@ struct SidebarView: View {
     .padding(.top, 1)
     .coordinateSpace(name: WorkspaceRowSpace.name)
     .background { WorkspaceSidebarAnchor(controller: app.workspaceRow) }
+    // The sidebar's own space, behind its parts: a click there is on empty chrome (`EmptyChromeClick`).
+    .background { EmptyChromeClickArea() }
     .overlay(alignment: .topLeading) {
       // Its own view: the row opening or closing re-renders only it, not the sidebar.
       if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
@@ -761,4 +763,10 @@ private struct WorkspaceRowPlacement: View {
       .padding(.leading, frame.minX)
       .padding(.top, frame.minY)
   }
+}
+
+/// `EmptyChromeClickNSView` behind SwiftUI: a click past every control drawn over it is on empty chrome.
+private struct EmptyChromeClickArea: NSViewRepresentable {
+  func makeNSView(context: Context) -> EmptyChromeClickNSView { EmptyChromeClickNSView() }
+  func updateNSView(_ view: EmptyChromeClickNSView, context: Context) {}
 }

@@ -244,9 +244,9 @@ public final class PreviewCommandContext: CommandContext {
   public func showDevTools(_ tabID: UUID) { record("showDevTools(\(tabID))") }
   public func startAgentPick(_ tabID: UUID) { record("startAgentPick(\(tabID))") }
   public func printPage(_ tabID: UUID) { record("printPage(\(tabID))") }
-  public func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
+  public func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     scripts.append((tabID, script))
-    record("evaluatePageScript(\(tabID),mainFrameOnly:\(mainFrameOnly))")
+    record("runPageFocusScript(\(tabID),mainFrameOnly:\(mainFrameOnly))")
   }
 
   // MARK: Workspaces

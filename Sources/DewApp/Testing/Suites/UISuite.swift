@@ -1195,6 +1195,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
       addPromptFocusTests(s)
       addKeyboardHomeTests(s)
+      addLeavePageFieldTests(s)
 
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)

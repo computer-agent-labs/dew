@@ -210,6 +210,8 @@ public enum PasswordsPageScript {
     var boxes = codeBoxes(el, code.length);
     if (boxes.length === 1) setValue(el, code);
     else boxes.forEach(function (b, i) { setValue(b, code.charAt(i)); });
+    // As the password's: a firm leave's hold doesn't keep Dew's own fill out of the box.
+    if (window.__dewFieldHold) window.__dewFieldHold.endAll();
     boxes[boxes.length - 1].focus();
     listShowing = false; highlighted = false;
     return boxes;
@@ -378,6 +380,8 @@ public enum PasswordsPageScript {
     var useCode = !!(codeEl && typeof code === 'string' && kind !== 'phone' && kind !== 'email' && sendCheck(pass || user).ok);
     var filledUser = !!(user && typeof username === 'string'), filledPass = !!(pass && typeof password === 'string');
     if (filledUser) setValue(user, username);
+    // A firm leave's hold (`PageFocusScripts.leaveField`) doesn't keep Dew's own fill out of the field.
+    if ((filledPass || user) && window.__dewFieldHold) window.__dewFieldHold.endAll();
     if (filledPass) { setValue(pass, password); pass.focus(); } else if (user) { user.focus(); }
     if (useCode) fillCode(code, codeEl);
     listShowing = false; highlighted = false;

@@ -735,6 +735,15 @@ final class TwinSidebar: NSView {
   // Pointer action: none — notes the pointer is over the sidebar
   override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
 
+  /// A click on the sidebar's own space (its margins, between its parts; a control or the list takes its own): empty
+  /// chrome, which under Modern leaves the page's field (`EmptyChromeClick`; today's `EmptyChromeClickNSView`).
+  // Pointer action: empty-chrome-click
+  override func mouseDown(with event: NSEvent) {
+    // Pointer action: empty-chrome-click
+    guard event.clickCount == 1, let window else { return super.mouseDown(with: event) }
+    EmptyChromeClick.clicked(in: window)
+  }
+
   /// `onDisappear`: the window's sidebar gone, it has no frame.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()

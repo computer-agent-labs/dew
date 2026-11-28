@@ -141,8 +141,8 @@ public protocol CommandContext: AnyObject {
   /// "Send to agent": picking mode over the page.
   func startAgentPick(_ tabID: UUID)
   func printPage(_ tabID: UUID)
-  /// Run page JavaScript in the tab's focused frames (`mainFrameOnly` for Google Docs/Sheets).
-  func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool)
+  /// Runs a keyboard-focus script (`PageFocusScripts`) in the tab's page: every frame, or its main frame alone.
+  func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool)
 
   // MARK: - Actions: workspaces
 

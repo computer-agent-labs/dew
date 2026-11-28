@@ -28,6 +28,17 @@ final class TabListNSTableView: NSTableView {
     return super.menu(for: event)
   }
 
+  /// A click where there's no page, folder, divider or button (no row, a drop area, the lock line): empty chrome, which
+  /// under Modern leaves the page's field (`EmptyChromeClick`) once the table's own tracking is done.
+  // Pointer action: empty-chrome-click
+  override func mouseDown(with event: NSEvent) {
+    let index = row(at: convert(event.locationInWindow, from: nil))
+    // Pointer action: empty-chrome-click
+    let blank = event.clickCount == 1 && (delegate as? TabListController)?.isBlankSpace(row: index, in: self) == true
+    super.mouseDown(with: event)
+    if blank, let window { EmptyChromeClick.clicked(in: window) }
+  }
+
   /// Row updates re-apply the table's size, often unchanged. AppKit then still tells every descendant that its
   /// geometry in the window changed, so an unchanged size stops here.
   override func setFrameSize(_ newSize: NSSize) {
@@ -3222,6 +3233,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   // MARK: Empty space
 
+  /// Row `index` of `table` (or none, -1) takes no click of its own: no row, a drop area or the lock line. A click there
+  /// is on empty chrome (`EmptyChromeClick`); a section's label, the actions row and the New Page row are controls.
+  func isBlankSpace(row index: Int, in table: NSTableView) -> Bool {
+    guard let listRow = row(index, in: table) else { return true }
+    switch listRow.kind {
+    case .lockDropArea, .sideLockLine, .emptyDropArea: return true
+    default: return false
+    }
+  }
+
   /// Row `index` of `table` (or none, -1) is no page, folder or divider: right-clicking it is on the list's empty space.
   func isEmptySpace(row index: Int, in table: NSTableView) -> Bool {
     guard let listRow = row(index, in: table) else { return true }
@@ -3835,6 +3856,14 @@ final class TabListClipView: NSClipView {
       return controller.emptySpaceMenu()
     }
     return super.menu(for: event)
+  }
+
+  /// Under the last row: empty chrome (`EmptyChromeClick`).
+  // Pointer action: empty-chrome-click
+  override func mouseDown(with event: NSEvent) {
+    // Pointer action: empty-chrome-click
+    guard event.clickCount == 1, let window else { return super.mouseDown(with: event) }
+    EmptyChromeClick.clicked(in: window)
   }
 }
 

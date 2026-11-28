@@ -429,11 +429,11 @@ extension AppState: CommandContext {
     return findTab(tabID).flatMap { runtime.browser(for: $0) }
   }
 
-  func evaluatePageScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
+  func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {
     guard let browser = findTab(tabID).flatMap({ runtime.browser(for: $0) }) ?? popupModalBrowser(id: tabID) else { return }
     // Never in what's under an error card or a certificate warning (another site's page, on WebKit).
     guard runtime.errorCard(shownBy: browser) == nil else { return }
-    Task { @MainActor in _ = try? await browser.evaluateJavaScript(script, userGesture: true) }
+    browser.runFocusScript(script, mainFrameOnly: mainFrameOnly)
   }
 
   // MARK: Actions: workspaces

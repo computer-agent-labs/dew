@@ -802,6 +802,11 @@ public struct PageCapabilities: Sendable, Equatable {
   /// session / V8 Inspector. Default implementation falls back to `evaluateJavaScript(PageTextScript.pageText)`.
   func sampleLanguageText() async -> String?
 
+  /// Runs a keyboard-focus script (`PageFocusScripts`) in the page's own world: the main frame, and unless
+  /// `mainFrameOnly` every frame the engine can reach (cross-site ones too), where a field may have the focus. Fire and
+  /// forget; a page's Content Security Policy has nothing to refuse.
+  func runFocusScript(_ script: String, mainFrameOnly: Bool)
+
   /// Runs `script` in the page's main world of each frame whose URL `match` accepts (cross-site frames too), sent to
   /// each such frame alone: the main frame's scripts never see what goes to another frame. Fire and forget; how many
   /// frames it went to (0 for engines without frames).

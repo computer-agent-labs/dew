@@ -172,6 +172,11 @@ public extension BrowserHandle {
   func rendererProcessIDs() async -> [Int32] { [] }
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int { 0 }
+  /// Every frame `runScript` reaches (the main frame among them), else the main frame alone.
+  func runFocusScript(_ script: String, mainFrameOnly: Bool) {
+    if !mainFrameOnly, runScript(script, inFramesWhere: { _ in true }) > 0 { return }
+    Task { @MainActor in _ = try? await evaluateJavaScript(script, userGesture: true) }
+  }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
