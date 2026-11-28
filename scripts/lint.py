@@ -358,6 +358,38 @@ def test_switches(rel, lines):
     return found
 
 
+# A glass that works out its own way up: `MaxGlassView` cut its free path once by counting flipped
+# layers up to the window, before the window had them, and the + menu's glass lay upside down for good (0.0.156). The
+# AppKit app cuts a tipped or free shape with a flipped layer-backed host's `layer.mask` and the path as it is.
+GLASS_GUESS = re.compile(r"\bliesTopDown\b|\bMaxGlassOutline\.mask\b|\boutline\s*=\s*\.path\b")
+FLIP_READ = re.compile(r"\bisGeometryFlipped\b(?!\s*=[^=])")
+FLIP_READ_SCOPE = ("DewTwinCore/MaxGlass/", "DewTwin/Support/DewPopover+Twin.swift")
+# A popover's colour painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
+POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundColor|masksToBounds)\s*=[^=]")
+
+
+def glass_cuts(rel, lines):
+    """In the AppKit app: a glass cut by a guessed way up, a read of a layer's flip where glass and popovers are cut,
+    or a popover's colour painted on its frame by the content."""
+    if not (rel.startswith("DewTwin/") or rel.startswith("DewTwinCore/")):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        if GLASS_GUESS.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a glass cut by working out its own way up: cut a tipped or "
+                          "free shape with a flipped layer-backed host's `layer.mask` and its top-down path as it is "
+                          "(DewPopoverFrameView's glassHost, HintCardView's glassClip)"))
+        if rel.startswith(FLIP_READ_SCOPE) and FLIP_READ.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a read of `isGeometryFlipped` where glass and popovers are "
+                          "cut: AppKit resets a hosted layer's flag under a flipped view and a layer's chain isn't whole "
+                          "before its window takes it in; don't decide a cut from it"))
+        if rel != "DewTwin/Support/DewPopover+Twin.swift" and POPOVER_PAINT.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a popover's colour painted by its content: name its rule "
+                          "with `DewPopoverFill.paint` (the popover paints it)"))
+    return found
+
+
 def harness_depth(rel):
     """A harness file deeper than Release's excludes reach: it would ship."""
     root = next((r for r in HARNESS_ROOTS if rel.startswith(r)), None)
@@ -442,6 +474,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += harness_local_types(rel, lines)
         findings += harness_import(rel, lines)
         findings += animated_panel_writes(rel, lines)
+        findings += glass_cuts(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found

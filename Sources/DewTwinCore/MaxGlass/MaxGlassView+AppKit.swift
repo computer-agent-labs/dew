@@ -6,15 +6,19 @@
 import AppKit
 import QuartzCore
 
-/// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
+/// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass).
+///
+/// The twin has no free-path cut (SwiftUI's `.path(AnyShape)`): a glass cut by its own path mask had to work out which
+/// way was up from its layer chain, and a glass laid out before its window took that chain in cut itself upside down for
+/// good (the + menu's popover, 0.0.156). A tipped or free shape is a `.rect(radius: 0, continuous: false)` glass inside a
+/// flipped layer-backed host whose `layer.mask` takes the shape's top-down path as it is (`DewPopoverFrameView`,
+/// `HintCardView`, the folder peek). `make lint` keeps it so.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)
   case capsule
   case circle
-  /// The twin: a free path for the glass's bounds (SwiftUI's `AnyShape` there).
-  case path(@MainActor (CGRect) -> CGPath)
 
-  /// Whether `other` cuts the same way (a free path never counts as the same: it's rare and can't be compared).
+  /// Whether `other` cuts the same way.
   public func sameCut(as other: MaxGlassOutline) -> Bool {
     switch (self, other) {
     case let (.rect(a, c), .rect(b, d)): a == b && c == d
@@ -23,38 +27,13 @@ public enum MaxGlassOutline {
     }
   }
 
-  /// The corner radius and curve for a box of `size` (none for a free path: that one takes a mask).
+  /// The corner radius and curve for a box of `size`.
   public func corner(in size: CGSize) -> (CGFloat, CALayerCornerCurve) {
     switch self {
     case let .rect(radius, continuous): (radius, continuous ? .continuous : .circular)
     case .capsule: (min(size.width, size.height) / 2, .continuous)
     case .circle: (min(size.width, size.height) / 2, .circular)
-    case .path: (0, .circular)
     }
-  }
-
-  /// A free path's cut for the hosted layer `layer` of a flipped view (`MaxGlassView`, `MaxGlassMaterialView`): `path`
-  /// laid out top-left based (the twin's closure, as SwiftUI gives a shape), then turned the way `layer`'s sublayers really lie. Whether they lie
-  /// top-down isn't the layer's own `isGeometryFlipped` but the count of flips from it up to the window (`liesTopDown`):
-  /// AppKit flips the layers of the views above it as it pleases. Both views cut the same way here (one flipped
-  /// the path and the other didn't, so a shape that differs top to bottom came out upside down in one of them). Laid out
-  /// again when the view moves to another superview.
-  @MainActor public static func mask(_ path: CGPath, in bounds: CGRect, for layer: CALayer) -> CGPath {
-    guard !liesTopDown(layer) else { return path }
-    var flip = CGAffineTransform(translationX: 0, y: bounds.minY + bounds.maxY).scaledBy(x: 1, y: -1)
-    return path.copy(using: &flip) ?? path
-  }
-
-  /// Whether `layer`'s sublayers (and its mask) lie top-down on screen: an odd number of flipped layers from it up to
-  /// the top of its tree, which the window draws bottom-up (Core Animation's own way on the Mac).
-  public static func liesTopDown(_ layer: CALayer) -> Bool {
-    var flipped = false
-    var next: CALayer? = layer
-    while let current = next {
-      if current.isGeometryFlipped { flipped.toggle() }
-      next = current.superlayer
-    }
-    return flipped
   }
 }
 
@@ -144,7 +123,6 @@ public final class MaxGlassView: NSView {
   /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
-  private var shapeMask: CAShapeLayer?
   /// Our flat colour in place of the glass (`MaxGlassRecipe.drawsFlat`: Reduce Transparency, or no private classes).
   private var reduceTransparency = MaxGlassRecipe.drawsFlat
 
@@ -153,7 +131,7 @@ public final class MaxGlassView: NSView {
     // A layer-hosting view: its layer is set before wantsLayer, and AppKit never draws into it.
     layer = root
     wantsLayer = true
-    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (a free path's cut: `MaxGlassOutline.mask`)
+    root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself
     root.addSublayer(backdrop)
     if let tail {
       tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
@@ -216,16 +194,8 @@ public final class MaxGlassView: NSView {
     }
   }
 
-  /// Under another superview or in another window the layers above may flip otherwise (a host laid out before it went
-  /// in its window counted a shorter chain): a free path's cut is laid out again (`MaxGlassOutline.mask`).
-  public override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    if case .path = outline { cutChanged = true; needsLayout = true }
-  }
-
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if case .path = outline { cutChanged = true; needsLayout = true }
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
@@ -263,13 +233,6 @@ public final class MaxGlassView: NSView {
     case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
     case .capsule: cut(radius: min(bounds.width, bounds.height) / 2, curve: .continuous)
     case .circle: cut(radius: min(bounds.width, bounds.height) / 2, curve: .circular)
-    case let .path(shape):
-      root.cornerRadius = 0
-      root.masksToBounds = false
-      let mask = shapeMask ?? CAShapeLayer()
-      mask.frame = bounds
-      mask.path = MaxGlassOutline.mask(shape(bounds), in: bounds, for: root)
-      if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
     updateEnabled(transaction: false)
   }
@@ -284,7 +247,6 @@ public final class MaxGlassView: NSView {
   }
 
   private func cut(radius: CGFloat, curve: CALayerCornerCurve) {
-    if shapeMask != nil { root.mask = nil; shapeMask = nil }
     root.cornerRadius = radius
     root.cornerCurve = curve
     root.masksToBounds = true

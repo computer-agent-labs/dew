@@ -1253,7 +1253,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     /// background at the frame's glass fill under it, over the tip too. Without it the twin's bubble was bare glass, its
     /// window all but clear (alpha 11 in a capture of its window, today's 141).
     private func frost() {
-      if LiquidGlass.isAvailable { TwinPopoverFill.frost(app.palette, under: self) }
+      DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(app.palette), under: self)
     }
 
     override var fittingSize: NSSize {

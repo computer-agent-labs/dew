@@ -178,6 +178,29 @@ class LintTests(unittest.TestCase):
                                                          'case "use-mock-keychain": o.k = true\n'
                                                          'case TestLaunch.Parsed.suite: o.s = value\n'), [])
 
+    def test_a_glass_that_works_out_its_way_up_or_a_content_painting_its_popover_fails(self):
+        # The + menu's glass in 0.0.156.
+        for code in ("glass.outline = .path { rect in shape.path(in: rect) }", "let up = MaxGlassOutline.liesTopDown(layer)",
+                     "mask.path = MaxGlassOutline.mask(path, in: bounds, for: root)",
+                     "frameView.layer?.backgroundColor = color", "content.superview?.layer?.masksToBounds = false"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewTwin/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_flip_read_where_glass_and_popovers_are_cut_fails(self):
+        code = "if root.isGeometryFlipped { flip() }"
+        for rel in ("DewTwinCore/MaxGlass/A.swift", "DewTwin/Support/DewPopover+Twin.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+                os.remove(os.path.join(self.root, "Sources", rel))
+
+    def test_a_flip_set_a_flip_read_elsewhere_or_the_popover_painting_itself_is_fine(self):
+        self.assertEqual(self.findings("DewTwinCore/MaxGlass/A.swift", "enum A {\n  root.isGeometryFlipped = true\n"
+                                       "  // liesTopDown was here\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Support/DewPopover+Twin.swift",
+                                       "enum A {\n  clip.superview?.layer?.backgroundColor = nil\n}\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "enum A {\n  frameView.layer?.backgroundColor = c\n}\n"), [])
+
     def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
         # Every harness file lives in Testing/: one left elsewhere fails like product code.
         code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")'

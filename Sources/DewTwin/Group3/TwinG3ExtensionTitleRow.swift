@@ -924,10 +924,9 @@ final class TwinExtensionPillOverflowList: NSView {
 
   override func layout() {
     super.layout()
-    // `popoverFill(theme.background)`: on the popover's frame view, so it covers the arrow too.
-    let fill = LiquidGlass.isAvailable
-      ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
-    TwinPopoverFill.apply(fill, to: self)
+    // `popoverFill(theme.background)`: the popover's own colour, over the arrow too; none before macOS 26.
+    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(colors), under: self,
+                         appearance: effectiveAppearance)
     oldSurface?.frame = bounds
     oldSurface?.needsLayout = true
     let tile = TwinPinnedExtensionsSection.tile
@@ -1150,9 +1149,8 @@ final class TwinNewExtensionPopover: NSView {
     // `popoverFill(theme.background)`: the theme's background at the frame's glass fill on the popover's frame view (the
     // bubble's clip), so it covers the arrow too, as Workspace Settings' does; on this view alone the arrow was left
     // empty (an outline only).
-    let fill = LiquidGlass.isAvailable
-      ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
-    TwinPopoverFill.apply(fill, to: self)
+    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: false), DewPopoverFill.Colors(colors), under: self,
+                         appearance: effectiveAppearance)
     oldSurface?.frame = bounds
     oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)

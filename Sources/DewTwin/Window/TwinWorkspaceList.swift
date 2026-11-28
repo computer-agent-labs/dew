@@ -4,8 +4,8 @@ import DewCore
 /// A link's ⌄ list in its mini-window (Window/MiniWindowWorkspaceList+SwiftUI.swift's `OpenInWorkspaceList`, in AppKit),
 /// 300 × 290 in its popover: a search field (28 pt, "Workspace…"), the page's workspace first ("– default"), then every
 /// other one it can move to (32 pt rows); hovering a row shows "Go" ("Save and Go" with "Remember for <site>" on).
-/// Typing filters it and lights the first row, ↩ goes there, Esc cancels. The popover's fill is the theme's background
-/// at the frame's glass fill.
+/// Typing filters it and lights the first row, ↩ goes there, Esc cancels. The popover's colour is the theme's background
+/// at the frame's glass fill (`DewPopoverFill`).
 @MainActor
 final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private typealias M = WorkspaceListMetrics
@@ -14,7 +14,6 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private let session: WorkspaceListSession
   private let go: (Workspace, Bool) -> Void
   private let cancel: () -> Void
-  private let fill = TwinStillLayer()
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
@@ -55,7 +54,6 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     lastReset = session.scrollResetRequest
     super.init(frame: NSRect(origin: .zero, size: M.contentSize))
     wantsLayer = true
-    layer?.addSublayer(fill)
     // The magnifying glass: drawn in layout, in its appearance (`TwinSymbols`).
     layer?.addSublayer(glass)
     field.isBordered = false
@@ -136,6 +134,9 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyThemeAppearance()
+    // Laid out once at `prepare`, outside any popover, inside a plain container: in the popover now, its colour
+    // (`DewPopoverFill.paint`, from `layout`) reaches it only from a layout here, before its first frame.
+    needsLayout = true
   }
 
   private func update() {
@@ -188,13 +189,12 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let dark = ColorMath.isDark(appearance)
-    // `popoverFill`: the theme's background at the frame's glass fill, past the popover's edges.
-    fill.frame = bounds.insetBy(dx: -60, dy: -60)
+    // `popoverFill`: the theme's background at the frame's glass fill, the popover's own colour over the arrow too.
     let listed = listed
-    let opacity: Double
-    if #available(macOS 26, *) { opacity = dark ? listed.fillOpacity.dark : listed.fillOpacity.light } else { opacity = 1 }
-    fill.backgroundColor = listed.background.opacity(opacity).cgColor(in: appearance)
+    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true),
+                         DewPopoverFill.Colors(background: listed.background, light: listed.fillOpacity.light,
+                                               dark: listed.fillOpacity.dark),
+                         under: self, appearance: appearance)
     let inner = bounds.insetBy(dx: M.inset, dy: M.inset)
     var y = inner.minY
     // The search row: the glass (secondary), 6 pt, the field; 10 pt in.

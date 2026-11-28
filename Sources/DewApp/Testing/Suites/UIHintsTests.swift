@@ -2662,6 +2662,59 @@ extension UISuites {
       }
     }
 
+    // The Create tip's card at the sidebar's "+", then the + menu opened under it, composed as on screen, in each popover
+    // capture look (`DEW_E2E_POPOVER_LOOKS`): the card's glass and the menu's glass side by side, for the popover glass
+    // before/after diffs.
+    s.test("tips-create-menu: the Create tip's card, then the + menu opened under it",
+           timeout: 300, requires: [.shellDriver, .fixtures, .captures, .foreground]) { ctx in
+      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      let (d, w) = try await ctx.shell()
+      let (app, hints) = try tips(ctx)
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup {
+        hints.showForScenario(card: nil)
+        app.setBoolPreference(.classicSidebar, wasClassic)
+      }
+      app.setBoolPreference(.classicSidebar, false)
+      try workspaceRowOn(ctx, app)
+      let tree = try await ctx.workspace(d, "Create tip", tree: [("a", [])])
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      try await ctx.env.ensureForeground(w)
+      let looks = PopoverGlassLooks(ctx, app, d, home: ws)
+      @MainActor func menuWindow() -> NSWindow? {
+        NSApp.windows.first { $0 !== w && $0.isVisible && E2EViewFrames.frame("sidebar.createMenu", in: $0) != nil }
+      }
+      var tok = 9000
+      for style in PopoverGlassLook.selected(incognito: false) {
+        try await looks.apply(style)
+        tok += 1
+        let name = "tips-create-menu-\(style.name)"
+        let model = try ctx.unwrap(hints.cardModel(.sidebarCreate, token: tok, window: w.windowNumber), "\(name): the Create tip's card")
+        hints.showForScenario(card: model)
+        let shown = await ctx.poll(timeout: 3) { cardPanel(w) != nil }
+        ctx.expect(shown, "\(name): the Create tip's card shows")
+        await ctx.sleep(0.45)
+        filmCapture(ctx, w, "\(name)-card")
+        let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+        await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("\(name): the + menu opens", timeout: 3) { menuWindow() != nil }
+        let menu = try ctx.unwrap(menuWindow(), "the + menu's window")
+        await ctx.sleep(0.45)
+        let windows = [menu] + [cardPanel(w)].compactMap { $0 } + [w]
+        if let both = PopoverGlassProbe.composite(windows, always: true), let png = E2ECapture.pngData(both) {
+          _ = ctx.attach(png, name: E2EContext.slug("\(name)-menu") + ".png")
+        } else {
+          ctx.log("\(name): no composite of the menu over the card here")
+        }
+        _ = ctx.capture(menu, "popover-\(name)-menu")
+        await E2EInput.press(.escape, in: menu)
+        try await ctx.waitUntil("\(name): Esc closes the + menu", timeout: 3) { menuWindow() == nil }
+        hints.showForScenario(card: nil)
+        _ = await ctx.poll(timeout: 2) { cardPanel(w) == nil }
+      }
+    }
+
     s.test("tips-gallery: every tip captured in light and dark", timeout: 240, requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let (app, hints) = try tips(ctx)
