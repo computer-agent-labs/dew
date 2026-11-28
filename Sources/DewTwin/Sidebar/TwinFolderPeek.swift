@@ -632,7 +632,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     let fh = field.intrinsicContentSize.height
     field.frame = CGRect(x: glassGlyph.frame.maxX + 7, y: (38 - fh) / 2, width: bounds.width - 12 - glassGlyph.frame.maxX - 7, height: fh)
     divider.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 1 / max(1, window?.backingScaleFactor ?? 2))
-    divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.6).cgColor(in: appearance)
+    divider.backgroundColor = NSColor.separatorColor.opacity(0.6).cgColor(in: appearance)
     let top: CGFloat = 39
     scroll.frame = CGRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
     var y: CGFloat = 6

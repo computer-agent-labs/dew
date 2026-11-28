@@ -421,6 +421,8 @@ final class TwinWorkspaceColumn: NSView {
 
   /// One workspace's tile.
   final class Tile: NSView {
+    /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+    override func isAccessibilityEnabled() -> Bool { true }
     private let app: AppState
     let workspace: Workspace
     private let fill = TwinStillLayer()
@@ -886,7 +888,7 @@ final class TwinWorkspaceColumn: NSView {
     /// dragged workspace: a tile picked up and put back switched there).
     private var pickedUp = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-      activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+      activatingPress = TwinActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
       return true
     }
     // Pointer action: workspace-drag
@@ -965,6 +967,8 @@ final class TwinWorkspaceColumn: NSView {
 /// The "+" tile (Rows/WorkspaceViews.swift's `WorkspaceCreateButtonView`).
 @MainActor
 final class NewWorkspaceTile: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   var action: (() -> Void)?
   /// Called as the pointer first comes onto it (a tooltip made on first hover), then dropped.
   var onFirstHover: ((NSEvent) -> Void)?
@@ -1070,6 +1074,18 @@ final class NewWorkspaceTile: NSView {
       inkAlpha = resolved.alphaComponent
       color = resolved.withAlphaComponent(1)
     }
+    let scale = window?.backingScaleFactor ?? 2
+    // The symbol's own outline and frame (`TwinSymbols`; `.title` small is 18 pt at medium scale: AppKit's image for
+    // both is 19 × 19): AppKit's 22 pt small image came out 19 × 18 in some launches, its "+" a pixel shorter.
+    if let symbol = TwinSymbols.image("plus", pointSize: 18, weight: shown.pulse ? .semibold : .medium, color: color,
+                                      appearance: appearance, scale: scale), symbol.isLayered {
+      symbol.apply(to: glyph)
+      glyph.contentsScale = scale
+      glyph.frame = TwinPixel.centred(symbol.size, on: CGPoint(x: bounds.midX, y: bounds.midY), scale: scale)
+      glyph.opacity = Float(inkAlpha) * (showHover || shown.pulse ? 1 : 0.5)
+      return
+    }
+    TwinSymbols.clear(glyph)
     let key = GlyphKey(pulse: shown.pulse, color: color)
     var image = drawnGlyph?.key == key ? drawnGlyph?.image : nil
     if image == nil {
@@ -1079,7 +1095,6 @@ final class NewWorkspaceTile: NSView {
       if let image { drawnGlyph = (key, image) }
     }
     if let image {
-      let scale = window?.backingScaleFactor ?? 2
       glyph.contents = image.layerContents(forContentsScale: scale)
       glyph.contentsScale = scale
       // On whole pixels, as SwiftUI centres it (at a half pixel it was blurred over two).

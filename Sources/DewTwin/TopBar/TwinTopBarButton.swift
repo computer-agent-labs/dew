@@ -7,6 +7,8 @@ import DewCore
 /// `interactiveSpring()`; disabled, it's at half opacity.
 @MainActor
 final class TwinTopBarButton: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed), dimmed only while it is.
+  override func isAccessibilityEnabled() -> Bool { isEnabled }
   var action: (() -> Void)?
   var isEnabled = true { didSet { if isEnabled != oldValue { updateLook(animated: false); TwinPointer.refresh(self) } } }
 
@@ -51,6 +53,11 @@ final class TwinTopBarButton: NSView {
 
   // Pointer action: button-right-click
   override func menu(for event: NSEvent) -> NSMenu? { contextMenu?() ?? super.menu(for: event) }
+  /// The same menu to an assistive app (Show Menu), as today's button under the bar's `.contextMenu`; only with one.
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? contextMenu != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
 
   private let glyph = TwinStillLayer()
   /// The glyph's mask while it's a `LayerSymbol` (`layerSymbolFont`).

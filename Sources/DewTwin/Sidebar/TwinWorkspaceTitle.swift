@@ -378,6 +378,8 @@ final class TwinTitleAXButton: NSView {
   var showMenu: (() -> Bool)?
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { true }
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityPerformPress() -> Bool {
     press?()

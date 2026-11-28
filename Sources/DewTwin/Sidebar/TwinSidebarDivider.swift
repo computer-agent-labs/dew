@@ -121,6 +121,7 @@ final class TwinSidebarDivider: NSView {
   /// At the sidebar's trailing edge `x`, from `top` down `height`.
   func place(x: CGFloat, top: CGFloat, height: CGFloat) {
     frame = CGRect(x: x - 4, y: top, width: 8, height: max(0, height))
+    if tracking == nil { updateTrackingAreas() }
     TwinShadow.setOffset(down: 0.5, on: pill)
     placePill()
     paint(animation: nil)
@@ -178,6 +179,15 @@ final class TwinSidebarDivider: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     paint(animation: nil)
+  }
+
+  /// Its tracking area goes in as soon as it's in a window, not only when AppKit next resets the window's tracking: the
+  /// divider starts hidden (no docked sidebar at the first layout), and shown and placed later it had no area, so it never
+  /// heard the pointer (the pill never showed in background runs; today's SwiftUI hover doesn't wait on that pass).
+  /// An `.inVisibleRect` area follows the view from then on.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { updateTrackingAreas() }
   }
 
   override func updateTrackingAreas() {

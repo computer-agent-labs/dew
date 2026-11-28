@@ -33,6 +33,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let glass = TwinStillLayer()
   private let field = NSTextField()
   private let scroll = NSScrollView()
+  /// The workspace editor's grid tabs fade out under the search from macOS 26 (today's `.softTopScrollEdge()` on their
+  /// ScrollView); the folders' picker has none, as today's `FolderIconPicker`.
+  private var topEdge: TwinSoftTopScrollEdge?
   /// Today's `.e2eFrame("workspaceSettings.iconPicker")` sits on the editor's VStack: from the tabs' top, 12 pt in at each
   /// side, down to the editor's bottom (no padding under its ScrollView). Tagging the whole view put the frame 12 pt higher,
   /// and the suite's click for the search field (52 pt under the frame's top) landed above the field.
@@ -109,6 +112,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     scroll.autohidesScrollers = true
     scroll.documentView = grid
     addSubview(scroll)
+    if sections { topEdge = TwinSoftTopScrollEdge(scroll) }
     grid.pick = { [weak self] value in self?.onPick(value) }
     // `.e2eFrame("workspaceSettings.iconPicker")` on the workspace's editor.
     if sections {
@@ -306,6 +310,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
       grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
     }
+    topEdge?.update()
   }
 
   /// An empty rect that carries a tag and never takes the pointer.

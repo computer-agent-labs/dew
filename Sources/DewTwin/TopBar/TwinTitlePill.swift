@@ -587,6 +587,19 @@ final class TwinTitlePill: NSView {
   // MARK: "Your buttons" (TitleBarPill's `rightButtons`)
 
   /// The main row's pill: the person's own buttons, and the editor's (`ButtonEditing`).
+  /// The title label's opacity (a carry's fade, a thread title's ink): on its layer, eased by `TwinLayerMotion`, and on
+  /// the view as well, so AppKit keeping the layer in step with `alphaValue` doesn't undo it.
+  private var shownTitleInk: CGFloat?
+  private func setTitleOpacity(_ value: CGFloat, animation: Animation?) {
+    guard let layer = title.layer else { return }
+    TwinLayerMotion.set(layer, "opacity", to: value, animation: animation)
+    guard title.alphaValue != value else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    title.alphaValue = value
+    CATransaction.commit()
+  }
+
   private var showsOwnButtons: Bool { !side && !miniWindow }
 
   /// A built-in, one moved here from the top bar, one of the person's own, a space, the workspace's pinned extensions, or
@@ -1127,7 +1140,7 @@ final class TwinTitlePill: NSView {
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
         measuredWords = wordsWidth
       }
-      if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: s.addressDragged ? 0 : 1, animation: carryMotion ?? layoutMotion) }
+      setTitleOpacity(s.addressDragged ? 0 : 1, animation: carryMotion ?? layoutMotion)
     } else {
       let threadLook = s.threadAgentName.map { "\($0)|\(textOpacity)|\(s.title)" }
       let wordsChanged = threadLook == nil ? s.title != title.stringValue : threadLook != shownThreadLook
@@ -1151,11 +1164,29 @@ final class TwinTitlePill: NSView {
       }
       // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
       // (Not over a thread's title: the colour would go over its quiet prefix too.)
-      if s.threadAgentName == nil, title.textColor != .labelColor { title.textColor = .labelColor }
-      // The primary at 80 %, all of it hovered, eased with the hover (`.animationWrapper(.fastSnap, value: hoveringTitle)`).
-      if let layer = title.layer {
-        TwinLayerMotion.set(layer, "opacity", to: s.addressDragged ? 0 : CGFloat(textOpacity), animation: carryMotion ?? layoutMotion)
+      // The primary at 80 %, all of it hovered, in the words' own ink as today's `Text` draws it: an opacity on the label
+      // didn't show (its `alphaValue` at 0.8 left its layer at 1, a mini-window's title at full ink: light 60 against
+      // today's 89). A thread's title keeps it on the label: its quiet prefix's ink is taken relative to it.
+      if s.threadAgentName == nil, shownTitleInk != CGFloat(textOpacity) {
+        // Eased as today's ink is (its colour under the hover's `.animationWrapper`): the words fade from one ink to the
+        // other over the motion's length, the spring's settling time on an ease-out (a fade takes no spring).
+        if shownTitleInk != nil, let motion = carryMotion ?? layoutMotion, AnimationPolicy.app.enabled, let layer = title.layer {
+          let curve = motion.caAnimation(keyPath: "opacity")
+          let fade = CATransition()
+          fade.type = .fade
+          fade.duration = curve.duration  // motion: the curve as given; `speed` (below, from the policy) plays it at the app's length
+          fade.speed = curve.speed
+          fade.timingFunction = (curve as? CASpringAnimation) == nil ? (curve as? CABasicAnimation)?.timingFunction : CAMediaTimingFunction(name: .easeOut)
+          // Its start held until it begins: the first frame drew the new ink at once, then faded back up to it.
+          TwinLayerMotion.startsShown(fade)
+          layer.add(fade, forKey: "twin.titleInk")
+        }
+        shownTitleInk = CGFloat(textOpacity)
+        title.textColor = NSColor.labelColor.opacity(textOpacity)
+      } else if s.threadAgentName != nil {
+        shownTitleInk = nil
       }
+      setTitleOpacity(s.addressDragged ? 0 : CGFloat(s.threadAgentName == nil ? 1 : textOpacity), animation: carryMotion ?? layoutMotion)
     }
     // Group opacity (the favicon's plate and picture overlap, so it can't go on each part instead), set only on a change.
     // Compared with what it last set: the layer keeps the opacity as a Float, so reading it back never matched.
@@ -1250,6 +1281,7 @@ final class TwinTitlePill: NSView {
       let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
         && !s.titleInThreadHeader
       restTitle.layer.isHidden = !words
+      title.drawnByRestWords = words
       let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
       let wordsFrame = CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
       if words {
@@ -1283,7 +1315,7 @@ final class TwinTitlePill: NSView {
       }
       // Carried, the label stays where the carry put it (0, fading): only the words' own layer stands in for it at rest.
       if let layer = title.layer, !s.addressDragged, words || layer.opacity == 0 {
-        TwinLayerMotion.set(layer, "opacity", to: words ? 0 : CGFloat(s.showsURL ? 1 : textOpacity), animation: nil)
+        setTitleOpacity(words ? 0 : CGFloat(s.showsURL || s.threadAgentName == nil ? 1 : textOpacity), animation: nil)
       }
     }
     if miniWindow {
@@ -1833,6 +1865,10 @@ extension TwinTitlePill {
 /// The pill's title: a static text with the pill's menu, as today's `Text` under the pill's `.contextMenu`.
 final class TwinPillTitleLabel: TwinLabel {
   override func keepsAccessibilityAction(_ selector: Selector) -> Bool { selector == #selector(accessibilityPerformShowMenu) }
+  /// The rest words (`TwinRestScaledWords`, a layer) draw the title while this label is faded out: it's still the title
+  /// an assistive app reads, as today's `Text` (it had left the tree with its fade: no title in the pill to VoiceOver).
+  var drawnByRestWords = false
+  override func isAccessibilityElement() -> Bool { drawnByRestWords || super.isAccessibilityElement() }
   override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
   override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
     selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
@@ -1843,6 +1879,8 @@ final class TwinPillTitleLabel: TwinLabel {
 /// button); clicks go to the pill, which presses the title.
 @MainActor
 final class TwinPillTitleArea: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   var press: (() -> Void)?
 
   /// The pointing hand over the title (area points; empty: none), as a cursor rect: today's `titleClickArea` has it from
@@ -1891,6 +1929,8 @@ final class TwinPillTitleArea: NSView {
 /// opens the history menu (the release is then swallowed), dragged out it no longer looks held.
 @MainActor
 final class TwinNavButton: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     let moved = newOrigin != frame.origin
@@ -2110,6 +2150,8 @@ final class TwinNavButton: NSView {
 /// A button to accessibility, named by its symbol (SwiftUI's `Button { Image(systemName:) }`).
 @MainActor
 final class TwinPillIconButton: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed), dimmed only while it is.
+  override func isAccessibilityEnabled() -> Bool { isEnabled }
   /// Moved without a new size, its glyph snaps to the pixels again (`TwinPixelSnap` depends on where it is).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     let moved = newOrigin != frame.origin
@@ -2299,6 +2341,8 @@ enum TwinInk {
 /// 95 % and springs back; a click shows the sidebar.
 @MainActor
 final class TwinBreadcrumb: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   /// Moved without a new size, its icon snaps to the pixels again (`TwinPixelSnap`).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
     let moved = newOrigin != frame.origin

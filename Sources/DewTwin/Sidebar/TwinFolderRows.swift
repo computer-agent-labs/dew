@@ -464,20 +464,12 @@ final class TwinFolderRow: NSView {
   }
 
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
-  /// (`allowsWindowActivationEvents`).
-  /// The press that makes the window key clicks but never starts a drag: today's drag is a separate `DragGesture`,
-  /// which doesn't take the activating click.
-  private var activatingPress: Int?  // the activating press's event number
-  private var dragBlocked = false
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
-    return true
-  }
+  /// (`allowsWindowActivationEvents`). That press drags too: today's folder row drags from it with another of Dew's
+  /// windows key and with Dew behind another app (`ui-sidebar-activation`), as its page row does (`TwinTabRow`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: folder-drag
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
-    dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
-    activatingPress = nil
     press.down(self)
   }
 
@@ -485,7 +477,7 @@ final class TwinFolderRow: NSView {
   // Pointer action: folder-drag
   override func mouseDragged(with event: NSEvent) {
     press.dragged(event, in: self)
-    guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, app.sidebar.renamingFolderItemID != folder.id else { return }
+    guard let start = mouseDownPoint, !app.sidebar.isDragging, app.sidebar.renamingFolderItemID != folder.id else { return }
     let at = convert(event.locationInWindow, from: nil)
     if hypot(at.x - start.x, at.y - start.y) >= 10 {
       mouseDownPoint = nil

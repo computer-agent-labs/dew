@@ -9,6 +9,8 @@ import DewCore
 /// (`FaviconPlate`: white at 80 % under a dark icon, black at 70 % under a light one).
 @MainActor
 final class TwinFavicon: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState
   var tab: BrowserTab? { didSet { if tab !== oldValue { observe() } } }
   /// In a page row of the list: that page's fields as the list's feed last took them, once per display frame at most

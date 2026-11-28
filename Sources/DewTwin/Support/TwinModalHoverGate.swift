@@ -30,22 +30,39 @@ enum TwinModalHoverGate {
   private static var held: [ObjectIdentifier: Tracked] = [:]
   private static let shellLayers = NSMapTable<NSWindow, TwinShellModalLayer>.weakToWeakObjects()
   private static var monitor: Any?
+  /// Where the pointer was when the gate went in, until it first moves from there (nil after). AppKit hands a tracking
+  /// area its enter as the area goes in under a pointer that's just sitting there (a virtual machine parks it over the
+  /// window at launch): the section's ⋮, Clear in red over struck pages, the sidebar's boxed buttons and the divider's
+  /// grabber lit with no move. Today's SwiftUI hover waits for the pointer to move, so until it does enters are held back
+  /// and handed out where the pointer still is once it moves.
+  private static var restingPointer: NSPoint?
 
   /// Once, as the first browser window's root is made.
   static func install() {
     guard monitor == nil else { return }
-    // Pointer action: none — plumbing: hover stops under a modal
-    monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseEntered, .mouseExited, .mouseMoved, .cursorUpdate]) { event in
+    restingPointer = NSEvent.mouseLocation
+    // Pointer action: none — plumbing: hover stops under a modal, and waits for the pointer's first move
+    monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseEntered, .mouseExited, .mouseMoved, .cursorUpdate, .leftMouseDown,
+                                                          .rightMouseDown]) { event in
       let passes = MainActor.assumeIsolated { filter(event) != nil }
       return passes ? event : nil
     }
   }
 
   private static func filter(_ event: NSEvent) -> NSEvent? {
+    // The pointer's first move since the gate went in: what was held for it goes out where the pointer is.
+    if let resting = restingPointer, NSEvent.mouseLocation != resting {
+      restingPointer = nil
+      if event.type != .mouseMoved { moved(event) }
+    }
     switch event.type {
     case .mouseEntered:
       guard let area = event.trackingArea, let view = owner(of: area) else { return event }
       let key = ObjectIdentifier(area)
+      if restingPointer != nil {
+        held[key] = Tracked(area: area, view: view)
+        return nil
+      }
       if covers(view, at: event.locationInWindow) {
         held[key] = Tracked(area: area, view: view)
         return nil

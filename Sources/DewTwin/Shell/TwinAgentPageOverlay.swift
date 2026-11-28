@@ -828,7 +828,7 @@ final class TwinAgentMarkerLabel: NSView {
         dot.frame = CGRect(x: x, y: mid - 3.5, width: 7, height: 7)
       } else if let layer = piece as? CALayer {
         let h: CGFloat = dense ? 10 : 12
-        layer.backgroundColor = NSColor.labelColor.withAlphaComponent(0.15).cgColor(in: appearance)
+        layer.backgroundColor = NSColor.labelColor.opacity(0.15).cgColor(in: appearance)
         layer.frame = CGRect(x: x, y: mid - h / 2, width: 1, height: h)
       } else if let label = piece as? NSTextField {
         let h = ceil(label.intrinsicContentSize.height)

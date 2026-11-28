@@ -535,12 +535,13 @@ final class TwinPairSideHalf: NSView, NSTextFieldDelegate {
     app.actions.goToTab(side)
   }
 
-  /// The press that makes the window key brings nothing forward and never drags the side page out: today's half takes
-  /// its click and its drag from a `DragGesture`, which doesn't take the activating click (the row's `dragBlocked`).
+  /// The press that makes the window key brings nothing forward (`TwinActivatingPress`): today's half takes its click
+  /// from a `DragGesture`, which doesn't take the activating click. Its drag out still starts as today's does, with
+  /// another of Dew's windows key and with Dew behind another app (the sidebar's logged press-and-drag spec).
   private var activatingPress: Int?  // the activating press's event number
   private var activating = false
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+    activatingPress = TwinActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
     return true
   }
 

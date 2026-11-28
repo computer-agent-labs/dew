@@ -312,6 +312,9 @@ final class TwinWorkspaceActions: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Dimmed, it says so to accessibility too, as today's `.disabled(!enabled)` does (an assistive app read Tidy as
+    /// enabled with nothing to tidy).
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
     /// Pressed, it takes no more pointer events while Tidy runs.
     override func hitTest(_ point: NSPoint) -> NSView? { sweeping ? nil : super.hitTest(point) }
     override var intrinsicContentSize: NSSize {

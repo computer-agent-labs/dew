@@ -9,6 +9,8 @@ import DewCore
 /// the pointing hand, "All workspaces" with its keys in a tooltip on its right.
 @MainActor
 final class TwinAllWorkspacesButton: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState
   let compact: Bool
   private let chip = TwinStillLayer()

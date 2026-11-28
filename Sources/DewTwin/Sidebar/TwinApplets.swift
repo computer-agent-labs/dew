@@ -265,6 +265,8 @@ final class TwinApplets: NSView {
 
   /// One applet's tile.
   final class Tile: NSView {
+    /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+    override func isAccessibilityEnabled() -> Bool { true }
     private let app: AppState
     let tab: BrowserTab
     private let workspace: Workspace
@@ -378,7 +380,7 @@ final class TwinApplets: NSView {
     private var activatingPress: Int?  // the activating press's event number
     private var dragBlocked = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-      activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+      activatingPress = TwinActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
       return true
     }
     // Pointer action: applet-drag
@@ -426,6 +428,8 @@ final class TwinApplets: NSView {
 
   /// The dashed outline (`AppletDashedShape`): primary at 20 %, 1 pt, 3 on 3 off; solid at 32 % while hovered.
   class Dashed: NSView {
+    /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+    override func isAccessibilityEnabled() -> Bool { true }
     var action: (() -> Void)?
     let outline = TwinStillShapeLayer()
     var hovered = false

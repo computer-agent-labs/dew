@@ -33,6 +33,11 @@ final class TwinPanelGlass: NSView {
   /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
   var contentView: NSView { fill }
   private var glass: NSView?
+  /// `panelOverlay`'s clip (`smoothCornerRadius(_, insetBy: 1)`) round the glass while `rimInset` is set: the glass and
+  /// what's on it end on the rim's edge, as today's `PanelGlass` under it. Without it the glass painted the panel's outer
+  /// point too, where today's shows only the outline over what's behind (Shelves, the workspace overview: light 211
+  /// against today's 153 on the edge's pixel). Callers that clip themselves (Settings, Lazy Search) clip the same rect.
+  private let glassClip = NSView()
   private let darkRim = TwinStillShapeLayer()
   private let lightRim = TwinStillGradientLayer()
   private let lightRimMask = TwinStillShapeLayer()
@@ -57,7 +62,10 @@ final class TwinPanelGlass: NSView {
     if #available(macOS 26, *) {
       let glassView = TwinGlassView()
       glassView.contentView = fill
-      addSubview(glassView)
+      glassClip.wantsLayer = true
+      glassClip.layer?.cornerCurve = .continuous
+      addSubview(glassClip)
+      glassClip.addSubview(glassView)
       glass = glassView
     } else {
       addSubview(fill)
@@ -158,7 +166,10 @@ final class TwinPanelGlass: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     if #available(macOS 26.0, *), let glass = glass as? TwinGlassView {
-      glass.frame = bounds
+      glassClip.frame = bounds.insetBy(dx: rimInset, dy: rimInset)
+      glassClip.layer?.cornerRadius = rimInset > 0 ? max(0, cornerRadius - rimInset) : 0
+      glassClip.layer?.masksToBounds = rimInset > 0
+      glass.frame = CGRect(x: -rimInset, y: -rimInset, width: bounds.width, height: bounds.height)
       glass.cornerRadius = cornerRadius
       // Our glass's Increase Contrast edge on the edge the clip leaves (today's `.maxGlassEdgeInset(rimInset)`, 6f65a1c88).
       glass.edgeInset = rimInset

@@ -200,6 +200,8 @@ final class TwinTrafficLights: NSView {
 
   /// One light: its fill, its ring, its glyph; a button, or the veiled system zoom button.
   final class Light: TopBarTrackingNSView {
+    /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+    override func isAccessibilityEnabled() -> Bool { true }
     private let color: NSColor
     private let symbol: String
     private let action: (() -> Void)?

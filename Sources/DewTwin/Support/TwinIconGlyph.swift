@@ -155,7 +155,9 @@ enum TwinIconGlyph {
   /// `symbol`: the same SF Symbol from `TwinSymbols`, which `Drawn.apply(to:)` shows as SwiftUI does.
   private static func natural(_ image: NSImage, box: CGSize, tint: NSColor?, appearance: NSAppearance, scale: CGFloat,
                               symbol: TwinSymbols.Rendered? = nil) -> Drawn? {
-    let s = image.size
+    // The symbol's own frame when there is one (SwiftUI's from the table on macOS 27), not AppKit's image: that one came out
+    // a point smaller in some launches, and the glyph then fell back to AppKit's bitmap for that whole launch.
+    let s = symbol?.size ?? image.size
     // From the box's top left, y down.
     let at = CGPoint(x: halfUp((box.width - s.width) / 2, scale: scale), y: halfUp((box.height - s.height) / 2, scale: scale))
     let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box.width, at.x + s.width) - min(0, at.x),
@@ -163,10 +165,15 @@ enum TwinIconGlyph {
     guard frame.width > 0, frame.height > 0,
           let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
             // The picture's y runs up.
-            draw(image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height), tint: tint)
+            let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
+            if let symbol, !symbol.isLayered, let ctx = NSGraphicsContext.current?.cgContext {
+              // A picture, not a shape: the symbol's own picture in its frame (already in the ink).
+              ctx.draw(symbol.image, in: target)
+            } else {
+              draw(image, in: target, tint: tint)
+            }
           }) else { return nil }
-    let shown = symbol.flatMap { $0.size == s ? $0 : nil }
-    return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: shown, symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
+    return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol, symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
   }
 
   /// `.resizable().aspectRatio(.fit)` in the box. `glyph`: the part of the image that fits (a symbol's drawn bounds, in the

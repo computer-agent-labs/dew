@@ -210,18 +210,26 @@ enum TwinWorkspaceIcon {
         return Drawn(image: drawn.image, frame: CGRect(origin: frame.origin, size: canvas), scale: scale)
       }
       // At its own size, centred on the box with its origin on a pixel as SwiftUI places a view (a half going right and
-      // down; drawn on the half, the glyph came out blurred a pixel left).
-      let s = image.size
+      // down; drawn on the half, the glyph came out blurred a pixel left, measured 20 Nov). Its size is the symbol's
+      // own frame (`TwinSymbols`: SwiftUI's from the table on macOS 27, AppKit's image elsewhere), never AppKit's image
+      // on 27: that one came out a point smaller in some launches (star 18 pt medium 24 × 23 against 25 × 24 in others),
+      // and every tile's and title's glyph then fell back to AppKit's bitmap for that whole launch.
+      let symbol = TwinSymbols.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
+      let s = symbol?.size ?? image.size
       let at = CGPoint(x: TwinIconGlyph.halfUp((box - s.width) / 2, scale: scale), y: TwinIconGlyph.halfUp((box - s.height) / 2, scale: scale))
       let frame = CGRect(x: min(0, at.x), y: min(0, at.y), width: max(box, at.x + s.width) - min(0, at.x),
                          height: max(box, at.y + s.height) - min(0, at.y))
       guard let drawn = render(frame.size, box: frame.size, appearance: appearance, scale: scale, { rect in
         // The picture's y runs up.
-        TwinTint.draw(image, in: CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height),
-                      color: ink)
+        let target = CGRect(x: rect.minX + at.x - frame.minX, y: rect.maxY - (at.y - frame.minY) - s.height, width: s.width, height: s.height)
+        if let symbol, !symbol.isLayered, let ctx = NSGraphicsContext.current?.cgContext {
+          // A picture, not a shape: the symbol's own picture in its frame (already in the ink).
+          ctx.draw(symbol.image, in: target)
+        } else {
+          TwinTint.draw(image, in: target, color: ink)
+        }
       }) else { return nil }
-      let symbol = TwinSymbols.image(name, pointSize: fontSize, weight: weight, color: ink, appearance: appearance, scale: scale)
-      return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol.flatMap { $0.size == s ? $0 : nil },
+      return Drawn(image: drawn.image, frame: frame, scale: scale, symbol: symbol,
                    symbolOrigin: CGPoint(x: at.x - frame.minX, y: at.y - frame.minY))
     case .custom(let symbol):
       guard let image = DewImage.nsImage(named: symbol.rawValue) else { return nil }

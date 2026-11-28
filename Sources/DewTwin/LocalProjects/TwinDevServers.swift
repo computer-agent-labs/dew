@@ -32,8 +32,8 @@ final class TwinDevServerButton: TwinStandardButton {
 
   private func applyColours() {
     let accent = app.palette.accent
-    color = prominent ? accent : NSColor.labelColor.withAlphaComponent(0.06)
-    hoveredColor = prominent ? accent.withAlphaComponent(0.85) : NSColor.labelColor.withAlphaComponent(0.11)
+    color = prominent ? accent : NSColor.labelColor.opacity(0.06)
+    hoveredColor = prominent ? accent.withAlphaComponent(0.85) : NSColor.labelColor.opacity(0.11)
     words.textColor = prominent ? .white : .labelColor
   }
 
@@ -102,7 +102,7 @@ class TwinDevServerPanel: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.04).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.04).cgColor(in: effectiveAppearance)
   }
 
   func words(_ string: String, size: CGFloat = 12, weight: NSFont.Weight = .regular, color: NSColor = .secondaryLabelColor) -> TwinWrapLabel {
@@ -183,7 +183,7 @@ final class TwinCodeBlock: NSView {
   func height(width: CGFloat) -> CGFloat { scrolls ? DevServerLook.codeScrollHeight : wordsHeight(width: width) }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
     scroll.frame = bounds
     let h = wordsHeight(width: bounds.width)
     document.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))

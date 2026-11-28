@@ -115,7 +115,7 @@ final class TwinPageLinkPreview: NSView {
         label.font = segment.style == .secondary ? Self.font : Self.mediumFont
         switch segment.style {
         case .secondary: label.textColor = NSColor.secondaryLabelColor
-        case .emphasis: label.textColor = NSColor.labelColor.withAlphaComponent(0.7)
+        case .emphasis: label.textColor = NSColor.labelColor.opacity(0.7)
         case .strong: label.textColor = NSColor.labelColor
         }
         label.lineBreakMode = segment.truncation == .middle ? .byTruncatingMiddle : .byTruncatingTail

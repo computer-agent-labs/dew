@@ -10,6 +10,8 @@ import DewCore
 /// The project button (`LocalProjectChip`).
 @MainActor
 final class TwinLocalProjectChip: NSView {
+  /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
+  override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState
   let side: Bool
   var tab: BrowserTab? { didSet { if tab !== oldValue { closeCard() } } }
@@ -51,6 +53,9 @@ final class TwinLocalProjectChip: NSView {
     words.maximumNumberOfLines = 1
     addSubview(mark)
     addSubview(words)
+    // The button's name is the label (today's `Button`): its glyph and words aren't elements of their own.
+    mark.setAccessibilityElement(false)
+    words.setAccessibilityElement(false)
     dot.cornerRadius = 3
     dot.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(dot)
@@ -124,7 +129,7 @@ final class TwinLocalProjectChip: NSView {
     let badgeWidth = LocalProjectButtonMetrics.badgeWidth(errors)
     let plateFrame = CGRect(x: (bounds.width - width) / 2, y: (bounds.height - LocalProjectButtonMetrics.height) / 2,
                             width: width, height: LocalProjectButtonMetrics.height)
-    let fill = open ? accent.withAlphaComponent(0.14) : NSColor.labelColor.withAlphaComponent(hovering ? 0.08 : 0.05)
+    let fill = open ? accent.withAlphaComponent(0.14) : NSColor.labelColor.opacity(hovering ? 0.08 : 0.05)
     plate.frame = plateFrame
     plate.backgroundColor = fill.cgColor(in: appearance)
     // The band's icon ink at rest, the accent at 90 % hovered or open (`ink?.accent(accent, opacity: 0.9)`).
@@ -193,6 +198,11 @@ final class TwinLocalProjectChip: NSView {
   override func accessibilityPerformPress() -> Bool {
     toggleCard()
     return true
+  }
+  /// The title pill's menu, as today's button under the pill's `.contextMenu` offers it (Show Menu).
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 
   /// A click: the card opens under the button (and looks again), or closes.
@@ -891,8 +901,8 @@ final class TwinProjectCardButton: TwinStandardButton {
 
   init(title: String, id: String, icon: URL? = nil, action: @escaping () -> Void) {
     super.init(frame: .zero)
-    color = NSColor.labelColor.withAlphaComponent(0.06)
-    hoveredColor = NSColor.labelColor.withAlphaComponent(0.11)
+    color = NSColor.labelColor.opacity(0.06)
+    hoveredColor = NSColor.labelColor.opacity(0.11)
     radius = 7
     words.stringValue = title
     words.font = .systemFont(ofSize: 12.5, weight: .medium)
@@ -970,7 +980,7 @@ final class TwinProjectCardRow: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.06 : 0).cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 6, y: (bounds.height - 16) / 2, width: 16, height: 16)
     let detail = detailLabel.intrinsicContentSize
     let detailWidth = min(ceil(detail.width), bounds.width / 2)
@@ -1031,7 +1041,7 @@ final class TwinBranchChip: NSView {
   }
   override func layout() {
     super.layout()
-    layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = NSColor.labelColor.opacity(0.06).cgColor(in: effectiveAppearance)
     glyph.frame = CGRect(x: 7, y: (bounds.height - 11) / 2, width: 11, height: 11)
     let size = words.intrinsicContentSize
     words.frame = CGRect(x: 21 - TwinTitlePill.textInset, y: (bounds.height - ceil(size.height)) / 2,

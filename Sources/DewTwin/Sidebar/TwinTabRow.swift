@@ -863,6 +863,9 @@ final class TwinTabRow: NSView {
     // Another page in a reused cell takes its new row with animations off (`.transaction(value: row.id)`): nothing it shows
     // may move from the last page's look (its actions, load fill, caret, title's brightness, press) to this one's.
     if tab !== self.tab {
+      // The page it showed loses its ✓ preview if it's still the hovered one: its ✓ moved out from under the pointer with
+      // the row (today's `onChange(of: tab.id)` → `dropDonePreview(ofTabID: old)`).
+      app.sidebar.hover.dropDonePreview(ofTabID: self.tab.id)
       forgetShownState()
       if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.reused", default: 0] += 1 }
     }
@@ -2356,7 +2359,7 @@ final class TwinTabRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     var image: TwinSymbols.Rendered?
     if grip {
-      image = TwinSymbols.image("ellipsis", pointSize: 13, color: NSColor.labelColor.withAlphaComponent(0.4), appearance: appearance, scale: scale)
+      image = TwinSymbols.image("ellipsis", pointSize: 13, color: NSColor.labelColor.opacity(0.4), appearance: appearance, scale: scale)
     }
     slotGlyph.isHidden = !(grip || emoji != nil)
     if grip, let image {
@@ -2750,7 +2753,7 @@ final class TwinTabRow: NSView {
   // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
-    guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
+    guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
     let point = convert(event.locationInWindow, from: nil)
     if hypot(point.x - start.x, point.y - start.y) >= 10 {
       mouseDownPoint = nil
@@ -2761,20 +2764,12 @@ final class TwinTabRow: NSView {
   }
 
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
-  /// (`allowsWindowActivationEvents`).
-  /// The press that makes the window key clicks but never starts a drag: today's drag is a separate `DragGesture`,
-  /// which doesn't take the activating click.
-  private var activatingPress: Int?  // the activating press's event number
-  private var dragBlocked = false
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
-    return true
-  }
+  /// (`allowsWindowActivationEvents`). That press drags too: today's page row drags from it with another of Dew's windows
+  /// key and with Dew behind another app (`ui-sidebar-activation`), as its folder row does (`TwinFolderRows`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   // Pointer action: page-drag, page-drag-pair, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
-    dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
-    activatingPress = nil
     press(true)
   }
 

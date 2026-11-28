@@ -510,7 +510,7 @@ final class TwinDividerRow: NSView {
   private var activatingPress: Int?  // the activating press's event number
   private var dragBlocked = false
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+    activatingPress = TwinActivatingPress.isActivating(in: window) ? event?.eventNumber : nil
     return true
   }
   // Pointer action: folder-drag
