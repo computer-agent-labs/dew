@@ -1,8 +1,10 @@
+#if DEW_E2E
 import AppKit
 import SwiftUI
 
-// SwiftUI's side of UIScenarios.swift (moved, no behaviour change): kept apart so the AppKit twin runs the same
-// scenarios.
+// The snapshots' stand-in desktops (UIScenarios.swift's SwiftUI side): in the app, whose root view draws them (Harness/,
+// not Testing/: the app doesn't call into the harness's bundle). Kept apart so the AppKit twin runs
+// the same scenarios.
 
 /// A fixed stand-in for the desktop under the Liquid Glass frame in snapshots and tests (`AppState.showsStandInDesktop`):
 /// the glass shows what's behind the window, which in background mode (a desktop that isn't shown) is nothing at all, and
@@ -39,3 +41,4 @@ struct SetupStandInDesktop: View {
     }
   }
 }
+#endif

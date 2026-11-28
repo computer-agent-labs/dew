@@ -125,6 +125,10 @@ public final class DewAccount {
   public private(set) var isSubmittingCode = false
   /// "Send a new code" worked.
   public private(set) var codeResent = false
+  /// Skip's save of the mascot's name, while it goes: whatever names the account next waits for it.
+  @ObservationIgnored private(set) var mascotNameSave: Task<Void, Never>?
+  /// The session in which Skip gave the account its mascot's name.
+  @ObservationIgnored private(set) var mascotNamedSession: String?
   /// The name typed on "How should we call you?" is being saved (the step stays `.askForName` meanwhile).
   public private(set) var isSavingName = false
   /// Why the name couldn't be saved, under the name field: the step stays, so it can be tried again or skipped.
@@ -315,13 +319,25 @@ public final class DewAccount {
     }
   }
 
-  /// "Skip" on "How should we call you?": the account keeps no name (the check-in asks again later).
+  /// "Skip" on "What should we call you?": the account takes its mascot's pet name ("Nibbles", the member card's), so it's
+  /// never nameless. A save that fails leaves it nameless, and the check-in asks later.
   public func skipName() {
     guard signInStep == .askForName else { return }
     nameError = nil
     signInStep = .idle
     onSignInSettled?()
+    // A typed name already on its way to the server stays the account's.
+    guard !isSavingName else { return }
+    let name = mascotName
+    mascotNamedSession = token
+    mascotNameSave = Task { [weak self] in
+      try? await self?.updateName(name)
+      self?.mascotNameSave = nil
+    }
   }
+
+  /// The pet name of the account's mascot (`MemberMascot`, from its user id): its name when the name step is skipped.
+  public var mascotName: String { MemberMascot.name(MemberMascot.key(for: profile?.userID)) }
 
   /// A sign-in provider (Apple, Google) failed before reaching the server. Cancelling isn't a failure.
   public func reportSignInFailure(_ error: any Error) {
@@ -454,7 +470,10 @@ public final class DewAccount {
       apply(checkIn)
       lastError = nil
       onUserRefreshed?(checkIn.user, false)
-      if checkIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty { onMissingName?() }
+      // Not while Skip's mascot name is on its way (this check-in may have started before it).
+      if checkIn.user.name.trimmingCharacters(in: .whitespaces).isEmpty, mascotNameSave == nil {
+        onMissingName?()
+      }
     } catch let error as DewAPIError where error.isUnauthorized {
       guard current() else { return }
       logOut(reason: "Your Dew session ended. Sign in again.", notifyServer: false)

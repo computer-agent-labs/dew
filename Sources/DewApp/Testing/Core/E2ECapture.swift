@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 
 /// The tests' name for `WindowServerCapture`, with the captures only they use.
@@ -87,7 +90,8 @@ extension WindowServerCapture {
 }
 
 extension WindowServerCapture.Pixel: CustomStringConvertible {
-  var description: String { String(format: "#%02x%02x%02x/%d", r, g, b, a) }
+  // Public as its protocol's requirement is: the harness is a module of its own in Debug (an app's module doesn't ask).
+  public var description: String { String(format: "#%02x%02x%02x/%d", r, g, b, a) }
   func close(to other: Self, tolerance: Int = 12) -> Bool {
     abs(r - other.r) <= tolerance && abs(g - other.g) <= tolerance && abs(b - other.b) <= tolerance
   }

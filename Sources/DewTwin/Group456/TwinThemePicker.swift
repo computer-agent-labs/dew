@@ -237,7 +237,11 @@ final class TwinThemePickerPanel: NSView {
                             height: size.height + 2 * Self.inset)
     if LiquidGlass.isAvailable {
       c.cardShadow.isHidden = false
-      c.cardShadow.show([TwinCardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)], animation: nil)
+      // In the window's corner: its shadow fades out within the inset on the left and below, where the window ends, round
+      // the window's corner (`panelShadowRoom`).
+      c.cardShadow.show([TwinCardShadow.Card(rect: scaled, cornerRadius: Self.cornerRadius, coverRadius: Self.cornerRadius)],
+                        fade: TwinShadowFade(leading: Self.inset, bottom: Self.inset, cornerRadius: app.layout.windowCornerRadius),
+                        animation: nil)
     } else {
       c.cardShadow.isHidden = true
       TwinStub.notBuilt("theme picker elevation before macOS 26 (not reachable on any Mac we run: all on macOS 27)")

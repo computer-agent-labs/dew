@@ -1,5 +1,21 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private struct Tick {
+  var at: CFTimeInterval; var bodies: Int; var rootLayouts: Int; var rowLayouts: Int
+  var sample: DragPreviewPanel.E2EGulpSample?; var icon: CGPoint?
+}
+
+private final class Ticks { var all: [Tick] = [] }
+
+private struct Gulp {
+  var landing: Double; var end: Double; var frames: Int; var bodies: Int; var rootLayouts: Int; var rowLayouts: Int
+  var dropped: Int; var debtMs: Double; var steps: Int; var ticks: Int; var retargets: Int; var resizes: Int
+  var pathError: CGFloat; var scaleError: CGFloat; var opacityError: Double
+}
 
 /// A page dropped into a closed folder is swallowed by its icon as a Core
 /// Animation move (`DragPreviewPanel.gulp`): the same path and curve (`FolderGulpPath`), heading for the icon's latest
@@ -39,16 +55,6 @@ extension UISuites {
       let content = try ctx.unwrap(w.contentView, "content view")
       let duration = Motion.duration(FolderDropIn.gulpDuration)  // the gulp at the app's length, as DragController passes it
 
-      struct Tick {
-        var at: CFTimeInterval; var bodies: Int; var rootLayouts: Int; var rowLayouts: Int
-        var sample: DragPreviewPanel.E2EGulpSample?; var icon: CGPoint?
-      }
-      final class Ticks { var all: [Tick] = [] }
-      struct Gulp {
-        var landing: Double; var end: Double; var frames: Int; var bodies: Int; var rootLayouts: Int; var rowLayouts: Int
-        var dropped: Int; var debtMs: Double; var steps: Int; var ticks: Int; var retargets: Int; var resizes: Int
-        var pathError: CGFloat; var scaleError: CGFloat; var opacityError: Double
-      }
       var gulps: [Gulp] = []
 
       for i in 0..<6 {

@@ -1807,6 +1807,7 @@ extension TwinWorkspaceOverview {
     private var isPrivate = false
     private var displayTitle = ""
     private var workspaceIcon: WorkspaceIcon?
+    private var glyph: SpecialWorkspaceGlyph?
     /// The pointer is on its card (`state.pointedCard`, from the card's observation).
     var pointed = false {
       didSet { if pointed != oldValue { needsLayout = true } }
@@ -1852,6 +1853,7 @@ extension TwinWorkspaceOverview {
       isPrivate = workspace.isPrivate
       displayTitle = workspace.displayTitle
       workspaceIcon = workspace.isPrivate && workspace.icon == Workspace.incognitoIcon ? nil : workspace.workspaceIcon
+      glyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       count.stringValue = "\(model.pageCount) \("page".pluralize(count: model.pageCount))"
       var specs: [(title: String, symbol: String, tip: String?)] = []
       if let profile { specs.append((profile, "person.crop.circle", nil)) }
@@ -1895,7 +1897,7 @@ extension TwinWorkspaceOverview {
       name.alphaValue = lineAlpha
       // Its icon right after it, nothing behind (`SidebarIconView`: 14 pt, 18 pt box, images r4, glyphs up to 24 wide).
       let drawn = workspaceIcon.flatMap {
-        TwinWorkspaceIcon.draw($0, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4, maxGlyphWidth: box + 6,
+        TwinWorkspaceIcon.draw($0, glyph: glyph, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4, maxGlyphWidth: box + 6,
                                appearance: appearance, scale: scale)
       }
       icon.isHidden = drawn == nil

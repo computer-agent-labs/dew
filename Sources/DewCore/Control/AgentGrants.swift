@@ -196,6 +196,10 @@ public final class AgentGrantStore {
     prune()
   }
 
+  /// Whether Dew Agent has answers kept here: Settings shows Agent access for them with Allow agents off too. They're Dew's
+  /// own assistant's and stay whatever that switch says, so the person can always see and remove them.
+  public var hasDewAgentAnswers: Bool { grants.contains { $0.agentKey == AgentIdentity.dewAgentKey } }
+
   /// A "Don't allow" for this session wins; then any allow in force for this agent and site (and kind), or for this
   /// agent on every site.
   public func access(for agent: AgentIdentity, site: String, kind: AgentGrant.Kind = .control) -> AgentAccess {

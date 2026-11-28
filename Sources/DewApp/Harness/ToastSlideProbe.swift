@@ -1,3 +1,4 @@
+#if DEW_E2E
 import Foundation
 import QuartzCore
 import SwiftUI
@@ -27,3 +28,4 @@ nonisolated struct ToastSlideProbe: ViewModifier, Animatable {
   /// Samples kept while armed, one per frame, from any thread (`MotionProbeLog`, SwiftUI-free for the AppKit twin).
   typealias ProbeLog = MotionProbeLog
 }
+#endif

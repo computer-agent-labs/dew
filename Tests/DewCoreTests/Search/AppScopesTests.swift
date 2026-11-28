@@ -311,7 +311,7 @@ final class AppScopesTests: XCTestCase {
   /// page leads), and even when Google search suggestions arrive for "slack". Inside Slack's scope: earlier words match
   /// by prefix ("north roadmap" finds #roadmap in Northwind), Slack App DMs (`(App)`) are classified as App and rank
   /// below a matching Channel, and placeholder "Slack" titles on channel URLs are ignored.
-  func testSlackTabEntryPrefixMatchingAndChannelOverApp() {
+  func testSlackTabEntryPrefixMatchingAndChannelOverApp() async {
     let context = PreviewCommandContext.sample()
     let slackApplet = applet(context, "general (Channel) - Northwind - Slack", "https://app.slack.com/client/T01NORTH/C01GEN")
     // A higher-scored App DM and a lower-scored Channel both matching "north roadmap", plus an unloaded "Slack" title.
@@ -321,10 +321,21 @@ final class AppScopesTests: XCTestCase {
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
     let request = LazySearchRequest()
     env.modals.present(.lazySearch(request))
-    let model = LazySearchModel(env: env, request: request, suggestionsClient: NoSuggestionsClient())
+    let model = LazySearchModel(env: env, request: request, suggestionsClient: FixedSuggestions(["slack": ["slack download"]]))
+    model.suggestionsDebounce = 0
 
-    // With Slack only as an applet (not in snapshot.tabs), row 0 is Search "slack" — Tab still enters Slack scope.
+    // "slack" typed is a keyword Tab opens: the engine's "slack download" isn't offered to the field, so the Search row
+    // searches "slack" and nothing is grey.
     model.searchText = "slack"
+    await model.suggestionsArrived()
+    XCTAssertEqual(model.searchSuggestions, ["slack download"])
+    XCTAssertFalse(model.autoCompleteSuggestions.contains("slack download"))
+    model.setAutocompleteSuggestion(model.autoCompleteSuggestions.first { $0.hasPrefix("slack") && $0 != "slack" })
+    XCTAssertTrue(model.ghostText.completion.isEmpty)
+    XCTAssertEqual(model.flatOptions.first { $0.id == "Search|query" }?.action, .search(query: "slack"))
+
+    // With Slack only as an applet (not in snapshot.tabs), row 0 is Search "slack" — Tab still enters Slack scope, also
+    // with a suggestion in the field.
     model.setAutocompleteSuggestion("slack download")
     XCTAssertEqual(model.tabTarget?.mode, .filter(.app(id: "slack", name: "Slack")))
     XCTAssertTrue(model.handleTab())
@@ -361,9 +372,11 @@ final class AppScopesTests: XCTestCase {
     webContext.history.append(entry("https://app.slack.com/client/T01NORTH/C01GEN", "general (Channel) - Northwind - Slack", score: 200))
     webContext.history.append(entry("https://slackware.org/", "Slackware", score: 900))
     let webEnv = CommandEnvironment(context: webContext, settingsPersistence: InMemorySettingsPersistence())
-    let webModel = LazySearchModel(env: webEnv, request: LazySearchRequest(), suggestionsClient: NoSuggestionsClient())
+    let webModel = LazySearchModel(env: webEnv, request: LazySearchRequest(), suggestionsClient: FixedSuggestions(["slack": ["slack download"]]))
+    webModel.suggestionsDebounce = 0
     XCTAssertEqual(webModel.mode(forKeyword: "slack"), .filter(.app(id: "slack", name: "Slack")))
     webModel.searchText = "slack"
+    await webModel.suggestionsArrived()
     if let row = webModel.flatOptions.firstIndex(where: { $0.url?.host() == "slackware.org" }) {
       webModel.highlightedIndex = row
       XCTAssertFalse(webModel.ghostText.completion.isEmpty)
@@ -372,6 +385,19 @@ final class AppScopesTests: XCTestCase {
     } else {
       XCTFail("expected slackware.org row")
     }
+    // The same written into the field as its inline completion, Go to highlighted: nothing is grey (Go to's address is
+    // the completion itself), and Tab still completes it rather than opening Slack's places. A keyword drops the engine's
+    // suggestions ("slack download"), never a site: the field still takes slackware.org.
+    XCTAssertEqual(webModel.searchSuggestions, ["slack download"])
+    let fieldTakes = webModel.autoCompleteSuggestions.first { $0.hasPrefix("slack") && $0 != "slack" }
+    XCTAssertEqual(fieldTakes, "slackware.org")
+    webModel.setAutocompleteSuggestion(fieldTakes)
+    let goTo = try! XCTUnwrap(webModel.flatOptions.firstIndex { if case .goTo("slackware.org") = $0.action { return true }; return false })
+    webModel.highlightedIndex = goTo
+    XCTAssertTrue(webModel.ghostText.completion.isEmpty)
+    XCTAssertNil(webModel.tabTarget)
+    XCTAssertFalse(webModel.handleTab(), "the field completes slackware.org")
+    XCTAssertNil(webModel.filter)
 
     // Unvisited default-domain apps ("medium") don't claim Tab; visited sites with a bundled Site Search ("vimeo")
     // keep their Site Search on Tab.

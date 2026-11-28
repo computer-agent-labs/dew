@@ -1,0 +1,130 @@
+diff --git a/chrome/browser/extensions/api/tabs/windows_util.cc b/chrome/browser/extensions/api/tabs/windows_util.cc
+--- a/chrome/browser/extensions/api/tabs/windows_util.cc
++++ b/chrome/browser/extensions/api/tabs/windows_util.cc
+@@ -97,6 +97,11 @@
+   }
+ 
+   Profile* profile = Profile::FromBrowserContext(function->browser_context());
++  // Dew (patch 0052): a private page's own OTR profile too.
++  if (extensions::ExtensionTabUtil::IsPrivatePageProfileOf(profile,
++                                                           controller->profile())) {
++    return true;
++  }
+   return profile->HasPrimaryOTRProfile() &&
+          profile->GetPrimaryOTRProfile(/*create_if_needed=*/true) ==
+              controller->profile();
+diff --git a/chrome/browser/extensions/extension_tab_util.cc b/chrome/browser/extensions/extension_tab_util.cc
+--- a/chrome/browser/extensions/extension_tab_util.cc
++++ b/chrome/browser/extensions/extension_tab_util.cc
+@@ -330,7 +330,9 @@
+        *WindowControllerList::GetInstance()) {
+     const Profile* controller_profile = window_controller->profile();
+     if ((controller_profile == profile ||
+-         controller_profile == incognito_profile) &&
++         controller_profile == incognito_profile ||
++         (also_match_incognito_profile &&
++          IsPrivatePageProfileOf(profile, controller_profile))) &&
+         window_controller->GetWindowId() == window_id) {
+       return window_controller;
+     }
+@@ -655,7 +657,8 @@
+     bool is_alive = !window->GetBrowserWindowInterface() ||
+                     !window->GetBrowserWindowInterface()->IsDeleteScheduled();
+     bool profile_matches =
+-        window->profile() == profile || window->profile() == incognito_profile;
++        window->profile() == profile || window->profile() == incognito_profile ||
++        (include_incognito && IsPrivatePageProfileOf(profile, window->profile()));
+     if (!is_alive || !profile_matches) {
+       continue;
+     }
+@@ -796,7 +799,9 @@
+           : nullptr;
+   for (WindowController* target_window : *WindowControllerList::GetInstance()) {
+     if (target_window->profile() != profile &&
+-        target_window->profile() != incognito_profile) {
++        target_window->profile() != incognito_profile &&
++        !(include_incognito &&
++          IsPrivatePageProfileOf(profile, target_window->profile()))) {
+       continue;
+     }
+     BrowserWindowInterface* target_browser =
+@@ -872,7 +877,9 @@
+           : nullptr;
+   for (WindowController* target_window : *WindowControllerList::GetInstance()) {
+     if (target_window->profile() != profile &&
+-        target_window->profile() != incognito_profile) {
++        target_window->profile() != incognito_profile &&
++        !(include_incognito &&
++          IsPrivatePageProfileOf(profile, target_window->profile()))) {
+       continue;
+     }
+     BrowserWindowInterface* target_browser =
+@@ -1041,11 +1048,13 @@
+           ? profile->GetPrimaryOTRProfile(/*create_if_needed=*/false)
+           : nullptr;
+   ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
+-      [profile, incognito_profile,
++      [profile, incognito_profile, include_incognito,
+        &active_contents](BrowserWindowInterface* browser) {
+         const Profile* browser_profile = browser->GetProfile();
+         if (browser_profile == profile ||
+-            browser_profile == incognito_profile) {
++            browser_profile == incognito_profile ||
++            (include_incognito && ExtensionTabUtil::IsPrivatePageProfileOf(
++                                      profile, browser_profile))) {
+           TabListInterface* tab_list = TabListInterface::From(browser);
+           if (tab_list) {
+             content::WebContents* tab_contents =
+@@ -1058,6 +1067,24 @@
+       });
+ 
+   return active_contents;
++}
++
++// Dew (patch 0052): each of Dew's private pages has an off-the-record
++// profile of its own (CEF's unique OTR profile of the shared or a separate
++// profile, patch 0010), where Chrome's tabs and windows APIs only show an
++// extension its profile's primary OTR profile. An extension allowed in
++// incognito sees them too, as Chrome's sees every Incognito tab: their tabs
++// and windows by id (tabs.get, sendMessage, scripting, update, remove) and as
++// windows the extension may operate on. Other OTR profiles (DevTools, captive
++// portal, a guest's) stay out, and so does every OTR profile for an extension
++// not allowed in incognito (callers pass include_incognito only then).
++// static
++bool ExtensionTabUtil::IsPrivatePageProfileOf(const Profile* profile,
++                                              const Profile* candidate) {
++  return profile && candidate && !profile->IsOffTheRecord() &&
++         candidate->IsOffTheRecord() &&
++         candidate->GetOTRProfileID().IsUniqueForCEF() &&
++         candidate->GetOriginalProfile() == profile;
+ }
+ 
+ GURL ExtensionTabUtil::ResolvePossiblyRelativeURL(const std::string& url_string,
+@@ -1343,3 +1370,10 @@
+ }
+ 
+ }  // namespace extensions
++
++// Dew (patch 0052): present when extensions allowed in incognito see Dew's
++// private pages (ExtensionTabUtil::IsPrivatePageProfileOf). Returns 1.
++extern "C" __attribute__((visibility("default"))) int
++dew_extension_private_pages_v1() {
++  return 1;
++}
+diff --git a/chrome/browser/extensions/extension_tab_util.h b/chrome/browser/extensions/extension_tab_util.h
+--- a/chrome/browser/extensions/extension_tab_util.h
++++ b/chrome/browser/extensions/extension_tab_util.h
+@@ -186,6 +186,13 @@
+                          bool include_incognito,
+                          content::WebContents** contents);
+ 
++  // Dew (patch 0052): whether `candidate` is one of `profile`'s private
++  // pages' off-the-record profiles (CEF's unique OTR profiles of `profile`).
++  // For an extension allowed in incognito they count as `profile`'s incognito
++  // profile, as Chrome's primary OTR profile does.
++  static bool IsPrivatePageProfileOf(const Profile* profile,
++                                     const Profile* candidate);
++
+   // Gets the extensions-specific Group ID.
+   static int GetGroupId(const tab_groups::TabGroupId& id);
+ 

@@ -169,7 +169,8 @@ struct SplitHandleView: View {
       }
       // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
-        withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
+        // Not in an animated transaction, as ⌘→ (`AppState.toggleSplitScreen`): the root's width animation moves it.
+        app.rightPanel.toggleShowing()
         app.refreshDisplayedTabs()
       })
       .animationWrapper(.interactiveSpring(), value: hovering)
@@ -769,7 +770,7 @@ struct PeekModalContainer: View {
   // keeps under "Always the website", as `hintShortcut` leaves them out)
 
   private var store: ShortcutStore? { app.commandSystem?.env.shortcuts }
-  private var traditional: Bool { store?.mappingMode == .traditional }
+  private var classic: Bool { store?.mappingMode == .classic }
 
   private func keys(_ id: CommandID, preferring preferred: Shortcut? = nil) -> [String] {
     guard let store, let shortcuts = store.popupMapping[id]?.filter({ !store.isDisabled($0) && !store.isOffOverPages($0, for: id) })
@@ -777,10 +778,10 @@ struct PeekModalContainer: View {
     return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycaps(for:)) ?? []
   }
 
-  /// D in Modern, ⌘W in Traditional.
-  private var closeKeys: [String] { traditional ? keys(.closePeek) : keys(.closePopup) }
-  /// ⌥→ in Modern, ⌘O in Traditional.
-  private var keepKeys: [String] { keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil) }
+  /// D in Modern, ⌘W in Classic.
+  private var closeKeys: [String] { classic ? keys(.closePeek) : keys(.closePopup) }
+  /// ⌥→ in Modern, ⌘O in Classic.
+  private var keepKeys: [String] { keys(.keepPopupAsPage, preferring: classic ? Shortcut("o", .command) : nil) }
 
   // MARK: Actions
 

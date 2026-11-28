@@ -112,8 +112,13 @@ enum TwinWorkspaceIcon {
   /// The icon drawn, with `loaded` (`loadedImage(icon)` as its view's observation read it) for an image or site icon:
   /// drawing reads no state of its own, so a view that draws it in `layout()` reads the loader only in its
   /// observation, which also draws it again once the image loads.
-  static func draw(_ icon: WorkspaceIcon, loaded: NSImage?, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
-                   imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+  /// With `glyph` (`SpecialWorkspaceGlyph.glyph(for:)`, read with the icon), Dew's own workspaces draw their tile's glyph at
+  /// rest in its place, `fontSize` × 4/3 square as the tiles' (15 pt → 20), centred on the box, in `color` or the label's
+  /// (today's `WorkspaceIconOrGlyph`; 2026-11-28: the Agent hub's title still showed the Dew Agent sparkle).
+  static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, loaded: NSImage?, color: NSColor?, fontSize: CGFloat,
+                   weight: NSFont.Weight, box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance,
+                   scale: CGFloat) -> Drawn? {
+    if let special { return still(special, color: color, side: fontSize * 4 / 3, box: box, appearance: appearance, scale: scale) }
     switch icon {
     case .symbolOrEmoji(let s):
       return glyph(s, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
@@ -131,10 +136,30 @@ enum TwinWorkspaceIcon {
   }
 
   /// For callers not yet handed the image (their files' owners move them to `draw(_:loaded:…)`): reads the loader here.
-  static func draw(_ icon: WorkspaceIcon, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
-                   imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    draw(icon, loaded: loadedImage(icon), color: color, fontSize: fontSize, weight: weight, box: box, imageCornerRadius: imageCornerRadius,
-         maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
+  static func draw(_ icon: WorkspaceIcon, glyph special: SpecialWorkspaceGlyph? = nil, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight,
+                   box: CGFloat, imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    draw(icon, glyph: special, loaded: loadedImage(icon), color: color, fontSize: fontSize, weight: weight, box: box,
+         imageCornerRadius: imageCornerRadius, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
+  }
+
+  /// A special workspace's glyph at rest, `side` square, centred on the box, in `color` or the label's.
+  private static func still(_ glyph: SpecialWorkspaceGlyph, color: NSColor?, side: CGFloat, box: CGFloat, appearance: NSAppearance,
+                            scale: CGFloat) -> Drawn? {
+    let ink = color ?? .labelColor
+    return render(CGSize(width: side, height: side), box: CGSize(width: side, height: side), appearance: appearance, scale: scale) { rect in
+      guard let c = NSGraphicsContext.current?.cgContext else { return }
+      c.saveGState()
+      // Today's canvas: points, y down.
+      c.translateBy(x: 0, y: rect.height)
+      c.scaleBy(x: 1, y: -1)
+      TwinSpringGlyph.drawStill(glyph, in: c, size: rect.size)
+      c.restoreGState()
+      // Its ink over its shape only.
+      ink.setFill()
+      rect.fill(using: .sourceIn)
+    }.map { drawn in
+      Drawn(image: drawn.image, frame: CGRect(x: (box - side) / 2, y: (box - side) / 2, width: side, height: side), scale: scale)
+    }
   }
 
   private static func glyph(_ s: String, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat, maxGlyphWidth: CGFloat?,

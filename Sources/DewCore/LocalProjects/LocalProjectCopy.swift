@@ -11,6 +11,15 @@ public enum LocalProjectCopy {
     public var command: String?
     /// Where it runs, for Open in Terminal.
     public var folder: URL?
+    /// What the card offers in Open in Terminal's place (`ErrorPageView`), when Dew can run the project: nil for Open in
+    /// Terminal (with a folder) or nothing.
+    public var server: Server? = nil
+
+    /// Start (its own dev script, `DevServerPlan`), or the server Dew started for it (`DevServers.Run`): still running
+    /// (Show log) or ended (Start again).
+    public enum Server: Equatable, Sendable {
+      case start, running, ended
+    }
   }
 
   public static func refused(_ address: LocalAddress, remembered: RememberedProject?) -> Refused {

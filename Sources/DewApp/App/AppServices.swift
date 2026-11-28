@@ -112,7 +112,7 @@ final class AppServices {
 
   /// The data folder's database file.
   nonisolated static func databaseURL(in userDataDirectory: URL) -> URL {
-    userDataDirectory.appendingPathComponent("Dew.sqlite")
+    userDataDirectory.appendingPathComponent(AccountDataFolders.databaseFileName)
   }
 
   /// Known early-window size during cold launch before `MainWindowController` attaches `app.window`, avoiding a
@@ -668,7 +668,7 @@ final class AppServices {
     // Once a launch: another account's data opening isn't Dew opening.
     if !Self.notedLaunch {
       Self.notedLaunch = true
-      journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
+      journal.note(.launched, note: AppVersion.diagnostic(info: Bundle.main.infoDictionary))
     }
     let workspace = NSWorkspace.shared.notificationCenter
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })
