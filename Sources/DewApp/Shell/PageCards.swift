@@ -219,9 +219,13 @@ final class PageCardsLayerView: NSView {
       if event.timestamp == madeAt, event.clickCount == 1 { return nil }
       let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
       guard event.clickCount > 1 else { firstHit = hit; return nil }
-      guard let hit, containing(hit) != nil else { return nil }
+      guard let hit, let layer = containing(hit) else { return nil }
       if let first = firstHit, first.window === window,
          hit === first || hit.isDescendant(of: first) || first.isDescendant(of: hit) { return nil }
+      // A card that came up this turn (the click before opened its alert) is laid out at the window's next display
+      // pass: laid out now, so the click lands on its dim, not on views not yet in place. Only here: laid out as it
+      // attached, every alert's card appeared about two frames later (laid out at the narrow pane, then grown).
+      layer.layoutSubtreeIfNeeded()
       upAsFirst = true
       return firstClick(event)
     case .leftMouseUp where upAsFirst:

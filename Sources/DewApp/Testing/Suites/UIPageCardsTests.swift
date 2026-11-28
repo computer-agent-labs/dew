@@ -225,6 +225,30 @@ extension UISuites {
           }
           try await clear()
         }
+
+        // The quick click right as the card comes up: in the turn it's attached, before the window's display pass lays
+        // it out (a run loop observer ahead of that pass). It took nothing: the card's views weren't at their places yet.
+        try await ctx.step("\(which) page: a quick click in the turn its alert's card comes up answers it") {
+          await click(point, count: 1)
+          final class Down { var sent = false }
+          let down = Down()
+          let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
+            MainActor.assumeIsolated {
+              guard !down.sent, alertUp() else { return }
+              down.sent = true
+              if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w, clickCount: 2) { E2EInput.dispatch(e, via: .send) }
+            }
+          }
+          CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+          try? await ctx.waitUntil("\(which): the alert shows", timeout: 5) { down.sent }
+          CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+          ctx.expect(down.sent, "\(which): the alert showed and the click went down as it came up")
+          await ctx.sleep(0.04)
+          if let e = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, clickCount: 2, pressure: 0) { E2EInput.dispatch(e, via: .send) }
+          let answered = await ctx.poll(timeout: 0.3, interval: 0.02) { !alertUp() }
+          ctx.expect(answered, "\(which): the quick click as the card came up answers the alert")
+          try await clear()
+        }
       }
     }
 
