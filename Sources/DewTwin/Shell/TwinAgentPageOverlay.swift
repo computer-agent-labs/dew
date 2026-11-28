@@ -843,8 +843,9 @@ final class TwinAgentMarkerLabel: NSView {
 }
 
 /// The question on the page, on the agent's glass (`AgentQuestionBanner`, in AppKit): "✋ <who> needs you", the message
-/// (scrolling past 240 pt), a reply field if asked for, and Skip / Done (Skip alone for a page's permission question);
-/// ↩ is Done and esc Skip unless the person is typing in the page or a field. Skip answers "Can't".
+/// (scrolling past 240 pt), a reply field if asked for (and under it, 10 pt down, why the reply can't be taken as typed:
+/// 12 pt red), and Skip / Done (Skip alone for a page's permission question); ↩ is Done and esc Skip unless the person is
+/// typing in the page or a field. Skip answers "Can't".
 @MainActor
 final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -861,6 +862,17 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   /// of this view it went under the glass (a subview, whose layer AppKit keeps in the subviews' order among this view's
   /// sublayers): the field had no fill or edge.
   private let replyFill = NSView()
+  /// Why the reply can't be taken as typed (too long for its thread's synced record).
+  private let problemLabel = TwinWrapLabel(wrappingLabelWithString: "")
+  private var problem: String? {
+    didSet {
+      guard problem != oldValue else { return }
+      problemLabel.stringValue = problem ?? ""
+      problemLabel.isHidden = problem == nil
+      needsLayout = true
+      superview?.needsLayout = true
+    }
+  }
   private var buttons: [TwinAgentBannerButton] = []
   private var keyMonitor: Any?
   private let replied: (String) -> Void
@@ -919,6 +931,12 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
       TwinAccessibility.setIdentifier("agent.question.reply", on: reply)
       E2EViewFramesTwin.tag(reply, "agent.question.reply")
       addSubview(reply)
+      problemLabel.font = .systemFont(ofSize: 12)
+      problemLabel.textColor = .systemRed
+      problemLabel.isSelectable = false
+      problemLabel.isHidden = true
+      TwinAccessibility.setIdentifier("agent.question.problem", on: problemLabel)
+      addSubview(problemLabel)
     }
     // Skip first, Done at the end, as on Dew's cards.
     let skip = TwinAgentBannerButton(app: app, title: "Skip", main: false, tip: "Skip", shortcut: ["esc"]) { [weak self] in self?.answer(main: false) }
@@ -979,7 +997,10 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     }
   }
 
-  func controlTextDidChange(_ obj: Notification) { replied(reply?.stringValue ?? "") }
+  func controlTextDidChange(_ obj: Notification) {
+    problem = nil
+    replied(reply?.stringValue ?? "")
+  }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
     if selector == #selector(NSResponder.insertNewline(_:)) { press(main: true); return true }
@@ -995,7 +1016,14 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private func answer(main: Bool) {
     let text = question.allowsReply ? (reply?.stringValue ?? "") : nil
     // The person's alone (`answerByPerson`): another agent's delivered click or key is refused, the question stays up.
-    AgentPresence.shared.answerByPerson(question.id, main ? .done(text) : .cant(text))
+    // Too long for its thread's synced record: the banner stays, with what to do under the field.
+    problem = AgentPresence.shared.answerByPerson(question.id, main ? .done(text) : .cant(text))
+  }
+
+  /// The problem line's height under the field (10 pt down), 0 while there's none.
+  private func problemHeight(width: CGFloat) -> CGFloat {
+    guard reply != nil, problem != nil else { return 0 }
+    return 10 + ceil(problemLabel.sizeThatFits(NSSize(width: width + 4, height: .greatestFiniteMagnitude)).height)
   }
 
   /// The message's height as today's `Text` takes it: a line as tall as a label's in that font (19 pt for one line
@@ -1024,7 +1052,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
     let inner = max(0, width - 32)
     let headerH = TwinPixel.round(16 + headerHeight(scale: window?.backingScaleFactor ?? 2), scale: window?.backingScaleFactor ?? 2) - 16
     let messageH = min(messageHeight(width: inner), Self.messageMaxHeight)
-    let replyH: CGFloat = reply == nil ? 0 : 28 + 10
+    let replyH: CGFloat = reply == nil ? 0 : 28 + 10 + problemHeight(width: inner)
     return NSSize(width: width, height: 16 + headerH + 10 + messageH + replyH + 10 + TwinAgentBannerButton.height + 16)
   }
 
@@ -1066,6 +1094,9 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
       let h = ceil(reply.intrinsicContentSize.height)
       reply.frame = CGRect(x: 16 + 9, y: y + (28 - h) / 2, width: max(0, inner - 18), height: h)
       y += 28 + 10
+      let ph = problemHeight(width: inner)
+      if ph > 0 { problemLabel.frame = CGRect(x: 16 - 2, y: y, width: inner + 4, height: ph - 10) }
+      y += ph
     }
     var right = bounds.width - 16
     for button in buttons.reversed() {
