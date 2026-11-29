@@ -1,7 +1,7 @@
 import Foundation
 
 public enum DewURLs {
-  public static let privacyPolicy = URL(string: "https://dew.computer/privacy")!
+  public static let privacyPolicy = URL(string: "https://dewbrowser.com/privacy")!
 }
 
 extension Commands {
