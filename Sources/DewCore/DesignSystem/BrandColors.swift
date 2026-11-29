@@ -25,7 +25,7 @@ public enum BrandColor: String, CaseIterable, Sendable {
     let (light, dark) = fallback
     // The P3 colorsets' values are Display-P3 components (`isDisplayP3`): read them as such, not as sRGB.
     let p3 = [BrandColor.mandarin, .mandarinAccent, .raspberry, .fig].contains(self)
-    let make = { (c: RGBA) -> NSColor in p3 ? NSColor(displayP3Red: c.r, green: c.g, blue: c.b, alpha: c.a) : NSColor(themeRGBA: c) }
+    let make: @Sendable (RGBA) -> NSColor = { c in p3 ? NSColor(displayP3Red: c.r, green: c.g, blue: c.b, alpha: c.a) : NSColor(themeRGBA: c) }
     return NSColor(name: nil) { ColorMath.isDark($0) ? make(dark) : make(light) }
   }
 
