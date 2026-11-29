@@ -1027,6 +1027,9 @@ final class UISuites: E2ESuiteProvider {
       addDevServerTests(s)
       addLocalPageErrorTests(s)
 
+      // MARK: The title pill's hover follows a quick pointer (UITitlePillHoverTests.swift)
+      addTitlePillHoverTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)

@@ -100,9 +100,13 @@ class TopBarTrackingNSView: NSView {
   /// Whether `event` is over the view.
   final func contains(_ event: NSEvent) -> Bool { bounds.contains(convert(event.locationInWindow, from: nil)) }
 
+  /// One area for the view's life: `.inVisibleRect` keeps it on the view as it moves and resizes. It was made anew at
+  /// every geometry change, and AppKit sends no exit for an area taken away: the title's handle narrows as its hover
+  /// brings reload in, so a quick pointer that left while it laid out kept the pill hovered (reload and the website's
+  /// scheme showing) until it came back (found by hand).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let trackingArea { removeTrackingArea(trackingArea) }
+    if let trackingArea, trackingAreas.contains(where: { $0 === trackingArea }) { return }
     var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways, .inVisibleRect]
     if tracksMoves { options.insert(.mouseMoved) }
     // Pointer action: none — the buttons' hover look
