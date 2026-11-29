@@ -17,6 +17,8 @@ struct ModalActionButtonView: View {
   @State private var hovering = false
 
   private var triggerShortcuts: [String] { button.triggerShortcuts }
+  /// Hovered while it's on (an off key's hints don't light up: `TwinPromptCard.ActionButton.hovering`).
+  private var lit: Bool { hovering && button.isEnabled }
 
   @ViewBuilder private var hints: some View {
     // Laid out even while hidden, so a button in a row keeps its hover-only keys' room (`TwinPromptCard.ActionButton`'s
@@ -24,10 +26,10 @@ struct ModalActionButtonView: View {
     if !triggerShortcuts.isEmpty {
       HStack(spacing: 0) {
         ForEach(Array(ShortcutModifiers.menuOrdered(triggerShortcuts).enumerated()), id: \.offset) { _, token in
-          KeycapView(token: token, highlighted: hovering, size: 17, style: .actionButton(button.style))
+          KeycapView(token: token, highlighted: lit, size: 17, style: .actionButton(button.style))
         }
       }
-      .opacity(hovering || [.mainAction, .cancelAction].contains(button.style) ? 1 : 0)
+      .opacity(lit || [.mainAction, .cancelAction].contains(button.style) ? 1 : 0)
     }
   }
 

@@ -189,6 +189,7 @@ struct MiniWindowRootView: View {
         // Command modals presented while this was the key mini-window (Save password?, credentials, …).
         if let commands = app.commandSystem {
           CommandModalLayer(system: commands, windowSize: pageFrame.size, miniWindowTabID: tab.id)
+            .environment(\.modalCardRoom, pageFrame.width - 40)
             .frame(width: pageFrame.width, height: pageFrame.height)
             .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
             .offset(x: pageFrame.minX, y: pageFrame.minY)

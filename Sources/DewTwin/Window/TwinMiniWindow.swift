@@ -575,7 +575,7 @@ final class TwinMiniWindowRoot: NSView {
       popups.show(front: front.handle, sourceTabID: front.sourceID)
     } else if let question {
       // A card widens no further than the page less 20 pt each side (`ModalCardWidth.room`).
-      (question as? TwinPromptCard)?.fit(room: page.width - 40)
+      TwinPromptCard.fitAll(in: question, room: page.width - 40)
       let size = question.fittingSize
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)

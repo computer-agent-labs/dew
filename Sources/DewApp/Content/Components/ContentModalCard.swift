@@ -319,6 +319,7 @@ struct ContentModalActionButton: View {
   var raised = false
   /// In a modal's row (`ModalButtonRow`): its own width, the title 15 pt in and its shortcut 5 pt after it, no mirror.
   var inRow = false
+  @Environment(\.isEnabled) private var isEnabled
   @State private var hovering = false
   @State private var showingMore = false
   /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
@@ -326,9 +327,11 @@ struct ContentModalActionButton: View {
 
   @ViewBuilder
   private var shortcuts: some View {
-    if showsShortcuts, hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
+    // Laid out even while hidden, so a button in a row keeps its hover-only shortcut's room (`TwinPromptCard.ActionButton`).
+    if showsShortcuts, !button.triggerShortcuts.isEmpty {
       // Plain glyphs in the label's quieter colour, no key cap.
       ButtonShortcutText(tokens: ShortcutModifiers.menuOrdered(button.triggerShortcuts))
+        .opacity((hovering && isEnabled) || [.mainAction, .cancelAction].contains(button.role) ? 1 : 0)
     }
   }
 

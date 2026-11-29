@@ -495,6 +495,13 @@ final class TwinPromptCard: NSView {
     needsLayout = true
   }
 
+  /// `fit(room:)` for every card in `view`, itself or inside a wrapper (HTTP sign-in, Open another app, the extension
+  /// prompts), as SwiftUI's `modalCardRoom` reaches every card under it.
+  static func fitAll(in view: NSView, room: CGFloat) {
+    if let card = view as? TwinPromptCard { card.fit(room: room); return }
+    for sub in view.subviews { fitAll(in: sub, room: room) }
+  }
+
   /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
   func height(width: CGFloat) -> CGFloat {
     fitTitle(width: width)
@@ -651,6 +658,8 @@ final class TwinPromptCard: NSView {
     var isEnabled = true {
       didSet {
         guard isEnabled != oldValue else { return }
+        // Turned off mid-press: the press ends (a `.disabled` SwiftUI button lets go).
+        if !isEnabled, pressed { setPressed(false) }
         needsLayout = true
         TwinPointer.refresh(self)
         setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
