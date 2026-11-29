@@ -100,6 +100,22 @@ enum PageCards {
     for entry in layers[tabID] ?? [] { entry.view?.refresh() }
   }
 
+  /// The card layers in `window` showing a page now.
+  static func shownLayers(in window: NSWindow) -> [PageCardsLayerView] {
+    layers.values.joined().compactMap(\.view).filter { $0.window === window }
+  }
+
+  /// A site's question (a permission, the camera or microphone, opening another app, a device, files): its answers wait
+  /// out a double-click interval after its card comes up or moves (`PageCardsLayerView.filter`), as main's cards at the
+  /// window's top right did and Chromium's bubbles do. An alert, a sign-in or a passkey card asks for typing or a click
+  /// the page can't stage, and keeps no grant.
+  static func answerWaits(_ modal: ModalPresenter.Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess: return true
+    default: return false
+    }
+  }
+
   /// A page's card is up at `windowPoint` in `window` (its layer covers the page): hover stops there, as clicks do.
   static func covers(windowPoint: NSPoint, in window: NSWindow) -> Bool {
     layers.values.joined().contains { entry in
@@ -156,6 +172,8 @@ final class PageCardsLayerView: NSView {
   private weak var app: AppState?
   private var style: PageCardStyle = .pane
   private var keysBlocked = false
+  /// The card shown here and when it last came up or moved (`inAnswerGuard`).
+  private var placed: (id: String, at: TimeInterval)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -209,11 +227,71 @@ final class PageCardsLayerView: NSView {
     return PageCards.takesKeys(app, tabID: tabID, inBrowserWindow: window is MainWindow, keysBlocked: layer.keysBlocked)
   }
 
+  /// What the windows' `sendEvent` does with an event first (`filter`).
+  enum EventFilter { case pass, drop, resend(NSEvent) }
+
+  /// The main window's, a mini-window's and HTML full screen's `sendEvent` ask this first: a click or a key that would
+  /// answer a site's question too soon is dropped (`guardsAnswer`), and a quick click over a page's alert, confirm or
+  /// prompt is resent as a first click (`asFirstClick`).
+  static func filter(_ event: NSEvent, in window: NSWindow) -> EventFilter {
+    if guardsAnswer(event, in: window) { return .drop }
+    return asFirstClick(event, in: window).map { .resend($0) } ?? .pass
+  }
+
+  /// A site's question shows here and can't be answered yet: it came up or moved less than a double-click interval ago
+  /// (`PageCards.answerWaits`). Centred over its page, at a spot a page can predict, a click it drew there, or the second
+  /// click of a double-click that asked, would answer it unseen (an Always allow too).
+  var inAnswerGuard: Bool {
+    guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current, PageCards.answerWaits(modal) else { return false }
+    guard let placed, placed.id == modal.id else { return true }
+    return ProcessInfo.processInfo.systemUptime - placed.at < NSEvent.doubleClickInterval
+  }
+
+  /// Its card came up, changed or moved: the answer guard starts again.
+  private func notePlaced(moved: Bool) {
+    guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current else { placed = nil; return }
+    if moved || placed?.id != modal.id { placed = (modal.id, ProcessInfo.processInfo.systemUptime) }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    let moved = newSize != frame.size
+    super.setFrameSize(newSize)
+    if moved, !subviews.isEmpty { notePlaced(moved: true) }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let moved = newOrigin != frame.origin
+    super.setFrameOrigin(newOrigin)
+    if moved, !subviews.isEmpty { notePlaced(moved: true) }
+  }
+
+  /// A click on a site's question in its guard (its down and its up), or Return, Enter or Space while such a card would
+  /// take the keys, goes nowhere.
+  private static func guardsAnswer(_ event: NSEvent, in window: NSWindow) -> Bool {
+    switch event.type {
+    case .leftMouseDown:
+      // Pointer action: none — plumbing: a click on a site's question in its answer guard is dropped
+      guard let hit = window.contentView?.superview?.hitTest(event.locationInWindow), let layer = containing(hit),
+            layer.inAnswerGuard else { return false }
+      upDropped = true
+      return true
+    case .leftMouseUp where upDropped:
+      upDropped = false
+      return true
+    case .keyDown:
+      // Return, Enter, and Space (with Full Keyboard Access it presses the focused button).
+      guard [36, 76, 49].contains(event.keyCode) else { return false }
+      return PageCards.shownLayers(in: window).contains { $0.inAnswerGuard && takesKeys($0) }
+    default:
+      return false
+    }
+  }
+
   /// A quick click that goes on over a page's card from another view (the page's button that opened its alert, or an
   /// earlier alert's card, gone) reaches the card as a first click: AppKit sends a double or triple click's later clicks
   /// to the view its first click hit, here the page under the card, blocked on its alert, or a card no longer shown.
   /// Clicks that begin on the card shown (a double click in its field) are its own.
-  static func asFirstClick(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
+  private static func asFirstClick(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
     switch event.type {
     case .leftMouseDown:
       // Pointer action: none — plumbing: the first click this resent, let through as it is
@@ -221,7 +299,7 @@ final class PageCardsLayerView: NSView {
       let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
       // Pointer action: none — plumbing: a sequence's first click, remembered for its later clicks
       guard event.clickCount > 1 else { firstHit = hit; return nil }
-      guard let hit, let layer = containing(hit) else { return nil }
+      guard let hit, let layer = containing(hit), layer.showsPageDialog else { return nil }
       if let first = firstHit, first.window === window,
          hit === first || hit.isDescendant(of: first) || first.isDescendant(of: hit) { return nil }
       // A card that came up this turn (the click before opened its alert) is laid out at the window's next display
@@ -239,8 +317,16 @@ final class PageCardsLayerView: NSView {
     }
   }
 
+  /// Its card is a page's alert, confirm or prompt: the cards the quick-click resend is for. Never a site's question,
+  /// whose answer a resent click would give unseen.
+  private var showsPageDialog: Bool {
+    guard let tabID, case .jsDialog? = PageCards.existingPresenter(for: tabID)?.current else { return false }
+    return true
+  }
+
   /// What the click sequence's first click hit (AppKit's target for its later clicks).
   private static weak var firstHit: NSView?
+  private static var upDropped = false
   private static var upAsFirst = false
   private static var madeAt: TimeInterval = -1
 
@@ -291,6 +377,7 @@ final class PageCardsLayerView: NSView {
       addSubview(host)
     }
     PageCards.update(host, app: app, style: style, inBrowserWindow: window is MainWindow, keysBlocked: keysBlocked)
+    notePlaced(moved: attaching)
     if attaching { focusCardField() }
   }
 

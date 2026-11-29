@@ -367,7 +367,11 @@ final class MainWindow: StaysClosedWindow {
 
   // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
   override func sendEvent(_ event: NSEvent) {
-    if let first = PageCardsLayerView.asFirstClick(event, in: self) { return sendEvent(first) }
+    switch PageCardsLayerView.filter(event, in: self) {
+    case .drop: return
+    case .resend(let first): return sendEvent(first)
+    case .pass: break
+    }
     ExitKeyKeeper.noteInput(event, in: self)
     if event.type == .keyDown, event.keyCode == 48, let editor = firstResponder as? NSTextView { linkLayerFields(around: editor) }
     // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse

@@ -1131,7 +1131,11 @@ final class MiniWindow: StaysClosedWindow {
 
   // Pointer action: none — keys, and the title bar's double-click kept to the strip
   override func sendEvent(_ event: NSEvent) {
-    if let first = PageCardsLayerView.asFirstClick(event, in: self) { return sendEvent(first) }
+    switch PageCardsLayerView.filter(event, in: self) {
+    case .drop: return
+    case .resend(let first): return sendEvent(first)
+    case .pass: break
+    }
     if event.type == .leftMouseDown { titleBarDoubleClick.prepare() }
     ExitKeyKeeper.noteInput(event, in: self)
     PageCardsLayerView.linkFieldsBeforeTab(event, in: self)

@@ -381,7 +381,11 @@ final class HTMLFullscreenWindow: NSWindow {
 
   // Pointer action: none — keys only
   override func sendEvent(_ event: NSEvent) {
-    if let first = PageCardsLayerView.asFirstClick(event, in: self) { return sendEvent(first) }
+    switch PageCardsLayerView.filter(event, in: self) {
+    case .drop: return
+    case .resend(let first): return sendEvent(first)
+    case .pass: break
+    }
     PageCardsLayerView.linkFieldsBeforeTab(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
