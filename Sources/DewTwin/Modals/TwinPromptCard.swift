@@ -1386,10 +1386,32 @@ enum TwinActionColors {
     let ink: NSColor
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: ink = background
-    case .cancelAction, .surpriseDanger: ink = NSColor.secondaryLabelColor.opacity(0.7)
+    case .cancelAction, .surpriseDanger: ink = quietInk(on: fill)
     case .touchIdAction: ink = .staticBackground
     }
-    return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
+    let hoveredInk: NSColor
+    switch role {
+    case .surpriseDanger: hoveredInk = background
+    case .cancelAction: hoveredInk = quietInk(on: hovered, hovered.highlighted(.low))  // hovered, and pressed
+    default: hoveredInk = ink
+    }
+    return (fill, hovered, ink, hoveredInk)
+  }
+
+  /// `ActionButtonStyle.quietInk(on:)`: the secondary grey at 70 %, made opaque on its fill and moved the least for
+  /// 4.5:1 there (2026-11-29); with two fills (hovered and pressed), the ink that reads on both.
+  static func quietInk(on fills: NSColor...) -> NSColor {
+    let inks = fills.map { NSColor.secondaryLabelColor.opacity(0.7).flattened(over: $0).readable(on: $0) }
+    guard inks.count > 1 else { return inks[0] }
+    return .dynamic { appearance in
+      let window = ColorMath.isDark(appearance) ? RGBA(r: 0.12, g: 0.12, b: 0.12) : RGBA(r: 1, g: 1, b: 1)
+      let under = fills.map { $0.srgbRGBA(for: appearance).composited(over: window) }
+      func worst(_ ink: NSColor) -> Double {
+        let rgba = ink.srgbRGBA(for: appearance)
+        return under.map { rgba.composited(over: $0).contrastRatio(with: $0) }.min() ?? 0
+      }
+      return inks.max { worst($0) < worst($1) } ?? inks[0]
+    }
   }
 }
 

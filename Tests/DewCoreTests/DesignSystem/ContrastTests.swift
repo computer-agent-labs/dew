@@ -40,6 +40,32 @@ final class ContrastTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(ink.contrastRatio(with: lightBlue), Contrast.text)
   }
 
+  @MainActor
+  func testQuietButtonWordsReadOnTheirFillAtRestHoveredAndPressed() {
+    // Light and Dark frames, and a mid-tone frame as Magic can make. Today's grey at 70 % came out at 2.4:1 light and
+    // 3.5:1 dark on every quiet button (2026-11-29).
+    let frames = [RGBA(hex: "FFFCFA")!, RGBA(hex: "15171E")!, RGBA(hex: "7A6E9E")!]
+    for appearanceName in [NSAppearance.Name.aqua, .darkAqua] {
+      let appearance = NSAppearance(named: appearanceName)!
+      for frame in frames {
+        for role in [ActionButtonStyle.Role.cancelAction, .surpriseDanger] {
+          let c = ActionButtonStyle.colors(for: role, background: Color(nsColor: frame.nsColor), accent: .orange)
+          let fill = c.background.srgbRGBA(for: appearance).composited(over: frame)
+          let ink = c.foreground.srgbRGBA(for: appearance).composited(over: fill)
+          XCTAssertGreaterThanOrEqual(ink.contrastRatio(with: fill), Contrast.text, "\(role) at rest on \(frame), \(appearanceName)")
+          guard role == .cancelAction else { continue }
+          let hovered = c.hoveredBackground.srgbRGBA(for: appearance).composited(over: frame)
+          let hoveredInk = c.hoveredForeground.srgbRGBA(for: appearance).composited(over: hovered)
+          XCTAssertGreaterThanOrEqual(hoveredInk.contrastRatio(with: hovered), Contrast.text, "hovered on \(frame), \(appearanceName)")
+          // Pressed: StandardButtonStyle draws the hovered ink on the hovered fill one step on.
+          let pressed = c.hoveredBackground.highlighted(.low).srgbRGBA(for: appearance).composited(over: frame)
+          let pressedInk = c.hoveredForeground.srgbRGBA(for: appearance).composited(over: pressed)
+          XCTAssertGreaterThanOrEqual(pressedInk.contrastRatio(with: pressed), Contrast.text, "pressed on \(frame), \(appearanceName)")
+        }
+      }
+    }
+  }
+
   func testToolbarInkStrengthensOnMidToneBands() {
     // Near-white and near-black bands keep the secondary ink.
     XCTAssertFalse(ToolbarInk(backgrounds: [white], isDark: false).strong)

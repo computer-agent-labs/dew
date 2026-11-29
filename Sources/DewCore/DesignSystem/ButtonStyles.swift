@@ -370,11 +370,34 @@ public struct ActionButtonStyle: ButtonStyle {
     let foreground: Color
     switch role {
     case .mainAction, .secondaryAction, .mildDanger: foreground = background
-    case .cancelAction, .surpriseDanger: foreground = Color.secondary.opacity(0.7)
+    case .cancelAction, .surpriseDanger: foreground = quietInk(on: fill)
     case .touchIdAction: foreground = .staticBackground
     }
-    let hoveredForeground = role == .surpriseDanger ? background : foreground
+    let hoveredForeground: Color
+    switch role {
+    case .surpriseDanger: hoveredForeground = background
+    case .cancelAction: hoveredForeground = quietInk(on: hovered, hovered.highlighted(.low))  // hovered, and pressed (StandardButtonStyle)
+    default: hoveredForeground = foreground
+    }
     return (fill, hovered, foreground, hoveredForeground)
+  }
+
+  /// The quiet role's words: the secondary grey at 70 %, made opaque on its fill and moved the least for 4.5:1 there
+  /// (`readable(on:)`, design rules C10, C12). Since 2026-11-29 X3 no longer holds Cancel's text. With two fills
+  /// (hovered and pressed share an ink), the one of the two inks that reads on both, per appearance.
+  static func quietInk(on fills: Color...) -> Color {
+    let inks = fills.map { Color.secondary.opacity(0.7).flattened(over: $0).readable(on: $0) }
+    guard inks.count > 1 else { return inks[0] }
+    let candidates = inks.map { NSColor($0) }, surfaces = fills.map { NSColor($0) }
+    return .dynamic { appearance in
+      let window = ColorMath.isDark(appearance) ? RGBA(r: 0.12, g: 0.12, b: 0.12) : RGBA(r: 1, g: 1, b: 1)
+      let under = surfaces.compactMap { $0.srgbRGBA(in: appearance)?.composited(over: window) }
+      func worst(_ ink: NSColor) -> Double {
+        guard let rgba = ink.srgbRGBA(in: appearance) else { return 0 }
+        return under.map { rgba.composited(over: $0).contrastRatio(with: $0) }.min() ?? 0
+      }
+      return candidates.max { worst($0) < worst($1) } ?? candidates[0]
+    }
   }
 }
 
