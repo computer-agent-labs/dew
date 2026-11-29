@@ -752,7 +752,8 @@ final class HintPresenter {
       goAhead: { [weak self] in self?.app?.hints?.tourDewAgentSetupGoAhead() },
       notNow: { [weak self] in self?.app?.hints?.tourDewAgentSetupNotNow() },
       next: { [weak self] in self?.app?.hints?.tourNext() },
-      openSidebar: { [weak self] in self?.app?.hints?.tourOpenSidebar() })
+      openSidebar: { [weak self] in self?.app?.hints?.tourOpenSidebar() },
+      turnOffTips: { [weak self] in if let app = self?.app { app.hints?.turnOffTips(in: app) } })
     let card = HintCardView(content: content, side: placement.side, tip: placement.tip, palette: app.palette, actions: actions)
     card.setStage(stage, animated: false)
     // (On its way to the next step, or waiting to go: its buttons faded, as the card before had them.)
@@ -960,11 +961,10 @@ final class HintPresenter {
     if !running { replace() }
   }
 
-  /// The pointer came onto the card or left it: a hint being read doesn't fade.
+  /// The pointer came onto the card or left it.
   private func hoverChanged(_ inside: Bool) {
     guard hovering != inside else { return }
     hovering = inside
-    if case .hint(let model) = content, !isLeaving { app?.hints?.cardHover(token: model.token, inside: inside) }
   }
 
   // MARK: Leaving

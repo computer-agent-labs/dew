@@ -420,7 +420,7 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     needsLayout = true
   }
 
-  /// In the popover now: its fill goes to the popover's frame view (`TwinPopoverFill`).
+  /// In the popover now: its colour goes to the popover's frame view (`DewPopoverFill`).
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     needsLayout = true
@@ -430,9 +430,9 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
     super.layout()
     let appearance = effectiveAppearance
     // Dew's own surface, as its modals and the command bar have, not the popover's see-through one; under it and in the
-    // tip, the frame's frost today's `dewPopover` gives every content (`TwinPopoverFill.frost`: the tip showed nothing).
+    // tip, the frame's frost today's `dewPopover` gives every content (`DewPopoverFill.Rule.frost`: the tip showed nothing).
     layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
-    TwinPopoverFill.frost(app.palette, under: self)
+    DewPopoverFill.paint(.frost, DewPopoverFill.Colors(app.palette), under: self)
     var y: CGFloat = 6
     divider.isHidden = editing
     for (i, row) in rows.enumerated() {

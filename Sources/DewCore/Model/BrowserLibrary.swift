@@ -65,6 +65,16 @@ public final class BrowserLibrary {
   /// Agents' threads (`AgentThread`, the Agents workspace), oldest first. Changed through
   /// `BrowserLibrary+AgentThreads.swift`.
   public internal(set) var agentThreads: [AgentThread] = []
+  /// What happened in outside agents' threads (`AgentThreadEvent`), by thread, oldest first (`seq`). Changed through
+  /// `BrowserLibrary+AgentThreadEvents.swift`.
+  public internal(set) var agentThreadEvents: [UUID: [AgentThreadEvent]] = [:]
+  /// Agents' threads deleted, or whose source turned private, since they may have gone up: by id, with when.
+  /// Never shown again here, from any Mac's late writes; synced (`agentretired`), kept across "Reset account" and the
+  /// server's tombstone expiry. Changed through `retireAgentThread`.
+  public internal(set) var retiredAgentThreads: [UUID: Date] = [:]
+  /// Of those, the ones taken back because their source turned private (on any Mac): the Mac that runs one keeps it,
+  /// private, rather than deleting it. Saved and synced with them (`agentretired`'s `private`).
+  public internal(set) var privatelyRetiredAgentThreads: Set<UUID> = []
   /// Agents' pages whose folder (so whose thread, and whose sign-ins) changed this turn (`agentPageRefiled`).
   @ObservationIgnored var refiledAgentPages: [BrowserTab] = []
   /// Given those pages once the turn is over (`settleRefiledAgentPages`): the actions open each loaded one again in its
@@ -74,6 +84,10 @@ public final class BrowserLibrary {
   /// list and no workspace resumes it (`DewAgentChatController.agentThreadsLeft`): by hand,
   /// by the 7-day sweep or deleted (`BrowserActions.archiveAgentThreads`, `deleteAgentThread`).
   @ObservationIgnored public var onAgentThreadsLeft: (@MainActor ([UUID]) -> Void)?
+  /// Others told about the same threads leaving, by owner (`DewCommands`: an outside agent's session ends with its thread).
+  @ObservationIgnored public var agentThreadsLeftObservers: [String: @MainActor ([UUID]) -> Void] = [:]
+  /// Told about threads brought back from Archived (Undo, Unarchive), by owner.
+  @ObservationIgnored public var agentThreadsBackObservers: [String: @MainActor ([UUID]) -> Void] = [:]
   /// A workspace archived or deleted (by the person, Set Up, or another Mac's records: `WorkspaceArchivalUseCase.archive`
   /// and `remove`, `LiveSyncApplier`): its quick-access panel's last chat is forgotten, while the hub's threads and
   /// their profile stay. Not for moves and reorders, which also take a workspace out of the list for a moment.
@@ -408,9 +422,18 @@ public final class BrowserLibrary {
     Self.workspaceToOpen(on: profile, among: workspaces, current: currentWorkspace)
   }
 
+  /// `workspaceToOpen(on:)` for the engine's profile a page was made in (an extension's tab, `TabRuntime.unparented`).
+  public func workspaceToOpen(onEngineProfile profile: ProfileKind) -> Workspace? {
+    Self.workspaceToOpen(onEngineProfile: profile, among: workspaces, current: currentWorkspace)
+  }
+
   static func workspaceToOpen(on profile: BrowserProfile, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
+    workspaceToOpen(onEngineProfile: profile.engineProfile, among: workspaces, current: current)
+  }
+
+  static func workspaceToOpen(onEngineProfile profile: ProfileKind, among workspaces: [Workspace], current: Workspace?) -> Workspace? {
     let candidates = workspaces.filter {
-      !$0.isPrivate && !$0.isBuiltIn && $0.persistentProfile == profile.engineProfile
+      !$0.isPrivate && !$0.isBuiltIn && $0.persistentProfile == profile
     }
     if let current, candidates.contains(current) { return current }
     return candidates.max { ($0.liveState.lastAccessed ?? .distantPast) < ($1.liveState.lastAccessed ?? .distantPast) }

@@ -459,7 +459,7 @@ final class WorkspaceOverviewTests: XCTestCase {
   }
 
   func testShiftCommandAOpensTheSheetInBothMappings() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
       let store = ShortcutStore(settings: CommandSettingsStore(persistence: InMemorySettingsPersistence(settings)),

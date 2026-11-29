@@ -22,6 +22,10 @@ struct DewPageView: View {
       }
     case .acknowledgements:
       AcknowledgementsPageView()
+    case .agents:
+      // Never reached: `PaneCards` takes `dew://agents` to the Agents hub itself (`AgentsPageRedirect`), before it comes
+      // to this view.
+      EmptyView()
     case .agentThread:
       EmptyView()
     case .findTheRaccoon:

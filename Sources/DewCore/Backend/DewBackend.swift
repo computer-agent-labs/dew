@@ -38,8 +38,15 @@ public final class DewBackend {
   @ObservationIgnored public var offersSigmaOSData = true
   /// This profile already has SigmaOS's local data (an earlier "Import from SigmaOS"), from the app.
   @ObservationIgnored public var sigmaOSDataImported: () -> Bool = { false }
-  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS", which reports its own progress).
-  @ObservationIgnored public var importSigmaOSData: (() -> Void)?
+  /// That import also read SigmaOS's login stores (an import macOS kept them from didn't), from the app.
+  @ObservationIgnored public var sigmaOSLoginsImported: () -> Bool = { false }
+  /// Imports SigmaOS's local data into this profile (the app's "Import from SigmaOS", which reports its own progress),
+  /// returning once it's done, cookies included.
+  @ObservationIgnored public var importSigmaOSData: (() async -> Void)?
+  /// Lets Dew read SigmaOS's container on this Mac: macOS 27 keeps it from Dew (another team's app), and
+  /// the app asks for its folder once (the Authorize panel), unless Dew may read it already. False when the user closed
+  /// the panel or macOS still keeps it (the app said so). Nil (tests): readable.
+  @ObservationIgnored public var allowReadingSigmaOS: (() async -> Bool)?
 
   /// `defaults`: the Mac's (the sign-in, whoever it is for); `accountDefaults`: the open account's own (Dew Agent's
   /// settings), the same where the Mac's data isn't divided by account.
@@ -88,6 +95,7 @@ public final class DewBackend {
     presentSignIn = nil
     toast = nil
     importSigmaOSData = nil
+    allowReadingSigmaOS = nil
   }
 
   /// "Bring it over" (the offer, or Settings › Account). With SigmaOS on this Mac: what's left of it, its data into
@@ -95,8 +103,18 @@ public final class DewBackend {
   /// its own result.
   public func bringOverSigmaOS() async {
     guard sigmaOSInstalled() else { return }
-    if !sigmaOSDataImported() { importSigmaOSData?() }
-    await DewExtras.core?.bringOverSigmaOSProfile(self)
+    func wantsProfile() -> Bool { account.isSignedIn && DewExtras.core?.sigmaOSProfileWanted(self) == true }
+    guard !sigmaOSDataImported() || wantsProfile() else { return }
+    // Both halves read SigmaOS's container (the store, the sign-in): one Authorize first, and the sign-in only after
+    // the data is in (before, it was read at once, failed while macOS kept the folder, and said SigmaOS wasn't signed
+    // in).
+    if let allowReadingSigmaOS, !(await allowReadingSigmaOS()) { return }
+    // The data half runs again, once, for an import that came without the logins (macOS kept their stores, and the
+    // account's half failed too): until a login import has read its stores (`sigmaOSLoginsImported`), so
+    // a login removed in Dew since isn't brought back on every try. The store isn't merged twice (`LegacyImportService`'s
+    // marker) and logins Dew has win (`ChromiumCookieRules`).
+    if !sigmaOSDataImported() || (wantsProfile() && !sigmaOSLoginsImported()) { await importSigmaOSData?() }
+    if wantsProfile() { await DewExtras.core?.bringOverSigmaOSProfile(self) }
   }
 
   /// An image's "Set as Profile Photo", said in a toast: the photo shows only in

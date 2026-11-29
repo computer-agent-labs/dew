@@ -464,6 +464,8 @@ struct HintCardActions {
   var next: () -> Void = {}
   /// A step in the sidebar with the sidebar closed: opens it (`HintSystem.tourOpenSidebar`).
   var openSidebar: () -> Void = {}
+  /// A hint's "Turn off tips" (its right-click, VoiceOver).
+  var turnOffTips: (() -> Void)?
 }
 
 // MARK: - The glass key
@@ -658,6 +660,8 @@ enum HintArt {
     var fill: [CGFloat]
     var hairline: [CGFloat]
     var scale: CGFloat
+    var darkRim: [CGFloat]
+    var outline: [CGFloat]
   }
   private static var surfaces: [SurfaceKey: CGImage] = [:]
   /// How far past the card its surface's picture reaches (the emboss's shadow).
@@ -666,10 +670,15 @@ enum HintArt {
   /// The card's surface (`HintCardSurface` with `HintEmboss`): the fill in the card's shape, the quiet shadow outside it
   /// (down and a little right), an optional light-mode solid hairline (`lightHairline`), and the thin light just inside
   /// its top edge and right side, the tip left unlit. Drawn `surfaceReach` past the card all round.
+  /// A needs-you card (`HintCardSurface(outline:darkOutline:)`): `darkRim` its dark hairline as design rule G7's card
+  /// outline (1 pt primary 5 %: 2 pt cut to the shape) instead of the tips' 16 % 1.5 pt, and `lightOutline` that outline
+  /// in light glass (2 pt cut to the shape, over the light).
   static func surface(size: CGSize, shape: HintCardShape, fill: CGColor, dark: Bool, scale: CGFloat,
-                      lightHairline: CGColor? = nil) -> CGImage? {
+                      lightHairline: CGColor? = nil, darkRim: (opacity: CGFloat, width: CGFloat) = (0.16, 1.5),
+                      lightOutline: CGColor? = nil) -> CGImage? {
     let key = SurfaceKey(width: size.width, height: size.height, shape: "\(shape)", dark: dark,
-                         fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale)
+                         fill: fill.components ?? [], hairline: lightHairline?.components ?? [], scale: scale,
+                         darkRim: [darkRim.opacity, darkRim.width], outline: lightOutline?.components ?? [])
     if let cached = surfaces[key] { return cached }
     let reach = surfaceReach
     let canvas = CGSize(width: size.width + 2 * reach, height: size.height + 2 * reach)
@@ -696,8 +705,8 @@ enum HintArt {
       context.addPath(outline)
       context.clip()
       context.addPath(outline)
-      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.16))
-      context.setLineWidth(1.5)
+      context.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: darkRim.opacity))
+      context.setLineWidth(darkRim.width)
       context.strokePath()
       context.restoreGState()
     } else if let lightHairline {
@@ -737,6 +746,17 @@ enum HintArt {
       context.drawLinearGradient(gradient, start: card.origin, end: CGPoint(x: card.maxX, y: card.maxY), options: [])
     }
     context.restoreGState()
+    if !dark, let lightOutline {
+      // Design rule G7's outline over the glass, 2 pt cut to the shape (1 pt shows inside), as the card's last layer.
+      context.saveGState()
+      context.addPath(outline)
+      context.clip()
+      context.addPath(outline)
+      context.setStrokeColor(lightOutline)
+      context.setLineWidth(2)
+      context.strokePath()
+      context.restoreGState()
+    }
     guard let image = context.makeImage() else { return nil }
     if surfaces.count >= 16 { surfaces.removeAll() }
     surfaces[key] = image
@@ -904,7 +924,7 @@ final class HintCardView: NSView {
     }
     foreground.layer?.addSublayer(check)
     if let frame = plan.strip, case .hint(let model) = content {
-      let view = HintStripView(model: model, palette: palette, gotIt: actions.gotIt)
+      let view = HintStripView(model: model, palette: palette, gotIt: actions.gotIt, turnOffTips: actions.turnOffTips)
       view.frame = frame
       foreground.addSubview(view)
       strip = view
@@ -914,6 +934,7 @@ final class HintCardView: NSView {
     if case .hint = content {
       setAccessibilityLabel("Tip")
       setAccessibilityIdentifier("hint.card")
+      setAccessibilityCustomActions(strip?.accessibilityTurnOff ?? [])
     } else {
       setAccessibilityLabel("Walkthrough")
       setAccessibilityIdentifier("tour.card")
@@ -1183,6 +1204,15 @@ final class HintCardView: NSView {
       TwinLayerMotion.set(layer, "opacity", to: 0, animation: spring, gated: false)
       button.isHidden = spring == nil
     }
+  }
+
+  // Pointer action: tip-menu
+  override func menu(for event: NSEvent) -> NSMenu? { strip?.turnOffMenu() }
+
+  // Pointer action: none — a Control-click on a hint card opens its menu, as a right-click; other presses go on
+  override func mouseDown(with event: NSEvent) {
+    if let strip, strip.popUpTurnOffMenu(event, in: self) { return }
+    super.mouseDown(with: event)
   }
 }
 
@@ -1635,9 +1665,15 @@ final class HintQuietButton: NSView {
 /// (the brand font 13.5 bold, one line, cut at its end), then the ✓ at the right, at least 16 pt past the title (the stack's 6 pt
 /// twice and the spacer's 4); 5 pt under it, the words at 12 pt, left-aligned (`HintBodyText`, a lone last word pulled
 /// down with the one before it). No "Later": the ✓ is "Got it".
+///
+/// A tip never times out (2026-11-27). With `turnOffTips`, a right-click on the strip opens a menu with one row, "Turn
+/// off tips", and its owner gives VoiceOver the action (`accessibilityTurnOff`). Nothing on the strip shows it.
 @MainActor
 final class HintStripView: NSView {
   static let headerHeight: CGFloat = 22
+  /// "Turn off tips" on the strip's right-click and VoiceOver's action.
+  static let turnOffTitle = "Turn off tips"
+  static let turnOffIcon = "lightbulb.slash"
   static let bodySize: CGFloat = 12
   private let model: HintCardModel
   private let palette: Palette
@@ -1646,6 +1682,7 @@ final class HintStripView: NSView {
   private let title = TwinLabel(labelWithString: "")
   private let words = HintWordsView()
   let check: HintStripCheck
+  private let turnOffTips: (() -> Void)?
   private var laidWidth: CGFloat = -1
   private var bodyHeight: CGFloat = 0
   /// Just done (`mastered`): the ✓'s circle fills with the card's colour.
@@ -1656,10 +1693,12 @@ final class HintStripView: NSView {
 
   override var isFlipped: Bool { true }
 
-  init(model: HintCardModel, palette: Palette, mastered: Bool = false, gotIt: @escaping () -> Void) {
+  init(model: HintCardModel, palette: Palette, mastered: Bool = false, gotIt: @escaping () -> Void,
+       turnOffTips: (() -> Void)? = nil) {
     self.model = model
     self.palette = palette
     check = HintStripCheck(palette: palette, action: gotIt)
+    self.turnOffTips = turnOffTips
     super.init(frame: .zero)
     wantsLayer = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -1680,6 +1719,16 @@ final class HintStripView: NSView {
     addSubview(check)
     check.setMastered(mastered, animated: false)
     restyle()
+  }
+
+  /// "Turn off tips" for VoiceOver, on the strip's owner (the group it reads as one tip).
+  var accessibilityTurnOff: [NSAccessibilityCustomAction] {
+    guard let turnOffTips else { return [] }
+    return [NSAccessibilityCustomAction(name: Self.turnOffTitle) { [weak self] in
+      guard self?.check.mastered == false else { return false }
+      turnOffTips()
+      return true
+    }]
   }
 
   @available(*, unavailable)
@@ -1779,6 +1828,27 @@ final class HintStripView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     let local = convert(point, from: superview)
     return check.frame.contains(local) ? check : nil
+  }
+
+  /// "Turn off tips", one row, for the strip's holder to give on a right-click anywhere on the tip, its padding too
+  /// (`menu(for:)` there); nil without `turnOffTips` or once the tip is learned.
+  func turnOffMenu() -> NSMenu? {
+    guard turnOffTips != nil, !check.mastered else { return nil }
+    let menu = NSMenu()
+    let item = NSMenuItem(title: Self.turnOffTitle, action: #selector(turnOffFromMenu), keyEquivalent: "")
+    item.target = self
+    item.image = NSImage(systemSymbolName: Self.turnOffIcon, accessibilityDescription: nil)
+    menu.addItem(item)
+    return menu
+  }
+
+  @objc private func turnOffFromMenu() { turnOffTips?() }
+
+  /// A Control-click on the strip's holder: the same menu as a right-click. False when there's none (the press goes on).
+  func popUpTurnOffMenu(_ event: NSEvent, in holder: NSView) -> Bool {
+    guard event.modifierFlags.contains(.control), let menu = turnOffMenu() else { return false }
+    NSMenu.popUpContextMenu(menu, with: event, for: holder)
+    return true
   }
 }
 

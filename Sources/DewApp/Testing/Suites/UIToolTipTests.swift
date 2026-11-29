@@ -401,11 +401,11 @@ extension UISuites {
       }
     }
 
-    // Found (2026-11-05): with Traditional shortcuts the tooltips still showed Modern's keys (a fixed table of
+    // Found: with Classic shortcuts the tooltips still showed Modern's keys (a fixed table of
     // Modern's defaults). They show the command's hint shortcut now (`ShortcutStore.displayShortcut`): the mapping in
     // use, the user's remaps, none for an unbound command; and follow a change without a relaunch.
     // Foreground: in background mode Go back's tooltip never showed (a test Mac, 2026-11-12, on main's build too).
-    s.test("tooltips: Go back shows [ in Modern, ⌘[ in Traditional, a rebound key, and none when unbound",
+    s.test("tooltips: Go back shows [ in Modern, ⌘[ in Classic, a rebound key, and none when unbound",
            requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -444,8 +444,8 @@ extension UISuites {
       env.setMappingMode(.modern)
       env.shortcuts.resetToDefault(.goBack)
       ctx.expectEqual(try await backKeys("Modern"), ["["], "Modern: Dew's own key")
-      env.setMappingMode(.traditional)
-      ctx.expectEqual(try await backKeys("Traditional"), ["command", "["], "Traditional: the browser's key")
+      env.setMappingMode(.classic)
+      ctx.expectEqual(try await backKeys("Classic"), ["command", "["], "Classic: the browser's key")
       env.shortcuts.setShortcuts([Shortcut("b", [.command, .option])], for: .goBack)
       ctx.expectEqual(try await backKeys("rebound"), ["command", "option", "b"], "a rebound key")
 

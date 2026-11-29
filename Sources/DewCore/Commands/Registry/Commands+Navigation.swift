@@ -413,9 +413,9 @@ extension Commands {
         CommandRow(title: "Undo last action", icon: .symbol("arrow.uturn.backward"), category: .navigation, priority: .high)
       }) { inv in inv.context.undo() },
 
-      // ⇧⌘T (Traditional) was Undo: after a page was marked as done and another moved, it took the move back
-      // and the page stayed closed. It reopens the page closed last (2026-11-16);
-      // Undo (⌘Z / z) still takes back the last action of any kind.
+      // ⇧⌘T (Classic) reopens the page closed last, deliberately not Undo: after a page was marked as done and
+      // another moved, Undo takes the move back and the page stays closed. Undo (⌘Z / z) takes back the last action
+      // of any kind.
       CommandDefinition(.reopenClosedPage, row: { _ in
         CommandRow(title: "Reopen closed page", icon: .symbol("arrow.uturn.backward.square"), category: .navigation,
                    keywords: "reopen last closed tab restore", priority: .medium)

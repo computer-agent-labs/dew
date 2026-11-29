@@ -106,13 +106,11 @@ final class PaletteTests: XCTestCase {
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
     XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness, palette.accent.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
 
-    // No page accent: the accent re-hued (raw P3 components), so it reads as the accent.
+    // No page accent: fig itself, as Light and Dark (mandarin re-hued reads as a washed lavender, as on the Side drop
+    // area).
     palette.apply(page: nil)
     XCTAssertEqual(palette.accent, .accentMain)
-    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).hue, 273.2, accuracy: 0.05)
-    XCTAssertEqual(palette.accentAlt.hsluv(for: Appearances.light).lightness,
-                   Color.accentMain.hsluv(for: Appearances.light).lightness, accuracy: 0.05)
-    assertHex(palette.accentAlt.rgba(for: Appearances.dark), "C9BBFF")
+    XCTAssertEqual(palette.accentAlt, .accentSide)
   }
 
   // MARK: Magic background & appearance
@@ -196,6 +194,89 @@ final class PaletteTests: XCTestCase {
     palette.backdropDisappeared()
     XCTAssertFalse(palette.showsWallpaper)
     XCTAssertEqual(palette.accent, .accentMain)
+  }
+
+  /// The frame over frosted pages (a Dew Agent chat's tab, the Agents hub's) takes the picture's colour as the frost shows it,
+  /// the average under the veil, but only while every background on screen is frosted: a plain one (a New Page beside it)
+  /// keeps the raw average, whichever came or went last (otherwise the hub's raw lavender frame over a warm desktop
+  /// cancels to a flat grey-pink sidebar).
+  func testFrostedBackgroundsGiveTheFrameTheVeiledAverage() {
+    let lavender = RGBA(hex: "B3B6F1")!, night = RGBA(hex: "3E4980")!
+    let veiledLight = NewPageBackdrop.Frost.veiled(lavender, dark: false)
+    let veiledDark = NewPageBackdrop.Frost.veiled(night, dark: true)
+    // Predicted: (221,222,249) light, (31,37,64) dark.
+    XCTAssertEqual(veiledLight.r * 255, 221, accuracy: 1); XCTAssertEqual(veiledLight.b * 255, 249, accuracy: 1)
+    XCTAssertEqual(veiledDark.r * 255, 31, accuracy: 1); XCTAssertEqual(veiledDark.b * 255, 64, accuracy: 1)
+
+    let light = Palette(setting: .magic, systemIsDark: false)
+    light.apply(wallpaper: WallpaperColors(average: lavender))
+    light.backdropAppeared(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // frosted alone: the veiled average
+    light.backdropAppeared(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // frosted and plain: the raw average
+    // The frosted one leaving first: the plain one's raw average stays.
+    light.backdropDisappeared(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // plain left alone: the raw average
+    // Again, the plain one leaving first: the frosted one's colour comes back.
+    light.backdropAppeared(frosted: true)
+    light.backdropDisappeared(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // frosted left alone: the veiled average
+    // A background changing kind in place (a reused view): plain, then frosted again.
+    light.backdropChangedKind(frosted: false)
+    assertHex(light.background.rgba(for: Appearances.light), lavender.hex)   // turned plain in place: the raw average
+    light.backdropChangedKind(frosted: true)
+    assertHex(light.background.rgba(for: Appearances.light), veiledLight.hex)   // turned frosted in place: the veiled average
+    light.backdropDisappeared(frosted: true)
+    XCTAssertFalse(light.showsWallpaper, "the last background gone: no wallpaper")
+
+    // Dark: the veil the frost is drawn in (black), reported by the background.
+    let dark = Palette(setting: .magic, systemIsDark: true)
+    dark.apply(wallpaper: WallpaperColors(average: night))
+    dark.frostVeilDark = true
+    dark.backdropAppeared(frosted: true)
+    assertHex(dark.background.rgba(for: Appearances.dark), veiledDark.hex)   // dark, frosted alone: the average under black
+    dark.backdropAppeared(frosted: false)
+    assertHex(dark.background.rgba(for: Appearances.dark), night.hex)   // dark, frosted and plain: the raw average
+  }
+
+  /// Magic with nothing on screen lending a colour selects in plain glass, glass tinted by the background, never a
+  /// random colour: no per-picture or fallback accent on the pill and tile; the accent itself (buttons, Send) stays the
+  /// brand's; the secondary accent falls back to fig, as Light and Dark. Once a page lends one, rows take it, the Agents
+  /// hub's as a page's rows do, the last page's accent there as on its buttons.
+  func testMagicWithNothingLendingAColourSelectsInPlainGlass() {
+    let look = NewPageBackdrop.lavenderSky.light
+    let palette = Palette(setting: .magic, systemIsDark: false)
+    XCTAssertNotNil(palette.neutralSelection, "Magic, nothing on screen: plain glass")
+    XCTAssertEqual(palette.accent, .accentMain, "buttons and Send keep the brand's accent")
+    XCTAssertEqual(palette.accentAlt, .accentSide, "no accent source: fig itself, not mandarin re-hued")
+    palette.apply(wallpaper: look.wallpaperColors)
+    palette.backdropAppeared(frosted: true)
+    XCTAssertNotNil(palette.neutralSelection, "the hub's frosted picture, no page before it: plain glass")
+    // A page lends an accent; then a page with no colours of its own, as the hub's pages: Magic keeps the last page's
+    // accent, and the hub's rows take it as a page's rows do.
+    palette.apply(page: PageColors(themeColor: RGBA(hex: "1E88E5")))
+    palette.apply(page: PageColors())
+    XCTAssertNil(palette.neutralSelection, "the hub after a page: the last page's accent, as page rows")
+    palette.backdropDisappeared(frosted: true)
+    XCTAssertNil(palette.neutralSelection, "a page's workspace: its accent")
+    // Off Magic: the section colours as before.
+    palette.setting = .light
+    XCTAssertNil(palette.neutralSelection, "Light: Dew's own accent")
+  }
+
+  /// Personal with a grey colour has no accent of its own: its selection is plain glass, as Magic's with nothing to
+  /// follow, not Dew's mandarin; buttons keep mandarin. A colourful one tints rows with its accent.
+  func testPersonalGreySelectsInPlainGlass() {
+    let palette = Palette(setting: .custom)
+    palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
+    XCTAssertFalse(palette.customTheme.hasOwnAccent)
+    XCTAssertNotNil(palette.neutralSelection, "grey Personal: plain glass")
+    XCTAssertEqual(palette.accent, .accentMain, "buttons keep Dew's mandarin")
+    palette.customTheme = CustomTheme(dots: [.init(hue: 200, chroma: 0.8)])
+    XCTAssertNil(palette.neutralSelection, "a colourful Personal: its accent")
+    palette.customTheme = CustomTheme(dots: [.init(hue: 40, chroma: 0)])
+    palette.incognito = true
+    XCTAssertEqual(palette.neutralSelection?.page, InkGlass.selection, "incognito wins: Ink glass")
   }
 
   /// With no website to follow, Magic follows the Mac: a wallpaper whose average disagrees with the Mac's appearance

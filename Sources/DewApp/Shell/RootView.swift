@@ -95,7 +95,7 @@ struct RootView: View {
         // download's progress) doesn't lay out the whole shell (`ToastLayer`); it fades with the window's key state on the
         // same curve. `DEW_TOASTS_IN_ROOT=1`: here, as before.
         if AppState.toastsInRoot {
-          ToastStackView()
+          ToastStackView(keepsClearOfComposers: true)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
             .opacity(app.isKeyWindow ? 1 : 0)
             .allowsHitTesting(true)
@@ -424,7 +424,8 @@ private struct RootSideEffects: ViewModifier {
         if app.enforcesAccountGate {
           // The command modals are the active window's (every window runs this).
           if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-          while app.modals.current != nil { app.modals.dismiss() }
+          // Centred and corner cards alike.
+          while !app.modals.all.isEmpty { app.modals.dismissNewest() }
           if app.requiresSignIn {
             for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
           }

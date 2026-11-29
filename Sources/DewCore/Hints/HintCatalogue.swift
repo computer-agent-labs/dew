@@ -257,7 +257,7 @@ public enum HintCatalogue {
       mastery: [.folderMade],
       copy: HintCopy(icon: "folder", title: "Group a site’s pages",
                      body: "Keep scattered pages from one site together. **Right-click** this page and pick **Turn\u{00A0}into\u{00A0}Folder**.")),
-    // Tidy asks Dew (uses Dew's real broom icon, zero sparkles; Undo key follows Modern Z vs Traditional ⌘Z).
+    // Tidy asks Dew (uses Dew's real broom icon, zero sparkles; Undo key follows Modern Z vs Classic ⌘Z).
     HintDefinition(
       id: .tidy, priority: 3, style: .card, anchor: .tidyBroom, on: [.pageOpened],
       trigger: .all([.stat(.pageListOverflows, atLeast: 1), .flag(.dewAgentOn), .flag(.regularWorkspace)]),

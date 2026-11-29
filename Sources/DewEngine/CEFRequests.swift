@@ -41,6 +41,10 @@ final class CEFPermissionRequest: PermissionRequest {
     case .dismiss: core.respond(with: .dismiss, remember: remember)
     }
   }
+  func dismissUnseen() { core.dismissUnseen() }
+  var onClose: (@MainActor () -> Void)? {
+    didSet { core.onEngineClose = onClose.map { close in { close() } } }
+  }
 }
 
 /// macOS's question about notifications, at launch: with patch 0038 Chromium posts sites' banners through

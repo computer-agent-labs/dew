@@ -4,9 +4,9 @@ import Foundation
 ///
 /// SigmaOS is sandboxed, so its data lives in its container:
 /// `~/Library/Containers/<bundleId>/Data/Library/Application Support/SigmaOS/Model.sqlite`
-/// (+ `-wal`, `-shm`). On macOS 14+ reading another app's container triggers the "access data from
-/// other apps" privacy prompt; a denied read fails with "Operation not permitted". The app offers an
-/// `NSOpenPanel` fallback for that (user selection grants access); this type only knows the paths.
+/// (+ `-wal`, `-shm`). macOS keeps another team's container from Dew (macOS 27.2: every read fails with
+/// "Operation not permitted", with no prompt); the app then asks for `dataDirectoryToRead()` in the Authorize panel
+/// (`LegacyImportFlow.allowReading`). This type only knows the paths.
 ///
 /// Never open the live store: SigmaOS may be running. Copy it (with its WAL) first and read the
 /// copy with `LegacyStoreReader`.
@@ -41,6 +41,19 @@ public struct LegacyStoreLocator: Sendable {
         .appendingPathComponent("Library/Application Support/SigmaOS", isDirectory: true)
         .appendingPathComponent("Model.sqlite", isDirectory: false)
     }
+  }
+
+  /// The SigmaOS container `Data` folder Dew reads on this Mac: the one holding a store (release first), else the first
+  /// that's there (SigmaOS opened, nothing saved yet: its sign-in is still there), else nil. macOS 27 keeps that folder
+  /// from apps of another team, so this is the folder the Authorize panel asks for: one pick of it lets Dew read the
+  /// store, its sidecars, the cookie stores and the sign-in; the container above it or a folder inside it doesn't
+  /// (a SIP-on macOS 27.2 VM, 2026-11-27). Only asks whether files exist, which macOS answers for a protected folder.
+  public func dataDirectoryToRead(fileManager: FileManager = .default) -> URL? {
+    if let store = candidateStoreURLs().first(where: { fileManager.fileExists(atPath: $0.path) }) {
+      return Self.containerDataDirectory(forStoreURL: store)
+    }
+    return [Self.releaseBundleID, Self.debugBundleID].map(containerDataDirectory(bundleID:))
+      .first { fileManager.fileExists(atPath: $0.path) }
   }
 
   /// Container `Data` directory of a store found at the standard location

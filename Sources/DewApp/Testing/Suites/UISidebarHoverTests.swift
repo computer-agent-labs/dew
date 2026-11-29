@@ -179,6 +179,13 @@ extension UISuites {
       try await ctx.waitUntil("no row hovered under the modal", timeout: 2) { hoveredID() == nil }
       app.modals.dismiss()
       try await ctx.waitUntil("the row hovered again once the modal is gone", timeout: 3) { hoveredID() == next }
+      // Settings too (a command modal, in its own layer): no row hovered under it; closed, the hover is back.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      env.modals.present(.accountPreferences(.general))
+      ctx.onCleanup { env.modals.dismiss() }
+      try await ctx.waitUntil("no row hovered under Settings", timeout: 2) { hoveredID() == nil }
+      env.modals.dismiss()
+      try await ctx.waitUntil("the row hovered again once Settings is gone", timeout: 3) { hoveredID() == next }
       let samples = SidebarCellCounters.hoverSamples
       ctx.log("row hover: \(samples) pointer samples, \(SidebarCellCounters.hoverMs / Double(max(1, samples))) ms each")
     }
@@ -587,6 +594,12 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "content view")
       let away = NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY)
+      // The glide's sample once its first frame is committed: read in the same turn as the reveal, the drop box's
+      // presentation is still the one before it (no height, no offset). One that never moves stays at 0 and still fails.
+      @MainActor func glideSample() async -> LockDropAnimationSample {
+        _ = await ctx.poll(timeout: 0.2) { (list.debugLockDropAnimationSample().dropHeight ?? 0) > 0 }
+        return list.debugLockDropAnimationSample()
+      }
       @MainActor func tipWindow() -> DewToolTipWindow? {
         w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
@@ -612,7 +625,7 @@ extension UISuites {
         app.sidebar.hoveringLockDropArea && list.rows.first?.debugID == "lockDrop"
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
-      let midUnscrolled = list.debugLockDropAnimationSample()
+      let midUnscrolled = await glideSample()
       ctx.log("mid unscrolled sample: \(midUnscrolled)")
       ctx.expect(midUnscrolled.dropHasAnim, "unscrolled drop box runs Core Animation slide (no fallback fade)")
       if let dy = midUnscrolled.dropOffsetY {
@@ -662,7 +675,7 @@ extension UISuites {
         app.sidebar.hoveringLockDropArea && list.rows.contains { $0.debugID == "lockDrop" }
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
-      let midMainUnscrolled = list.debugLockDropAnimationSample()
+      let midMainUnscrolled = await glideSample()
       ctx.log("mid main-unscrolled sample: \(midMainUnscrolled)")
       ctx.expect(midMainUnscrolled.dropHasAnim, "unscrolled with Main drop box runs Core Animation slide")
       if let dy = midMainUnscrolled.dropOffsetY {
@@ -693,7 +706,7 @@ extension UISuites {
         app.sidebar.hoveringLockDropArea && (container.main.label?.height ?? 0) > baseStuckHeight + 30
           && E2EViewFrames.frame("sidebar.lockDropArea", in: w) != nil
       }
-      let midScrolled = list.debugLockDropAnimationSample()
+      let midScrolled = await glideSample()
       ctx.log("mid scrolled sample: \(midScrolled)")
       ctx.expect(midScrolled.dropHasAnim, "scrolled drop box runs Core Animation slide")
       if let dy = midScrolled.dropOffsetY {

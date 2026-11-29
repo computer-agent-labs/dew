@@ -57,6 +57,15 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   public var externalConversationID: String?
   /// The Mac running its work (`DewBackendConfig.deviceID`): pages stay on it.
   public var executionMacID: String?
+  /// That Mac's name ("Ana's MacBook Air"), for "On <Mac name>" on the other Macs.
+  public var executionMacName: String?
+  /// Its source workspace was incognito when it started, or turned so since: it stays on this Mac for good,
+  /// and what of it went up is taken back. Nil: not known (a thread kept before this was): it syncs only once its
+  /// source is checked (`BrowserLibrary.agentThreadSyncs`).
+  public var sourceIsPrivate: Bool?
+  /// Another Mac's thread, shown here from the account's records: it runs there, so nothing here runs,
+  /// settles or answers it; its middle is drawn from its events (`OutsideThreadView`). This Mac's own, never synced.
+  public var isRemote = false
   public let createdAt: Date
   /// The last answer or message in it, and the last thing that happened in it at all.
   public var lastMessageAt: Date?
@@ -78,6 +87,11 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// wins). Saved, so a restored thread the person named is never named again. Nil: a thread named before this was kept
   /// (its question's words).
   public var titleSource: TitleSource?
+  /// A job's worker: the thread of the chat that leads its job. Workers go to the
+  /// hub and make their folders there. Its folder is its task's, it acts only on that folder's pages for good, it never
+  /// runs jobs of its own, and Hub New chat never takes it over. Saved on this Mac (`v27-agent-thread-lead`), not
+  /// synced: another Mac only shows it.
+  public var leadID: UUID?
   /// Goes up with every rename by the person (its chat's row, its folder): a name Dew Agent was asked for before it is
   /// dropped, even when the person renamed it back to the words it had. Not saved: no
   /// request outlives the process.
@@ -91,7 +105,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   public var wantsDewAgentName: Bool { titleSource == nil || titleSource == .provisional }
 
   public init(id: UUID = UUID(), kind: Kind = .dewAgent, agentName: String = "Dew Agent", title: String? = nil, sourceWorkspaceID: UUID?,
-              sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil) {
+              sourceProfileID: UUID?, surface: Surface, createdAt: Date = Date(), executionMacID: String? = nil,
+              sourceIsPrivate: Bool? = nil) {
     self.id = id
     self.kind = kind
     self.agentName = agentName
@@ -101,6 +116,7 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
     self.surface = surface
     self.createdAt = createdAt
     self.executionMacID = executionMacID
+    self.sourceIsPrivate = sourceIsPrivate
   }
 
   /// Restored as saved (`SessionStore`), every field given.
@@ -137,7 +153,8 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
   /// chats something happened in: an empty one marked as done, archived by hand or reached by the sweep is deleted instead,
   /// unless its chat is live or a page opened under it (`BrowserActions.archiveAgentThreads`).
   public var isEmpty: Bool {
-    kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
+    // Another Mac's thread is that Mac's to throw away: deleting it here would retire it for the whole account (part 4).
+    !isRemote && kind == .dewAgent && sessionID == nil && transcript == nil && lastMessageAt == nil && lastActivityAt == nil && state == .idle
       && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
   }
 

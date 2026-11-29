@@ -43,6 +43,7 @@
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
 #define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
+#define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
 // Browser → main frame [ticket, query, scale, viewport width, height, actual width, fitted, previous fitted CSS width].
@@ -86,6 +87,9 @@ bool LaunchMarksOn();
 // private-workspace one) and the ms they took on the main thread.
 void LaunchNoteContextMade(double ms);
 NSDictionary* LaunchEngineStats();
+// A page's synthetic activation is running while one of Dew's text fields has the keys (`-[DewBrowser makeChromeLastActive]`):
+// the window refuses the page's focus for it (`-[DewEngineCore holdsPageFocus]`).
+BOOL DewPageFocusHeld(void);
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
 // Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
@@ -156,6 +160,12 @@ bool SiteQuestionsSupported();
 void PreparePasskeyDialog();
 void InstallPasskeyDialogHandler();
 bool PasskeyDialogSupported();
+// Chromium patch 0052 (`dew_extension_private_pages_v1`): extensions allowed in incognito see private pages through
+// Chrome's tabs and windows APIs. False without it: a popup on a private page gets a stand-in for it.
+bool ExtensionsSeePrivatePages();
+// Whether `identifier` is allowed in incognito, and active, in the separate profile `profileID`, as its last allow
+// (`allowExtensionInIncognito:inIsolatedProfile:`) found it. False until one ran, and when it couldn't tell.
+bool IsolatedExtensionAllowedInIncognito(NSString* profileID, NSString* identifier);
 // Chromium patch 0016's exports: extension priority leases instead of ExtensionServiceWorkerVoter (all null without the
 // patch; the engine then keeps that voter). UI thread only.
 struct ExtensionLeaseExports {
@@ -281,6 +291,13 @@ std::string LogFileForm(const std::string& path, bool offTheRecord, bool fullPat
 // top-level URL; empty for anything but http(s).
 std::string MediaSiteURL(NSURL* _Nullable url);
 
+// Right before CefShutdown: Chromium's occlusion checker runs no more occlusion updates (they read Chromium's content
+// client, which CefShutdown frees). Returns the checker for `ScheduleOcclusionUpdateForQuitTest`, nil without one.
+id _Nullable QuietOcclusionCheckerForShutdown(void);
+// Quit test (DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN): after CefShutdown, asks `checker` for an occlusion update as a
+// window closing then does, and runs the main run loop for 100 ms, so a pending update would run now.
+void ScheduleOcclusionUpdateForQuitTest(id _Nullable checker);
+
 // External message pump integrated with the main CFRunLoop (common modes).
 void PumpInstall(bool has_patch_0022 = false);  // before CefInitialize
 void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown
@@ -328,6 +345,8 @@ uintptr_t PumpWatchMainStackTop();
 // dladdr's names for sampled stacks (the first address of each is a pc, the rest return addresses), waited for at most a
 // second on a thread of its own; `missing` set when they didn't come in time.
 std::map<uintptr_t, std::string> PumpWatchSymbolNames(const std::vector<std::vector<uintptr_t>>& samples, bool* missing);
+// What those lookups took: {count, missed (past the second), busy (an earlier one still running), lastMs, longestMs}.
+NSDictionary* PumpWatchSymbolLookups();  // any thread
 bool PumpWatchCurrentTurn(uint64_t* start_ns, const char** wake);  // any thread: false when no pump turn is running
 uint64_t PumpWatchTurnsEnded();                                    // any thread
 std::string PumpWatchLoopModes();                                  // any thread: "depth 1: default"
@@ -595,6 +614,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 /// Seeds the initial ghost window size (points) before `_hostView` is attached to a pane.
 - (void)setInitialSize:(NSSize)size;
 - (void)setEmptySpare:(BOOL)emptySpare;
+- (BOOL)needsSpeculativePreloadSync;
+- (void)sendSpeculativePreloadStateToFrame:(CefRefPtr<CefFrame>)frame;
 /// Adopts a popup BrowserView created by Chromium (keeps window.opener).
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
@@ -824,6 +845,7 @@ void DewEndAllChromeExtensionPrompts(void);
 - (instancetype)initPromptWithOrigin:(NSURL* _Nullable)origin
                                kinds:(DewPermissionKinds)kinds
                             promptId:(uint64_t)promptId
+                             context:(CefRefPtr<CefRequestContext>)context
                             callback:(CefRefPtr<CefPermissionPromptCallback>)callback;
 @property(nonatomic, readonly) uint64_t promptId;
 - (void)dismissFromEngine;

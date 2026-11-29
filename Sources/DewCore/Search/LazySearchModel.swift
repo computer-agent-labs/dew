@@ -73,11 +73,22 @@ public final class LazySearchModel {
   @ObservationIgnored private var textByAgent = false
   /// What the bar opened with, unedited: asked as it is, it isn't the person's question at all. Edited by the person, it's
   /// theirs but not typed (`notTyped`: a job it plans waits for Start).
-  @ObservationIgnored private var textAsOpened = false
+  @ObservationIgnored public private(set) var textAsOpened = false
   public private(set) var filterValue: LazySearchFilter?
   public private(set) var omniboxExtension: ExtensionSummary?
-  public var lockedModifiers: LazySearchModifiers
-  public var highlightedIndex = 0
+  public var lockedModifiers: LazySearchModifiers {
+    didSet {
+      if lockedModifiers != oldValue { onHighlightOrOptionsChanged?() }
+    }
+  }
+  public var highlightedIndex = 0 {
+    didSet {
+      if highlightedIndex != oldValue { onHighlightOrOptionsChanged?() }
+    }
+  }
+  /// Invoked when the highlighted option or built results change (used by `CommandSystem` for debounced
+  /// spare-browser preloading). Never observed by views.
+  @ObservationIgnored public var onHighlightOrOptionsChanged: (@MainActor () -> Void)?
   /// Site Search: "yt" then Tab (or "yt ") searches YouTube directly.
   public private(set) var siteSearch: SiteSearch?
   /// Counts each entry into a mode by Tab or its row (a site's search, an app's places, an agent's reply, every
@@ -408,10 +419,25 @@ public final class LazySearchModel {
   /// the current one. Every row's action follows it and its privacy (`opensIntoPrivate`), not the main window's.
   var destinationWorkspaceID: UUID? { targetWorkspaceID ?? snapshot.currentWorkspaceID }
 
+  /// Explicit workspace pinned by the Lazy Search request (e.g. a mini-window's edited tab), or `nil` when new pages
+  /// open into the live `currentWorkspace`.
+  public var pinnedWorkspaceID: UUID? { targetWorkspaceID }
+
+  /// True when the currently highlighted option opens in the replaced tab rather than creating a new tab when `.here`
+  /// is active (`.historyVisit` always creates a new tab).
+  public var highlightedOptionReplacesCurrentTab: Bool {
+    guard openHere else { return false }
+    if case .historyVisit = selectedOption?.action { return false }
+    return true
+  }
+
   /// The page Replace navigates: the edited one, else the current main or split-screen page.
   private func replacedTabID(side: Bool) -> UUID? {
     targetTabID ?? (side ? env.context.secondaryTabID : env.context.primaryTabID)
   }
+
+  /// Target page ID when Replace (`⌘L` / `⌥`) is active, for preload checks.
+  public var replaceTargetTabID: UUID? { replacedTabID(side: openInSide) }
 
   /// The pages an address opened here could replace: what `dew` asks about before a `javascript:` one runs.
   public var replaceablePageIDs: [UUID] {
@@ -443,7 +469,18 @@ public final class LazySearchModel {
   /// Inline-completion candidates: ranked domains, then the search engine's suggestions (disabled under filters).
   public var autoCompleteSuggestions: [String] {
     // Site Search and Ask take what's typed as it is: no site to complete.
-    filterValue?.hasSeparateStructure == true || siteSearch != nil ? [] : snapshot.domains + searchSuggestions
+    if filterValue?.hasSeparateStructure == true || siteSearch != nil { return [] }
+    // A keyword Tab opens, typed exactly ("ft", "slack", "agents"), completes to a site only: the engine's suggestion
+    // ("ftx") would be the Search row's query and its grey text, and take Tab and ⏎ from the keyword.
+    // Any other text ("f", "ftx", "ft c") keeps them.
+    return typedIsKeyword ? snapshot.domains : snapshot.domains + searchSuggestions
+  }
+
+  /// What's typed is exactly a keyword Tab opens (`mode(forKeyword:)`, under `keywordMode`'s guards).
+  private var typedIsKeyword: Bool {
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    guard filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return false }
+    return mode(forKeyword: typed) != nil
   }
 
   public var placeholder: String {
@@ -898,7 +935,8 @@ public final class LazySearchModel {
       if opensInMiniWindow {
         ctx.openInMiniWindow(url)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
+                                                        commandBarPreloadUpgrade: false))
       }
       finish()
 
@@ -910,9 +948,10 @@ public final class LazySearchModel {
       } else if opensInMiniWindow {
         ctx.openInMiniWindow(url)
       } else if here && !duplicate, let tabID = replacedTabID(side: side) {
-        ctx.navigate(tabID: tabID, to: url)
+        ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: false)
       } else {
-        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID))
+        ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, workspaceID: targetWorkspaceID,
+                                                        commandBarPreloadUpgrade: false))
       }
       finish()
 
@@ -992,6 +1031,11 @@ public final class LazySearchModel {
       ctx.omniboxInputEntered(extensionID: extensionID, text: string, currentTab: here, inSide: side)
       finish()
     }
+  }
+
+  /// True when submitting `option` jumps to an existing applet or live page instead of creating a new tab.
+  public func reusesExistingAppTarget(_ option: LazySearchOption) -> Bool {
+    appTarget(option) != nil
   }
 
   /// Where a row of an app's scope opens with no modifier, for Enter and its action text (`verb(for:)`): the app's applet
@@ -1128,11 +1172,16 @@ public final class LazySearchModel {
       if let current = snapshot.tabByID[tabID]?.url, current.absoluteString == url.absoluteString {
         ctx.reload(tabID, ignoringCache: false)
       } else {
-        ctx.navigate(tabID: tabID, to: url)
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
+        ctx.navigate(tabID: tabID, to: url, commandBarPreloadUpgrade: allowHTTPSUpgrade)
       }
     } else {
+      let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let allowHTTPSUpgrade = !forceSearch && url.scheme?.lowercased() == "http" && !trimmed.hasPrefix("http://")
       ctx.createTab(url: url, options: TabOpenOptions(inSide: side, switchToTab: true, createLast: createLastTab,
-                                                      workspaceID: targetWorkspaceID))
+                                                      workspaceID: targetWorkspaceID,
+                                                      commandBarPreloadUpgrade: allowHTTPSUpgrade))
     }
   }
 
@@ -1387,6 +1436,9 @@ public final class LazySearchModel {
     }
   }
 
+  /// Tests: the engine's suggestions for the current text have arrived (or none were asked for).
+  func suggestionsArrived() async { await suggestionsTask?.value }
+
   /// Whether Hindsight keeps page text (History searches it, or offers it when a search finds nothing).
   public var keepsPageText: Bool { env.context.hindsight?.preferences.settings.isOn == true }
   /// Whether this Dew has Hindsight at all (not previews).
@@ -1572,6 +1624,7 @@ public final class LazySearchModel {
     lastRecomputedMinute = Int(env.now().timeIntervalSince1970 / 60)
     lastRecomputedOpenInSide = openInSide
     lastRecomputedKeepsPageText = keepsPageText
+    onHighlightOrOptionsChanged?()
   }
 
   // Builder accessors.
@@ -1652,8 +1705,8 @@ extension LazySearchModel {
     if let mode = keyword {
       if Self.isAppMode(mode), case .filter(.app(let id, _)) = mode {
         let completesOtherSite = selectedOption?.url.map { AppScopes.app(for: $0)?.id != id } ?? false
-        if !(completesOtherSite && !ghostText.completion.isEmpty) { return keywordTarget(mode) }
-      } else if ghostText.completion.isEmpty {
+        if !(completesOtherSite && completesAddress) { return keywordTarget(mode) }
+      } else if !completesAddress {
         return keywordTarget(mode)
       }
     }
@@ -1683,8 +1736,17 @@ extension LazySearchModel {
     return false
   }
 
-  /// One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.
-  private var completesOneLetter: Bool { text.count == 1 && !ghostText.completion.isEmpty }
+  /// One letter with a completion: Tab takes the completion, even when the letter is a keyword of yours.
+  private var completesOneLetter: Bool { text.count == 1 && completesAddress }
+
+  /// Tab has an address to complete: grey text after what's typed, or the field's inline completion while Go to is
+  /// highlighted. That completion is written into the field and Go to's address is the completion itself, so nothing
+  /// is grey after it: a keyword typed under it ("slack" completing to slackware.org) took Tab from the field.
+  private var completesAddress: Bool {
+    if !ghostText.completion.isEmpty { return true }
+    guard isGoToHighlighted, let suggestion = currentAutocompleteSuggestion else { return false }
+    return suggestion.count > text.count
+  }
 
   /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted.
   private var keywordMode: LazySearchMode? {

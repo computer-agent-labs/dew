@@ -305,17 +305,18 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     popover.behavior = .transient
     popover.animates = app.preferences.enableAnimations
     popover.delegate = self
-    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    // The theme's light or dark, and its fill, kept as the theme changes while it's open (today's re-reads both).
+    popover.followTheme(app) { [weak popover, weak controller, app] in
+      guard let content = controller?.view else { return }
+      DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(app.palette), under: content,
+                           appearance: popover?.appearance)
+    }
     self.popover = popover
     popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .minY : .maxY)
-    // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, over the popover's arrow too.
-    if let frameView = controller.view.superview {
-      frameView.wantsLayer = true
-      let dark = ColorMath.isDark(frameView.effectiveAppearance)
-      let opacity: Double
-      if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
-      frameView.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
-    }
+    // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, the popover's own colour over
+    // its arrow too, read again as the theme changes while it's open (`followTheme` above).
+    DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(app.palette), under: menu,
+                         appearance: popover.appearance)
     // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
     DispatchQueue.main.async { [weak menu, weak popover] in
       guard let menu, let window = menu.window else { return }

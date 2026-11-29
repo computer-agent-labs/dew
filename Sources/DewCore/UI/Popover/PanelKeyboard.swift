@@ -75,6 +75,11 @@ public enum PanelKeyboard {
     didSet { if frontOverride != oldValue { FrontApp.shared.refresh() } }
   }
 
+  /// `NSApp.isActive`, or the test runner's answer (`frontOverride`): for what Dew shows only while it is the active app
+  /// (a page's hover card, a row's tooltip), so a background test run, which counts as Dew in front, sees it as a person
+  /// with Dew in front does. Product code reading `NSApp.isActive` for that reads this instead.
+  @MainActor public static var appIsActive: Bool { frontOverride ?? NSApp.isActive }
+
   /// LaunchServices' answer for this app (`NSRunningApplication.current.isActive`). Measured on a test Mac (macOS
   /// 27.2.1, 2026-11-22): false while a panel holds the keyboard over another app (only `NSApp.isActive` reads true then),
   /// and already true at a click that brings Dew forward, where `NSWorkspace.frontmostApplication` and `NSApp.isActive`

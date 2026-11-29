@@ -315,6 +315,8 @@ extension BrowserActions {
   /// its loose pages loose there. The target stays open or closed. Undoable.
   public func mergeFolder(_ folder: PageFolder, into target: PageFolder, at gap: FolderLayout.Gap? = nil, asDivider: Bool = true) {
     guard folder !== target, let workspace = target.workspace, folder.workspace === workspace else { return }
+    // Agents: a thread's folder never takes another's pages (Move to Folder, a drop).
+    if workspace.isAgents, library.agentThread(folder: folder.id)?.id != library.agentThread(folder: target.id)?.id { return }
     let snapshot = LockSnapshot(workspace)
     FolderLayout.normalize(workspace)
     let sections = FolderLayout.sections(of: folder)

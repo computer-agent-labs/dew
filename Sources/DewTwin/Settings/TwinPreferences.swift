@@ -934,6 +934,8 @@ enum TwinGeneralPreferences {
     }
     // Coming back from System Settings (or a link router's own) reads the default browser again.
     built.reloadsOnActivation()
+    // Nightly updates moved by the server's channel while the page is open (`NightlyUpdates.applyServerChannel`).
+    built.reloads(on: NightlyUpdates.didChange)
     // The theme alert's Change Theme opens the page at Look, Theme first (today's `SettingsScrollMark`).
     if env.settingsScrollTarget == "settings.theme" {
       built.opensScrolledTo = ("Look", { env.settingsScrollTarget = nil })
@@ -976,6 +978,9 @@ enum TwinGeneralPreferences {
                            control: .toggle(id: nil, disabled: YouTubeVideoCodec.hardwareDecodesAV1, disabledValue: false,
                                             get: { ctx.boolPreference(.preferHardwareVideoOnYouTube) },
                                             set: { ctx.setBoolPreference(.preferHardwareVideoOnYouTube, $0) })),
+          TwinSettings.Row(title: "Preload top sites while typing",
+                           subtitle: "Starts loading your top match in Lazy Search before you press Return. Off in private browsing.",
+                           control: pref(.preloadTopSites)),
         ]),
         TwinSettings.Group(title: "Experimental", footer: nil, rows: [
         ] + (ctx.showsClassicSidebar ? [

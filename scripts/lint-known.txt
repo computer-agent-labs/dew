@@ -5,5 +5,15 @@
 # This ⌥ check has no pointer-action mark yet; it stays known here until it gets one.
 DewApp/Modals/Design/ModalSearchList.swift: (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).contains(.option)
 
-# Dew Agent's labels lose their "…" on dewAgent/agent-asks (00f9426f1b, "Dew Agent's labels lose their ellipses"); take these off
-# when it lands.
+# Rule 12 (the right panel opens and closes outside an animated transaction): the same hazard as ⌘→'s lost closes on
+# macOS 26, in commands other than ⌘→, left for their own fix: an agent's
+# chat opened in the panel, an extension's side panel and its docked popup, the Tips tour's close, and a divider drag let
+# go under the minimum (its spring).
+DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) {
+DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { previous.rightPanel.hideExtensionSidePanel() }
+DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { active.rightPanel.showExtensionSidePanel(id) }
+DewApp/DewAgent/Chat/DewAgentChatController+Agent.swift: withAppAnimation(.fastSnap) {
+DewApp/Hints/HintSystem.swift: withAppAnimation(.fastSnap) { app.rightPanel.showing = false }
+DewApp/Shell/ShellChrome.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+# Rule 12 in the AppKit app's split handle: a drag let go under the minimum (its spring), as today's app's above.
+DewTwin/Shell/TwinSplitHandle.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {

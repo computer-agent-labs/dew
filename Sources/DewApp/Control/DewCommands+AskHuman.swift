@@ -24,6 +24,7 @@ extension DewCommands {
     // Where on the page: brought into view and shown, with an arrow from the banner, until the person answers.
     let questionID = UUID()
     if let target = args[option: "point"] {
+      try refuseUnderErrorCard(summary)
       try await requireAgentAccess(to: summary)
       let spec = AgentPresence.Pointing(style: .box, text: nil, agent: Self.author(caller), colour: caller.colour, rect: nil, innerWidth: 1,
                                         fromQuestion: true)
@@ -102,8 +103,12 @@ extension DewCommands {
     let extras = AppExtras.commandLine
     let thread = forPrompt || presence.question(on: summary.id) != nil ? nil : extras?.questionThread(self, summary.id)
     if let thread { extras?.noteThreadQuestion(self, thread, questionID: questionID, message: message) }
-    // Its banner is on the page: a notification only while Dew isn't in front.
-    let onScreen = true, cardShows = false
+    // On screen by its card's rule (a covered window counts): its banner in a window's pane (a mini-window draws none),
+    // or its row in the chat that answers it. Off screen, a needs-you card (`NeedsYou`) while one can show; then no
+    // notification. Not for `dew dialog ask`: the page's own question is its card.
+    let needsYou = delegate?.appState?.services.needsYou
+    let onScreen = delegate?.appState.map { app in needsYou?.pageAskOnScreen(summary.id, thread: thread, in: app) ?? false } ?? false
+    let cardShows = !forPrompt && !onScreen && needsYou?.notifies("askHuman.\(questionID.uuidString)") == false
     if !NSApp.isActive || !onScreen, !cardShows, delegate?.options.isDevOrTestLaunch == false {
       let id = "dew.ask-human.\(UUID().uuidString)"
       notification = id

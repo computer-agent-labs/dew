@@ -53,6 +53,7 @@ extension AppDelegate {
       isSwitchingAccountData = false
       do {
         try openAccountData(firstLaunch: false)
+        AppExtras.core?.accountOpened()
       } catch {
         let alert = NSAlert()
         alert.messageText = "Dew couldn't open its database"
@@ -139,6 +140,9 @@ extension AppDelegate {
     // still running) is refused, so none of it reaches the next account's profiles.
     (services?.engine as? AccountScopedEngine)?.close()
     quickSearch.forgetContent()
+    AppExtras.core?.accountClosing()
+    // Dew's asks in this account's chats in Agents go unanswered with them (their dialog asks go with the windows).
+    agentPermissions?.accountClosing()
     glassIntro = nil
     signInIntro = nil
     if let services {

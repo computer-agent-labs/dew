@@ -433,6 +433,8 @@ final class BrowserWindows {
     // The last window: what the next launch reopens (this one, the app is quitting).
     if entries.count == 1 { saveWindows() }
     if wasActive { leaveActiveWindow(app) }
+    // A running job's page's held kind goes back to the needs-you list unanswered: not the person's no.
+    services.needsYou.windowClosing(app.modals)
     for modal in app.modals.take() {
       if case .popup(let handle, _) = modal { services.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
     }

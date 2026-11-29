@@ -105,7 +105,9 @@ struct ProfilesPreferencesView: View {
       Spacer(minLength: 0)
       HStack(spacing: -4) {
         ForEach(workspaces.prefix(4)) { ws in
-          SidebarIconView(icon: ws.workspaceIcon, font: .system(size: 12), size: 18, imageCornerRadius: 4)
+          WorkspaceIconOrGlyph(workspace: ws, glyphSize: 12 * 4 / 3) {
+            SidebarIconView(icon: ws.workspaceIcon, font: .system(size: 12), size: 18, imageCornerRadius: 4)
+          }
             .frame(width: 22, height: 22)
             .dewToolTip(ws.displayTitle)
         }
@@ -190,7 +192,9 @@ struct ProfilesPreferencesView: View {
 
   private func workspaceRow(_ ws: Workspace) -> some View {
     HStack(spacing: 8) {
-      SidebarIconView(icon: ws.workspaceIcon, font: .system(size: 13), size: 18, imageCornerRadius: 4)
+      WorkspaceIconOrGlyph(workspace: ws, glyphSize: 13 * 4 / 3) {
+        SidebarIconView(icon: ws.workspaceIcon, font: .system(size: 13), size: 18, imageCornerRadius: 4)
+      }
         .frame(width: 20, height: 20)
       Text(ws.displayTitle).lineLimit(1)
       Spacer(minLength: 8)

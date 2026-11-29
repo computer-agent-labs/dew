@@ -74,6 +74,9 @@ public enum DewPointerActions {
     .init("backdrop-click", how: "Click beside a Peek, pop-up or card",
           does: "Closes it (Undo brings a Peek back); a pop-up asks first.",
           commands: [.closePeek], keywords: "close peek popup dismiss outside backdrop"),
+    .init("tip-menu", how: "Right-click a tip",
+          does: "Turn off tips: none shows until you turn them back on in Settings › General.",
+          keywords: "tip tips hint hints turn off disable stop menu"),
 
     // Pages in the sidebar
     .init("page-command-click", how: "⌘-click a page in the sidebar",

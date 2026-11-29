@@ -24,8 +24,11 @@ extension PopoverGlassProbe {
       .environment(app).environment(app.palette))
   }
 
-  /// None here: SwiftUI cuts the content to the bubble itself (`clipShape`), with no layer chain to count.
-  static func shortChainCut() -> PopoverShortChainCut? { nil }
+  /// None here: today's app's popover isn't read this way.
+  static func tipCheck(_ popover: NSWindow) -> PopoverTipCheck? { nil }
+
+  /// None here: today's app paints each popover's colour with SwiftUI's `popoverFill`.
+  static func fillRuleMismatches() -> [String]? { nil }
 }
 
 /// A spot that shows one of three popovers with their own content and the call their sites make (`.dewPopover` there).

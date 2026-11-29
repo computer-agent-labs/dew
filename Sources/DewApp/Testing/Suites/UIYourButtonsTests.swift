@@ -277,7 +277,9 @@ extension UISuites {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
       }
-      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      // 640 pt: with the sidebar hidden the page's pill follows the band's buttons, and at 760 pt four
+      // of them and the title's least width all fit.
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 640, height: frame.height), display: true)
       await ctx.sleep(0.6)
       try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
       let contentWidth = try ctx.unwrap(w.contentView?.bounds.width, "content width")
@@ -286,7 +288,7 @@ extension UISuites {
       ctx.expect(titleArea.width >= ButtonFit.titleMinimum - 1, "the title keeps its least width",
                  "\(titleArea.width) pt, at least \(ButtonFit.titleMinimum)")
       let topShown = own.filter { shown("topbar.own.\($0.rawValue)") }, titleShown = own.filter { shown("topbar.button.own.\($0.rawValue)") }
-      ctx.log("760 pt: top bar shows \(topShown.map(\.rawValue)), title bar \(titleShown.map(\.rawValue))")
+      ctx.log("640 pt: top bar shows \(topShown.map(\.rawValue)), title bar \(titleShown.map(\.rawValue))")
       for id in ["topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode", "topbar.dewAgent"] + own.map({ "topbar.own.\($0.rawValue)" }) {
         guard let f = E2EViewFrames.frame(id, in: w) else { continue }
         ctx.expect(f.maxX <= contentWidth + 0.5, "\(id) is inside the window", "\(f.maxX) of \(contentWidth)")
@@ -1387,10 +1389,12 @@ extension UISuites {
       // while narrow (as it did) and light again before it widened.
       let bad1 = await WindowLayoutScan.during(w) {
         app.preferences.buttonLayout = withOwn
-        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        // 640 pt: with the sidebar hidden the page's pill follows the band's buttons, and at 760 pt
+        // four of the person's own and the title's least width all fit.
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         await ctx.sleep(0.8)
-        ctx.expect(overflow(), "at 760 pt with four of the person's own, the top bar folds into a \"…\"")
-        expectInsideCluster("760 pt")
+        ctx.expect(overflow(), "at 640 pt with four of the person's own, the top bar folds into a \"…\"")
+        expectInsideCluster("640 pt")
         for scheme in [ColorSchemeSetting.dark, .light] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
@@ -1409,9 +1413,9 @@ extension UISuites {
       app.preferences.buttonLayout = withOwn
       await ctx.sleep(0.8)
       let bad2 = await WindowLayoutScan.during(w) {
-        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         await ctx.sleep(0.8)
-        ctx.expect(overflow(), "docked sidebar, 760 pt: the top bar folds into a \"…\"")
+        ctx.expect(overflow(), "docked sidebar, 640 pt: the top bar folds into a \"…\"")
         w.setFrame(wide, display: true)
         await ctx.sleep(0.8)
         ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar docked again")

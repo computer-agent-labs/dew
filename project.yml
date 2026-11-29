@@ -32,13 +32,15 @@ settings:
     # Local builds: "Development", no update feed. The update publisher builds published
     # versions with MARKETING_VERSION=X.Y.Z, CURRENT_PROJECT_VERSION=<build counter>,
     # DEW_UPDATE_FEED_URL, DEW_UPDATE_PUBLIC_KEY and DEW_BUILD_COMMIT, and the new publisher DEW_UPDATE_BETA_FEED_URL (the
-    # nightly feed behind Settings › General "Nightly updates"; empty: no switch).
+    # nightly feed behind Settings › General "Nightly updates"; empty: no switch) and DEW_RELEASE_LABEL (the build's
+    # version and attempt, "0.0.158.3", which About shows; empty: the version alone).
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "0"
     DEW_UPDATE_FEED_URL: ""
     DEW_UPDATE_PUBLIC_KEY: ""
     DEW_UPDATE_BETA_FEED_URL: ""
     DEW_BUILD_COMMIT: ""
+    DEW_RELEASE_LABEL: ""
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: complete
     MACOSX_DEPLOYMENT_TARGET: "15.0"

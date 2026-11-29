@@ -36,6 +36,8 @@ final class TwinPromptCard: NSView {
     /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
     /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
     var morePersonOnly: String? = nil
+    /// Its list shows every row whole (`ContentModalButton.moreWholeRows`).
+    var moreWholeRows = false
     /// Dew's tooltip above it, which VoiceOver hears as its hint unless it has its own.
     var toolTip: String? = nil
     /// What VoiceOver adds after the title ("for the rest of this chat").
@@ -939,16 +941,23 @@ final class TwinPermissionRows: NSView {
   private let check: NSButton?
   private let note: NSTextField?
   var remember: Bool { check?.state == .on }
-  private static let column: CGFloat = 20 + 8
+  /// A corner card's rows (`PermissionRowsView(bodyInk:)`, the corner cards' climb): each row's words in that
+  /// card's body ink at its 12 pt, their column on its title's (an 11 pt icon in 12 pt, 6 gap). Nil: the centred card's.
+  private let bodyInk: NSColor?
+  private var iconColumn: CGFloat { bodyInk == nil ? 20 : 12 }
+  private var column: CGFloat { iconColumn + (bodyInk == nil ? 8 : 6) }
+  /// Another agent's click on "Remember for this site" is refused (`AgentInput.refuse` with these words): it stays as it was.
+  var rememberPersonOnly: String?
 
-  init(rows: [PromptCopy.Row], remember: Bool, note: String?) {
+  init(rows: [PromptCopy.Row], remember: Bool, note: String?, bodyInk: NSColor? = nil) {
     self.rows = rows
+    self.bodyInk = bodyInk
     check = remember ? NSButton(checkboxWithTitle: "Remember for this site", target: nil, action: nil) : nil
     self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true
     for row in rows {
-      let label = Self.text(row.label, size: 13, color: .secondaryLabelColor)
+      let label = Self.text(row.label, size: bodyInk == nil ? 13 : 12, color: bodyInk ?? .secondaryLabelColor)
       addSubview(label)
       labels.append(label)
       let detail = row.detail.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
@@ -962,7 +971,17 @@ final class TwinPermissionRows: NSView {
       addSubview(note)
       E2EViewFramesTwin.tag(note, "modal.mediaCapture.macOSNote")
     }
-    if let check { check.font = .systemFont(ofSize: 13); addSubview(check) }
+    if let check {
+      check.font = .systemFont(ofSize: 13)
+      check.target = self
+      check.action = #selector(rememberClicked)
+      addSubview(check)
+    }
+  }
+
+  @objc private func rememberClicked() {
+    guard let check, let words = rememberPersonOnly, AgentInput.refuse(words) else { return }
+    check.state = check.state == .on ? .off : .on
   }
 
   private static func text(_ string: String, size: CGFloat, color: NSColor) -> NSTextField {
@@ -980,6 +999,9 @@ final class TwinPermissionRows: NSView {
 
   override var fittingSize: NSSize { NSSize(width: TwinPromptCard.width - 40, height: place(width: TwinPromptCard.width - 40, apply: false)) }
 
+  /// Its height at `width` (a corner card's column).
+  func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
+
   override func layout() {
     super.layout()
     _ = place(width: bounds.width, apply: true)
@@ -993,29 +1015,33 @@ final class TwinPermissionRows: NSView {
       label.preferredMaxLayoutWidth = w
       return ceil(label.intrinsicContentSize.height)
     }
-    let textWidth = width - Self.column
+    let column = self.column
+    let rowHeight: CGFloat = bodyInk == nil ? 18 : 15
+    let textWidth = width - column
     for (index, label) in labels.enumerated() {
       if !first { y += 8 }
       first = false
       let top = y
       let lh = height(label, textWidth)
-      if apply { label.frame = CGRect(x: Self.column - 2, y: y, width: textWidth + 4, height: lh) }
+      if apply { label.frame = CGRect(x: column - 2, y: y, width: textWidth + 4, height: lh) }
       y += lh
       if let detail = details[index] {
         y += 2
         let dh = height(detail, textWidth)
-        if apply { detail.frame = CGRect(x: Self.column - 2, y: y, width: textWidth + 4, height: dh) }
+        if apply { detail.frame = CGRect(x: column - 2, y: y, width: textWidth + 4, height: dh) }
         y += dh
       }
-      y = max(y, top + 18)
-      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
-                                              scale: window?.backingScaleFactor ?? 2) {
+      y = max(y, top + rowHeight)
+      // A corner card's icons in the label's colour (`ContentIconView` with no colour of its own takes the primary).
+      if apply, let image = TwinSymbols.image(rows[index].icon, pointSize: bodyInk == nil ? 13 : 11, color: bodyInk == nil ? .secondaryLabelColor : .labelColor,
+                                              appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         image.apply(to: icons[index])
-        icons[index].frame = CGRect(x: (20 - image.size.width) / 2, y: top + (18 - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        icons[index].frame = CGRect(x: (iconColumn - image.size.width) / 2, y: top + (rowHeight - image.size.height) / 2,
+                                    width: image.size.width, height: image.size.height)
       }
     }
     if let note {
-      let x = labels.isEmpty ? 0 : Self.column
+      let x = labels.isEmpty ? 0 : column
       if !first { y += 8 - 4 }
       first = false
       let nh = height(note, width - x)

@@ -215,7 +215,10 @@ public enum MaxGlass {
   /// Reduce Transparency (Accessibility › Display), as our glass reads it; the lab's `reducetransparency` test switch
   /// turns it on for this run alone.
   public static var reducesTransparency: Bool {
-    NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || tests.contains("reducetransparency")
+    #if DEW_E2E
+    if let forced = displayOptionsForTests?.reduceTransparency { return forced }   // a test's (`showDisplayOptionsForTests`)
+    #endif
+    return NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency || tests.contains("reducetransparency")
   }
 
   /// Increase Contrast's veil over our glass (`MaxGlassRecipe.contrast`): the flat grey at the veil's share.
@@ -226,7 +229,10 @@ public enum MaxGlass {
   /// Increase Contrast (Accessibility › Display), as our glass reads it; the lab's `increasecontrast` test switch turns
   /// it on for this run alone.
   public static var increasesContrast: Bool {
-    NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast || tests.contains("increasecontrast")
+    #if DEW_E2E
+    if let forced = displayOptionsForTests?.increaseContrast { return forced }   // a test's (`showDisplayOptionsForTests`)
+    #endif
+    return NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast || tests.contains("increasecontrast")
   }
 
   /// Logs a `MaxGlass:` line, and appends it to the proof file when one is asked for.

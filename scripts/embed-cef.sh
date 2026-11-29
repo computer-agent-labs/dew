@@ -138,14 +138,15 @@ fi
 if [[ "$IDENTITY" != "-" ]]; then
   for fw in "$FW_DIR"/Dew*.framework(N) "$FW_DIR"/SQLCipher.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
 fi
-# A dev build (the dev bundle id) shows as "Dew <Feature> (Dev)" in the Dock and ⌘-Tab
-# (scripts/dev-name.sh, after this checkout's folder), never plain "Dew". macOS shows an app by its bundle's file name
+# A dev build (the dev bundle id, today's app's or the AppKit app's) shows as "Dew <Feature> (Dev)" in the Dock and
+# ⌘-Tab (scripts/dev-name.sh, after this checkout's folder), never plain "Dew". macOS shows an app by its bundle's
+# file name
 # unless Info.plist says the name is localized, and that only takes when the plain names match the file name: so
 # Info.plist keeps "Dew" and the shown name is the English localization. The bundle stays Dew.app (scripts and CEF find
 # it by name). Any other build drops what a dev build left in the same bundle.
 STRINGS="$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")"
-if [[ "$bundle_id" == com.dewbrowser.macos.dev ]]; then
+if [[ "$bundle_id" == com.dewbrowser.macos.dev || "$bundle_id" == com.dewbrowser.macos.appkit.dev ]]; then
   source "$ROOT/scripts/dev-name.sh"
   shown="$(dew_dev_name)"
   mkdir -p "${STRINGS:h}"

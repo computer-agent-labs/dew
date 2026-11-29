@@ -141,6 +141,8 @@ final class TwinTitlePill: NSView {
     struct Crumb: Equatable {
       var id: UUID
       var icon: WorkspaceIcon
+      /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+      var glyph: SpecialWorkspaceGlyph?
       var title: String?
     }
 
@@ -148,6 +150,9 @@ final class TwinTitlePill: NSView {
     var title = ""
     /// A thread's chat: its agent's name, whose "Dew Agent · " is drawn as quiet as the breadcrumb.
     var threadAgentName: String?
+    /// A coding agent's run thread with the composer's header: its header already says its title,
+    /// so the bar doesn't say it again (no favicon, no words).
+    var titleInThreadHeader = false
     var url: URL?
     var host: String?
     /// `app.runtime.canGoBack(tab)` (back to its opener too).
@@ -259,7 +264,9 @@ final class TwinTitlePill: NSView {
       AppExtras.topBar?.translate(tab, app: self.app)
     }
     titleArea.press = { [weak self] in self?.editAddress() }
-    // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
+    // Today's group (`.accessibilityElement(children: .contain)`) with its `topbar.titleBar`, in every pill.
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
     setAccessibilityIdentifier("topbar.titleBar")
     // Today's `TabFaviconView` is an image to VoiceOver (unnamed), as SwiftUI shows an `Image`.
     favicon.setAccessibilityElement(true)
@@ -417,16 +424,14 @@ final class TwinTitlePill: NSView {
     return hit
   }
   /// In today's order (`TitleBarPill`'s declaration): the workspace breadcrumb, the favicon and the title, then back,
-  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons. Each carries
-  /// `topbar.titleBar` over its own id: today's sets it on the whole pill, a container that isn't an element (axids, 26
-  /// Nov: the favicon, the title, Edit address and Link all read `topbar.titleBar`).
+  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons, each with its own id
+  /// inside the pill's group (`topbar.titleBar`), as today's (`.accessibilityElement(children: .contain)`).
   override func accessibilityChildren() -> [Any]? {
     guard !rowFade.leaving else { return [] }
     let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, titleArea] as [NSView?]).compactMap { $0 }
-    let children = TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+    return TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
       order.firstIndex { TwinAccessibility.isIn(child, $0) } ?? order.count
     }
-    return TwinAccessibility.identified(accessibilityIdentifier(), children)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -503,7 +508,11 @@ final class TwinTitlePill: NSView {
     s.tabID = tab.id
     // A dev template's title is drawn as its project's (`drawnTitle`; only drawn, never sent).
     s.title = tab.drawnTitle ?? ""
-    if tab.dewPage == .agentThread { s.threadAgentName = app.library.agentThread(tab: tab.id)?.agentName }
+    if tab.dewPage == .agentThread {
+      let thread = app.library.agentThread(tab: tab.id)
+      s.threadAgentName = thread?.agentName
+      if let thread, thread.kind == .outside { s.titleInThreadHeader = AppExtras.topBar?.threadHasRun(thread.id) == true }
+    }
     s.url = tab.url
     s.host = tab.url?.host()
     s.canBack = app.runtime.canGoBack(tab)
@@ -539,7 +548,7 @@ final class TwinTitlePill: NSView {
     // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
     // a docked sidebar.
     if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
-      s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, title: ws.title)
+      s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, glyph: SpecialWorkspaceGlyph.glyph(for: ws), title: ws.title)
     }
     let layout = app.preferences.buttonLayout
     s.titleBarItems = layout.titleBar
@@ -1154,6 +1163,9 @@ final class TwinTitlePill: NSView {
       shownGroupOpacity = CGFloat(opacity)
       titleGroup.alphaValue = CGFloat(opacity)
     }
+    // The favicon and the words only: the workspace crumb stays (today's `if !titleInThreadHeader` round the two).
+    if favicon.isHidden != s.titleInThreadHeader { favicon.isHidden = s.titleInThreadHeader }
+    if title.isHidden != s.titleInThreadHeader { title.isHidden = s.titleInThreadHeader }
     // Carried off by its title, the favicon and the words leave the bar (today's `.opacity(… ? 0 : 1)` under
     // `.animationWrapper(.fastSnap, …)` on the favicon-and-title stack; the workspace crumb stays).
     if shownAddressDragged != s.addressDragged {
@@ -1183,7 +1195,7 @@ final class TwinTitlePill: NSView {
         if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
       }
       Self.setHidden(breadcrumb, false)
-      breadcrumb.show(id: crumb.id, icon: crumb.icon, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
+      breadcrumb.show(id: crumb.id, icon: crumb.icon, glyph: crumb.glyph, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
                       appearance: appearance, scale: scale)
       crumbWidth = breadcrumb.naturalWidth + 5
       if let layer = breadcrumb.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: arriving ? layoutMotion : nil) }
@@ -1236,6 +1248,7 @@ final class TwinTitlePill: NSView {
     // the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as before.
     if let restTitle {
       let words = !s.showsURL && !miniWindow && !titlePress.isPressed && groupWidth >= natural && textHeight > 0 && !s.title.isEmpty
+        && !s.titleInThreadHeader
       restTitle.layer.isHidden = !words
       let stack = CGRect(x: shownCrumb, y: 0, width: 15 + 4 + textWidth, height: height)
       let wordsFrame = CGRect(x: shownCrumb + 19, y: (height - textHeight) / 2, width: textWidth, height: textHeight)
@@ -2357,15 +2370,16 @@ final class TwinBreadcrumb: NSView {
   private var drawnFor: String?
 
   /// The workspace `id` with its icon and title (read by the pill's observation, not here).
-  func show(id: UUID, icon workspaceIcon: WorkspaceIcon, title: String?, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
-    let key = "\(id)|\(String(describing: workspaceIcon))|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
+  func show(id: UUID, icon workspaceIcon: WorkspaceIcon, glyph: SpecialWorkspaceGlyph?, title: String?, opacity: Double,
+            appearance: NSAppearance, scale: CGFloat) {
+    let key = "\(id)|\(String(describing: workspaceIcon))|\(glyph?.rawValue ?? "")|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
     guard key != drawnFor else { return }
     drawnFor = key
     let shown = workspaceIcon
     // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
     if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }
     let ink = NSColor.labelColor.opacity(opacity)
-    if let drawn = TwinWorkspaceIcon.draw(shown, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
+    if let drawn = TwinWorkspaceIcon.draw(shown, glyph: glyph, color: ink, fontSize: 13, weight: .medium, box: iconBox, imageCornerRadius: 4,
                                           maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       drawn.apply(to: icon)
       icon.contentsScale = scale

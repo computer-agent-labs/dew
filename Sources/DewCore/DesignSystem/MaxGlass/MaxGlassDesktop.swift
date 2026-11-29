@@ -296,6 +296,9 @@ public enum MaxGlassDesktop {
   /// the same for it: the file can hold an older or "default" entry newer than what shows (seen on a
   /// test machine), and a Space not showing can't be checked, so its newest entry is never trusted over what was seen.
   @MainActor public static func read(_ screen: NSScreen, at place: Where) -> Reading {
+    #if DEW_E2E
+    if let reading = readingForTests { return reading }   // a test's desktop (`showForTests`)
+    #endif
     let store = loadStore(), mac = Mac.live
     let storeOnly = resolve(store: store, display: place.display, space: place.space, workspaceURL: nil, mac: mac)
     guard place.showing else {

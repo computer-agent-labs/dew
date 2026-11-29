@@ -177,11 +177,12 @@ extension UISuites {
       ctx.expect(divider.isCollapsed, "it stays closed")
       await ctx.afterDrop(d, r, "onto a closed divider", persisted: true)
 
-      // Its page shown peeks out under it, and stands for it: a page dragged onto it goes under the divider too.
+      // Its page shown peeks out under it, and stands for it: a page dragged onto it goes under the divider too. On the
+      // row's lower part: over its middle a drop pairs the page with that row's (`TabDragSession.updateAttach`).
       app.actions.goToTab(pages[3])
       try await ctx.waitUntil("the shown page peeks out", timeout: 2) { d.e2eSidebarRowFrame(tabID: t.order[3]) != nil }
       let peek = try await ctx.dragOnto(d, w, t.order[0], onto: { d.e2eSidebarRowFrame(tabID: t.order[3]) },
-                                        label: "the closed divider's peeking page", lighting: nil)
+                                        label: "the closed divider's peeking page", fromTop: 0.8, lighting: nil)
       try await ctx.waitUntil("a under the divider", timeout: 3) { FolderLayout.divider(of: pages[0]) === divider }
       ctx.expectEqual(FolderLayout.pages(under: divider).map(\.id), [pages[2].id, pages[3].id, pages[0].id], "at its end")
       await ctx.afterDrop(d, peek, "onto a closed divider's peeking page", persisted: true)

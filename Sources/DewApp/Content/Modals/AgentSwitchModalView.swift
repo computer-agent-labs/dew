@@ -8,18 +8,20 @@ import SwiftUI
 struct AgentSwitchModalView: View {
   let question: AgentSwitchQuestion
   let answer: (_ allow: Bool) -> Void
+  /// Inside a corner card (`NeedsYouCornerView`): clicks only, no Esc.
+  var inline = false
 
   static let text = "Turns on AI agents and the dew command for every agent. Each site still asks first."
 
   private var buttons: [ContentModalButton] {
     // The button says what it does.
     [ContentModalButton(title: "Turn on AI agents", role: .mainAction, shortcutEnabled: false) { answer(true) },
-     ContentModalButton(title: "Not now", role: .cancelAction) { answer(false) }]
+     ContentModalButton(title: "Not now", role: .cancelAction, shortcutEnabled: !inline) { answer(false) }]
   }
 
   var body: some View {
     AgentDialogCard(icon: AgentAskIcon.icon(for: question.agent), iconColor: AgentAskIcon.colour(for: question.agent),
-                    title: AgentSwitchQuestion.title(question.agent), text: Self.text, buttons: buttons)
+                    title: AgentSwitchQuestion.title(question.agent), text: Self.text, buttons: buttons, inline: inline)
       .accessibilityIdentifier("modal.agentSwitch")
   }
 }

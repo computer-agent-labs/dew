@@ -231,7 +231,9 @@ struct OpenInWorkspaceIcon: View {
 
   var body: some View {
     let icon = workspace.workspaceIcon
-    SidebarIconView(icon: icon, font: .system(size: size), size: icon.isIconLike ? size + 3 : size, imageCornerRadius: 3)
+    WorkspaceIconOrGlyph(workspace: workspace, glyphSize: size * 4 / 3) {
+      SidebarIconView(icon: icon, font: .system(size: size), size: icon.isIconLike ? size + 3 : size, imageCornerRadius: 3)
+    }
   }
 }
 

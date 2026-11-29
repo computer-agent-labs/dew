@@ -187,4 +187,9 @@ extension DewCommands {
   func askAboutPrompt(_ asked: OpenQuestion, wants: String, _ args: DewArguments) async throws -> Output {
     try await agentAskAboutPrompt(asked, wants: wants, args)
   }
+
+  /// `dew ui` input landing on a needs-you card at a window's top right is refused.
+  func requireNoNeedsYouCard(at point: NSPoint?, in window: NSWindow) throws {
+    try agentRequireNoNeedsYouCard(at: point, in: window)
+  }
 }

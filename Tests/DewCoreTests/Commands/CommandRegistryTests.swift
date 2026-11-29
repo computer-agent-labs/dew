@@ -533,9 +533,9 @@ final class CommandRegistryTests: XCTestCase {
     guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts") }
     XCTAssertEqual(content.title, "About Shortcuts")
     XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "t"], changedTo: ["z"]))
-    XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Traditional Shortcuts"])
+    XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Classic shortcuts"])
     content.buttons[1].action()
-    XCTAssertEqual(env.shortcuts.mappingMode, .traditional)
+    XCTAssertEqual(env.shortcuts.mappingMode, .classic)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
   }
@@ -566,7 +566,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
     XCTAssertNil(file.items[1].shortcut, "Modern keeps ⇧⌘N for New Private Workspace")
     XCTAssertEqual(file.items[2].shortcut, Shortcut("w", [.command, .shift]))
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     let classicFile = env.menuBarModel().menus.first { $0.title == "File" }!
     XCTAssertEqual(classicFile.items[0].shortcut, Shortcut("n", .command))
     XCTAssertEqual(classicFile.items[1].shortcut, Shortcut("n", [.command, .shift]))

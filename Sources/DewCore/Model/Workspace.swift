@@ -46,6 +46,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
         tab.privateWorkspaceID = isPrivate ? id : nil
         library?.changeLog.touch(tab)
       }
+      // Agents' threads started from it stay on this Mac for good, sync on or off.
+      if isPrivate { library?.agentSourceTurnedPrivate(id) }
     }
   }
   /// The profile (`BrowserProfile`) its pages and applets use: nil for Personal, the shared one. Kept while the workspace
@@ -89,7 +91,41 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   }
 
   /// The ordered pages. Mutate only through `insertIntoTabs` / `removeFromTabs` / `addToTabs`.
-  public private(set) var tabs: [BrowserTab] = []
+  public private(set) var tabs: [BrowserTab] = [] { didSet { refreshAttachedMainIDs(listGrew: tabs.count > oldValue.count) } }
+
+  /// The ids its pages' `attachedToID`s name: every main page with a side page attached is among them (more may be, an id
+  /// whose side page is closing or back in Main). Kept by `tabs`' and `BrowserTab.attachedToID`'s `didSet`.
+  @ObservationIgnored private var attachedMainIDs: Set<UUID> = []
+  /// Whether a page's id is among `attachedMainIDs`, one observable flag per main page asked about (`isNamedAsMain`), so
+  /// a sidebar row depends on its own page's flag alone: ⌘T's New Page coming and going redraws no row whose page
+  /// didn't change, and a pair made or ended redraws only its main page's row, not every row the list holds.
+  @ObservationIgnored private var namedFlags: [UUID: NamedAsMainFlag] = [:]
+
+  /// A side page here names `id` as its main page (`attachedMainIDs`), observed through that page's own flag.
+  public func isNamedAsMain(_ id: UUID) -> Bool {
+    if let flag = namedFlags[id] { return flag.named }
+    let flag = NamedAsMainFlag(named: attachedMainIDs.contains(id))
+    namedFlags[id] = flag
+    return flag.named
+  }
+
+  /// How many pages' flags `isNamedAsMain` keeps (tests).
+  var namedFlagCount: Int { namedFlags.count }
+
+  func refreshAttachedMainIDs(listGrew: Bool = false) {
+    // Flags of pages no longer here go once there are twice as many flags as pages (⌘T's New Pages come and go, the
+    // named ids staying the same). Here, as the list changes, not in `isNamedAsMain`: a row's read of the list there
+    // would have it observe the list again. Only as the list grows: a page moved in it is taken out and put back
+    // (`insertIntoTabs`), and its row, kept, still watches its flag.
+    if listGrew, namedFlags.count >= 2 * max(tabs.count, 32) {
+      let here = Set(tabs.map(\.id))
+      namedFlags = namedFlags.filter { here.contains($0.key) }
+    }
+    let named = Set(tabs.compactMap(\.attachedToID))
+    guard named != attachedMainIDs else { return }
+    for id in named.symmetricDifference(attachedMainIDs) { namedFlags[id]?.named = named.contains(id) }
+    attachedMainIDs = named
+  }
 
   /// The Main section's folders (`PageFolder`), in no particular order: a folder shows where its pages are
   /// (`FolderLayout`). Mutate through `insertFolder` / `removeFolder`.
@@ -326,7 +362,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// The side page attached to main page `main` (`BrowserTab.attachedToID`), if it's still a side page here. With more
   /// than one naming it (two Macs attached at once), the first in the list.
   public func attachedSide(of main: BrowserTab) -> BrowserTab? {
-    guard main.workspace === self, !main.displayInSideView else { return nil }
+    guard main.workspace === self, !main.displayInSideView, isNamedAsMain(main.id) else { return nil }
     return tabs.first { $0.displayInSideView && $0.attachedToID == main.id && !$0.liveState.pendingDeletion }
   }
 
@@ -548,4 +584,12 @@ extension String {
     guard scalars.count >= 2, scalars[0].properties.isEmoji, scalars[1].value == 0xFE0F else { return false }
     return scalars[0].value > 0x7F || scalars.last?.value == 0x20E3
   }
+}
+
+/// `Workspace.isNamedAsMain`'s flag for one main page: observed by that page's sidebar row alone.
+@MainActor
+@Observable
+final class NamedAsMainFlag {
+  var named: Bool
+  init(named: Bool) { self.named = named }
 }

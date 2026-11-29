@@ -26,28 +26,69 @@ extension PopoverGlassProbe {
     PopoverGlassStandInSpot(state: state, host: host, commands: commands, app: app)
   }
 
-  /// A bubble with its tip at the bottom (the create menu's, above its "+"), its content's cut laid out while no window
-  /// holds its layers (as it opens, before the window takes them in): what the cut covers just inside the body's top
-  /// and just above the bottom edge beside the tip, in the bubble's top-down points.
-  static func shortChainCut() -> PopoverShortChainCut? {
-    let body = CGSize(width: 300, height: 200)
-    let layout = DewPopoverLayout.place(body: body, anchor: CGRect(x: 400, y: 100, width: 20, height: 20),
-                                        screen: CGRect(x: 0, y: 0, width: 1000, height: 800), preferred: .top,
-                                        cornerRadius: DewPopover.cornerRadius)
-    let shape = PopoverBubbleShape(side: layout.side, tip: layout.tip, cornerRadius: DewPopover.cornerRadius,
-                                   style: DewPopoverLayout.tipStyle)
-    let view = DewPopoverFrameView(frame: CGRect(origin: .zero, size: layout.frame.size))
-    view.setContent(NSView())
-    view.apply(layout, shape: shape, body: body, dark: false)
-    view.layoutSubtreeIfNeeded()
-    let size = layout.frame.size, t = DewPopoverLayout.tipStyle.length
-    // No cut laid out at all fails as the wrong way up would (nil is today's app's: SwiftUI cuts it itself).
-    guard let cut = view.contentCut else {
-      return PopoverShortChainCut(tipAtBottom: layout.side == .bottom, bodyTop: false, besideTipAtBottom: true)
+  /// Every popover's colour by its new rule (`DewPopoverFill`) against its site's old code, copied as it was, on
+  /// macOS 26 and before it (no Mac on the route runs macOS 15), light and dark, for the themes a palette can take:
+  /// the rows that differ, by site, theme, look and macOS. Empty: every site keeps its colour.
+  static func fillRuleMismatches() -> [String]? {
+    typealias C = DewPopoverFill.Colors
+    func glass(_ c: C, _ dark: Bool) -> NSColor { c.background.opacity(dark ? c.dark : c.light) }
+    // The old code of each site, as it painted before the popover took its colour over.
+    let opaqueBefore26: (C, Bool, Bool) -> NSColor? = { c, dark, m26 in m26 ? glass(c, dark) : c.background.opacity(1) }
+    let noneBefore26: (C, Bool, Bool) -> NSColor? = { c, dark, m26 in m26 ? glass(c, dark) : nil }
+    let everyMacOS: (C, Bool, Bool) -> NSColor? = { c, dark, _ in glass(c, dark) }
+    let solid: (C, Bool, Bool) -> NSColor? = { c, _, _ in c.background.withAlphaComponent(1) }
+    let sites: [(String, (C, Bool, Bool) -> NSColor?, DewPopoverFill.Rule)] = [
+      ("create menu", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
+      ("Workspace Settings", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
+      ("translator", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
+      ("mini-window list", opaqueBefore26, .frostFrom26(opaqueBefore26: true)),
+      ("extension title row, list", noneBefore26, .frostFrom26(opaqueBefore26: false)),
+      ("extension title row, new extension", noneBefore26, .frostFrom26(opaqueBefore26: false)),
+      ("Dew Agent Explain", noneBefore26, .frostFrom26(opaqueBefore26: false)),
+      ("shortcut recorder", noneBefore26, .frostFrom26(opaqueBefore26: false)),
+      ("overflow list", everyMacOS, .frost),
+      ("fallback frost (8 sites)", everyMacOS, .frost),
+      ("agents panel (no theme)", everyMacOS, .frost),
+      ("menu list", solid, .solid),
+    ]
+    let palettes: [(String, Palette)] = [
+      ("Light", Palette(setting: .light)), ("Dark", Palette(setting: .dark)),
+      ("System light", Palette(setting: .system)), ("System dark", Palette(setting: .system, systemIsDark: true)),
+      ("Magic", Palette(setting: .magic)), ("Magic dark", Palette(setting: .magic, systemIsDark: true)),
+      ("Personal", Palette(setting: .custom)), ("Incognito", Palette(setting: .magic, incognito: true)),
+    ]
+    var mismatches: [String] = []
+    for (site, old, rule) in sites {
+      let inputs: [(String, C)] = site == "agents panel (no theme)" ? [("no theme", C.plain)]
+        : palettes.map { ($0.0, site.hasPrefix("extension") || site == "translator" ? C(TwinPaletteColors($0.1)) : C($0.1)) }
+      for (theme, colors) in inputs {
+        for dark in [false, true] {
+          let appearance = NSAppearance(named: dark ? .darkAqua : .aqua) ?? NSAppearance.currentDrawing()
+          for m26 in [true, false] {
+            let was = old(colors, dark, m26)?.cgColor(in: appearance)
+            let now = DewPopoverFill.color(rule, colors, dark: dark, macOS26: m26)?.cgColor(in: appearance)
+            let same: Bool = switch (was, now) {
+            case (nil, nil): true
+            case let (a?, b?): a.components?.count == b.components?.count
+              && zip(a.components ?? [], b.components ?? []).allSatisfy { abs($0 - $1) < 1e-6 }
+            default: false
+            }
+            if !same {
+              mismatches.append("\(site), \(theme), \(dark ? "dark" : "light"), macOS \(m26 ? "26+" : "15"): was \(was.map { "\($0)" } ?? "none"), now \(now.map { "\($0)" } ?? "none")")
+            }
+          }
+        }
+      }
     }
-    return PopoverShortChainCut(tipAtBottom: layout.side == .bottom,
-                                bodyTop: cut.contains(CGPoint(x: size.width / 4, y: 3)),
-                                besideTipAtBottom: cut.contains(CGPoint(x: size.width / 4, y: size.height - t / 2)))
+    return mismatches
+  }
+
+  /// The popover's bubble as placed, for the check beside its tip (`DewPopoverFrameView.tipCheck`); nil when the window
+  /// isn't one of our popovers or has no bubble.
+  static func tipCheck(_ popover: NSWindow) -> PopoverTipCheck? {
+    guard let g = (popover.contentView as? DewPopoverFrameView)?.tipCheck() else { return nil }
+    let side = switch g.side { case .top: "top"; case .bottom: "bottom"; case .leading: "leading"; case .trailing: "trailing" }
+    return PopoverTipCheck(side: side, size: g.size, inTip: g.inTip, middle: g.middle, strips: g.strips)
   }
 }
 

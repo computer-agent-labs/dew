@@ -67,3 +67,189 @@ public enum RelativeTimeCopy {
     return formatter.localizedString(for: date, relativeTo: now.addingTimeInterval(1))
   }
 }
+
+/// Where needs-you cards sit: a column at the window's top right,
+/// under the top bar, its trailing edge `inset` inside the pages' (the main and side cards), as tall as reaches the window's
+/// bottom inset or the first composer under it (`ToastPlacement`'s areas), whichever is higher.
+public enum NeedsYouPlacement {
+  public static let width: CGFloat = 350
+
+  /// How far apart a background's brightest and dimmest channel may be and still count as near-neutral (the light theme's
+  /// warm white is 0.02).
+  public static let neutralSpread = 0.04
+
+  /// The light glass's tint turns `shift` toward cream only on a near-neutral background: a Magic or coloured theme's
+  /// tint keeps its own hue, the glass tinted with the background (the Magic rule).
+  public static func lightTintHueShift(on background: RGBA, _ shift: Double) -> Double {
+    Swift.max(background.r, background.g, background.b) - Swift.min(background.r, background.g, background.b) <= neutralSpread ? shift : 0
+  }
+  public static let inset: CGFloat = 12
+  public static let gap: CGFloat = 8
+
+  /// Design rule K3's buttons on a corner card: at least this wide each, this far apart.
+  public static let buttonMin: CGFloat = 128
+  public static let buttonSpacing: CGFloat = 8
+  /// A corner card's split button's room each side of its words (the dialog's is 15): an agent's `Allow this session ⌄`
+  /// and its `Don't allow` fit side by side at one width on a 350 card (156 each), the words centred either way.
+  public static let splitPadding: CGFloat = 6
+
+  /// Design rule K3 for a corner card's way out and main answer that sit together (its ⌄ inside the main button): one
+  /// width, filling the row (`(width - buttonSpacing) / 2`, 160 each on the card's 328, so they line up with the text's
+  /// edges), never under the wider one's words or `buttonMin` (else design rule K3 breaks: an agent's `Don't allow` at
+  /// 93 beside `Allow this session ⌄` at 175). Where two of that don't fit `width` (a long main answer, `Always allow
+  /// every site ⌄`), the main answer keeps its words and the way out takes the rest of the row, never under its own
+  /// words. Either may be missing (0): the other alone, at least `buttonMin`. An unbounded `width` (asked for its ideal
+  /// size) fills nothing: the two at that one width.
+  public static func pairWidths(decline: CGFloat?, main: CGFloat?, in width: CGFloat) -> (decline: CGFloat, main: CGFloat) {
+    guard let decline, let main else {
+      return (decline.map { max(buttonMin, $0) } ?? 0, main.map { max(buttonMin, $0) } ?? 0)
+    }
+    let each = max(buttonMin, decline, main)
+    if 2 * each + buttonSpacing <= width + 0.5 {
+      let fill = width.isFinite ? max(each, (width - buttonSpacing) / 2) : each
+      return (fill, fill)
+    }
+    let rest = width - main - buttonSpacing
+    return (max(decline, rest), main)
+  }
+
+  /// The column's frame (top-left origin): `width` wide at the top right of `pages`, below `topBar`'s bottom, down to
+  /// `inset` above the window's bottom.
+  public static func column(window size: CGSize, topBar: CGRect, pages: CGRect, width: CGFloat = width) -> CGRect {
+    let top = max(topBar.maxY, pages.minY) + inset
+    let trailing = pages.maxX - inset
+    return CGRect(x: trailing - width, y: top, width: width, height: max(0, size.height - top - inset))
+  }
+
+  /// The column in a mini-window: at its page's top right, `inset` inside it, at most the page's width less two
+  /// insets wide.
+  public static func miniWindowColumn(page: CGRect) -> CGRect {
+    let width = min(Self.width, max(0, page.width - 2 * inset))
+    return CGRect(x: page.maxX - inset - width, y: page.minY + inset, width: width, height: max(0, page.height - 2 * inset))
+  }
+
+  /// How tall the cards may be in `column`: to its bottom, or `gap` above the top of the highest area under its top
+  /// that it would cover (a composer the cards never cover; `scrolling inside when taller`).
+  public static func height(in column: CGRect, avoiding: [CGRect]) -> CGFloat {
+    let bottom = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(column) && $0.minY > column.minY }
+      .map { $0.minY - gap }.min() ?? column.maxY
+    return max(0, min(bottom, column.maxY) - column.minY)
+  }
+
+  /// What of each card's frame takes clicks: its part inside the column's `viewport` (what the scroll view shows), none
+  /// for a card scrolled out of it (a click below the clamped stack reaches the page).
+  public static func visible(_ frames: [CGRect], in viewport: CGRect) -> [CGRect] {
+    frames.map { $0.intersection(viewport) }.filter { !$0.isNull && $0.width > 0 && $0.height > 0 }
+  }
+
+  /// The cards whose place changed between two orders of a column (top first): new ones, and ones another card moved
+  /// (one came up above, the list reordered). Their answers wait the double-click guard again.
+  public static func moved<ID: Hashable>(from old: [ID], to new: [ID]) -> [ID] {
+    new.enumerated().filter { index, id in old.firstIndex(of: id) != index }.map(\.element)
+  }
+
+  /// How many of a column's cards show (at most `most`, fewer when their height doesn't fit, the rest behind "+N
+  /// more"): the most of the first cards whose `heights`, `gap` apart, with the "+N more" row (`moreRow`, its gap
+  /// included) under them when any of the `total` stay behind, fit in `room`. Always at least one (it scrolls inside). A
+  /// height not measured yet (nil) counts as fitting, so a new card is drawn and measured before it's judged.
+  public static func shownCount(heights: [CGFloat?], total: Int, room: CGFloat, most: Int = 3, moreRow: CGFloat) -> Int {
+    var used: CGFloat = 0
+    var count = 0
+    for height in heights.prefix(min(most, total)) {
+      let next = used + (count > 0 ? gap : 0) + (height ?? 0)
+      let behind = total > count + 1
+      if count > 0, next + (behind ? moreRow : 0) > room { break }
+      used = next
+      count += 1
+    }
+    return max(min(1, total), count)
+  }
+
+  /// A card's top-left corner moved on screen without its place in the column changing (a resize slides the column
+  /// sideways, a card above it grew or went, the column scrolled): its answers wait the guard again. Either axis counts;
+  /// less than a point is layout rounding, not a move.
+  public static func shifted(from old: CGPoint, to new: CGPoint) -> Bool {
+    abs(new.x - old.x) >= 1 || abs(new.y - old.y) >= 1
+  }
+}
+
+/// Where the toast stack sits: at the window's bottom centre, moved up just enough that its cards keep clear of a chat's
+/// composer: a toast never covers a composer (else a page closed with Undo, then New chat, leaves "Marked as done" over
+/// its agent menu). Elsewhere it stays where it was. Over the Agents hub's composer it centres on the composer's
+/// column, not the window.
+public enum ToastPlacement {
+  /// Something at a chat's bottom a toast keeps clear of: its frame, and the area it's part of (a chat's composer and the
+  /// suggestion chips above it, while they show: one area, so a toast never sits between them).
+  public struct Avoid: Equatable, Sendable {
+    public var frame: CGRect
+    public var group: String?
+    /// The stack centres on it (the Agents hub's composer, over its frosted picture).
+    public var centres: Bool
+    public init(frame: CGRect, group: String? = nil, centres: Bool = false) {
+      self.frame = frame
+      self.group = group
+      self.centres = centres
+    }
+  }
+
+  /// An area a toast keeps clear of, and whether the stack centres on it (any of its marks does).
+  public struct Area: Equatable, Sendable {
+    public var frame: CGRect
+    public var centres: Bool
+  }
+
+  /// The areas a toast keeps clear of: each group's frames as one (their union), the others each on its own; empty
+  /// frames (a view not laid out, chips with nothing to show) left out.
+  public static func regions(_ avoids: [Avoid]) -> [Area] {
+    var alone: [Area] = []
+    var grouped: [String: Area] = [:]
+    for avoid in avoids where avoid.frame.width > 0 && avoid.frame.height > 0 {
+      if let group = avoid.group {
+        grouped[group] = grouped[group].map { Area(frame: $0.frame.union(avoid.frame), centres: $0.centres || avoid.centres) }
+          ?? Area(frame: avoid.frame, centres: avoid.centres)
+      } else {
+        alone.append(Area(frame: avoid.frame, centres: avoid.centres))
+      }
+    }
+    return alone + grouped.keys.sorted().compactMap { grouped[$0] }
+  }
+
+  public static func areas(_ avoids: [Avoid]) -> [CGRect] { regions(avoids).map(\.frame) }
+
+  /// The stack's centre when an area it centres on shows (the hub's composer): that area's middle, the one under the
+  /// window's centre else the widest, kept so `width` stays `margin` inside the window. Nil: the window's centre.
+  public static func centreX(in size: CGSize, areas: [Area], width: CGFloat = 350,
+                             margin: CGFloat = ToastStackLayout.margin) -> CGFloat? {
+    let centring = areas.filter(\.centres).map(\.frame)
+    let middle = size.width / 2
+    guard let area = centring.first(where: { $0.minX <= middle && middle <= $0.maxX }) ?? centring.max(by: { $0.width < $1.width })
+    else { return nil }
+    let half = width / 2 + margin
+    guard size.width >= 2 * half else { return middle }
+    return min(max(area.midX, half), size.width - half)
+  }
+
+  /// The stack's cards: `width` wide, centred on `centreX` (else the window), their bottom `margin` above the window's
+  /// bottom, moved up by `lift`.
+  public static func cardsFrame(in size: CGSize, cardsHeight: CGFloat, lift: CGFloat = 0, width: CGFloat = 350,
+                                margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGRect {
+    CGRect(x: (centreX ?? size.width / 2) - width / 2, y: size.height - margin - lift - cardsHeight, width: width, height: cardsHeight)
+  }
+
+  /// How far the stack moves up so its cards cover none of `avoiding` (composers' frames, top-left origin, the window's
+  /// coordinates): their bottom `margin` above the top of the highest one they'd cover (the gap they keep from the
+  /// window's bottom). 0 when they cover none.
+  public static func lift(in size: CGSize, cardsHeight: CGFloat, avoiding: [CGRect], width: CGFloat = 350,
+                          margin: CGFloat = ToastStackLayout.margin + 5, centreX: CGFloat? = nil) -> CGFloat {
+    guard cardsHeight > 0 else { return 0 }
+    var lift: CGFloat = 0
+    // Moved up past one, it can meet another above it: one round each at most.
+    for _ in 0...avoiding.count {
+      let cards = cardsFrame(in: size, cardsHeight: cardsHeight, lift: lift, width: width, margin: margin, centreX: centreX)
+      let covered = avoiding.filter { $0.width > 0 && $0.height > 0 && $0.intersects(cards) }
+      guard let top = covered.map(\.minY).min() else { return lift }
+      lift = max(lift, size.height - top)
+    }
+    return lift
+  }
+}

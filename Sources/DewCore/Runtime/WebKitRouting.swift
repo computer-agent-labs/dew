@@ -193,6 +193,20 @@ public final class WebKitRouting {
     return decision(url: url, request: nil, tab: source, current: .chromium, popup: false, lockHeld: EngineSwitchLock.isLockPage(url)).engine
   }
 
+  /// True when a new non-private page for `url` in `profile` would open in WebKit instead of Chromium (used to avoid
+  /// wasting a Chromium spare preload on DRM/streaming sites that `ensureBrowser` routes to WebKit).
+  func wouldRouteToWebKit(url: URL, profile: ProfileKind) -> Bool {
+    guard isOn, !profile.isIncognito else { return false }
+    let saved = runtime.library.pagePreference(for: url, isPrivate: false)?.engine
+    let lockHeld = EngineSwitchLock.isLockPage(url)
+    let replayable = EngineRouter.isWeb(url)
+    let listed = replayable && !lockHeld && saved == nil && DRMRouteMatcher.shipped.match(url) != nil
+    let failed = listed && site(of: url).map { failures.failed(site: $0, profile: profile) } == true
+    return EngineRouter.decide(.init(url: url, isMainFrame: true, method: "GET", hasBody: false,
+                                     current: .chromium, isPopup: false, lockHeld: lockHeld,
+                                     savedChoice: saved, savedWebKitFailure: failed, listMatched: listed)).engine == .webkit
+  }
+
   /// A main-frame navigation of `browser` (the tab's page) is about to start: the engine it should run in when that's
   /// the other one, else nil (it goes on where it is). The lock sees every one.
   func switchTarget(for request: NavigationRequest, in tab: BrowserTab, browser: any BrowserHandle) -> PageEngine? {

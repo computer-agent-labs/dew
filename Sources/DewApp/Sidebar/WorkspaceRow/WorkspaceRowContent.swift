@@ -129,7 +129,9 @@ struct WorkspaceRowIcon: View {
     ZStack {
       let showsChip = lit || (isHovered && !app.sidebar.isDragging)
       shape
-        .fill(showsChip ? (lit ? (palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight) : .clear)
+        // Magic's plain glass is the selected tile's only; a drop target or a drag's place keeps the accent.
+        .fill(showsChip ? (lit ? ((isSelected || !palette.plainGlassSelection ? palette.neutralSelection?.tile : nil)
+                                  ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight) : .clear)
         // A press sinks it half a point, as a page row's key (no emboss on the selected one: 2026-11-08).
         .offset(x: pressed ? 0.5 : 0, y: pressed ? 1 : 0)
       if shownElsewhere { PressedInGlass(cornerRadius: WorkspaceRowSlots.cellRadius).allowsHitTesting(false) }

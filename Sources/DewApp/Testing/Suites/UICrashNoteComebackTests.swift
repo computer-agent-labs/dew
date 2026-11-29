@@ -236,6 +236,10 @@ extension UISuites {
       let browser = try await ctx.readyBrowser(d, w, ids["t"])
       let frame = browser.view.convert(browser.view.bounds, to: nil)
       let middle = NSPoint(x: frame.midX, y: frame.midY)
+      // Measured with App Nap held off: Dew behind other apps (a background run) is napped some 20 s in, and the page's
+      // frames then come at 4–8 a second whether pictures are on or off, which is the system's throttling, not a picture's.
+      let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "E2E frame timing")
+      defer { ProcessInfo.processInfo.endActivity(awake) }
       await ctx.sleep(2.5)  // its first picture (shown, no picture yet) is taken
       @MainActor func frames(_ window: Double, scroll: Bool) async throws -> (Frames, captures: Int) {
         let before = comebacks.stats.captures

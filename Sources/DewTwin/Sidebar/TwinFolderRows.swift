@@ -424,6 +424,8 @@ final class TwinFolderRow: NSView {
     var markRoom: CGFloat = 0
     if showsMark, let mark = threadMark {
       mark.show(tabID: nil, folderID: folder.id)
+      // The name and "On <Mac>" share what's left after the gaps between them (another Mac's thread).
+      mark.sharedRoom = max(0, available - 2 * Metrics.tabPadding - (showsActions ? Metrics.tabPadding : 12 - Metrics.tabPadding))
       let width = mark.markWidth
       let right = showsActions ? pill.maxX - Metrics.tabPadding - actionsWidth - Metrics.tabPadding
                                : pill.maxX - 12

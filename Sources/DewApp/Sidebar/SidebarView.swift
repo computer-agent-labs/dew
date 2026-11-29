@@ -318,7 +318,7 @@ struct TabColumnView: View {
         SidebarTipCardView(
           model: tip,
           gotIt: { app.hints?.footerCardDismissed(tip.token) },
-          onHover: { app.hints?.footerCardHover(tip.token, inside: $0) })
+          turnOffTips: { app.hints?.turnOffTips(in: app) })
           .padding(.top, 8)
           .padding(.bottom, cardInset)
           .transition(.opacity)

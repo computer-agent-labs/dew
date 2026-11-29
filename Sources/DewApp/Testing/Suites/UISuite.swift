@@ -1134,6 +1134,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A site's device chooser is Dew's own (UISiteDeviceTests.swift, patch 0018)
       addSiteDeviceTests(s)
       addSiteDeviceMoveTests(s)
+      addCornerCardTests(s)
 
       // MARK: A site's passkey with a phone or a security key is Dew's own card (UIPasskeyTests.swift, patch 0029)
       addPasskeyTests(s)
@@ -1187,6 +1188,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
       addPromptFocusTests(s)
+      addKeyboardHomeTests(s)
 
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)
@@ -1574,11 +1576,13 @@ final class UISuites: E2ESuiteProvider {
         ctx.expectEqual(r["cookie"].string, token, "cookie persisted")
       }
       s.test("relaunch: the previous run's crash summary has the page crash it counted, and Dew itself didn't crash",
-             timeout: 60, requires: [.realEngine]) { ctx in
+             timeout: AppDelegate.previousRunCrashLookDelay + 55, requires: [.realEngine]) { ctx in
         let expected = try ctx.unwrap(ctx.persistedExpected()["pageCrashes"].flatMap { Int($0) }, "phase-1 crash (did persist-write run?)")
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-        // The app looks 10 s after launch (for Dew's own crash report).
-        try await ctx.waitUntil("the previous run's summary", timeout: 40, poll: 1) { CrashReports.previousRunSummary(in: app.defaults) != nil }
+        // The app looks `previousRunCrashLookDelay` after its first frame (for Dew's own crash report), then scans.
+        try await ctx.waitUntil("the previous run's summary", timeout: AppDelegate.previousRunCrashLookDelay + 25, poll: 1) {
+          CrashReports.previousRunSummary(in: app.defaults) != nil
+        }
         let summary = try ctx.unwrap(CrashReports.previousRunSummary(in: app.defaults), "summary")
         ctx.log("previous run: page crashes \(summary.pageCrashes), Dew crashed \(summary.appCrashed)")
         ctx.expectEqual(summary.pageCrashes, expected, "the page crash counted by that run")

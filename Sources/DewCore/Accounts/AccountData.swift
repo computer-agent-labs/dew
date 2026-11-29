@@ -52,13 +52,16 @@ public struct AccountDataFolders: Sendable {
   ///   (`agent-grants.json`), the copy of Dew's agent skill (`agent-skills/`), what `dew connect` replaced in agents'
   ///   settings (`agent-backups/`), the commands' catalogue for `dew mcp` while Dew is closed (`dew-catalogue.json`) and
   ///   the socket (`dew.sock`). Unlisted, every launch swept them into `Left over/`, and "Always allow" answers were gone
-  ///   at each relaunch.
+  ///   at each relaunch. The agents' prompt keys Dew may have pressed (`outside-prompt-presses.json`) too.
   /// - Which Chromium last opened the Mac's data (`EngineDataMarker`, `Engine.json`): read before this sweep, by a build
   ///   whose engine may be too old for it. Swept aside, an older Dew would never see it and open upgraded stores.
-  public static let machineItems: Set<String> = [directoryName, leftOverDirectoryName, ProfileLock.fileName, "dew-account.token",
+  public static let machineItems: Set<String> = Set<String>([directoryName, leftOverDirectoryName, ProfileLock.fileName, "dew-account.token",
                                                  settingsFileName, ".DS_Store", AgentGrantStore.fileName,
                                                  DewAgentGuide.skillCopyFolder, DewAgentGuide.agentBackupsFolder,
-                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName]
+                                                 DewWire.catalogueFileName, DewWire.socketName, EngineDataMarker.fileName] + agentItemNames)
+  /// Dew's own build's agent items in the root (`OutsidePromptPresses.fileName`), by name: a build without them still
+  /// leaves them where they are, the Mac's, for Dew's own build to find again.
+  public static let agentItemNames = ["outside-prompt-presses.json"]
   static let log = Logger(subsystem: "com.dewbrowser.macos", category: "accounts")
 
   public init(root: URL) {
@@ -632,7 +635,7 @@ public enum MachineSettings {
   /// one of these, or the move deletes it from where it's read (`AccountDataTests`).
   public static func isMachineKey(_ key: String) -> Bool {
     let exact: Set<String> = [deviceIDKey, FirstLaunchIntroStore.playedKey, WhatsNewSchedule.lastSeenBuildKey, permissionResumeKey, appIconKey,
-                              NightlyUpdates.key, RoutingEngine.storesUsedKey]
+                              NightlyUpdates.key, NightlyUpdates.chosenKey, RoutingEngine.storesUsedKey]
     let prefixes = ["dewAccount.", "crashReports.", "crashNote.", "browserImport.", "analytics.", "SU", "NS", "Apple", "com.apple."]
     return exact.contains(key) || prefixes.contains { key.hasPrefix($0) }
   }

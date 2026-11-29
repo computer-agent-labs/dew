@@ -39,7 +39,7 @@ extension UISuites {
         system.env.setMappingMode(mode)
         tab.locked = false
         if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       system.env.setMappingMode(.modern)
       // Every mouse-down the page gets (the first click after a Peek closes must be one of them).

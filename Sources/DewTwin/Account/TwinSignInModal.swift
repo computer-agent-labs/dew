@@ -2,63 +2,53 @@ import AppKit
 import DewCore
 
 /// The sign-in modal (Account/SignInModalView.swift's `SignInModalView()`, `welcomeWindow == false`: `modalBody`, in
-/// AppKit): 432 pt wide, 30 pt in, on the panel glass (r18, its rim and clip 1 pt in) with the panel outline (primary 5 %).
-/// One step at a time, each a centred column 372 pt wide:
+/// AppKit): the signed-out window's card column on its own, 380 × 480 (`ModalLayout.signInSize`), on the panel glass
+/// (r18, its rim and clip 1 pt in) with the panel outline (primary 5 %) and the sign-in's neutral frost over the glass
+/// (`SetupNeutralFrost`, design rule C8). The card's pieces (`TwinSignInCard`'s): the logo 32 pt down and 35 in, the footer 32
+/// above the bottom, and between them, centred, the step's column, 310 pt wide:
 ///
-/// - Welcome (16 apart): the Dew mark of the picked app icon (44 pt, `DewMarkImage`), "Sign in to Dew" (title2 semibold) and the line under it (callout,
-///   grey, centred), 10 apart and 4 more below; Continue with Google / Apple (secondary action, full width, their symbol
-///   15 pt medium 8 pt before the title, 8 apart); "or" (callout, grey) between primary 10 % lines; the email (the
-///   modal's spacious field) and Continue with email (main action, full width) 8 apart; what's under way or went wrong;
-///   "© Computer Agent Labs, Inc. –" and the privacy policy (caption, 4 apart).
-/// - Check your email, Sign in to Dew? (a link from a page or another app), How should we call you? and You're signed
-///   in (14 apart): a 40 pt symbol, the title (title3 semibold), the text (callout, grey, centred), then the step's field,
-///   buttons and status.
+/// - Sign in to Dew (the brand font 30 bold), the line under it (14, grey), Continue with Google / Apple, "or", the email and its
+///   arrow; what's under way or went wrong 14 pt under the email, over the space below.
+/// - Check your email, Sign in to Dew? (a link from a page or another app), What should we call you? and You're signed
+///   in: the card's steps, the title, the text, then the step's field, buttons and status.
 ///
-/// Esc presses "Use a different email" (code) and Cancel (link), Return presses Done (signed in), as their
+/// Esc presses "Use a different email" (code), Cancel (link) and Skip (name), Return presses Done (signed in), as their
 /// `keyboardShortcut`s do; Return in a field submits it. The code signs in by itself at its sixth digit; "Sign in as"
 /// takes a click only after a second. A sign-in link dropped on the modal signs in.
 @MainActor
-final class TwinSignInModal: TwinG3Modal {
-  static let width: CGFloat = 432
-  private static let padding: CGFloat = 30
-  private var columnWidth: CGFloat { Self.width - 2 * Self.padding }
+final class TwinSignInModal: TwinG3Modal, NSTextFieldDelegate {
+  static let width = ModalLayout.signInSize.width
+  static let height = ModalLayout.signInSize.height
+  /// `SignInModalMetrics`: 35 pt either side of the 310 pt column, 32 above and below.
+  private static let inset: CGFloat = 35
+  private static let verticalInset: CGFloat = 32
+  private static let columnWidth = TwinSignInCard.columnWidth
   /// `PanelGlass(cornerRadius: 18, rimInset: 1)` with its r18 `panelOverlay`, as the dialogs' (`ModalDialogView`).
   override var isR18Panel: Bool { true }
-
-  /// A view of the column, `spacing` under the one before: full width (`.frame(maxWidth: .infinity)`, a field), else
-  /// centred at its own width.
-  private struct Row {
-    let view: NSView
-    let spacing: CGFloat
-    let full: Bool
-    let size: (CGFloat) -> CGSize
-  }
 
   private let app: AppState
   private let env: CommandEnvironment
   private let glass: TwinPanelGlass
+  private let frost = TwinSetupNeutralFrost()
   private let outline = TwinStillShapeLayer()
-  private var container: NSView?
-  private var rows: [Row] = []
+  private let logo = TwinSignInLogo()
+  private let footer = TwinSignInFooter()
+  private var column: TwinSignInColumn?
   /// What the column was built from (`stateKey()`), and its step ("welcome", "code", "link", "name", "in", "none").
   private var shownKey: String?
   private var shownKind = ""
   private let providers = SignInProviders()
   private var observation: TwinObservation?
-  private var paletteObservation: TwinObservation?
   private var monitor: Any?
   private var wasInWindow = false
   // The fields keep what's typed across the steps (`@State email / code / name`).
-  private let email: TwinG3Field
-  private let code: TwinG3Field
-  private let name: TwinG3Field
+  private let email = TwinSignInField(placeholder: "Email")
+  private let code = TwinSignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
+  private let name = TwinSignInField(placeholder: "Your name")
   /// "Sign in as" takes a click only after a moment (`confirmEnabled`).
   private var confirmEnabled = false
   private var confirmGeneration = 0
-  private weak var continueButton: TwinSignInModalButton?
-  private weak var codeButton: TwinSignInModalButton?
-  private weak var nameButton: TwinSignInModalButton?
-  private weak var confirmButton: TwinSignInModalButton?
+  private weak var confirmButton: TwinSignInButton?
   /// The step's `.keyboardShortcut(.cancelAction)` / `.keyboardShortcut(.defaultAction)` button, while it can be pressed.
   private var cancelShortcut: (() -> Void)?
   private var defaultShortcut: (() -> Void)?
@@ -74,46 +64,37 @@ final class TwinSignInModal: TwinG3Modal {
     self.env = env
     self.close = close
     glass = TwinPanelGlass(app: app)
-    email = TwinG3Field(app: app, placeholder: "Email")
-    code = TwinG3Field(app: app, placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
-    name = TwinG3Field(app: app, placeholder: "Name")
     super.init(frame: .zero)
     wantsLayer = true
     // `panelOverlay`'s `smoothCornerRadius(18, insetBy: 1)` clips the glass 1 pt in (r17); its rim is on that edge.
     glass.cornerRadius = 17
     glass.rimInset = 0
     addSubview(glass)
+    frost.cornerRadius = 17
+    if SetupGlassLook.neutral { addSubview(frost) }
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
     layer?.addSublayer(outline)
+    addSubview(logo)
+    footer.open = { [weak self] in self?.openPrivacyPolicy() }
+    addSubview(footer)
     E2EViewFramesTwin.tag(self, "signin.modal")
 
+    for field in [email, code, name] { field.field.delegate = self }
     TwinAccessibility.setIdentifier("signin.email", on: email.field)
-    E2EViewFramesTwin.tag(email, "signin.email")
-    email.onSubmit = { [weak self] in self?.continueWithEmail() }
-    email.onEdit = { [weak self] in self?.updateEnabled() }
-    // `codeField`'s `.e2eFrame` is inside its `contentSpaciousTextField`: the field itself, not its plate.
     TwinAccessibility.setIdentifier("signin.code", on: code.field)
-    E2EViewFramesTwin.tag(code.field, "signin.code")
-    code.onSubmit = { [weak self] in self?.submitCode() }
-    code.onEdit = { [weak self] in self?.codeEdited() }
     TwinAccessibility.setIdentifier("signin.name", on: name.field)
+    // The wells' E2E frames (`SignInFieldRow`'s `fieldID`, on the well round the field), and the code field's own.
+    E2EViewFramesTwin.tag(email, "signin.email")
+    E2EViewFramesTwin.tag(code, "signin.code")
     E2EViewFramesTwin.tag(name, "signin.name")
-    name.onSubmit = { [weak self] in self?.submitName() }
-    name.onEdit = { [weak self] in self?.updateEnabled() }
 
     // Pointer action: sign-in-drop
     registerForDraggedTypes([.URL, .string])
     // `onAppear`.
     if case .failed = account?.signInStep { account?.resetSignIn() }
     observation = TwinObservation(read: { [weak self] in _ = self?.stateKey() }, changed: { [weak self] _ in self?.rebuild() })
-    colors = TwinSettingsChoiceColors(app: app)
-    paletteObservation = TwinObservation(value: { [weak self] in TwinSettingsChoiceColors(app: self?.app) }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.colors = TwinSettingsChoiceColors(app: self.app)
-      TwinSignInModal.relayout(self, colors: self.colors)
-    })
     rebuild()
   }
 
@@ -121,15 +102,6 @@ final class TwinSignInModal: TwinG3Modal {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-
-  /// The palette as last read (the buttons and the accent icons draw in it; layout reads no `@Observable` palette).
-  private(set) var colors = TwinSettingsChoiceColors()
-
-  private static func relayout(_ view: NSView, colors: TwinSettingsChoiceColors) {
-    (view as? TwinSignInModalButton)?.colors = colors
-    view.needsLayout = true
-    for sub in view.subviews { relayout(sub, colors: colors) }
-  }
 
   // MARK: In a window
 
@@ -171,7 +143,7 @@ final class TwinSignInModal: TwinG3Modal {
   private var working: Bool { account?.signInStep == .working || providers.isWorking }
   private var codeComplete: Bool { code.value.filter(\.isNumber).count == 6 }
 
-  /// What the column shows (everything `content(_:)` reads); the column is built again when it changes.
+  /// What the column shows (everything `modalColumn(_:)` reads); the column is built again when it changes.
   private func stateKey() -> String {
     guard let account else { return "none" }
     switch account.signInStep {
@@ -184,7 +156,7 @@ final class TwinSignInModal: TwinG3Modal {
     default:
       if account.isSignedIn, let profile = account.profile { return "in|\(profile.email)" }
       return "welcome|\(String(describing: account.signInStep))|\(providers.isWorking)|\(providers.isWaitingForSafari)|"
-        + "\(providers.appleWebView != nil)|\(account.signedOutReason ?? "")"
+        + "\(providers.isSigningInWithApple)|\(account.signedOutReason ?? "")"
     }
   }
 
@@ -199,25 +171,23 @@ final class TwinSignInModal: TwinG3Modal {
     }
     cancelShortcut = nil
     defaultShortcut = nil
-    rows = makeRows()
-    let next = TwinSignInModalColumn()
-    for r in rows { next.addSubview(r.view) }
-    container?.removeFromSuperview()
-    addSubview(next, positioned: .above, relativeTo: glass)
-    container = next
+    confirmButton = nil
+    let next = makeColumn()
+    column?.removeFromSuperview()
+    addSubview(next)
+    column = next
     let kind = String(key.prefix { $0 != "|" })
     if kind != shownKind {
       shownKind = kind
       appeared(kind)
     }
-    updateEnabled()
     sizeChanged()
     if let editing, editing.field.window != nil, editing.field.currentEditor() == nil {
       window?.makeFirstResponder(editing.field)
       if let editor = editing.field.currentEditor() {
         let length = (editor.string as NSString).length
-        editor.selectedRange = NSRange(location: min(editing.selection.location, length),
-                                       length: min(editing.selection.length, max(0, length - min(editing.selection.location, length))))
+        let location = min(editing.selection.location, length)
+        editor.selectedRange = NSRange(location: location, length: min(editing.selection.length, length - location))
       }
     }
   }
@@ -232,7 +202,7 @@ final class TwinSignInModal: TwinG3Modal {
       DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
         guard let self, self.confirmGeneration == generation else { return }
         self.confirmEnabled = true
-        self.updateEnabled()
+        self.confirmButton?.isEnabledButton = true
       }
     }
     focusForStep()
@@ -242,50 +212,35 @@ final class TwinSignInModal: TwinG3Modal {
     switch shownKind {
     case "welcome": focusSoon(email)
     case "code": focusSoon(code)
-    case "name": focusSoon(name)
+    // The column is made again under the step as it appears: once more after a moment (the card's `.task`).
+    case "name":
+      focusSoon(name)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        guard let self, self.shownKind == "name" else { return }
+        self.focus(self.name)
+      }
     default: break
     }
   }
 
-  private func focusSoon(_ field: TwinG3Field) {
+  private func focusSoon(_ field: TwinSignInField) {
     DispatchQueue.main.async { [weak self, weak field] in
       guard let self, let field, self.window != nil, field.window === self.window else { return }
       self.focus(field)
     }
   }
 
-  private func focus(_ field: TwinG3Field) {
+  private func focus(_ field: TwinSignInField) {
     guard let window = field.window else { return }
     if field.field.currentEditor() == nil || window.firstResponder !== field.field.currentEditor() { window.makeFirstResponder(field.field) }
   }
 
-  /// The buttons that follow what's typed (and the link's wait), without building the column again.
-  private func updateEnabled() {
-    guard let account else { return }
-    continueButton?.isEnabledButton = !working && DewAccount.isValidEmail(email.value.trimmingCharacters(in: .whitespaces))
-    codeButton?.isEnabledButton = codeComplete && !account.isSubmittingCode
-    nameButton?.isEnabledButton = !name.value.trimmingCharacters(in: .whitespaces).isEmpty && !account.isSavingName
-    confirmButton?.isEnabledButton = confirmEnabled
-  }
-
   // MARK: The column
 
-  private func row(_ piece: any TwinSignInModalPiece, _ spacing: CGFloat, full: Bool = false) -> Row {
-    Row(view: piece, spacing: spacing, full: full) { piece.size(for: $0) }
-  }
-
-  private func fieldRow(_ field: TwinG3Field, _ spacing: CGFloat) -> Row {
-    Row(view: field, spacing: spacing, full: true) { CGSize(width: $0, height: field.height) }
-  }
-
-  private func makeRows() -> [Row] {
-    continueButton = nil
-    codeButton = nil
-    nameButton = nil
-    confirmButton = nil
+  private func makeColumn() -> TwinSignInColumn {
     guard let account else {
-      return [row(TwinSignInModalText("Dew isn't available in this build.", font: Fonts.body, color: .secondaryLabelColor, mode: .centred), 0,
-                  full: true)]
+      return TwinSignInColumn(rows: [.init(TwinTextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
+                                                       color: .secondaryLabelColor), 0)])
     }
     switch account.signInStep {
     case .waitingForCode(let address): return waiting(account, email: address)
@@ -297,129 +252,91 @@ final class TwinSignInModal: TwinG3Modal {
     }
   }
 
-  private func icon(_ symbol: String, size: CGFloat, color: @escaping @MainActor () -> NSColor) -> TwinSignInModalIcon {
-    TwinSignInModalIcon(symbol: symbol, pointSize: size, color: color)
+  /// A step's title (the brand font 30 bold) and its line (14, grey; "**email**" in it bold), 10 apart (`SignInStepTitle`,
+  /// `SignInStepText`).
+  private func step(_ title: String, _ text: String) -> [TwinSignInColumn.Row] {
+    let body = NSMutableAttributedString()
+    for (k, part) in text.components(separatedBy: "**").enumerated() {
+      body.append(NSAttributedString(string: part, attributes: [.font: NSFont.systemFont(ofSize: 14, weight: k % 2 == 1 ? .bold : .regular),
+                                                                .foregroundColor: NSColor.secondaryLabelColor]))
+    }
+    return [.init(TwinTextRow(attributed: NSAttributedString(string: title, attributes: [.font: TwinSignInFonts.display(30, bold: true),
+                                                                                       .foregroundColor: NSColor.labelColor])), 0),
+            .init(TwinTextRow(attributed: body), 10)]
   }
 
-  private var accent: @MainActor () -> NSColor { { [weak self] in self?.colors.accent ?? .controlAccentColor } }
+  private func errorRow(_ message: String) -> NSView {
+    TwinSignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
+  }
 
-  // MARK: Welcome
-
-  private func welcome(_ account: DewAccount) -> [Row] {
+  private func welcome(_ account: DewAccount) -> TwinSignInColumn {
     let working = self.working
-    var rows: [Row] = [
-      row(TwinSignInModalMark(size: 44), 0),
-      row(TwinSignInModalText("Sign in to Dew", font: Fonts.title2, color: .labelColor, mode: .line), 10),
-      row(TwinSignInModalText("Sync your workspaces and pages across your Macs, and use Dew Agent.", font: Fonts.callout, color: .secondaryLabelColor,
-                              mode: .centred), 10, full: true),
-    ]
-    let google = TwinSignInModalButton(app: app, role: .secondaryAction, title: "Continue with Google", symbol: "g.circle.fill") { [weak self] in
-      self?.signInWithGoogle()
-    }
+    let google = TwinSignInButton(kind: .google, title: "Continue with Google", image: Bundle.main.image(forResource: "google")
+                                    ?? DewImage.nsImage(named: "google")) { [weak self] in self?.signInWithGoogle() }
     google.isEnabledButton = !working
-    google.tag("signin.google")
-    // The header's `.padding(.bottom, 4)` over the stack's 16.
-    rows.append(row(google, 16 + 4, full: true))
-    let apple = TwinSignInModalButton(app: app, role: .secondaryAction, title: "Continue with Apple", symbol: "apple.logo") { [weak self] in
-      self?.signInWithApple()
-    }
+    google.tagE2E("signin.google")
+    let apple = TwinSignInButton(kind: .apple, title: "Continue with Apple", symbol: "applelogo") { [weak self] in self?.signInWithApple() }
     apple.isEnabledButton = !working
-    apple.tag("signin.apple")
-    rows.append(row(apple, 8, full: true))
-    rows.append(row(TwinSignInModalOr(font: Fonts.callout), 16, full: true))
-    email.field.isEnabled = !working
-    rows.append(fieldRow(email, 16))
-    let go = TwinSignInModalButton(app: app, role: .mainAction, title: "Continue with email") { [weak self] in self?.continueWithEmail() }
-    go.tag("signin.continueEmail")
-    // `.disabled(working || !isValidEmail(email))` from the start: an empty field's button is greyed before any typing.
-    go.isEnabledButton = !working && DewAccount.isValidEmail(email.value.trimmingCharacters(in: .whitespaces))
-    continueButton = go
-    rows.append(row(go, 8, full: true))
-    for piece in status(account) { rows.append(row(piece, 16)) }
-    let mark = TwinSignInModalText("© Computer Agent Labs, Inc. –", font: Fonts.caption, color: NSColor.secondaryLabelColor.opacity(0.6), mode: .line)
-    let policy = TwinSignInModalLink(title: "Privacy Policy", font: Fonts.caption, color: .secondaryLabelColor, underline: true) { [weak self] in
-      guard let self else { return }
-      self.env.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
-      self.env.modals.dismiss()
-    }
-    rows.append(row(TwinSignInModalHStack([mark, policy], spacing: 4), 16))
-    return rows
-  }
-
-  /// What's under way (a provider), what went wrong, or why the account was signed out: each its own row of the stack.
-  private func status(_ account: DewAccount) -> [any TwinSignInModalPiece] {
-    var out: [any TwinSignInModalPiece] = []
-    if providers.isWorking && providers.appleWebView == nil {
-      let loading = TwinSignInModalLoading(text: providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : "Loading", font: Fonts.callout)
-      // `Button("Cancel").buttonStyle(.basic)`: the body font, primary at 70 % (90 % hovered, all of it pressed).
-      let cancel = TwinSignInModalLink(title: "Cancel", font: Fonts.body, color: .labelColor, basic: true) { [weak self] in self?.providers.cancel() }
-      out.append(TwinSignInModalHStack([loading, cancel], spacing: 8))
-    }
-    switch account.signInStep {
-    case .working:
-      out.append(TwinSignInModalLoading(text: "Loading", font: Fonts.callout))
-    case .failed(let message):
-      let label = TwinSignInModalLabel(message, font: Fonts.callout, color: .alert)
-      E2EViewFramesTwin.tag(label, "signin.error")
-      out.append(label)
-    default:
-      if let reason = account.signedOutReason {
-        let text = TwinSignInModalText(reason, font: Fonts.callout, color: .secondaryLabelColor, mode: .block)
-        E2EViewFramesTwin.tag(text, "signin.reason")
-        out.append(text)
+    apple.tagE2E("signin.apple")
+    email.isEnabled = !working
+    let field = TwinSignInFieldRow(field: email, buttonID: "signin.continueEmail", disabled: working) { [weak self] in self?.continueWithEmail() }
+    var rows = step("Sign in to Dew", "Sync your workspaces and pages across your Macs, and use Dew Agent.")
+    rows += [.init(google, 20), .init(apple, 9), .init(TwinSignInOrDivider(), 9 + 2), .init(field, 9 + 2)]
+    // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
+    let status: NSView?
+    if providers.isWorking {
+      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
+      cancel.tagE2E("signin.cancelProvider")
+      status = TwinSignInLoadingRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : providers.isSigningInWithApple
+                                      ? "Finish signing in with Apple" : "Waiting for Google", cancel: cancel)
+    } else {
+      switch account.signInStep {
+      case .working: status = TwinSignInLoadingRow("Signing in")
+      case .failed(let message): status = errorRow(message)
+      default:
+        status = account.signedOutReason.map {
+          TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.reason") }
+        }
       }
     }
-    return out
+    if let status { rows.append(.init(status, 14, overlay: true)) }
+    return TwinSignInColumn(rows: rows)
   }
 
-  // MARK: Waiting for the code
-
-  private func waiting(_ account: DewAccount, email address: String) -> [Row] {
-    var rows: [Row] = [
-      row(icon("envelope.fill", size: 40, color: accent), 0),
-      row(TwinSignInModalText("Check your email", font: Fonts.title3, color: .labelColor, mode: .line), 14),
-      row(TwinSignInModalText("We sent a 6-digit code to \(address). Type it here, or open the email's link in Dew.", font: Fonts.callout,
-                              color: .secondaryLabelColor, mode: .centred), 14, full: true),
-      fieldRow(code, 14),
-    ]
-    let submit = TwinSignInModalButton(app: app, role: .mainAction, title: "Sign in") { [weak self] in self?.submitCode() }
-    submit.tag("signin.codeSubmit")
-    codeButton = submit
-    rows.append(row(submit, 14, full: true))
+  private func waiting(_ account: DewAccount, email address: String) -> TwinSignInColumn {
+    var rows = step("Check your email", "We sent a 6-digit code to **\(address)**. Type it here, or open the email's link in Dew. If it isn't in your inbox, look in spam.")
+    rows.append(.init(TwinSignInFieldRow(field: code, buttonID: "signin.codeSubmit", disabled: !codeComplete) { [weak self] in self?.submitCode() }, 20))
     if account.isSubmittingCode {
-      rows.append(row(TwinSignInModalLoading(text: "Signing in", font: Fonts.callout), 14))
+      rows.append(.init(TwinSignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      let label = TwinSignInModalLabel(error, font: Fonts.callout, color: .alert)
-      E2EViewFramesTwin.tag(label, "signin.error")
-      rows.append(row(label, 14))
+      rows.append(.init(errorRow(error), 8))
     } else if account.codeResent {
-      let text = TwinSignInModalText("We sent a new code.", font: Fonts.callout, color: .secondaryLabelColor, mode: .block)
-      E2EViewFramesTwin.tag(text, "signin.codeResent")
-      rows.append(row(text, 14))
+      rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+        .with { E2EViewFramesTwin.tag($0, "signin.codeResent") }, 8))
     }
-    let enabled = !account.isSubmittingCode
-    let mail = TwinSignInModalLink(title: "Open Mail", font: Fonts.callout, color: .secondaryLabelColor) { [weak self] in self?.openMail() }
-    mail.tag("signin.openMail")
-    let resend = TwinSignInModalLink(title: "Send a new code", font: Fonts.callout, color: .secondaryLabelColor) { [weak self] in
+    let mail = TwinSignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") { [weak self] in self?.openMail() }
+    mail.tagE2E("signin.openMail")
+    rows.append(.init(mail, 12))
+    let resend = TwinSignInLink(title: "Send a new code") { [weak self] in
       self?.code.value = ""
-      self?.updateEnabled()
       Task { await account.resendCode() }
     }
-    resend.tag("signin.resend")
+    resend.tagE2E("signin.resend")
     let useOther: () -> Void = { [weak self] in
       self?.code.value = ""
-      self?.updateEnabled()
       account.resetSignIn()
     }
-    let back = TwinSignInModalLink(title: "Use a different email", font: Fonts.callout, color: .secondaryLabelColor, action: useOther)
-    back.tag("signin.back")
-    for link in [mail, resend, back] { link.isEnabledLink = enabled }
+    let back = TwinSignInLink(title: "Use a different email", action: useOther)
+    back.tagE2E("signin.back")
+    let enabled = !account.isSubmittingCode
+    for link in [resend, back] {
+      link.alphaValue = enabled ? 1 : 0.5
+      link.isEnabled = enabled
+    }
     if enabled { cancelShortcut = useOther }
-    rows.append(row(TwinSignInModalHStack([mail, resend, back], spacing: 14), 14))
-    return rows
+    rows.append(.init(TwinSignInLinks(links: [resend, back]), 16))
+    return TwinSignInColumn(rows: rows)
   }
-
-  // MARK: A link from a page or another app
 
   /// Continuing as `email` opens another account's data in place, which stops the downloads in progress: the line that
   /// says so, nil when it doesn't switch or nothing downloads.
@@ -428,90 +345,94 @@ final class TwinSignInModal: TwinG3Modal {
     return AlertCatalogue.downloadsStop(app.activeDownloadCount)
   }
 
-  private func confirmLink(_ account: DewAccount, email address: String) -> [Row] {
-    let text: [(String, Bool)]
+  private func confirmLink(_ account: DewAccount, email address: String) -> TwinSignInColumn {
+    let text: String
     if account.isSignedIn, let current = account.profile?.email, current.lowercased() != address.lowercased() {
-      text = [("A sign-in link for ", false), (address, true), (" was opened. You're signed in as \(current); continuing switches accounts.", false)]
+      text = "A sign-in link for **\(address)** was opened. You're signed in as \(current); continuing switches accounts."
     } else {
-      text = [("A sign-in link for ", false), (address, true), (" was opened. Only continue if you asked for this link.", false)]
+      text = "A sign-in link for **\(address)** was opened. Only continue if you asked for this link."
     }
-    var rows: [Row] = [
-      row(icon("person.crop.circle.badge.questionmark", size: 40, color: accent), 0),
-      row(TwinSignInModalText("Sign in to Dew?", font: Fonts.title3, color: .labelColor, mode: .line), 14),
-      row(TwinSignInModalText(TwinSignInModalText.rich(text, font: Fonts.callout, color: .secondaryLabelColor, centred: true), mode: .centred),
-          14, full: true),
-    ]
+    var rows = step("Sign in to Dew?", text)
     if let line = downloadsStop(for: address) {
-      let stop = TwinSignInModalText(line, font: Fonts.callout, color: .secondaryLabelColor, mode: .centred)
-      E2EViewFramesTwin.tag(stop, "signin.downloadsStop")
-      rows.append(row(stop, 14, full: true))
+      rows.append(.init(TwinTextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.downloadsStop") }, 8))
     }
     // A click, never ⏎, and only after a moment: the page that opened the link can't have it accepted for the user.
-    let confirm = TwinSignInModalButton(app: app, role: .mainAction, title: "Sign in as \(address)") { [weak self] in
+    let confirm = TwinSignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
       guard let self, self.confirmEnabled else { return }
       Task { if await account.confirmPendingLink() { self.finishSignIn() } }
     }
-    confirm.tag("signin.confirmLink")
+    confirm.tagE2E("signin.confirmLink")
+    confirm.isEnabledButton = confirmEnabled
     confirmButton = confirm
-    rows.append(row(confirm, 14, full: true))
+    rows.append(.init(confirm, 20))
     let dismissLink: () -> Void = { [weak self] in
       account.resetSignIn()
       guard let self else { return }
       if let close = self.close { close() } else if !account.isSignedIn || self.env.modals.modal == .signIn { self.env.modals.dismissCancelled() }
     }
-    let cancel = TwinSignInModalButton(app: app, role: .cancelAction, title: "Cancel", action: dismissLink)
-    cancel.tag("signin.cancelLink")
+    let cancel = TwinSignInButton(kind: .secondary, title: "Cancel", action: dismissLink)
+    cancel.tagE2E("signin.cancelLink")
     cancelShortcut = dismissLink
-    rows.append(row(cancel, 14))
-    return rows
+    rows.append(.init(cancel, 9))
+    return TwinSignInColumn(rows: rows)
   }
 
-  // MARK: New account
-
-  private func askForName(_ account: DewAccount) -> [Row] {
-    var rows: [Row] = [
-      row(icon("hand.wave.fill", size: 40, color: accent), 0),
-      row(TwinSignInModalText("How should we call you?", font: Fonts.title3, color: .labelColor, mode: .line), 14),
-      row(TwinSignInModalText("You're in. This name goes on your Dew account.", font: Fonts.callout, color: .secondaryLabelColor, mode: .block), 14),
-      fieldRow(name, 14),
-    ]
-    let enter = TwinSignInModalButton(app: app, role: .mainAction, title: "Enter") { [weak self] in self?.submitName() }
-    enter.tag("signin.nameSubmit")
-    nameButton = enter
-    rows.append(row(enter, 14, full: true))
+  private func askForName(_ account: DewAccount) -> TwinSignInColumn {
+    var rows = step("What should we call you?", "You're in. This name goes on your Dew account.")
+    let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    rows.append(.init(TwinSignInFieldRow(field: name, buttonID: "signin.nameSubmit", disabled: !hasName || account.isSavingName) { [weak self] in
+      self?.submitName()
+    }, 20))
     if account.isSavingName {
-      rows.append(row(TwinSignInModalLoading(text: "Saving", font: Fonts.callout), 14))
+      rows.append(.init(TwinSignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      let label = TwinSignInModalLabel(error, font: Fonts.callout, color: .alert)
-      E2EViewFramesTwin.tag(label, "signin.error")
-      rows.append(row(label, 14))
+      rows.append(.init(errorRow(error), 8))
     }
-    // No shortcut here (the welcome window's Skip has Esc; the modal's doesn't).
-    let skip = TwinSignInModalButton(app: app, role: .cancelAction, title: "Skip") { [weak self] in self?.skipName() }
-    skip.tag("signin.skipName")
-    rows.append(row(skip, 14))
-    return rows
+    let skip = TwinSignInLink(title: "Skip") { [weak self] in self?.skipName() }
+    skip.tagE2E("signin.skipName")
+    cancelShortcut = { [weak self] in self?.skipName() }
+    rows.append(.init(skip, 16))
+    return TwinSignInColumn(rows: rows)
   }
 
-  // MARK: Signed in
-
-  private func signedIn(_ profile: DewAccount.Profile) -> [Row] {
+  private func signedIn(_ profile: DewAccount.Profile) -> TwinSignInColumn {
     let done: () -> Void = { [weak self] in
       guard let self else { return }
       if let close = self.close { close() } else { self.env.modals.dismiss() }
     }
     defaultShortcut = done
-    return [
-      row(icon("checkmark.circle.fill", size: 40, color: { .success }), 0),
-      row(TwinSignInModalText("You're signed in", font: Fonts.title3, color: .labelColor, mode: .line), 14),
-      row(TwinSignInModalText(profile.email, font: Fonts.body, color: .secondaryLabelColor, mode: .centred), 14, full: true),
-      row(TwinSignInModalButton(app: app, role: .mainAction, title: "Done", action: done), 14, full: true),
-    ]
+    var rows = step("You're signed in", profile.email.replacingOccurrences(of: "**", with: ""))
+    let button = TwinSignInButton(kind: .primary, title: "Done", action: done)
+    button.tagE2E("signin.done")
+    rows.append(.init(button, 20))
+    return TwinSignInColumn(rows: rows)
+  }
+
+  // MARK: Typing
+
+  func controlTextDidChange(_ obj: Notification) {
+    guard let field = obj.object as? NSTextField, let account else { return }
+    // Only the arrow's greying follows the typing (`.disabled(…)` on today's button): the column isn't made again.
+    if field === code.field {
+      let digits = String(code.value.filter(\.isNumber).prefix(6))
+      if digits != code.value { code.value = digits }
+      (code.superview as? TwinSignInFieldRow)?.disabled = digits.count != 6
+      if digits.count == 6 { submitCode() }
+    } else if field === name.field {
+      let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      (name.superview as? TwinSignInFieldRow)?.disabled = !hasName || account.isSavingName
+    }
+  }
+
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+    if control === email.field { continueWithEmail() } else if control === code.field { submitCode() } else if control === name.field { submitName() }
+    return true
   }
 
   // MARK: Actions (`SignInModalView`'s)
 
-  /// Mails the code and link. An address that isn't one says so; an empty field takes the focus instead.
+  /// Mails the code and link. An empty field takes the focus instead.
   private func continueWithEmail() {
     guard let account else { return }
     let trimmed = email.value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -536,23 +457,12 @@ final class TwinSignInModal: TwinG3Modal {
     finishSignIn()
   }
 
-  /// Six digits; the sixth signs in by itself (`codeField`'s `onChange`).
-  private func codeEdited() {
-    let digits = String(code.value.filter(\.isNumber).prefix(6))
-    if digits != code.value { code.value = digits }
-    updateEnabled()
-    if digits.count == 6 { submitCode() }
-  }
-
   private func submitCode() {
     guard let account, codeComplete, !account.isSubmittingCode else { return }
     let typed = code.value
     Task { [weak self] in
       await account.submitCode(typed)
-      if account.codeError != nil {
-        self?.code.value = ""
-        self?.updateEnabled()
-      }
+      if account.codeError != nil { self?.code.value = "" }
       self?.finishIfSignedIn(account)
     }
   }
@@ -617,6 +527,14 @@ final class TwinSignInModal: TwinG3Modal {
     NSWorkspace.shared.openApplication(at: mailApp, configuration: NSWorkspace.OpenConfiguration())
   }
 
+  /// In the app, the policy opens in a page of its own (signed out on first launch, the default browser), with the modal
+  /// and Settings under it out of its way.
+  private func openPrivacyPolicy() {
+    env.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions())
+    close?()
+    env.modals.dismiss()
+  }
+
   // MARK: A dropped link (`handleDrop`)
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
@@ -639,66 +557,46 @@ final class TwinSignInModal: TwinG3Modal {
 
   // MARK: Layout
 
-  private func contentHeight() -> CGFloat {
-    var h: CGFloat = 0
-    for (k, r) in rows.enumerated() { h += (k > 0 ? r.spacing : 0) + r.size(columnWidth).height }
-    return h
-  }
-
-  /// The room under the card's top in its window (`CommandModalLayer`'s `.padding(.top, …)` leaves the window's height
-  /// less that to the card), nil for none. A taller card has its wrapping texts on one line, cut with an ellipsis, as
-  /// SwiftUI's VStack compresses a `Text` it can't give its height (the welcome card in a 680 pt window: today's
-  /// "Sync your workspaces and pages across your Macs, …" on one line; the twin's two lines put every row under
-  /// them 14 px lower).
+  /// The room under the card's top in its window (the modal layer sets it). Too short for the whole card (Dew's windows
+  /// go down to 380 pt), the step shows on its own, without the logo and the footer, 24 pt above and below
+  /// (`modalBody`'s `ViewThatFits`).
   var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
-
-  private func fitTexts() {
-    let texts = rows.compactMap { $0.view as? TwinSignInModalText }
-    for text in texts { text.compressed = false }
-    guard let maxHeight, contentHeight() + 2 * Self.padding > maxHeight else { return }
-    for text in texts { text.compressed = true }
-  }
+  private static let compactInset: CGFloat = 24
+  private var compact: Bool { (maxHeight ?? .greatestFiniteMagnitude) < Self.height }
 
   override var fittingSize: NSSize {
-    fitTexts()
-    return NSSize(width: Self.width, height: ceil(contentHeight() + 2 * Self.padding))
+    guard compact else { return NSSize(width: Self.width, height: Self.height) }
+    return NSSize(width: Self.width, height: ceil((column?.height(width: Self.columnWidth) ?? 0) + 2 * Self.compactInset))
   }
 
   override func layout() {
     super.layout()
-    fitTexts()
     glass.frame = bounds.insetBy(dx: 1, dy: 1)
+    frost.frame = bounds.insetBy(dx: 1, dy: 1)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
-    container?.frame = bounds
-    var y = Self.padding
-    let scale = window?.backingScaleFactor ?? 2
-    for (k, r) in rows.enumerated() {
-      if k > 0 { y += r.spacing }
-      let s = r.size(columnWidth)
-      let w = r.full ? columnWidth : min(columnWidth, s.width)
-      let x = Self.padding + (r.full ? 0 : ((columnWidth - w) / 2).rounded())
-      // Each row on a whole pixel, a half going down, as SwiftUI places a VStack's children (the stack's running total
-      // kept exact): the 40 pt symbol's fractional height left every row under it off the grid, and the button and the
-      // links drew a pixel lower than today's (check email, wrong code).
-      r.view.frame = CGRect(x: x, y: TwinPixel.round(y, scale: scale), width: w, height: s.height)
-      y += s.height
+    let x = Self.inset
+    logo.isHidden = compact
+    footer.isHidden = compact
+    let ls = logo.fittingSize
+    logo.frame = CGRect(x: x, y: Self.verticalInset, width: ls.width, height: ls.height)
+    let fs = footer.fittingSize
+    footer.frame = CGRect(x: x, y: bounds.height - Self.verticalInset - fs.height, width: Self.columnWidth, height: fs.height)
+    // The middle, centred between the logo and the footer (the Spacers either side). The column's frame runs on down to
+    // the footer: the status under the email (a provider's Cancel) is laid out below its rows and takes clicks there.
+    if let column {
+      let h = column.height(width: Self.columnWidth)
+      let top = compact ? 0 : logo.frame.maxY, bottom = compact ? bounds.height : footer.frame.minY
+      let scale = window?.backingScaleFactor ?? 2
+      let y = compact ? Self.compactInset : TwinPixel.round(top + max(24, (bottom - top - h) / 2), scale: scale)
+      column.frame = CGRect(x: x, y: y, width: Self.columnWidth, height: max(h, bottom - y))
     }
   }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    TwinSignInModal.relayout(self, colors: colors)
-  }
-
-  /// SwiftUI's text styles on macOS (title2 17, title3 15, body 13, callout 12, caption 10).
-  private enum Fonts {
-    static var title2: NSFont { .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title2).pointSize, weight: .semibold) }
-    static var title3: NSFont { .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .semibold) }
-    static var body: NSFont { .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize) }
-    static var callout: NSFont { .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize) }
-    static var caption: NSFont { .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize) }
+    needsLayout = true
   }
 }
 
@@ -708,12 +606,6 @@ final class TwinSignInModal: TwinG3Modal {
 @MainActor
 protocol TwinSignInModalPiece: NSView {
   func size(for width: CGFloat) -> CGSize
-}
-
-/// The step's views, made afresh with it.
-@MainActor
-private final class TwinSignInModalColumn: NSView {
-  override var isFlipped: Bool { true }
 }
 
 /// `Text`: one line at its own width (`.line`), centred lines across the column (`.multilineTextAlignment(.center)`), or
@@ -945,406 +837,5 @@ final class TwinSignInModalLoading: NSView, TwinSignInModalPiece {
     super.layout()
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-  }
-}
-
-/// A plain button's title (`.buttonStyle(.plain)`, underlined or not), or `.buttonStyle(.basic)`'s (70 %, 90 % hovered,
-/// 100 % pressed); 50 % while it can't be pressed.
-@MainActor
-private final class TwinSignInModalLink: NSView, TwinSignInModalPiece {
-  private let label = TwinLabel(labelWithString: "")
-  private let action: () -> Void
-  private let basic: Bool
-  private var hovering = false
-  private var pressed = false
-  private var tracking: NSTrackingArea?
-  var isEnabledLink = true { didSet { updateAlpha(); if isEnabledLink != oldValue { TwinPointer.refresh(self) } } }
-
-  init(title: String, font: NSFont, color: NSColor, underline: Bool = false, basic: Bool = false, action: @escaping () -> Void) {
-    self.action = action
-    self.basic = basic
-    super.init(frame: .zero)
-    var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-    if underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-    label.attributedStringValue = NSAttributedString(string: title, attributes: attributes)
-    addSubview(label)
-    setAccessibilityRole(.button)
-    setAccessibilityElement(true)
-    setAccessibilityLabel(title)
-    updateAlpha()
-    TwinPointer.button(self) { [weak self] in self?.isEnabledLink ?? false }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func tag(_ id: String) {
-    setAccessibilityIdentifier(id)
-    E2EViewFramesTwin.tag(self, id)
-  }
-
-  func size(for width: CGFloat) -> CGSize {
-    let s = label.intrinsicContentSize
-    return CGSize(width: min(width, s.width - 4), height: ceil(s.height))
-  }
-
-  override func layout() {
-    super.layout()
-    let s = label.intrinsicContentSize
-    label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-  }
-
-  private func updateAlpha() {
-    guard isEnabledLink else { alphaValue = 0.5; return }
-    alphaValue = basic ? (hovering ? (pressed ? 1 : 0.9) : 0.7) : 1
-  }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    tracking = nil
-    guard basic else { return }
-    // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-    addTrackingArea(area)
-    tracking = area
-  }
-
-  // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; updateAlpha() }
-  // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; updateAlpha() }
-
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {
-    guard isEnabledLink else { return }
-    pressed = true
-    updateAlpha()
-  }
-
-  // Pointer action: none — a button
-  override func mouseUp(with event: NSEvent) {
-    guard pressed else { return }
-    pressed = false
-    updateAlpha()
-    if isEnabledLink, bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
-  }
-}
-
-/// `ActionButtonStyle(role)` (`TwinPromptCard.ActionButton`'s look: 13 pt semibold, 15 × 12 pt in, r8, the role's
-/// colours, lighter hovered, 98 % pressed) with an optional symbol 8 pt before the title (15 pt medium: the providers'),
-/// and `.disabled`: 50 %, no hover, no press.
-@MainActor
-private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
-  private static let gap: CGFloat = 8
-  private let app: AppState
-  private let role: ActionButtonRole
-  private let symbol: String?
-  private let action: () -> Void
-  private let label = TwinLabel(labelWithString: "")
-  private let glyph = TwinStillLayer()
-  private var hovering = false
-  private var pressed = false
-  /// Hovered (and enabled) and pressed as last laid out: only a change of them eases the fill, as today's
-  /// `.animationWrapper(.interactiveSpring(), value: hovered)` and the press's `value: animatableIsPressed`.
-  private var shownHovered: Bool?
-  private var shownPressed: Bool?
-  private var tracking: NSTrackingArea?
-  var isEnabledButton = true {
-    didSet {
-      guard isEnabledButton != oldValue else { return }
-      if !isEnabledButton && pressed { setPressed(false) }
-      needsLayout = true
-      TwinPointer.refresh(self)
-    }
-  }
-
-  /// The palette its colours come from, as the modal last read it.
-  var colors: TwinSettingsChoiceColors
-
-  init(app: AppState, role: ActionButtonRole, title: String, symbol: String? = nil, action: @escaping () -> Void) {
-    self.app = app
-    self.role = role
-    self.symbol = symbol
-    self.action = action
-    colors = TwinSettingsChoiceColors(app: app)
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.cornerRadius = 8
-    layer?.cornerCurve = .continuous
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(glyph)
-    label.font = .systemFont(ofSize: 13, weight: .semibold)
-    label.lineBreakMode = .byTruncatingTail
-    label.stringValue = title
-    addSubview(label)
-    setAccessibilityRole(.button)
-    setAccessibilityElement(true)
-    setAccessibilityLabel(title)
-    TwinPointer.button(self) { [weak self] in self?.isEnabledButton ?? false }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func tag(_ id: String) {
-    setAccessibilityIdentifier(id)
-    E2EViewFramesTwin.tag(self, id)
-  }
-
-  private func glyphImage(_ color: NSColor) -> TwinSymbols.Rendered? {
-    guard let symbol else { return nil }
-    return TwinSymbols.image(symbol, pointSize: 15, weight: .medium, color: color, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-  }
-
-  func size(for width: CGFloat) -> CGSize {
-    let ls = label.intrinsicContentSize
-    let g = glyphImage(.labelColor)?.size ?? .zero
-    let content = (ls.width - 4) + (g.width > 0 ? g.width + Self.gap : 0)
-    return CGSize(width: min(width, content + 30), height: max(ceil(ls.height), ceil(g.height)) + 24)
-  }
-
-  override func layout() {
-    super.layout()
-    let appearance = effectiveAppearance
-    let c = TwinActionColors.colors(for: role, background: colors.background, accent: colors.accent)
-    let hovered = hovering && isEnabledButton
-    // `currentColor(pressed:hovered:)`.
-    let fill = pressed ? c.hovered.highlighted(.low) : hovered ? c.hovered : c.fill
-    // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new colour at
-    // once (today's eases are tied to those two alone), as does the first layout.
-    let hoverChanged = shownHovered.map { $0 != hovered } ?? false
-    let pressChanged = shownPressed.map { $0 != pressed } ?? false
-    shownHovered = hovered
-    shownPressed = pressed
-    let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
-      : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-    // `StandardButtonStyle.disabledOpacity` as SwiftUI's `.opacity` draws it: on the fill and on the title each (not the
-    // button as one group: the cream title then stayed whiter than today's, which shows the orange through it).
-    let dim: CGFloat = isEnabledButton ? 1 : 0.5
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.opacity(dim).cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
-    let ink = hovered ? c.hoveredInk : c.ink
-    label.textColor = ink.opacity(dim)
-    let ls = label.intrinsicContentSize
-    let g = glyphImage(ink)
-    let glyphWidth = g.map { $0.size.width + Self.gap } ?? 0
-    let textWidth = max(0, min(ls.width - 4, bounds.width - 30 - glyphWidth))
-    var x = (bounds.width - glyphWidth - textWidth) / 2
-    if let g {
-      glyph.contents = g.image
-      glyph.contentsScale = g.scale
-      glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
-      x += glyphWidth
-    }
-    label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: textWidth + 4, height: ls.height)
-    glyph.opacity = Float(dim)
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-
-  private func setPressed(_ on: Bool) {
-    pressed = on
-    let scale: CGFloat = on ? 0.98 : 1
-    let transform = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer!, size: bounds.size)
-    TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform),
-                            animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
-    needsLayout = true
-  }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    // Pointer action: none — the hover look
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-    addTrackingArea(area)
-    tracking = area
-  }
-
-  // Pointer action: none — the hover look
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-  // Pointer action: none — the hover look
-  override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {
-    guard isEnabledButton else { return }
-    setPressed(true)
-  }
-
-  // Pointer action: none — a button
-  override func mouseUp(with event: NSEvent) {
-    guard pressed else { return }
-    setPressed(false)
-    if isEnabledButton, bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
-  }
-}
-
-/// A symbol at a point size in a colour (`Image(systemName:).font(.system(size:)).foregroundColor(_)`; Dew's own
-/// symbols too: the logo).
-@MainActor
-private final class TwinSignInModalIcon: NSView, TwinSignInModalPiece {
-  private let glyph = TwinStillLayer()
-  private let symbol: String
-  private let pointSize: CGFloat
-  private let color: @MainActor () -> NSColor
-
-  init(symbol: String, pointSize: CGFloat, color: @escaping @MainActor () -> NSColor) {
-    self.symbol = symbol
-    self.pointSize = pointSize
-    self.color = color
-    super.init(frame: .zero)
-    wantsLayer = true
-    glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    layer?.addSublayer(glyph)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  private func rendered() -> TwinSymbols.Rendered? {
-    TwinSymbols.image(symbol, pointSize: pointSize, color: color(), appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
-  }
-
-  func size(for width: CGFloat) -> CGSize {
-    rendered()?.size ?? CGSize(width: pointSize, height: pointSize)
-  }
-
-  override func layout() {
-    super.layout()
-    guard let g = rendered() else { return }
-    glyph.contents = g.image
-    glyph.contentsScale = g.scale
-    glyph.frame = CGRect(x: (bounds.width - g.size.width) / 2, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-}
-
-/// The Dew mark of the picked app icon (`DewMarkImage(size:)`), `size` points square, in the card's Light or Dark; it
-/// follows a new pick at once.
-@MainActor
-private final class TwinSignInModalMark: NSView, TwinSignInModalPiece {
-  private let mark = TwinStillLayer()
-  private let side: CGFloat
-  private var pick: TwinObservation?
-
-  init(size: CGFloat) {
-    side = size
-    super.init(frame: .zero)
-    wantsLayer = true
-    mark.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    mark.contentsGravity = .resize
-    layer?.addSublayer(mark)
-    pick = TwinObservation(value: { TwinDewMark.pick }, changed: { [weak self] _ in self?.needsLayout = true })
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func size(for width: CGFloat) -> CGSize { CGSize(width: side, height: side) }
-
-  override func layout() {
-    super.layout()
-    let scale = window?.backingScaleFactor ?? 2
-    mark.contents = TwinDewMark.image(points: side, appearance: effectiveAppearance, scale: scale)
-    mark.contentsScale = scale
-    mark.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-}
-
-/// "or" (grey) between two primary 10 % lines, 8 pt apart, across the column.
-@MainActor
-private final class TwinSignInModalOr: NSView, TwinSignInModalPiece {
-  private let label = TwinLabel(labelWithString: "or")
-  private let left = TwinStillLayer()
-  private let right = TwinStillLayer()
-
-  init(font: NSFont) {
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.addSublayer(left)
-    layer?.addSublayer(right)
-    label.font = font
-    label.textColor = .secondaryLabelColor
-    addSubview(label)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func size(for width: CGFloat) -> CGSize { CGSize(width: width, height: ceil(label.intrinsicContentSize.height)) }
-
-  override func layout() {
-    super.layout()
-    let appearance = effectiveAppearance
-    let ls = label.intrinsicContentSize
-    let textWidth = ls.width - 4
-    label.frame = CGRect(x: (bounds.width - textWidth) / 2 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
-    let lw = max(0, (bounds.width - textWidth - 16) / 2)
-    for (k, line) in [left, right].enumerated() {
-      line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: (bounds.height - 1) / 2, width: lw, height: 1)
-      line.backgroundColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
-    }
-  }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
-  }
-}
-
-/// `HStack(spacing:)` of pieces at their own widths, centred on each other.
-@MainActor
-private final class TwinSignInModalHStack: NSView, TwinSignInModalPiece {
-  private let items: [any TwinSignInModalPiece]
-  private let spacing: CGFloat
-
-  init(_ items: [any TwinSignInModalPiece], spacing: CGFloat) {
-    self.items = items
-    self.spacing = spacing
-    super.init(frame: .zero)
-    for item in items { addSubview(item) }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  func size(for width: CGFloat) -> CGSize {
-    let sizes = items.map { $0.size(for: width) }
-    let w = sizes.reduce(0) { $0 + $1.width } + CGFloat(max(0, items.count - 1)) * spacing
-    return CGSize(width: min(width, w), height: sizes.map(\.height).max() ?? 0)
-  }
-
-  override func layout() {
-    super.layout()
-    var x: CGFloat = 0
-    for item in items {
-      let s = item.size(for: max(0, bounds.width - x))
-      item.frame = CGRect(x: x, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-      x += s.width + spacing
-    }
   }
 }

@@ -221,7 +221,7 @@ extension CommandTrackSuites {
       }
     }
 
-    // Traditional ("classic") shortcuts follow Chrome's order against the page: Chrome's reserved ones (new page, done,
+    // Classic shortcuts follow Chrome's order against the page: Chrome's reserved ones (new page, done,
     // next / previous page…) run before the page, which never gets them, also while one of its fields is typed in; the
     // others (⌘L, zoom…) go to the page first. The page here keeps every one of them for itself (preventDefault).
     // A page keeping a Dew shortcut that Dew would run after it: a quick second press says so and offers the command.
@@ -436,7 +436,7 @@ extension CommandTrackSuites {
       let app = try ctx.unwrap(delegate.appState, "app state")
       let saved = system.env.settings.settings
       defer { system.env.settings.settings = saved; system.env.shortcuts.rebuild() }
-      // The rig's setup: Modern's single keys, or single-key shortcuts on under Traditional.
+      // The rig's setup: Modern's single keys, or single-key shortcuts on under Classic.
       let (dewArgs, _) = try await UISuites().dewTool(ctx, delegate)
       @MainActor func dew(_ args: String...) async -> UISuites.DewResult { await dewArgs(args) }
       if system.env.shortcuts.mappingMode != .modern && !system.env.settings.settings.enableSingleKeyShortcuts {
@@ -509,7 +509,7 @@ extension CommandTrackSuites {
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let savedMode = system.env.settings.settings.shortcutMappingMode
-      system.env.setMappingMode(.traditional)
+      system.env.setMappingMode(.classic)
       defer { system.env.setMappingMode(savedMode) }
       let workspace = d.e2eCurrentWorkspaceID()
       _ = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html", ["n": "other"]), workspaceID: workspace, parentID: nil, select: false)
@@ -569,9 +569,9 @@ extension CommandTrackSuites {
     }
 
     // The typing ring (page card) and "Currently typing" icon (top bar) say single keys type rather than run shortcuts:
-    // shown in Modern and in Traditional with single keys on, not in Traditional with single keys off
-    // (2026-11-09). Switched while the field stays focused, each way; the focus tracking itself is unchanged.
-    s.test("typing ring: shown in Modern and Traditional with single keys, hidden in Traditional without, switched live",
+    // shown in Modern and in Classic with single keys on, not in Classic with single keys off. Switched while the
+    // field stays focused, each way; the focus tracking itself is unchanged.
+    s.test("typing ring: shown in Modern and Classic with single keys, hidden in Classic without, switched live",
            timeout: 60, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -593,11 +593,11 @@ extension CommandTrackSuites {
 
       let states: [(name: String, mode: ShortcutMappingMode, singleKeys: Bool, shows: Bool)] = [
         ("modern", .modern, true, true),
-        ("traditional-single-keys", .traditional, true, true),
-        ("traditional-no-single-keys", .traditional, false, false),
+        ("classic-single-keys", .classic, true, true),
+        ("classic-no-single-keys", .classic, false, false),
         ("modern-again", .modern, true, true),
-        ("traditional-no-single-keys-again", .traditional, false, false),
-        ("traditional-single-keys-on-again", .traditional, true, true),
+        ("classic-no-single-keys-again", .classic, false, false),
+        ("classic-single-keys-on-again", .classic, true, true),
       ]
       for state in states {
         if system.env.settings.settings.shortcutMappingMode != state.mode { system.env.setMappingMode(state.mode) }
@@ -959,7 +959,7 @@ extension CommandTrackSuites {
     // The bug this guards: typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
-    s.test("command bar: typed right after ⌘T, from a page or a new page, every letter lands (Modern and Traditional)", timeout: 150,
+    s.test("command bar: typed right after ⌘T, from a page or a new page, every letter lands (Modern and Classic)", timeout: 150,
            requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -992,7 +992,7 @@ extension CommandTrackSuites {
       for round in 0..<16 {
         // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
         // release (E2EInput.press settles ~50 ms), 40 ms after that, or every key already queued when ⌘T is handled.
-        let mapping: ShortcutMappingMode = round < 8 ? .modern : .traditional
+        let mapping: ShortcutMappingMode = round < 8 ? .modern : .classic
         if system.env.settings.settings.shortcutMappingMode != mapping { system.env.setMappingMode(mapping) }
         let fromPage = round % 2 == 0
         if fromPage {
@@ -1336,7 +1336,7 @@ extension CommandTrackSuites {
         ctx.expect(noBar == 0, "every ⌘K over a waiting switch opened the bar", "\(noBar) opened none: \(tries.joined(separator: " | "))")
       }
 
-      for mapping in [ShortcutMappingMode.modern, .traditional] {
+      for mapping in [ShortcutMappingMode.modern, .classic] {
         try await ctx.step("\(mapping), ⌘L, typing at once: the keys wait for the page, then replace the address, and it stays so") {
           system.env.setMappingMode(mapping)
           let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
@@ -1424,8 +1424,11 @@ extension CommandTrackSuites {
         let windows = try ctx.unwrap(app.services.windows, "windows")
         let first = windows.active
         try await ctx.env.ensureForeground(w)
-        await E2EInput.press("n", modifiers: [.command, .option], in: w)
-        try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+        // The rounds above leave the Classic style on, where New Window is ⌘N and ⌥⌘N is Little Arc's search (Classic
+        // v1); Modern keeps ⌥⌘N. The style's own key, whichever it is.
+        let newWindow = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .newWindow).first, "New Window's key")
+        await LagInput.press(newWindow, in: w)
+        try await ctx.waitUntil("New Window's key (\(newWindow)) opens a second window, the active one", timeout: 4) {
           windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
         }
         let second = try ctx.unwrap(windows.active, "second window's state")
@@ -1515,7 +1518,7 @@ extension CommandTrackSuites {
       let env = system.env
       let saved = env.settings.settings
       ctx.onCleanup { env.settings.settings = saved; env.shortcuts.rebuild() }
-      env.setMappingMode(.traditional)
+      env.setMappingMode(.classic)
       env.settings.settings.shortcutPreference = .preferWebsite
       env.shortcuts.rebuild()
       let tree = try await ctx.workspace(d, "Arrows in fields", tree: [("fields", [])], urls: [try ctx.fixture("/keyboard/arrows.html")])

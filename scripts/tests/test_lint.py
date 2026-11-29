@@ -178,6 +178,29 @@ class LintTests(unittest.TestCase):
                                                          'case "use-mock-keychain": o.k = true\n'
                                                          'case TestLaunch.Parsed.suite: o.s = value\n'), [])
 
+    def test_a_glass_that_works_out_its_way_up_or_a_content_painting_its_popover_fails(self):
+        # The + menu's glass in 0.0.156.
+        for code in ("glass.outline = .path { rect in shape.path(in: rect) }", "let up = MaxGlassOutline.liesTopDown(layer)",
+                     "mask.path = MaxGlassOutline.mask(path, in: bounds, for: root)",
+                     "frameView.layer?.backgroundColor = color", "content.superview?.layer?.masksToBounds = false"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewTwin/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_flip_read_where_glass_and_popovers_are_cut_fails(self):
+        code = "if root.isGeometryFlipped { flip() }"
+        for rel in ("DewTwinCore/MaxGlass/A.swift", "DewTwin/Support/DewPopover+Twin.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+                os.remove(os.path.join(self.root, "Sources", rel))
+
+    def test_a_flip_set_a_flip_read_elsewhere_or_the_popover_painting_itself_is_fine(self):
+        self.assertEqual(self.findings("DewTwinCore/MaxGlass/A.swift", "enum A {\n  root.isGeometryFlipped = true\n"
+                                       "  // liesTopDown was here\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
+        self.assertEqual(self.findings("DewTwin/Support/DewPopover+Twin.swift",
+                                       "enum A {\n  clip.superview?.layer?.backgroundColor = nil\n}\n"), [])
+        self.assertEqual(self.findings("DewApp/A.swift", "enum A {\n  frameView.layer?.backgroundColor = c\n}\n"), [])
+
     def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
         # Every harness file lives in Testing/: one left elsewhere fails like product code.
         code = 'let bg = ProcessInfo.processInfo.arguments.contains("--e2e-background")'
@@ -275,7 +298,57 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.findings("DewApp/Testing/Suites/A.swift", ok, raw=True), [])
         self.assertEqual(self.findings("DewApp/Sidebar/B.swift", "import AppKit\n", raw=True), [])
 
-    # 7. Labels.
+    # 12. The right panel opens and closes outside an animated transaction.
+    def test_a_panel_toggle_in_an_animated_block_fails(self):
+        text = (
+            "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }\n"
+            "withAnimation {\n"
+            "  if wide { app.rightPanel.showing = false }\n"
+            "}\n"
+            "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [
+            (1, "withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }"), (2, "withAnimation {"),
+            (5, "withAnimationWrapper(policy, .snappy) { app.toggleSplitScreen() }"),
+        ])
+
+    def test_a_panel_toggle_outside_one_or_a_read_in_one_is_fine(self):
+        text = (
+            "rightPanel.toggleShowing()\n"
+            "withAppAnimation(.fastSnap) { layout.showLeftPanel = true }\n"
+            "withAnimation { if app.rightPanel.showing == false { x = 1 } }\n"
+            "withAnimation { y = 2 }  // rightPanel.toggleShowing()\n"
+            "withAnimation {\n"
+            "  y = 3\n"
+            "}\n"
+            "rightPanel.showing = false\n"
+        )
+        self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        self.assertEqual(self.findings("DewApp/Testing/Suites/T.swift", "withAnimation { rightPanel.showing = false }\n"), [])
+
+    # 13. The shortcut style is never called Traditional.
+    def test_the_old_shortcut_style_name_fails(self):
+        self.assertEqual([line for line, _ in self.findings("DewCore/A.swift",
+                                                             'let a = "Allow Traditional Shortcuts"\n'
+                                                             "// D in Modern, ⌘W in traditional.\n")], [1, 2])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "note": "Traditional uses ⌘ keys."\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nPick Modern or Traditional keys.\n")
+        new = lint.lint(self.root, min_files=0, min_marks=-1)[0]
+        self.assertEqual(sorted((f[0], f[1]) for f in new if f[0].endswith((".json", ".md"))),
+                         [("DewApp/Resources/Help/guide.json", 2), ("DewApp/Resources/Help/page.md", 2)])
+
+    def test_the_old_shortcut_style_name_where_it_is_meant(self):
+        swift = ('TranslationLanguage(name: "Chinese (Traditional)", keywords: "chinese traditional taiwan")\n'
+                 '"shortcut-mapping": "keyboard classic traditional",  // Old name: still searched for\n'
+                 "/// Saved as the old name (Old name: commands.json, sync),\n"
+                 "/// so earlier builds read it.\n"
+                 'case classic = "traditional"\n')
+        self.assertEqual(self.findings("DewCore/A.swift", swift), [])
+        self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "keywords": "chrome traditional modern"\n}\n')
+        self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nkeywords: keys traditional modern\n")
+        self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+
+    # 14. Labels.
 
     def test_a_label_ending_in_an_ellipsis_fails(self):
         for code in ('Button("Export…") { export() }', 'Label("Move to...", systemImage: "arrow")',

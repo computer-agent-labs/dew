@@ -609,7 +609,7 @@ final class TwinSidebar: NSView {
     let tipCard: NSView? = tip.map { model in
       TwinSidebarTipCard(app: app, model: model,
                          gotIt: { [weak app] in app?.hints?.footerCardDismissed(model.token) },
-                         onHover: { [weak app] inside in app?.hints?.footerCardHover(model.token, inside: inside) })
+                         turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
     }
     if let card: NSView = note.map({ TwinCrashNoteCard(app: app, note: $0) }) ?? version.map({ TwinUpdateReadyCard(app: app, version: $0) }) ?? tipCard {
       columnHost.addSubview(card)

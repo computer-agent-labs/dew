@@ -748,14 +748,10 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       // given the palette its own (the fill 1 level off in light, 2 in dark, in every capture of it).
       fillObservation?.cancel()
       fillObservation = nil
-      if let frameView = controller.view.superview {
-        frameView.wantsLayer = true
-        let paint = { [weak self, weak frameView] in
-          guard let self, let frameView else { return }
-          let dark = ColorMath.isDark(frameView.effectiveAppearance)
-          let opacity: Double
-          if #available(macOS 26, *) { opacity = self.app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
-          frameView.layer?.backgroundColor = self.app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
+      if controller.view.superview != nil {
+        let paint = { [weak self, weak content = controller.view] in
+          guard let self, let content else { return }
+          DewPopoverFill.paint(.frostFrom26(opaqueBefore26: true), DewPopoverFill.Colors(self.app.palette), under: content)
         }
         paint()
         fillObservation = TwinObservation(read: { [weak self] in

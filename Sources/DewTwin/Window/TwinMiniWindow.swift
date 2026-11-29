@@ -58,9 +58,8 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
-  /// The Search from any app strip (⌥⌘N) at the window's bottom left, and its 6 s fade (paused while hovered).
+  /// The Search from any app strip (⌥⌘N) at the window's bottom left (it never times out).
   private var searchTip: TwinSidebarTipCard?
-  private var searchTipFade: DispatchWorkItem?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
   /// The find bar's clip: the page's rounded frame (today's `.clipShape` on the page), so the bar never shows over the
@@ -80,6 +79,10 @@ final class TwinMiniWindowRoot: NSView {
   private let toasts: TwinToasts
   /// Command modals presented while this was the key mini-window, over the page (clipped to its corners).
   private var commandModals: TwinModalLayer?
+  /// The page's own corner cards (a site's permission and co.), and needs-you cards while this is the key
+  /// window: the main window's column at the page's top right, at most the page's width less 24 (MiniWindowRootView's
+  /// `NeedsYouCornerView`), over the command modals, under the toasts.
+  private let corner: TwinNeedsYouColumn
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
@@ -102,6 +105,7 @@ final class TwinMiniWindowRoot: NSView {
     trouble = TwinPageTroubleOverlay(app: app, tab: tab)
     let state = controller.state
     toasts = TwinToasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
+    corner = TwinNeedsYouColumn(app: app, host: .miniWindow(tab.id), presenter: controller.modals, width: NeedsYouPlacement.width)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -138,6 +142,7 @@ final class TwinMiniWindowRoot: NSView {
       addSubview(layer)
       commandModals = layer
     }
+    addSubview(corner)
     addSubview(toasts)
     // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlurLayer`, over
     // everything in today's root, the command modals and toasts too).
@@ -188,6 +193,8 @@ final class TwinMiniWindowRoot: NSView {
     r.add(app.layout.windowCornerRadius)
     r.add(app.palette.resolvedColorScheme)
     r.add(app.showsStandInDesktop)
+    // A corner card over the page's top right hides the tips (`canShowOverlayTip`).
+    r.add(cornerShows)
     return r
   }
 
@@ -216,6 +223,9 @@ final class TwinMiniWindowRoot: NSView {
   /// "Open subpage?" or a question of the page.
   private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
 
+  /// A card at the page's top right: one of its own questions there, or a needs-you card while this is the key window.
+  private var cornerShows: Bool { !modals.corner.isEmpty || !app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty }
+
   /// A command modal presented while this was the key mini-window shows over its page.
   private var commandModalShowing: Bool {
     app.commandSystem.map { CommandModalLayer.showsContent($0.env.modals, miniWindowTabID: tab.id) } ?? false
@@ -243,6 +253,8 @@ final class TwinMiniWindowRoot: NSView {
     updateErrorPage()
     updateEngineFullscreenCard()
     updateTip(question: question)
+    // The corner gives way to a question over the page and to a command modal.
+    corner.set(yields: question, namesPages: false)
     needsLayout = true
   }
 
@@ -323,7 +335,7 @@ final class TwinMiniWindowRoot: NSView {
   /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state
-    let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList
+    let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !question && !state.showWorkspaceList && !cornerShows
     let showsTip = state.showsTip && canShowTip
     if showsTip, tip == nil {
       let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
@@ -340,7 +352,7 @@ final class TwinMiniWindowRoot: NSView {
       let view = TwinSidebarTipCard(app: app, model: model, gotIt: { [weak app, weak state] in
         state?.offersSearchTip = false
         app?.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-      }, onHover: { [weak self] inside in self?.searchTipHovered(inside) })
+      }, turnOffTips: { [weak app] in if let app { app.hints?.turnOffTips(in: app) } })
       // `.shadow(color: .black.opacity(0.22), radius: 14, y: 6)`.
       view.layer?.shadowColor = NSColor.black.cgColor
       view.layer?.shadowOpacity = 0.22
@@ -352,29 +364,13 @@ final class TwinMiniWindowRoot: NSView {
       // motion: the strip fades in (`.transition(.opacity)`)
       TwinLayerMotion.set(view.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
       needsLayout = true
-      searchTipHovered(false)
     } else if model == nil, let view = searchTip {
       searchTip = nil
-      searchTipFade?.cancel()
-      searchTipFade = nil
       // motion: the strip fades out (`.transition(.opacity)`)
       let motion = AnimationPolicy.app(.easeInOut(duration: 0.35))
       TwinLayerMotion.set(view.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion == nil ? 0 : 0.4)) { [weak view] in view?.removeFromSuperview() }
     }
-  }
-
-  /// Untouched for 6 s the strip goes (as the sidebar's footer strip does); never while hovered or under VoiceOver.
-  private func searchTipHovered(_ inside: Bool) {
-    searchTipFade?.cancel()
-    searchTipFade = nil
-    guard !inside, searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-    let work = DispatchWorkItem { [weak self] in
-      guard let self, self.searchTip != nil, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-      self.state.offersSearchTip = false
-    }
-    searchTipFade = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
   }
 
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
@@ -571,6 +567,9 @@ final class TwinMiniWindowRoot: NSView {
       commandModals.frame = page
       commandModals.layer?.cornerRadius = max(0, radius - inset)
     }
+    corner.frame = bounds
+    let column = NeedsYouPlacement.miniWindowColumn(page: page)
+    corner.place(area: column, width: column.width, avoiding: [])
     if let popups = question as? TwinPopupStack, let front = popupFront {
       popups.frame = questionLayer.bounds
       popups.show(front: front.handle, sourceTabID: front.sourceID)
@@ -1115,11 +1114,14 @@ final class TwinMiniWindowActions: NSView {
     /// rule 1).
     private var shownIcon: WorkspaceIcon?
     private var shownLoaded: NSImage?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    private var shownGlyph: SpecialWorkspaceGlyph?
 
     /// `loaded`: `TwinWorkspaceIcon.loadedImage` of its icon, as the owner's observation read it.
     func show(_ workspace: Workspace, loaded: NSImage?) {
       self.workspace = workspace
       shownIcon = workspace.workspaceIcon
+      shownGlyph = SpecialWorkspaceGlyph.glyph(for: workspace)
       shownLoaded = loaded
       // The icon's box as `layout` draws it (a glyph's 16 pt, else 13), known now: the header asks `fittingSize` before
       // this button's first layout, and the 13 pt it had then left the pill 3 pt short and the workspace's name cut
@@ -1162,7 +1164,7 @@ final class TwinMiniWindowActions: NSView {
       if let shown = shownIcon {
         var box: CGFloat = 13
         if case .symbolOrEmoji = shown { box = 16 }
-        if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
+        if let drawn = TwinWorkspaceIcon.draw(shown, glyph: shownGlyph, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           drawn.apply(to: icon)
           icon.contentsScale = scale

@@ -50,7 +50,7 @@ extension UISuites {
         system.env.settings.settings.enableSingleKeyShortcuts = savedSingleKeys
         tab.locked = false
         if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       system.env.setMappingMode(.modern)
       _ = try await ctx.js(b, "(window.__downs = 0, document.addEventListener('mousedown', () => { window.__downs++ }, true), true)")
@@ -186,7 +186,7 @@ extension UISuites {
       await ctx.sleep(0.6)
       ctx.onCleanup {
         system.env.modals.dismiss()
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       let controls = [("All workspaces", try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")),
                       ("sidebar toggle", try await ctx.visibleControl("topbar.sidebarToggle", in: w, "sidebar toggle"))]
@@ -257,7 +257,7 @@ extension UISuites {
         Cover(name: "a question", open: {
           app.modals.present(.confirmation(ConfirmationRequest(title: "Hover under modals", message: "A question over the shell.",
                                                                icon: "questionmark.circle", buttons: [.init(title: "OK", style: .main) {}])))
-        }, close: { while app.modals.current != nil { app.modals.dismiss() } }),
+        }, close: { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }),
       ]
       @MainActor func open(_ cover: Cover) async throws {
         cover.open()
@@ -276,9 +276,10 @@ extension UISuites {
         await expectHover("once \(cover.name) closes", true)
       }
       // A page's question leaves the shown sidebar usable (clicks go through its backdrop there): the sidebar's buttons
-      // and page rows hover as they take clicks; the top bar's don't.
+      // and page rows hover as they take clicks; the top bar's don't. A passkey: a site's permission is a corner card
+      // now, over no backdrop.
       let tabID = try ctx.unwrap(UUID(uuidString: ids["h"]), "the page")
-      app.modals.present(.permission(LongHostPermission(origin: URL(string: "https://hover.example/")), tabTitle: nil), for: tabID)
+      app.modals.present(.passkey(StandInPasskey()), for: tabID)
       try await ctx.waitUntil("the page's question shows", timeout: 5) { app.isAnyModalShowing }
       await ctx.sleep(0.8)
       ctx.expect(app.modals.current.map { app.leavesSidebarOpen($0) } == true, "a page's question, the sidebar shown")
@@ -294,7 +295,7 @@ extension UISuites {
       let rowLit = await ctx.poll(timeout: 2) { app.sidebar.hover.tab?.id == tabID }
       ctx.log("under a page's question: the page's row hovered \(rowLit)")
       ctx.expect(rowLit, "the page's row hovers under a page's question")
-      while app.modals.current != nil { app.modals.dismiss() }
+      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       try await ctx.waitUntil("the page's question closes", timeout: 5) { !app.isAnyModalShowing }
       await ctx.sleep(0.6)
 
@@ -368,9 +369,19 @@ extension UISuites {
       }
 
       await expectLit("with nothing over it")
+      // The title pill, whose pointer follows its own region (its title's hand): the hand there with nothing over it.
+      let pill = try ctx.unwrap(E2EViewFrames.frame("topbar.titleBar", in: w), "the title pill")
+      let pillAt = NSPoint(x: pill.midX, y: pill.midY)
+      ctx.expectEqual(await rest(at: pillAt, "the title pill", wait: 0).pointer, "hand", "the pointing hand over the title pill")
       try await settings(true)
       _ = await rest(at: away, "under Settings, away", wait: 0)
       expectDark(await rest(at: NSPoint(x: back.midX, y: back.midY), "under Settings", wait: 1.5), "under Settings")
+      // The AppKit app: no hand there either. Today's app still shows it (the pill's cursor rect isn't under the root's
+      // modal cover, only Back's own `covered` is): logged there, not asked.
+      let pillUnder = await rest(at: pillAt, "the title pill under Settings", wait: 0).pointer
+      if E2EMotionFrames.isTwin {
+        ctx.expect(pillUnder != "hand", "no pointing hand over the title pill under Settings", pillUnder)
+      }
       try await settings(false)
       await expectLit("once Settings closes")
       // Lit (just above) as Settings opens over it: the next move, 3 pt, ends it.

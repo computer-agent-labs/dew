@@ -348,7 +348,9 @@ extension UISuites {
       let ruleField = try await ctx.visibleControl("preferences.linkRules.text.\(AirTraffic.site)", in: w, "the rule's field")
       await E2EInput.click(at: NSPoint(x: ruleField.midX, y: ruleField.midY), in: w)
       try await ctx.waitUntil("typing goes to the field", timeout: 2) { w.firstResponder is NSTextView }
-      await E2EInput.press("a", modifiers: .command, in: w)
+      // Select All in the field, what ⌘A does there: while Dew isn't the active app (background runs), a posted ⌘A reaches
+      // no menu.
+      (w.firstResponder as? NSTextView)?.selectAll(nil)
       await E2EInput.type("\(AirTraffic.site)/moved", in: w)
       let shared = try ctx.unwrap(site.titles(of: old).first { $0.hasPrefix(Workspace.sharedWithMeTitle) }, "External links in the rule's menu")
       try site.pick(shared, in: old)

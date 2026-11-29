@@ -195,19 +195,46 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(rig.engine.openChances, [])
   }
 
-  func testTypingTakesAVisibleCardDownWithoutBlame() {
-    var rig = Rig.settled()
-    rig.threeDones()
+  /// Hints never time out: its moment passing hides one, never retires it. Seen, it may come back at its next moment
+  /// two hours on.
+  func testTypingHidesACardWithoutRetiringItForTwoHours() {
+    var pacing = HintPacing()
+    pacing.gaps = [0, 0, 0, 0, 0]
+    var rig = toured(pacing: pacing)
+    rig.send(.signal(.pageOpened), after: 5)
     let shown = rig.show()!
+    XCTAssertEqual(shown.hint, .sidebarCreate)
     rig.use(10)
     rig.context.busy = .typing
     let effects = rig.send(.contextChanged)
     XCTAssertTrue(effects.contains(.withdraw(token: shown.token, mastered: false)))
-    let record = rig.engine.ledger.records["done-key"]
+    let record = rig.engine.ledger.records["sidebar-create"]
     XCTAssertNil(record?.retired)
-    XCTAssertEqual(record?.unreads, 0)
-    XCTAssertEqual(record?.laters, 0)
+    XCTAssertEqual(record?.notBefore, rig.now.addingTimeInterval(2 * 3600), "back no sooner than two hours")
     XCTAssertNil(rig.engine.visibleHint)
+    rig.context.busy = []
+    rig.use(3600)
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertNil(rig.wake(), "an hour on: not yet")
+    rig.use(3600)
+    rig.send(.signal(.pageOpened), after: 5)
+    XCTAssertEqual(rig.wake()?.hint, .sidebarCreate, "two hours on, at its next moment")
+  }
+
+  /// The strip covers nothing: it stays through typing, a video and Dew leaving the front, and gives way to the rest
+  /// (a modal or Lazy Search, an agent, a mini-window with the keys, focus mode) as a card does.
+  func testTheFooterStripStaysThroughTypingAVideoAndDewAwayOnly() {
+    for other in [HintBusy.modal, .agent, .miniWindow, .focusMode, .privatePage, .attention] {
+      var rig = Rig.settled()
+      rig.threeDones()
+      let shown = rig.show()!
+      rig.use(10)
+      rig.context.busy = [.typing, .media, .inactive]
+      XCTAssertFalse(rig.send(.contextChanged).contains(.withdraw(token: shown.token, mastered: false)))
+      XCTAssertEqual(rig.engine.visibleHint, .doneKey)
+      rig.context.busy = [.typing, other]
+      XCTAssertTrue(rig.send(.contextChanged).contains(.withdraw(token: shown.token, mastered: false)), "\(other)")
+    }
   }
 
   func testAClickOrAResizeDoesNotTakeACardDown() {
@@ -225,32 +252,31 @@ final class HintEngineTests: XCTestCase {
     var rig = Rig.settled()
     rig.threeDones()
     rig.show()
-    rig.context.busy = .modal
+    rig.context.busy = .focusMode
     rig.send(.contextChanged, after: 1)
     XCTAssertEqual(rig.engine.ledger.impressions, [])
     XCTAssertEqual(rig.engine.ledger.records["done-key"]?.shows, 0)
   }
 
-  func testACardKnockedDownThreeTimesCountsAsUnread() {
+  /// Knocked down before it could be seen: as if it never showed, back in half an hour, however often.
+  func testAHintKnockedDownTooSoonNeverCounts() {
     var pacing = HintPacing()
     pacing.gaps = [0, 0, 0, 0, 0]
     var rig = Rig.settled(pacing: pacing)
-    for round in 1...3 {
+    for round in 1...4 {
       rig.context.busy = []
       rig.threeDones()
       XCTAssertNotNil(rig.show(), "round \(round)")
-      rig.context.busy = .typing
+      rig.context.busy = .focusMode
       rig.send(.contextChanged, after: 1)
-      XCTAssertEqual(rig.engine.ledger.impressions, round < 3 ? [] : rig.engine.ledger.impressions)
+      XCTAssertEqual(rig.engine.ledger.impressions, [], "round \(round)")
       // Not for half an hour.
       rig.context.busy = []
       rig.threeDones()
       XCTAssertNil(rig.wake(), "round \(round): it doesn't pop straight back")
       rig.send(.launched(ordinary: true), after: 31 * 60); rig.use(180)
     }
-    let record = rig.engine.ledger.records["done-key"]
-    XCTAssertEqual(record?.unreads, 1, "the third time counts as shown and not read")
-    XCTAssertEqual(rig.engine.ledger.impressions.count, 1)
+    XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired)
   }
 
   func testAHintWaitsForItsControl() {
@@ -358,10 +384,10 @@ final class HintEngineTests: XCTestCase {
     for n in 0..<3 {
       for _ in 0..<3 { rig.send(.shortcutChance(CommandID("c\(n)"), classic: false), after: 2) }
       let card = rig.show()!
-      rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
+      rig.send(.ended(token: card.token, .withdrawn, visibleFor: 12), after: 12)
       rig.use(10 * 60)
     }
-    XCTAssertEqual(rig.engine.ledger.backoff, 1)
+    XCTAssertEqual(rig.engine.ledger.backoff, 1, "three hidden after they were seen")
     for _ in 0..<3 { rig.send(.shortcutChance(CommandID("x"), classic: false), after: 2) }
     XCTAssertNil(rig.wake(), "ten minutes are no longer enough")
     rig.use(10 * 60)
@@ -376,7 +402,7 @@ final class HintEngineTests: XCTestCase {
     rig.engine = HintEngine(ledger: ledger, pacing: rig.engine.pacing)
     rig.threeDones()
     let card = rig.show()!
-    rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
+    rig.send(.ended(token: card.token, .withdrawn, visibleFor: 12), after: 12)
     rig.send(.signal(.doneByKey), after: 60)
     rig.send(.signal(.doneByKey), after: 5)
     XCTAssertEqual(rig.engine.ledger.backoff, 0)
@@ -416,19 +442,34 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, .later, "a third Later means no")
   }
 
-  func testUnreadThreeTimesRetires() {
+  /// Its moment passing only hides a hint; only a dismissal retires one.
+  func testAHintHiddenAnyNumberOfTimesNeverRetires() {
     var pacing = HintPacing()
-    pacing.gaps = [0, 0, 0, 0, 0]
+    pacing.gaps = [0, 0, 0, 0, 0]; pacing.perDay = 50
     var rig = Rig.settled(pacing: pacing)
-    for time in 1...3 {
+    for time in 1...5 {
       rig.threeDones()
-      let card = rig.show()!
-      rig.send(.ended(token: card.token, .timedOut, visibleFor: 12), after: 12)
-      XCTAssertEqual(rig.engine.ledger.records["done-key"]?.retired, time == 3 ? .unread : nil, "\(time)")
+      guard let card = rig.show() else { return XCTFail("\(time): it didn't come back") }
+      rig.send(.ended(token: card.token, .withdrawn, visibleFor: 12), after: 12)
+      XCTAssertNil(rig.engine.ledger.records["done-key"]?.retired, "\(time)")
       rig.threeDones()
-      XCTAssertNil(rig.wake(), "not the same day")
-      rig.send(.launched(ordinary: true), after: 86_400 + 60); rig.use(180)
+      XCTAssertNil(rig.wake(), "\(time): not straight back")
+      rig.send(.launched(ordinary: true), after: 2 * 3600 + 60); rig.use(180)
     }
+  }
+
+  /// The gap counts from when a hint leaves: one that stayed up a while doesn't let the next come at once.
+  func testTheGapCountsFromWhenAHintLeaves() {
+    var rig = Rig.settled()
+    rig.threeDones()
+    let card = rig.show()!
+    rig.use(15 * 60)
+    rig.send(.ended(token: card.token, .gotIt, visibleFor: 15 * 60), after: 1)
+    for _ in 0..<3 { rig.send(.shortcutChance(CommandID("x"), classic: false), after: 2) }
+    XCTAssertNil(rig.wake(), "fifteen minutes up isn't the gap")
+    rig.use(10 * 60)
+    for _ in 0..<3 { rig.send(.shortcutChance(CommandID("x"), classic: false), after: 2) }
+    XCTAssertEqual(rig.wake()?.hint, .shortcut, "ten minutes after it left")
   }
 
   func testDoingItWhileTheCardIsUpSendsItHome() {
@@ -841,9 +882,9 @@ final class HintEngineTests: XCTestCase {
     XCTAssertEqual(card?.hint, .popOut, "the video doesn't hold back the hint about it")
     rig.send(.contextChanged, after: 2)
     XCTAssertEqual(rig.engine.visibleHint, .popOut, "nor takes it down")
-    rig.context.busy = [.media, .typing]
+    rig.context.busy = [.media, .focusMode]
     rig.send(.contextChanged, after: 1)
-    XCTAssertNil(rig.engine.visibleHint, "typing does")
+    XCTAssertNil(rig.engine.visibleHint, "focus mode does")
     // Any other hint waits for the video.
     var other = toured()
     other.context.busy = [.media]
@@ -1689,10 +1730,10 @@ final class HintEngineTests: XCTestCase {
                            remappableOrder: CommandRegistry.standard.remappableOrder)
     }
     let modern = makeStore(.modern)
-    let traditional = makeStore(.traditional)
-    let traditionalNoSingle = makeStore(.traditional, singleKeys: false)
+    let classic = makeStore(.classic)
+    let classicNoSingle = makeStore(.classic, singleKeys: false)
 
-    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Traditional.
+    // Every catalogue tip with a bound command resolves its live mapping-appropriate keycaps across Modern & Classic.
     let expected: [(HintID, [String], [String])] = [
       (.focus, ["f"], ["shift", "command", "f"]),
       (.overview, ["shift", "command", "a"], ["shift", "command", "a"]),
@@ -1716,8 +1757,8 @@ final class HintEngineTests: XCTestCase {
       XCTAssertTrue(def.copy.staticKeys.isEmpty, "\(id) must use live command keycaps, not hardcoded staticKeys")
       let shownTrad: CommandID = cmd == .lazySearch ? .newPage : cmd
       XCTAssertEqual(modern.keycaps(for: cmd), modernKeys, "\(id) Modern")
-      XCTAssertEqual(traditional.keycaps(for: shownTrad), tradKeys, "\(id) Traditional")
-      XCTAssertEqual(traditionalNoSingle.keycaps(for: shownTrad), tradKeys, "\(id) Traditional without single keys")
+      XCTAssertEqual(classic.keycaps(for: shownTrad), tradKeys, "\(id) Classic")
+      XCTAssertEqual(classicNoSingle.keycaps(for: shownTrad), tradKeys, "\(id) Classic without single keys")
     }
     // Remapping recentPages updates its displayed shortcut immediately.
     modern.setShortcuts([Shortcut("r", [.control, .option])], for: .recentPageNext)

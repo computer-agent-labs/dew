@@ -1,3 +1,5 @@
+import Observation
+import os
 import XCTest
 @testable import DewCore
 
@@ -455,5 +457,61 @@ final class AttachedSidePageTests: XCTestCase {
     _ = several.updateAttach(over: docs, fractionY: 0.5, now: t0, allowed: allowed)
     XCTAssertFalse(several.updateAttach(over: docs, fractionY: 0.5, now: t0 + 1, allowed: allowed).attaching, "not several pages")
     XCTAssertNil(several.pairOnDrop)
+  }
+
+  /// ⌘T's bar closing redraws only the rows whose page changed (`CommandBarCloseSuites`). Each main page's row asks
+  /// `attachedSide(of:)` for its pair: for a page with none attached that depends on the workspace's attached ids, not on
+  /// its list of pages, so ⌘T's New Page coming and going leaves the row alone. A pair is still found when it's made,
+  /// when its side page names the main page before it's in the list (a load, a sync), and when it's named again.
+  func testAPageWithNoneAttachedDoesNotWatchTheWorkspacesPages() {
+    let docs = page("docs"), mail = page("mail"), notes = page("notes", side: true)
+    XCTAssertTrue(actions.attach(notes, to: docs))
+    let changed = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking { XCTAssertNil(ws.attachedSide(of: mail)) } onChange: { changed.withLock { $0 = true } }
+    let fresh = page("new")
+    ws.removeFromTabs(fresh)
+    XCTAssertFalse(changed.withLock { $0 }, "a page added and removed: Mail's row isn't drawn again")
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes)
+
+    let memo = page("memo", side: true), news = page("news")
+    let otherChanged = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking { _ = ws.attachedSide(of: mail) } onChange: { changed.withLock { $0 = true } }
+    withObservationTracking { _ = ws.attachedSide(of: news) } onChange: { otherChanged.withLock { $0 = true } }
+    XCTAssertTrue(actions.attach(memo, to: mail))
+    XCTAssertTrue(changed.withLock { $0 }, "attached: Mail's row hears of it")
+    XCTAssertFalse(otherChanged.withLock { $0 }, "and only Mail's: News's row isn't drawn again")
+    XCTAssertTrue(ws.attachedSide(of: mail) === memo)
+
+    let todo = page("todo")
+    let list = BrowserTab(url: URL(string: "https://list.com")!, title: "list")
+    list.displayInSideView = true
+    list.attachedToID = todo.id
+    ws.addToTabs(list)
+    XCTAssertTrue(ws.attachedSide(of: todo) === list, "named before it was in the list")
+    list.attachedToID = nil
+    XCTAssertNil(ws.attachedSide(of: todo))
+    list.attachedToID = todo.id
+    XCTAssertTrue(ws.attachedSide(of: todo) === list, "named again")
+
+    // ⌘T's New Pages coming and going, their rows asking for a pair each time: the flags of pages gone don't pile up.
+    for n in 0..<500 {
+      let passing = page("new\(n)")
+      XCTAssertNil(ws.attachedSide(of: passing))
+      ws.removeFromTabs(passing)
+    }
+    XCTAssertLessThanOrEqual(ws.namedFlagCount, 2 * max(ws.tabs.count, 32), "flags of pages gone are let go")
+    XCTAssertTrue(ws.attachedSide(of: docs) === notes, "and pairs are still found")
+
+    // A page moved in the list keeps its flag, past the flags' limit too: its row, kept, still hears of a pair.
+    let gone = (0..<80).map { page("gone\($0)") }
+    for passing in gone { XCTAssertNil(ws.attachedSide(of: passing)) }
+    for passing in gone { ws.removeFromTabs(passing) }
+    XCTAssertGreaterThan(ws.namedFlagCount, 2 * max(ws.tabs.count, 32), "past the limit")
+    let moved = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking { _ = ws.attachedSide(of: news) } onChange: { moved.withLock { $0 = true } }
+    actions.moveTab(news, to: 0)
+    XCTAssertFalse(moved.withLock { $0 }, "moved: News's row isn't drawn again for it")
+    XCTAssertTrue(actions.attach(page("clip", side: true), to: news))
+    XCTAssertTrue(moved.withLock { $0 }, "paired after the move: News's row hears of it")
   }
 }

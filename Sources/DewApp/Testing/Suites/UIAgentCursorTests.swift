@@ -320,7 +320,7 @@ extension UISuites {
         let draws = round % 2 == 0
         DewCommands.drawsAgentCursor = draws
         let started = Date()
-        let result = await dewAs(bot, commands, ["click", round % 4 < 2 ? "#top" : "#second", "--tab", page.id, "--session", page.short])
+        let result = await dewAs(bot, commands, ["click", round % 4 < 2 ? "#top" : "#second", "--tab", page.id], session: page.short)
         let ms = Date().timeIntervalSince(started) * 1000
         try ctx.require(result.status == 0, "click \(round)", result.stderr)
         if round >= 2 { if draws { on.append(ms) } else { off.append(ms) } }

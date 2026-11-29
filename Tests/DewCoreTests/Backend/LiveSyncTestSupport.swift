@@ -437,6 +437,8 @@ final class LiveMac {
     sync.setAutoSync([], showNotification: false)
     live.refresh()
     library = try SessionStore.loadLibrary(from: database)
+    // As the app does once it knows which Mac this is (`installBackend`).
+    library.settleInterruptedReplies(thisMac: deviceID)
     session = SessionStore(database: database, library: library)
     session.startAutosave()
     live = makeLive()

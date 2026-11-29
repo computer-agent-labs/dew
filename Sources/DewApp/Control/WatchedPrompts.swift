@@ -34,8 +34,20 @@ final class PromptAnswer {
 final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
   let base: any PermissionRequest
   private let answer = PromptAnswer()
+  /// Chromium closed it unanswered (B): it reported closed, and an answer after does nothing.
+  private(set) var closedByEngine = false
+  var onClose: (@MainActor () -> Void)?
 
-  init(_ base: any PermissionRequest) { self.base = base }
+  init(_ base: any PermissionRequest) {
+    self.base = base
+    // The engine's close reaches whoever shows this one now (`ModalPresenter.present`), and `dew dialog ask` hears closed.
+    base.onClose = { [weak self] in
+      guard let self, self.outcome == nil else { return }
+      self.closedByEngine = true
+      self.answer.answered(.closed)
+      self.onClose?()
+    }
+  }
 
   var origin: URL? { base.origin }
   var kinds: Set<PermissionKind> { base.kinds }
@@ -47,6 +59,12 @@ final class WatchedPermissionRequest: PermissionRequest, WatchedPrompt {
     guard outcome == nil else { return }
     base.respond(decision, remember: remember)
     answer.answered(decision == .allow ? .allowed : decision == .deny ? .denied : .closed)
+  }
+
+  func dismissUnseen() {
+    guard outcome == nil else { return }
+    base.dismissUnseen()
+    answer.answered(.closed)
   }
 
   func whenAnswered(_ handler: @escaping @MainActor (DewPermissionPrompts.Outcome) -> Void) { answer.whenAnswered(handler) }

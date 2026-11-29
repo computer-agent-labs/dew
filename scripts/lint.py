@@ -63,7 +63,18 @@
 11. Every harness file (Sources/DewApp/Testing, Sources/DewTwin/Testing) sees the app through
    `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above its other imports: Debug compiles the harness
    as a module of its own (project.yml's DewHarness), and ReleaseE2E into the app, where the import can't be.
-12. No label ends in "…". A button, menu item, picker choice,
+12. The right panel opens and closes outside an animated transaction. No write that opens or closes it
+   (`rightPanel.showing =`, `.toggleShowing()`, `.toggleSideView(`, `.showExtensionSidePanel(`,
+   `.hideExtensionSidePanel(`, `toggleSplitScreen()`) sits in a `withAppAnimation`, `withAnimation` or
+   `withAnimationWrapper` block: on macOS 26 a hosting view in the window that watches the panel's state made SwiftUI
+   flush the root's waiting update inside the change, and the root missed it (⌘→ every half second left the window
+   open). The root's own animation for the panel's width moves it. Tests are skipped.
+13. The shortcut style is Modern or Classic, never Traditional, its old name, anywhere in the app. No .swift, .json
+   or .md under Sources says "traditional", in any case, code and comments alike, but where it means something else
+   (the language "Chinese (Traditional)") or keeps the old name on purpose: a line saying `Old name:` (or a .swift
+   line under comment lines that do), such as the style's saved value and the words search still finds it by, and a
+   Help page's or guide's `keywords` line.
+14. No label ends in "…". A button, menu item, picker choice,
     command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
     `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
     it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
@@ -207,6 +218,47 @@ def harness_local_types(rel, lines):
             in_string = True
     return found
 
+# 13. The shortcut style's old name.
+OLD_STYLE_NAME = re.compile(r"traditional", re.IGNORECASE)
+OLD_STYLE_OTHER = re.compile(r"Chinese \(Traditional\)|chinese traditional")  # the language and its search words
+OLD_NAME_MARK = "Old name:"
+OLD_NAME_KEYWORDS = re.compile(r'^\s*("keywords"\s*:|keywords:)')  # a guide's or Help page's search words
+OLD_NAME_TEXT_FILES = (".json", ".md")
+
+
+def old_style_name(rel, lines):
+    """Lines that say "Traditional" for the shortcut style (rule 13)."""
+    swift = rel.endswith(".swift")
+    found = []
+    for i, line in enumerate(lines):
+        if not OLD_STYLE_NAME.search(OLD_STYLE_OTHER.sub("", line)) or OLD_NAME_MARK in line:
+            continue
+        if not swift and OLD_NAME_KEYWORDS.match(line):
+            continue
+        if swift:
+            above = i - 1
+            while above >= 0 and lines[above].strip(WHITESPACES).startswith("//"):
+                if OLD_NAME_MARK in lines[above]:
+                    break
+                above -= 1
+            if above >= 0 and OLD_NAME_MARK in lines[above]:
+                continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), "the shortcut style is Classic now, not Traditional: say "
+                      "Classic (`ShortcutMappingMode.classic`), or mark a line that keeps the old name on purpose with "
+                      f"`{OLD_NAME_MARK} why`"))
+    return found
+
+
+def text_files(sources):
+    """Every .json and .md file under `sources` (Help pages, guides), as paths from it."""
+    out = []
+    for folder, dirs, files in os.walk(sources):
+        dirs.sort()
+        out += [os.path.relpath(os.path.join(folder, name), sources).replace(os.sep, "/")
+                for name in sorted(files) if name.endswith(OLD_NAME_TEXT_FILES)]
+    return out
+
+
 # 11. The harness's view of the app.
 HARNESS_IMPORT = ["#if DEW_HARNESS_BUNDLE", "@testable import Dew", "#endif"]
 OTHER_IMPORT = re.compile(r"^\s*(?:@[\w()]+\s+)*import\s")
@@ -223,7 +275,7 @@ def harness_import(rel, lines):
              "a harness file sees the app through `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above "
              "its other imports: Debug compiles the harness as a module of its own (DewHarness)")]
 
-# 7. Labels: a literal right after one of these is the control's own title.
+# 14. Labels: a literal right after one of these is the control's own title.
 LABEL_START = re.compile("|".join([
     r'\b(Button|Label|Menu|TextField|SecureField|Toggle|Picker|SettingsButton|DewChoice)\(\s*"',
     r'\.(button|menu)\(\s*"',
@@ -232,7 +284,7 @@ LABEL_START = re.compile("|".join([
     r'\brow\(.*?\btitle: "',
 ]))
 TRAILING_DOTS = ("…", "...")
-# 9. ...unless the "…" means "you finish it" (a question's start) or "and so on" (a list, with a comma).
+# 14. ...unless the "…" means "you finish it" (a question's start) or "and so on" (a list, with a comma).
 SENTENCE_START = re.compile(r"^(How|What|Why|Where|When|Who|Which|Can|Should|Is|Are|Do|Does|A way to)\b")
 
 
@@ -374,6 +426,38 @@ def test_switches(rel, lines):
     return found
 
 
+# A glass that works out its own way up: `MaxGlassView` cut its free path once by counting flipped
+# layers up to the window, before the window had them, and the + menu's glass lay upside down for good (0.0.156). The
+# AppKit app cuts a tipped or free shape with a flipped layer-backed host's `layer.mask` and the path as it is.
+GLASS_GUESS = re.compile(r"\bliesTopDown\b|\bMaxGlassOutline\.mask\b|\boutline\s*=\s*\.path\b")
+FLIP_READ = re.compile(r"\bisGeometryFlipped\b(?!\s*=[^=])")
+FLIP_READ_SCOPE = ("DewTwinCore/MaxGlass/", "DewTwin/Support/DewPopover+Twin.swift")
+# A popover's colour painted by anyone but the popover: it goes through `DewPopoverFill.paint`.
+POPOVER_PAINT = re.compile(r"\b(superview\??|frameView)\.layer\??\.(backgroundColor|masksToBounds)\s*=[^=]")
+
+
+def glass_cuts(rel, lines):
+    """In the AppKit app: a glass cut by a guessed way up, a read of a layer's flip where glass and popovers are cut,
+    or a popover's colour painted on its frame by the content."""
+    if not (rel.startswith("DewTwin/") or rel.startswith("DewTwinCore/")):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        if GLASS_GUESS.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a glass cut by working out its own way up: cut a tipped or "
+                          "free shape with a flipped layer-backed host's `layer.mask` and its top-down path as it is "
+                          "(DewPopoverFrameView's glassHost, HintCardView's glassClip)"))
+        if rel.startswith(FLIP_READ_SCOPE) and FLIP_READ.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a read of `isGeometryFlipped` where glass and popovers are "
+                          "cut: AppKit resets a hosted layer's flag under a flipped view and a layer's chain isn't whole "
+                          "before its window takes it in; don't decide a cut from it"))
+        if rel != "DewTwin/Support/DewPopover+Twin.swift" and POPOVER_PAINT.search(code):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "a popover's colour painted by its content: name its rule "
+                          "with `DewPopoverFill.paint` (the popover paints it)"))
+    return found
+
+
 def harness_depth(rel):
     """A harness file deeper than Release's excludes reach: it would ship."""
     root = next((r for r in HARNESS_ROOTS if rel.startswith(r)), None)
@@ -428,6 +512,49 @@ def label_dots(rel, lines):
     return found
 
 
+# 12. The right panel opens and closes outside an animated transaction.
+ANIMATED_BLOCK = re.compile(r"\bwith(AppAnimation|Animation|AnimationWrapper)\s*[({]")
+PANEL_WRITE = re.compile(r"rightPanel\s*\.\s*(showing\s*=(?!=)|toggleShowing\(|toggleSideView\(|showExtensionSidePanel\(|"
+                         r"hideExtensionSidePanel\()|\btoggleSplitScreen\(\)")
+
+
+def animated_panel_writes(rel, lines):
+    """A write that opens or closes the right panel inside an animated transaction's block."""
+    if SKIPPED.search("/" + rel):
+        return []
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        start = ANIMATED_BLOCK.search(code)
+        if not start:
+            continue
+        brace = code.find("{", start.end() - 1)
+        if brace < 0:
+            continue
+        # The block: from its `{` to the matching `}`, over as many lines as it takes (code only, no comments).
+        depth, j, text = 0, i, code[brace:]
+        block = []
+        while True:
+            for c in text:
+                if c == "{":
+                    depth += 1
+                elif c == "}":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                block.append(c)
+            if depth == 0 or j + 1 >= len(lines):
+                break
+            j += 1
+            block.append("\n")
+            text = code_of(lines[j])
+        if PANEL_WRITE.search("".join(block)):
+            found.append((rel, i + 1, line.strip(WHITESPACES), "the right panel opened or closed in an animated transaction: "
+                          "write it outside one (the root's width animation moves it); in one, on macOS 26, a hosting view "
+                          "watching the panel made SwiftUI flush the root mid-change and the window missed it"))
+    return found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -459,10 +586,15 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += harness_depth(rel)
         findings += harness_local_types(rel, lines)
         findings += harness_import(rel, lines)
+        findings += animated_panel_writes(rel, lines)
+        findings += glass_cuts(rel, lines)
+        findings += old_style_name(rel, lines)
         findings += label_dots(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
+    for rel in text_files(sources) if os.path.isdir(sources) else []:
+        findings += old_style_name(rel, read_lines(os.path.join(sources, rel)))
     problems = []
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
@@ -524,8 +656,8 @@ def main(argv=None):
                                                  "no `.dewPlain` on button-style menus, keyboard-taking panels take the keyboard where "
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
-                                                 "no type declared in a harness function body, harness files import the app guarded, "
-                                                 "no label ending in an ellipsis).")
+                                                 "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
+                                                 "never called Traditional, no label ending in an ellipsis).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

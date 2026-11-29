@@ -92,9 +92,6 @@ final class HintSystem {
   /// Tests: flags the next events see as well as the app's own (a test profile is signed out).
   @ObservationIgnored var flagOverrides: Set<HintFlag> = []
 
-  /// VoiceOver is on: nothing fades while it reads. (Tests say so themselves, then call `voiceOverChanged`.)
-  @ObservationIgnored var isVoiceOverOn: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
-  @ObservationIgnored private var voiceOverWatch: NSKeyValueObservation?
   /// The windows with a sheet coming down or up (a file picker, print, a page's dialog), by window number.
   @ObservationIgnored private var sheets: Set<Int> = []
 
@@ -115,7 +112,7 @@ final class HintSystem {
   // Time: the clock the engine sees (the real one, moved on by tests), and what's due on it.
   @ObservationIgnored private var clockOffset: TimeInterval = 0
   /// What is due on that clock.
-  private enum Due: Hashable { case wake, compactFade, cardAnswer, cardFade }
+  private enum Due: Hashable { case wake, cardAnswer }
   @ObservationIgnored private var deadlines: [Due: Date] = [:]
   @ObservationIgnored private var timers: [Due: ScheduledWork] = [:]
   @ObservationIgnored private var saveWork: ScheduledWork?
@@ -152,13 +149,11 @@ final class HintSystem {
     var hint: HintID
     weak var app: AppState?
     var shownAt: Date
-    var hovered = false
   }
   @ObservationIgnored private var compact: Compact?
-  /// When the card UI said the card is on screen (nil: not yet), and whether the pointer is on it.
+  /// When the card UI said the card is on screen (nil: not yet).
   @ObservationIgnored private var cardShownAt: Date?
-  @ObservationIgnored private var cardHovered = false
-  /// How the last card hint that was on screen ended ("Got it!", "Later", unread, its control gone), for
+  /// How the last card hint that was on screen ended ("Got it!", "Later", hidden when its moment passed), for
   /// `dew hints state` and tests.
   @ObservationIgnored private(set) var lastCardEnding: (token: Int, ending: HintEnding)?
 
@@ -229,7 +224,8 @@ final class HintSystem {
 
   private static let homeKey = "hints.playgroundHome"
   /// The person kept Set Up with Dew's tick on the welcome card (`setupFinished(dewAgentSetup:)`): the tour's
-  /// `dewAgentSetup` step asks them. Cleared once answered.
+  /// `dewAgentSetup` step asks them. Cleared once answered, when that tour ends however it ends (`endTour`), and at a
+  /// restart (`restartTour`): it belongs to that welcome card's tour, so Help's Restart walkthrough never asks it.
   private static let dewAgentSetupKey = "hints.tour.dewAgentSetup"
   private var dewAgentSetupWanted: Bool { defaults.bool(forKey: Self.dewAgentSetupKey) }
   private static let cleanQuitKey = "hints.quitCleanly"
@@ -355,10 +351,6 @@ final class HintSystem {
 
   private func observe() {
     guard observers.isEmpty else { return }
-    // VoiceOver switched on or off while a hint is up.
-    voiceOverWatch = NSWorkspace.shared.observe(\.isVoiceOverEnabled, options: [.new]) { [weak self] _, _ in
-      Task { @MainActor [weak self] in self?.voiceOverChanged() }
-    }
     for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
                  NSWindow.didEndLiveResizeNotification, NSMenu.didBeginTrackingNotification, NSMenu.didEndTrackingNotification,
                  NSWindow.willBeginSheetNotification, NSWindow.didEndSheetNotification, NSView.boundsDidChangeNotification] {
@@ -412,12 +404,13 @@ final class HintSystem {
       if Self.updaterRestartIsStale(stamp: stamp, now: Date().timeIntervalSince1970) { machineDefaults.removeObject(forKey: Self.restartedByUpdaterKey) }
     }
     guard isEnabled, !stopped else { return }
+    // A tip up at quit (or as this account's data closes) is hidden by that, as by any moment passing: never retired.
+    endVisible(.withdrawn)
     stopped = true
     if quitting { machineDefaults.set(true, forKey: Self.cleanQuitKey) }
     flush()
     observers.forEach(NotificationCenter.default.removeObserver)
     observers = []
-    voiceOverWatch = nil
     sheets = []
     for work in timers.values { work.cancel() }
     timers = [:]
@@ -481,9 +474,7 @@ final class HintSystem {
     disarm(timer)
     switch timer {
     case .wake: send(.wake)
-    case .compactFade: compactFaded()
     case .cardAnswer: cardNeverAnswered()
-    case .cardFade: cardFaded()
     }
   }
 
@@ -1043,7 +1034,7 @@ final class HintSystem {
           let app = keyApp, let window = app.window, !app.isClosed else {
       return send(.notPresented(token: token))
     }
-    // Revalidate mode for Dew-way shortcut nudges (a queued Modern chance must not show after switching to Traditional).
+    // Revalidate mode for Dew-way shortcut nudges (a queued Modern chance must not show after switching to Classic).
     if presentation.hint == .dewWay, env?.shortcuts.mappingMode != .modern {
       return send(.notPresented(token: token))
     }
@@ -1101,9 +1092,7 @@ final class HintSystem {
         return send(.notPresented(token: token))
       }
       cardGoneWork?.cancel()
-      disarm(.cardFade)
       cardShownAt = nil
-      cardHovered = false
       card = model
       // No card UI answering (it isn't there, or its window went): as if it couldn't be placed.
       arm(.cardAnswer, after: 3)
@@ -1128,8 +1117,6 @@ final class HintSystem {
   func cardPresented(token: Int) {
     guard let card, card.token == token, !card.mastered else { return }
     disarm(.cardAnswer)
-    cardHovered = false
-    armCardFade()
     // Once per card: a window that lost its content and got it back shows the same card again.
     guard cardShownAt == nil else { return }
     cardShownAt = now
@@ -1140,45 +1127,21 @@ final class HintSystem {
   func cardNotPresented(token: Int) {
     guard card?.token == token else { return }
     disarm(.cardAnswer)
-    disarm(.cardFade)
     card = nil
     cardShownAt = nil
     send(.notPresented(token: token))
   }
 
-  /// "Got it!", "Later", or its control went away under it. (Left unread is this clock's to say: `cardFaded`.)
+  /// "Got it!", "Later", or its control went away under it. A card never times out: it stays until one of those.
   func cardEnded(token: Int, _ ending: HintEnding, visibleFor: TimeInterval) {
     guard let card, card.token == token, !card.mastered else { return }
     disarm(.cardAnswer)
-    disarm(.cardFade)
     // By this clock when the card was seen on it (the card UI's own count is the wall clock's).
     let seen = cardShownAt.map { now.timeIntervalSince($0) } ?? visibleFor
     self.card = nil
     cardShownAt = nil
-    cardHovered = false
     lastCardEnding = (token, ending)
     send(.ended(token: token, ending, visibleFor: seen))
-  }
-
-  /// The pointer came onto the shown card, or left it: a card being read never fades, and the 12 s start again when
-  /// the pointer leaves.
-  func cardHover(token: Int, inside: Bool) {
-    guard let card, card.token == token, cardShownAt != nil, !card.mastered else { return }
-    cardHovered = inside
-    if inside { disarm(.cardFade) } else { armCardFade() }
-  }
-
-  /// 12 s with nobody on the card and it goes, unread. Never under VoiceOver, where reading takes as long as it takes.
-  private func armCardFade() {
-    guard !cardHovered, !isVoiceOverOn() else { return disarm(.cardFade) }
-    arm(.cardFade, after: 12)
-  }
-
-  private func cardFaded() {
-    // (VoiceOver switched on since the wait began: the card stays, and waits afresh when it's off again.)
-    guard let card, cardShownAt != nil, !cardHovered, !isVoiceOverOn() else { return }
-    // Taking the model away is what takes the card down: the card UI fades it out.
-    cardEnded(token: card.token, .timedOut, visibleFor: 0)
   }
 
   private func cardNeverAnswered() {
@@ -1189,16 +1152,13 @@ final class HintSystem {
 
   private func withdraw(_ token: Int, mastered: Bool) {
     if let compact, compact.token == token {
-      disarm(.compactFade)
       self.compact = nil
       self.footerCard = nil
     }
     guard card?.token == token else { return }
     disarm(.cardAnswer)
-    disarm(.cardFade)
     let onScreen = cardShownAt != nil
     cardShownAt = nil
-    cardHovered = false
     // The person just did what it teaches: a card on screen plays its way home (its ✓, then back into its control).
     guard mastered, onScreen else {
       card = nil
@@ -1217,6 +1177,23 @@ final class HintSystem {
     }
   }
 
+  /// The toast after "Turn off tips" on a tip.
+  static let tipsOffToastID = "tips.off"
+
+  /// "Turn off tips" on a tip (its right-click, or VoiceOver's action on it): Tips go off as Settings › General's
+  /// "Tips and shortcut hints" and the Disable tips command turn them off (`enableNudges`), so the tip goes at once and
+  /// counts for nothing, and a toast says where they come back on, with Undo.
+  func turnOffTips(in app: AppState? = nil) {
+    guard let app = app ?? keyApp else { return }
+    app.setBoolPreference(.enableNudges, false)
+    app.toasts.post(Toast(id: Self.tipsOffToastID, title: "Tips are off", text: "Turn them back on in Settings › General.",
+                          icon: "lightbulb.slash", showsDismissButton: true,
+                          action: Toast.Action(title: "Undo", plain: true) { [weak app] in
+                            app?.setBoolPreference(.enableNudges, true)
+                            app?.toasts.dismiss(id: Self.tipsOffToastID)
+                          }))
+  }
+
   /// "Hide tip" (a command, so the keyboard can reach a hint that never takes the keyboard): as its "Got it!".
   func hideTip() {
     if compact != nil {
@@ -1226,7 +1203,7 @@ final class HintSystem {
     }
   }
 
-  /// Tests and `dew hints fire`: the hint on screen ends this way, as its buttons or its fade would end it.
+  /// Tests and `dew hints fire`: the hint on screen ends this way, as its buttons or its moment passing would end it.
   func endVisible(_ ending: HintEnding) {
     if compact != nil {
       endCompact(ending)
@@ -1267,11 +1244,12 @@ final class HintSystem {
   }
 
   /// The command whose keys a card or tip shows for `id`: its own, except where the person's shortcuts have a key they
-  /// know better for the same thing. In Traditional, Lazy Search is ⌘T (New Page opens it), not Space; and wherever
-  /// Space and / are kept by pages (Modern with "Always the website" picked by hand: `ShortcutStore.isOffOverPages`).
+  /// know better for the same thing. In Classic, Lazy Search is ⌘T (New Page opens it), not
+  /// Space; and wherever Space and / are kept by pages (Modern with "Always the
+  /// website" picked by hand: `ShortcutStore.isOffOverPages`).
   private func shownCommand(_ id: CommandID) -> CommandID {
     guard let shortcuts = env?.shortcuts else { return id }
-    if id == .lazySearch, shortcuts.mappingMode == .traditional || shortcuts.keycaps(for: .lazySearch).isEmpty,
+    if id == .lazySearch, shortcuts.mappingMode == .classic || shortcuts.keycaps(for: .lazySearch).isEmpty,
        !shortcuts.keycaps(for: .newPage).isEmpty { return .newPage }
     return id
   }
@@ -1287,9 +1265,8 @@ final class HintSystem {
     // Rebuild the quiet watch so `compact.app`'s update/crash/sidebar/close fields are tracked immediately.
     watchQuiet()
     announce(title, HintText.spoken(HintText.parts(text, keys: keys)))
+    // It never times out: it stays until "Got it!", the thing done, Turn off tips, or its moment passing.
     send(.presented(token: token))
-    // Gone after 6 s untouched; never while hovered or while VoiceOver reads it.
-    if !isVoiceOverOn() { arm(.compactFade, after: 6) }
   }
 
   /// The footer strip's ✓ button clicked: "Got it!".
@@ -1301,38 +1278,16 @@ final class HintSystem {
     compactDismissed(token)
   }
 
-  /// Hovering the sidebar footer strip pauses its auto-fade until the pointer leaves.
-  func footerCardHover(_ token: Int, inside: Bool) {
-    guard compact?.token == token else { return }
-    compact?.hovered = inside
-    if inside {
-      disarm(.compactFade)
-    } else if !isVoiceOverOn() {
-      arm(.compactFade, after: 6)
-    }
-  }
-
   /// Its ✓ button: "Got it!".
   private func compactDismissed(_ token: Int) {
     guard let compact, compact.token == token else { return }
-    disarm(.compactFade)
     self.compact = nil
     self.footerCard = nil
     send(.ended(token: token, .gotIt, visibleFor: now.timeIntervalSince(compact.shownAt)))
   }
 
-  private func compactFaded() {
-    guard let compact, !isVoiceOverOn() else { return }
-    if compact.hovered {
-      arm(.compactFade, after: 2)
-      return
-    }
-    endCompact(.timedOut)
-  }
-
   private func endCompact(_ ending: HintEnding) {
     guard let compact else { return }
-    disarm(.compactFade)
     self.compact = nil
     self.footerCard = nil
     send(.ended(token: compact.token, ending, visibleFor: now.timeIntervalSince(compact.shownAt)))
@@ -1344,6 +1299,8 @@ final class HintSystem {
   func lazySearchSideTip(for model: LazySearchModel) -> HintCardModel? {
     _ = contextualRevision
     guard isEnabled, !stopped, services?.preferences.enableNudges == true, services?.preferences.reduceHints == false, !isTourRunning else { return nil }
+    // One tip at a time: not while a card or the footer strip is up (both gone, it shows; they're observed).
+    guard card == nil, footerCard == nil else { return nil }
     if model.siteSearchTip != nil, !engine.isRetired(.siteSearch) {
       return contextualModel(.siteSearch)
     }
@@ -1380,19 +1337,6 @@ final class HintSystem {
                          keys: wording.keys, anchor: definition.anchor ?? .lazySearchButton, windowNumber: 0, mastered: false)
   }
 
-  /// VoiceOver was switched on or off. On: no hint that is up fades any more, however far its wait had got. Off: a
-  /// hint still up waits its whole time again.
-  func voiceOverChanged() {
-    guard !stopped else { return }
-    if isVoiceOverOn() {
-      disarm(.cardFade)
-      disarm(.compactFade)
-    } else {
-      if let card, cardShownAt != nil, !card.mastered { armCardFade() }
-      if compact != nil { arm(.compactFade, after: 6) }
-    }
-  }
-
   /// VoiceOver reads a compact hint once when it shows: its title, then its words with the keys spelled out. (A card
   /// and the tour's card are announced by the card UI when they come on screen.)
   private func announce(_ title: String, _ body: String) {
@@ -1421,6 +1365,9 @@ final class HintSystem {
   func restartTour(cohort: TourCohort? = nil) {
     guard isEnabled else { return }
     tourAskedFor = true
+    // A restart is never the welcome card's tour: a tick still stored (kept by a build before it went with its tour)
+    // doesn't ask Set Up with Dew.
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     send(.tourRestart(cohort: cohort ?? engine.ledger.tour.cohort ?? .fresh))
   }
 
@@ -2622,7 +2569,7 @@ final class HintSystem {
     let awayInQuick = away && shownApp?.currentWorkspace?.isQuick == true
     let rawAnchor: HintAnchorID? = away ? (awayInQuick ? .quickButton : .homeWorkspaceTile) : copy.anchor
     let anchor = pointsAtControl ? shown.flatMap { tourAnchor(rawAnchor, in: $0) } ?? rawAnchor : nil
-    // The keys are the person's own: Modern or Traditional, their layout, their remaps (`ShortcutStore.keycaps`). None a
+    // The keys are the person's own: Modern or Classic, their layout, their remaps (`ShortcutStore.keycaps`). None a
     // page keeps under "Always the website" (`ShortcutStore.isOffOverPages`): then the step names its click or drag.
     let keys = copy.command.flatMap { env?.shortcuts.keycaps(for: shownCommand($0)) } ?? []
     var keys2: [String] = []
@@ -2679,6 +2626,9 @@ final class HintSystem {
     tourStartedSetup = false
     tourOpenedDewAgent = false
     tourSkipsToSetup = false
+    // The tick asked for this tour's Set Up with Dew card: ended without an answer (End walkthrough at that card, the
+    // silent end), the next tour doesn't ask it.
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     let run = tour
     tour = nil
     tourAskedFor = false
@@ -2741,6 +2691,13 @@ final class HintSystem {
     set { engine.pacing = newValue }
   }
 
+  /// Checks: Set Up with Dew's tick as stored, and one stored with no tour running (as a build before it went with its
+  /// tour could leave it).
+  var dewAgentSetupTickForTests: Bool {
+    get { dewAgentSetupWanted }
+    set { defaults.set(newValue, forKey: Self.dewAgentSetupKey) }
+  }
+
   /// Tests: Tips as on a profile that just finished setup without a tour, with nothing learned or shown yet. Whatever
   /// was up goes, a Playground left over is put away, and the timers only move with `advance` from here on.
   func startOverForTests() {
@@ -2751,7 +2708,6 @@ final class HintSystem {
     contextualRevision &+= 1
     card = nil
     cardShownAt = nil
-    cardHovered = false
     lastCardEnding = nil
     cardGoneWork?.cancel()
     tourPoll?.cancel()
@@ -2776,6 +2732,7 @@ final class HintSystem {
     anchorRecheckWork?.cancel()
     anchorRecheckWork = nil
     queued = []
+    defaults.removeObject(forKey: Self.dewAgentSetupKey)
     engine = HintEngine(ledger: HintLedger())
     // (Without the crucial hints' safety nets: a test that uses Dew for half an hour is offered nothing by itself.)
     engine.pacing.safetyNets = false
@@ -2802,16 +2759,14 @@ final class HintSystem {
 
   /// UI scenarios only (`HintScenarios`, in a `--ui-scenario` run, where Tips themselves are off): puts a hint's card
   /// up as given, with no chance, pacing or ledger behind it, so a snapshot shows the cards with the catalogue's words
-  /// whatever the profile has learned. The card UI is answered as for a real one: "Got it!" takes it down, it fades
-  /// unread on this clock, and one given again as `mastered` goes after its ✓. Nil takes it down.
+  /// whatever the profile has learned. The card UI is answered as for a real one: "Got it!" takes it down, it never
+  /// times out, and one given again as `mastered` goes after its ✓. Nil takes it down.
   func showForScenario(card model: HintCardModel?) {
     guard HintChecks.enabled else { return }
     cardGoneWork?.cancel()
     disarm(.cardAnswer)
     if model?.token != card?.token || model?.mastered == true {
-      disarm(.cardFade)
       cardShownAt = nil
-      cardHovered = false
     }
     folderCardPage = nil
     folderCardWorkspace = nil
@@ -2860,7 +2815,7 @@ final class HintSystem {
     let ledger = engine.ledger
     let context = contextNow()
     func record(_ r: HintRecord) -> [String: Any] {
-      var d: [String: Any] = ["shows": r.shows, "laters": r.laters, "unreads": r.unreads, "withdrawals": r.withdrawals, "keyUses": r.keyUses,
+      var d: [String: Any] = ["shows": r.shows, "laters": r.laters, "hides": r.hides, "keyUses": r.keyUses,
                               "chances": r.chances.count]
       if let retired = r.retired { d["retired"] = retired.rawValue }
       if let notBefore = r.notBefore { d["notBeforeIn"] = Int(notBefore.timeIntervalSince(now)) }

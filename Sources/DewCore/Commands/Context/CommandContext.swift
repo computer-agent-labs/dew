@@ -74,6 +74,9 @@ public protocol CommandContext: AnyObject {
   @discardableResult func createTab(url: URL, options: TabOpenOptions) -> UUID?
   /// Navigate an existing tab.
   func navigate(tabID: UUID, to url: URL)
+  /// Navigate an existing tab from Lazy Search, optionally binding command-bar spare-preload adoption when the tab has
+  /// no live browser yet (New Page / unloaded tab).
+  func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?)
   /// Create a fresh `dew://newpage` tab and switch to it.
   @discardableResult func newPage(inSide: Bool) -> UUID?
   /// Switch to a tab (switching workspace if needed).
@@ -412,7 +415,7 @@ public protocol CommandContext: AnyObject {
   var peekIsFinding: Bool { get }
 }
 
-/// `keepAsPage`: a Peek only (⌥→, ⌘O in Traditional), it becomes a subpage of its page.
+/// `keepAsPage`: a Peek only (⌥→, ⌘O in Classic), it becomes a subpage of its page.
 public enum PopupAction: Sendable { case close, sendToSplitScreen, sendToMiniWindow, keepAsPage }
 
 /// Suggestions an omnibox extension returned (`suggest(...)` results + `setDefaultSuggestion` description).
@@ -618,6 +621,7 @@ public extension CommandContext {
   var popupModalURL: URL? { nil }
   func startFindInPeek() {}
   var peekIsFinding: Bool { false }
+  func navigate(tabID: UUID, to url: URL, commandBarPreloadUpgrade: Bool?) { navigate(tabID: tabID, to: url) }
 }
 
 public extension CommandContext {

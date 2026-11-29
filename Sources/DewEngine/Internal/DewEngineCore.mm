@@ -1735,6 +1735,10 @@ void DewActivateApp(void) {
   return !_shutDown && !_quitting && [_initializedContextKeys containsObject:key];
 }
 
+- (BOOL)holdsPageFocus {
+  return dew::DewPageFocusHeld();
+}
+
 - (BOOL)canDiscardPages {
   const dew::PageDiscardExports& e = dew::PageDiscard();
   return !_shutDown && e.supported && e.supported();
@@ -1742,6 +1746,10 @@ void DewActivateApp(void) {
 
 - (BOOL)canKeepPopupsInPage {
   return !_shutDown && dew::PopupsInPage().hold;
+}
+
+- (BOOL)extensionsSeePrivatePages {
+  return dew::ExtensionsSeePrivatePages();
 }
 
 - (BOOL)canReadPageContent {
@@ -2565,7 +2573,11 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
                            }
                            CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
                            if (info) {
-                             info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                             info->SetBool("shown", browser.isVisible);  // the renderer's print hold, from the first document
+                             // Seed true for armed spares so the first preload renderer mutes notifications before any
+                             // script runs (same creation-time extra_info pattern as `shown`); adoption clears it
+                             // permanently via `setSpeculativePreload(false)` + `OnFrameAttached`.
+                             info->SetBool("speculativePreload", browser.speculativePreload || emptySpare);
                              browser.scriptsVersionAtCreate = s->_scriptsVersion;
                            }
                            [browser createWithURL:url extraInfo:info];
@@ -4099,6 +4111,9 @@ class DewNetworkServiceExitWatch {
   _incognitoContexts.clear();
   _accountContext = nullptr;
   [_browsers removeAllObjects];
+  // Windows closing from here on (Chromium's own, in CefShutdown or just before) queue no occlusion update that would
+  // run after CefShutdown, on the content client it frees (DewBrowser.mm).
+  id occlusionChecker = dew::QuietOcclusionCheckerForShutdown();
   DewNetworkServiceExitWatch networkService;
   const double shutdownStart = dew::NowMs();
   dew::QuitMark("engine.cefShutdownStart");
@@ -4106,6 +4121,9 @@ class DewNetworkServiceExitWatch {
   dew::QuitMark("engine.cefShutdownEnd");
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown (%s)", t0 - _quitStartedMs, dew::NowMs() - t0,
           networkService.Describe(shutdownStart).c_str());
+  if (getenv("DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN")) {
+    dew::ScheduleOcclusionUpdateForQuitTest(occlusionChecker);
+  }
 }
 
 /// Synchronous shutdown (applicationWillTerminate safety net): pumps Chromium directly until quiescent (≤ 6 s).

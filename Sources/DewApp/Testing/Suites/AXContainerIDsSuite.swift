@@ -213,7 +213,7 @@ final class AXContainerIDsRun {
     for (id, modal) in cases {
       await state(id) {
         app.modals.present(modal, for: tabID)
-        try await ctx.waitUntil("\(id) up", timeout: 5) { app.modals.current?.id == modal.id }
+        try await ctx.waitUntil("\(id) up", timeout: 5) { app.modals.all.last?.id == modal.id }
         await settle()
         dump(id, ids: [(id, nil)], in: w)
         _ = app.modals.take(for: tabID)
@@ -385,14 +385,14 @@ private struct AXIDElement {
 
 // MARK: - Stand-ins
 
-@MainActor private final class StandInAuth: HTTPAuthRequest {
+@MainActor final class StandInAuth: HTTPAuthRequest {
   let origin = URL(string: "https://example.com")
   let realm = "Example"
   let isProxy = false
   func respond(username: String?, password: String?) {}
 }
 
-@MainActor private final class StandInProtocol: ExternalProtocolRequest {
+@MainActor final class StandInProtocol: ExternalProtocolRequest {
   let url = URL(string: "mailto:someone@example.com")!
   let origin = URL(string: "https://example.com")
   let userGesture = true

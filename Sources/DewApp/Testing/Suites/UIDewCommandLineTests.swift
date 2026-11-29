@@ -1431,15 +1431,20 @@ extension UISuites {
       model.setPinned(probe.id, in: wsID, pinned: true)
       ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: wasPinned) }
       let extensionID = "extension.\(probe.id)"
+      // Pinned, it's in the main page's title pill: a page of the workspace shown, so it has one.
+      await d.e2eSelectTab(id: t.order[0])
+      try await ctx.waitUntil("a page shown, with its title pill", timeout: 10) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       try await ctx.waitUntil("its button's element says active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
       try await extensions.controller.setEnabled(probe.id, enabled: false)
       ctx.onCleanup { try? await extensions.controller.setEnabled(probe.id, enabled: true) }
       try await ctx.waitUntil("off in Chrome: inactive", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "inactive" }
       try await extensions.controller.setEnabled(probe.id, enabled: true)
       try await ctx.waitUntil("on again: active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+      // Inside the pill's own element, which keeps its id.
+      ctx.expect(Self.axElement(identifier: "topbar.titleBar") != nil, "the title pill's element")
 
-      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in each (the
-      // folder open again: a closed one's pages have no rows).
+      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in the title
+      // pill with each (the folder open again: a closed one's pages have no rows).
       if folder.isCollapsed { app.actions.toggleCollapse(folder) }
       let wasClassic = app.preferences.classicSidebar
       ctx.onCleanup { app.setBoolPreference(.classicSidebar, wasClassic) }
@@ -1477,6 +1482,9 @@ extension UISuites {
     // Dew in front by default: this test puts it behind (`frontOverride`).
     s.test("dew cli: with Dew behind, dew run opening a popover or Quick Search exits 18 and opens nothing; in front it opens; ⌥⌘N still types",
            timeout: 90, requires: [.shellDriver]) { [self] ctx in
+      // Background mode only: with Dew really in front, a menu it opens takes the keyboard from no other app, so the
+      // keyboard check (`expectKeyboardCheckWorks`) has nothing to see.
+      if !E2EBackground.enabled { try ctx.envBlocked("needs Dew in the background: in front, its menus take the keyboard from no other app") }
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -1878,7 +1886,7 @@ extension UISuites {
   /// How many times WindowServer gave this Dew the keyboard since `start` (its `StealKeyFocus…` "key thief updated
   /// <connection> <ASN> (Dew)" lines: the ASN, as other runs' Dews may be up too), and whether it went back after (a later "key thief updated 0" or another app's); nil when its log can't be
   /// read.
-  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool, format: String)? {
+  nonisolated static func keyboard(since start: Date, slack: TimeInterval = 0) async -> (taken: Int, back: Bool, format: String)? {
     // The log takes a moment to have it.
     try? await Task.sleep(for: .seconds(1))
     guard let asn = await asn() else { return nil }
@@ -1906,7 +1914,7 @@ extension UISuites {
     // in: compared in whole milliseconds, `start` rounded down (LogLineTime), or that line reads as before it (taken: 0
     // on a test Mac, 2026-11-13, with WindowServer's line there).
     let tally = KeyFocusLog.tally(text, asn: asn, connection: windowServerConnection(),
-                                  from: LogLineTime.milliseconds(start, rounding: .down))
+                                  from: LogLineTime.milliseconds(start.addingTimeInterval(-slack), rounding: .down))
     return (tally.taken, tally.back, tally.format)
   }
 
@@ -1924,7 +1932,11 @@ extension UISuites {
     control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
     RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
     control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: view)
-    let seen = try ctx.unwrap(await keyboard(since: start), "WindowServer's log")
+    // Lines from 50 ms before `start`: WindowServer stamps them by its own clock, the menu's line a few ms after the
+    // app's `Date()` (1-17 ms on a test Mac), and a WindowServer slow to stamp put it before `start`, so a
+    // steal that happened read as none. Not more: the runner promises no gap before this, and a line of Dew's from just
+    // before it would pass the check falsely (the callers first see no popover left open and Dew in the background).
+    let seen = try ctx.unwrap(await keyboard(since: start, slack: 0.05), "WindowServer's log")
     ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
     ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
     if seen.taken > 0, seen.back { keyboardCheckWorked = seen.format }

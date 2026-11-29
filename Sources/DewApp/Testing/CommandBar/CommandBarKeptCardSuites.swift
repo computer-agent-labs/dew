@@ -199,6 +199,9 @@ extension CommandTrackSuites {
 
       // ⌘L opens with the page's address in the field, selected: it must come back the same, and selected.
       try await selectPage()
+      // The command bar's layer goes into the window at its first opening (`MainWindowController.ensureCommandLayer`):
+      // put it there now, empty, so the reading before any opening has the layer's own host as the readings after it do.
+      (w.windowController as? MainWindowController)?.app.ensureOverlayLayer?(.command)
       await ctx.sleep(0.3)
       _ = axElements()
       await ctx.sleep(0.3)
@@ -222,12 +225,24 @@ extension CommandTrackSuites {
           // only when the walk went past what fits, so each opener still leaves a moved highlight (and, where it can, a
           // scrolled list) for the next opening to reset.
           try await ctx.waitUntil("\(opener): rows for \"\(query)\"", timeout: 5) { c.e2eCommandBarResults().count > 1 }
-          let steps = min(12, c.e2eCommandBarResults().count - 1)
+          // Rows keep coming for a moment after the first ones (the engine's suggestions, Hindsight's, the answer over the
+          // bar), and a new set can move the highlight: walk once the list has stayed the same for 0.4 s.
+          var rows = c.e2eCommandBarResults().map(\.id), rowsSince = Date()
+          _ = await ctx.poll(timeout: 3, interval: 0.05) {
+            let now = c.e2eCommandBarResults().map(\.id)
+            if now != rows { rows = now; rowsSince = Date() }
+            return Date().timeIntervalSince(rowsSince) >= 0.4
+          }
+          let steps = min(12, rows.count - 1)
           for _ in 0..<steps {
             await E2EInput.press(.downArrow, in: w)
             await ctx.sleep(0.05)
           }
-          try await ctx.waitUntil("\(opener): row \(steps + 1) highlighted", timeout: 3) { system.currentLazySearchModel?.highlightedIndex == steps }
+          let walked = await ctx.poll(timeout: 3) { system.currentLazySearchModel?.highlightedIndex == steps }
+          let after = c.e2eCommandBarResults().map(\.id)
+          try ctx.require(walked, "\(opener): row \(steps + 1) highlighted",
+                          "highlighted \(system.currentLazySearchModel?.highlightedIndex ?? -1) of \(after.count) rows"
+                            + (after == rows ? "" : ", the rows changed during the walk (\(rows.count) before)"))
           if steps == 12 {
             try await ctx.waitUntil("\(opener): the list scrolled", timeout: 3) { (scrollOffset() ?? 0) > 1 }
           }

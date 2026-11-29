@@ -57,6 +57,33 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored public var didChangeWorkspaceProfiles: (@MainActor (Set<UUID>) -> Void)?
   /// After the other Macs' changes went in (the app refreshes windows, timers, site settings, the history index).
   @ObservationIgnored public var didApply: (@MainActor (LiveSyncApplySummary) -> Void)?
+  /// Another Mac's agent thread comes here: kept with its chat's tab in the hub (`BrowserActions.openAgentThread`).
+  /// Without it (tests), the thread is kept without a tab.
+  @ObservationIgnored public var openAgentThread: (@MainActor (AgentThread) -> Void)?
+  /// An agent thread deleted or taken back on another Mac goes here, with its tab, folder and pages
+  /// (`BrowserActions.deleteAgentThread`, not retired again here). Without it, the thread alone goes.
+  @ObservationIgnored public var deleteAgentThread: (@MainActor (UUID) -> Void)?
+  /// One of this Mac's threads archived (a date) or brought back (nil) on another Mac: through its archive here
+  /// (`BrowserActions.archiveAgentThreads`), keeping the synced time. Without it, the time alone is written.
+  @ObservationIgnored public var archiveAgentThread: (@MainActor (UUID, Date?) -> Void)?
+  /// A reply typed on another Mac to one of this Mac's Dew Agent threads: asked as a new question through Dew Agent's guards
+  /// here. What became of it. Its third argument says whether it may still be asked: called right before
+  /// Dew Agent is asked, after every wait (this account's sync, the claim, the thread, its privacy).
+  @ObservationIgnored public var onRemoteDewAgentQuestion: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
+    -> AgentDeliveryResult)?
+  /// A reply typed on another Mac to one of this Mac's outside agents' threads: on the same one path as a reply typed
+  /// here: a run Dew started (`AgentRun.send`), else the thread's bound conversation (T3
+  /// Code), else `pull` (`BrowserLibrary.deliverRemoteReply`). What became of it; `.sending` while a run still has it
+  /// unconfirmed (its run says the rest). Its third argument is live sync's check, called right before it goes. Without
+  /// it (tests), the reply is pull.
+  @ObservationIgnored public var onRemoteOutsideReply: (@MainActor (AgentThread, AgentThreadEvent, @escaping @MainActor () -> Bool) async
+    -> AgentDeliveryResult)?
+  /// Replies handed to a run here in this launch and still unconfirmed (`.sending`, or `.queued` for after its turn): its
+  /// run settles them, so they aren't taken for ones cut off by a quit. Not kept: after a relaunch, a claimed `sending` reply is in doubt.
+  @ObservationIgnored private var withRunHere: Set<UUID> = []
+  /// An answer typed on another Mac to a question one of this Mac's agents asks (`dew ask-human`, by `requestID`): given
+  /// to it if the question is still open here (the first answer wins).
+  @ObservationIgnored public var onRemoteAnswer: (@MainActor (AgentThread, AgentThreadEvent) -> AgentDeliveryResult)?
   /// Shows the join's question (`LiveJoinQuestion`), or takes it away (nil). Without it, a join combines.
   @ObservationIgnored public var asksJoin: (@MainActor (LiveJoinQuestion?) -> Void)?
   /// A join waits for `answerJoin` (this Mac and the account both have a session).
@@ -137,6 +164,9 @@ public final class LiveSyncService: LiveSyncTap {
     api = backend.api
     config = backend.config
     sync = backend.sync
+    var sources = sources
+    sources.deviceID = backend.config.deviceID
+    sources.deviceName = backend.config.deviceName
     self.sources = sources
     self.session = session
     self.history = history
@@ -204,6 +234,8 @@ public final class LiveSyncService: LiveSyncTap {
       }
       self.session?.liveTap = self
       self.observeSettings()
+      // Agents' threads checked and stamped with this Mac before anything is compared.
+      self.settleAgentThreads()
       // What changed while live sync was off (after a join that stopped half-way: once it's done).
       if self.ledger?.state.joining != true { self.noteEverything() }
       self.startPolling()
@@ -263,6 +295,12 @@ public final class LiveSyncService: LiveSyncTap {
     isLoaded = nil
     didChangeWorkspaceProfiles = nil
     didApply = nil
+    openAgentThread = nil
+    deleteAgentThread = nil
+    archiveAgentThread = nil
+    onRemoteDewAgentQuestion = nil
+    onRemoteOutsideReply = nil
+    onRemoteAnswer = nil
   }
 
   /// After `stop()`: the sync it cancelled has ended. An engine call it was waiting on doesn't end with the task, so
@@ -291,7 +329,7 @@ public final class LiveSyncService: LiveSyncTap {
     if drained.library {
       noteAll()
     } else {
-      let records = withChildren(LiveSyncRecords.records(for: drained, in: sources))
+      let records = withoutViewerRows(withAgentChildren(withChildren(LiveSyncRecords.records(for: drained, in: sources))))
       if !records.isEmpty { ledger.mutate { LiveSyncEngine.diff(records, state: &$0, now: nowMS) } }
       // The keyboard settings as a whole: a remap reverted here is a record that goes.
       if drained.settings.contains(LiveSyncRecords.commandsSetting) { noteCommands() }
@@ -305,6 +343,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func noteEverything() {
     healExtensions()
     noteAll()
+    sweepRetiredAgentThreads()
     if let ledger, ledger.state.hasPending { schedulePush(urgent: LiveSyncEngine.hasUrgent(ledger.state)) }
     writeState()
   }
@@ -313,10 +352,10 @@ public final class LiveSyncService: LiveSyncTap {
   /// extensions' as they're sent (`outgoingExtensions`: only an uninstall here deletes one).
   private func noteAll() {
     guard let ledger else { return }
-    let all = everything()
+    let all = everything(), held = LiveSyncRecords.heldAgentRecords(sources)
     let extensions = outgoingExtensions()
     ledger.mutate { state in
-      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS)
+      LiveSyncEngine.diffAll(all, collections: structure, state: &state, now: nowMS, held: held)
         .union(LiveSyncEngine.diff(extensions, state: &state, now: nowMS))
     }
   }
@@ -325,6 +364,7 @@ public final class LiveSyncService: LiveSyncTap {
   /// (`incognitoStub`).
   private func everything() -> [LiveRecordKey: LiveFields] {
     var out = keepingUnknown(LiveSyncRecords.all(sources))
+    for key in out.keys where isViewerRow(key) { out[key] = nil }
     for (k, base) in ledger?.state.base ?? [:] where !base.isDeleted && k.hasPrefix(LiveSyncRecords.workspace + "/") {
       guard let key = LiveRecordKey(string: k), out[key] == nil, let stub = LiveSyncRecords.incognitoStub(key, in: library) else { continue }
       out[key] = stub
@@ -359,6 +399,234 @@ public final class LiveSyncService: LiveSyncTap {
     let folders = owned(by: gone, field: "workspace", in: [LiveSyncRecords.page, LiveSyncRecords.folder])
     _ = owned(by: folders, field: "folder", in: [LiveSyncRecords.divider])
     return out
+  }
+
+  // MARK: Agents' threads
+
+  /// An agent thread taken back (deleted, its source private now: `retiredAgentThreads`) takes its events' records with
+  /// it: the change log names the retirement only, and events aren't in `structure`. Their changes not sent yet go too,
+  /// so nothing of it goes up after: its queued writes are cancelled, and the uploaded thread and events tombstoned.
+  /// A thread that only stopped syncing (its source workspace removed, which an undo brings back; another Mac's thread
+  /// that went here) leaves its events where they are.
+  private func withAgentChildren(_ records: [LiveRecordKey: LiveFields?]) -> [LiveRecordKey: LiveFields?] {
+    guard let ledger else { return records }
+    var gone = Set<UUID>()
+    for (key, fields) in records {
+      if key.collection == LiveSyncRecords.agentRetired, fields != nil, let id = UUID(uuidString: key.id) { gone.insert(id) }
+    }
+    guard !gone.isEmpty else { return records }
+    var out = records
+    for id in gone {
+      let key = LiveRecordKey(LiveSyncRecords.agentThread, id.uuidString)
+      if out[key] == nil { out[key] = .some(LiveSyncRecords.record(for: key, in: sources)) }
+    }
+    for key in agentEventKeys(of: gone, in: ledger.state) where out[key] == nil {
+      out[key] = .some(LiveSyncRecords.record(for: key, in: sources))
+    }
+    return out
+  }
+
+  /// Another Mac's thread with no row on the server (an account reset, a tombstone): the row is that Mac's to make, so
+  /// none is made from here; a change of a row it has still goes.
+  private func isViewerRow(_ key: LiveRecordKey) -> Bool {
+    key.collection == LiveSyncRecords.agentThread && !hasLiveRow(key)
+      && UUID(uuidString: key.id).flatMap { library.agentThread($0) }?.isRemote == true
+  }
+
+  private func withoutViewerRows(_ records: [LiveRecordKey: LiveFields?]) -> [LiveRecordKey: LiveFields?] {
+    records.filter { key, fields in fields == nil || !isViewerRow(key) }
+  }
+
+  /// Agents' threads' writes chosen for a push, checked again right before it's sent (a wait came between): a record
+  /// of a thread taken back since, or of this Mac's thread that doesn't sync now, stays out
+  /// (the retirement's tombstones replace it with the next change). Deletes always go.
+  func agentWritesStillAllowed(_ changes: [LiveChange]) -> [LiveChange] {
+    changes.filter { change in
+      guard change.delete == nil, Self.isAgentWrite(change.collection) else { return true }
+      return agentWriteAllowed(LiveRecordKey(change.collection, change.id),
+                               thread: change.set?["thread"]?.first?.string.flatMap(UUID.init(uuidString:)))
+    }
+  }
+
+  /// The pending writes `agentWritesStillAllowed` would keep out now: left out before a push's limits, so they can't
+  /// fill it and leave the rest behind for good.
+  func blockedAgentWrites(_ state: LiveSyncState) -> Set<String> {
+    var blocked = Set<String>()
+    let prefixes = [LiveSyncRecords.agentThread + "/", LiveSyncRecords.agentEvent + "/"]
+    for (k, pending) in state.pending where pending.delete == nil && prefixes.contains(where: k.hasPrefix) {
+      guard let key = LiveRecordKey(string: k),
+            !agentWriteAllowed(key, thread: pending.fields["thread"]?.value.string.flatMap(UUID.init(uuidString:))) else { continue }
+      blocked.insert(k)
+    }
+    return blocked
+  }
+
+  private static func isAgentWrite(_ collection: String) -> Bool {
+    collection == LiveSyncRecords.agentThread || collection == LiveSyncRecords.agentEvent
+  }
+
+  /// A thread's or event's record (`named`: the thread an event's write names) may go up now.
+  private func agentWriteAllowed(_ key: LiveRecordKey, thread named: UUID?) -> Bool {
+    let thread: UUID? = key.collection == LiveSyncRecords.agentThread ? UUID(uuidString: key.id)
+      : named
+        ?? UUID(uuidString: key.id).flatMap { library.agentThreadEvent($0) }?.threadID
+        ?? ledger?.state.base[key.string].flatMap { LiveSyncRecords.agentThreadID(of: key, fields: $0.fields) }
+    guard let thread, library.retiredAgentThreads[thread] == nil, let kept = library.agentThread(thread) else { return false }
+    // This Mac's: its source still eligible in full, not only not private (a source deleted during the wait).
+    return kept.isRemote || library.agentThreadSyncs(kept)
+  }
+
+  /// The events of `threads` the server has, or that wait to go up.
+  private func agentEventKeys(of threads: Set<UUID>, in state: LiveSyncState) -> [LiveRecordKey] {
+    let prefix = LiveSyncRecords.agentEvent + "/"
+    var keys: [LiveRecordKey] = []
+    for (k, base) in state.base where k.hasPrefix(prefix) && !base.isDeleted {
+      if let key = LiveRecordKey(string: k), let thread = LiveSyncRecords.agentThreadID(of: key, fields: base.fields), threads.contains(thread) {
+        keys.append(key)
+      }
+    }
+    // Made here and not sent yet, a create over a tombstone too.
+    for (k, pending) in state.pending where k.hasPrefix(prefix) && state.base[k]?.isDeleted != false {
+      if let key = LiveRecordKey(string: k), let thread = pending.fields["thread"]?.value.string.flatMap(UUID.init(uuidString:)),
+         threads.contains(thread) {
+        keys.append(key)
+      }
+    }
+    return keys
+  }
+
+  /// Agents' threads checked and stamped with this Mac (`BrowserLibrary.settleAgentThreadSync`), then any record of a
+  /// thread taken back (`retiredAgentThreads`) the server still has goes, a late write from a Mac that was offline
+  /// included.
+  private func settleAgentThreads() {
+    library.settleAgentThreadSync(device: config.deviceID, deviceName: config.deviceName, now: now())
+    // Another Mac's thread taken back here (its source turned private here) goes, with its tab.
+    for thread in library.agentThreads where thread.isRemote && library.retiredAgentThreads[thread.id] != nil {
+      if let deleteAgentThread { deleteAgentThread(thread.id) } else { library.removeAgentThread(thread.id, retire: false) }
+    }
+    session?.flush()
+    sweepRetiredAgentThreads()
+  }
+
+  /// Retirements that came with a push's answer are taken now, before the next push is chosen:
+  /// nothing queued of their threads goes up after them. Their threads go when the rows are applied.
+  private func takeIncomingRetirements(_ keys: Set<String>) {
+    guard let ledger else { return }
+    var retired: [UUID: Date] = [:]
+    var sourcePrivate = Set<UUID>()
+    for k in keys where k.hasPrefix(LiveSyncRecords.agentRetired + "/") {
+      guard let base = ledger.state.base[k], !base.isDeleted, let key = LiveRecordKey(string: k), let id = UUID(uuidString: key.id) else { continue }
+      retired[id] = Date(timeIntervalSince1970: base.fields["at"]?.number ?? 0)
+      if base.fields["private"]?.bool == true { sourcePrivate.insert(id) }
+    }
+    guard !retired.isEmpty else { return }
+    library.takeRetiredAgentThreads(retired, sourcePrivate: sourcePrivate)
+    sweepRetiredAgentThreads(push: false)
+  }
+
+  /// Records of retired threads the server has (the thread's, its events'), or that wait to go up: they go. `push`: a
+  /// push is scheduled for them (not from inside one, which sends them next).
+  private func sweepRetiredAgentThreads(push: Bool = true) {
+    guard let ledger else { return }
+    let retired = Set(library.retiredAgentThreads.keys)
+    guard !retired.isEmpty else { return }
+    var local: [LiveRecordKey: LiveFields?] = [:]
+    for (k, base) in ledger.state.base where k.hasPrefix(LiveSyncRecords.agentThread + "/") && !base.isDeleted {
+      if let key = LiveRecordKey(string: k), let id = UUID(uuidString: key.id), retired.contains(id) { local[key] = .some(nil) }
+    }
+    for k in ledger.state.pending.keys where k.hasPrefix(LiveSyncRecords.agentThread + "/") {
+      if let key = LiveRecordKey(string: k), let id = UUID(uuidString: key.id), retired.contains(id) { local[key] = .some(nil) }
+    }
+    for key in agentEventKeys(of: retired, in: ledger.state) { local[key] = .some(nil) }
+    guard !local.isEmpty else { return }
+    let now = nowMS
+    let changed = ledger.mutate { state -> (keys: Set<String>, result: Bool) in
+      let keys = LiveSyncEngine.diff(local, state: &state, now: now)
+      return (keys, !keys.isEmpty)
+    }
+    if changed, push { schedulePush(urgent: true) }
+  }
+
+  /// Replies and answers typed on another Mac for this Mac's threads: each is claimed here and the claim
+  /// written before anything is done with it (a claim that isn't saved lets it go, for the next sync),
+  /// then checked (this account's sync, this Mac's thread, still syncing, not archived) and delivered once: an
+  /// outside agent's reply on the thread's one path (`onRemoteOutsideReply`), a Dew Agent thread's as a new question through Dew Agent's guards, an
+  /// answer to the question it names if that's still open. One claimed before and still `sending` was cut off half-way:
+  /// `inDoubt`, never sent again.
+  func deliverRemoteAgentEvents() async {
+    guard isActive, let ledger else { return }
+    let device = config.deviceID
+    let here = config.deviceName
+    // A run's own until it settles them.
+    withRunHere = withRunHere.filter { id in
+      let delivery = library.agentThreadEvent(id)?.delivery
+      return delivery == .sending || delivery == .queued
+    }
+    for event in library.remoteAgentEventsToDeliver(device: device) {
+      guard isActive, self.ledger === ledger, account.ownsOpenData else { return }
+      guard let claimed = library.agentThreadEvent(event.id), claimed.delivery == .sending,
+            library.agentThread(claimed.threadID)?.isRemote == false else { continue }
+      if claimed.dispatchedAt != nil {
+        // A run here has it and hasn't said yet: its run settles it.
+        if withRunHere.contains(claimed.id) { continue }
+        settleDelivery(claimed.id, .inDoubt, note: nil)
+        continue
+      }
+      library.updateAgentThreadEvent(claimed.id) { $0.dispatchedAt = now() }
+      // Checked at the send, after the claim's write: the account, this Mac's owning its data. Let go unsent when they
+      // fail (nothing went: the next sync tries again, not `inDoubt`).
+      guard session?.flushSynchronously() ?? true, isActive, self.ledger === ledger, account.ownsOpenData else {
+        library.updateAgentThreadEvent(claimed.id) { $0.dispatchedAt = nil }
+        return
+      }
+      // Then the thread's privacy and its lifecycle; the request an answer names is checked by the hook that gives it.
+      guard let current = library.agentThreadEvent(claimed.id), current.delivery == .sending,
+            let thread = library.agentThread(current.threadID), !thread.isRemote else { continue }
+      guard library.agentThreadSyncs(thread) else { settleDelivery(current.id, .refused, note: "This chat stays on \(here)"); continue }
+      guard thread.archivedAt == nil else { settleDelivery(current.id, .refused, note: "Archived on \(here) before it arrived"); continue }
+      var result = AgentDeliveryResult(.refused, note: "\(thread.agentName) on \(here) can't take it")
+      switch (thread.kind, current.kind) {
+      case (.outside, .reply):
+        // One path, as a reply typed here: checked again right before it goes, after any wait.
+        let id = current.id
+        let still: @MainActor () -> Bool = { [weak self] in self?.mayStillDeliver(id, ledger: ledger) ?? false }
+        if let deliver = onRemoteOutsideReply {
+          result = await deliver(thread, current, still)
+          // Sent or kept for after its turn: the run settles it, through `sending` again.
+          if result.delivery == .sending || result.delivery == .queued { withRunHere.insert(id) }
+        } else {
+          library.deliverRemoteReply(current)
+          result = AgentDeliveryResult(library.agentThreadEvent(current.id)?.delivery ?? .pull, note: nil)
+        }
+      case (.dewAgent, .reply):
+        // Dew Agent waits (its models, the person's sign-in): all of it checked again right before it's asked.
+        let id = current.id
+        let still: @MainActor () -> Bool = { [weak self] in self?.mayStillDeliver(id, ledger: ledger) ?? false }
+        if let ask = onRemoteDewAgentQuestion { result = await ask(thread, current, still) }
+      case (_, .answer):
+        if let answer = onRemoteAnswer { result = answer(thread, current) }
+      default:
+        break
+      }
+      guard library.agentThreadEvent(current.id) != nil else { continue }
+      settleDelivery(current.id, result.delivery, note: result.note)
+    }
+    writeState()
+  }
+
+  /// The claimed reply may still go to its thread here: this account's sync, the claim kept, this Mac's thread still
+  /// syncing (its source not private, not taken back) and not archived.
+  func mayStillDeliver(_ id: UUID, ledger: LiveSyncLedger) -> Bool {
+    guard isActive, self.ledger === ledger, account.ownsOpenData, let event = library.agentThreadEvent(id), event.delivery == .sending,
+          event.dispatchedAt != nil, let thread = library.agentThread(event.threadID), !thread.isRemote, thread.archivedAt == nil else { return false }
+    return !library.agentSourceIsPrivate(thread) && library.agentThreadSyncs(thread)
+  }
+
+  private func settleDelivery(_ id: UUID, _ delivery: AgentThreadEvent.Delivery, note: String?) {
+    library.updateAgentThreadEvent(id) {
+      $0.delivery = delivery
+      $0.deliveryNote = note
+    }
   }
 
   /// The state's changes go to the database now (with the model's, if any).
@@ -593,6 +861,7 @@ public final class LiveSyncService: LiveSyncTap {
         && self?.account.ownsOpenData == true
     }
     caughtUp = false
+    settleAgentThreads()
     do {
       do {
         try await exchange(token: token, same: same)
@@ -632,7 +901,11 @@ public final class LiveSyncService: LiveSyncTap {
       sync?.noteFailure(lastError)
     }
     if same() { await applyUnapplied() }
-    if same() { noteExtensionsJoined() }
+    if same() {
+      noteExtensionsJoined()
+      sweepRetiredAgentThreads()
+      await deliverRemoteAgentEvents()
+    }
     if same(), caughtUp { await meetShelves(same: same) }
     if same() { noteShelvesMet() }
     writeState()
@@ -779,11 +1052,15 @@ public final class LiveSyncService: LiveSyncTap {
       // At most 500 changes and about 3 MB a push (the server takes 4).
       let includeCookies = syncsCookies
       var budget = Self.pushBytes
-      let changes = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies))
+      let chosen = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies,
+                                                               skipping: blockedAgentWrites(ledger.state)))
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
-      let fetched = try await pendingVisits(limit: 500 - changes.count)
+      let fetched = try await pendingVisits(limit: 500 - chosen.count)
       guard same() else { return }
+      // Agents' threads' privacy and retirements as they are now, after the wait: checked again, as a source may have
+      // gone during it.
+      let changes = agentWritesStillAllowed(chosen)
       // The setting can change while visits are read. Reselect with cookies off before starting a new request.
       if includeCookies, !syncsCookies {
         if !fetched.isEmpty { visitsPending = true }
@@ -806,6 +1083,7 @@ public final class LiveSyncService: LiveSyncTap {
       var answered = try await take(page.records, cursor: page.more ? nil : page.cursor)
       if page.more { answered.formUnion(try await pullPages(after: page.cursor, token: token, same: same).keys) }
       guard same() else { return }
+      takeIncomingRetirements(answered)
       // Only once every page is in: a change's row may come on a later one.
       let unanswered = changes.map { LiveRecordKey($0.collection, $0.id) }.filter { !answered.contains($0.string) && !refused.contains($0.string) }
       ledger.mutate { state -> Set<String> in
@@ -1300,6 +1578,9 @@ public final class LiveSyncService: LiveSyncTap {
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }
     if let willRemoveWorkspaces { applier.willRemoveWorkspaces = willRemoveWorkspaces }
     if let isLoaded { applier.isLoaded = isLoaded }
+    if let openAgentThread { applier.openAgentThread = openAgentThread }
+    if let deleteAgentThread { applier.deleteAgentThread = deleteAgentThread }
+    if let archiveAgentThread { applier.archiveAgentThread = archiveAgentThread }
     // Gone for good: deleted on the server, or (once a pull reached the end) on neither this Mac nor the server: a push
     // sends folders first, so one not there by then was never synced (refused) or its delete was pruned.
     let caughtUp = caughtUp

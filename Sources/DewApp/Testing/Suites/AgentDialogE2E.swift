@@ -40,7 +40,7 @@ enum AgentDialogE2E {
   /// that is ignored, as on every corner card), and has slid in by then.
   @MainActor static func pastCornerGuard(_ ctx: E2EContext) async {
     guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
-    @MainActor func boxes() -> [ModalPresenter.Modal] { ([app] + app.allWindows).flatMap { $0.modals.stack.filter(\.isAgentQuestion) } }
+    @MainActor func boxes() -> [ModalPresenter.Modal] { ([app] + app.allWindows).flatMap { $0.modals.corner.filter(\.isAgentQuestion) } }
     if let box = boxes().last {
       let seen = cornerBoxSeen[box.id] ?? Date()
       cornerBoxSeen[box.id] = seen

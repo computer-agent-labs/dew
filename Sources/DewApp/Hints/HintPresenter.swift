@@ -8,8 +8,8 @@ import SwiftUI
 // (`HintOverlay` in `RootView`): it shows its window's card in a `HintPanel` beside the control the card is about,
 // keeps it there while the window moves and resizes, draws the shadow, ring and line in the window
 // (`HintSpotlightLayer`), and tells the system what became of the card: on screen, couldn't be placed, "Got it!",
-// "Later", its control went away, and whether the pointer is on it. The system keeps the time: a hint left unread
-// for 12 s is taken back by it (`HintSystem.cardFaded`), as is one the person just mastered, once its ✓ has played.
+// "Later", its control went away, and whether the pointer is on it. A hint never times out (2026-11-27); the
+// system takes back one the person just mastered, once its ✓ has played.
 
 /// A main window's Tips layer: the in-window drawing, and the owner of the window's presenter.
 struct HintOverlay: View {
@@ -242,9 +242,8 @@ final class HintPresenter {
     exit?.cancel()
     restWait?.cancel()
     restWait = nil
-    // A hint that was up when its window went: nobody read it and nobody turned it away. The system hears it was
-    // withdrawn; left unsaid, it would count the card as unread 12 s later (and under VoiceOver, where nothing fades,
-    // go on believing a card is up).
+    // A hint that was up when its window went: nobody turned it away. The system hears it was withdrawn (hidden, not
+    // retired); left unsaid, it would go on believing a card is up.
     if case .hint(let model) = content, !ended.contains(model.token) {
       ended.insert(model.token)
       app?.hints?.cardEnded(token: model.token, .withdrawn, visibleFor: shownAt.map { Date().timeIntervalSince($0) } ?? 0)
@@ -401,7 +400,7 @@ final class HintPresenter {
     startTicker(.fast)
     shownAt = Date()
     if HintChecks.enabled { Self.lastShown = self }
-    // From here the 12 s a hint has to be read run, on the system's clock.
+    // From here it counts as seen once it's been up `seenTime`, on the system's clock.
     if case .hint(let model) = next { app.hints?.cardPresented(token: model.token) }
     announceOnce(next)
     guard app.preferences.enableAnimations else {
@@ -790,7 +789,8 @@ final class HintPresenter {
     switch content {
     case .hint(let model):
       AnyView(HintCardView(model: model, side: side, tip: tip, stage: stage, backdrop: backdrop,
-                           gotIt: { [weak self] in self?.end(.gotIt) }, later: { [weak self] in self?.end(.later) }))
+                           gotIt: { [weak self] in self?.end(.gotIt) }, later: { [weak self] in self?.end(.later) },
+                           turnOffTips: { [weak self] in if let app = self?.app { app.hints?.turnOffTips(in: app) } }))
     case .tour(let model):
       AnyView(TourCardView(model: model, side: side, tip: tip, stage: stage, backdrop: backdrop,
                            skip: { [weak self] in self?.app?.hints?.tourSkip() },
@@ -1025,12 +1025,10 @@ final class HintPresenter {
     if !running { replace() }
   }
 
-  /// The pointer came onto the card or left it: a hint being read doesn't fade (the system's 12 s wait, and start
-  /// again when the pointer leaves).
+  /// The pointer came onto the card or left it.
   private func hoverChanged(_ inside: Bool) {
     guard hovering != inside else { return }
     hovering = inside
-    if case .hint(let model) = content, !isLeaving { app?.hints?.cardHover(token: model.token, inside: inside) }
   }
 
   // MARK: Leaving

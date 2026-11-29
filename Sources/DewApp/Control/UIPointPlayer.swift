@@ -84,7 +84,8 @@ final class UIPointPlayer {
   func agentName(of key: AgentCallerKey) -> String? { looks[key]?.agent }
 
   static func isAsking(_ app: AppState) -> Bool {
-    let personOnly = app.modals.stack.contains { modal in
+    // Centred or in the corner.
+    let personOnly = app.modals.all.contains { modal in
       if modal.isAgentQuestion || modal.isPermissionPrompt { return true }
       if case .setupPreview = modal { return true }
       return false
@@ -92,7 +93,9 @@ final class UIPointPlayer {
     // An agent's question on a page (`dew ask-human`; a notice has nothing to press) and a sheet on the window (a file
     // picker, an alert) are the person's to answer too.
     let pageAsks = AgentPresence.shared.questions.values.contains { !$0.isNotice }
-    return personOnly || pageAsks || app.window?.attachedSheet != nil || AgentPresence.shared.dewAgentIsAsking?() == true
+    // A needs-you card shown in this window.
+    let needsYou = !app.services.needsYou.cards(for: app.services.needsYou.host(of: app)).isEmpty
+    return personOnly || pageAsks || needsYou || app.window?.attachedSheet != nil || AgentPresence.shared.dewAgentIsAsking?() == true
   }
 
   // MARK: Running

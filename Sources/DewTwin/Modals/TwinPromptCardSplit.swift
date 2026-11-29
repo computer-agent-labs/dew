@@ -101,7 +101,7 @@ extension TwinPromptCard {
       if let refusal = spec.morePersonOnly, AgentInput.refuse(refusal) { return }
       DewToolTipCenter.shared.dismissAll()
       let list = TwinDewMenuList(app: app, items: spec.more, id: "\(id).list", label: spec.moreLabel,
-                                 hiddenFromAgents: spec.morePersonOnly != nil)
+                                 hiddenFromAgents: spec.morePersonOnly != nil, wholeRows: spec.moreWholeRows)
       self.list = list
       arrow.held = true
       list.present(from: arrow) { [weak self, weak list] in

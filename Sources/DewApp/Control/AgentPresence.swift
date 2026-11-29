@@ -132,6 +132,14 @@ final class AgentPresence {
   /// The agent runs (identity process keys) seen using each session: stopping one stops the other, and the panel shows
   /// them as one row. Kept until Dew quits.
   private(set) var links: [UUID: [String: String]] = [:]
+  /// When each hub session's thread goes quiet (`DewCommands.noteSessionActivity`): Working until then.
+  @ObservationIgnored var sessionQuiet: [UUID: Task<Void, Never>] = [:]
+  /// Each hub session's thread's commands running now: it goes quiet only once the last has finished.
+  @ObservationIgnored var sessionRunning: [UUID: Int] = [:]
+  /// How many times each session has ended: a wait begun before an end fails even if Undo reopens it.
+  @ObservationIgnored var sessionEnds: [UUID: Int] = [:]
+  /// Reply waits (`dew replies --wait`) under way in each hub session's thread.
+  @ObservationIgnored var sessionReplyWaits: [UUID: Int] = [:]
   /// Shows a page in front: the banner's notification and the panel's "Show" (the person's own click).
   @ObservationIgnored var showPage: (@MainActor (UUID) -> Void)?
   /// A Dew Agent chat (in Dew's own build) has a card waiting for the person (an approval or a hand-off), drawn in an
@@ -274,7 +282,8 @@ final class AgentPresence {
   /// The person's Stop: the caller's next commands are refused (exit 10) until they resume it, what it's running now is
   /// cancelled (with a script it's running in a page, `DewCommands.run(as:)`), and its open questions are taken back;
   /// the same for the keys linked to it (`related`).
-  /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs: `DewAgentChatController.installStop`).
+  /// Told about each Stop (by owner: Dew Agent's chat, which ends its runs: `DewAgentChatController.installStop`; `AgentRuns`,
+  /// whose run of an agent Dew started stops with its session).
   var stopObservers: [String: @MainActor (AgentCallerKey) -> Void] = [:]
 
   func stop(_ key: AgentCallerKey) {
@@ -349,12 +358,20 @@ final class AgentPresence {
   /// What another agent's command hears when it tries to answer a page's question (`answerByPerson`).
   static let onlyYouAnswer = "Only you can answer this."
 
+  /// Why the person's typed answer can't be taken as it is, or nil (`DewCommands`: too long for its thread's synced
+  /// record).
+  @ObservationIgnored var answerProblem: (@MainActor (Question, Answer) -> String?)?
+
   /// The banner's Done or Skip (a click, ↩, esc): the person's alone. Input another agent delivers (`AgentInput`:
   /// `dew ui click`, `press`) is refused and the question stays up, beyond `dew` refusing those while it's open
-  /// (`checkNoOpenQuestion`), as Dew Agent's cards do.
-  func answerByPerson(_ questionID: UUID, _ answer: Answer) {
-    if AgentInput.refuse(Self.onlyYouAnswer) { return }
+  /// (`checkNoOpenQuestion`), as Dew Agent's cards do. Words that can't be taken as they are (`answerProblem`) leave it up
+  /// too: what to do instead, for the card to show.
+  @discardableResult
+  func answerByPerson(_ questionID: UUID, _ answer: Answer) -> String? {
+    if AgentInput.refuse(Self.onlyYouAnswer) { return nil }
+    if let question = questions.values.first(where: { $0.id == questionID }), let problem = answerProblem?(question, answer) { return problem }
     resolve(questionID, answer)
+    return nil
   }
 
   /// Answers a question once; later answers (a click after the timeout) do nothing.
@@ -367,6 +384,9 @@ final class AgentPresence {
   }
 
   func question(on tabID: UUID) -> Question? { questions[tabID] }
+
+  /// Every question open now, oldest first.
+  var openQuestions: [Question] { questions.values.sorted { $0.askedAt < $1.askedAt } }
 
   // MARK: Clock
 

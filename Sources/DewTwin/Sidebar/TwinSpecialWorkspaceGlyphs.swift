@@ -49,9 +49,9 @@ enum SpecialWorkspaceGlyph: String, CaseIterable, Sendable {
   /// How lit a special workspace's glyph is (today's `specialWorkspaceGlyphLook`): Agents in the accent while a chat
   /// works or waits on the person (under its ✋); Quick and Shared with me holding pages at full strength (primary);
   /// empty Quick and idle Agents in the quiet colour (secondary), which their tile grays further.
-  @MainActor static func ink(for workspace: Workspace, accent: NSColor) -> NSColor {
+  @MainActor static func ink(for workspace: Workspace, accent: @autoclosure () -> NSColor) -> NSColor {
     let idle = workspace.isGrayedOut && !workspace.agentsNeedYou
-    return workspace.isAgents && !idle ? accent : idle ? .secondaryLabelColor : .labelColor
+    return workspace.isAgents && !idle ? accent() : idle ? .secondaryLabelColor : .labelColor
   }
 }
 

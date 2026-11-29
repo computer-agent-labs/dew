@@ -49,6 +49,36 @@ extension AppState {
     live.onAnotherMac = { [weak self] in self?.services.suggestions.noteAnotherMac() }
     // A join where this Mac and the account both have a session asks how to join.
     live.asksJoin = { [weak sync] question in sync?.showJoinQuestion(question) }
+    // Agents' threads on the account's other Macs: a chat row each in the hub, with no folder,
+    // and gone with their pages when taken away there.
+    live.openAgentThread = { [weak self] thread in self?.actions.openAgentThread(thread) }
+    live.deleteAgentThread = { [weak self] id in self?.actions.deleteAgentThread(id, retire: false) }
+    // One of this Mac's own threads archived or brought back on another Mac: as here (its run stopped, its pages
+    // unloaded), at the time it was there.
+    live.archiveAgentThread = { [weak self] id, at in
+      guard let self else { return }
+      if let at {
+        actions.archiveAgentThreads([id], announce: false)
+        library.updateAgentThread(id) { $0.archivedAt = at }
+      } else {
+        actions.unarchiveAgentThreads([id])
+      }
+    }
+    // Another Mac's words for an agent here (`AgentChatExtras`): refused in a build without agents.
+    live.onRemoteDewAgentQuestion = { [weak self] thread, event, still in
+      guard let self else { return AgentDeliveryResult(.refused, note: "Dew closed before Dew Agent was asked") }
+      guard let chat = AppExtras.appChat else {
+        return AgentDeliveryResult(.refused, note: "Dew Agent isn't available on \(backend.config.deviceName)")
+      }
+      return await chat.askFromAnotherMac(thread, event, still: still, in: self)
+    }
+    // Another Mac's reply to an outside agent's thread here: the thread's one path.
+    live.onRemoteOutsideReply = { thread, event, still in
+      await AppExtras.appChat?.outsideReplyFromAnotherMac(thread, event, still: still) ?? AgentDeliveryResult(.refused)
+    }
+    live.onRemoteAnswer = { _, event in
+      AppExtras.appChat?.answerFromAnotherMac(event) ?? AgentDeliveryResult(.refused)
+    }
     liveSync = live
     sync.live = live
     connectExtensionsToLiveSync()

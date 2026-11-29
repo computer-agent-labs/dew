@@ -292,7 +292,7 @@ extension UISuites {
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
       @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
         app.allWindows.map(\.modals).flatMap { presenter in  // every window's, the main one's included
-          presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+          presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
         }
       }
       @MainActor func answer(_ decision: PermissionDecision, remember: Bool) throws {

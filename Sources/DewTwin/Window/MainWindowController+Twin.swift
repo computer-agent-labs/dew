@@ -16,7 +16,7 @@ extension MainWindowController {
   }
 
   /// The window's content: the whole shell (`TwinRootView`).
-  static func makeRootView(app: AppState) -> NSView {
+  static func makeRootView(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) -> NSView {
     // The cards' shadow slices start drawing off the main thread now, before the shell is built (RenderBox's first
     // picture costs 110-320 ms; made ahead, the first layout finds them).
     TwinCardShadow.warmUpSlices()
@@ -27,7 +27,11 @@ extension MainWindowController {
     // Today's marks (only with DEW_LAUNCH_MARKS=1): the twin has no root value apart from its view, so the value
     // is "made" as the view starts and the view ("hosting") once it's made.
     LaunchMarks.mark("root.rootValueMade")
-    let root = TwinRootView(app: app)
+    // The needs-you cards' own layer, in the root, made on demand (`ensureOverlayLayer(.corner)`).
+    if makeCornerLayer == nil { makeCornerLayer = { root, _, _ in (root as? TwinRootView)?.installCornerLayer() } }
+    // Pages' permission cards and agents' boxes go to that layer, as in today's app.
+    ModalPresenter.hasCorner = true
+    let root = TwinRootView(app: app, initialSize: initialSize)
     LaunchMarks.mark("root.hostingMade")
     return root
   }

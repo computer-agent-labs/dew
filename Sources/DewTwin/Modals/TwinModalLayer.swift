@@ -483,9 +483,9 @@ final class TwinModalLayer: NSView {
       sideTip?.removeFromSuperview()
       let hint = wanted.model.hint
       card = TwinLazySearchSideTip(app: app, model: wanted.model, side: side == nil ? nil : .leading,
-                                   tipY: side?.tipY ?? Self.sideTipDefaultY) { [weak hints] in
+                                   tipY: side?.tipY ?? Self.sideTipDefaultY, gotIt: { [weak hints] in
         hints?.retireContextualTip(hint, mastered: false)
-      }
+      }, turnOffTips: { [weak hints, weak app] in hints?.turnOffTips(in: app) })
       addSubview(card)
       sideTip = card
     }

@@ -285,9 +285,8 @@ public enum HintEnding: String, Codable, Sendable {
   case gotIt
   /// "Later"
   case later
-  /// Faded with nobody touching it.
-  case timedOut
-  /// Taken down because a quiet moment began, or its control went away: nobody's choice.
+  /// Hidden because its moment passed (a quiet moment began, its control or window went away): nobody's choice. Hints
+  /// never time out.
   case withdrawn
 }
 

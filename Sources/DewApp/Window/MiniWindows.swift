@@ -570,8 +570,11 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     }
     window.delegate = self
     // Like the main window's: a question owns the keys until it is answered, even if Chromium refocuses the page.
+    // And, as the main window's, the page doesn't take the keys from the mini-window's own field (its address) while the
+    // engine activates it for Chromium (`BrowserEngine.holdsPageFocus`).
     window.acceptsResponder = { [weak self] responder in
-      guard let self, self.isPrompting, let view = responder as? NSView, let page = self.pageView else { return true }
+      guard let self, self.isPrompting || self.app.engine.holdsPageFocus, let view = responder as? NSView,
+            let page = self.pageView else { return true }
       return !view.isDescendant(of: page)
     }
     if deferSwiftUIChrome {
@@ -675,7 +678,9 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// covered by a prompt, modal, or workspace picker.
   var canShowOverlayTip: Bool {
     guard let tab else { return false }
-    return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList
+    // Nor while a card shows over the page's top right: one of its page's own or a needs-you card it shows, as the window draws its tip.
+    return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList && modals.corner.isEmpty
+      && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
   }
 
   var isShowingIntroTip: Bool { state.showsTip && canShowOverlayTip }
@@ -731,6 +736,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// this window's questions); the pop-up itself follows the page: to the main window when it shows the page there,
   /// else it stays open with the page, unseen, and shows again when the page does (`AppEffects.unseenPopup(of:)`).
   private func settlePagePrompts() {
+    // Closing instead: a running job's page's held kind goes back to the needs-you list unanswered.
+    if promptsHandOff == nil { app.services.needsYou.windowClosing(modals) }
     for modal in modals.take() {
       if let promptsHandOff {
         if case .confirmation = modal { continue }
@@ -741,6 +748,13 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
       } else {
         ModalPresenter.answerDefault(modal)
       }
+    }
+    // Back to its workspace unseen (the close light): its page questions don't wait at the top right of a window that
+    // shows another page. They are handled as at a pane leave: a running job's held kinds go back to the
+    // needs-you list, the rest are answered as a click beside them.
+    if let promptsHandOff, !handOffShowsPage, let id = tab?.id {
+      app.services.needsYou.holdQuestions(of: [id], from: promptsHandOff)
+      promptsHandOff.dismissQuestions(of: [id])
     }
   }
 

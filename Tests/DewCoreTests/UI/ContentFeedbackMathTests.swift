@@ -22,6 +22,134 @@ final class ContentFeedbackMathTests: XCTestCase {
 
   // MARK: Toast stack
 
+  func testToastPlacementKeepsClearOfComposers() {
+    let window = CGSize(width: 1710, height: 1004)
+    let height: CGFloat = 70
+    // No composer, or one beside the stack: where it always was.
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: height, avoiding: []), 0)
+    let beside = CGRect(x: 1300, y: 900, width: 360, height: 90)
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: height, avoiding: [beside]), 0)
+    XCTAssertEqual(ToastPlacement.cardsFrame(in: window, cardsHeight: height), CGRect(x: 680, y: 1004 - 13 - 70, width: 350, height: 70))
+    // The hub's composer at the bottom of its card (the squircle at x 677): the cards sit the usual gap above its top.
+    let composer = CGRect(x: 660, y: 890, width: 720, height: 96)
+    let lift = ToastPlacement.lift(in: window, cardsHeight: height, avoiding: [composer])
+    let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: height, lift: lift)
+    XCTAssertFalse(cards.intersects(composer))
+    XCTAssertEqual(cards.maxY, composer.minY - 13, accuracy: 1e-9)
+    // Taller (fanned out, Clear all) and two composers stacked: clear of both.
+    let above = CGRect(x: 700, y: 760, width: 300, height: 100)
+    let tall = ToastPlacement.cardsFrame(in: window, cardsHeight: 200,
+                                         lift: ToastPlacement.lift(in: window, cardsHeight: 200, avoiding: [composer, above]))
+    XCTAssertFalse(tall.intersects(composer) || tall.intersects(above))
+    // No toast: nothing to move.
+    XCTAssertEqual(ToastPlacement.lift(in: window, cardsHeight: 0, avoiding: [composer]), 0)
+  }
+
+  func testToastPlacementKeepsClearOfTheChipsWithTheComposer() {
+    let window = CGSize(width: 1710, height: 1004)
+    let composer = CGRect(x: 660, y: 890, width: 720, height: 96)
+    // Chips shown above it: one area with the composer (their union), the cards the usual gap above the chips' top.
+    let chips = CGRect(x: 660, y: 856, width: 520, height: 26)
+    let shown = ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: chips, group: "chat")])
+    XCTAssertEqual(shown, [composer.union(chips)])
+    let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: 70, lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: shown))
+    XCTAssertFalse(cards.intersects(composer) || cards.intersects(chips))
+    XCTAssertEqual(cards.maxY, chips.minY - 13, accuracy: 1e-9)
+    // No chips (gone, or nothing to show: an empty frame): the composer alone, as before.
+    let hidden = ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: .zero, group: "chat")])
+    XCTAssertEqual(hidden, [composer])
+    let alone = ToastPlacement.cardsFrame(in: window, cardsHeight: 70, lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: hidden))
+    XCTAssertEqual(alone.maxY, composer.minY - 13, accuracy: 1e-9)
+    // Another chat's composer (a split's side card): an area of its own.
+    let side = CGRect(x: 1300, y: 900, width: 360, height: 90)
+    XCTAssertEqual(ToastPlacement.areas([.init(frame: composer, group: "chat"), .init(frame: side, group: "side")]).count, 2)
+  }
+
+  func testToastPlacementCentresOnTheHubsComposer() {
+    // The hub: a sidebar on the left, so its composer's column is right of the window's middle. The cards centre on it,
+    // clear of it.
+    let window = CGSize(width: 1400, height: 900)
+    let composer = CGRect(x: 420, y: 790, width: 760, height: 96)
+    let hub = ToastPlacement.regions([.init(frame: composer, group: "chat", centres: true)])
+    let centre = ToastPlacement.centreX(in: window, areas: hub)
+    XCTAssertEqual(centre, composer.midX)
+    let cards = ToastPlacement.cardsFrame(in: window, cardsHeight: 70,
+                                          lift: ToastPlacement.lift(in: window, cardsHeight: 70, avoiding: hub.map(\.frame), centreX: centre),
+                                          centreX: centre)
+    XCTAssertEqual(cards.midX, composer.midX, accuracy: 1e-9)
+    XCTAssertEqual(cards.maxY, composer.minY - 13, accuracy: 1e-9)
+    // A composer elsewhere (Dew Agent's side panel, a page's): the window's middle, as before.
+    XCTAssertNil(ToastPlacement.centreX(in: window, areas: ToastPlacement.regions([.init(frame: composer)])))
+    // Its chips in the same area centre it too; a composer at the window's edge keeps the cards inside it.
+    XCTAssertEqual(ToastPlacement.regions([.init(frame: composer, group: "chat"), .init(frame: composer, group: "chat", centres: true)]).first?.centres, true)
+    let edge = ToastPlacement.regions([.init(frame: CGRect(x: 1200, y: 790, width: 180, height: 96), centres: true)])
+    XCTAssertEqual(ToastPlacement.centreX(in: window, areas: edge), 1400 - 175 - 8)
+  }
+
+  func testNeedsYouCardsSitTopRightUnderTheTopBarAndClearOfComposers() {
+    // The column's top below the top bar, 12 inside the pages' trailing edge, 350 wide.
+    let window = CGSize(width: 1400, height: 900)
+    let topBar = CGRect(x: 0, y: 0, width: 1400, height: 44)
+    let pages = CGRect(x: 260, y: 44, width: 1132, height: 848)
+    let column = NeedsYouPlacement.column(window: window, topBar: topBar, pages: pages)
+    XCTAssertEqual(column, CGRect(x: 1392 - 12 - 350, y: 56, width: 350, height: 900 - 56 - 12))
+    // Nothing under it: down to the window's bottom inset.
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: []), column.height)
+    // The hub's composer under the column: the cards stop 8 above its top, and scroll inside past that.
+    let composer = CGRect(x: 420, y: 790, width: 1000, height: 96)
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [composer]), 790 - 8 - 56)
+    // A composer beside the column (Dew Agent's side panel on the left) or an empty frame changes nothing.
+    XCTAssertEqual(NeedsYouPlacement.height(in: column, avoiding: [CGRect(x: 260, y: 600, width: 300, height: 96), .zero]), column.height)
+    // A focus-mode window (no top bar): under the pages' own top.
+    XCTAssertEqual(NeedsYouPlacement.column(window: window, topBar: .zero, pages: CGRect(x: 8, y: 8, width: 1384, height: 884)).minY, 20)
+    // A mini-window: at its page's top right, 350 wide while the page has room, else its width less 24.
+    XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 600, height: 400)),
+                   CGRect(x: 600 - 12 - 350, y: 42, width: 350, height: 376))
+    XCTAssertEqual(NeedsYouPlacement.miniWindowColumn(page: CGRect(x: 0, y: 30, width: 300, height: 400)).width, 276)
+    // The light glass's tint turns toward cream only on a near-neutral background: the light theme's
+    // warm white turns, a Magic or coloured theme's tint keeps its hue.
+    XCTAssertEqual(NeedsYouPlacement.lightTintHueShift(on: RGBA(r: 1, g: 0.988, b: 0.980), 8), 8)
+    XCTAssertEqual(NeedsYouPlacement.lightTintHueShift(on: RGBA(r: 0.90, g: 0.94, b: 1), 8), 0)
+    // Opened past the room there is (G): clicks land only on what the column shows; a card scrolled out takes none, so
+    // a click below the clamped stack reaches the page.
+    let viewport = CGRect(x: 1030, y: 56, width: 350, height: 300)
+    let cards = [CGRect(x: 1030, y: 56, width: 350, height: 120), CGRect(x: 1030, y: 184, width: 350, height: 120),
+                 CGRect(x: 1030, y: 312, width: 350, height: 120), CGRect(x: 1030, y: 440, width: 350, height: 120)]
+    XCTAssertEqual(NeedsYouPlacement.visible(cards, in: viewport),
+                   [cards[0], cards[1], CGRect(x: 1030, y: 312, width: 350, height: 44)])
+  }
+
+  func testNeedsYouCardsMovedUnderThePointerWaitTheirGuardAgain() {
+    // A card's answers wait the double-click interval after it came up or moved, not only after it first did.
+    // A new one on top moves the rest down: every card restarts.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b"], to: ["c", "a", "b"]), ["c", "a", "b"])
+    // One gone from below: the ones above stay put and keep their guard's end.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["a", "b"]), [])
+    // Reordered: the two that swapped restart.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: ["a", "b", "c"], to: ["b", "a", "c"]), ["b", "a"])
+    // Shown somewhere new (another window's column, from nothing): all of them.
+    XCTAssertEqual(NeedsYouPlacement.moved(from: [], to: ["a", "b"]), ["a", "b"])
+    // Moved in place, on either axis (a resize slides the column sideways, a card above grew); not by layout rounding.
+    XCTAssertTrue(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 990, y: 56)))
+    XCTAssertTrue(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 1030, y: 90)))
+    XCTAssertFalse(NeedsYouPlacement.shifted(from: CGPoint(x: 1030, y: 56), to: CGPoint(x: 1030.4, y: 56.3)))
+  }
+
+  func testNeedsYouColumnShowsFewerCardsWhenTheirAnswersDontFit() {
+    // Every card keeps its answers; at most 3 show, fewer when they don't fit the room, and
+    // the rest wait behind "+N more" (36 tall with its gap).
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [120, 120, 120], total: 4, room: 600, moreRow: 36), 3)
+    // Three tall cards in 600: two, and "+2 more" under them.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [250, 250, 250], total: 4, room: 600, moreRow: 36), 2)
+    // The last one needs no "+N more" under it: three fit exactly.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [190, 190, 190], total: 3, room: 586, moreRow: 36), 3)
+    // One taller than the room still shows (it scrolls inside); none at all with nothing asking.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [900, 100], total: 2, room: 600, moreRow: 36), 1)
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [], total: 0, room: 600, moreRow: 36), 0)
+    // Not measured yet: drawn first, judged once measured.
+    XCTAssertEqual(NeedsYouPlacement.shownCount(heights: [250, nil, nil], total: 3, room: 600, moreRow: 36), 3)
+  }
+
   func testToastDepthAtRest() {
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
     XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)
@@ -110,5 +238,23 @@ final class ContentFeedbackMathTests: XCTestCase {
     XCTAssertEqual(PromptCopy.appName(displayName: nil, bundleURL: URL(fileURLWithPath: "/Applications/Slack.app")), "Slack")
     XCTAssertEqual(PromptCopy.appName(displayName: "", bundleURL: URL(fileURLWithPath: "/Applications/Slack.app")), "Slack")
     XCTAssertNil(PromptCopy.appName(displayName: nil, bundleURL: nil))
+  }
+
+  /// A corner card's way out and main answer share one width, 8 apart, filling the row ((328 - 8) / 2 = 160, lined up
+  /// with the text's edges); where two of the wider one's words
+  /// don't fit, the main answer keeps its words and the way out takes the rest; one alone is at least 128.
+  func testACornerCardsTwoAnswersShareOneWidth() {
+    let width = NeedsYouPlacement.width - 22
+    XCTAssertEqual(width, 328)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).decline, 160)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: width).main, 160)
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 80, main: 100, in: width).main, 160, "short answers fill the row too")
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: 300).main, 156, "never under the wider one's words")
+    let long = NeedsYouPlacement.pairWidths(decline: 93, main: 200, in: width)
+    XCTAssertEqual(long.main, 200, "a long main answer keeps its words")
+    XCTAssertEqual(long.decline, width - 200 - 8, "the way out takes the rest of the row")
+    XCTAssertEqual(NeedsYouPlacement.pairWidths(decline: nil, main: 90, in: width).main, 128)
+    let ideal = NeedsYouPlacement.pairWidths(decline: 93, main: 156, in: .infinity)
+    XCTAssertTrue(ideal.decline == 156 && ideal.main == 156, "asked for its ideal size: one width, nothing filled (\(ideal))")
   }
 }

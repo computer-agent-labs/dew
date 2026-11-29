@@ -16,7 +16,6 @@ struct MiniWindowRootView: View {
   var setFullScreen: (Bool) -> Void = { _ in }
   /// A question came up over the page (true) or the last one went away.
   var questionDidChange: (Bool) -> Void = { _ in }
-  @State private var searchTipHovered = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
@@ -194,6 +193,12 @@ struct MiniWindowRootView: View {
             .offset(x: pageFrame.minX, y: pageFrame.minY)
             .allowsHitTesting(commandModalShowing)
         }
+        // The page's own corner cards (a site's permission and co.), and needs-you cards while this is
+        // the key window: the main window's corner view at the page's top right, at most the page's width less 24.
+        let column = NeedsYouPlacement.miniWindowColumn(page: pageFrame)
+        NeedsYouCornerView(host: .miniWindow(tab.id), area: column, yields: pageQuestionShowing || commandModalShowing,
+                           width: column.width, presenter: modals)
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         // Old `ExternalTabWindowView`: toasts over the page while this is the key window (the main window hides its
         // own then), so "Copied link" and co. show where the click was.
         ToastStackView()
@@ -206,6 +211,7 @@ struct MiniWindowRootView: View {
         // question over the page is gone: it would cover the card's ✓ / pop out / send to side.
         // Uses the same observable visibility rule as `MiniWindowController.canShowOverlayTip`.
         let canShowTip = tab.liveState.miniWindowOnScreen && !fullscreen && !pageQuestionShowing && !commandModalShowing && !window.showWorkspaceList
+          && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty && modals.corner.isEmpty
         if window.showsTip, canShowTip {
           MiniWindowExternalTip(tab: tab) { window.showsTip = false }
             .frame(width: proxy.size.width - 10, alignment: .trailing)
@@ -213,23 +219,21 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
         } else if window.offersSearchTip, canShowTip, !app.effects.miniWindows.hasActiveIntroTip,
                   let tip = app.hints?.miniWindowSearchTip() {
+          // It never times out (2026-11-27): it stays until its ✓, Turn off tips, or the mini window goes.
           SidebarTipCardView(model: tip, gotIt: {
             window.offersSearchTip = false
             app.hints?.retireContextualTip(.lazyAnywhere, mastered: false)
-          }, onHover: { searchTipHovered = $0 })
+          }, turnOffTips: { app.hints?.turnOffTips(in: app) })
             .frame(width: 264)
             .shadow(color: Color.black.opacity(0.22), radius: 14, y: 6)
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .transition(.opacity)
-            // Auto-fade untouched after 6 s (matching sidebar footer strips), pausing while hovered or under VoiceOver.
-            .task(id: searchTipHovered) {
-              guard !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-              try? await Task.sleep(for: .seconds(6))
-              guard !Task.isCancelled, !searchTipHovered, !NSWorkspace.shared.isVoiceOverEnabled else { return }
-              window.offersSearchTip = false
-            }
         }
+      }
+      .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
+      .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [app, tab] frames in
+        MainActor.assumeIsolated { app.services.needsYou.cardFrames[.miniWindow(tab.id)] = frames.visible }
       }
       // Mission Control is open: the whole window lightly blurred under the overlay's card.
       .overlay { MissionControlBlurLayer { window.missionControlBlur } }

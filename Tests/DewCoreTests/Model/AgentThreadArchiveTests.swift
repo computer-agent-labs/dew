@@ -221,6 +221,12 @@ final class AgentThreadArchiveTests: XCTestCase {
     let (byHand, _) = try empty()
     actions.archiveAgentThreads([byHand.id])
     XCTAssertNil(library.agentThread(byHand.id), "archived by hand: deleted")
+    // Another Mac's empty thread is archived here, never deleted: a delete would retire it for the whole account.
+    var remote = AgentThread(sourceWorkspaceID: nil, sourceProfileID: BrowserProfile.personalID, surface: .hub, createdAt: t0)
+    remote.isRemote = true
+    XCTAssertNotNil(actions.openAgentThread(remote))
+    actions.archiveAgentThreads([remote.id])
+    XCTAssertNotNil(library.agentThread(remote.id)?.archivedAt, "another Mac's: archived, not deleted")
 
     let (swept, _) = try empty()
     let (named, _) = try empty()
@@ -422,7 +428,7 @@ final class AgentThreadArchiveTests: XCTestCase {
   func testRelaunchLeavesInterruptedThreadsInert() throws {
     let (thread, _) = try kept(state: .needsYou)
     XCTAssertNotNil(library.agentThread(thread.id)?.pendingRequest)
-    library.settleInterruptedAgentThreads()
+    library.settleInterruptedAgentThreads(dewAgentRecovers: true)  // as Dew's own build, which recovers Dew Agent's runs
     let settled = try XCTUnwrap(library.agentThread(thread.id))
     XCTAssertEqual(settled.state, .idle)
     XCTAssertNil(settled.runID)

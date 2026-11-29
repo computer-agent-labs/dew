@@ -48,6 +48,10 @@ struct AdvancedPreferencesView: View {
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: hardwareAV1, isOn: pref(.preferHardwareVideoOnYouTube))
           .uiAnchor("settings.hardware-video-on-youtube")
+        SettingsToggle("Preload top sites while typing",
+                       subtitle: "Starts loading your top match in Lazy Search before you press Return. Off in private browsing.",
+                       isOn: pref(.preloadTopSites))
+          .uiAnchor("settings.preload-top-sites")
       }
       SettingsGroup("Experimental") {
         // Only for the accounts with its flag (`DewFlag.classicSidebar`).

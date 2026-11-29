@@ -92,6 +92,11 @@ extension AppDelegate {
       return
     }
     app.backend = backend
+    // This Mac's own threads' replies cut off mid-send at the last quit, now that it's known which Mac this is.
+    app.library.settleInterruptedReplies(thisMac: backend.config.deviceID)
+    // The private side's settings on the open account (Dew Agent coordinating the person's agents), sealed as below.
+    let launchOptions = options
+    AppExtras.backendWiring?.backendMade(backend, app: app) { Self.sealStore(options: launchOptions, name: $0) }
     backend.dewAgentSettings.installAutoModeSeal(DewAgentAutoModeSeal(store: Self.autoModeSealStore(options: options)))
     // Auto mode allowing sign-ins: the Mac's setting, as auto mode is, sealed with its own token.
     DewAgentSignInSettings.store = app.machineDefaults
@@ -125,7 +130,12 @@ extension AppDelegate {
     // Dev copies and test runs don't offer it: it would copy the Mac's real SigmaOS data into their profile.
     backend.offersSigmaOSData = options.offersSigmaOSData
     backend.sigmaOSDataImported = { [weak app] in app?.hasImportedSigmaOSData ?? false }
-    backend.importSigmaOSData = { [weak app] in if let app { LegacyImportFlow.run(app: app) } }
+    backend.sigmaOSLoginsImported = { [weak app] in app?.hasImportedSigmaOSLogins ?? false }
+    backend.importSigmaOSData = { [weak app] in if let app { await LegacyImportFlow.importData(app: app) } }
+    backend.allowReadingSigmaOS = { [weak app] in
+      guard let app else { return false }
+      return await LegacyImportFlow.allowReadingForBringOver(app: app)
+    }
     backend.account.onSignInSettled = { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     var askedForName = false
     backend.account.onMissingName = { [weak env] in
@@ -142,12 +152,18 @@ extension AppDelegate {
       }
       return true
     }
+    app.runtime.isInterceptedURL = { [weak app] url in
+      guard let apiBase = app?.backend?.config.apiBase else { return false }
+      return DewMagicLink.parse(url, apiBase: apiBase) != nil
+    }
     // Dew Agent's features on this backend (rewording, Rename downloads, the chat, Tidy) and billing's pages.
     AppExtras.backendWiring?.backendWired(backend, app: app, env: env)
     app.runtime.profilePhoto = (isAvailable: { [weak backend] in backend?.account.isSignedIn == true },
                                 set: { [weak backend] url in Task { await backend?.setProfilePhoto(url) } })
     // Install before sync so returning accounts leave setup before any cloud-session prompt is presented.
-    backend.account.onUserRefreshed = { [weak app, weak backend] _, afterSignIn in
+    backend.account.onUserRefreshed = { [weak app, weak backend] user, afterSignIn in
+      // The server's update channel, for a Mac where nobody chose Nightly updates themselves (app-wide, not per profile).
+      if NightlyUpdates.isAvailable() { NightlyUpdates.applyServerChannel(user.updateChannel) }
       // Just signed in: that account's reports (and nothing from the one before).
       if afterSignIn, let backend { backend.reports.clear(); Task { await backend.reports.refresh() } }
       app?.reconcileAccountOnboarding()
