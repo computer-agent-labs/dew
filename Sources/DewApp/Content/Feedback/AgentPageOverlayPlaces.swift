@@ -44,9 +44,14 @@ enum AgentEdgeLabel {
     }
     // Up to where the title starts, clear of it.
     let lower = card.minX + 12
-    let upper = min(card.maxX - 12, (titleGap?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
-    guard upper - lower >= compactWidth else { return nil }
-    return lower...upper
+    let edgeEnd = min(card.maxX - 12, lower + leftEndWidth)
+    let upper = (titleGap?.upperBound).map { min(card.maxX - 12, $0 - 6) } ?? edgeEnd
+    if upper - lower >= compactWidth { return lower...upper }
+    // No room clear of the title (a narrow card, the split screen's side card): still on the edge, whole, over the row's
+    // left end, its controls and the title's start. It
+    // sits across the edge, above the title's text.
+    guard edgeEnd - lower >= compactWidth else { return nil }
+    return lower...edgeEnd
   }
 
   /// How much of the edge's left end the label may take when the title row has no room and its title isn't measured.
