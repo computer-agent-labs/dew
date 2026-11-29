@@ -325,6 +325,33 @@ final class SelfTestSuites: E2ESuiteProvider {
         }
       }
 
+      // A 2x pixel run's window goes on a Retina screen the run makes (`PixelScreen.moveToTwoX`). Background mode keeps
+      // every window on its test desktop, on the 1x main display, and moved it back there about a second later: the suites
+      // captured at 1x then and passed, the pictures filed as 2x. Now a background run's 2x tests end ENV and keep no
+      // picture. Here a 2x test of its own (a context of its own, so this one isn't ENV) moves a window and captures it.
+      s.test("background: a 2x test ends ENV, its picture not kept (background windows stay at 1x)", requires: [.captures]) { ctx in
+        guard E2EBackground.enabled, E2EBackground.spaceID != nil else {
+          try ctx.skip("only a background run with a test desktop keeps windows at 1x")
+        }
+        guard PixelScreen.wantsTwoX else { try ctx.skip("a 2x run's check (DEW_E2E_PIXEL_2X=1)") }
+        let w = try await ctx.testWindow("retina", size: NSSize(width: 400, height: 300), foreground: false)
+        let inner = E2EContext(runner: ctx.runner, suiteContext: ctx.suiteContext, test: "\(ctx.test) (its 2x test)")
+        var moveBlocked: String?
+        do { try await PixelScreen.moveToTwoX(w, inner) } catch let e as E2EEnvBlocked { moveBlocked = e.description }
+        await ctx.sleep(2)   // a window put on another screen went back about a second in
+        let name = "pixel/selftest/two-x"
+        inner.capture(w, name)   // as a suite that places its own window and captures it
+        ctx.log("its 2x test: move \(moveBlocked ?? "held"), then \(inner.environmentBlock ?? "not blocked"); window "
+                + PixelScreen.describe(w))
+        let reason = "the 2x screen can't hold in a background run"
+        ctx.expect(moveBlocked?.contains(reason) == true, "the move to 2x ends the 2x test ENV", moveBlocked ?? "no ENV")
+        ctx.expect(inner.environmentBlock?.contains(reason) == true, "a capture ends the 2x test ENV",
+                   inner.environmentBlock ?? "no ENV")
+        let picture = inner.artifactDirectory.appendingPathComponent(E2EContext.slug(name) + ".png")
+        ctx.expect(!FileManager.default.fileExists(atPath: picture.path), "its picture, taken at 1x, isn't kept",
+                   picture.lastPathComponent)
+      }
+
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in
         let w = try await ctx.testWindow("timing")
         let timer = E2EFrameTimer()

@@ -254,6 +254,12 @@ final class E2ERunner {
     case .threw(let e as E2EFailure): status = .failed; reason = e.description
     case .threw(let e): status = .error; reason = "\(type(of: e)): \(e)"
     }
+    // Captures that stopped being what they claim (a 2x pixel run's window back at 1x, `PixelScreen.grabbed`): neither a
+    // pass nor a failure on them says anything about the app.
+    if let why = ctx.environmentBlock, [.passed, .failed, .error].contains(status) {
+      status = .envBlocked
+      reason = why
+    }
     if status == .failed && reason == nil { reason = ctx.assertions.first { !$0.passed }.map { $0.description + ($0.detail.map { " — \($0)" } ?? "") } }
     // A test that fails on purpose (the runner's own checks): its failure is the pass.
     if test.expectsFailure {

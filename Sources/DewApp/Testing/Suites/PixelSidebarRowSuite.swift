@@ -88,7 +88,7 @@ enum PixelSidebarRow {
       w.setContentSize(previousSize)
       if let start { app.actions.goToWorkspace(start) }
     }
-    await PixelScreen.moveToTwoX(w, ctx)
+    try await PixelScreen.moveToTwoX(w, ctx)
     ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(contentSize)
     app.layout.leftPanelWidth = sidebarWidth
@@ -151,6 +151,7 @@ enum PixelSidebarRow {
   @discardableResult
   static func write(_ ctx: E2EContext, _ image: CGImage, _ path: String, context: Bool = false) -> URL? {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { return nil }
+    guard ctx.environmentBlock == nil else { ctx.log("pixel \(path): not kept (ENV)"); return nil }
     let root = ctx.runner.outputDirectory.appendingPathComponent("artifacts", isDirectory: true)
       .appendingPathComponent(context ? "pixel-context" : "pixel", isDirectory: true)
       .appendingPathComponent(area, isDirectory: true)

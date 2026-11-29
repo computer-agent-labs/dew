@@ -54,10 +54,33 @@ enum PixelScreen {
   static let wantsTwoX = ProcessInfo.processInfo.environment["DEW_E2E_PIXEL_2X"] == "1"
   private static var retina: E2EVirtualDisplay?
 
-  /// In a 2x run, the Retina screen (made once, kept for the run), once AppKit lists it; nil otherwise.
+  /// The test that asked for the 2x screen (`twoX`). Its captures claim 2x, so each grab of a window's pixels in it is
+  /// checked (`grabbed`): a window not at backing scale 2 ends the test ENV, and it keeps no pictures from then on
+  /// (`E2EContext.blockEnvironment`), never a pass or a failure on 1x pixels filed as 2x: a background run can move
+  /// the window back to its 1x desktop a second after the move.
+  private static weak var asking: E2EContext?
+  private static var lastLine: String?
+
+  /// In a 2x run, the Retina screen (made once, kept for the run), once AppKit lists it; nil otherwise. In a 2x run the
+  /// calling test's grabs claim 2x from here on, with or without the screen (`grabbed`).
   static func twoX(_ ctx: E2EContext) async -> NSScreen? {
     guard wantsTwoX else { return nil }
-    if retina == nil { retina = E2EVirtualDisplay(width: 1600, height: 1000, name: "Dew pixel 2x", hiDPI: true) }
+    asking = ctx
+    // A hidden-display run stops at any change to the display list: no Retina screen there, so 2x tests end ENV.
+    if E2EHiddenDisplay.current != nil {
+      ctx.log("pixel 2x: no Retina screen in a hidden-display run")
+      return nil
+    }
+    // A background run keeps every window on its test desktop, a desktop no screen shows on the 1x main display, and moves
+    // one put on another screen back there about a second later: no Retina screen there, so its 2x tests end ENV (2x needs
+    // a foreground run until the hosts have a 2x screen with a hidden desktop of its own).
+    if backgroundKeepsOneScale {
+      ctx.log("pixel 2x: no Retina screen in a background run (its windows stay on the 1x test desktop)")
+      return nil
+    }
+    if retina == nil {
+      retina = E2EVirtualDisplay.firstFree(2...9, width: 1600, height: 1000, name: "Dew pixel 2x", hiDPI: true)
+    }
     guard retina != nil else {
       ctx.log("pixel 2x: macOS made no Retina display (CGVirtualDisplay); capturing on the window's own screen")
       return nil
@@ -69,12 +92,54 @@ enum PixelScreen {
 
   /// In a 2x run, `w` moved onto the Retina screen (its top left 8 pt into `area`, its size kept), so the suite's own
   /// placing and sizing after it happen there; nothing otherwise. The shell, top bar and sidebar suites call it first.
-  static func moveToTwoX(_ w: NSWindow, _ ctx: E2EContext) async {
-    guard let screen = await twoX(ctx) else { return }
-    let v = area(screen)
-    w.setFrameOrigin(NSPoint(x: v.minX + 8, y: v.maxY - w.frame.height - 8))
-    try? await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.screen == screen && w.backingScaleFactor == 2 }
-    ctx.log("pixel 2x: window \(NSStringFromRect(w.frame)) at \(w.backingScaleFactor)x")
+  /// Throws ENV when the window isn't there at 2x (no Retina screen); one put back later is caught at its next grab.
+  static func moveToTwoX(_ w: NSWindow, _ ctx: E2EContext) async throws {
+    guard wantsTwoX else { return }
+    if let screen = await twoX(ctx) {
+      let v = area(screen)
+      w.setFrameOrigin(NSPoint(x: v.minX + 8, y: v.maxY - w.frame.height - 8))
+      try? await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.screen == screen && w.backingScaleFactor == 2 }
+    }
+    ctx.log("pixel 2x: window \(NSStringFromRect(w.frame)) \(describe(w))")
+    if let problem = problem(w) { try ctx.envBlocked(problem + " (after the move)") }
+  }
+
+  /// A grab of `w`'s pixels for `name` (`ctx.capture`, `E2ESettledCapture`, motion frames, `image`) in the test that
+  /// asked for the 2x screen: logged with its scale (`pixel 2x: <name>: at 2.0x on Dew pixel 2x`; a repeat of the same
+  /// line once), and at 1x the test ends ENV. Popovers, tooltips and child windows grabbed on their own count as the
+  /// main window does.
+  static func grabbed(_ w: NSWindow, _ name: String? = nil) {
+    guard wantsTwoX, let ctx = asking else { return }
+    let line = "pixel 2x: \(name ?? "grab of \(type(of: w))"): \(describe(w))"
+    if line != lastLine { ctx.log(line) }
+    lastLine = line
+    if let problem = problem(w) { ctx.blockEnvironment(problem + " (\(name ?? "grabbed"))") }
+  }
+
+  /// `w`'s own pixels (`E2ECapture.windowImage`), checked as a 2x grab (`grabbed`).
+  static func image(_ w: NSWindow, _ name: String? = nil) -> CGImage? {
+    grabbed(w, name)
+    return E2ECapture.windowImage(w)
+  }
+
+  /// Where `w` is and at what scale, as the checks log it: `at 2.0x on Dew pixel 2x`.
+  static func describe(_ w: NSWindow) -> String {
+    String(format: "at %.1fx on %@", w.backingScaleFactor, w.screen?.localizedName ?? "no screen")
+  }
+
+  /// A background run with a test desktop: it keeps every window there, on the 1x main display.
+  static var backgroundKeepsOneScale: Bool { E2EBackground.enabled && E2EBackground.spaceID != nil }
+
+  /// Why `w` isn't a 2x capture (not at backing scale 2), or nil when it is.
+  static func problem(_ w: NSWindow) -> String? {
+    if w.backingScaleFactor != 2 {
+      let why = E2EHiddenDisplay.current != nil ? "no Retina screen in a hidden-display run"
+        : backgroundKeepsOneScale ? "the 2x screen can't hold in a background run (its windows stay on the 1x test desktop; 2x "
+          + "needs a foreground run)"
+        : retina == nil ? "macOS made no Retina screen" : "the 2x screen didn't hold"
+      return "\(why): window \(describe(w))"
+    }
+    return nil
   }
 }
 
@@ -107,7 +172,7 @@ enum PixelShell {
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
-    await PixelScreen.moveToTwoX(w, ctx)
+    try await PixelScreen.moveToTwoX(w, ctx)
     // The symbols' route in this launch (an A/A pass drew the twin's glyphs one way in one launch, another in the next).
     ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     ctx.onCleanup { app.colorScheme = rig.savedScheme }

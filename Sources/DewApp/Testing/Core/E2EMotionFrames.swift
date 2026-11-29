@@ -369,6 +369,8 @@ extension E2EContext {
   /// `image` (the window's, or `rect` of it) at `artifacts/<name>.png`.
   private func writeMotionFrame(_ image: CGImage, _ window: NSWindow, _ name: String, rect: NSRect?) -> Bool {
     if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { log("\(name): not kept (private run)"); return false }
+    PixelScreen.grabbed(window, name)   // a 2x test's frame is kept only at 2x
+    guard environmentBlock == nil else { log("\(name): not kept (ENV)"); return false }
     var out = image
     if let rect {
       guard let cut = image.cropping(to: E2EMotionFrames.pixels(of: rect, in: image, window)) else { log("\(name): no crop"); return false }

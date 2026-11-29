@@ -61,7 +61,7 @@ enum PixelTopBar {
     app.preferences.buttonLayout = .standard
     app.preferences.showURLInTitleBar = false
     app.colorScheme = .light
-    await PixelScreen.moveToTwoX(w, ctx)
+    try await PixelScreen.moveToTwoX(w, ctx)
     ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     w.setContentSize(size)
     let tree = try await ctx.workspace(d, "Pixel", tree: [("page", [])], urls: [url])
@@ -93,11 +93,11 @@ enum PixelTopBar {
   /// test Mac: no hover all run), so it steps off and on again, up to four times.
   static func hover(_ ctx: E2EContext, _ sc: Scene, _ id: String) async throws {
     let p = try center(ctx, id, in: sc.w)
-    let before = E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) }
+    let before = PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) }
     for attempt in 0..<4 {
       await E2EInput.hover(to: NSPoint(x: p.x + (attempt.isMultiple(of: 2) ? 0 : 1), y: p.y), in: sc.w)
       let changed = await ctx.poll(timeout: 1.5, interval: 0.1) {
-        E2ECapture.windowImage(sc.w).flatMap { E2ECapture.pngData($0) } != before
+        PixelScreen.image(sc.w).flatMap { E2ECapture.pngData($0) } != before
       }
       if changed { return }
       await park(sc)
@@ -120,7 +120,7 @@ enum PixelTopBar {
 
   /// `region` cropped from the window's own pixels, as PNG bytes.
   static func grab(_ sc: Scene, _ region: Region) -> (Data, Int, Int)? {
-    guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+    guard let image = PixelScreen.image(sc.w) else { return nil }
     let r = rect(region, sc)
     let scale = CGFloat(image.width) / sc.w.frame.width
     let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
@@ -146,7 +146,7 @@ enum PixelTopBar {
 
   /// Another of our windows (a popover's), whole, once it has settled (as `shot`).
   static func windowShot(_ ctx: E2EContext, _ window: NSWindow, _ name: String) async {
-    @MainActor func grab() -> Data? { E2ECapture.windowImage(window).flatMap { E2ECapture.pngData($0) } }
+    @MainActor func grab() -> Data? { PixelScreen.image(window).flatMap { E2ECapture.pngData($0) } }
     var last = grab()
     var settled = false
     for _ in 0..<20 {
@@ -170,7 +170,7 @@ enum PixelTopBar {
       let id = "topbar.focusMode"
       let frame = try ctx.unwrap(E2EViewFrames.frame(id, in: sc.w), id)
       @MainActor func button() -> Data? {
-        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        guard let image = PixelScreen.image(sc.w) else { return nil }
         let scale = CGFloat(image.width) / sc.w.frame.width
         let r = frame.insetBy(dx: -4, dy: -4)
         let crop = CGRect(x: r.minX * scale, y: (sc.w.frame.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale).integral
@@ -488,7 +488,7 @@ enum PixelTopBar {
       let field = try ctx.unwrap(E2EViewFrames.frame("buttonEditor.search", in: sc.w), "the search's frame")
       let area = field.insetBy(dx: -10, dy: -10)
       @MainActor func pixels() -> (CGImage, [UInt8])? {
-        guard let image = E2ECapture.windowImage(sc.w) else { return nil }
+        guard let image = PixelScreen.image(sc.w) else { return nil }
         let scale = CGFloat(image.width) / sc.w.frame.width
         let crop = CGRect(x: area.minX * scale, y: (sc.w.frame.height - area.maxY) * scale, width: area.width * scale,
                           height: area.height * scale).integral
