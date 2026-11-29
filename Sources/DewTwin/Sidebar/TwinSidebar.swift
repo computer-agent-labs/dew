@@ -454,6 +454,9 @@ final class TwinSidebar: NSView {
     }
     TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: slide)
     columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
+    // Moved without a new size (hidden past the window's edge, shown again, or docked to floating at one width): no
+    // layout comes, so the sidebar's frame is reported here, as today's app's global frame follows its offset.
+    reportFrame()
     let radius = geometry.sidebarPanelCornerRadius
     panelBackground.isHidden = panel == nil
     panelShadow.isHidden = panel == nil

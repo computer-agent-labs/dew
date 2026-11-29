@@ -16,6 +16,17 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
         try workspaceRowOn(ctx, app)
         let row = try ctx.unwrap(app.workspaceRow, "row controller")
+        // Fewer than 6 workspaces (a test Mac's demo profile, not a real-profile snapshot): seeded with fixture pages, so
+        // main and a change compare on one host. Absolute numbers then aren't a real profile's.
+        let have = app.library.visibleWorkspacesInThisWindow.count
+        if have < 6 {
+          let url = try ctx.fixture("/theme/none.html")
+          for k in 0..<(6 - have) {
+            _ = try await ctx.workspace(d, "Swipe perf \(k)", tree: (0..<3).map { ("perf page \(k).\($0)", []) },
+                                        urls: Array(repeating: url, count: 3))
+          }
+          ctx.log("seeded \(6 - have) workspaces of 3 fixture pages (had \(have))")
+        }
         let list = app.library.visibleWorkspacesInThisWindow
         guard list.count >= 6 else { try ctx.skip("needs 6 workspaces in this window (has \(list.count))") }
         #if DEBUG

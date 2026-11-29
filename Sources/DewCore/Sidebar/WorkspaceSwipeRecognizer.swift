@@ -25,7 +25,8 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
     case consume
     /// Switch: +1 the next workspace, −1 the previous one (and the event is eaten).
     case commit(step: Int)
-    /// Locked sideways (with `nativeTracking`): AppKit's swipe tracker takes the gesture from this event on.
+    /// Locked sideways (with `nativeTracking`): the fluid swipe (`WorkspaceSwipeTracker`) takes the gesture from this
+    /// event on.
     case lock
   }
 
@@ -40,14 +41,16 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
   private var pathY: CGFloat = 0
   private var netX: CGFloat = 0
 
-  /// Lock and hand over (`Output.lock`) instead of switching at 44 pt: the fluid, Spaces-like swipe AppKit tracks
-  /// (`NSEvent.trackSwipeEvent`). Off: the threshold switch (the system's "Swipe between pages" off, Reduce Motion).
+  /// Lock and hand over (`Output.lock`) instead of switching at 44 pt: the fluid, Spaces-like swipe
+  /// (`WorkspaceSwipeTracker`). Off: the threshold switch (the system's "Swipe between pages" off, Reduce Motion).
   public var nativeTracking = false
 
   public init(nativeTracking: Bool = false) { self.nativeTracking = nativeTracking }
 
   /// A sideways gesture is being tracked or drained (the row stays out meanwhile).
   public var isTrackingHorizontal: Bool { state == .horizontal || state == .committed || state == .draining }
+  /// This gesture was decided vertical (a caught swipe is let go).
+  public var isVertical: Bool { state == .vertical }
 
   public mutating func reset() {
     state = .idle

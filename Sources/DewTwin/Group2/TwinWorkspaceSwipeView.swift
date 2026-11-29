@@ -258,6 +258,8 @@ final class TwinWorkspaceSwipeView: NSView {
 
   /// The current workspace's own preview is built, parked behind the real column (tests).
   var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
+  /// The workspace whose preview waits `k` columns from the current one (tests).
+  func debugPreviewID(at k: Int) -> UUID? { offsets.first { $0.value == k }?.key }
 
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
@@ -283,6 +285,9 @@ final class TwinWorkspaceSwipeView: NSView {
   func begin(previous: Workspace?, next: Workspace?) {
     warmup?.cancel()
     layoutSubtreeIfNeeded()
+    // The neighbours as of now: a swipe caught on its way switches workspace and begins again in the same turn, before
+    // the observation (`sync`) has caught up, which placed the old workspace's neighbours (Home where Reading belonged).
+    wanted = neighbours
     placePreviews()
     // The previews the swipe can bring on screen (every neighbour, and a landed one standing in) read what they show now
     // and observe while it runs (their draw-only rows wait off screen without observing), laid out before the
@@ -413,6 +418,8 @@ final class TwinWorkspaceSwipeView: NSView {
     CATransaction.commit()
     handingOff = false
     pending = [:]
+    // As in `begin`: a landing switched workspace this turn; the old neighbours flashed for a few frames before.
+    wanted = neighbours
     placePreviews()
     // Off screen again: their rows keep what they drew and stop observing, but a landed one standing in.
     for (id, preview) in previews where cover?.id != id { preview.rowsLive = false }

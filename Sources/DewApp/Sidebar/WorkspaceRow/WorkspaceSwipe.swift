@@ -469,6 +469,8 @@ final class WorkspaceSwipeView: NSView {
 
   /// The current workspace's own preview is built, parked behind the real column (tests).
   var currentPreviewBuilt: Bool { offsets.contains { $0.value == 0 && previews[$0.key] != nil } }
+  /// The workspace whose preview waits `k` columns from the current one (tests).
+  func debugPreviewID(at k: Int) -> UUID? { offsets.first { $0.value == k }?.key }
 
   /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
   var nextPreviewHasInk: Bool {
