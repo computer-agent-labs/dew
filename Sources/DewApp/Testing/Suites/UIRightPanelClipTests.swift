@@ -292,6 +292,42 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
     }
+    // The side card's page is kept while it slides out (`AppState.sideCardSliding`). A slide-out turned back (⌘→ closing,
+    // then opening again before it's gone) ends with the card shown and no "gone": a side page that left its workspace
+    // meanwhile is let go then, not kept in the side pane until something else refreshes it. Driven through the flag
+    // itself, as the side card's host sets it, so the card's own motion can't stand in for it.
+    s.test("right panel: a slide-out turned back lets go of a side page that left its workspace while the card slid",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      ctx.onCleanup { if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() } }
+      let t = try await ctx.workspace(d, "Turned back", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let workspace = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      let side = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["s"] }, "side page")
+      app.actions.toggleTabInSideView(side)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) { app.displayedSecondaryTab === side }
+      await ctx.sleep(0.8)   // the card landed, its slide over
+      try ctx.require(!app.sideCardSlidingOut, "no slide under way")
+
+      // The card starts sliding out; the side page leaves the workspace meanwhile: kept while the card slides.
+      app.sideCardSliding(out: true)
+      ctx.onCleanup { if app.sideCardSlidingOut { app.sideCardSliding(out: false, gone: true) } }
+      workspace.secondaryTab = nil
+      app.refreshDisplayedTabs(immediately: true)
+      ctx.expect(app.displayedSecondaryTab === side, "kept while the card slides out")
+      await ctx.sleep(0.5)   // the refreshes the change asks for, while it still slides
+      ctx.expect(app.displayedSecondaryTab === side, "still kept, still sliding")
+
+      // Turned back: the card is shown again, never gone past the edge.
+      app.sideCardSliding(out: false)
+      try await ctx.waitUntil("the side page let go", timeout: 2) { app.displayedSecondaryTab == nil }
+    }
+
     // ⌘→ over and over: a close pressed soon after the side card has landed slides it out, and the next open
     // brings it back. Each round: open, wait for the main card at its open place and the side card landed, wait 35 to
     // 160 ms, close, and check the main card gets back to its closed place and the side card past the window's edge.
