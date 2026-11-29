@@ -116,6 +116,93 @@ enum PageCards {
     }
   }
 
+  /// When each shown site question's card last came up or moved (`PageCardsLayerView`), by its id.
+  private static var placedAt: [String: TimeInterval] = [:]
+
+  /// `id`'s card came up or moved now: its answers wait a double-click interval again.
+  static func notePlaced(_ id: String) { placedAt[id] = ProcessInfo.processInfo.systemUptime }
+
+  /// These questions left every list (answered, ended): their placements go (`ModalPresenter`).
+  static func forgetPlaced(_ ids: some Sequence<String>) {
+    for id in ids { placedAt[id] = nil }
+  }
+
+  /// `id`'s answers wait still: its card came up on top of its list (`ModalPresenter`, any list: a page's, a window's, a
+  /// mini-window's) or moved less than a double-click interval ago. One not placed yet (not on top of a list) waits.
+  static func answerWaiting(_ id: String) -> Bool {
+    guard let at = placedAt[id] else { return true }
+    return ProcessInfo.processInfo.systemUptime - at < NSEvent.doubleClickInterval
+  }
+
+  /// One answer on a site question's card: its title, its role and what it does, and the lasting answers in its ⌄ (as
+  /// its cards at the window's top right have them, not a "Remember for this site" tick).
+  struct Answer {
+    let title: String
+    let role: ActionButtonRole
+    let action: @MainActor () -> Void
+    var more: [DewMenuItem] = []
+    var moreLabel = "More ways to allow"
+  }
+
+  /// The answers of a site's permission, camera / microphone or open-app question, main answer first, each one waiting
+  /// out the card's answer guard (`answerWaiting`: a row of a list opened before the card moved answers nothing), then
+  /// `done`. Don't allow asks again next visit, Never allow (its ⌄) is the lasting block; Allow once, with Always
+  /// allow in its ⌄; an engine that can't grant once: Not now and Always allow, no ⌄. Screen sharing: Don't allow and
+  /// Allow, neither kept. Opening another app: Cancel, and Open <App> with Always open <App> in its ⌄. Nil: another kind.
+  static func answers(for modal: ModalPresenter.Modal, done: @escaping () -> Void) -> [Answer]? {
+    let id = modal.id
+    // The card's own dismissal, run on the main actor with the answer.
+    nonisolated(unsafe) let done = done
+    func act(_ body: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+      {
+        guard !answerWaiting(id) else { return }
+        body()
+        done()
+      }
+    }
+    func row(_ title: String, checked: Bool, _ body: @escaping @MainActor () -> Void) -> DewMenuItem {
+      DewMenuItem.button(title, image: checked ? nil : NSImage(size: NSSize(width: 16, height: 16)), checked: checked, action: act(body))
+    }
+    /// Allow once ⌄ (Always allow) and Don't allow ⌄ (Never allow), for an engine that can grant once.
+    func once(allow: @escaping @MainActor (_ remember: Bool) -> Void, deny: @escaping @MainActor (_ remember: Bool) -> Void) -> [Answer] {
+      [Answer(title: "Allow once", role: .mainAction, action: act { allow(false) },
+              more: [row("Allow once", checked: true) { allow(false) }, .divider, row("Always allow", checked: false) { allow(true) }]),
+       Answer(title: "Don't allow", role: .cancelAction, action: act { deny(false) },
+              more: [row("Never allow", checked: false) { deny(true) }], moreLabel: "More ways to refuse")]
+    }
+    switch modal {
+    case .permission(let request, _):
+      if request.canAllowOnce {
+        return once(allow: { request.respond(.allow, remember: $0) }, deny: { request.respond(.deny, remember: $0) })
+      }
+      let copy = PromptCopy.permissionAnswers(canAllowOnce: false)
+      return [Answer(title: copy.allowTitle, role: .mainAction, action: act { request.respond(.allow, remember: copy.remember(allow: true, toggle: false)) }),
+              Answer(title: copy.refuseTitle, role: .cancelAction,
+                     action: act { request.respond(copy.refusal, remember: copy.remember(allow: false, toggle: false)) })]
+    case .mediaCapture(let request, _, let isPrivate):
+      if PromptCopy.isScreenShare(request.kinds) {
+        return [Answer(title: "Allow", role: .mainAction, action: act { request.respond(allowed: request.kinds, remember: false) }),
+                Answer(title: "Don't allow", role: .cancelAction, action: act { request.respond(allowed: [], remember: false) })]
+      }
+      if request.canAllowOnce {
+        return once(allow: { request.respond(allowed: request.kinds, remember: $0) }, deny: { request.respond(allowed: [], remember: $0) })
+      }
+      let copy = PromptCopy.mediaAnswers(screenShare: false, canAllowOnce: false, isPrivate: isPrivate)
+      return [Answer(title: copy.allowTitle, role: .mainAction,
+                     action: act { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: false)) }),
+              Answer(title: copy.refuseTitle, role: .cancelAction,
+                     action: act { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: false)) })]
+    case .externalProtocol(let request):
+      let name = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
+      return [Answer(title: "Open \(name)", role: .mainAction, action: act { request.respond(open: true, remember: false) },
+                     more: [row("Open \(name)", checked: true) { request.respond(open: true, remember: false) }, .divider,
+                            row("Always open \(name)", checked: false) { request.respond(open: true, remember: true) }]),
+              Answer(title: "Cancel", role: .cancelAction, action: act { request.respond(open: false, remember: false) })]
+    default:
+      return nil
+    }
+  }
+
   /// A page's card is up at `windowPoint` in `window` (its layer covers the page): hover stops there, as clicks do.
   static func covers(windowPoint: NSPoint, in window: NSWindow) -> Bool {
     layers.values.joined().contains { entry in
@@ -172,8 +259,8 @@ final class PageCardsLayerView: NSView {
   private weak var app: AppState?
   private var style: PageCardStyle = .pane
   private var keysBlocked = false
-  /// The card shown here and when it last came up or moved (`inAnswerGuard`).
-  private var placed: (id: String, at: TimeInterval)?
+  /// The card shown here when it last came up or moved (`inAnswerGuard`).
+  private var placedID: String?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -243,14 +330,15 @@ final class PageCardsLayerView: NSView {
   /// click of a double-click that asked, would answer it unseen (an Always allow too).
   var inAnswerGuard: Bool {
     guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current, PageCards.answerWaits(modal) else { return false }
-    guard let placed, placed.id == modal.id else { return true }
-    return ProcessInfo.processInfo.systemUptime - placed.at < NSEvent.doubleClickInterval
+    return placedID != modal.id || PageCards.answerWaiting(modal.id)
   }
 
   /// Its card came up, changed or moved: the answer guard starts again.
   private func notePlaced(moved: Bool) {
-    guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current else { placed = nil; return }
-    if moved || placed?.id != modal.id { placed = (modal.id, ProcessInfo.processInfo.systemUptime) }
+    guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current else { placedID = nil; return }
+    guard moved || placedID != modal.id else { return }
+    placedID = modal.id
+    PageCards.notePlaced(modal.id)
   }
 
   override func setFrameSize(_ newSize: NSSize) {

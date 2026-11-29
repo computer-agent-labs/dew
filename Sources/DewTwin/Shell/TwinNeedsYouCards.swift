@@ -876,7 +876,7 @@ enum TwinCornerAnswers {
     case .mediaCapture(let request, _, let isPrivate):
       // The centred camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
       if let note = TwinMediaNote.note(for: request, screenShare: false) {
-        let view = TwinPermissionRows(rows: [], remember: false, note: note, bodyInk: NeedsYouCornerLook.ink(TwinPaletteColors(app.palette)).body)
+        let view = TwinPermissionRows(rows: [], note: note, bodyInk: NeedsYouCornerLook.ink(TwinPaletteColors(app.palette)).body)
         parts.append(TwinCornerBox(view) { [weak view] width in view?.height(width: width) ?? 0 })
       }
       if request.canAllowOnce {

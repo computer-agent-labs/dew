@@ -574,7 +574,7 @@ final class TwinExtensionPermissionsPrompt: TwinExtensionIconCard {
       },
       TwinPromptCard.Button(title: "Not now", role: .cancelAction) { [weak system] in system?.answerNewPermissions(extensionID, allow: false) },
     ]
-    let rows: NSView? = permissions.isEmpty ? nil : TwinPermissionRows(rows: TwinExtensionPromptRows.rows(permissions), remember: false, note: nil)
+    let rows: NSView? = permissions.isEmpty ? nil : TwinPermissionRows(rows: TwinExtensionPromptRows.rows(permissions), note: nil)
     if let rows { E2EViewFramesTwin.tag(rows, "extension.permissionsPrompt.list") }
     super.init(card: { icon in
       TwinPromptCard(app: app, title: "\(name) is off", iconSpec: icon,
@@ -609,7 +609,7 @@ final class TwinExtensionRequestPrompt: TwinExtensionIconCard {
     let rows: NSView? = request.lines.isEmpty ? nil
       : TwinPermissionRows(rows: permissions ? TwinExtensionPromptRows.rows(request.lines)
                                              : request.lines.map { PromptCopy.Row(icon: "puzzlepiece.extension", label: $0) },
-                           remember: false, note: nil)
+                           note: nil)
     // An import's "asks for more" (not installed yet) brings its icon and its own line.
     super.init(card: { icon in
       TwinPromptCard(app: app, title: permissions ? "\(name) asks for more" : "Remove \(name)?", iconSpec: icon,

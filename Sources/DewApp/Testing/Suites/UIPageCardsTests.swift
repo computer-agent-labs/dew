@@ -120,9 +120,8 @@ extension UISuites {
 
       try await ctx.step("the side pane at its narrowest: the side page's question fits it") {
         let pane = try await narrowSide()
-        // Location: Chrome can allow it once, so Allow / Don't allow (`PromptCopy.permissionAnswers`).
-        let answers = PromptCopy.permissionAnswers(canAllowOnce: true)
-        try expectInside(pane, "question", buttons: [answers.allowTitle, answers.refuseTitle])
+        // Location: Chrome can allow it once, so Allow once / Don't allow, each with its ⌄ (`PageCards.answers`).
+        try expectInside(pane, "question", buttons: ["Allow once", "Don't allow"])
         ctx.capture(w, "split-narrowest-question-side")
         app.rightPanel.width = width
         try await ctx.waitUntil("the side pane is back to its width", timeout: 4) {

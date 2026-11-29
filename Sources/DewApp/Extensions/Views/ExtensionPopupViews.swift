@@ -552,7 +552,7 @@ struct ExtensionPermissionsPromptView: View {
                      text: permissions.isEmpty ? "Its update asks for new permissions." : "Its update asks to:", buttons: buttons,
                      contentSpacing: permissions.isEmpty ? nil : 12) {
       if !permissions.isEmpty {
-        PermissionRowsView(rows: ExtensionPromptLayout.rows(permissions), remember: nil)
+        PermissionRowsView(rows: ExtensionPromptLayout.rows(permissions))
           .e2eFrame("extension.permissionsPrompt.list")
       }
     }
@@ -590,8 +590,7 @@ struct ExtensionRequestPromptView: View {
                      buttons: buttons, contentSpacing: request.lines.isEmpty ? nil : 12) {
       if !request.lines.isEmpty {
         PermissionRowsView(rows: permissions ? ExtensionPromptLayout.rows(request.lines)
-                                             : request.lines.map { PromptCopy.Row(icon: "puzzlepiece.extension", label: $0) },
-                           remember: nil)
+                                             : request.lines.map { PromptCopy.Row(icon: "puzzlepiece.extension", label: $0) })
       }
     }
     .modalKeyHandling(buttons)

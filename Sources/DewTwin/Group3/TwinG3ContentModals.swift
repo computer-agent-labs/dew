@@ -98,29 +98,18 @@ final class TwinHTTPAuthModal: TwinG3Modal {
   }
 }
 
-/// `ExternalProtocolModalView`: "Open <app>?" with the app the link opens in, and "Always allow opening <app>" (a check
-/// box 10 pt down, centred); Go! / Cancel.
+/// `ExternalProtocolModalView`: "Open <app>?" with the app the link opens in; the page cards' shared answers
+/// (`PageCards.answers`): Cancel, and Open <App> with Always open <App> in its ⌄.
 @MainActor
 final class TwinExternalProtocolModal: TwinG3Modal {
   private let card: TwinPromptCard
-  private let toggle: NSButton
 
   init(app: AppState, request: any ExternalProtocolRequest, onDismiss: @escaping () -> Void) {
     let appName = PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
-    let toggle = TwinCheckbox(title: "Always allow opening \(appName)")
-    toggle.font = .systemFont(ofSize: 13)
-    E2EViewFramesTwin.tag(toggle, "modal.externalProtocol.remember")
-    self.toggle = toggle
-    let padded = TwinG3Padded(toggle, top: 10)
-    let respond = { (open: Bool) in
-      request.respond(open: open, remember: toggle.state == .on)
-      onDismiss()
-    }
     card = TwinPromptCard(app: app, title: "Open \(appName)?", icon: "arrow.up.forward.app.fill",
                           text: "Do you want to allow this page to open “\(appName)”?",
-                          buttons: [TwinPromptCard.Button(title: "Go!", role: .mainAction) { respond(true) },
-                                    TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }],
-                          content: padded, identifier: "modal.externalProtocol")
+                          buttons: (PageCards.answers(for: .externalProtocol(request), done: onDismiss) ?? []).map(\.button),
+                          identifier: "modal.externalProtocol")
     card.handsIdentifier = true
     super.init(frame: .zero)
     addSubview(card)
@@ -134,36 +123,6 @@ final class TwinExternalProtocolModal: TwinG3Modal {
   override func layout() {
     super.layout()
     card.frame = bounds
-  }
-}
-
-/// A view centred at its own size, `top` points down (SwiftUI's `.padding(.top, _)` in a centring stack).
-@MainActor
-final class TwinG3Padded: NSView {
-  private let inner: NSView
-  private let top: CGFloat
-
-  init(_ inner: NSView, top: CGFloat) {
-    self.inner = inner
-    self.top = top
-    super.init(frame: .zero)
-    addSubview(inner)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  override var fittingSize: NSSize {
-    let s = inner.fittingSize
-    return NSSize(width: s.width, height: top + s.height)
-  }
-
-  override func layout() {
-    super.layout()
-    let s = inner.fittingSize
-    inner.frame = CGRect(x: ((bounds.width - s.width) / 2).rounded(), y: top, width: min(s.width, bounds.width), height: s.height)
   }
 }
 

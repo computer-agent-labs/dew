@@ -42,36 +42,23 @@ struct HTTPAuthModalView: View {
 }
 
 /// A page wants to open a non-http(s) URL in another app: "Open <app>?", resolved
-/// via `NSWorkspace.shared.urlForApplication(toOpen:)`, with an "always allow" toggle.
+/// via `NSWorkspace.shared.urlForApplication(toOpen:)`, with main's answers (`PageCards.answers`): Cancel, and
+/// Open <App> with Always open <App> in its ⌄.
 struct ExternalProtocolModalView: View {
   let request: any ExternalProtocolRequest
   let onDismiss: () -> Void
 
-  @State private var remember = false
-
-  private var resolvedAppURL: URL? { NSWorkspace.shared.urlForApplication(toOpen: request.url) }
-
   private var appName: String {
-    PromptCopy.appName(at: resolvedAppURL) ?? "another app"
-  }
-
-  private func respond(open: Bool) {
-    request.respond(open: open, remember: remember)
-    onDismiss()
+    PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
   }
 
   private var buttons: [ContentModalButton] {
-    [ContentModalButton(title: "Go!", role: .mainAction) { respond(open: true) },
-     ContentModalButton(title: "Cancel", role: .cancelAction) { respond(open: false) }]
+    (PageCards.answers(for: .externalProtocol(request), done: onDismiss) ?? []).map(\.button)
   }
 
   var body: some View {
     ContentModalCard(title: "Open \(appName)?", icon: .icon("arrow.up.forward.app.fill"),
-                     text: "Do you want to allow this page to open “\(appName)”?", buttons: buttons) {
-      Toggle("Always allow opening \(appName)", isOn: $remember)
-        .padding(.top, 10)
-        .e2eFrame("modal.externalProtocol.remember")
-    }
+                     text: "Do you want to allow this page to open “\(appName)”?", buttons: buttons) { EmptyView() }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.externalProtocol")
   }

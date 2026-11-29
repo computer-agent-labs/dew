@@ -83,8 +83,35 @@ final class ModalPresenter {
   private(set) var all: [Modal] = [] {
     didSet {
       centredChanged()
+      // A question no list holds any more (answered, ended): its placement goes. One that moved to another list keeps
+      // it, whichever side of the move came first.
+      let gone = oldValue.map(\.id).filter { id in !Self.anyHolds(id) }
+      if !gone.isEmpty { PageCards.forgetPlaced(gone) }
+      notePlacedOnTop()
       onStackChange?()
     }
+  }
+  /// Every list alive (a window's, a page's, a mini-window's, the needs-you holder): `anyHolds`.
+  private static let live = NSHashTable<ModalPresenter>.weakObjects()
+
+  init() { Self.live.add(self) }
+
+  /// Some list holds the question `id`.
+  private static func anyHolds(_ id: String) -> Bool {
+    live.allObjects.contains { list in list.all.contains { $0.id == id } }
+  }
+
+  /// The card on top at the last change of `all` (`notePlacedOnTop`).
+  @ObservationIgnored private var topID: String?
+
+  /// A site's question come up on top of this list, whichever layer draws it (a page's, the window's or a mini-window's
+  /// modal layer): its answers wait out a double-click interval from now (`PageCards.answerWaiting`). A page's card layer
+  /// starts it again as the card attaches or moves.
+  private func notePlacedOnTop() {
+    let top = current
+    guard top?.id != topID else { return }
+    topID = top?.id
+    if let top, PageCards.answerWaits(top) { PageCards.notePlaced(top.id) }
   }
   /// Told after every change of `all` (`PageCards`: a page's cards are drawn by a hosting view of their own).
   @ObservationIgnored var onStackChange: (() -> Void)?

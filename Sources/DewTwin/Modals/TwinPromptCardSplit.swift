@@ -8,6 +8,10 @@ protocol TwinPromptCardButtonView: NSView {
   var idealWidth: CGFloat { get }
   /// Its key caps (off where there's no room).
   var showsKeys: Bool { get set }
+  /// Its width in a card's row of buttons (`TwinModalButtonRow`).
+  var naturalWidth: CGFloat { get }
+  /// Laid out in a card's row (its title 15 pt in), not full width.
+  var inRow: Bool { get set }
 }
 
 extension TwinPromptCard.ActionButton: TwinPromptCardButtonView {}
@@ -35,6 +39,9 @@ extension TwinPromptCard {
     /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
     private var closedAt: Date?
     var showsKeys = true
+    /// The answer and the arrow lay out the same in a card's row.
+    var inRow = false
+    var naturalWidth: CGFloat { idealWidth }
 
     private var id: String { spec.testID ?? "promptModal.button.\(spec.title)" }
 

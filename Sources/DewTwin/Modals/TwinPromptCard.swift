@@ -64,7 +64,8 @@ final class TwinPromptCard: NSView {
   private let icon = TwinStillLayer()
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
-  private var buttons: [ActionButton] = []
+  /// Its buttons: a split one for an answer with more answers in its ⌄ (a site's Allow once, `TwinPromptCardSplit`).
+  private var buttons: [any TwinPromptCardButtonView] = []
   private var specs: [Button] = []
   private let content: NSView?
   private let contentSpacing: CGFloat?
@@ -177,8 +178,9 @@ final class TwinPromptCard: NSView {
       self.text.allowsEditingTextAttributes = true
     }
     if let content { addSubview(content) }
-    self.buttons = buttons.map { spec in
-      let button = ActionButton(app: app, raised: !fillsWidth, spec: spec)
+    self.buttons = buttons.map { spec -> any TwinPromptCardButtonView in
+      let button: any TwinPromptCardButtonView = spec.more.isEmpty ? ActionButton(app: app, raised: !fillsWidth, spec: spec)
+        : SplitButton(app: app, spec: spec)
       addSubview(button)
       return button
     }
@@ -1063,34 +1065,18 @@ enum TwinPrompts {
       return TwinPromptCard(app: app, title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin), icon: PromptCopy.fallbackAlertIcon,
                             text: request.message, buttons: buttons, content: content, identifier: "modal.jsDialog")
     case .permission(let request, _):
-      // Kinds Chrome can grant once (location): Allow / Don't allow and "Remember for this site" (off: this visit only,
-      // Chrome's "Allow this time"). Kinds it can't (notifications, clipboard): "Always allow" / "Not now" (PromptCopy.Answers).
-      let answers = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds, pageURL: request.pageURL), remember: answers.asksRemember, note: nil)
-      let respond = { (allow: Bool) in
-        request.respond(allow ? .allow : answers.refusal, remember: answers.remember(allow: allow, toggle: rows.remember))
-        dismiss()
-      }
-      let buttons = [
-        TwinPromptCard.Button(title: answers.allowTitle, role: .mainAction) { respond(true) },
-        TwinPromptCard.Button(title: answers.refuseTitle, role: .cancelAction) { respond(false) },
-      ]
+      // The page cards' shared answers (`PageCards.answers`): Don't allow ⌄ (Never allow) and Allow once ⌄ (Always allow) where Chrome
+      // can grant once (location); else "Always allow" / "Not now".
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds, pageURL: request.pageURL), note: nil)
+      let buttons = (PageCards.answers(for: modal, done: dismiss) ?? []).map(\.button)
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.permissionIcon(for: request.kinds),
                             text: PromptCopy.permissionText(for: request.kinds), buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.permission")
-    case .mediaCapture(let request, _, let isPrivate):
+    case .mediaCapture(let request, _, _):
+      // As a permission (`PageCards.answers`); screen sharing: Don't allow and Allow, neither kept.
       let screen = PromptCopy.isScreenShare(request.kinds)
-      // Camera and microphone as screen sharing where Chrome can grant once: Allow / Don't allow and "Remember for this
-      // site"; else an Allow stays the site's, so "Always allow" ("Allow" on a private page) / "Not now".
-      let answers = PromptCopy.mediaAnswers(screenShare: screen, canAllowOnce: request.canAllowOnce, isPrivate: isPrivate)
-      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), remember: answers.asksRemember,
-                                    note: TwinMediaNote.note(for: request, screenShare: screen))
-      let respond = { (allow: Bool) in
-        request.respond(allowed: allow ? request.kinds : [], remember: answers.remember(allow: allow, toggle: rows.remember))
-        dismiss()
-      }
-      let buttons = [TwinPromptCard.Button(title: answers.allowTitle, role: .mainAction) { respond(true) },
-                     TwinPromptCard.Button(title: answers.refuseTitle, role: .cancelAction) { respond(false) }]
+      let rows = TwinPermissionRows(rows: PromptCopy.rows(for: request.kinds), note: TwinMediaNote.note(for: request, screenShare: screen))
+      let buttons = (PageCards.answers(for: modal, done: dismiss) ?? []).map(\.button)
       return TwinPromptCard(app: app, title: PromptCopy.host(request.origin), icon: PromptCopy.mediaCaptureIcon(for: request.kinds),
                             text: "This website would like to:", buttons: buttons, content: rows, contentSpacing: 12,
                             identifier: "modal.mediaCapture")
@@ -1129,30 +1115,22 @@ protocol TwinWidthMeasured: NSView {
 }
 
 /// `PermissionRowsView`: each kind's symbol in a 20 pt column, its label (body, secondary) and detail (callout, tertiary,
-/// 2 pt under it), 8 pt apart; the macOS note under them (callout, tertiary, in the text column, 4 pt up); "Remember for
-/// this site" 4 pt further down.
+/// 2 pt under it), 8 pt apart; the macOS note under them (callout, tertiary, in the text column, 4 pt up).
 @MainActor
 final class TwinPermissionRows: NSView, TwinWidthMeasured {
   private var labels: [NSTextField] = []
   private var details: [NSTextField?] = []
   private var icons: [CALayer] = []
   private let rows: [PromptCopy.Row]
-  private let check: NSButton?
   private let note: NSTextField?
-  var remember: Bool { check?.state == .on }
   /// A corner card's rows (`PermissionRowsView(bodyInk:)`, the corner cards' climb): each row's words in that
   /// card's body ink at its 12 pt, their column on its title's (an 11 pt icon in 12 pt, 6 gap). Nil: the centred card's.
   private let bodyInk: NSColor?
   private var iconColumn: CGFloat { bodyInk == nil ? 20 : 12 }
   private var column: CGFloat { iconColumn + (bodyInk == nil ? 8 : 6) }
-  /// Another agent's click on "Remember for this site" is refused (`AgentInput.refuse` with these words): it stays as it was.
-  var rememberPersonOnly: String?
-
-  init(rows: [PromptCopy.Row], remember: Bool, note: String?, bodyInk: NSColor? = nil) {
+  init(rows: [PromptCopy.Row], note: String?, bodyInk: NSColor? = nil) {
     self.rows = rows
     self.bodyInk = bodyInk
-    check = remember ? TwinCheckbox(title: "Remember for this site") : nil
-    if let check { E2EViewFramesTwin.tag(check, "modal.permission.remember") }
     self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true
@@ -1171,17 +1149,6 @@ final class TwinPermissionRows: NSView, TwinWidthMeasured {
       addSubview(note)
       E2EViewFramesTwin.tag(note, "modal.mediaCapture.macOSNote")
     }
-    if let check {
-      check.font = .systemFont(ofSize: 13)
-      check.target = self
-      check.action = #selector(rememberClicked)
-      addSubview(check)
-    }
-  }
-
-  @objc private func rememberClicked() {
-    guard let check, let words = rememberPersonOnly, AgentInput.refuse(words) else { return }
-    check.state = check.state == .on ? .off : .on
   }
 
   private static func text(_ string: String, size: CGFloat, color: NSColor) -> NSTextField {
@@ -1248,12 +1215,6 @@ final class TwinPermissionRows: NSView, TwinWidthMeasured {
       let nh = height(note, width - x)
       if apply { note.frame = CGRect(x: x - 2, y: y, width: width - x + 4, height: nh) }
       y += nh
-    }
-    if let check {
-      if !first { y += 8 + (labels.isEmpty ? 0 : 4) }
-      let ch = check.intrinsicContentSize.height
-      if apply { check.frame = CGRect(x: 0, y: y, width: width, height: ch) }
-      y += ch
     }
     return y
   }
@@ -1392,5 +1353,21 @@ enum TwinActionColors {
     case .touchIdAction: ink = .staticBackground
     }
     return (fill, hovered, ink, role == .surpriseDanger ? background : ink)
+  }
+}
+
+@MainActor
+extension PageCards.Answer {
+  /// As a card's button: its ⌄ the person's alone (`AgentInput`), its rows shown whole, as main's corner cards had them.
+  var button: TwinPromptCard.Button {
+    let run = action
+    var button = TwinPromptCard.Button(title: title, role: role) { MainActor.assumeIsolated { run() } }
+    if !more.isEmpty {
+      button.more = more
+      button.moreLabel = moreLabel
+      button.morePersonOnly = "Only you can answer this."
+      button.moreWholeRows = true
+    }
+    return button
   }
 }

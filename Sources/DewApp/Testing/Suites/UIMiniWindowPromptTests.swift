@@ -64,6 +64,8 @@ extension UISuites {
         ctx.expect(!controller.canShowOverlayTip, "its tip hides while the card shows")
         await ctx.sleep(0.4)
         ctx.capture(mini, "mini-window-open-app")
+        // Its answers wait out a double-click interval after it came up (`PageCards.answerWaiting`), Esc's Cancel too.
+        await ctx.sleep(NSEvent.doubleClickInterval)
         await E2EInput.press(.escape, in: mini)
         try await ctx.waitUntil("Esc cancels", timeout: 3) { questions.current == nil }
       }

@@ -684,7 +684,7 @@ struct CornerAnswers: View {
         }
       case .mediaCapture(let request, _, let isPrivate):
         // The centred camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
-        if let note = MediaCaptureModalView.macOSNote(for: request) { PermissionRowsView(rows: [], remember: nil, note: note, bodyInk: ink) }
+        if let note = MediaCaptureModalView.macOSNote(for: request) { PermissionRowsView(rows: [], note: note, bodyInk: ink) }
         if request.canAllowOnce {
           row([split("Don't allow", role: .cancelAction, { request.respond(allowed: [], remember: false) },
                      rows: [("Never allow", false, { request.respond(allowed: [], remember: true) })], label: "More ways to refuse"),
