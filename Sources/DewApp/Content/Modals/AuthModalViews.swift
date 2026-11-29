@@ -70,6 +70,7 @@ struct ExternalProtocolModalView: View {
                      text: "Do you want to allow this page to open “\(appName)”?", buttons: buttons) {
       Toggle("Always allow opening \(appName)", isOn: $remember)
         .padding(.top, 10)
+        .e2eFrame("modal.externalProtocol.remember")
     }
     .modalKeyHandling(buttons)
     .accessibilityIdentifier("modal.externalProtocol")

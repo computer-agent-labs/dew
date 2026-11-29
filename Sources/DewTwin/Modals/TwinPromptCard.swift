@@ -1152,6 +1152,7 @@ final class TwinPermissionRows: NSView, TwinWidthMeasured {
     self.rows = rows
     self.bodyInk = bodyInk
     check = remember ? TwinCheckbox(title: "Remember for this site") : nil
+    if let check { E2EViewFramesTwin.tag(check, "modal.permission.remember") }
     self.note = note.map { Self.text($0, size: NSFont.preferredFont(forTextStyle: .callout).pointSize, color: .tertiaryLabelColor) }
     super.init(frame: .zero)
     wantsLayer = true

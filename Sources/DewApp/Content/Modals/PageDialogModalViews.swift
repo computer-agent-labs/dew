@@ -203,6 +203,7 @@ struct PermissionRowsView: View {
           .toggleStyle(.checkbox)
           .font(.body)
           .padding(.top, rows.isEmpty ? 0 : 4)
+          .e2eFrame("modal.permission.remember")
       }
     }
     // The card's width, from its left edge: one row and several line up the same (a lone row sized to itself was

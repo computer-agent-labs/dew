@@ -43,7 +43,7 @@ extension UISuites {
   /// centred over the page in the modals' layout (one row of buttons against the card's right edge, the main answer
   /// rightmost); the window's top right is the agents' questions' only.
   func addPageQuestionCardTests(_ s: E2ESuite) {
-    s.test("prompts: a site's permission, camera, open-app, device and files questions are their page's cards, centred over the page with one row of buttons; What's New and an extension's popup wait; a dialog comes on top and the question waits under it",
+    s.test("prompts: a site's permission, camera, open-app, device and files questions are their page's cards, centred over the page with one row of buttons; their answers wait out a double-click interval (a double-click that asks answers nothing); what they keep is kept; What's New and an extension's popup wait; a dialog comes on top and the question waits under it",
            timeout: 180, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -80,6 +80,13 @@ extension UISuites {
         }
         return try ctx.unwrap(last, "its card")
       }
+      /// Its card once still and past its answer guard: a double-click interval after it came up or moved, as main's cards
+      /// at the window's top right (`PageCardsLayerView.inAnswerGuard`).
+      @MainActor func answerable() async throws -> CGRect {
+        let card = try await settled()
+        await ctx.sleep(NSEvent.doubleClickInterval + 0.2)
+        return card
+      }
       @MainActor func shows(_ matches: (ModalPresenter.Modal) -> Bool) -> Bool { questions.current.map(matches) == true }
       @MainActor func isLocation(_ modal: ModalPresenter.Modal) -> Bool {
         if case .permission(let r, _) = modal { return r.kinds.contains(.geolocation) } else { return false }
@@ -91,6 +98,13 @@ extension UISuites {
       let location = try ctx.unwrap(questions.current, "the location question")
       guard case .permission(let request, _) = location else { try ctx.fail("not a site's permission") }
       let copy = PromptCopy.permissionAnswers(canAllowOnce: request.canAllowOnce)
+      // A click on its answer as it comes up is ignored: it waits out a double-click interval
+      // (`PageCards.answerWaiting`), so a click meant for the page doesn't answer it.
+      try await ctx.waitUntil("its \(copy.refuseTitle), as it comes up", timeout: 2, poll: 0.01) { button(copy.refuseTitle) != nil }
+      await click(try ctx.unwrap(button(copy.refuseTitle), "its \(copy.refuseTitle)"))
+      await ctx.sleep(0.2)
+      ctx.expect(questions.owns(location.id), "a click in the cooldown is ignored: still asking")
+      ctx.expectEqual(await answer("locate"), "", "and the page heard nothing")
       let card = try await settled()
       let page = try ctx.unwrap(b.view.superview.map { $0.convert(b.view.frame, to: nil) }, "the page's frame")
       // Centred on its pane's card layer: across the page, and inside it.
@@ -116,11 +130,70 @@ extension UISuites {
       await click(try ctx.unwrap(button("Cancel"), "the dialog's Cancel"))
       try await ctx.waitUntil("back once the dialog is answered", timeout: 5) { questions.current?.id == location.id }
 
-      // 3. Its refusal answers it.
-      _ = try await settled()
+      // 3. Its refusal answers it (back over its page, the guard is waited out again).
+      _ = try await answerable()
       await click(try ctx.unwrap(button(copy.refuseTitle), "its \(copy.refuseTitle)"))
       try await ctx.waitUntil("\(copy.refuseTitle) answered it", timeout: 10) { await answer("locate") == "error 1" }
       ctx.expect(questions.all.isEmpty, "the card went")
+
+      // 3b. A double-click on the page's button that asks, put where the question's Allow shows: the first click asks, the
+      // second lands on the card come up over the button, in its guard, and answers nothing.
+      let pageNow = try ctx.unwrap(b.view.superview.map { $0.convert(b.view.frame, to: nil) }, "the page's frame")
+      _ = try await ctx.js(b, """
+        (function () { delete __answers.locate; var e = document.getElementById('locate');
+          e.style.position = 'fixed'; e.style.zIndex = 99; e.style.margin = '0';
+          e.style.left = (\(allow.midX - pageNow.minX) - e.offsetWidth / 2) + 'px';
+          e.style.top = (\(pageNow.maxY - allow.midY) - e.offsetHeight / 2) + 'px'; return 1 })()
+        """)
+      let spot = try await ctx.windowPoint(for: "#locate", handle: b)
+      ctx.expect(abs(spot.x - allow.midX) < 3 && abs(spot.y - allow.midY) < 3, "the page's button sits where the Allow shows", "\(spot) vs \(allow)")
+      @MainActor func press(count: Int) async {
+        if let e = E2EInput.mouseEvent(.leftMouseDown, at: spot, in: w, clickCount: count) { E2EInput.dispatch(e) }
+        await ctx.sleep(0.03)
+        if let e = E2EInput.mouseEvent(.leftMouseUp, at: spot, in: w, clickCount: count, pressure: 0) { E2EInput.dispatch(e) }
+      }
+      await press(count: 1)
+      try await ctx.waitUntil("the double-click's first click asks", timeout: 2, poll: 0.005) {
+        shows(isLocation) && button(copy.allowTitle) != nil
+      }
+      await press(count: 2)
+      await ctx.sleep(0.4)
+      ctx.expect(shows(isLocation), "the double-click's second click answered nothing: still asking")
+      ctx.expectEqual(await answer("locate"), "", "and the page heard nothing")
+      // Taken down as Dew's own uncounted no (the site's embargo counts only the person's dismissals).
+      if let asked = questions.current, case .permission(let r, _) = asked { questions.remove(id: asked.id); r.dismissUnseen() }
+
+      // 3c. What its answers keep is really kept, read back from the engine: Allow or Don't allow with "Remember for this
+      // site" ticked is the site's setting; Don't allow alone keeps nothing. An engine that can't grant location once has
+      // no tick: its Always allow is kept, its Not now isn't.
+      let site = try ctx.fixture("/")
+      @MainActor func kept() -> ContentSettingValue { ctx.engine.contentSetting(.geolocation, origin: site, profile: .shared) }
+      @MainActor func askLocation() async throws -> ModalPresenter.Modal {
+        _ = try await ctx.js(b, "(delete __answers.locate, document.getElementById('locate').click(), 1)")
+        try await ctx.waitUntil("the location card", timeout: 10) { shows(isLocation) && E2EViewFrames.frame("contentModal.card", in: w) != nil }
+        let modal = try ctx.unwrap(questions.current, "the location question")
+        _ = try await answerable()
+        return modal
+      }
+      let kinds: [(title: String, remember: Bool, value: ContentSettingValue?)] = copy.asksRemember
+        ? [(copy.allowTitle, true, .allow), (copy.refuseTitle, true, .block), (copy.refuseTitle, false, nil)]
+        : [(copy.allowTitle, false, .allow), (copy.refuseTitle, false, nil)]
+      for pick in kinds {
+        let asked = try await askLocation()
+        if pick.remember { await click(try ctx.unwrap(E2EViewFrames.frame("modal.permission.remember", in: w), "Remember for this site")) }
+        await click(try ctx.unwrap(button(pick.title), "its \(pick.title)"))
+        try await ctx.waitUntil("\(pick.title) answered it", timeout: 10) { !questions.owns(asked.id) }
+        let said = pick.remember ? "\(pick.title) with Remember" : pick.title
+        if let value = pick.value {
+          ctx.expectEqual(kept(), value, "\(said) is kept as the site's setting")
+        } else {
+          ctx.expect(kept() != .block && kept() != .allow, "\(said) keeps nothing: asked again next visit", "\(kept())")
+        }
+        try ctx.forgetSitePermissions([.geolocation])
+        // A new document asks afresh (the one given its answer keeps it while it lives).
+        _ = try await ctx.js(b, "(location.reload(), 1)")
+        try await ctx.waitForJS(b, "document.readyState === 'complete' && typeof window.__answers === 'object'", timeout: 15)
+      }
 
       // 4. The camera, the same card; its refusal turns it down.
       _ = try await ctx.js(b, "(document.getElementById('camera').click(), 1)")
@@ -129,7 +202,7 @@ extension UISuites {
         return shows { if case .mediaCapture = $0 { true } else { false } } || !said.isEmpty
       }
       if shows({ if case .mediaCapture = $0 { true } else { false } }) {
-        let cameraCard = try await settled()
+        let cameraCard = try await answerable()
         ctx.expect(abs(cameraCard.midX - page.midX) <= 1, "centred over its page too", "\(cameraCard)")
         ctx.capture(w, "page-card-camera")
         await click(try ctx.unwrap(button("Don't allow") ?? button("Not now"), "its refusal"))
@@ -144,23 +217,24 @@ extension UISuites {
         shows { if case .permission(let r, _) = $0 { r.kinds.contains(.notifications) } else { false } } && E2EViewFrames.frame("contentModal.card", in: w) != nil
       }
       guard case .permission(let notifyRequest, _)? = questions.current else { try ctx.fail("not a site's permission") }
-      _ = try await settled()
+      _ = try await answerable()
       let allowTitle = PromptCopy.permissionAnswers(canAllowOnce: notifyRequest.canAllowOnce).allowTitle
       await click(try ctx.unwrap(button(allowTitle), "its \(allowTitle)"))
       try await ctx.waitUntil("allowed", timeout: 10) { await answer("notify") == "granted" }
       ctx.expect(questions.all.isEmpty, "answered once, the card went")
       try ctx.forgetSitePermissions([.notifications])
 
-      // 6. Opening another app: Cancel and Go! tell the engine.
-      for (title, expected) in [("Cancel", "cancel false"), ("Go!", "open false")] {
+      // 6. Opening another app: Cancel, Go! and Go! with "Always allow opening" tell the engine (only the last is kept).
+      for (title, always, expected) in [("Cancel", false, "cancel false"), ("Go!", false, "open false"), ("Go!", true, "open true")] {
         let launcher = RecordingProtocol()
         let opens = ModalPresenter.Modal.externalProtocol(launcher)
         questions.present(opens, for: tabID)
         try await ctx.waitUntil("the open-app card", timeout: 5) { button(title) != nil }
-        _ = try await settled()
+        _ = try await answerable()
+        if always { await click(try ctx.unwrap(E2EViewFrames.frame("modal.externalProtocol.remember", in: w), "Always allow opening")) }
         await click(try ctx.unwrap(button(title), "its \(title)"))
         try await ctx.waitUntil("answered", timeout: 5) { !launcher.answers.isEmpty }
-        ctx.expectEqual(launcher.answers, [expected], "\(title) tells the engine \(expected)")
+        ctx.expectEqual(launcher.answers, [expected], "\(title)\(always ? " with Always allow opening" : "") tells the engine \(expected)")
         questions.remove(id: opens.id)
       }
 
@@ -169,7 +243,7 @@ extension UISuites {
       chooser.state = DeviceChooserState(title: "example.com wants to connect", options: [.init(name: "E2E Key"), .init(name: "E2E Pad")])
       questions.present(.deviceChooser(chooser), for: tabID)
       try await ctx.waitUntil("the chooser's card", timeout: 5) { button(chooser.state.cancelLabel) != nil }
-      _ = try await settled()
+      _ = try await answerable()
       ctx.capture(w, "page-card-device")
       await click(try ctx.unwrap(button(chooser.state.cancelLabel), "its \(chooser.state.cancelLabel)"))
       ctx.expectEqual(chooser.answers, ["cancel"], "Cancel is its safe answer")
@@ -180,7 +254,7 @@ extension UISuites {
       })
       questions.present(.fileAccess(restore), for: tabID)
       try await ctx.waitUntil("the files card", timeout: 5) { button("Allow this time") != nil }
-      let restoreCard = try await settled()
+      let restoreCard = try await answerable()
       ctx.expect(button("Allow on every visit") != nil && button("Don't allow") != nil, "every visit, this time and Don't allow")
       ctx.expect(restoreCard.width <= 461, "no wider than 460", "\(restoreCard.width)")
       ctx.capture(w, "page-card-files-restore")
