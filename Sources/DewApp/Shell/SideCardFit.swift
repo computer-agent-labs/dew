@@ -3,7 +3,9 @@ import DewCore
 
 /// A side page's card wider than its pane: the right panel grows for now to fit the widest card in the page's list, and
 /// goes back to the person's width when the last one closes (`RightPanelState.temporaryWidth`, never saved).
-/// - A site's question, an alert, a sign-in box, any prompt card: its own width (`ContentModalCard`, 300 pt).
+/// - A site's question, an alert, a sign-in box, any prompt card: its own width (`ContentModalCard`, 300 pt); the one
+///   shown, as laid out: widened to keep its title and its row of buttons on one line, up to 460 pt
+///   (`PageCards.shownCardWidth`), so the panel grows up to 492 pt.
 /// - A pop-up: the width it asked for: an extension's window its size (its card takes it), a page's `window.open` its
 ///   `width=`, up to the standard card's (548 pt). A pop-up that asked for none isn't grown for (it fits the pane,
 ///   `PageCardsRoot`), nor is a Peek.
@@ -30,7 +32,8 @@ extension AppState {
     guard !isClosed, rightPanel.showing, splitScreenShowsSideTab, let side = displayedSecondaryTab,
           side.liveState.miniWindowID == nil, !side.liveState.inFullscreenWindow, sideCardFitDeclined != side.id,
           let list = PageCards.existingPresenter(for: side.id),
-          let widest = list.stack.compactMap(naturalCardWidth).max() else { return nil }
+          let widest = list.all.compactMap({ naturalCardWidth($0, shown: $0.id == list.current?.id, page: side.id) }).max()
+    else { return nil }
     return widest + 2 * PopupCardMetrics.margin + sidePageInset(side)
   }
 
@@ -48,8 +51,9 @@ extension AppState {
     return sidePageInsetSeen ?? (isFullScreen && focus.focusMode ? 0 : ShellGeometry.margin) + 2
   }
 
-  /// The width `modal` takes where it fits: a prompt card's own, a pop-up's asked-for width (nil: none asked, or a Peek).
-  private func naturalCardWidth(_ modal: ModalPresenter.Modal) -> CGFloat? {
+  /// The width `modal` takes where it fits: a prompt card's own (the shown one's as laid out, widened), a pop-up's
+  /// asked-for width (nil: none asked, or a Peek).
+  private func naturalCardWidth(_ modal: ModalPresenter.Modal, shown: Bool, page: UUID) -> CGFloat? {
     if case .popup(let handle, _) = modal {
       guard !runtime.isPeek(handle) else { return nil }
       // An extension's window takes the size it asked for (`PresentedModalView.popupCardSize`); a page's pop-up the
@@ -57,6 +61,6 @@ extension AppState {
       if let size = runtime.popupContentSize(of: handle) { return max(size.width, PopupCardMetrics.minimum.width) }
       return runtime.popupRequestedWidth(of: handle).map { min($0, Metrics.popupModalSize.width) }
     }
-    return Metrics.modalWidthSkinny
+    return (shown ? PageCards.shownCardWidth(tabID: page, app: self) : nil) ?? Metrics.modalWidthSkinny
   }
 }

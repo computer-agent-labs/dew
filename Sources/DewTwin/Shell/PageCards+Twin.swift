@@ -17,6 +17,12 @@ extension PageCards {
   static func update(_ host: NSView, app: AppState, style: PageCardStyle, inBrowserWindow: Bool, keysBlocked: Bool) {
     (host as? TwinPageCardsRoot)?.update(app: app, style: style)
   }
+
+  /// The width `tabID`'s top card takes where nothing narrows it: a prompt card's own, widened to keep its title and its
+  /// row of buttons on one line (`TwinPromptCard.naturalWidth`, up to 460 pt). nil: no prompt card up (a pop-up).
+  static func shownCardWidth(tabID: UUID, app: AppState) -> CGFloat? {
+    (host(for: tabID) as? TwinPageCardsRoot)?.shownCardWidth(app: app)
+  }
 }
 
 /// What a page's card layer draws (`PageCardsRoot`): the page dimmed (only the page: grey at 30 % in luminosity in a pane,
@@ -78,6 +84,14 @@ final class TwinPageCardsRoot: NSView {
       return r
     }, changed: { [weak self] _ in self?.takeShown() })
     takeShown()
+  }
+
+  /// The top card's width where nothing narrows it (`PageCards.shownCardWidth`): made now if it isn't yet (its page's
+  /// list just changed, and the side panel grows for it before the card's observation runs).
+  func shownCardWidth(app: AppState) -> CGFloat? {
+    if self.app == nil { self.app = app }
+    if shown?.id != presenter.current?.id || card == nil { takeShown() }
+    return card.flatMap(TwinPromptCard.first(in:))?.naturalWidth
   }
 
   /// The card for the top of the page's list, made as it changes (a new one per view key; the pop-ups' stack kept while

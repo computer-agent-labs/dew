@@ -540,6 +540,15 @@ final class TwinPromptCard: NSView {
 
   /// `fit(room:)` for every card in `view`, itself or inside a wrapper (HTTP sign-in, Open another app, the extension
   /// prompts), as SwiftUI's `modalCardRoom` reaches every card under it.
+  /// Its width where nothing narrows it (`ModalCardWidth`'s widened width), nil for a card that fills its width.
+  var naturalWidth: CGFloat? { fillsWidth ? nil : widenedWidth }
+
+  /// The card in `view`, itself or inside a wrapper (`fitAll(in:room:)`'s).
+  static func first(in view: NSView) -> TwinPromptCard? {
+    if let card = view as? TwinPromptCard { return card }
+    return view.subviews.lazy.compactMap(first(in:)).first
+  }
+
   static func fitAll(in view: NSView, room: CGFloat) {
     if let card = view as? TwinPromptCard { card.fit(room: room); return }
     // A card made again from its state keeps it (`TwinG3CardHost.room`).

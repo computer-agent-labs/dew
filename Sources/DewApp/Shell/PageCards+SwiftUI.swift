@@ -24,6 +24,10 @@ extension PageCards {
                                     keysBlocked: keysBlocked)
     }
   }
+
+  /// The width `tabID`'s top card takes where nothing narrows it, for the side panel's grow (the AppKit app's measures its
+  /// widened card): nil here, its own width (`AppState.fitSideCard`).
+  static func shownCardWidth(tabID: UUID, app: AppState) -> CGFloat? { nil }
 }
 
 /// The card layer of a page's place (a pane, a mini-window's page, HTML full screen): the top of it, taking clicks and
