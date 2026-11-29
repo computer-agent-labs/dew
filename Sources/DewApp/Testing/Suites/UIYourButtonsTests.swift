@@ -1223,8 +1223,13 @@ extension UISuites {
       ctx.log(String(format: "hover: reload's place luma %.2f → %.2f, every 30 ms: ", hover.before, hover.after)
               + hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
       ctx.expect(abs(hover.after - hover.before) > 1, "hovered, reload shows in the pill", String(format: "%.2f → %.2f", hover.before, hover.after))
-      ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
-                 hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+      // The fade's frames are read only with Dew in front. In background runs the window's captures update only now and
+      // then: the AppKit app's fade passed and failed there run to run on the same code (0.03 ×9 → 0.94 in some runs,
+      // 0.50 0.62 0.72 ×5 → 0.95 in others), and faded with frames between in front.
+      if !E2EBackground.enabled {
+        ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
+                   hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+      }
     }
 
     // At no width may what folds flip back and forth (a risk over an 8 pt band, with a download's group).
