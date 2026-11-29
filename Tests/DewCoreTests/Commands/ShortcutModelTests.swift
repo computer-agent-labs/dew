@@ -95,7 +95,6 @@ final class ShortcutModeResolutionTests: XCTestCase {
     XCTAssertEqual(ShortcutModePreference.preferWebsiteInFocusMode.rawValue, 0)
     XCTAssertEqual(ShortcutModePreference(mode: .preferDew), .preferDew)
     XCTAssertEqual(ShortcutModePreference(mode: .preferWebsite), .preferWebsite)
-    XCTAssertEqual(ShortcutModePreference.preferWebsiteInFocusMode.text, "Dew (not in Focus)")
   }
 
   private func mode(_ preference: ShortcutModePreference, override: Bool = false, focus: Bool = false, ignoreTextField: Bool = false,

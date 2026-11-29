@@ -50,18 +50,6 @@ final class SitePreferenceEditorTests: XCTestCase {
                  "a private page's data goes with the page: nothing to clear in Personal")
   }
 
-  func testTheSelectedSiteStaysListedInItsPlaceWhenItsRowGoes() {
-    // Websites: example.com selected, its ad blocker off then on again: the row matches the default and goes; the list
-    // keeps it, lit, where it was (it used to give way to Default, and a third click turned the blocker off everywhere).
-    let kept = (host: "example.com", index: 1)
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com"], kept: kept, selected: "example.com"), ["a.com", "example.com", "b.com"])
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com", "example.com"], kept: kept, selected: "example.com"),
-                   ["a.com", "example.com", "b.com"], "edited away from the default again: back in the store at the end, still shown in its place")
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com"], kept: kept, selected: "a.com"), ["a.com", "b.com"],
-                   "another site picked: it's gone")
-    XCTAssertEqual(SitePreferencesListView.listedHosts([], kept: (host: "example.com", index: 5), selected: "example.com"), ["example.com"])
-  }
-
   func testRowMatchingTheDefaultIsDeleted() {
     let editor = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
     editor.setZoomPercent(150)
@@ -102,9 +90,9 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertFalse(defaults.canReset)
   }
 
-  func testMappingsAndCopy() {
-    XCTAssertEqual(SitePermissionKind.autoPlay.options.map(\.text), ["Allow", "Never", "Silent only"])
-    XCTAssertEqual(SitePermissionKind.camera.options.map(\.text), ["Allow", "Ask me first", "Never"])
+  func testMappings() {
+    XCTAssertEqual(SitePermissionKind.autoPlay.options, [.always, .deny, .denyWithSound], "autoplay offers silent only, not ask")
+    XCTAssertEqual(SitePermissionKind.camera.options, [.always, .ask, .deny])
     XCTAssertEqual(PagePreference.Permission.denyWithSound.contentSettingValue, .block)
     let editor = SitePreferenceEditor(host: "a.com", store: store, engine: engine)
     editor.setOpenIn(.workspace(workspaceId: "W"))

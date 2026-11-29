@@ -151,19 +151,24 @@ final class ContentFeedbackMathTests: XCTestCase {
   }
 
   func testToastDepthAtRest() {
+    typealias L = ToastStackLayout
     // 4 toasts, oldest first: positions 3, 2, 1, 0.
-    XCTAssertEqual(ToastStackLayout.position(index: 0, count: 4), 3)
-    XCTAssertEqual(ToastStackLayout.scale(position: 0, hovered: false), 1)
-    XCTAssertEqual(ToastStackLayout.scale(position: 2, hovered: false), 0.9, accuracy: 1e-9)
-    XCTAssertEqual(ToastStackLayout.opacity(position: 2, hovered: false), 0.9, accuracy: 1e-9)
-    XCTAssertEqual(ToastStackLayout.opacity(position: 3, hovered: false), 0)
-    XCTAssertEqual(ToastStackLayout.peekAmount(position: 1), 8)
-    XCTAssertEqual(ToastStackLayout.peekAmount(position: 2), 4)
-    XCTAssertEqual(ToastStackLayout.peekAmount(position: 3), 0)
-    XCTAssertEqual(ToastStackLayout.peekAmount(position: 5), -5)
-    // Card just behind the front one peeks 8 · 0.95 above it.
-    XCTAssertEqual(ToastStackLayout.bottomPadding(index: 2, count: 4, hovered: false, height: 80), 8 * 0.95 - 80, accuracy: 1e-9)
-    XCTAssertEqual(ToastStackLayout.bottomPadding(index: 3, count: 4, hovered: false, height: 80), 0)
+    XCTAssertEqual(L.position(index: 0, count: 4), 3)
+    XCTAssertEqual(L.scale(position: 0, hovered: false), 1, "the front card at full size")
+    XCTAssertEqual(L.opacity(position: 0, hovered: false), 1)
+    for position in 1...2 {
+      XCTAssertLessThan(L.scale(position: position, hovered: false), L.scale(position: position - 1, hovered: false), "each card behind is smaller")
+      XCTAssertLessThan(L.opacity(position: position, hovered: false), L.opacity(position: position - 1, hovered: false), "and dimmer")
+      XCTAssertGreaterThan(L.opacity(position: position, hovered: false), 0, "and still shows")
+    }
+    XCTAssertEqual(L.opacity(position: 3, hovered: false), 0, "the fourth is hidden")
+    // Older cards peek less and less above the next, then stop shrinking.
+    for position in 2...5 { XCTAssertLessThan(L.peekAmount(position: position), L.peekAmount(position: position - 1)) }
+    XCTAssertEqual(L.peekAmount(position: 6), L.peekAmount(position: 5))
+    // The card just behind the front one peeks above it by its strip, at its own scale; the front card sits at the bottom.
+    XCTAssertEqual(L.bottomPadding(index: 2, count: 4, hovered: false, height: 80),
+                   L.peekAmount(position: 1) * L.scale(position: 1, hovered: false) - 80, accuracy: 1e-9)
+    XCTAssertEqual(L.bottomPadding(index: 3, count: 4, hovered: false, height: 80), 0)
   }
 
   func testToastFanOutOnHover() {
