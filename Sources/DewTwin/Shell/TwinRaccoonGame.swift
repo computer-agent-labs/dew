@@ -286,7 +286,7 @@ final class TwinRaccoonGamePage: NSView, TwinDewPageView {
     s.side = tab.displayInSideView
     // The page whose "No internet!" card opened the game has loaded again (the internet is back).
     if let id = tab.liveState.raccoonOfferedBy, let page = app.library.tab(withID: id) {
-      s.offeringPageLoaded = page.liveState.loadState == .loaded(nil)
+      s.offeringPageLoaded = page.liveState.loadPhase == .loaded(nil)
     }
     return s
   }

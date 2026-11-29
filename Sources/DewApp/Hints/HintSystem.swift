@@ -682,8 +682,7 @@ final class HintSystem {
   private static func needsAttention(_ tab: BrowserTab, loadErrors: Bool) -> Bool {
     let live = tab.liveState
     if live.isCrashed || live.trouble != nil || live.comeback != nil { return true }
-    // (`loadState` also carries the load's progress, which ticks many times a second.)
-    return loadErrors && live.loadState.hasError
+    return loadErrors && live.loadError != nil
   }
 
   private func makeContext(anchors: Bool) -> HintContext {

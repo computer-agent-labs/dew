@@ -173,9 +173,12 @@ struct RootView: View {
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
       .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
 
+    let shown = app.rightPanel.showing && !app.rightPanel.showHover
+    let open = openGeometry(geo, size: size, shown: shown)
+
     // Content layer. The main card's levitation shadow, under it and cut out by both cards (none edge to edge: radius 0);
     // the side card's is in its host (`SideCardHost`).
-    CardShadows(geo: geo)
+    ShellCardShadows(geo: geo, openSideCard: open?.sideCard, sideMotion: sideMotion)
     // Each card's typing halo is cut out over the other card only when they sit side by side (docked split). A side card
     // over the main one (hover mode, `rightPanelOverlay`) would cut away nearly all of a halo; there, a glow may fall on
     // the other card as its levitation shadow does.
@@ -186,8 +189,6 @@ struct RootView: View {
     // The side card (a page, a side view, the kept cheat sheet) in a host of its own over the window: ⌘→ slides it in
     // from past the window's right edge and out again on Core Animation, beside the main card (`SideCardHost`). It's
     // always there, so the kept cheat sheet's views never leave the window either.
-    let shown = app.rightPanel.showing && !app.rightPanel.showHover
-    let open = openGeometry(geo, size: size, shown: shown)
     let place = open.flatMap { open in
       open.sideCard.flatMap { card in
         open.sideContent.map {
@@ -411,6 +412,269 @@ private struct ShellMotionKey: Equatable {
 private struct SidebarShieldKey: Equatable {
   var shown: Bool
   var floating: Bool
+}
+
+/// The main card's levitation shadow layer (cut out by the side card too, whose own shadow lives in `SideCardHost`):
+/// renders the pre-rendered 9-slice shadow in a native Core Animation `CardLevitationShadowCanvasView` (no full-window
+/// SwiftUI `.compositingGroup()` `.destinationOut` offscreen pass on shell animations). Zero-draw
+/// `CardShadowFrameTracker` probes follow SwiftUI's animated `geo.mainCard` / `geo.sideCard` frames during
+/// `1.01`/`1.08`/`1.09`/`1.10`, while Peek cut-back (`peek`) animates purely on Core Animation's `PeekSpring` (`0`
+/// SwiftUI root layout passes during Peek open/close).
+private struct ShellCardShadows: View {
+  let geo: ShellGeometry
+  let openSideCard: CGRect?
+  let sideMotion: SideCardMotion
+  @Environment(AppState.self) private var app
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
+  @State private var coordinator = ShellCardShadowCoordinator()
+
+  var body: some View {
+    let peek = ModalLayer.peekShown(app)
+    let main = PaneCard.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)
+    let side = geo.sideCard.flatMap { SidePaneCard.shadowCard(app, card: $0, cornerRadius: geo.cornerRadius) }
+    let slidingSide = side ?? (sideMotion.present ? openSideCard.map { card in
+      (sideMotion.drawn?.showsPage ?? PaneToolbarTint.sideShowsPage(app))
+        ? PaneCard.shadowCard(card: card, cornerRadius: geo.cornerRadius)
+        : CardLevitationShadow.Card(rect: card, cornerRadius: geo.cornerRadius)
+    } : nil)
+    let sideShrinks = side != nil && PaneToolbarTint.sideShowsPage(app)
+    ZStack(alignment: .topLeading) {
+      ShellCardShadowCanvas(
+        coordinator: coordinator,
+        sideMotion: sideMotion,
+        mainCard: main,
+        sideCard: side,
+        slidingSideCard: slidingSide,
+        style: WindowCorners.style,
+        dark: colorScheme == .dark,
+        scale: displayScale,
+        peekInset: peek ? ShellGeometry.margin : 0,
+        sideShrinksWithPeek: sideShrinks)
+      CardShadowFrameTracker(coordinator: coordinator)
+        .frame(width: max(0, main.rect.width), height: max(0, main.rect.height))
+        .offset(x: main.rect.minX, y: main.rect.minY)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .allowsHitTesting(false)
+  }
+}
+
+@MainActor
+private final class ShellCardShadowCoordinator {
+  weak var canvas: CardLevitationShadowCanvasView?
+  weak var mainProbe: CardShadowProbeNSView?
+  weak var sideMotion: SideCardMotion?
+
+  var mainCard: CardLevitationShadow.Card?
+  var sideCard: CardLevitationShadow.Card?
+  /// Live resting side card from `RootView.openGeometry`, kept current across window resizes while `SideCardHost`
+  /// slides out (`sideCard == nil && sideMotion.phase != .hidden`).
+  var slidingSideCard: CardLevitationShadow.Card?
+  var style: RoundedCornerStyle = WindowCorners.style
+  var dark = false
+  var scale: CGFloat = 2
+  var peekInset: CGFloat = 0
+  var sideShrinksWithPeek = false
+
+  func syncFromSwiftUI(sideMotion: SideCardMotion, mainCard: CardLevitationShadow.Card,
+                       sideCard: CardLevitationShadow.Card?, slidingSideCard: CardLevitationShadow.Card?,
+                       style: RoundedCornerStyle, dark: Bool, scale: CGFloat, peekInset: CGFloat,
+                       sideShrinksWithPeek: Bool) {
+    if self.sideMotion !== sideMotion {
+      self.sideMotion?.onSlideChange = nil
+      self.sideMotion = sideMotion
+      sideMotion.onSlideChange = { [weak self] in self?.probeGeometryChanged() }
+    }
+    self.mainCard = mainCard
+    self.sideCard = sideCard
+    self.slidingSideCard = slidingSideCard
+    self.style = style
+    self.dark = dark
+    self.scale = scale
+    self.peekInset = peekInset
+    self.sideShrinksWithPeek = sideShrinksWithPeek
+    push(allowPeekSpring: true)
+  }
+
+  func probeGeometryChanged() {
+    push(allowPeekSpring: false)
+  }
+
+  private func liveRect(for probe: CardShadowProbeNSView?, fallback: CGRect) -> CGRect {
+    guard let canvas, let probe, probe.window != nil, canvas.window === probe.window,
+          probe.bounds.width > 0, probe.bounds.height > 0 else { return fallback }
+    return canvas.convert(probe.bounds, from: probe)
+  }
+
+  private func push(allowPeekSpring: Bool) {
+    guard let canvas, var main = mainCard else { return }
+    let mainTarget = main.rect
+    let mainLive = liveRect(for: mainProbe, fallback: mainTarget)
+    main.rect = mainLive
+    let cards = [main]
+    var cutouts: [CardLevitationShadow.Card] = []
+    let dockedSide: CardLevitationShadow.Card? = {
+      if let side = sideCard {
+        return mainTarget.intersects(side.rect) ? nil : side
+      }
+      if let phase = sideMotion?.phase, phase != .hidden {
+        return slidingSideCard
+      }
+      return nil
+    }()
+    if var side = dockedSide {
+      // Match `SideCardHostView`'s exact horizontal slide translation (`slideTranslation`, written in the same Core
+      // Animation transaction and cleared via `onSlideChange` when `.hidden`) and `mainLive`'s vertical delta.
+      let dy = mainLive.minY - mainTarget.minY
+      let dh = mainLive.height - mainTarget.height
+      let tx = sideMotion?.hostView?.slideTranslation ?? 0
+      side.rect = CGRect(x: side.rect.minX + tx, y: side.rect.minY + dy,
+                         width: side.rect.width, height: max(0, side.rect.height + dh))
+      if canvas.bounds.isEmpty || side.rect.minX < canvas.bounds.maxX {
+        cutouts.append(side)
+      }
+    }
+    let spring: ((String, Any?, Any) -> CASpringAnimation)? =
+      allowPeekSpring && AnimationPolicy.app.enabled ? { PeekSpring.animation($0, from: $1, to: $2) } : nil
+    canvas.update(cards: cards, cutouts: cutouts, style: style, dark: dark, scale: scale, peekInset: peekInset,
+                  sideShrinksWithPeek: sideShrinksWithPeek, springFactory: spring)
+  }
+}
+
+private struct ShellCardShadowCanvas: NSViewRepresentable {
+  let coordinator: ShellCardShadowCoordinator
+  let sideMotion: SideCardMotion
+  let mainCard: CardLevitationShadow.Card
+  let sideCard: CardLevitationShadow.Card?
+  let slidingSideCard: CardLevitationShadow.Card?
+  let style: RoundedCornerStyle
+  let dark: Bool
+  let scale: CGFloat
+  let peekInset: CGFloat
+  let sideShrinksWithPeek: Bool
+
+  func makeNSView(context: Context) -> CardLevitationShadowCanvasView {
+    let view = CardLevitationShadowCanvasView()
+    view.onBoundsChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
+    coordinator.canvas = view
+    return view
+  }
+
+  func updateNSView(_ view: CardLevitationShadowCanvasView, context: Context) {
+    view.onBoundsChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
+    coordinator.canvas = view
+    coordinator.syncFromSwiftUI(sideMotion: sideMotion, mainCard: mainCard, sideCard: sideCard,
+                                slidingSideCard: slidingSideCard, style: style, dark: dark, scale: scale,
+                                peekInset: peekInset, sideShrinksWithPeek: sideShrinksWithPeek)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: CardLevitationShadowCanvasView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+}
+
+private struct CardShadowFrameTracker: NSViewRepresentable {
+  let coordinator: ShellCardShadowCoordinator
+
+  func makeNSView(context: Context) -> CardShadowProbeNSView {
+    let view = CardShadowProbeNSView()
+    bind(view)
+    return view
+  }
+
+  func updateNSView(_ view: CardShadowProbeNSView, context: Context) {
+    bind(view)
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: CardShadowProbeNSView, context: Context) -> CGSize? {
+    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+  }
+
+  static func dismantleNSView(_ view: CardShadowProbeNSView, coordinator: ()) {
+    view.stopObserving()
+  }
+
+  private func bind(_ view: CardShadowProbeNSView) {
+    coordinator.mainProbe = view
+    view.onChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
+  }
+}
+
+private final class CardShadowProbeNSView: NSView {
+  var onChange: (() -> Void)?
+  nonisolated(unsafe) private var superviewObserver: NSObjectProtocol?
+  private var lastReportedSuperFrame: NSRect = .null
+  private var lastReportedSelfFrame: NSRect = .null
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  deinit {
+    if let superviewObserver { NotificationCenter.default.removeObserver(superviewObserver) }
+  }
+
+  func stopObserving() {
+    onChange = nil
+    if let superviewObserver {
+      NotificationCenter.default.removeObserver(superviewObserver)
+      self.superviewObserver = nil
+    }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { [] }
+
+  private func notifyIfChanged() {
+    let superFrame = superview?.frame ?? .null
+    guard superFrame != lastReportedSuperFrame || frame != lastReportedSelfFrame else { return }
+    lastReportedSuperFrame = superFrame
+    lastReportedSelfFrame = frame
+    onChange?()
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    lastReportedSuperFrame = .null
+    lastReportedSelfFrame = .null
+    if let superviewObserver {
+      NotificationCenter.default.removeObserver(superviewObserver)
+      self.superviewObserver = nil
+    }
+    // SwiftUI animates `.offset(x:y:)` on the representable's `PlatformViewHost` superview rather than mutating this
+    // view's own `frame.origin`; observing the superview's frame captures pure-origin moves (e.g. `topBarShift`).
+    if let superview {
+      superview.postsFrameChangedNotifications = true
+      superviewObserver = NotificationCenter.default.addObserver(
+        forName: NSView.frameDidChangeNotification, object: superview, queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.notifyIfChanged() }
+      }
+    }
+  }
+
+  override func setFrameOrigin(_ newOrigin: NSPoint) {
+    let changed = frame.origin != newOrigin
+    super.setFrameOrigin(newOrigin)
+    if changed { notifyIfChanged() }
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    let changed = frame.size != newSize
+    super.setFrameSize(newSize)
+    if changed { notifyIfChanged() }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    lastReportedSuperFrame = .null
+    lastReportedSelfFrame = .null
+    notifyIfChanged()
+  }
 }
 
 /// Side-effect observers for window title, mouse shield, sign-in gate, and HTML fullscreen: isolated in a `ViewModifier`

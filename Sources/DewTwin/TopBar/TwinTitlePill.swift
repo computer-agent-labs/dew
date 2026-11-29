@@ -522,7 +522,7 @@ final class TwinTitlePill: NSView {
     // read only here, and only with the indicator on (`showsTypingIndicator` first): a pill that can't show it (a
     // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
     if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side {
-      let typing = app.showsTypingIndicator && live.isEditableFocused
+      let typing = app.showsTypingIndicator && live.displaysEditableFocused
       if app.splitScreenShowsSideTab || typing {
         s.focusSymbol = typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
       }
@@ -665,7 +665,7 @@ final class TwinTitlePill: NSView {
     let live = tab.liveState
     var focus = false
     if let ws = tab.workspace, ws.liveState.focusedOn != .app, ws.liveState.focusedOn != .secondary {
-      focus = app.splitScreenShowsSideTab || (live.isEditableFocused && app.showsTypingIndicator)
+      focus = app.splitScreenShowsSideTab || (app.showsTypingIndicator && live.displaysEditableFocused)
     }
     let isPrivate = app.runtime.isPrivate(tab)
     let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
@@ -861,7 +861,7 @@ final class TwinTitlePill: NSView {
       },
       TwinToolTip(on: focusHost, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
-        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")]
+        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.displaysEditableFocused ? "Currently typing" : "Currently focused")]
       },
       // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
       // (crossing one on the way to a button flashed it).

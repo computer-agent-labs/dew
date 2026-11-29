@@ -712,7 +712,7 @@ final class TwinRootView: NSView {
     let shadowMotion = peek != shadowPeek
       ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     shadowPeek = peek
-    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `CardShadows`); the
+    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `ShellCardShadows`); the
     // side card's own is in its host, under it (`SideCardHostView.showShadow`).
     step("cardShadow") { cardShadow.show([mainShadow], cutouts: sideShadow.map { [$0] } ?? [], animation: shadowMotion) }
     if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
