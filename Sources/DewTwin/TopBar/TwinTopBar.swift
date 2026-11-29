@@ -413,6 +413,15 @@ final class TwinTopBar: NSView {
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
+  /// The sidebar's buttons' new ink and look, fading over on `motion` (`TwinTopBarButton.changeMotion`).
+  private func fadesSidebarButtons(_ motion: Animation?, _ change: () -> Void) {
+    for button in [sidebarToggle, lazySearch] { button.changeMotion = motion }
+    sidebarRow.changeMotion = motion
+    change()
+    for button in [sidebarToggle, lazySearch] { button.changeMotion = nil }
+    sidebarRow.changeMotion = nil
+  }
+
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
     // A pill lays its insides out on the same curve.
@@ -937,9 +946,12 @@ final class TwinTopBar: NSView {
       let minX = bounds.width - width
       put(sidebarChrome, CGRect(x: minX, y: 0, width: width, height: bounds.height))
       sidebarToggle.isHidden = false
-      for button in [sidebarToggle, lazySearch] { button.ink = nil }
-      sidebarRow.ink = nil
-      for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, nil) }
+      // Back from the side card's band (the sidebar shown again): their ink fades over on the shell's curve as they slide.
+      fadesSidebarButtons(layoutMotion) {
+        for button in [sidebarToggle, lazySearch] { button.ink = nil }
+        sidebarRow.ink = nil
+        for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, nil) }
+      }
       sidebarRow.layoutMotion = layoutMotion
       _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
                                        maxX: bounds.width - Self.stoplightsInset, rowTop: rowTop, packed: false, put: put)
@@ -991,9 +1003,13 @@ final class TwinTopBar: NSView {
     if buttonsHome == .inline {
       sidebarToggle.isHidden = !showsMain
       inlineCovered = geometry.sidebarPanelShown
-      for button in [sidebarToggle, lazySearch] { button.ink = rightInk }
-      sidebarRow.ink = rightInk
-      for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, rightLook) }
+      // Onto the band beside the page (the sidebar hidden): their ink fades over on the shell's curve as they slide
+      // there, as the right-hand buttons' does; at once, they switched colour on the first frame.
+      fadesSidebarButtons(layoutMotion) {
+        for button in [sidebarToggle, lazySearch] { button.ink = rightInk }
+        sidebarRow.ink = rightInk
+        for view in [sidebarToggle, sidebarRow, lazySearch] as [NSView] { Self.look(view, rightLook) }
+      }
       sidebarRow.layoutMotion = layoutMotion
       if showsMain {
         let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,

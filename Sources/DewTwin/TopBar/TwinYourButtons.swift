@@ -498,6 +498,15 @@ final class TwinButtonCluster: NSView {
   var showsOverflow = true { didSet { if showsOverflow != oldValue { needsLayout = true } } }
   /// The band's ink and look (nil: the window's).
   var ink: ToolbarInk? { didSet { if ink != oldValue { applyInk() } } }
+  /// The curve its buttons' new ink or look fades over on (`TwinTopBarButton.changeMotion`), set around a move to a band
+  /// of the other scheme; nil: at once.
+  var changeMotion: Animation? {
+    didSet {
+      overflow.changeMotion = changeMotion
+      for view in views.values { (view as? TwinTopBarButton)?.changeMotion = changeMotion }
+      for button in home.values { button.changeMotion = changeMotion }
+    }
+  }
   /// The curve the next layout's moves run on (the bar's, or a change of the layout's).
   var layoutMotion: Animation?
   /// Where drops land in this place (`setBarProbe`): itself, or the owner's (the sidebar's whole row, the toggle with it).
