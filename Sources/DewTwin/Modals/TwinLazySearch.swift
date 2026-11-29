@@ -1380,6 +1380,9 @@ final class TwinLazySearch: NSView {
   /// caps; and on the highlighted row "Duplicate ⌘⏎" for an open page, Enter's verb and chevron (secondary), and under the
   /// pointer the ✕. The highlight is the raised glass key (`TwinLazySearchRaisedRow`), 8 pt in.
   final class Row: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
 
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
@@ -1903,6 +1906,9 @@ final class TwinLazySearch: NSView {
   /// the passage around the words (12 pt, secondary) with each typed word marked where it starts a word (primary on
   /// yellow at 28 %), and when it was read at the end (12 pt, secondary; the action and its chevron while highlighted).
   final class PassageRow: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
     private var index = 0
@@ -2081,6 +2087,9 @@ extension TwinLazySearch {
   /// the credit opens above the line (10 over it; the line stays by the bar, its ⓘ under the pointer), at most
   /// `creditRoom` tall, then scrolled. Its click, ⓘ and link go to `aboveBar`'s actions, not to a list.
   final class AnswerRow: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     static let height: CGFloat = 52
 
     /// Over the bar: what a click on the line, the ⓘ and the credit's link do (`LazySearchAnswerAboveBar`'s row).
@@ -2781,6 +2790,9 @@ extension TwinLazySearch {
   /// `TwinLazySearchRaisedRow`), picked on the accent at 14 %. Removed, it slides out to the right its own width, fading to
   /// 30 % (Undo brings it back).
   final class HistoryRow: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
     private var index = 0

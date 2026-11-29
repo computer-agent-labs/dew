@@ -622,6 +622,9 @@ final class TwinModalSearchList: NSView {
 
   /// `ModalOptionRow`: 20 pt in, 15 above and below.
   final class Row: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     var onHover: (() -> Void)?
     /// A move on the row (its list's held-back hover, `RestingPointer`); nil for a list that doesn't need it.
     var onMove: (() -> Void)?

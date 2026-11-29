@@ -467,6 +467,9 @@ extension TwinLazySearch {
   /// (9 pt bold, secondary) slides in from 6 to 16 pt past the name, fading in, on a spring (response 0.26, damping
   /// 0.86; none with Reduce Motion). A click leaves the mode; "Leave <name>" ⌫ in its tooltip; the pointing hand.
   final class ModeChipView: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     private let remove: () -> Void
     /// The chip's width changed on its hover: the bar lays the header out again on `motion`.
     var resized: ((_ motion: Animation?) -> Void)?

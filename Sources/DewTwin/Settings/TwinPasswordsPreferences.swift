@@ -567,6 +567,9 @@ final class TwinPasswordsLock: NSView {
 /// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinCredentialRow: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   // No first mouse, as today's login row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
   // window key (the first-click spec's tap areas). Its words are its own: a label says yes to that click and hands
   // it on.

@@ -19,6 +19,9 @@ import DewCore
 /// not reachable on any Mac we run (all on macOS 27).
 @MainActor
 final class TwinThemePickerPanel: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   private let app: AppState
   /// Built lazily on the first showing so launch pays neither the picker's HSLuv canvas/controls nor its glass and
   /// observations while the picker is closed.

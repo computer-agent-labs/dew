@@ -14,6 +14,8 @@ import DewCore
 /// (a click before then moves it on).
 @MainActor
 final class TwinContentNavigationButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Style {
     case main, mainAlt, cancel
     /// `cancel` on a surface of this colour rather than the frame's.

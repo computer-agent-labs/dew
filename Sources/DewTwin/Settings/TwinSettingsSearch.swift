@@ -131,6 +131,9 @@ final class TwinSettingsSearchPage: NSView {
 /// results stay) or a chevron. A click elsewhere on the row jumps. Held: the page row's emboss on the accent at 14 %, r8.
 @MainActor
 final class TwinSettingsSearchRow: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   // No first mouse, as today's result row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
   // window key (the first-click spec's tap areas). Its words are its own (a label says yes to that click and hands it
   // on); its switch or menu answers for itself.

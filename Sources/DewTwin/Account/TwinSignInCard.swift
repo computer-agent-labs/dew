@@ -1150,6 +1150,9 @@ final class TwinSignInButton: NSView, TwinListRow {
 /// A field (`SignInFieldRow`'s): plain, 14 pt, 12 × 10 pt in, on primary at 5 % (8 % dark) with an 8 % edge, r9.
 @MainActor
 final class TwinSignInField: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   let field = NSTextField()
   private let edge = TwinStillShapeLayer()
   var isEnabled = true { didSet { field.isEnabled = isEnabled } }

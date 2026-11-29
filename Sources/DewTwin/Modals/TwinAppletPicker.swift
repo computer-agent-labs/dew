@@ -342,6 +342,9 @@ final class TwinAppletPicker: NSView {
 
   /// A tile (favicon over the name), or the typed address's row ("Pin <address>", "Pin ↩").
   final class Tile: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     var onHover: (() -> Void)?
     var onClick: (() -> Void)?
     private let app: AppState

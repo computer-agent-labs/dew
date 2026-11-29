@@ -14,6 +14,9 @@ import DewCore
 /// comes and goes at once, as today's (no transition).
 @MainActor
 final class TwinRecentPagesSwitcher: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   private let app: AppState
   private let env: CommandEnvironment
   private let cardShadow = TwinCardShadow(style: .glassPanel)

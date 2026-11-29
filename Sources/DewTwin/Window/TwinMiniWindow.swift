@@ -504,6 +504,9 @@ final class TwinMiniWindowRoot: NSView {
 
   /// A click beside the Peek (on the page) closes it, as in the main window.
   final class PeekCatcher: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     var tap: (() -> Void)?
     // Pointer action: backdrop-click
     override func mouseDown(with event: NSEvent) {}
@@ -1378,6 +1381,9 @@ final class TwinMiniWindowTip: NSView {
 extension TwinMiniWindowRoot {
   /// The page's question layer: black at 10 % over the page (its corners), taking clicks only while a question shows.
   final class QuestionLayer: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     var tap: (() -> Void)?
     var takesClicks = false
     var cornerRadius: CGFloat = 0 { didSet { layer?.cornerRadius = cornerRadius } }

@@ -385,6 +385,9 @@ final class TwinScrollingCard: NSView {
 /// A profile's row (see `TwinProfilesPage`): 14 pt in, 8 above and below.
 @MainActor
 final class TwinProfileRow: NSView, TwinListRow {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   private let app: AppState
   private let profile: BrowserProfile
   private let workspaces: [Workspace]

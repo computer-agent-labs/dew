@@ -1126,6 +1126,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// field ("The page's own title", empty gives the page its own title back): Return or focus going elsewhere keeps the
   /// name, Esc leaves it, and a click on the row opens nothing.
   final class Row: NSView, NSTextFieldDelegate {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     private(set) var page: ShelfItem
     private let app: AppState
     private let icon = TwinStillLayer()
@@ -1677,6 +1680,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 /// shelf (nothing for a blank name: the field just closes), Esc leaves it.
 @MainActor
 final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   private let env: CommandEnvironment
   private let app: AppState
   private let card = Face()

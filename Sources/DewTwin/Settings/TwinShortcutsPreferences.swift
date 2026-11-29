@@ -1085,6 +1085,9 @@ final class TwinShortcutRemapRow: NSView {
   /// outlined in the alert red at 70 %.
   @MainActor
   final class KeyBox: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     // No first mouse, as today's key box: an `.onTapGesture`, which SwiftUI keeps from the click that makes
     // the window key (the first-click spec's tap areas).
     private weak var row: TwinShortcutRemapRow?

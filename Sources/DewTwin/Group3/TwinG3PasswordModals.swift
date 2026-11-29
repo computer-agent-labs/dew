@@ -650,6 +650,9 @@ final class TwinImportPasswordsModal: TwinG3Modal {
   /// A source: its icon (20 pt in a 23 pt box; Chrome's own icon in a 27 pt box, `chromeIconSize`) on its plate; its name
   /// in a tooltip and for VoiceOver.
   final class SourceButton: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     let source: Source
     private let app: AppState
     private let icon: IconSpec

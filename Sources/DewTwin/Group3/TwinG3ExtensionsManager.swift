@@ -1309,6 +1309,8 @@ enum TwinG3Fonts {
 /// its menu. Drag it to another zone.
 @MainActor
 final class TwinExtensionManagerTile: NSView, NSDraggingSource {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let system: ExtensionsSystem
   private let info: ExtensionInfo

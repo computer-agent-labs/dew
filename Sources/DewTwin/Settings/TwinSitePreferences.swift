@@ -340,6 +340,9 @@ final class TwinPreferencesListModal: NSView {
 /// dropped; primary when chosen, else grey), 10 pt in, the accent at 16 % chosen or 8 % hovered, r5, 2 pt above and below.
 @MainActor
 final class TwinSitePreferenceRow: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   // No first mouse, as today's site row: an `.onTapGesture`, which SwiftUI keeps from the click that makes the
   // window key (the first-click spec's tap areas). Its words are its own: a label says yes to that click and hands
   // it on.

@@ -1496,6 +1496,9 @@ extension TwinPageCard {
 /// 0.3 s ease between). A click brings the page back (ends the fullscreen).
 @MainActor
 final class TwinPoppedOutPlaceholder: NSView {
+  /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+  /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
   private let app: AppState
   let tab: BrowserTab
   private let tint = TwinStillLayer()

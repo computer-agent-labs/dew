@@ -507,6 +507,9 @@ final class TwinDownloadsSide: NSView {
   final class FlippedList: NSView { override var isFlipped: Bool { true } }
 
   final class Row: NSView {
+    /// Today's tap area takes no click into a window that isn't key or with Dew behind (its SwiftUI gesture ignores the
+    /// window-activating click); a background test run's posted press is no such click (`TwinActivatingPress`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { !TwinActivatingPress.isActivating(in: window) }
     private let app: AppState
     let entry: DownloadEntry
     private let icon = NSImageView()
