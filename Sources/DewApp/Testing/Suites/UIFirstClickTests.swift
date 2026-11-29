@@ -102,6 +102,7 @@ extension UISuites {
       try await ctx.expectFirstClickFocuses(br, w, "#text", "quit notice, click right after it went away")
     }
 
+    // Dew Agent's panel header (`.buttonStyle(.basic)` buttons; the AppKit app's `TwinBasicButton` and `TwinDewAgentBackButton`):
     // Dew Agent's panel buttons run on a click while Dew's window isn't key (Private/).
     s.addTests(at: "firstClick.dewAgent")
 
@@ -138,7 +139,7 @@ extension UISuites {
     // Settings sheet's dim (closes the sheet) and a Settings search result's words (jumps to it); Dew Agent's in Private/.
     // The next click, with the window key, acts.
     s.test("first click: tap areas (the Settings sheet's dim, a search result's words) wait for Dew's window to be key",
-           timeout: 150, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 150, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
       let decoy = ctx.keyDecoy(for: w)
       @MainActor func tap(_ area: String, at point: NSPoint, acted: @escaping @MainActor () -> Bool) async throws {
