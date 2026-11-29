@@ -190,7 +190,7 @@ final class TwinAppletPicker: NSView {
     clip.setBoundsOrigin(CGPoint(x: clip.bounds.origin.x, y: y))
     scroll.reflectScrolledClipView(clip)
     guard let animation, let document = scroll.documentView, let layer = document.layer,
-          let motion = animation.caAnimation(keyPath: "position") as? CABasicAnimation else { return }
+          let motion = animation.caAnimation(keyPath: "position", in: layer) as? CABasicAnimation else { return }
     // The content moved up by `y - old` (top-down); it starts that far down, where it showed.
     var dy = y - old
     if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { dy = -dy }

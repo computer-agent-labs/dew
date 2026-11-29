@@ -564,7 +564,7 @@ final class TwinCardShadow: NSView {
       CATransaction.setDisableActions(true)
       layer.transform = CATransform3DIdentity
       CATransaction.commit()
-      if !gated || AnimationPolicy.app.enabled, let grow = animation.caAnimation(keyPath: "transform") as? CABasicAnimation {
+      if !gated || AnimationPolicy.app.enabled, let grow = animation.caAnimation(keyPath: "transform", in: layer) as? CABasicAnimation {
         grow.fromValue = NSValue(caTransform3D: small)
         grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
         TwinLayerMotion.startsShown(grow)

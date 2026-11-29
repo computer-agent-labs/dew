@@ -161,6 +161,9 @@ public final class TabRuntime {
   /// and `load(url)` run, so visible panes can attach `browser.view` into their window before `CreateBrowserView`
   /// builds the ghost window at `(0, 0)`.
   public var onBrowserBeforeLoad: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
+  /// A browser was registered for a tab (made, adopted, or a spare taken). Set only while developer mode's Slow motion
+  /// is (`DeveloperSlowMotion`): nil otherwise.
+  public var onBrowserAttached: (@MainActor (BrowserTab, any BrowserHandle) -> Void)?
 
   /// The pages with a media session now (each window's player card lists them).
   public let mediaSessionPages = MediaSessionPages()
@@ -1027,6 +1030,7 @@ public final class TabRuntime {
     var state = handle.state
     if suppressMainContentLoaded { state.mainContentLoadedAt = nil }
     apply(state, to: tab, changed: applyLoading ? .all : BrowserState.Fields.all.subtracting(.loading))
+    onBrowserAttached?(tab, handle)
   }
 
   // MARK: Profiles

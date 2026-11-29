@@ -1171,7 +1171,7 @@ final class TwinTitlePill: NSView {
         // Eased as today's ink is (its colour under the hover's `.animationWrapper`): the words fade from one ink to the
         // other over the motion's length, the spring's settling time on an ease-out (a fade takes no spring).
         if shownTitleInk != nil, let motion = carryMotion ?? layoutMotion, AnimationPolicy.app.enabled, let layer = title.layer {
-          let curve = motion.caAnimation(keyPath: "opacity")
+          let curve = motion.caAnimation(keyPath: "opacity", in: layer)
           let fade = CATransition()
           fade.type = .fade
           fade.duration = curve.duration  // motion: the curve as given; `speed` (below, from the policy) plays it at the app's length

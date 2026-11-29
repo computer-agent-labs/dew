@@ -1603,15 +1603,16 @@ extension TwinWorkspaceOverview {
       // From `glideRise` up (top-down here; a layer that isn't flipped counts up the other way).
       var rise = -WorkspaceOverviewFan.glideRise
       if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { rise = -rise }
-      guard let fade = curve.caAnimation(keyPath: "opacity") as? CABasicAnimation,
-            let move = curve.caAnimation(keyPath: "position") as? CABasicAnimation else { return }
+      guard let fade = curve.caAnimation(keyPath: "opacity", in: layer) as? CABasicAnimation,
+            let move = curve.caAnimation(keyPath: "position", in: layer) as? CABasicAnimation else { return }
       fade.fromValue = -layer.opacity
       fade.toValue = Float(0)
       move.fromValue = NSValue(point: CGPoint(x: 0, y: rise))
       move.toValue = NSValue(point: .zero)
       for motion in [fade, move] {
         motion.isAdditive = true
-        motion.beginTime = start + delay  // motion: delay is at Motion.duration (above)
+        // `start` is media time: on the layer's clock (Slow motion slows the window's, `DeveloperSpeed`).
+        motion.beginTime = layer.convertTime(start, from: nil) + delay  // motion: delay is at Motion.duration (above)
         motion.fillMode = .backwards
       }
       layer.add(fade, forKey: "twin.glide.opacity")

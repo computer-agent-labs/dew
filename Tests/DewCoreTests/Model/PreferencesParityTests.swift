@@ -240,6 +240,26 @@ final class PreferencesParityTests: XCTestCase {
     dev.developerMode = false
     XCTAssertFalse(Preferences(defaults: defaults).developerMode, "turned off stays off")
     XCTAssertFalse(LiveSyncRecords.syncedSwitches.contains(.developerMode))
+
+    // Its speeds: this Mac's, kept while it's on; turned off, Normal, and Normal again when it's back on.
+    let on = Preferences(defaults: defaults)
+    on.developerMode = true
+    on.setDeveloperSpeed(.slowMotion, .fourTimesSlower)
+    on.developerAnimationSpeed = .twiceSlower
+    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .fourTimesSlower, "kept on this Mac")
+    XCTAssertNil(LiveSyncRecords.preferencesRecord(on)[Preferences.Keys.developerSlowMotion], "never synced")
+    on.developerMode = false
+    XCTAssertEqual(on.developerSlowMotion, .normal)
+    on.developerSlowMotion = .tenTimesSlower
+    on.developerMode = true
+    XCTAssertEqual(on.developerSlowMotion, .normal, "off: a speed other than Normal isn't taken")
+    XCTAssertEqual(on.developerAnimationSpeed, .normal, "back on: Normal")
+    // The account losing the `developer` flag does the same: given back, it starts at Normal.
+    on.developerSlowMotion = .twiceSlower
+    on.developerModeShown = false
+    on.developerModeShown = true
+    XCTAssertEqual(on.developerSlowMotion, .normal, "the flag lost and given back: Normal")
+    XCTAssertEqual(Preferences(defaults: defaults).developerSlowMotion, .normal, "stored Normal")
   }
 
   func testDevBundleIDs() {

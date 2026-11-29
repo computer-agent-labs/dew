@@ -96,6 +96,21 @@ extension Commands {
         guard inv.context.developerMode else { return }
         inv.context.performDeveloperAction(action)
       }
+    } + DeveloperSpeed.Control.allCases.flatMap { control in
+      // Animation speed and Slow motion: a row per speed, the one in use marked.
+      DeveloperSpeed.allCases.map { speed in
+        CommandDefinition(control.commandID(speed), persistedID: false, row: { env in
+          let ctx = env.context
+          guard ctx.developerMode else { return nil }
+          return CommandRow(title: "\(control.title): \(speed.title)", rightText: ctx.developerSpeed(control) == speed ? "Current" : nil,
+                            icon: .symbol(control == .animationSpeed ? "gauge.with.dots.needle.33percent" : "tortoise"),
+                            category: .developer, keywords: "developer qa debug animation motion slow fast speed slower faster",
+                            priority: .low)
+        }) { inv in
+          guard inv.context.developerMode else { return }
+          inv.context.setDeveloperSpeed(control, speed)
+        }
+      }
     }
   }
 }

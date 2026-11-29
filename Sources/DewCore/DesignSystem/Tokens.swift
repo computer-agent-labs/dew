@@ -125,7 +125,8 @@ public enum Metrics {
 /// it, deliberately: the intro always plays as designed. With "Allow Animations" off, or Reduce Motion
 /// on, every animation keeps its designed length (`effectiveFactor`), so what animates then, and how, is as before: the
 /// policy's animations are instant with animations off, and the few that animate anyway (`Motion.scaled`, AppKit's)
-/// play as designed.
+/// play as designed. Developer mode's Animation speed multiplies on top (`developerFactor`, `DeveloperSpeed`), whatever
+/// the above: 1 (Normal) unless a developer set it.
 public enum Motion {
   /// The share of each animation's designed length it plays in, Reduce Motion aside (`effectiveFactor`). Only tests
   /// change it (to compare with 1).
@@ -140,8 +141,21 @@ public enum Motion {
   /// Whether "Allow Animations" is on (`AnimationPolicy.app` keeps it).
   public nonisolated(unsafe) static var animationsAllowed = true
 
-  /// The factor in effect now: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
-  public static var effectiveFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
+  /// Developer mode's Animation speed (`DeveloperSpeed.lengthFactor`): every move's length × this, on top of the app's.
+  /// 1 (Normal) unless a developer chose a speed; the app sets it from the preference.
+  public nonisolated(unsafe) static var developerFactor: Double = 1
+
+  /// Developer mode's Slow motion for SwiftUI's own animations (today's app): they run on SwiftUI's clock, not the
+  /// window's layer clock Slow motion slows (`DeveloperWindowClock`), so `Motion.scaled` stretches them by this too. 1
+  /// unless Slow motion is set. Nothing on the layer clock takes it (`duration`, `response`, the AppKit app's moves): the
+  /// window's clock slows those already. A SwiftUI animation under way keeps its length; the next one takes it.
+  public nonisolated(unsafe) static var developerClockFactor: Double = 1
+
+  /// The app's own factor: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
+  public static var designFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
+
+  /// The factor in effect now: the app's (`designFactor`) × developer mode's (`developerFactor`).
+  public static var effectiveFactor: Double { designFactor * developerFactor }
 
   /// How much faster than designed an animation plays.
   public static var speed: Double { 1 / effectiveFactor }

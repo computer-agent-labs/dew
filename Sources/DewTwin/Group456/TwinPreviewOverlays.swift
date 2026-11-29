@@ -620,7 +620,8 @@ enum TwinPreviewAdBurst {
     let colors = [NSColor(srgbRed: 1, green: 0.86, blue: 0.15, alpha: 1), red, .white, NSColor(srgbRed: 1, green: 0.75, blue: 0.1, alpha: 1),
                   NSColor(srgbRed: 0.55, green: 0.3, blue: 0.75, alpha: 1)]
     let spray = Motion.duration(PreviewAdPage.spray)
-    let begin = CACurrentMediaTime() + delay
+    // On the layers' clock (Slow motion slows the window's, `DeveloperSpeed`).
+    let begin = parent.convertTime(CACurrentMediaTime(), from: nil) + delay
     var layers: [CALayer] = []
     let ring = CAShapeLayer()
     ring.frame = CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)

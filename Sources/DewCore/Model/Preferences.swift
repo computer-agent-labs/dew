@@ -127,19 +127,54 @@ public final class Preferences {
     set {
       guard developerModeShown else { return }
       developerModeChoice = newValue
+      // Turned off: its speeds go back to Normal (`DeveloperSpeed`), so turning it on again starts there.
+      if !newValue {
+        if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
+        if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
+      }
     }
   }
   /// The switch as stored.
   private var developerModeChoice: Bool { didSet { defaults.set(developerModeChoice, forKey: Keys.developerMode) } }
   /// The switch shows: a Debug build or a dev bundle id, or an account with the server's `developer` flag
-  /// (`DewFlag.developer`). The app sets it from the cached account at launch, then every check-in; not stored.
-  public var developerModeShown: Bool
+  /// (`DewFlag.developer`). The app sets it from the cached account at launch, then every check-in; not stored. Lost, its
+  /// speeds go back to Normal (as turning developer mode off does), so a flag given back doesn't bring old ones.
+  public var developerModeShown: Bool {
+    didSet {
+      guard !developerModeShown else { return }
+      if developerAnimationSpeedChoice != .normal { developerAnimationSpeedChoice = .normal }
+      if developerSlowMotionChoice != .normal { developerSlowMotionChoice = .normal }
+    }
+  }
   /// `developerModeShown` when a `Preferences` is made (the app's own launches set it: `AppServices`). Off otherwise:
   /// automated runs and tests turn developer mode on themselves.
   public static var developerModeShownDefault = false
   /// Developer mode when nothing is stored: on in Debug builds and dev ids (`DeveloperMode.isDevBuild`, set by the
   /// app's own launches), off otherwise.
   public static var developerModeDefault = false
+  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`): this Mac's alone, never synced (not in
+  /// `LiveSyncRecords.preferencesRecord`). Normal while developer mode is off (turning it off stores Normal); only Normal
+  /// can be set then.
+  public var developerAnimationSpeed: DeveloperSpeed {
+    get { developerMode ? developerAnimationSpeedChoice : .normal }
+    set { if developerMode || newValue == .normal { developerAnimationSpeedChoice = newValue } }
+  }
+  public var developerSlowMotion: DeveloperSpeed {
+    get { developerMode ? developerSlowMotionChoice : .normal }
+    set { if developerMode || newValue == .normal { developerSlowMotionChoice = newValue } }
+  }
+  private var developerAnimationSpeedChoice: DeveloperSpeed {
+    didSet { defaults.set(developerAnimationSpeedChoice.rawValue, forKey: Keys.developerAnimationSpeed) }
+  }
+  private var developerSlowMotionChoice: DeveloperSpeed {
+    didSet { defaults.set(developerSlowMotionChoice.rawValue, forKey: Keys.developerSlowMotion) }
+  }
+  public func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed {
+    control == .animationSpeed ? developerAnimationSpeed : developerSlowMotion
+  }
+  public func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
+    if control == .animationSpeed { developerAnimationSpeed = speed } else { developerSlowMotion = speed }
+  }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
@@ -250,6 +285,8 @@ public final class Preferences {
     classicSidebarShown = Self.classicSidebarShownDefault
     developerModeChoice = defaults.object(forKey: Keys.developerMode) as? Bool ?? Self.developerModeDefault
     developerModeShown = Self.developerModeShownDefault
+    developerAnimationSpeedChoice = (defaults.string(forKey: Keys.developerAnimationSpeed)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
+    developerSlowMotionChoice = (defaults.string(forKey: Keys.developerSlowMotion)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
@@ -414,6 +451,8 @@ public final class Preferences {
     public static let downloadsFolder = "downloadsFolder"
     public static let classicSidebar = "classicSidebar"
     public static let developerMode = "developerMode"
+    public static let developerAnimationSpeed = "developerAnimationSpeed"
+    public static let developerSlowMotion = "developerSlowMotion"
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
     public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"

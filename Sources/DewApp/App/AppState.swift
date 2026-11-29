@@ -205,8 +205,11 @@ final class AppState {
   /// Mission Control is open and this window shows its overlay: the window's content is lightly blurred under the card
   /// (`MissionControlOverlays`, `MissionControlBlurLayer`).
   var missionControlBlur = false
-  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
-  var signInIntro: SignInIntroModel?
+  /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is. Ended, the
+  /// window takes developer mode's Slow motion if it's set (its clock was left alone for the intro, design rule P4).
+  var signInIntro: SignInIntroModel? {
+    didSet { if signInIntro == nil, oldValue != nil { services.developer.windowsChanged() } }
+  }
   /// The inactive window's dim shows (`WindowDimInCommandLayer`, the root's): the window isn't key, and the first-launch
   /// intro isn't playing. A macOS prompt taking the keyboard mid-intro would otherwise dim the card's whole frame, its
   /// glass and mark with it (seen on a test Mac: 2 of 10 launches under a password prompt); the dim comes in at its end.

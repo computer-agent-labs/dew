@@ -167,6 +167,9 @@ final class LayerSymbolNSView: NSView {
     // Only a basic or spring animation, whose endpoints can be given for another property; anything else snaps.
     let made = probeLayer.animationKeys()?.lazy.compactMap { probeLayer.animation(forKey: $0) as? CABasicAnimation }.first
     let template = made?.copy() as? CABasicAnimation
+    // Developer mode's Slow motion stretched the SwiftUI curve for SwiftUI's clock (`Motion.developerClockFactor`); on a
+    // layer the window's clock slows it already, so that part comes off.
+    if let template, Motion.developerClockFactor != 1 { template.speed *= Float(Motion.developerClockFactor) }
     probeLayer.removeAllAnimations()
     probe.alphaValue = 1
     return template

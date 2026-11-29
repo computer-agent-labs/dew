@@ -26,7 +26,9 @@ import QuartzCore
 ///   with no layer animation (measured: alpha 0.38, 0.74, 0.90 at +92, +183, +270 ms with the layer clock held).
 ///   Today's ⌘T / ⌘K backdrop fades this way (`ModalBackdropNSView`), and `LayerSymbol` takes its curve from it.
 /// - A layer animation whose `beginTime` is an absolute `CACurrentMediaTime()` (it starts late by the real time since
-///   the hold; the twin's `Animation.caAnimation` delays, TwinTabRow's sweep).
+///   the hold). None of Dew's own: since developer mode's Slow motion, every delayed move starts on its layer's clock
+///   (the twin's `Animation.caAnimation(keyPath:in:)` takes the layer; TwinTabRow's sweep, the hint connector, the
+///   overview's glide and the preview spray convert their start), so they step with the rest.
 /// - Timers and `asyncAfter` delays, display links read against `CACurrentMediaTime()` (unless the surface has a hold
 ///   hook for `also`), child windows and popovers (their own root layers), the page's own content (the engine's
 ///   compositor), and the text caret's blink.

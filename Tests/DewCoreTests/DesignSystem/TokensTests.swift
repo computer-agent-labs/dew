@@ -29,8 +29,8 @@ final class TokensTests: XCTestCase {
 final class MotionTests: XCTestCase {
   /// Runs `body` with Reduce Motion off (or `reduce`), the factor restored after.
   private func withMotion(reduce: Bool = false, factor: Double = 0.75, _ body: () -> Void) {
-    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app)
-    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app) = saved }
+    let saved = (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor, Motion.developerClockFactor)
+    defer { (Motion.factor, Motion.reduceMotionOverride, AnimationPolicy.app, Motion.developerFactor, Motion.developerClockFactor) = saved }
     AnimationPolicy.app = .enabled
     Motion.factor = factor
     Motion.reduceMotionOverride = reduce
@@ -85,6 +85,57 @@ final class MotionTests: XCTestCase {
       XCTAssertEqual(Motion.duration(0.2), 0.2)
       XCTAssertEqual(Motion.response(0.42), 0.42)
       XCTAssertEqual(Motion.fastSnap, .fastSnap)
+    }
+  }
+
+  /// Developer mode's Animation speed multiplies the app's length, Reduce Motion or not, keeps loops' periods, and
+  /// changes nothing at Normal; it follows the preference, which reads Normal once developer mode is off.
+  func testDeveloperAnimationSpeedMultipliesTheAppsLength() {
+    withMotion {
+      Motion.developerFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
+      XCTAssertEqual(Motion.duration(0.2), 0.6, accuracy: 1e-12, "0.2 × 0.75 × 4")
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 3.0))
+      let pulse = Animation.spring(response: 1, dampingFraction: 0)
+      XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse, "a loop keeps its period")
+      Motion.reduceMotionOverride = true
+      XCTAssertEqual(Motion.duration(0.2), 0.8, accuracy: 1e-12, "Reduce Motion: as designed, then the developer's speed")
+      Motion.reduceMotionOverride = false
+      Motion.developerFactor = DeveloperSpeed.twiceFaster.lengthFactor
+      XCTAssertEqual(Motion.response(0.4), 0.15, accuracy: 1e-12)
+
+      let defaults = UserDefaults(suiteName: "MotionTests.developer")!
+      defaults.removePersistentDomain(forName: "MotionTests.developer")
+      let prefs = Preferences(defaults: defaults)
+      prefs.developerModeShown = true
+      prefs.developerMode = true
+      prefs.developerAnimationSpeed = .tenTimesSlower
+      prefs.developerSlowMotion = .fourTimesSlower
+      DeveloperSpeed.applyMotionFactors(prefs)
+      XCTAssertEqual(Motion.developerFactor, 10)
+      XCTAssertEqual(Motion.developerClockFactor, 4)
+      prefs.developerMode = false
+      DeveloperSpeed.applyMotionFactors(prefs)
+      XCTAssertEqual(Motion.developerFactor, 1, "developer mode off: Normal")
+      XCTAssertEqual(Motion.developerClockFactor, 1, "developer mode off: Normal")
+      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "Normal is today's app")
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3), "Normal is today's app")
+    }
+  }
+
+  /// Slow motion's SwiftUI part stretches SwiftUI's own animations (the policy's, `Motion.scaled`), on top of the app's
+  /// length and Animation speed; what runs on the layer clock (`duration`, `response`) never takes it: the window's
+  /// clock slows that already.
+  func testSlowMotionStretchesSwiftUIOnly() {
+    withMotion {
+      Motion.developerClockFactor = DeveloperSpeed.fourTimesSlower.lengthFactor
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 3.0), "0.75 × 4")
+      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "the layer clock's length: untouched")
+      XCTAssertEqual(Motion.response(0.4), 0.3, accuracy: 1e-12)
+      Motion.developerFactor = DeveloperSpeed.twiceSlower.lengthFactor
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(1 / 6.0), "both: 0.75 × 2 × 4")
+      XCTAssertEqual(Motion.duration(0.2), 0.3, accuracy: 1e-12, "Animation speed only")
+      let pulse = Animation.spring(response: 1, dampingFraction: 0)
+      XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse, "a loop keeps its period")
     }
   }
 

@@ -187,9 +187,16 @@ public func withAnimationWrapper<Result>(_ policy: AnimationPolicy, _ animation:
 // MARK: - Core Animation
 
 public extension Animation {
-  /// This curve as a Core Animation animation of `keyPath` (from/to left to the caller). A spring runs for its own
-  /// settling time, as SwiftUI's does.
-  func caAnimation(keyPath: String) -> CAAnimation {
+  /// This curve as a Core Animation animation of `keyPath` (from/to left to the caller), to add to `layer`. A spring runs
+  /// for its own settling time, as SwiftUI's does. A delay starts on the layer's own clock, which differs from the media
+  /// clock while developer mode's Slow motion slows the window's (`DeveloperSpeed`): the layer is required so a delayed
+  /// move never starts on the media clock.
+  func caAnimation(keyPath: String, in layer: CALayer) -> CAAnimation {
+    curveAnimation(keyPath: keyPath, now: { layer.convertTime(CACurrentMediaTime(), from: nil) })
+  }
+
+  /// The curve's animation, a delay starting at `now()` (asked only when there's a delay).
+  private func curveAnimation(keyPath: String, now: () -> CFTimeInterval) -> CAAnimation {
     let animation: CAAnimation
     switch curve {
     case let .spring(mass, stiffness, damping):
@@ -208,15 +215,19 @@ public extension Animation {
     animation.speed = Float(speed)
     // `beginTime` is in the layer's time, which `speed` doesn't touch: the delay plays at the curve's speed, as SwiftUI's
     // `.speed` plays it (and as `duration` counts it).
-    // motion: the delay at the curve's speed (above)
-    if delay > 0 { animation.beginTime = CACurrentMediaTime() + delay / speed; animation.fillMode = .backwards }
+    if delay > 0 {
+      let start = now()
+      // motion: the delay at the curve's speed (above)
+      animation.beginTime = start + delay / speed
+      animation.fillMode = .backwards
+    }
     return animation
   }
 
   /// How long it runs, in seconds (a spring's settling time).
   var duration: Double {
     switch curve {
-    case .spring: return (caAnimation(keyPath: "x").duration + delay) / speed
+    case .spring: return (curveAnimation(keyPath: "x", now: { 0 }).duration + delay) / speed
     case let .bezier(duration, _, _, _, _): return (duration + delay) / speed
     }
   }

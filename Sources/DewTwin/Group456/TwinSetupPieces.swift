@@ -206,7 +206,7 @@ enum TwinSetupTransition {
   static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1, gated: Bool = true) {
     TwinSetupKeyboardLoop.restore(view)
     guard let animation, !gated || AnimationPolicy.app.enabled, let layer = view.layer else { return }
-    let fade = animation.caAnimation(keyPath: "opacity")
+    let fade = animation.caAnimation(keyPath: "opacity", in: layer)
     if let basic = fade as? CABasicAnimation {
       basic.fromValue = 0
       basic.toValue = layer.opacity
@@ -215,7 +215,7 @@ enum TwinSetupTransition {
     }
     if dx != 0 || scale != 1 {
       let from = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: view.bounds.size)
-      let move = animation.caAnimation(keyPath: "transform")
+      let move = animation.caAnimation(keyPath: "transform", in: layer)
       if let basic = move as? CABasicAnimation {
         basic.fromValue = NSValue(caTransform3D: CATransform3DConcat(from, CATransform3DMakeTranslation(dx, 0, 0)))
         basic.toValue = NSValue(caTransform3D: layer.transform)
@@ -238,7 +238,7 @@ enum TwinSetupTransition {
     CATransaction.setCompletionBlock { view.removeFromSuperview() }
     CATransaction.setDisableActions(true)
     layer.opacity = 0
-    let fade = animation.caAnimation(keyPath: "opacity")
+    let fade = animation.caAnimation(keyPath: "opacity", in: layer)
     if let basic = fade as? CABasicAnimation {
       basic.fromValue = shown
       basic.toValue = 0
@@ -246,7 +246,7 @@ enum TwinSetupTransition {
     }
     if scale != 1 {
       let target = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: view.bounds.size)
-      let move = animation.caAnimation(keyPath: "transform")
+      let move = animation.caAnimation(keyPath: "transform", in: layer)
       if let basic = move as? CABasicAnimation {
         basic.fromValue = NSValue(caTransform3D: layer.transform)
         basic.toValue = NSValue(caTransform3D: target)

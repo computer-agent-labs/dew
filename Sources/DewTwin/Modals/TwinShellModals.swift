@@ -708,7 +708,7 @@ final class TwinPeek: NSView {
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: card.size), radius: cornerRadius)
     wideGround.shadowPath = ground.shadowPath
     // `withElevation(.high)` is on the eye's own shape: its shadow opens from the slit with it, on the same spring.
-    if opening, let open, let motion = open.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
+    if opening, let open, let motion = open.caAnimation(keyPath: "shadowPath", in: ground) as? CABasicAnimation {
       motion.fromValue = TwinShapes.continuous(CGRect(origin: .zero, size: slit.size), radius: min(cornerRadius, 1))
       motion.toValue = ground.shadowPath
       TwinLayerMotion.startsShown(motion)

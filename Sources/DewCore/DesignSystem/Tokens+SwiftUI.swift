@@ -5,9 +5,11 @@ import SwiftUI
 
 /// `Motion`'s SwiftUI part (the rest, Foundation only, is in `Tokens.swift`).
 public extension Motion {
-  /// `animation` played at `effectiveFactor` of its length: the same curve and bounce, `speed` times as fast.
+  /// `animation` played at `effectiveFactor` of its length: the same curve and bounce, `speed` times as fast. SwiftUI's
+  /// own clock also takes developer mode's Slow motion here (`developerClockFactor`): SwiftUI doesn't run on the layer
+  /// clock Slow motion slows.
   static func scaled(_ animation: Animation) -> Animation {
-    let factor = effectiveFactor
+    let factor = effectiveFactor * developerClockFactor
     return factor == 1 ? animation : animation.speed(1 / factor)
   }
 

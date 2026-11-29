@@ -811,6 +811,12 @@ extension AppState: CommandContext {
   }
   var activePageIsChromium: Bool { developerPage?.pageEngine == .chromium }
   func performDeveloperAction(_ action: DeveloperAction) { services.developer.perform(action, in: self) }
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { preferences.developerSpeed(control) }
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {
+    guard preferences.developerSpeed(control) != speed else { return }
+    preferences.setDeveloperSpeed(control, speed)
+    services.developer.speedsChanged()
+  }
 
   /// In incognito the picker shows `ThemePickerView.incognitoMessage` and stays on the theme in use.
   func showThemePicker() {

@@ -2197,6 +2197,49 @@ extension SelfTestRunner {
     h.close(force: true)
   }
 
+  // MARK: slowmotion: developer mode's Slow motion on a page (`DeveloperSlowMotion`)
+
+  /// A CSS animation's progress over one second of wall time: about a second at Normal, about a quarter at 4× slower
+  /// (the page's own session, `Animation.setPlaybackRate`), a second again once back at Normal (the session closed),
+  /// and still slowed after a reload while slowed (the rate holds in the page's next document).
+  func suiteSlowMotion() async {
+    let tab = harness.newTab(url: fixture("basic.html?slowmotion"))
+    let h = tab.handle
+    _ = await waitLoaded(h)
+    let setUp = "(() => { const s = document.createElement('style'); s.textContent = '@keyframes dewslow { from { transform: translateX(0) } to { transform: translateX(100px) } } #dewslow { width: 10px; height: 10px; background: red; animation: dewslow 100s linear infinite }'; document.head.appendChild(s); const d = document.createElement('div'); d.id = 'dewslow'; document.body.appendChild(d); return true; })()"
+    let time = "(() => { const a = document.getAnimations()[0]; return a ? String(a.currentTime) : 'none'; })()"
+    /// The animation's progress, in its milliseconds, over a second.
+    func progress() async -> Double? {
+      guard let a = (await eval(h, time)).flatMap({ Double($0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }) else { return nil }
+      try? await Task.sleep(nanoseconds: 1_000_000_000)
+      guard let b = (await eval(h, time)).flatMap({ Double($0.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) }) else { return nil }
+      return b - a
+    }
+    _ = await eval(h, setUp)
+    let normal = await progress() ?? 0
+    check("slowmotion-normal", normal > 700 && normal < 1400, "progress over 1 s: \(Int(normal)) ms")
+
+    let slow = DeveloperSlowMotion()
+    slow.setRate(DeveloperSpeed.fourTimesSlower.rate)
+    slow.slow(h)
+    _ = await waitUntil(5) { slow.count == 1 }
+    try? await Task.sleep(nanoseconds: 500_000_000)  // the session opens and the rate is set
+    let slowed = await progress() ?? 0
+    check("slowmotion-4x-slower", slowed > 150 && slowed < 400, "progress over 1 s: \(Int(slowed)) ms (Normal: \(Int(normal)))")
+
+    h.reload(ignoringCache: false)
+    _ = await waitLoaded(h)
+    _ = await eval(h, setUp)
+    let reloaded = await progress() ?? 0
+    check("slowmotion-holds-after-reload", reloaded > 150 && reloaded < 400, "progress over 1 s: \(Int(reloaded)) ms")
+
+    slow.setRate(1)
+    try? await Task.sleep(nanoseconds: 500_000_000)
+    let back = await progress() ?? 0
+    check("slowmotion-back-to-normal", back > 700 && back < 1400 && slow.count == 0, "progress over 1 s: \(Int(back)) ms, pages slowed: \(slow.count)")
+    h.close(force: true)
+  }
+
   // MARK: evalbusy (network): why evaluateJavaScript right after load can take seconds on heavy sites
 
   /// For each URL (SELFTEST_EVAL_URLS, comma-separated): load it visible, then time evaluations right after the load

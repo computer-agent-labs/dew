@@ -31,7 +31,7 @@ enum TwinPivotY {
 
   /// The insertion: from edge-on to flat, after the face before has turned away.
   static func comeIn(_ layer: CALayer, reversed: Bool) {
-    let motion = Motion.scaled(Animation.easeIn(duration: time).delay(time)).caAnimation(keyPath: "transform")
+    let motion = Motion.scaled(Animation.easeIn(duration: time).delay(time)).caAnimation(keyPath: "transform", in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = NSValue(caTransform3D: turned(layer, by: reversed ? angle : -angle))
     basic.toValue = NSValue(caTransform3D: layer.transform)
@@ -40,7 +40,7 @@ enum TwinPivotY {
 
   /// The removal: from flat to edge-on, held there until `stop` (the row hides the face then).
   static func goOut(_ layer: CALayer, reversed: Bool) {
-    let motion = Motion.scaled(Animation.easeOut(duration: time)).caAnimation(keyPath: "transform")
+    let motion = Motion.scaled(Animation.easeOut(duration: time)).caAnimation(keyPath: "transform", in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = NSValue(caTransform3D: layer.transform)
     basic.toValue = NSValue(caTransform3D: turned(layer, by: reversed ? -angle : angle))
@@ -125,7 +125,7 @@ final class TwinLockToggle: TwinTabActionButton {
     let target = shownAngle
     shownAngle = angle
     flip.setValue(angle, forKeyPath: "transform.rotation.y")
-    guard let animation, target != nil, let basic = animation.caAnimation(keyPath: "transform.rotation.y") as? CABasicAnimation else {
+    guard let animation, target != nil, let basic = animation.caAnimation(keyPath: "transform.rotation.y", in: flip) as? CABasicAnimation else {
       flip.removeAnimation(forKey: "twin.lockTurn")
       return
     }

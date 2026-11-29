@@ -576,7 +576,7 @@ final class CommandRegistryTests: XCTestCase {
   /// Developer mode's menu and command-bar section come only with it on: off, neither shows and its commands do
   /// nothing; on, the Developer menu (before Window) and the section run the actions, Run this page without Dew's row
   /// saying what it does now (the menu doesn't change with the page in front: its item's title is read as it opens), and
-  /// the page tools wait for a Chromium page.
+  /// the page tools wait for a Chromium page. Its speeds are a submenu each and rows in the section.
   func testDeveloperMenuAndSectionOnlyWithDeveloperMode() {
     let ids = DeveloperAction.allCases.map(\.commandID)
     XCTAssertNil(env.menuBarModel().menus.first { $0.title == "Developer" })
@@ -590,7 +590,8 @@ final class CommandRegistryTests: XCTestCase {
     let menu = env.menuBarModel().menus.first { $0.title == "Developer" }!
     XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }, ids)
     XCTAssertEqual(menu.items.first?.title, "Run this page without Dew")
-    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids))
+    let speedIDs = DeveloperSpeed.Control.allCases.flatMap { c in DeveloperSpeed.allCases.map { c.commandID($0) } }
+    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids + speedIDs))
     let before = env.menuBarModel()
     context.activePageRunsWithoutDew = true
     XCTAssertEqual(env.paletteCommands().first { $0.id == .developerRunWithoutDew }?.row.title, "Run this page with Dew again")
@@ -601,6 +602,26 @@ final class CommandRegistryTests: XCTestCase {
     context.activePageIsChromium = true
     for id in ids { env.run(id) }
     XCTAssertEqual(context.developerActions, DeveloperAction.allCases)
+
+    // Animation speed and Slow motion: a submenu each, the speed in use checked, and a note at the top only while one
+    // isn't Normal; the command bar marks the current one.
+    func developerMenu() -> MenuBarModel.Menu { env.menuBarModel().menus.first { $0.title == "Developer" }! }
+    func submenu(_ control: DeveloperSpeed.Control) -> [MenuBarModel.Item] {
+      guard case .submenu(let items) = developerMenu().items.first(where: { $0.title == control.title })?.kind else { return [] }
+      return items
+    }
+    XCTAssertEqual(submenu(.animationSpeed).map(\.title), ["10× slower", "4× slower", "2× slower", "Normal", "2× faster"])
+    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["Normal"])
+    XCTAssertFalse(developerMenu().items.contains { $0.kind == .note }, "Normal: no note")
+    env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
+    env.run(DeveloperSpeed.Control.animationSpeed.commandID(.twiceFaster))
+    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower)
+    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["4× slower"])
+    XCTAssertEqual(developerMenu().items.first?.title, "Animations 2× faster · Slow motion 4× slower")
+    XCTAssertEqual(env.paletteCommands().first { $0.id == DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower) }?.row.rightText, "Current")
+    context.developerMode = false
+    env.run(DeveloperSpeed.Control.slowMotion.commandID(.normal))
+    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower, "off: the commands do nothing")
   }
 
   /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide

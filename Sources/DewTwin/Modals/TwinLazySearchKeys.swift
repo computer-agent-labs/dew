@@ -304,7 +304,7 @@ final class TwinBarKeys {
     layer.contents = rest
     CATransaction.commit()
     guard let animation else { return }
-    let motion = animation.caAnimation(keyPath: "progress")
+    let motion = animation.caAnimation(keyPath: "progress", in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = 0 as CGFloat
     basic.toValue = 1 as CGFloat

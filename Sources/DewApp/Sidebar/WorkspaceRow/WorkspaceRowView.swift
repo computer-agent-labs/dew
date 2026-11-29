@@ -566,8 +566,10 @@ final class WorkspaceRowView: NSView {
   nonisolated static let openLength: Double = 0.4, closeLength: Double = 0.3
   /// The timeline's speeds now: (opening, closing), in timeline seconds per second.
   nonisolated static var timelineSpeeds: (open: Double, close: Double) {
-    guard Motion.effectiveFactor != 1 else { return (1, closingSpeed) }
-    return (WorkspaceDripGeometry.duration / openLength, WorkspaceDripGeometry.duration / closeLength)
+    // Developer mode's Animation speed on top of either (`Motion.developerFactor`).
+    let developer = Motion.developerFactor
+    guard Motion.designFactor != 1 else { return (1 / developer, closingSpeed / developer) }
+    return (WorkspaceDripGeometry.duration / openLength / developer, WorkspaceDripGeometry.duration / closeLength / developer)
   }
   /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
   /// the drop is born and goes back.

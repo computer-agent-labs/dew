@@ -30,7 +30,7 @@ enum TwinPermissionGuideContent {
     CATransaction.setDisableActions(true)
     layer.setValue(to, forKeyPath: keyPath)
     CATransaction.commit()
-    guard let animation, let basic = animation.caAnimation(keyPath: keyPath) as? CABasicAnimation else {
+    guard let animation, let basic = animation.caAnimation(keyPath: keyPath, in: layer) as? CABasicAnimation else {
       layer.removeAnimation(forKey: "twin.guide.\(keyPath)")
       return
     }

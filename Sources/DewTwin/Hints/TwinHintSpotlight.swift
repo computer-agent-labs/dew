@@ -443,7 +443,8 @@ final class HintSpotlightView: NSView {
         return
       }
       self.sync(animated: true)
-      let now = CACurrentMediaTime()
+      // On the connector's clock (Slow motion slows the window's, `DeveloperSpeed`).
+      let now = group.convertTime(CACurrentMediaTime(), from: nil)
       let speed = Motion.duration(1) > 0 ? 1 / Motion.duration(1) : 1
       // The circle: 0 → 1 along the whole stroke on an ease-in-out, each piece drawing its share.
       for (shape, along, share) in circlePieces {
@@ -543,7 +544,8 @@ final class HintSpotlightView: NSView {
       CATransaction.commit()
       self.sync(animated: true)
       guard moves else { return }
-      let now = CACurrentMediaTime()
+      // On the connector's clock (Slow motion slows the window's, `DeveloperSpeed`).
+      let now = group.convertTime(CACurrentMediaTime(), from: nil)
       let speed = Motion.duration(1) > 0 ? 1 / Motion.duration(1) : 1
       let easeInOut = CAMediaTimingFunction(name: .easeInEaseOut)
       func draw(_ shape: CAShapeLayer, _ key: String, from: CGFloat, to: CGFloat, delay: Double, duration: Double) {

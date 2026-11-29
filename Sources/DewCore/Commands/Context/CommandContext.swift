@@ -267,6 +267,8 @@ public protocol CommandContext: AnyObject {
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
   func performDeveloperAction(_ action: DeveloperAction)
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed)
   var notificationSetting: WebNotificationSetting { get set }
   /// Settings › Advanced "High refresh rate" (`HighRefreshRate`).
   var highRefreshRate: HighRefreshRate { get }
@@ -545,6 +547,9 @@ public extension CommandContext {
   /// The page the tools act on is a Chromium page (the tools that read the engine need one).
   var activePageIsChromium: Bool { false }
   func performDeveloperAction(_ action: DeveloperAction) {}
+  /// Developer mode's Animation speed and Slow motion (`DeveloperSpeed`), Normal elsewhere.
+  func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { .normal }
+  func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) {}
 }
 
 public extension CommandContext {

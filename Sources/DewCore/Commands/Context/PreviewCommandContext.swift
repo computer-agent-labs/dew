@@ -52,6 +52,9 @@ public final class PreviewCommandContext: CommandContext {
   public var activePageIsChromium = true
   public var developerActions: [DeveloperAction] = []
   public func performDeveloperAction(_ action: DeveloperAction) { developerActions.append(action) }
+  public var developerSpeeds: [DeveloperSpeed.Control: DeveloperSpeed] = [:]
+  public func developerSpeed(_ control: DeveloperSpeed.Control) -> DeveloperSpeed { developerSpeeds[control] ?? .normal }
+  public func setDeveloperSpeed(_ control: DeveloperSpeed.Control, _ speed: DeveloperSpeed) { developerSpeeds[control] = speed }
   @discardableResult
   public func setHighRefreshRate(_ mode: HighRefreshRate) -> Bool {
     highRefreshRate = mode

@@ -8,11 +8,15 @@ import DewCore
 /// Being on costs nothing until a tool is used: nothing listens, records or watches. Each tool reads what it shows when
 /// it's used: the extension report when its window opens (`DeveloperExtensionReport`), the page report when it's copied
 /// (`DeveloperFingerprint`, `DeveloperConsole`). Only a page run without Dew is followed, and only while one is
-/// (`DeveloperNoDewNotice`). Nothing of a private page is read.
+/// (`DeveloperNoDewNotice`). Nothing of a private page is read. Animation speed and Slow motion (`DeveloperSpeed`) are
+/// applied only while not Normal (`speedsChanged`).
 @MainActor
 final class DeveloperTools {
   private unowned let services: AppServices
   private(set) var isOn = false
+  /// Slow motion's pages (`DeveloperSlowMotion`) and windows (`DeveloperWindowClock`).
+  let slowMotion = DeveloperSlowMotion()
+  private let clock = DeveloperWindowClock()
   /// Each window's notice that a page it shows runs without Dew (`DeveloperNoDewNotice`), made when a page is run
   /// without Dew and gone when none is.
   private var notices: [DeveloperNoDewNotice] = []
@@ -28,6 +32,8 @@ final class DeveloperTools {
     let on = services.preferences.developerMode
     guard on != isOn else { return }
     isOn = on
+    // Off: its speeds read Normal (`Preferences.developerMode` stored Normal) and are undone.
+    speedsChanged()
     if !on {
       endNotices()
       for window in windows.values { window.close() }
@@ -46,9 +52,45 @@ final class DeveloperTools {
   }
 
   func stop() {
+    slowMotion.setRate(1)
+    clock.setRate(1, windows: [])
+    services.runtime.onBrowserAttached = nil
     endNotices()
     for window in windows.values { window.close() }
     windows.removeAll()
+  }
+
+  // MARK: Speeds
+
+  /// Animation speed and Slow motion as the preferences read now (Normal while developer mode is off). Normal sets,
+  /// watches and opens nothing; a speed is applied to what there is and, for Slow motion, to the windows and pages that
+  /// come while it's set.
+  func speedsChanged() {
+    DeveloperSpeed.applyMotionFactors(services.preferences)
+    let rate = services.preferences.developerSlowMotion.rate
+    guard rate != slowMotion.rate || rate != clock.rate else { return }
+    clock.setRate(rate, windows: slowableWindows())
+    slowMotion.setRate(rate)
+    if rate == 1 {
+      services.runtime.onBrowserAttached = nil
+    } else {
+      for id in services.runtime.tabIDsWithBrowsers {
+        if let handle = services.runtime.browser(forTabID: id) { slowMotion.slow(handle) }
+      }
+      services.runtime.onBrowserAttached = { [weak self] _, handle in self?.slowMotion.slow(handle) }
+    }
+  }
+
+  /// A window's intro ended: Slow motion, if set, reaches it too (`DeveloperWindowClock` left it alone meanwhile).
+  func windowsChanged() {
+    guard clock.rate != 1 else { return }
+    clock.setRate(clock.rate, windows: slowableWindows())
+  }
+
+  /// Every Dew window but one showing the first-launch intro (design rule P4: it keeps its clock).
+  private func slowableWindows() -> [NSWindow] {
+    let intro = Set(services.windows.open.filter { $0.signInIntro != nil }.compactMap { $0.window.map(ObjectIdentifier.init) })
+    return NSApp.windows.filter { !intro.contains(ObjectIdentifier($0)) }
   }
 
   // MARK: Actions

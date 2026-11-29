@@ -258,7 +258,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     let old = view.alphaValue
     guard old != alpha else { return }
     view.alphaValue = alpha
-    guard let motion, let layer = view.layer, let fade = motion.caAnimation(keyPath: "opacity") as? CABasicAnimation else { return }
+    guard let motion, let layer = view.layer, let fade = motion.caAnimation(keyPath: "opacity", in: layer) as? CABasicAnimation else { return }
     fade.fromValue = Float(old - alpha)
     fade.toValue = Float(0)
     fade.isAdditive = true

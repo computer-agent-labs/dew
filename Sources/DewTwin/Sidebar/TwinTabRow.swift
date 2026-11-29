@@ -2188,7 +2188,7 @@ final class TwinTabRow: NSView {
       guard new != old, old.width > 0 || old.height > 0 else { continue }
       if part.delegate is NSView || old.size == new.size {
         let delta = CGPoint(x: old.minX - new.minX, y: old.minY - new.minY)
-        guard delta != .zero, let slide = motion.caAnimation(keyPath: "position") as? CABasicAnimation else { continue }
+        guard delta != .zero, let slide = motion.caAnimation(keyPath: "position", in: part) as? CABasicAnimation else { continue }
         slide.fromValue = NSValue(point: delta)
         slide.toValue = NSValue(point: .zero)
         slide.isAdditive = true
@@ -2535,7 +2535,8 @@ final class TwinTabRow: NSView {
       // A single sweep: at the app's length, its delay too (today's `animationWrapper`); the nudge's repeating one below
       // keeps its period (`loop: true`).
       sweep.duration = Motion.duration(1)
-      sweep.beginTime = CACurrentMediaTime() + Motion.duration(0.1)
+      // On the title's clock (a mask has no superlayer of its own; Slow motion slows the window's, `DeveloperSpeed`).
+      sweep.beginTime = titleLayer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(0.1)
       sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
       sweep.fillMode = .backwards
       mask.add(sweep, forKey: sweep.keyPath)
@@ -2552,7 +2553,9 @@ final class TwinTabRow: NSView {
     guard AnimationPolicy.app.enabled else { return }
     for sweep in sweeps {
       sweep.duration = 1.25  // motion: as designed — a repeating sweep (loop: true)
-      sweep.beginTime = CACurrentMediaTime() + 0.25  // motion: as designed — a repeating sweep
+      // On the nudge's clock (its mask has no superlayer of its own).
+      let now = nudge?.layer?.convertTime(CACurrentMediaTime(), from: nil) ?? CACurrentMediaTime()
+      sweep.beginTime = now + 0.25  // motion: as designed — a repeating sweep
       sweep.repeatCount = 2
       sweep.autoreverses = true
       sweep.fillMode = .backwards

@@ -123,7 +123,7 @@ enum TwinLayerMotion {
       layer.removeAnimation(forKey: "twin.path")
       return
     }
-    let motion = animation.caAnimation(keyPath: "path")
+    let motion = animation.caAnimation(keyPath: "path", in: layer)
     if let basic = motion as? CABasicAnimation {
       basic.fromValue = from
       basic.toValue = path
@@ -266,7 +266,7 @@ enum TwinLayerMotion {
       layer.removeAnimation(forKey: "twin.\(keyPath)")
       return
     }
-    let motion = animation.caAnimation(keyPath: keyPath)
+    let motion = animation.caAnimation(keyPath: keyPath, in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = shown
     basic.toValue = value
@@ -326,7 +326,7 @@ enum TwinLayerMotion {
   }
 
   private static func add(_ animation: Animation, to layer: CALayer, keyPath: String, delta: Any, zero: Any) {
-    let motion = animation.caAnimation(keyPath: keyPath)
+    let motion = animation.caAnimation(keyPath: keyPath, in: layer)
     guard let basic = motion as? CABasicAnimation else { return }
     basic.fromValue = delta
     basic.toValue = zero
