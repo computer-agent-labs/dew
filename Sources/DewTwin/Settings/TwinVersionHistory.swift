@@ -18,7 +18,7 @@ enum TwinVersionHistory {
 
   /// The row, under "Sync now"; unavailable while Workspaces & Pages doesn't sync on this Mac.
   static func row(sync: SyncService, env: CommandEnvironment, app: AppState) -> TwinSettings.Row {
-    TwinSettings.Row(title: VersionHistoryModel.sheetTitle, subtitle: "Your sidebar and Shelves, up to 7 days back.",
+    TwinSettings.Row(title: "Restore a previous version", subtitle: "Your sidebar and Shelves, up to 7 days back.",
                      control: .link(value: nil, id: "sync.versions") { open(sync: sync, env: env, app: app, reload: true) },
                      unavailable: !sync.autoSync.contains(.session))
   }

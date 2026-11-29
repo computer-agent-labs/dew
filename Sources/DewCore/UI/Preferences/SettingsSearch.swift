@@ -165,6 +165,8 @@ public enum SettingsSearch {
                         subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
                         keywords: "login account"),
     SettingsSearchEntry(anchor: "preferences.find.import-sigmaos", label: "Bring over your SigmaOS data", tab: .account, keywords: "import"),
+    SettingsSearchEntry(anchor: "preferences.find.restore-version", label: "Restore a previous version", tab: .account,
+                        subtitle: "Your sidebar and Shelves, up to 7 days back.", keywords: "version history undo backup rewind"),
     SettingsSearchEntry(anchor: "preferences.find.delete-account", label: "Delete account", tab: .account,
                         subtitle: "Delete your Dew account and everything synced with it from Dew's servers. Your workspaces and pages on this Mac stay."),
   ]
@@ -193,6 +195,8 @@ public enum SettingsSearch {
     // Auto mode's sheet, whose row is searched).
     "Also keep ", "Add", "Find", "Each website", "Other links open in", "Sync",
     "Steps you asked for in the chat", "Payments, sign-ups and closing an account", "Your files, commands and agents",
+    // Inside a sheet, not a Settings row: the version list's spinner while it loads (AppKit's rows need a title).
+    "",
   ]
 
   /// Every entry, tabs and rows, in tab order then page order: the order ties are broken in.
@@ -230,13 +234,13 @@ public enum SettingsSearch {
   }
 
   /// Whether the page shows `entry`'s row now, for a row only some states show: Sign in to Dew while signed out, Delete
-  /// account while signed in, Bring over your SigmaOS data while signed in with some to bring.
+  /// account and Restore a previous version while signed in, Bring over your SigmaOS data while signed in with some to bring.
   /// The rest always show (or show their switch).
   public static func shownNow(_ entry: SettingsSearchEntry, env: CommandEnvironment) -> Bool {
     let signedIn = env.backend.map { $0.account.isSignedIn && $0.account.profile != nil } ?? false
     switch entry.anchor {
     case "preferences.find.sign-in": return !signedIn
-    case "preferences.find.delete-account": return signedIn
+    case "preferences.find.delete-account", "preferences.find.restore-version": return signedIn
     case "preferences.find.import-sigmaos": return signedIn && env.backend.map(SigmaOSOffer.hasSomethingToBringOver) == true
     default:
       // Not a switch this account doesn't have, nor a row only it reveals (`DewSettings.isHidden`).

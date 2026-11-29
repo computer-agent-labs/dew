@@ -10,7 +10,7 @@ struct VersionHistoryRow: View {
   @State private var model = VersionHistoryModel()
 
   var body: some View {
-    SettingsLinkRow(VersionHistoryModel.sheetTitle, subtitle: "Your sidebar and Shelves, up to 7 days back.", id: "sync.versions") {
+    SettingsLinkRow("Restore a previous version", subtitle: "Your sidebar and Shelves, up to 7 days back.", id: "sync.versions") {
       open(reload: true)
     }
     .settingsUnavailable(!sync.autoSync.contains(.session))
