@@ -503,6 +503,9 @@ final class TwinPeek: NSView {
   private let find: PeekFindState?
   private var finding = false
   private var held = false
+  /// While the card shrinks on the cards' motion: the page's size from before it, which the page keeps until the end.
+  private var pageHold: (size: CGSize, generation: Int)?
+  private var pageHoldGeneration = 0
   private var heldObservation: TwinObservation?
   /// The page's temporary width fit, as last read (`PeekModalContainer`'s `fit`): a fifth button under the column while
   /// it's on, and the column a button taller.
@@ -653,12 +656,33 @@ final class TwinPeek: NSView {
     ground.backgroundColor = groundColor.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    let pageBefore = pageHold?.size ?? page.frame.size
     TwinLayerMotion.set(page, frame: card, animation: move)
     page.layer?.cornerRadius = cornerRadius
     if let suggestions { TwinLayerMotion.set(suggestions, frame: card, animation: move) }
+    // The card shrinking with the cards (⌘→ opening the split): the page keeps its larger size, clipped as the card closes
+    // in, and fits once at the end, as the page cards' (`TwinPageCard`'s hold) and today's. Sized to the end at once, it
+    // showed the card's ground in a strip along its trailing edge for the slide.
+    let shrinks = pageBefore.width > card.width + 0.5 || pageBefore.height > card.height + 0.5
+    if let hold = AnimationPolicy.app(move), shrinks, pageBefore.width > 0, pageBefore.height > 0 {
+      pageHoldGeneration &+= 1
+      let generation = pageHoldGeneration
+      pageHold = (pageBefore, generation)
+      DispatchQueue.main.asyncAfter(deadline: .now() + hold.duration) { [weak self] in
+        guard let self, self.pageHold?.generation == generation else { return }
+        self.pageHold = nil
+        self.superview?.needsLayout = true
+      }
+    } else if move == nil || !shrinks {
+      pageHold = nil
+    }
     if held {
       handle.setVisible(true)
-      page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
+      if let hold = pageHold {
+        page.show(handle.view, frame: CGRect(origin: .zero, size: hold.size), containerSize: hold.size, animated: true)
+      } else {
+        page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
+      }
     }
     certificateWarning?.place(card, cornerRadius: cornerRadius)
     let slit = CGRect(x: card.midX - card.width * Self.slitWidthShare / 2, y: card.midY - Self.slitHeight / 2,

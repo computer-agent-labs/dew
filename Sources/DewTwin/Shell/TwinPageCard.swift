@@ -648,7 +648,20 @@ final class TwinPageCard: NSView {
       // A direct change, or the card growing again (a growing card fits at once, as today's): no hold.
       shrinkHold = nil
     }
+    // Behind a Peek the page's cut-back mask (`PeekCutBackMask`) takes the container's new bounds at once as its frame
+    // changes, while the container's own slide plays out on the layer: on a ⌘→ open it cut the held page to its narrow end
+    // on the first frame, and the card's ground showed in a strip under the Peek's blur. It moves with the container,
+    // as today's follows its card's frame on every frame (its additive Peek spring goes on under it).
+    let cutBackBefore = container.layer?.mask?.frame
     TwinLayerMotion.set(container, frame: inside, animation: motion)
+    if let mask = container.layer?.mask, let cutBackBefore, mask.frame != cutBackBefore {
+      let end = mask.frame
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      mask.frame = cutBackBefore
+      CATransaction.commit()
+      TwinLayerMotion.set(mask, frame: end, animation: motion)
+    }
     // Behind a Peek its edges close in by a gutter on the Peek's spring (PaneCard's `peekInset`): the page's view and the
     // band by their own masks (shared, `BrowserContainerView.cutBack`, `ToolbarBandFillView.cutBack`), the fill and the
     // outline here, the new page with them.
@@ -1203,7 +1216,11 @@ final class TwinPageCard: NSView {
     // The Agents hub's pages: an agent thread's chat, Agents at work, `dew://agents`, and a setup's live chat in the hub's
     // middle (`ShellExtras.agentPage`); nil for every other page.
     let agent = AppExtras.shell?.agentPage(app: app, tab: tab, page: page, liveChat: self.page.hubLiveChat)
-    if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
+    if self.page.hubLiveChat != nil, let agent {
+      // A setup started in the hub over a chat with words: its own chat here, whatever the page under it is (Agents at
+      // work too).
+      made = agent.make
+    } else if page == .findTheRaccoon, let raccoon, let tab, tab.id == raccoon.tab {
       // Find the Raccoon: the whole page area under the top bar, on the game's own night sky (no New Page backdrop).
       made = { TwinRaccoonGamePage(app: app, tab: tab) }
     } else if page == .unpackedExtensions, let extensions = self.page.extensions {
