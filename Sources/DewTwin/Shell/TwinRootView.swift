@@ -626,9 +626,12 @@ final class TwinRootView: NSView {
     let bySlide = sideHost.phase == .hidden || sideHost.phase == .leaving
     // Cut off at a docked right sidebar's edge (`ShellGeometry.cardsMaxX`): it slides out of sight under the sidebar,
     // not across it (SideCardHost's `clipView`).
+    // The cut moves on the change's curve, with the sidebar's own slide: set at once, a sidebar opening on the right
+    // cut the card at its final edge before the sidebar came in, the window's backdrop showing between them, and
+    // closing let the card slide over the leaving sidebar.
     let slideWidth = min(geo.cardsMaxX, bounds.width)
-    sideHost.frame = CGRect(x: 0, y: 0, width: slideWidth, height: bounds.height)
-    sideHost.layer?.masksToBounds = slideWidth < bounds.width
+    TwinLayerMotion.set(sideHost, frame: CGRect(x: 0, y: 0, width: slideWidth, height: bounds.height), animation: motion)
+    sideHost.layer?.masksToBounds = true
     sideHost.place(open?.sideCard, windowWidth: slideWidth)
     var sideShadow: TwinCardShadow.Card?
     if shown, let card = geo.sideCard, let content = geo.sideContent {
