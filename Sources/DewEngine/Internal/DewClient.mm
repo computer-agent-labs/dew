@@ -532,7 +532,14 @@ bool Client::OnAutoResize(CefRefPtr<CefBrowser> browser, const CefSize& new_size
 }
 
 bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect& new_bounds) {
-  // Pages can't move/resize Dew tabs (window.resizeTo / moveTo).
+  // Pages can't move/resize Dew tabs (window.resizeTo / moveTo): Chromium never moves its own window here. A pop-up
+  // window Chromium made (the default client: FedCM's IdP sign-in pop-up, sized 500 pt wide by
+  // FedCmModalDialogView::ResizeAndFocusPopupWindow; an extension's popup window's own window.resizeTo) asks its card
+  // for that size instead (`-[DewBrowser contentsBoundsRequested:]`; kept until it's adopted, as FedCM asks before).
+  if (kind_ == Kind::kDefault && new_bounds.width > 0 && new_bounds.height > 0) {
+    [[DewEngineCore current] contentsBoundsRequested:NSMakeSize(new_bounds.width, new_bounds.height)
+                                forCefIdentifier:browser->GetIdentifier()];
+  }
   return true;
 }
 
@@ -816,6 +823,17 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
   DewBrowser* b = Resolve(browser);
   Log("OnOpenURLFromTab url=%s disp=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(), target_disposition);
   if (target_disposition == CEF_WOD_CURRENT_TAB || target_disposition == CEF_WOD_SAVE_TO_DISK) {
+    return false;
+  }
+  // FedCM's IdP pop-up (patch 0055): Chromium makes it, so FedCM keeps its WebContents and
+  // IdentityProvider.close() in it closes it; it comes back as an unparented browser that Dew shows as a pop-up card
+  // over the page (adoptUnparentedBrowser:). 0055 says so only inside FedCmModalDialogView::ShowPopupWindow's
+  // OpenURLFromTab, which calls this on the UI thread: any other URL opened here (a Chrome feature's own window, a
+  // ⌘-click, FedCM's privacy and terms links) stays Dew's.
+  if (FedCmPopupOpening()) {
+    Log("OnOpenURLFromTab: FedCM's sign-in pop-up, Chromium opens it");
+    // Shown over the page that asked (the app's card), not over whichever page has the focus.
+    [[DewEngineCore current] noteFedCmPopupURL:ToURL(target_url) opener:b];
     return false;
   }
   if (!b) {

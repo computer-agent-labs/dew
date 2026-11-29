@@ -67,6 +67,7 @@ public extension BrowserEngine {
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
   var supportsThirdPartyCookiesPerSite: Bool { false }
+  var supportsSignInPrompts: Bool { false }
   @discardableResult
   func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool { false }
@@ -192,6 +193,7 @@ public extension BrowserHandle {
   func keepPopupsInPage(_ on: Bool) -> Bool { false }
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
+  var unparentedOpener: (any BrowserHandle)? { nil }
   func retryFailedLoad() {}
   func setNotificationsMuted(_ muted: Bool) {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }

@@ -226,6 +226,12 @@ bool NativeMediaHookExported();
 // initializing an unused Default profile.
 bool ReleaseGlobalRequestContextSupported();
 bool ReleaseGlobalRequestContext();
+// Chromium patch 0055 (docs/engine-cef-patches/0055-fedcm-in-embedder.patch): FedCM's dialogs
+// fall back to the bubble in Dew's windows, and its IdP pop-up can be told apart (`FedCmPopupOpening`, inside
+// FedCmModalDialogView::ShowPopupWindow's OpenURLFromTab). FedCM on: the patch and no DEW_ENGINE_NO_FEDCM.
+bool FedCmInEmbedderSupported();
+bool FedCmEnabled();
+bool FedCmPopupOpening();
 // Chromium patch 0049 (docs/engine-cef-patches/0049-native-blink-passkey-gate.patch): enforces Dew's passkey gate
 // natively in Blink instead of evaluating JS Proxy/getter traps in every frame's main world.
 bool NativePasskeyGateExported();
@@ -508,6 +514,13 @@ void DewForgetProfileExtensionStates(void);
                          item:(CefRefPtr<CefDownloadItem>)item
                      callback:(CefRefPtr<CefDownloadItemCallback>)callback;
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)browser;
+/// FedCM is about to have Chromium open its IdP pop-up at `url` for `opener` (`Client::OnOpenURLFromTab`, patch 0055):
+/// the next unparented browser in `opener`'s profile, within a second (and on that URL's origin once it has a URL), gets
+/// `opener` as its `unparentedOpener`.
+- (void)noteFedCmPopupURL:(NSURL*)url opener:(nullable DewBrowser*)opener;
+/// A Chromium-made browser asked for its contents' size (`Client::OnContentsBoundsChange`): to its DewBrowser, or kept
+/// for it until it's adopted (FedCM sizes its pop-up before the engine has adopted it).
+- (void)contentsBoundsRequested:(NSSize)size forCefIdentifier:(int)identifier;
 - (void)browserActivated:(DewBrowser*)browser;
 - (void)clearBrowsingDataImpl:(DewProfileKind)kind
                     profileID:(nullable NSString*)profileID
@@ -617,6 +630,12 @@ extern BOOL DewInternalBrowsersUseAlloy;
 @class DewChromeExtensionPrompt;
 
 @interface DewBrowser ()
+// Set by DewEngineCore as it adopts the browser (`noteFedCmPopupURL:opener:`).
+@property(nonatomic, readwrite, weak, nullable) DewBrowser* unparentedOpener;
+/// Chromium asked for this adopted browser's contents size (`Client::OnContentsBoundsChange`): an adopted pop-up's
+/// card takes it (FedCM's 500 pt sign-in pop-up, an extension window's `window.resizeTo`), now or once its window is
+/// known, over Chrome's first layout. Ignored for any other browser (pages can't resize their tabs).
+- (void)contentsBoundsRequested:(NSSize)size;
 - (instancetype)initWithEngine:(DewEngineCore*)engine
                    profileKind:(DewProfileKind)kind
                      profileID:(nullable NSString*)profileID

@@ -291,6 +291,7 @@ cef_content_setting_types_t DewCefContentSettingType(DewContentSetting setting) 
     case DewContentSettingJavaScript: return CEF_CONTENT_SETTING_TYPE_JAVASCRIPT;
     case DewContentSettingClipboard: return CEF_CONTENT_SETTING_TYPE_CLIPBOARD_READ_WRITE;
     case DewContentSettingScreenCapture: return CEF_CONTENT_SETTING_TYPE_DISPLAY_CAPTURE;
+    case DewContentSettingSignInPrompts: return CEF_CONTENT_SETTING_TYPE_FEDERATED_IDENTITY_API;
   }
   return CEF_CONTENT_SETTING_TYPE_NOTIFICATIONS;
 }

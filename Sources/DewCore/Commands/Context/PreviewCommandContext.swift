@@ -48,6 +48,9 @@ public final class PreviewCommandContext: CommandContext {
   /// Developer mode (tests turn it on).
   public var developerMode = false
   public var showsDeveloperMode: Bool { developerMode }
+  /// An engine with FedCM (tests turn it on): Websites › "Sign-in prompts" exists.
+  public var signInPromptsAvailable = false
+  public var showsSignInPrompts: Bool { signInPromptsAvailable }
   public var activePageRunsWithoutDew = false
   public var activePageIsChromium = true
   public var developerActions: [DeveloperAction] = []

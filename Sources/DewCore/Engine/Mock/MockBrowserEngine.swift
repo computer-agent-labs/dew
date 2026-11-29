@@ -186,10 +186,12 @@ public final class MockBrowserEngine: BrowserEngine {
   /// A browser created outside any page (extension `chrome.tabs.create`; `.newPopup`: `chrome.windows.create` with type
   /// popup), in `profile` (the extension's / page's).
   /// `size`: an extension's popup window's size (`chrome.windows.create` width / height), known when it's delivered.
+  /// `opener`: the page the engine made it for (FedCM's sign-in pop-up, `BrowserHandle.unparentedOpener`).
   @discardableResult
   public func simulateUnparentedBrowser(url: URL, profile: ProfileKind = .shared, disposition: OpenDisposition = .newForegroundTab,
-                                        size: CGSize? = nil) -> MockBrowserHandle {
+                                        size: CGSize? = nil, opener: (any BrowserHandle)? = nil) -> MockBrowserHandle {
     let handle = MockBrowserHandle(config: BrowserConfig(initialURL: url, profile: profile), engine: self)
+    handle.unparentedOpener = opener
     browsers[handle.id] = handle
     handle.start()
     if let size { handle.simulatePreferredSize(size) }
@@ -926,6 +928,7 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
 
   /// The page's last picture (`BrowserHandle.lastPicture`), set by tests.
   public var lastPicture: PagePicture?
+  public var unparentedOpener: (any BrowserHandle)?
 
   /// The size the page asks to be shown at (an action popup's auto-resize, an extension's popup window resized).
   public func simulatePreferredSize(_ size: CGSize?) {

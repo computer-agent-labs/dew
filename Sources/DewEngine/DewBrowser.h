@@ -102,6 +102,10 @@ NS_SWIFT_UI_ACTOR
 /// The view to embed. Stable for the browser's lifetime.
 @property(nonatomic, readonly) NSView* hostView;
 @property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
+/// The page that asked for this browser when Chromium made it for that page (FedCM's IdP sign-in pop-up, patch 0055):
+/// the app presents it over that page, not over whichever page has the focus. Nil for any other browser Chromium makes
+/// (an extension's `tabs.create` / `windows.create`).
+@property(nonatomic, readonly, weak, nullable) DewBrowser* unparentedOpener;
 /// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
 @property(nonatomic) BOOL skipsSimpleSubframePolicy;
 /// When YES, this hidden spare is speculatively preloading a URL, so every subframe navigation bypasses

@@ -1074,6 +1074,8 @@ final class AppState {
       for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
+    case .allowSignInPrompts:
+      enginePreferences.applySignInPrompts()
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     case .preferHardwareVideoOnYouTube:

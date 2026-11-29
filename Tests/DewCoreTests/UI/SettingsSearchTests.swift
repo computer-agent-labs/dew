@@ -112,6 +112,21 @@ final class SettingsSearchTests: XCTestCase {
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")
   }
 
+  /// Sign-in prompts (FedCM) exists only on an engine with Chromium patch 0055: without it, Settings' search, Lazy
+  /// Search and `dew settings` don't offer it, and setting it says why.
+  func testSignInPromptsOnlyWithAnEngineThatHasFedCM() throws {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let entry = try XCTUnwrap(SettingsSearch.entries().first { $0.settingKey == "sign-in-prompts" })
+    XCTAssertFalse(SettingsSearch.shownNow(entry, env: env), "no FedCM: not in Settings' search")
+    XCTAssertThrowsError(try DewSettings.set("sign-in-prompts", to: "false", env: env))
+    XCTAssertEqual(DewSettings.unavailableReason("sign-in-prompts", env: env), "this version of Dew doesn't have it yet.")
+    context.signInPromptsAvailable = true
+    XCTAssertTrue(SettingsSearch.shownNow(entry, env: env))
+    XCTAssertEqual(try DewSettings.set("sign-in-prompts", to: "false", env: env), "false")
+    XCTAssertNil(DewSettings.unavailableReason("sign-in-prompts", env: env))
+  }
+
   /// Agents can point at Settings' search's rows except the person's own: Account, Passwords, AI and agents' rows.
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))

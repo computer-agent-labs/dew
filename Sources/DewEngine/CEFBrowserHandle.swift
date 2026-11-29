@@ -464,6 +464,8 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
   }
 
+  var unparentedOpener: (any BrowserHandle)? { core.unparentedOpener.flatMap { engine?.handle(for: $0) } }
+
   var lastPicture: PagePicture? {
     guard let data = core.lastPictureData, let source = CGImageSourceCreateWithData(data as CFData, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }

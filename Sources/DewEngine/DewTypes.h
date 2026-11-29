@@ -94,6 +94,9 @@ typedef NS_ENUM(NSInteger, DewContentSetting) {
   DewContentSettingJavaScript,
   DewContentSettingClipboard,
   DewContentSettingScreenCapture,
+  /// Chromium's FEDERATED_IDENTITY_API: whether sites may show FedCM's sign-in prompt on their own (One Tap). A button
+  /// the person clicks (FedCM's active mode) isn't held back by it (Chromium's CanBypassPermissionStatusCheck).
+  DewContentSettingSignInPrompts,
 };
 
 typedef NS_ENUM(NSInteger, DewContentSettingValue) {

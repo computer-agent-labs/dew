@@ -165,6 +165,31 @@ static ReleaseGlobalRequestContextFn ReleaseGlobalRequestContextSymbol() {
   return fn;
 }
 
+// Chromium patch 0055 (FedCM in an embedder's windows): FedCM's dialogs fall back to the bubble, and
+// its IdP pop-up can be told apart. Without it FedCM stays off (DewEngineCore.mm).
+bool FedCmInEmbedderSupported() {
+  static const bool supported = [] {
+    void* handle = FrameworkHandle();
+    auto fn = handle ? (int (*)())dew::EngineExport(handle, "fedcm_in_embedder_v1") : nullptr;
+    return fn && fn() == 1;
+  }();
+  return supported;
+}
+
+bool FedCmEnabled() {
+  return FedCmInEmbedderSupported() && !getenv("DEW_ENGINE_NO_FEDCM");
+}
+
+// Patch 0055: whether FedCM is opening its IdP pop-up right now (inside FedCmModalDialogView::ShowPopupWindow's
+// OpenURLFromTab, which calls CefRequestHandler::OnOpenURLFromTab on the UI thread). False without the patch.
+bool FedCmPopupOpening() {
+  static int (*const fn)() = [] {
+    void* handle = FrameworkHandle();
+    return handle ? (int (*)())dew::EngineExport(handle, "fedcm_popup_opening_v1") : nullptr;
+  }();
+  return fn && fn() != 0;
+}
+
 bool ReleaseGlobalRequestContextSupported() {
   return ReleaseGlobalRequestContextSymbol() != nullptr;
 }

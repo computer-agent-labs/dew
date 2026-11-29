@@ -139,6 +139,8 @@ public enum DewSettings {
     .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
+    .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
+          keywords: "fedcm one tap google sign in with"),
     .bool("peek-applet-links", section: "Websites", title: "Peek links from pinned pages", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
@@ -326,14 +328,17 @@ public enum DewSettings {
   /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
   /// (`CommandContext.themeLockedByIncognito`).
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
+    if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
   }
 
-  /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`). Not
-  /// in Settings or Lazy Search, and `dew settings set` refuses it.
+  /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
+  /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`). Not in Settings or Lazy Search,
+  /// and `dew settings set` refuses it.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
+      || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
@@ -361,7 +366,9 @@ public enum DewSettings {
   @discardableResult
   public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
     let (setting, normalized) = try check(key, value)
-    if isHidden(setting.key, env: env) { throw DewSettingError.unavailable(key: setting.key, reason: "it's only for the accounts trying it.") }
+    if isHidden(setting.key, env: env) {
+      throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
+    }
     try setting.set(env, normalized)
     return setting.get(env)
   }

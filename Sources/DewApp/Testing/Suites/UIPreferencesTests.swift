@@ -188,6 +188,24 @@ extension UISuites {
       ctx.capture(w, "preferences-third-party-cookies-no-restart")
     }
 
+    // Sign-in prompts applies at once too (Chromium's FEDERATED_IDENTITY_API default is live).
+    s.test("settings: Sign-in prompts applies at once, with no restart question", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      guard app.engine.supportsSignInPrompts else { try ctx.skip("the engine has no patch 0055 (no switch)") }
+      let saved = app.preferences.allowSignInPrompts
+      defer {
+        env.modals.dismiss()
+        app.setBoolPreference(.allowSignInPrompts, saved)
+      }
+      env.modals.present(.accountPreferences(.websiteSettings(.settings)))
+      try await ctx.clickSettingsSwitch("Sign-in prompts", on: "websites", in: w)
+      try await ctx.waitUntil("the preference flipped", timeout: 2) { app.preferences.allowSignInPrompts != saved }
+      try ctx.require(E2EViewFrames.frame("modal.button.Later", in: w) == nil, "no \"Preferences changed\" question")
+      ctx.capture(w, "preferences-sign-in-prompts")
+    }
+
     // The locked-pages confirmation is a sheet over Settings, not in its place (Settings never came back after it): a
     // click outside leaves it up, Esc cancels it, its main button turns the switch on; Settings stays on Pages & Links
     // throughout.

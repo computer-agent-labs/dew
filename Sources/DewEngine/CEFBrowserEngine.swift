@@ -310,6 +310,7 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
     case .javascript: setting = .javaScript
     case .clipboard: setting = .clipboard
     case .screenCapture: setting = .screenCapture
+    case .signInPrompts: setting = .signInPrompts
     }
     let v: DewContentSettingValue
     switch value {
@@ -324,6 +325,8 @@ final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   func setThirdPartyCookiesAllowed(_ allowed: Bool) { core.setThirdPartyCookiesAllowed(allowed) }
 
   var supportsThirdPartyCookiesPerSite: Bool { core.supportsThirdPartyCookiesPerSite }
+
+  var supportsSignInPrompts: Bool { core.fedcmEnabled }
 
   @discardableResult
   func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {

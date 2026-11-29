@@ -838,17 +838,29 @@ extension SelfTestRunner {
     await chromiumUIOffChecks()
   }
 
-  /// Chromium's own UI a person would have to answer stays off. The switches are on the browser's command line;
-  /// pages see no FedCM (no account chooser can open). Chrome's save-password bubble shows in a scratch profile where the
-  /// test turns it back on (the positive control) and not in the shared one. Printing is Chrome's print preview (an
-  /// allowed exception), held while the page that asks isn't shown. The prefs per profile are checked in `profiles`.
+  /// Chromium's own UI a person would have to answer stays off. The switches are on the browser's command line.
+  /// FedCM is an exception, with Chromium patch 0055: its core prompts are on, every FedCM feature beyond them is named
+  /// off; without the patch pages see no FedCM (no account chooser can open). The `fedcm` suite tests its UI. Chrome's
+  /// save-password bubble shows in a scratch profile where the test turns it back on (the positive control) and not in
+  /// the shared one. Printing is Chrome's print preview (an allowed exception), held while the page that asks isn't
+  /// shown. The prefs per profile are checked in `profiles`.
   func chromiumUIOffChecks() async {
     let disabled = DewEngineBootstrap.chromiumSwitch("disable-features") ?? ""
     let blinkDisabled = DewEngineBootstrap.chromiumSwitch("disable-blink-features") ?? ""
     let silentDebugger = DewEngineBootstrap.chromiumSwitch("silent-debugger-extension-api")
-    check("chromium-ui-switches",
-          silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
-          "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+    let disabledNames = Set(disabled.split(separator: ",").map(String.init))
+    let blinkDisabledNames = Set(blinkDisabled.split(separator: ",").map(String.init))
+    let fedcmOn = engine.supportsSignInPrompts
+    // With FedCM on, the extras stay named off (the omnibox chip, the ambient bubble, IdP registration, autofill…).
+    let fedcmExtras: Set<String> = ["FedCmAmbientUI", "FedCmAmbientBubble", "FedCmIdPRegistration", "FedCmDelegation", "FedCmAutofill",
+                                    "FedCmLightweightMode", "FedCmEmbedderInitiatedLogin", "SegmentationPlatformFedCmUser"]
+    let fedcmSwitches = fedcmOn
+      ? !disabledNames.contains("FedCm") && !blinkDisabledNames.contains("FedCm") && disabledNames.isSuperset(of: fedcmExtras)
+        && blinkDisabledNames.contains("FedCmIdPRegistration")
+      : disabledNames.contains("FedCm") && blinkDisabledNames.contains("FedCm")
+    check("chromium-ui-switches", silentDebugger != nil && fedcmSwitches,
+          "fedcm=\(fedcmOn ? "on" : "off") silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) "
+            + "disable-blink-features=\(blinkDisabled)")
     // CEF's own --disable-features stay: Dew adds its list after CEF's instead of replacing it (156 and 158 both turn off
     // LensOverlay and AutofillActorMode; on 158 a replaced list turned AperitifHelpers back on and no page loaded).
     // KillOnInvalidNavigationHeaders, which CEF also turns off, stays on in Dew (DewEngineCore.mm).
@@ -883,13 +895,19 @@ extension SelfTestRunner {
     }
 
     let t = await openTab(fixture("chromium-ui.html"))
-    let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login].join(',')") ?? "nil"
-    // Without FedCM the identity member is unknown and the request ends at once; with it, Chrome would fetch the
-    // config (missing here) and could show its chooser.
+    let api = await eval(t.handle, "[typeof IdentityCredential, typeof IdentityProvider, typeof navigator.login, "
+                         + "typeof (window.IdentityProvider && IdentityProvider.register)].join(',')") ?? "nil"
+    // Without FedCM the identity member is unknown and the request ends at once; with it, the config (missing here)
+    // fails the request without a dialog. IdP registration stays off either way.
+    // With FedCM on, Chromium delays a failed request's rejection on purpose (so a site can't time the IdP's answers);
+    // the DevTools FedCm domain turns that off for the test.
+    if fedcmOn { _ = try? await t.handle.devToolsMethod("FedCm.enable", params: ["disableRejectionDelay": true]) }
     _ = await eval(t.handle, "window.fedcmResult = 'pending'; runFedCm(); true", gesture: true)
-    let fedcm = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: 5) == "true"
+    let fedcm = await evalWait(t.handle, "window.fedcmResult !== 'pending'", equals: "true", timeout: 15) == "true"
     let fedcmResult = await eval(t.handle, "window.fedcmResult") ?? "nil"
-    check("fedcm-off", api == "\"undefined,undefined,undefined\"" && fedcm, "api=\(api) result=\(fedcmResult)")
+    check(fedcmOn ? "fedcm-api" : "fedcm-off",
+          api == (fedcmOn ? "\"function,function,object,undefined\"" : "\"undefined,undefined,undefined,undefined\"") && fedcm,
+          "api=\(api) result=\(fedcmResult)")
 
     // Before the print checks: a print preview left waiting in a localhost page holds that site's renderer, where the
     // passkey fixture runs (measured: its first evals waited 3 minutes once).

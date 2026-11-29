@@ -836,6 +836,9 @@ public struct PageCapabilities: Sendable, Equatable {
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the
   /// crashed page can show behind frost. Nil when there's none.
   var lastPicture: PagePicture? { get }
+  /// The page that asked for this browser, when the engine made it for one (FedCM's IdP sign-in pop-up, Chromium patch
+  /// 0055), so the app shows it over that page. Nil for every other browser.
+  var unparentedOpener: (any BrowserHandle)? { get }
   /// A raw DevTools protocol call on the page (`Input.dispatchKeyEvent`, `Page.captureScreenshot`…): the result
   /// object's JSON. The `dew` command line tool's page input and screenshots.
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String
@@ -1213,6 +1216,9 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
 
 public enum ContentSettingKind: String, Sendable, CaseIterable {
   case camera, microphone, geolocation, notifications, autoplay, popups, ads, javascript, clipboard, screenCapture
+  /// Sites' own sign-in prompts through FedCM (One Tap; Chromium's FEDERATED_IDENTITY_API): Settings › Websites
+  /// "Sign-in prompts". A sign-in button the person clicks isn't held back by it.
+  case signInPrompts
 }
 public enum ContentSettingValue: Sendable { case `default`, allow, block, ask }
 
@@ -1381,6 +1387,9 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Third-party cookies in every profile (Preferences › Advanced "Third-party cookies"; Chrome's "Block third-party
   /// cookies"). Applied to the profiles already loaded and to every profile created later.
   func setThirdPartyCookiesAllowed(_ allowed: Bool)
+  /// FedCM is on (Chromium patch 0055): sites can sign you in with Google and the like through
+  /// Chromium's bubble, and Settings › Websites "Sign-in prompts" (`ContentSettingKind.signInPrompts`) applies.
+  var supportsSignInPrompts: Bool { get }
   /// Third-party cookies on one site while they're blocked everywhere (pending Chromium patch 0054): false without it.
   var supportsThirdPartyCookiesPerSite: Bool { get }
   /// Allows third-party cookies while `site`'s site is the page (Chrome's "allow on this site"), or takes that back.

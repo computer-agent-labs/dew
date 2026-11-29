@@ -263,6 +263,9 @@ public protocol CommandContext: AnyObject {
   var showsClassicSidebar: Bool { get }
   /// Developer mode (`DeveloperMode`; defaults below: none).
   var showsDeveloperMode: Bool { get }
+  /// Websites › "Sign-in prompts" exists: the engine has FedCM (Chromium patch 0055, `BrowserEngine.supportsSignInPrompts`;
+  /// default below: no).
+  var showsSignInPrompts: Bool { get }
   var developerMode: Bool { get }
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
@@ -539,6 +542,8 @@ public extension CommandContext {
 public extension CommandContext {
   /// Settings shows the "Developer mode" switch (`Preferences.developerModeShown`).
   var showsDeveloperMode: Bool { false }
+  /// No engine with FedCM here (previews, tests).
+  var showsSignInPrompts: Bool { false }
   /// Developer mode is on (`Preferences.developerMode`): the Developer menu and section show.
   var developerMode: Bool { false }
   /// The page the tools act on (the key mini-window's, else the focused pane's) runs without Dew's page scripts

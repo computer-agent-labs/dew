@@ -62,6 +62,13 @@ enum TwinWebsitePreferences {
                                                         // Applies at once (Chrome's cookie_controls_mode is live): no restart to ask for.
                                                         ctx.setBoolPreference(.allowThirdPartyCookies, value)
                                                       })))
+      // FedCM's own prompts (One Tap): only on an engine with FedCM (patch 0055). Applies at once.
+      if ctx.showsSignInPrompts {
+        across.append(TwinSettings.Row(title: "Sign-in prompts", subtitle: "Sites can offer to sign you in with Google.",
+                                       control: .toggle(id: nil, disabled: false, disabledValue: false,
+                                                        get: { ctx.boolPreference(.allowSignInPrompts) },
+                                                        set: { ctx.setBoolPreference(.allowSignInPrompts, $0) })))
+      }
       var each: [TwinSettings.Row] = []
       if let list {
         each.append(TwinSettings.Row(title: "Each website", custom: { _ in (list, 300) }))

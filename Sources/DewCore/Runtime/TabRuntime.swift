@@ -4124,10 +4124,13 @@ public final class TabRuntime {
     // sign-in popup) shows over that popup, where the person is looking: as a page in the sidebar it was hidden behind
     // it. Its popup's page is the asker; the popup below comes back once the extension closes its window. The same over
     // a page in a mini-window, popup or not: the sidebar is in the main window, behind it. An extension's tab or normal
-    // window is a page, wherever the person is. With neither, over the page in the main window (a
-    // new page in the sidebar was jarring); a page only when there's none to show it over.
+    // window is a page, wherever the person is. With neither, over the page in the main window (a new page in the
+    // sidebar is jarring); a page only when there's none to show it over. A pop-up the engine made for
+    // a page (FedCM's sign-in) shows over that page, wherever the focus is (the other pane of a split,
+    // another window): it's that page's sign-in.
+    let asker = browser.unparentedOpener.flatMap(askingTab(for:))
     if disposition == .newPopup,
-       let source = host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
+       let source = asker ?? host?.pageWithPopupShown() ?? host?.pageInFocusedMiniWindow() ?? host?.pageInFocusedWindow(),
        !source.isPrivatePage || browser.profile.isIncognito {
       popups[browser.id] = source.id
       popupHandles[browser.id] = browser

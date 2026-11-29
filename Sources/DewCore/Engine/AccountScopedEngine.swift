@@ -137,6 +137,7 @@ public final class AccountScopedEngine: BrowserEngine {
   }
 
   public var supportsThirdPartyCookiesPerSite: Bool { wrapped.supportsThirdPartyCookiesPerSite }
+  public var supportsSignInPrompts: Bool { wrapped.supportsSignInPrompts }
 
   @discardableResult
   public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {

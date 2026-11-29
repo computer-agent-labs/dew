@@ -121,6 +121,7 @@ extension UIAnchors {
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
+    "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
     "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Classic shortcut style"),
     "search-from-any-app": SettingPlace("Search from anywhere", .shortcuts),

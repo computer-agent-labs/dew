@@ -546,8 +546,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // GlicActorUi (default-on in 154 and 156) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
     // Google-only UI we never host.
-    // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
-    // redirect sign-in, as in browsers without FedCM.
+    // FedCM, the one exception to showing none of Chromium's own UI besides print preview: on with Chromium patch 0055
+    // only, and then only its core prompts (Chromium's bubble, its IdP pop-up as a Dew pop-up card); every other FedCM
+    // feature is named off (dew::FedCmDisabledFeatures). An engine without 0055 keeps FedCm off: its button-mode dialog
+    // crashed the browser in Dew's windows.
     // Google-only calls with a feature switch. AimEnabled: AI Mode's kill switch; with it on, Chromium asks
     // www.google.com/async/folae whether AI Mode is available, at startup and when the Google cookies or the network
     // change, with the profile's Google cookies. Dew never shows the omnibox or new tab page AI Mode lives in.
@@ -565,7 +567,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // AutofillAiWalletPrivatePasses: skips Chromium's synchronous LocalAuthentication XPC check on every new tab
     // (Dew manages autofill and passwords itself). OptimizationHints, OptimizationGuideModelDownloading,
     // SegmentationPlatform, AutofillServerCommunication: unused Google ML/autofill services Dew never hosts.
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
+    const bool fedcmInEmbedder = dew::FedCmEnabled();
+    Log("engine: FedCM %s", fedcmInEmbedder ? "on (patch 0055)" : "off (no patch 0055 in this framework, or DEW_ENGINE_NO_FEDCM)");
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic," +
+                           dew::FedCmDisabledFeatures(fedcmInEmbedder) + ","
                            "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize,AutofillAiWalletPrivatePasses,"
                            "OptimizationHints,OptimizationGuideModelDownloading,SegmentationPlatform,"
                            "AutofillServerCommunication,LensOverlay,LensStandalone,ShoppingList,PriceInsights,"
@@ -653,8 +658,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Chrome's page buttons that ask for a permission (<usermedia>, <camera>, <microphone>, <geolocation>; on by
     // default in 154 and 156, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
-    // FedCm: also the page-side API (IdentityCredential, navigator.credentials.get({identity})), so sites see no FedCM.
-    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement,FedCm";
+    // FedCM's page side follows the same rule (dew::FedCmDisabledBlinkFeatures): without patch 0055 there's no
+    // IdentityCredential or navigator.credentials.get({identity}), so sites see no FedCM.
+    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement," +
+                                dew::FedCmDisabledBlinkFeatures(fedcmInEmbedder);
     std::string blinkEnabled;  // none of Dew's own; tests may add some (extraSwitches)
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
     // ExtensionServiceWorkerVoter, off by default in 154 and 156). Without it Chromium's process priority policy leaves an
@@ -1302,6 +1309,12 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSArray<DewExtensionInfo*>* _extensions;
   NSMutableDictionary<NSString*, DewPrefRegistrations*>* _chromiumUIWatches;  // readiness key → UI pref observers
   NSMutableArray<DewBrowser*>* _pendingUnparentedBrowsers;
+  // FedCM's IdP pop-up Chromium is opening (`noteFedCmPopupURL:opener:`): its origin, the asking page, and when.
+  NSURL* _fedcmPopupURL;
+  __weak DewBrowser* _fedcmPopupOpener;
+  double _fedcmPopupAtMs;
+  // Contents sizes Chromium-made browsers asked for before they were adopted (`contentsBoundsRequested:…`), by CEF id.
+  NSMutableDictionary<NSNumber*, NSValue*>* _pendingContentsSizes;
 }
 
 - (void)setDelegate:(id<DewEngineDelegate>)delegate {
@@ -2257,6 +2270,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
 }
 
+- (BOOL)fedcmEnabled {
+  return dew::FedCmEnabled();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
@@ -2671,6 +2688,52 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
   return [url isEqualToString:@"chrome://extensions/"] || [url isEqualToString:@"chrome://extensions"];
 }
 
+- (void)contentsBoundsRequested:(NSSize)size forCefIdentifier:(int)identifier {
+  if (DewBrowser* b = [self browserForCefIdentifier:identifier]) {
+    [b contentsBoundsRequested:size];
+    return;
+  }
+  if (!_pendingContentsSizes) {
+    _pendingContentsSizes = [NSMutableDictionary dictionary];
+  }
+  _pendingContentsSizes[@(identifier)] = [NSValue valueWithSize:size];
+}
+
+- (void)noteFedCmPopupURL:(NSURL*)url opener:(DewBrowser*)opener {
+  _fedcmPopupURL = url;
+  _fedcmPopupOpener = opener;
+  _fedcmPopupAtMs = dew::NowMs();
+}
+
+// FedCM's pop-up: adopted within 1 s of FedCM asking (Chromium makes the browser inside that same call, measured 16 ms
+// later), in the asking page's profile (FedCM's pop-up always opens there; an extension's window from another profile
+// in that second isn't it), and on the URL's origin once it has one (a Chromium-made browser usually has none yet when
+// it's adopted). Consumed once.
+- (DewBrowser*)takeFedCmPopupOpenerFor:(CefRefPtr<CefBrowser>)cefBrowser {
+  NSURL* wanted = _fedcmPopupURL;
+  DewBrowser* opener = _fedcmPopupOpener;
+  if (!wanted || !opener || dew::NowMs() - _fedcmPopupAtMs > 1000) {
+    return nil;
+  }
+  CefRefPtr<CefBrowser> asker = opener.cefBrowser;
+  CefRefPtr<CefRequestContext> askerContext = asker ? asker->GetHost()->GetRequestContext() : nullptr;
+  CefRefPtr<CefRequestContext> context = cefBrowser->GetHost()->GetRequestContext();
+  if (!askerContext || !context || !askerContext->IsSame(context)) {
+    return nil;
+  }
+  NSString* seen = DewChromeBrowserURL(cefBrowser);
+  if (seen.length && ![seen isEqualToString:@"about:blank"]) {
+    NSURL* url = [NSURL URLWithString:seen];
+    const BOOL samePort = (url.port == nil && wanted.port == nil) || [url.port isEqual:wanted.port];
+    if (!url || ![url.scheme isEqualToString:wanted.scheme] || ![url.host isEqualToString:wanted.host] || !samePort) {
+      return nil;
+    }
+  }
+  _fedcmPopupURL = nil;
+  _fedcmPopupOpener = nil;
+  return opener;
+}
+
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
   DewPumpNoteFastLoadBurst();
   if (_shutDown || _quitting) {
@@ -2701,7 +2764,14 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
                                                   active:YES
                                                 internal:NO];
   [self registerBrowser:browser];
+  browser.unparentedOpener = [self takeFedCmPopupOpenerFor:cefBrowser];
   [browser adoptForeignBrowser:cefBrowser];
+  // A size Chromium asked for before adoption (FedCM's pop-up): after `adoptForeignBrowser:`, which makes it a foreign
+  // browser (its window may already be known by then: the size then resizes its card at once).
+  if (NSValue* asked = _pendingContentsSizes[@(cefBrowser->GetIdentifier())]) {
+    [_pendingContentsSizes removeObjectForKey:@(cefBrowser->GetIdentifier())];
+    [browser contentsBoundsRequested:asked.sizeValue];
+  }
   dew::Log("adopted unparented browser %d -> handle %ld (profile %s%s%s)", cefBrowser->GetIdentifier(),
           (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito " : "shared"),
           profileID.UTF8String ?: "", "");

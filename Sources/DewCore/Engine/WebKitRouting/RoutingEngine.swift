@@ -152,6 +152,8 @@ public final class RoutingEngine: BrowserEngine {
 
   // Third-party cookies per site live in Chromium only (patch 0054); WebKit-routed sites keep WebKit's own rules.
   public var supportsThirdPartyCookiesPerSite: Bool { primary.supportsThirdPartyCookiesPerSite }
+  // FedCM is Chromium's (WebKit-routed sites have none).
+  public var supportsSignInPrompts: Bool { primary.supportsSignInPrompts }
 
   @discardableResult
   public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {

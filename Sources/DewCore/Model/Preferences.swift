@@ -177,6 +177,9 @@ public final class Preferences {
   }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
+  /// "Sign-in prompts" (Websites): sites may offer to sign you in with Google and the like on their own (FedCM's
+  /// passive prompt, One Tap). On by default, as in Chrome. A sign-in button you click works either way.
+  public var allowSignInPrompts: Bool { didSet { defaults.set(allowSignInPrompts, forKey: Keys.allowSignInPrompts) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS`. False only for "Always" (`highRefreshRate`);
   /// setting it moves `highRefreshRate` to Always (false) or Off (true, from Always), and otherwise keeps the choice (so
   /// the default "When plugged in" is written too, never read back as Off from the switch's key alone).
@@ -288,6 +291,7 @@ public final class Preferences {
     developerAnimationSpeedChoice = (defaults.string(forKey: Keys.developerAnimationSpeed)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
     developerSlowMotionChoice = (defaults.string(forKey: Keys.developerSlowMotion)).flatMap(DeveloperSpeed.init(rawValue:)) ?? .normal
     allowThirdPartyCookies = defaults.object(forKey: Keys.allowThirdPartyCookies) as? Bool ?? false
+    allowSignInPrompts = defaults.object(forKey: Keys.allowSignInPrompts) as? Bool ?? true
     prefer60FPS = !(defaults.object(forKey: Keys.highRefreshRate) as? Bool ?? false)
     highRefreshRate = Self.storedHighRefreshRate(defaults)
     // Tips (`enableNudges`) is the one switch in Settings. Earlier builds bound it to `reduceHints`: someone who had
@@ -335,6 +339,7 @@ public final class Preferences {
   public func bool(_ key: AppPreference) -> Bool {
     switch key {
     case .allowThirdPartyCookies: return allowThirdPartyCookies
+    case .allowSignInPrompts: return allowSignInPrompts
     case .showLinksOnHover: return showLinksOnHover
     case .automaticPageWidthFit: return automaticPageWidthFit
     case .classicSidebar: return classicSidebar
@@ -366,6 +371,7 @@ public final class Preferences {
   public func setBool(_ key: AppPreference, _ value: Bool) {
     switch key {
     case .allowThirdPartyCookies: allowThirdPartyCookies = value
+    case .allowSignInPrompts: allowSignInPrompts = value
     case .showLinksOnHover: showLinksOnHover = value
     case .automaticPageWidthFit: automaticPageWidthFit = value
     case .classicSidebar: classicSidebar = value
@@ -456,6 +462,7 @@ public final class Preferences {
     /// The "Workspace row" switch's, before it became Classic sidebar (stored the other way round).
     public static let legacyWorkspaceRow = "enableWorkspaceRow"
     public static let allowThirdPartyCookies = "allowThirdPartyCookies"
+    public static let allowSignInPrompts = "allowSignInPrompts"
     /// Not inverted, unlike `prefer60FPS`: true is 120 FPS.
     public static let highRefreshRate = "highRefreshRate"
     /// "High refresh rate"'s choice (`HighRefreshRate`'s raw value), beside the switch's key.

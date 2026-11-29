@@ -1393,6 +1393,8 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
   NSSize _chromeWebContentsSize;
+  // The contents size Chromium asked for (`contentsBoundsRequested:`), for an adopted pop-up's card.
+  NSSize _requestedPopupSize;
   BOOL _ghostSizedByDew;
   BOOL _foreignInsetsMeasured;
   BOOL _followingForeignLayout;
@@ -2126,6 +2128,22 @@ static NSString* DewSiteOfURL(NSURL* url) {
   }
 }
 
+- (void)contentsBoundsRequested:(NSSize)size {
+  if (_closed || !_foreignWindow) {
+    return;
+  }
+  _requestedPopupSize = size;
+  if (!_foreignWindowKnown || !_foreignWindowIsPopup) {
+    return;  // a Chromium-made tab keeps its pane; a pop-up not yet known takes it at adoption (`adoptForeignWindow:`)
+  }
+  // As a frame Chromium set (`foreignWindowSetFrame:`): the card resizes, then the window is put back over it.
+  BOOL resized = [self reportForeignPopupSize:size];
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (resized ? 400 : 0) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [weakSelf syncGeometry];
+  });
+}
+
 // An extension's popup window: the size it asked to be shown at, as `autoSize` (the app's `preferredContentSize`).
 // YES when that's a new size (the app was told).
 - (BOOL)reportForeignPopupSize:(NSSize)size {
@@ -2283,7 +2301,10 @@ static NSString* DewSiteOfURL(NSURL* url) {
       // already be in Dew, the window sized to Dew's placeholder host view (800 × 600) by then (Chrome inserted them
       // right after showing the window and `tryReparent` ran before this). Their size as first seen in Chrome's window
       // tells exactly; else the window's content area as Chrome showed it, corrected once they're seen.
-      if (_chromeWebContentsSize.width >= 1) {
+      // A size Chromium asked for since (FedCM's 500 pt pop-up, `contentsBoundsRequested:`) wins over that first layout.
+      if (_requestedPopupSize.width >= 1) {
+        [self reportForeignPopupSize:_requestedPopupSize];
+      } else if (_chromeWebContentsSize.width >= 1) {
         [self reportForeignPopupSize:_chromeWebContentsSize];
       } else if (_chromeContentSize.width >= 1) {
         [self reportForeignPopupSize:_chromeContentSize];

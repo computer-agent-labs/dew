@@ -803,6 +803,7 @@ extension AppState: CommandContext {
   // MARK: Developer mode (`DeveloperTools`)
 
   var showsDeveloperMode: Bool { preferences.developerModeShown }
+  var showsSignInPrompts: Bool { engine.supportsSignInPrompts }
   var developerMode: Bool { preferences.developerMode }
   private var developerPage: (any BrowserHandle)? { activeTabID.flatMap { findTab($0) }.flatMap { runtime.browser(for: $0) } }
   var activePageRunsWithoutDew: Bool {

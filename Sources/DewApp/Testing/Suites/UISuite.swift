@@ -1352,6 +1352,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+      // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
+      addFedCMTests(s)
 
       // MARK: Settings › General › Theme's pictures as stills (UISettingsLookPictureTests.swift)
       addSettingsLookPictureTests(s)

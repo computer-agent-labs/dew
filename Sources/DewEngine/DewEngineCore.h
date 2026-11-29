@@ -328,6 +328,8 @@ NS_SWIFT_UI_ACTOR
 // MARK: Profile-wide settings (applied to every profile, now and when one is created)
 /// Chrome's "Block third-party cookies" (`profile.cookie_controls_mode`); NO blocks them.
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed;
+/// FedCM is on: the framework has Chromium patch 0055 and DEW_ENGINE_NO_FEDCM isn't set.
+@property(nonatomic, readonly) BOOL fedcmEnabled;
 /// WebKit routing's protected playback watch: the renderer's media observer installs its EME hooks only with it (new
 /// pages get it in their `extra_info` "drmWatch", live ones and their documents by "dew.drmwatch"); turned off, the
 /// hooks report nothing. Off by default.

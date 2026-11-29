@@ -74,6 +74,7 @@ final class PreferencesParityTests: XCTestCase {
     XCTAssertTrue(prefs.classicSidebar, "Classic sidebar is on by default")
     XCTAssertFalse(prefs.enableWorkspaceRow, "the workspace row comes with Classic sidebar off")
     XCTAssertFalse(prefs.allowThirdPartyCookies, "third-party cookies are off by default")
+    XCTAssertTrue(prefs.allowSignInPrompts, "sites' sign-in prompts (FedCM) are on by default, as in Chrome")
     XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) off; the choice is When plugged in (HighRefreshRateTests)")
     XCTAssertEqual(prefs.notificationSetting, .all)
     XCTAssertFalse(prefs.glassBackground)
@@ -98,7 +99,8 @@ final class PreferencesParityTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     typealias K = Preferences.Keys
     let keys: [AppPreference: String] = [
-      .allowThirdPartyCookies: K.allowThirdPartyCookies, .showLinksOnHover: K.showLinksOnHover,
+      .allowThirdPartyCookies: K.allowThirdPartyCookies, .allowSignInPrompts: K.allowSignInPrompts,
+      .showLinksOnHover: K.showLinksOnHover,
       .classicSidebar: K.classicSidebar,
       .enableAutomaticPageSuspension: K.enableAutomaticPageSuspension,
       .automaticPageWidthFit: K.automaticPageWidthFit,
@@ -362,15 +364,19 @@ final class PreferencesParityTests: XCTestCase {
     }
   }
 
-  func testThirdPartyCookiesFollowThePreference() {
+  func testThirdPartyCookiesAndSignInPromptsFollowThePreferences() {
     let engine = MockBrowserEngine()
     let prefs = Preferences(defaults: defaults)
     let sync = EnginePreferences(engine: engine, preferences: prefs) { PagePreference.makeBaseDefault() }
     sync.applyAll()
     XCTAssertEqual(engine.thirdPartyCookiesAllowed, false, "default: blocked")
+    XCTAssertEqual(engine.defaultContentSettings[.signInPrompts], .allow, "sign-in prompts: allowed by default for every site")
     prefs.allowThirdPartyCookies = true
     sync.applyThirdPartyCookies()
     XCTAssertEqual(engine.thirdPartyCookiesAllowed, true)
+    prefs.allowSignInPrompts = false
+    sync.applySignInPrompts()
+    XCTAssertEqual(engine.defaultContentSettings[.signInPrompts], .block, "Websites › Sign-in prompts off: blocked for every site")
   }
 
   func testHighRefreshRateOffThrottlesPagesTo60HzAtLaunch() {

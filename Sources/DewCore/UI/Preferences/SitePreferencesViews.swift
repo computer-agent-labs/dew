@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Websites tab
 
 /// Settings › Websites (settings redesign, 2026-10-30): what applies everywhere (the ad blocker, notifications, third-party
-/// cookies; the last two were in Advanced), then each website's own settings with the "Default" every site starts
+/// cookies, the last two were in Advanced; sign-in prompts with FedCM), then each website's own settings with the "Default" every site starts
 /// from, and "Website data ›", which opens the data list in place (was the second half of a "Settings and Permissions
 /// | Data" switch).
 struct WebsitePreferencesView: View {
@@ -76,6 +76,15 @@ struct WebsitePreferencesView: View {
                          revision += 1
                        }))
           .uiAnchor("settings.third-party-cookies")
+        // FedCM's own prompts (One Tap): only on an engine with FedCM (patch 0055). Applies at once.
+        if ctx.showsSignInPrompts {
+          SettingsToggle("Sign-in prompts", subtitle: "Sites can offer to sign you in with Google.",
+                         isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowSignInPrompts) }, set: { value in
+                           ctx.setBoolPreference(.allowSignInPrompts, value)
+                           revision += 1
+                         }))
+            .uiAnchor("settings.sign-in-prompts")
+        }
       }
       SettingsGroup("Each website") {
         if let sites {

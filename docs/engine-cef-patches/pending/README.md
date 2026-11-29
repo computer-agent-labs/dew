@@ -4,7 +4,7 @@ A patch here is on main but not yet in the release engine (`ThirdParty/cef/<dist
 release build): `scripts/build-codec-cef.sh` and the publisher's check only read `docs/engine-cef-patches/*.patch`,
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
-Waiting now: 0054 (below).
+Waiting now: 0054 and 0055 (below).
 
 Before 2026-11-28: 0052 (extensions allowed in incognito see private pages) moved to the top level, with the official 158 engine that holds it (`4C4C44AF-5555-3144-A10B-786ABCDCF10B`); its story is in
 `../README.md`.
@@ -18,6 +18,16 @@ Before 2026-11-28: 0052 (extensions allowed in incognito see private pages) move
   grant for a site pair with a lifetime), `dew_watch_login_popup_v1` (the pop-up rule, on the pop-up's main-frame user
   activation) and `dew_storage_access_refused_v1` (the refusals, to the app). No feature default changes. Without the
   exports the app changes nothing and shows none of its UI.
+
+- `0055-fedcm-in-embedder.patch`. FedCM in Dew's windows,
+  with Chromium's bubble. Three files of `chrome/browser/ui/views/webid/`, no other patch touches them:
+  `fedcm_account_selection_view_desktop.{h,cc}` (no modal without a views top-level widget, so every FedCM dialog is the
+  bubble: button mode's modal dereferenced a null widget and crashed the browser; the bubble paints as active there, as
+  its buttons drew disabled under a parent that's never active; the ambient bubble's modal-only step ends the request;
+  the privacy and terms links open through the page's own `OpenURL`) and `fedcm_modal_dialog_view.cc`
+  (a counter around the IdP pop-up's `OpenURLFromTab`). Exports, `dew_*_v1`: `dew_fedcm_in_embedder_v1` (1) and
+  `dew_fedcm_popup_opening_v1` (non-zero inside that call, where CEF asks the embedder's `OnOpenURLFromTab`). No feature
+  default changes in the patch. Without the exports the app keeps FedCM off, both sides, as before.
 
 Before 2026-11-26: 0024 (no way past an HSTS host's certificate error), 0025 (folder pickers ask for a folder), 0036
 (website data inventory and clearing), 0038 (site notifications through UserNotifications) and 0050 (temporary page-fit

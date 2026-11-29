@@ -1677,6 +1677,20 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(host.popups[0].1 === mini, "the mini-window in focus comes first")
   }
 
+  /// FedCM's sign-in pop-up: the engine knows the page that asked, and the card goes over that page, not over the page
+  /// in focus (the other pane of a split, a mini-window).
+  func testEngineMadePopupShowsOverThePageThatAskedNotTheFocusedOne() {
+    let asker = openTab("https://a.com"), focused = openTab("https://b.com")
+    host.focusedWindowPage = focused
+    host.focusedMiniWindowPage = focused
+    let signIn = engine.simulateUnparentedBrowser(url: URL(string: "https://accounts.example.com/gsi/fedcm/signin")!,
+                                                  disposition: .newPopup, opener: mock(asker))
+    XCTAssertEqual(ws.tabs.count, 2, "not a page in the sidebar")
+    XCTAssertEqual(host.popups.count, 1)
+    XCTAssertTrue(host.popups[0].1 === asker, "over the page that asked")
+    XCTAssertTrue(runtime.popupSource(of: signIn) === asker)
+  }
+
   func testUnparentedPopupWindowCardTakesTheSizeItAskedFor() {
     let page = openTab("https://a.com")
     host.focusedWindowPage = page
