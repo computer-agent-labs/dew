@@ -707,6 +707,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     Self.watched = Self.watched.filter { $0.controller != nil && $0.controller !== self } + [Weak(self)]
     guard Self.pressMonitor == nil else { return }
     let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+    // Pointer action: none — a press or scroll on the list ends following the page in front
     Self.pressMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
       nonisolated(unsafe) let event = event
       MainActor.assumeIsolated {
