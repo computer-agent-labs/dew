@@ -434,7 +434,10 @@ final class BrowserWindows {
     if entries.count == 1 { saveWindows() }
     if wasActive { leaveActiveWindow(app) }
     // A running job's page's held kind goes back to the needs-you list unanswered: not the person's no.
+    // Its page's own card too, shown over a page of this window: the page stays, and its browser going later
+    // would answer it Dew's no (`PageCards.browserGone`).
     services.needsYou.windowClosing(app.modals)
+    services.needsYou.holdQuestions(ofPages: Set([app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap { $0?.id }))
     for modal in app.modals.take() {
       if case .popup(let handle, _) = modal { services.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
     }

@@ -88,11 +88,6 @@ final class ModalPresenter {
   }
   /// Told after every change of `all` (`PageCards`: a page's cards are drawn by a hosting view of their own).
   @ObservationIgnored var onStackChange: (() -> Void)?
-  /// Its kinds may show at the window's top right (`movesToCorner`): a window's and a mini-window's list. A page's own list
-  /// (`PageCards`) shows every card over its page, centred.
-  let usesCorner: Bool
-
-  init(usesCorner: Bool = true) { self.usesCorner = usesCorner }
   /// The ids of the questions shown at the window's top right instead of centred: decided as each is presented
   /// (`showsInCorner`).
   private var cornerIDs: Set<String> = [] {
@@ -122,13 +117,12 @@ final class ModalPresenter {
   /// layer, not the modal layer).
   @ObservationIgnored var onPresent: (@MainActor (_ corner: Bool) -> Void)?
 
-  /// The kinds that show at the top right: a site's permission, camera / microphone, opening another app, a device
-  /// chooser, a question about files, and the agent boxes. A JS dialog, a sign-in, a passkey, a confirmation, a pop-up,
-  /// What's New and the setup preview stay centred. A page's own list (`PageCards`) has no corner: there every card is
-  /// centred over the page.
+  /// The kinds that show at the top right: the agent boxes, Dew's own questions about agents. A page's questions (a
+  /// site's permission, camera / microphone, opening another app, a device chooser, files) are its own cards, centred
+  /// over the page (`PageCards`); a confirmation, What's New and the setup preview stay centred over the window.
   static func movesToCorner(_ modal: Modal) -> Bool {
     switch modal {
-    case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .agentPermission, .agentSwitch, .agentFiles: return true
+    case .agentPermission, .agentSwitch, .agentFiles: return true
     default: return false
     }
   }
@@ -137,13 +131,8 @@ final class ModalPresenter {
   /// app's `TwinNeedsYouLayer`): without one every question stays centred.
   static var hasCorner = false
 
-  /// `modal` shows in the corner when presented for `tabID`: a kind that moves, not asked while a pop-up of its page is up
-  /// (a pop-up's or Peek's questions stay on their surface).
-  private func showsInCorner(_ modal: Modal, for tabID: UUID?) -> Bool {
-    guard Self.hasCorner, usesCorner, Self.movesToCorner(modal) else { return false }
-    guard let tabID else { return true }
-    return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
-  }
+  /// `modal` shows in the corner: Dew's own questions about agents (asked for no page), where the window draws one.
+  private func showsInCorner(_ modal: Modal) -> Bool { Self.hasCorner && Self.movesToCorner(modal) }
 
   /// `modal` is one of this presenter's corner cards.
   func isInCorner(_ modal: Modal) -> Bool { cornerIDs.contains(modal.id) }
@@ -157,7 +146,7 @@ final class ModalPresenter {
   @ObservationIgnored var onShownChange: (@MainActor (_ showing: Bool) -> Void)?
 
   func present(_ modal: Modal, for tabID: UUID? = nil) {
-    let corner = showsInCorner(modal, for: tabID)
+    let corner = showsInCorner(modal)
     if !corner, stack.isEmpty { onShownChange?(true) }
     onPresent?(corner)
     // One change: a modal shown again on its own never leaves the centred cards empty in between (`onShownChange`).
@@ -186,22 +175,12 @@ final class ModalPresenter {
     }
   }
 
-  /// The facts of questions no longer here go. A page whose pop-up went: what it asked while the pop-up was up moves to
-  /// the corner now, as it would have shown had it been asked then, not left centred over the page.
+  /// The facts of questions no longer here go. (What a page asked while its pop-up was up is its page's next card once
+  /// the pop-up goes, `PageCards`: nothing moves.)
   private func prune() {
     let ids = Set(all.map(\.id))
     askers = askers.filter { ids.contains($0.key) }
     cornerIDs.formIntersection(ids)
-    guard Self.hasCorner, usesCorner else { return }
-    let freed = all.filter { modal in
-      guard !cornerIDs.contains(modal.id), Self.movesToCorner(modal), let tabID = askers[modal.id] else { return false }
-      // A pop-up's own open-app question never moves over its opener: it goes with the pop-up.
-      if case .externalProtocol(let request) = modal, request.askingPopup != nil { return false }
-      return !all.contains { if case .popup(_, let source) = $0 { return source == tabID } else { return false } }
-    }
-    guard !freed.isEmpty else { return }
-    onPresent?(true)
-    cornerIDs.formUnion(freed.map(\.id))
   }
 
   /// The centred card on top, answered its safe default (Esc, a click beside it). Corner cards take no window-wide keys.

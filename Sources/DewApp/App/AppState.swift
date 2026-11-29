@@ -575,7 +575,7 @@ final class AppState {
       // nothing to move here, and its page's hover was set with them. A running job's page's held kind goes back to the
       // needs-you list unanswered.
       if !left.isEmpty { self.services.needsYou.holdQuestions(ofPages: left) }
-      // A held question whose page shows now moves into this window; a chat's ask whose chat shows now goes (`NeedsYou`).
+      // A held question whose page shows now becomes its page's card; a chat's ask whose chat shows now goes (`NeedsYou`).
       self.services.needsYou.panesChanged()
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()

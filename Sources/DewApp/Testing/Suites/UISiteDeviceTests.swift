@@ -352,7 +352,7 @@ extension UISuites {
     // A pop-up's questions stay on it; once it goes, what its page asked meanwhile is the page's next
     // card, centred over the page (`PageCards`).
     s.test("prompts: a question asked while its page's pop-up is up is the page's next card once the pop-up goes", requires: []) { ctx in
-      let presenter = ModalPresenter(usesCorner: false)
+      let presenter = ModalPresenter()
       let tab = UUID()
       let popup = MockBrowserEngine().createBrowser(BrowserConfig(initialURL: URL(string: "about:blank")))
       presenter.present(.popup(popup, sourceTabID: tab), for: tab)

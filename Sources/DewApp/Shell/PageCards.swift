@@ -36,7 +36,7 @@ enum PageCards {
   /// `tabID`'s list of cards, made with its first.
   static func presenter(for tabID: UUID) -> ModalPresenter {
     if let presenter = presenters[tabID] { return presenter }
-    let presenter = ModalPresenter(usesCorner: false)
+    let presenter = ModalPresenter()
     presenter.onStackChange = { [weak presenter] in
       guard let presenter else { return }
       stackDidChange(tabID, presenter)

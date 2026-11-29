@@ -539,20 +539,21 @@ final class NeedsYou {
   /// A held question is a card in `held` only (Go to it works by its id: a notification's click).
   func goToHeld(id modalID: String) { goToHeld(modalID) }
 
-  /// The window a page shows in, on screen, and its questions: its mini-window, else a window's pane.
+  /// The page's own cards (`PageCards`) when it shows on screen: in its mini-window, else in a window's pane.
   private func shownPresenter(of tab: BrowserTab) -> ModalPresenter? {
     guard let services else { return nil }
     if let mini = services.miniWindows.window(for: tab.id) {
-      return Self.isOnScreen(mini) ? services.miniWindows.modals(for: tab.id) : nil
+      return Self.isOnScreen(mini) ? PageCards.presenter(for: tab.id) : nil
     }
     guard let windows = services.windows else { return nil }
-    return windows.open.first { window in
+    let shown = windows.open.contains { window in
       !window.isClosed && !window.requiresSignIn && (window.displayedPrimaryTab === tab || window.displayedSecondaryTab === tab)
         && Self.isOnScreen(window, in: windows)
-    }?.modals
+    }
+    return shown ? PageCards.presenter(for: tab.id) : nil
   }
 
-  /// Held questions whose page is on screen now go into that window as its page's card, at its top right.
+  /// Held questions whose page is on screen now become that page's card, over the page (`PageCards`).
   private func reveal() {
     for modal in held.all {
       guard let info = heldInfo[modal.id], let tab = heldTab(info), let presenter = shownPresenter(of: tab) else { continue }
