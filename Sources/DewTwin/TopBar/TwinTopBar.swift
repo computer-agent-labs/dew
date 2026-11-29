@@ -413,14 +413,25 @@ final class TwinTopBar: NSView {
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
-  /// The sidebar's buttons' new ink and look, fading over on `motion` (`TwinTopBarButton.changeMotion`).
+  /// The sidebar's buttons' new ink and look, fading over on `motion` (`TwinTopBarButton.changeMotion`). The curve
+  /// stays on them until the move is over: a new look reaches a button after this layout (AppKit tells it its appearance
+  /// changed then), and with the curve already gone the toggle and Lazy Search, whose ink is the band's look alone,
+  /// switched at once.
+  /// A layout without a move leaves a fade under way as it is.
   private func fadesSidebarButtons(_ motion: Animation?, _ change: () -> Void) {
+    guard let motion else { return change() }
+    sidebarFadeToken &+= 1
+    let token = sidebarFadeToken
     for button in [sidebarToggle, lazySearch] { button.changeMotion = motion }
     sidebarRow.changeMotion = motion
     change()
-    for button in [sidebarToggle, lazySearch] { button.changeMotion = nil }
-    sidebarRow.changeMotion = nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
+      guard let self, self.sidebarFadeToken == token else { return }
+      for button in [self.sidebarToggle, self.lazySearch] { button.changeMotion = nil }
+      self.sidebarRow.changeMotion = nil
+    }
   }
+  private var sidebarFadeToken = 0
 
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
