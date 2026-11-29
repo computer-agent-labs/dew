@@ -223,7 +223,7 @@ final class TwinModalLayer: NSView {
   }
 
   /// The tour's line over Lazy Search's bar by its own height and a gap (40 pt, 6 pt: `ModalHintPill.lineHeight`), over the
-  /// bar, not in its layout, taking no clicks; it comes up and fades in with the bar, over 0.2 s (main 17cb4ae91: the ask
+  /// bar, not in its layout, taking no clicks; it comes up and fades in with the bar, over 0.2 s (main 2dc439b91: the ask
   /// moving from the card to here should read as one; it came 0.25 s after, over 0.3 s), as the bar's own pill.
   private func placeTourLine(over bar: CGRect?) {
     let line = bar == nil ? nil : wantedTourLine
@@ -290,7 +290,7 @@ final class TwinModalLayer: NSView {
   /// The backdrop gone now, with no fade, ahead of the sync that clears the modal (`CommandSystem.hideModalLayerUntilCommitted`):
   /// the layer is hidden with the Workspaces sheet, and a fade out still running when the layer showed again a frame or so
   /// later brought the dim back for a moment (the close's flicker, 2026-11-17; today's `ModalBackdropNSView.hideNow`, main's
-  /// 055a7a78b).
+  /// 15fea3f0a).
   func hideNow() {
     guard shown else { return }
     fadedPresentation = presentation
@@ -543,7 +543,7 @@ final class TwinModalLayer: NSView {
     }
     let dimensions = ModalLayout.dimensions(for: modal)
     // The import sheet is offered what's left under its top: its height is the same on every step, less in a short window
-    // (today's layer passes it `min(568, window − top − 24)`, main d9b2829ed).
+    // (today's layer passes it `min(568, window − top − 24)`, main 33cce6829).
     (content as? TwinSyncBrowserModalView)?.offeredHeight = bounds.height - ModalLayout.topOffset(for: modal, windowHeight: bounds.height)
       - (ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
@@ -666,6 +666,9 @@ final class TwinModalLayer: NSView {
   /// three blend layers straight on this view's own layer, as `TwinShellModals.Backdrop`'s tone, with group opacity off
   /// so the fade doesn't draw them as a group over clear either.
   final class Backdrop: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) clicks out, as today's command modal backdrop
+    /// (`ModalBackdropToneView`) takes it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var tap: (() -> Void)?
     weak var app: AppState?
     private let surface = TwinSurfaceLayer()

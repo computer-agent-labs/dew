@@ -391,6 +391,8 @@ final class TwinPasskeyModal: TwinG3Modal {
     /// its subtitle (caption, secondary), and while picked the Return cap (15 pt, the accent's); 6 × 8 pt in, r8, the
     /// accent at 14 % while picked, else primary at 4 %.
     final class Row: NSView {
+      /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       private let app: AppState
       private let icon = TwinStillLayer()
       private let title = twinG3Label("", font: .systemFont(ofSize: 13, weight: .medium), lines: 1)

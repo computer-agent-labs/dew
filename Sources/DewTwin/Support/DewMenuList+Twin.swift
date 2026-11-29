@@ -313,6 +313,8 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
 
   /// One row that runs (`actionRow` with `DewMenuRowStyle`).
   private final class RowView: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let item: DewMenuItem
     private let enabled: Bool
     private let leading: Bool

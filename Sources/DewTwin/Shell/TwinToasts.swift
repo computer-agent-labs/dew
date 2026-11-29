@@ -735,6 +735,8 @@ final class TwinToasts: NSView {
   /// "Clear all" (`ToastClearAllButton`): 12 pt secondary at 70 % (90 % hovered) in a capsule, 4 pt above and below and 8 at
   /// the sides, the frame colour with a 0.5 pt primary 30 % line; 2 % bigger hovered.
   final class ClearAllButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     /// Its hover grow starts, running this long (the stack's shadows follow it).
     var grew: ((Double) -> Void)?
@@ -1295,6 +1297,8 @@ final class TwinToasts: NSView {
 
   /// The ✕ and the action pills (`ToastActionPill`): 12 pt semibold rounded title and its arrow, 4 pt apart.
   final class PillButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let label = TwinLabel(labelWithString: "")
     private let glyph = TwinStillLayer()

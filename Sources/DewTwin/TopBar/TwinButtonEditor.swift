@@ -967,6 +967,8 @@ final class TwinButtonEditorPanel: NSView, NSTextFieldDelegate {
   /// A hidden built-in (`HiddenCard`): drag it into a bar or the row, or click to put it back in its default place.
   /// VoiceOver: Put back, or Add to each place (not Back and forward: it only ever goes back to the title bar's start).
   final class HiddenCard: Card {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private unowned let app: AppState
     let builtIn: ButtonLayout.BuiltIn
     private var tip: TwinToolTip?

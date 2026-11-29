@@ -323,6 +323,8 @@ extension TwinLazySearch {
   /// and the trackpad ticks (`NSHapticFeedbackManager`, `.levelChange`). A click runs `action`; held, the chip shrinks to
   /// 98 % (`.modifier`), with the pointing hand.
   final class FieldKeyChip: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let keys = TwinBarKeys()
     private let word = TwinLabel(labelWithString: "")
@@ -614,6 +616,8 @@ extension TwinLazySearch {
   /// lines up with the row's other hints. A click duplicates; held, it shrinks to 98 % (`.modifier`), with the pointing
   /// hand.
   final class RowDuplicateHint: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let keys = TwinBarKeys()
     private let word = TwinLabel(labelWithString: "Duplicate")
@@ -778,6 +782,8 @@ extension TwinLazySearch {
   /// hovered), on a 22 pt r6 continuous plate of primary at 8 % (16 % hovered); a click takes a saved page off Shelves (★
   /// Bookmarks), removes the page from history or closes the open page. Its tooltip, the pointing hand.
   final class PageRemoveButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let plate = TwinStillLayer()
     private let glyph = TwinStillLayer()

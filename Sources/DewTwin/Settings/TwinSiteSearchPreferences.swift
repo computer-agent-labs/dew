@@ -635,6 +635,8 @@ final class TwinSiteSearchPreferences: NSView {
 
     /// "Add": disabled, a click does nothing to it (no pressed fill), as a disabled SwiftUI button.
     final class AddButton: TwinStandardButton {
+      /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       // Pointer action: none — a button
       override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
       // Pointer action: none — a button

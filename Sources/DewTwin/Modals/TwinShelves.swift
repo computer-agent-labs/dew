@@ -1346,6 +1346,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
   /// A row's ✓ / ✕ (a 22 pt `.dewPlain` button: the pointing hand over it, no look of its own).
   final class GlyphButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var symbol = "xmark" { didSet { needsLayout = true } }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
@@ -1389,6 +1391,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// emoji and chip come out faded, as today's (measured: the chip's fill and the emoji both exactly halfway to
   /// the card).
   final class IconChip: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     weak var app: AppState? { didSet { if app !== oldValue { observeImage() } } }
     var icon: IconSpec = .symbol(ShelfItem.unsortedIcon) { didSet { if icon != oldValue { observeImage() } } }
     var isEnabled = true {
@@ -1520,6 +1524,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// on it and enabled), no press, the arrow; its folder (and word) drawn faint on the fill, as today's disabled label
   /// (`disabledInk`).
   final class OpenButton: TwinStandardButton {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// A disabled Open's label against its fill: today's folder comes out at about a quarter of its full contrast on the
     /// (already quartered) button, measured (26 % of the twin's at full; the fill itself matched exactly).
     static let disabledInk: Float = 0.25

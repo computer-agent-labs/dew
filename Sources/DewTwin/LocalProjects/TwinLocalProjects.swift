@@ -946,6 +946,8 @@ final class TwinProjectCardButton: TwinStandardButton {
 /// secondary), 28 pt tall, the primary at 6 % while hovered, 7 pt corners; the pointing hand.
 @MainActor
 final class TwinProjectCardRow: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let action: () -> Void
   private let glyph: NSView
   private let titleLabel = TwinLabel(labelWithString: "")
@@ -1052,6 +1054,8 @@ final class TwinBranchChip: NSView {
 /// A link-styled button in the card ("Unlink").
 @MainActor
 final class TwinCardLinkButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let words = TwinLabel(labelWithString: "")
   /// A `Label`'s symbol before the words (Copy for an agent's).
   private var icon: NSImageView?

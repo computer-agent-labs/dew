@@ -120,6 +120,8 @@ final class TwinCrashNoteCard: NSView {
 
   /// Report it and Show report: 24 pt, r6, 12 pt bold, 9 pt in; the main one in the browser's main-action colours.
   final class NoteButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
     private let main: Bool
     private let action: () -> Void
@@ -200,6 +202,8 @@ final class TwinCrashNoteCard: NSView {
 
   /// ✕: 18 pt, its glyph (9.5 pt bold) in the secondary colour at 90 %, a faint chip under it on hover (r5).
   final class CloseButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     private var hovering = false

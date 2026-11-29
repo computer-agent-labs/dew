@@ -556,6 +556,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// The profile's menu button (`ProfilePickerMenu`): its badge (16 pt: the initial on its colour), its name and ⇕ (9 pt
   /// semibold, secondary), 7 × 3 pt in.
   final class ProfileButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     // Its 50 % comes from the settings' layout (a fade with the rest as the icon picker closes).
     var isEnabledButton = true { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self); superview?.needsLayout = true } } }

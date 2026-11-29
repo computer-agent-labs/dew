@@ -259,6 +259,8 @@ final class TwinWorkspaceActions: NSView {
 
   /// The broom or Clear: a chip that fills while hovered.
   final class ChipButton: NSView, TwinHoversUnderModal {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     enum Kind { case broom, clear }
     let kind: Kind
     var action: (() -> Void)?

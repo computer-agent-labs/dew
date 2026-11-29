@@ -14,6 +14,8 @@ import DewCore
 /// today's named space), and its bubble is the controller's `glyphAnchor`.
 @MainActor
 final class TwinWorkspaceRowTitle: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   /// The name's paragraph style: shown as `TwinTailCut` cut it, never cut again by AppKit.
   static let clipping: NSParagraphStyle = {

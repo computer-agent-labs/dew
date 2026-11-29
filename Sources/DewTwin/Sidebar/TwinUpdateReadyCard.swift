@@ -487,6 +487,8 @@ final class TwinUpdateReadyCard: NSView {
 
   /// The arrow on its embossed, accent-washed glass circle.
   final class RestartButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     /// The arrow up to restart, or the arrow round for Try again.
     var symbol = "arrow.up" { didSet { if symbol != oldValue { needsLayout = true } } }

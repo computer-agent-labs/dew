@@ -9,6 +9,8 @@ import DewCore
 /// the pointing hand, "All workspaces" with its keys in a tooltip on its right.
 @MainActor
 final class TwinAllWorkspacesButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   /// Enabled to an assistive app as today's SwiftUI control is (`NSView`'s own answer reads as dimmed); it's never disabled.
   override func isAccessibilityEnabled() -> Bool { true }
   private let app: AppState

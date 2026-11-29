@@ -407,6 +407,8 @@ private extension CGRect {
 /// 6 x 12 pt in, on the cards' own surface, so the column reads as one family; trailing. Only the person opens them.
 @MainActor
 final class TwinNeedsYouMoreRow: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let surface: TwinCornerSurface
   private let label = TwinLabel(labelWithString: "")
   private var colors: TwinPaletteColors

@@ -212,6 +212,8 @@ final class TwinSectionLabel: NSView {
 /// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
 @MainActor
 final class TwinCreatePageRow: NSView, TwinHoversUnderModal {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   /// nil: the empty workspace's button.
   private(set) var section: TabListSection?

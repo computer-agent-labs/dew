@@ -320,6 +320,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
 
   /// The search's ⓧ (`xmark.circle.fill`, secondary, at the field's size; `.dewPlain`: the pointing hand).
   final class ClearButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     /// The glyph's box (13 pt text's line).
@@ -355,6 +357,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
 
   /// A tab: its title, the accent on the accent at 10 % (r5) while shown.
   final class TabButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let label = TwinLabel(labelWithString: "")
     init(title: String) {
@@ -385,6 +389,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
 
   /// The cells, drawn where they show (the emoji catalogue runs to thousands).
   final class Grid: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
     var sections: [(title: String?, items: [String])] = [] { didSet { recompute() } }
     var isEmoji = true { didSet { if isEmoji != oldValue { syncGlyphs() } } }
@@ -702,6 +708,8 @@ final class TwinIconPickerPresenter: NSObject, NSPopoverDelegate {
 /// files, a dropped image or image file becomes the icon.
 @MainActor
 final class TwinIconCustomDrop: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let take: (URL) -> Void
   private let glyph = TwinStillLayer()

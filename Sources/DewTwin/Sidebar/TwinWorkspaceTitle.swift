@@ -19,6 +19,8 @@ import DewCore
 /// It names the workspace the column lists.
 @MainActor
 final class TwinWorkspaceTitle: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   /// The pill's fill: a layer's own background in Core Animation's continuous corner, SwiftUI's
   /// `RoundedRectangle(style: .continuous).fill` byte for byte (`TwinWorkspaceRowTitle`'s fill).

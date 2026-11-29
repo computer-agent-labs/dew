@@ -503,6 +503,8 @@ final class TwinDeviceChooserModal: TwinG3Modal {
     /// A device: the circle (filled when picked, hidden for a prompt), 8 pt, its name (middle-truncated), and on the
     /// right "Connected" / "Paired" (caption, tertiary); 4 × 6 pt in; picked: the accent at 12 % behind it (r6).
     final class Row: NSView {
+      /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       static let height: CGFloat = 16 + 8
       private let app: AppState
       private let circle = TwinStillLayer()

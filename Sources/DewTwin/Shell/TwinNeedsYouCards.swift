@@ -200,6 +200,8 @@ enum NeedsYouCornerLook {
 /// secondary colour at 90 %, no plate, at the trailing edge of a 22 pt square (the buttons' edge below it).
 @MainActor
 final class TwinCornerClose: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let glyph = TwinStillLayer()
   var action: (() -> Void)?
 
@@ -249,6 +251,8 @@ final class TwinCornerClose: NSView {
 /// pressed (design rule M2), Dew's tooltip "Go to it", VoiceOver's "Go to it". Another agent's click is refused.
 @MainActor
 final class TwinNeedsYouGoToArrow: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   static let size: CGFloat = 24
   private let plate = TwinStillLayer()
   private let glyph = TwinStillLayer()

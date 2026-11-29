@@ -260,6 +260,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   /// default, hovered or lit row, else secondary) and " – default"; "Go →" (or "Save and Go →") in the accent while
   /// hovered or lit, on the accent at 10 % (r6); 10 pt in.
   final class Row: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
     private let iconLayer = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")

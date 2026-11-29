@@ -185,6 +185,8 @@ final class TwinExtensionPillCluster: NSView {
 /// which reports its frame in the window.
 @MainActor
 final class TwinExtensionIconButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   /// The title pill's buttons' width.
   static let width: CGFloat = 24
   private let app: AppState
@@ -1195,6 +1197,8 @@ final class TwinNewExtensionPopover: NSView {
 /// the background two steps up; hollow: a 1.5 pt edge in the colour.
 @MainActor
 final class TwinExtensionNavButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Style { case main, mainAlt, cancel, plainFilled(NSColor), hollow(NSColor) }
   var action: (() -> Void)?
   private let app: AppState
@@ -1465,6 +1469,8 @@ final class TwinExtensionSuggestionsFlipped: NSView {
 /// background colour when pinned, else the background with a primary 18 % edge and the pin at 55 %).
 @MainActor
 final class TwinExtensionSettingsTile: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
@@ -1615,6 +1621,8 @@ final class TwinExtensionSettingsTile: NSView {
   }
 
   final class PinBadge: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var tap: (() -> Void)?
     private let circle = TwinStillShapeLayer()
     private let glyph = TwinStillLayer()
@@ -1687,6 +1695,8 @@ final class TwinExtensionSettingsTile: NSView {
 /// this workspace, "Find extensions" (the Chrome Web Store), "Manage extensions".
 @MainActor
 final class TwinAddExtensionTile: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID

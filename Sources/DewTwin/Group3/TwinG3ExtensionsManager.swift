@@ -299,6 +299,8 @@ final class TwinExtensionsManager: NSView {
   /// apart; "Got it!" on the right (rounded semibold, 7 pt in, 120 pt at most, on the blue, r5). 25 × 20 pt in, the blue at
   /// 10 % (over the theme's colour before macOS 26), r8.
   final class InfoNudge: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var gotIt: (() -> Void)?
     /// Off while it fades out (SwiftUI's leaving view takes no clicks).
     var acceptsClicks = true { didSet { if acceptsClicks != oldValue { TwinPointer.refresh(buttonPlate) } } }
@@ -850,6 +852,8 @@ final class TwinExtensionsManager: NSView {
   /// (medium, taking the rest, on two lines in a narrow panel), how many aren't in Dew yet (semibold, secondary, while
   /// any), 8 pt, the chevron (caption bold, secondary). It opens the page.
   final class UnpackedRow: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     static let height: CGFloat = 34
     private let app: AppState
     private let system: ExtensionsSystem

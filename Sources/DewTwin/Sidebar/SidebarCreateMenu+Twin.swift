@@ -16,6 +16,8 @@ import DewCore
 /// `HeldPointingHand`: the popover's window taking the keyboard put the arrow back under a pointer still on the "×").
 @MainActor
 final class SidebarCreateButton: NSView, NSPopoverDelegate {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   private let app: AppState
   private let chip = TwinStillLayer()
   private let plus = TwinStillLayer()
@@ -632,6 +634,8 @@ final class SidebarCreateMenu: NSView {
   /// One row: the icon in a 20 pt frame, the name (13 pt medium) over its quiet line (11 pt, secondary), the shortcut
   /// (12 pt medium, secondary) at the end, 8 pt in, 10 pt apart; one button to VoiceOver, its name.
   final class Row: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let item: Item
     let enabled: Bool
     var onHover: ((Bool) -> Void)?

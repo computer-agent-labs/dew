@@ -360,6 +360,8 @@ final class TwinSuggestionList: NSView {
   }
 
   final class RowView: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
     static let height: CGFloat = 10 + 16 + 2 + 14 + 10
     var tap: (() -> Void)?

@@ -229,6 +229,8 @@ final class TwinRecentPagesSwitcher: NSView {
 
   /// One page.
   final class Row: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     private let app: AppState
     var tap: (() -> Void)?
     /// The highlight (`LazySearchHighlight(tint: nil)`), made the first time the row is highlighted.

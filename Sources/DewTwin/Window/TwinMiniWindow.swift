@@ -1069,6 +1069,8 @@ final class TwinMiniWindowActions: NSView {
   /// "Keep in <workspace icon> <workspace>" (a page row's text action: 13 pt, primary 50 %, 60 % hovered, 6 pt in, at
   /// most 240 pt): the page stays in that workspace and shows in the main window.
   final class KeepButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     var onHover: ((Bool) -> Void)?
     private let app: AppState
@@ -1083,7 +1085,7 @@ final class TwinMiniWindowActions: NSView {
     private var shownHovering: Bool?
     private var pressed = false
     private var tracking: NSTrackingArea?
-    private let content = NSView()
+    private let content: NSView = TwinFirstMouseFromSuperview()
 
     init(app: AppState, tab: BrowserTab) {
       self.app = app

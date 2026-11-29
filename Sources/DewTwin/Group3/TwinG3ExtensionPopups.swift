@@ -339,6 +339,8 @@ final class TwinExtensionBrowserBox: NSView {
 /// animations off every change is at once. A tooltip.
 @MainActor
 final class TwinG3GlyphButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   enum Style { case basic, plain, standard(hovered: NSColor, pressed: NSColor) }
   var action: (() -> Void)?
   private(set) var symbol: String
@@ -989,6 +991,8 @@ final class TwinExtensionSidePanelTitle: NSView {
 /// interactive spring).
 @MainActor
 final class TwinG3TextButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   var action: (() -> Void)?
   /// A `TwinLabel`: its natural width holds the cell's 2 pt either side (a plain label cut "Back" short on macOS 26).
   private let label = TwinLabel(labelWithString: "")

@@ -622,6 +622,8 @@ final class TwinAgentGlass: NSView {
 /// Dew's tooltip.
 @MainActor
 final class TwinAgentWordButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   let label = TwinLabel(labelWithString: "")
   var action: (() -> Void)?
   private var tip: TwinToolTip?
@@ -1121,6 +1123,8 @@ enum AgentQuestionBannerAnnounced {
 /// pointer); pressed, 97 %.
 @MainActor
 final class TwinAgentBannerButton: NSView {
+  /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   static let height: CGFloat = 30
   private let main: Bool
   private let label = TwinLabel(labelWithString: "")

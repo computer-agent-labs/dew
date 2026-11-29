@@ -1838,6 +1838,8 @@ final class TwinLazySearch: NSView {
 
   /// ⌥⌘N's ×: 11 pt bold, primary at 45 % (70 % hovered) on primary 7 % (12 %), 24 pt, r6; closes the bar as Esc does.
   final class CloseButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     private var hovering = false
@@ -2987,6 +2989,8 @@ extension TwinLazySearch {
   /// hovered (r6, easeInOut 0.1), with the pointing hand; "Pick to remove" / "Unpick" as its tooltip on the leading side
   /// (made on first hover) and its VoiceOver hint; `lazySearch.historyBox`. A click picks or unpicks the page.
   final class PickBox: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     let glyph = TwinStillLayer()
     var toggle: (() -> Void)?
     weak var app: AppState?
@@ -3069,6 +3073,8 @@ extension TwinLazySearch {
   /// more…": plain secondary text. `.removeResults` (`HistoryRemoveResultsButton`): body, secondary at 80 % (100 %
   /// hovered), 8 pt each side and 4 above and below, on primary at 8 % hovered (r6).
   final class TextButton: NSView {
+    /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     enum Style { case pick, link, removeResults }
     var action: (() -> Void)?
     var title: String { didSet { if title != oldValue { restyle(tint: tint, appearance: effectiveAppearance) } } }
