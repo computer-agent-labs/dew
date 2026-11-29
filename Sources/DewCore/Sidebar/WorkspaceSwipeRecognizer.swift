@@ -49,8 +49,6 @@ public struct WorkspaceSwipeRecognizer: Equatable, Sendable {
 
   /// A sideways gesture is being tracked or drained (the row stays out meanwhile).
   public var isTrackingHorizontal: Bool { state == .horizontal || state == .committed || state == .draining }
-  /// This gesture was decided vertical (a caught swipe is let go).
-  public var isVertical: Bool { state == .vertical }
 
   public mutating func reset() {
     state = .idle
