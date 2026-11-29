@@ -546,6 +546,13 @@ enum PixelTopBar {
       await shoot(ctx, sc, "your-buttons", "editor", .window)
       app.buttonEditing.done()
       await ctx.sleep(0.6)
+      // With the sidebar hidden the page's pill follows the band's buttons, so at 640 pt Dew's own buttons all
+      // fit: four of the person's own in each place give the narrow window a "…", as the ui suite's narrow window has.
+      app.preferences.buttonLayout = .dewAgentInTopBar
+      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage] {
+        app.preferences.buttonLayout.add(id, to: .topBar)
+        app.preferences.buttonLayout.add(id, to: .titleBar)
+      }
       sc.w.setContentSize(NSSize(width: 640, height: size.height))
       try? await ctx.waitUntil("the top bar's …", timeout: 3) {
         E2EViewFrames.frame("topbar.overflow.topBar", in: sc.w) != nil || E2EViewFrames.frame("topbar.overflow.titleBar", in: sc.w) != nil
@@ -554,6 +561,7 @@ enum PixelTopBar {
       await park(sc)
       await shoot(ctx, sc, "your-buttons", "overflow-narrow")
       sc.w.setContentSize(size)
+      app.preferences.buttonLayout = .standard
     }
   }
 }
