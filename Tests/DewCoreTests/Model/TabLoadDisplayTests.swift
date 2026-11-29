@@ -89,4 +89,24 @@ final class TabLoadDisplayTests: XCTestCase {
     live.loadState = .loading(0.2)
     XCTAssertEqual(count.value, 1, "a progress step moves the fill")
   }
+
+  func testProgressStepsDoNotWakePhaseReaders() {
+    let live = TabLiveState()
+    live.loadState = .loading(0.1)
+    let count = WriteCount()
+    withObservationTracking {
+      _ = live.isLoading
+      _ = live.loadPhase
+      _ = live.loadError
+      _ = live.isNotLoaded
+      _ = live.displaysLoading
+    } onChange: { count.value += 1 }
+    for step in stride(from: 0.2, through: 0.9, by: 0.1) {
+      live.loadState = .loading(step)
+      if count.value > 0 { break }
+    }
+    XCTAssertEqual(count.value, 0, "intermediate progress steps leave phase, isLoading, error, not-loaded and Stop/Reload readers quiet")
+    XCTAssertEqual(live.loadProgress, 0.9, accuracy: 0.001)
+    XCTAssertTrue(live.isLoading)
+  }
 }

@@ -54,8 +54,14 @@ struct PaneCard: View {
       // No shadow of its own: the cards' levitation shadow replaces the ported resting shadow (white 0.1 at 3 %, r3, y1),
       // which, cast by this 3 % fill, came out at about 0.1 %.
       // The main card's fill reports its right edge as SwiftUI moves it: the side card slides beside it (`SideCardHost`).
+      // Also draws the resting 1 pt outline 1 pt outside `clip` (the card's outline ring) behind `PaneContent` and
+      // `ToolbarBandFill` so both stay aligned to `clip` (0 pt apart on every sidebar frame) while the front `.outline`
+      // layer stays hidden at rest, letting WindowServer promote Chromium's `CALayerHost` to a hardware plane.
+      let restOutline = Color.primary.opacity(0.05)
+      let outlineActive = typing || peekInset > 0
       PeekCardEdges(role: .fill, color: Color(white: 0.1).opacity(0.03), cornerRadius: cornerRadius, inset: peekInset,
-                    edgeReport: pane == .main ? sideMotion : nil)
+                    edgeReport: pane == .main ? sideMotion : nil, borderColor: restOutline,
+                    borderWidth: outlineActive ? 0 : 1, borderOutset: inset)
         .frame(width: max(0, clip.width), height: max(0, clip.height))
       PaneContent(tab: tab, contentFrame: contentInClip, cornerRadius: contentRadius, containerSize: clip.size, topInset: band,
                   peekInset: peekInset,
@@ -83,8 +89,9 @@ struct PaneCard: View {
                       pageID: tab?.id)
         .modifier(PixelHeight(height: band, width: max(0, clip.width)))
         .allowsHitTesting(false)
-      PeekCardEdges(role: .outline, color: typing ? palette.accent : Color.primary.opacity(0.05), lineWidth: typing ? 2 : 1,
-                    glow: typing ? palette.accent.opacity(0.12) : .clear, cornerRadius: cornerRadius, inset: peekInset)
+      PeekCardEdges(role: .outline, color: typing ? palette.accent : restOutline, lineWidth: typing ? 2 : 1,
+                    glow: typing ? palette.accent.opacity(0.12) : .clear, cornerRadius: cornerRadius, inset: peekInset,
+                    restingHidden: !outlineActive)
         .frame(width: max(0, clip.width), height: max(0, clip.height))
     }
     .frame(width: max(0, clip.width), height: max(0, clip.height), alignment: .topLeading)
@@ -368,7 +375,7 @@ struct PaneToolbarTint: Equatable {
       return
     }
     if let live = tab?.liveState, tab?.isNativePage == false {
-      if live.miniWindowID != nil || live.loadState.error != nil {
+      if live.miniWindowID != nil || live.loadError != nil {
         self = .frame(palette)
         return
       }
@@ -585,7 +592,7 @@ struct PaneContent: View {
           .padding(.top, topInset)
           .background(palette.background)
           .peekCutBack(peekInset, cornerRadius: cornerRadius)
-      } else if let error = tab.liveState.loadState.error {
+      } else if let error = tab.liveState.loadError {
         ErrorPageView(tab: tab, error: error)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)

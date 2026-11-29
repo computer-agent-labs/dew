@@ -10,8 +10,8 @@ import WebKit
 /// - no network: an offline page's policy (`OfflinePagePolicy.contentSecurityPolicy`) first in its `<head>` and its rule
 ///   list (`OfflinePageRules`), which blocks every address; nothing loads without the rule list;
 /// - a store of its own that's never written to disk; no navigation after Dew's own load, no windows, no panels;
-/// - Lockdown Mode: the policy and the rule list alone let a peer connection's STUN packets out. Without Web Audio there
-///   the game hides its sound switch;
+/// - Lockdown Mode, as Dew Agent's views: the policy and the rule list alone let a peer connection's STUN packets out.
+///   Without Web Audio there the game hides its sound switch;
 /// - one message handler, for its best score and its sound switch (`RaccoonGame.message`), kept in `UserDefaults`; on a
 ///   private page it starts from nothing and keeps nothing (`RaccoonGame.keeps`).
 struct RaccoonGameWebView: NSViewRepresentable {
@@ -245,7 +245,7 @@ struct RaccoonGamePage: View {
   /// The page whose "No internet!" card opened the game has loaded again (the internet is back).
   private var offeringPageLoaded: Bool {
     guard let id = tab.liveState.raccoonOfferedBy, let page = app.library.tab(withID: id) else { return false }
-    return page.liveState.loadState == .loaded(nil)
+    return page.liveState.loadPhase == .loaded(nil)
   }
 
   var body: some View {

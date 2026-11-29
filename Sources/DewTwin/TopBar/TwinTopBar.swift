@@ -465,7 +465,7 @@ final class TwinTopBar: NSView {
   private static func tint(page: BrowserTab?, palette: Palette, memo: inout TintMemo?, build: () -> PaneToolbarTint) -> PaneToolbarTint {
     guard !palette.incognito, let page, !page.isNativePage else { return build() }
     let live = page.liveState
-    guard live.miniWindowID == nil, live.loadState.error == nil, let appearance = live.toolbarAppearance else { return build() }
+    guard live.miniWindowID == nil, live.loadError == nil, let appearance = live.toolbarAppearance else { return build() }
     if let memo, memo.appearance == appearance { return memo.tint }
     let tint = build()
     memo = TintMemo(appearance: appearance, tint: tint)

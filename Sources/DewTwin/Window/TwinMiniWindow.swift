@@ -291,7 +291,7 @@ final class TwinMiniWindowRoot: NSView {
   /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
   /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
-    guard let error = tab.liveState.loadState.error,
+    guard let error = tab.liveState.loadError,
           ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
     return error
   }

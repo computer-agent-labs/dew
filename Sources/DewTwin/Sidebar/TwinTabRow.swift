@@ -1275,7 +1275,7 @@ final class TwinTabRow: NSView {
       // The page's title, address, favicon and load as the list's feed took them (`TwinTabRow.feed`; observed there, not
       // on the page), else the page's own.
       let fed = row.fed, titleFed = row.titleFed
-      let notLoaded = fed?.notLoaded ?? (tab.liveState.loadState == .notLoaded)
+      let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
       faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
       // Only the list's own row renames its page (TabRowView's `!preview`): a swipe preview's copy (the current
       // workspace's own, parked hidden behind the real column) would take the keys from the row's field as it opened.
@@ -1308,7 +1308,7 @@ final class TwinTabRow: NSView {
       // still opens its page on a click, and its tooltip keeps the page's name.
       title = tab.liveState.takenByRaccoon ? TwinTabRow.raccoonTrash(tab)
         : (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.drawnRowTitle
-      loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
+      loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
       locked = tab.locked
       italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)
       // The switch is read from the preferences too, which the row observes (`TabRowView.showsLock`): Classic sidebar's
