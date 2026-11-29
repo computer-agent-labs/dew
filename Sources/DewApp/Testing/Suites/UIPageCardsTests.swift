@@ -366,10 +366,18 @@ extension UISuites {
       // first at the size it was given meanwhile (the grown pane's, the whole give-back long). It keeps its size while the
       // card is up and the pane moves back, the pane past it filled with the colour its view shows where it hasn't drawn.
       try await ctx.step("an alert grows it to fit, the page kept at its size and the pane past it filled; answered, it lays out at no other width; closed, the person's width is back") {
-        // From a page that has fitted its narrowest pane (its settle pass), not one still on its way there.
+        // From a page that has fitted its narrowest pane (its settle pass), not one still on its way there: its view at the
+        // pane's width and still across two reads, and the page itself laid out there (`innerWidth`). Under load the
+        // renderer lagged the view: the alert came at the old 390 pt, and the answer's settle to 190 read as a layout at
+        // the grown width; and the settle pass's sub-point refit (190.5 to 190) read as the page moving.
         let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
-        try await ctx.waitUntil("the side page fits its pane", timeout: 4) {
-          abs(side.view.frame.width - container.currentPageSize.width) < 0.5
+        var lastWidth: CGFloat = -1
+        try await ctx.waitUntil("the side page has laid out at its narrowest pane's width, settled", timeout: 8, poll: 0.1) {
+          let width = side.view.frame.width
+          defer { lastWidth = width }
+          guard abs(width - container.currentPageSize.width) < 0.5, width == lastWidth else { return false }
+          let inner = (try? await ctx.js(side, "innerWidth").double) ?? -1
+          return abs(inner - width.rounded()) <= 1
         }
         let narrow = side.view.frame.width
         // The page's own widths from the moment alert() returns: each one it lays out at (ResizeObserver: a frame's layout).
