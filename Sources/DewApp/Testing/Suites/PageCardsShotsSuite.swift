@@ -208,6 +208,32 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
         scene.app.effects.setSplitScreen(open: false)
       }
 
+      s.test("a hidden page asks; a site question's Allow once list open", timeout: 120, requires: needs) { ctx in
+        let scene = try await Scene(ctx, "hint-rows")
+        let shown = try await scene.page(try ctx.fixture("/tab", ["n": "shown"]))
+        let hidden = try await scene.page(try ctx.fixture("/tab", ["n": "hidden"]))
+        try await scene.show(shown)
+        // Through the app's own routing, as a page's question comes: the hidden page asks.
+        let quiet = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        quiet.canAllowOnce = true
+        scene.app.effects.present(permission: quiet, for: hidden)
+        try await ctx.waitUntil("its question is up", timeout: 6) { scene.cardIDs().contains { $0.hasPrefix("perm.") } }
+        try await Task.sleep(for: .milliseconds(1200))
+        await scene.shot("30-hidden-page-asks")
+        await scene.answerAll()
+        // The shown page asks; its Allow once's list open.
+        let asking = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        asking.canAllowOnce = true
+        scene.app.effects.present(permission: asking, for: shown)
+        try await ctx.waitUntil("its question is up", timeout: 6) { scene.cardIDs().contains { $0.hasPrefix("perm.") } }
+        try await Task.sleep(for: .milliseconds(1200))
+        await scene.shot("31-question-answers")
+        // Its window with the list over it, light and dark (asks-31-allow-once-list-<scheme>.png).
+        try await AgentDialogE2E.captureOpen(ctx, scene.w, control: "promptModal.button.Allow once.more",
+                                             list: "promptModal.button.Allow once.list", "31-allow-once-list")
+        await scene.answerAll()
+      }
+
       // A site's question, not an alert: Chromium leaves full screen for an alert.
       s.test("HTML full screen: its page's question", timeout: 120, requires: needs) { ctx in
         let scene = try await Scene(ctx, "full-screen")
