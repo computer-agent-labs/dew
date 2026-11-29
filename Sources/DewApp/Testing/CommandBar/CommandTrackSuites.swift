@@ -2342,6 +2342,146 @@ final class CommandTrackSuites: E2ESuiteProvider {
         ctx.expect(again.scan == nil && !again.scanning, "not counted")
       }
 
+      s.test("import: a browser macOS isn't known to keep → the Authorize panel on each folder it turns down (Arc's app folder then User Data; Ardia's Chromium) and the import goes on", timeout: 120,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        ctx.givingBackEmptyHome(app: app)
+        // Arc and Ardia aren't on macOS 27.2.1's list (`dataFolderIsProtected`): locked fixture folders (EACCES) stand in
+        // for a rule Apple might add, through the same listing.
+        let home = try SetupFixtureHome.make()
+        try SetupFixtureHome.addArdia(to: home)
+        let support = home.appendingPathComponent("Library/Application Support")
+        let arcApp = support.appendingPathComponent("Arc"), arcData = support.appendingPathComponent("Arc/User Data")
+        let ardiaData = support.appendingPathComponent("com.ardia.browser/Chromium")
+        let originalLocator = importer.locator
+        let originalOpener = importer.openSystemSettings
+        let originalAuthorize = importer.authorizeFolder
+        let appletsBefore = app.library.applets(in: .shared)
+        var opened: [URL] = []
+        var asked: [URL] = []
+        importer.locator = BrowserImportLocator(homeDirectory: home)
+        importer.openSystemSettings = { opened.append($0) }
+        // Authorize: macOS then lets Dew read that folder (and only that one).
+        importer.authorizeFolder = { folder, _ in
+          asked.append(folder)
+          await ctx.sleep(0.4)
+          try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          return true
+        }
+        ctx.onCleanup {
+          for folder in [arcData, arcApp, ardiaData] {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+          }
+          for applet in app.library.applets(in: .shared) where !appletsBefore.contains(where: { $0 === applet }) { app.library.removeApplet(applet) }
+          importer.dismiss()
+          importer.locator = originalLocator
+          importer.openSystemSettings = originalOpener
+          importer.authorizeFolder = originalAuthorize
+          try? FileManager.default.removeItem(at: home)
+        }
+        let cases: [(browser: ImportBrowser, locked: [URL], panels: [URL])] = [
+          // Both kept by rules of their own: the outer folder first (`StorableSidebar.json` is there), then User Data.
+          (.arc, [arcData, arcApp], [arcApp, arcData]),
+          // Only the engine's folder: `session.json` above it reads as before.
+          (.ardia, [ardiaData], [ardiaData]),
+        ]
+        for row in cases {
+          let browser = row.browser
+          try await ctx.step("\(browser.displayName): picked, its folder turned down → the heads-up, then one panel per folder") {
+            asked = []
+            for folder in row.locked { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+            importer.presentImport()
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            importer.chooseBrowser(browser, in: flow)
+            try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+            await importer.continueFromChooseBrowser(flow)
+            try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+            await ctx.sleep(0.4)
+            ctx.capture(w, "import-\(browser.rawValue)-refused-confirm")
+            ctx.expectEqual(flow.access, .denied, "the pick found the folder turned down, not empty")
+            ctx.expectEqual(flow.upcomingPrompts.first, .browserData, "the folder's heads-up, as for Chrome")
+            flow.selectedTypes = [.session]
+            importer.startImport(flow)
+            try await ctx.waitUntil("imported", timeout: 30) { flow.stage == .finished || flow.problem != nil }
+            ctx.expectEqual(asked.map(\.standardizedFileURL.path), row.panels.map(\.standardizedFileURL.path), "a panel on each folder turned down, outer first")
+            ctx.expect(flow.problem == nil, "no stop", flow.problem?.message ?? "")
+            ctx.expect(flow.summary?.succeeded.contains(.session) == true, "its tabs came over", "\(flow.summary?.failures ?? [:])")
+            // Read from the authorized folders (what lands may merge into the workspaces of the same name Arc's row made).
+            ctx.expect(flow.scan?.spaces?.workspaces.isEmpty == false, "its spaces were read", flow.scan?.summary ?? "no count")
+            ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+            importer.finishImport(flow)
+            try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          }
+        }
+        // A file kept on its own, its folders readable: before the pick (the count is turned down) and after it (the
+        // import's read is; before the panel this read again and again with no click).
+        let sidebar = support.appendingPathComponent("Arc/StorableSidebar.json")
+        ctx.onCleanup { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sidebar.path) }
+        for afterCount in [false, true] {
+          let when = afterCount ? "after the count" : "before the pick"
+          try await ctx.step("a file kept on its own (\(when)), its folders readable → one panel on its folder, still kept → the message: no loop") {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sidebar.path)
+            if !afterCount { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path) }
+            asked = []
+            importer.presentImport()
+            try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+            let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+            importer.chooseBrowser(.arc, in: flow)
+            try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+            await importer.continueFromChooseBrowser(flow)
+            try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+            ctx.expectEqual(flow.access, afterCount ? .ready : .denied, "the count \(afterCount ? "read it" : "was turned down")")
+            if afterCount { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path) }
+            // Every time the import starts reading (a loop would start it again and again with no click).
+            let reads = ImportStarts(flow)
+            defer { reads.stop() }
+            flow.selectedTypes = [.session]
+            importer.startImport(flow)
+            // The panel on the file's folder, Authorize (the stub's chmod opens the folder; the file's own lock stays, as
+            // a grant can't change a file's permissions), the read again, still turned down: the message.
+            try await ctx.waitUntil("stopped", timeout: 20) { !asked.isEmpty && flow.problem != nil && flow.stage == .confirm && flow.access == .denied }
+            for _ in 0..<15 {
+              await ctx.sleep(0.1)
+              ctx.expect(flow.stage == .confirm && flow.problem != nil, "stays stopped", "\(flow.stage)")
+            }
+            ctx.expectEqual(asked.map(\.standardizedFileURL.path), [arcApp.standardizedFileURL.path], "one panel, on the file's folder")
+            ctx.expect(reads.count <= 2, "read twice at most (before and after the panel), not again by itself", "\(reads.count) reads")
+            ctx.expectEqual(flow.problem?.kind, .browserDataDenied, "the \"Dew needs …'s folder\" stop")
+            ctx.expectEqual(flow.access, .denied, "Try again or Files & Folders from here")
+            ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+            await ctx.sleep(0.3)
+            ctx.capture(w, "import-arc-file-refused-stopped-\(afterCount ? "read" : "count")")
+            importer.dismiss()
+            try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+          }
+        }
+        try await ctx.step("a file kept on its own, its kind unticked → no heads-up, no panel, the ticked kinds import") {
+          try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sidebar.path)
+          asked = []
+          importer.presentImport()
+          try await ctx.waitUntil("import modal", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "syncBrowserView" }
+          let flow = try ctx.unwrap(importer.currentFlow, "import flow")
+          importer.chooseBrowser(.arc, in: flow)
+          try await ctx.waitUntil("counted", timeout: 10) { !flow.scanning && flow.scan != nil }
+          await importer.continueFromChooseBrowser(flow)
+          try await ctx.waitUntil("What comes over", timeout: 5) { flow.stage == .confirm }
+          flow.selectedTypes = [.history]
+          ctx.expect(flow.upcomingPrompts.isEmpty, "no heads-up for an unticked kind", "\(flow.upcomingPrompts)")
+          importer.startImport(flow)
+          try await ctx.waitUntil("imported", timeout: 20) { flow.stage == .finished || flow.problem != nil }
+          ctx.expect(flow.stage == .finished, "imported", flow.problem?.message ?? "")
+          ctx.expect(flow.summary?.succeeded.contains(.history) == true, "history came over", "\(flow.summary?.failures ?? [:])")
+          ctx.expect(asked.isEmpty, "no panel", "\(asked)")
+          ctx.expect(opened.isEmpty, "System Settings stays shut", "\(opened)")
+          importer.finishImport(flow)
+          try await ctx.waitUntil("closed", timeout: 5) { system.env.modals.modal == nil }
+        }
+      }
+
       s.test("import: Chrome installed but never opened, its data kept by macOS → no Files & Folders wait, it says there's nothing", timeout: 60,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
@@ -2999,6 +3139,34 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
     }]
+  }
+}
+
+/// How many times an import flow went into `.importing` while it watched, each read once the write is done.
+@MainActor
+private final class ImportStarts {
+  private let flow: ImportFlow
+  private(set) var count = 0
+  private var stopped = false
+
+  init(_ flow: ImportFlow) {
+    self.flow = flow
+    watch()
+  }
+
+  func stop() { stopped = true }
+
+  private func watch() {
+    withObservationTracking { _ = flow.stage } onChange: { [weak self] in
+      // Inside the write, before the value changes.
+      Task { @MainActor in self?.wrote() }
+    }
+  }
+
+  private func wrote() {
+    guard !stopped else { return }
+    if flow.stage == .importing { count += 1 }
+    watch()
   }
 }
 

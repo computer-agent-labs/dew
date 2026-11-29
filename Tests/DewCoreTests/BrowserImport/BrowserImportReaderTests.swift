@@ -1107,6 +1107,74 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertFalse(importer().scan(browser: .chrome).blocked)
   }
 
+  /// A folder macOS turns down is found by listing it, for any browser, not only the ones it's known to keep: the
+  /// Authorize panel opens on exactly the folder turned down (`refusedFolder`), and the count calls the browser blocked
+  /// instead of empty. A locked folder (EACCES) stands in for macOS's rule (EPERM) through the same listing.
+  func testARefusedFolderIsFoundForAnyBrowser() throws {
+    try XCTSkipIf(getuid() == 0, "root lists a locked folder")
+    let saved = ImportBrowser.macOSProtectsBrowserData
+    defer { ImportBrowser.macOSProtectsBrowserData = saved }
+    ImportBrowser.macOSProtectsBrowserData = true
+    try fixture.makeChrome(root: "Library/Application Support/Vivaldi")
+    try fixture.makeArc()
+    try fixture.makeArdia()
+    let arcApp = fixture.url("Library/Application Support/Arc"), arcData = fixture.url("Library/Application Support/Arc/User Data")
+    let ardiaApp = fixture.url("Library/Application Support/com.ardia.browser")
+    let ardiaData = fixture.url("Library/Application Support/com.ardia.browser/Chromium")
+    let vivaldi = fixture.url("Library/Application Support/Vivaldi")
+    func lock(_ folders: [URL], _ body: () throws -> Void) rethrows {
+      for folder in folders { try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path) }
+      // Outer last-locked first: a folder under a locked one can't be changed.
+      defer { for folder in folders.reversed() { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) } }
+      try body()
+    }
+    XCTAssertFalse(ImportFileAccess.listingRefused(fixture.url("Library/Application Support/Nowhere")), "missing isn't refused")
+    XCTAssertFalse(ImportFileAccess.listingRefused(vivaldi), "readable isn't refused")
+    let cases: [(label: String, browser: ImportBrowser, locked: [URL], refused: URL?)] = [
+      ("readable", .arc, [], nil),
+      ("Vivaldi's data folder", .vivaldi, [vivaldi], vivaldi),
+      ("Arc's app folder: its own, not User Data", .arc, [arcApp], arcApp),
+      ("only Arc's User Data", .arc, [arcData], arcData),
+      ("both Arc folders: the outer first", .arc, [arcData, arcApp], arcApp),
+      ("Ardia's app folder (session.json)", .ardia, [ardiaApp], ardiaApp),
+      ("only Ardia's Chromium", .ardia, [ardiaData], ardiaData),
+    ]
+    for row in cases {
+      lock(row.locked) {
+        XCTAssertEqual(fixture.locator.refusedFolder(for: row.browser)?.standardizedFileURL, row.refused?.standardizedFileURL, row.label)
+        XCTAssertEqual(importer().scan(browser: row.browser).blocked, row.refused != nil, row.label)
+      }
+    }
+    XCTAssertFalse(ImportBrowser.arc.dataFolderIsProtected || ImportBrowser.vivaldi.dataFolderIsProtected, "off the known list")
+    // A file turned down on its own: the panel goes on its folder, only one of the browser's or inside one.
+    let files: [(label: String, browser: ImportBrowser, file: URL, folder: URL?)] = [
+      ("Arc's sidebar: its app folder", .arc, fixture.url("Library/Application Support/Arc/StorableSidebar.json"), arcApp),
+      ("a profile's cookies: their own folder", .vivaldi, vivaldi.appendingPathComponent("Default/Network/Cookies"),
+       vivaldi.appendingPathComponent("Default/Network")),
+      ("above the browser's folders: none", .arc, fixture.url("Library/Application Support/Arc.json"), nil),
+      ("Safari: Full Disk Access, not this", .safari, fixture.url("Library/Safari/History.db"), nil),
+    ]
+    for row in files {
+      XCTAssertEqual(fixture.locator.folderToAuthorize(forRefusedFile: row.file.path, browser: row.browser)?.path,
+                     row.folder?.standardizedFileURL.path, row.label)
+    }
+    // The count says which file it was turned down on, its folders listing fine.
+    let sidebarFile = fixture.url("Library/Application Support/Arc/StorableSidebar.json")
+    lock([sidebarFile]) {
+      XCTAssertNil(fixture.locator.refusedFolder(for: .arc), "no folder kept")
+      let scan = importer().scan(browser: .arc)
+      XCTAssertTrue(scan.blocked, "a file kept on its own")
+      XCTAssertEqual(scan.refusedFiles, [.session: sidebarFile.path], "names it, by its kind")
+    }
+    // A profile's cookies kept on their own: only that kind is named; the others are counted.
+    let cookies = BrowserImportLocator.chromiumCookieDatabase(in: vivaldi.appendingPathComponent("Default"))
+    lock([cookies]) {
+      let scan = importer().scan(browser: .vivaldi)
+      XCTAssertEqual(scan.refusedFiles, [.cookies: cookies.path], "only the cookies")
+      XCTAssertNotNil(scan.counts[.history], "history still counted")
+    }
+  }
+
   func testMissingBrowserFailsEverything() {
     let payload = importer().read(browser: .brave, profile: nil, types: [.history, .cookies], now: now)
     XCTAssertTrue(payload.succeeded.isEmpty)

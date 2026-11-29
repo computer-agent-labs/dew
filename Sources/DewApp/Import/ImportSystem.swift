@@ -302,6 +302,8 @@ final class ImportSystem {
     flow.scanTask = nil
     flow.accessCheck = nil
     flow.scanning = false
+    flow.panelFolders = []
+    flow.refusedFiles = [:]
     flow.problem = nil
     flow.summary = nil
     flow.progress = nil
@@ -333,8 +335,8 @@ final class ImportSystem {
     let run = UUID()
     flow.continueRun = run
     if flow.access == .needsBrowserData {
-      let folder = locator.dataDirectory(for: browser)
-      let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+      let locator = locator
+      let allowed = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) == nil }.value
       guard isLive(flow), flow.continueRun == run, flow.browser == browser, flow.stage == .chooseBrowser else { return }
       if allowed {
         flow.access = .ready
@@ -382,9 +384,9 @@ final class ImportSystem {
   /// moment later anyway, since a turned-down one may not be silent (`ImportBrowser.dataFolderIsProtected`). A go-on
   /// meanwhile (`allowAccess`) does its own check.
   private func checkBrowserDataAllowed(_ flow: ImportFlow, browser: ImportBrowser) {
-    let folder = locator.dataDirectory(for: browser)
+    let locator = locator
     flow.accessCheck = Task { @MainActor [weak self, weak flow] in
-      let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+      let allowed = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) == nil }.value
       guard allowed, let self, let flow, flow.browser == browser, flow.access == .needsBrowserData else { return }
       flow.access = .ready
       self.scan(flow)
@@ -464,8 +466,12 @@ final class ImportSystem {
       }.value
       guard let flow, flow.browser == browser, flow.scanRun == run, let scan = scans.first else { return }
       flow.scanning = false
-      // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted).
-      if scan.blocked, browser.family != .safari || !self.canReadSafari(flow.selectedTypes) {
+      let refusedFiles = scans.reduce(into: [ImportDataType: String]()) { $0.merge($1.refusedFiles) { first, _ in first } }
+      flow.refusedFiles = refusedFiles
+      // Safari: a folder the selected kinds don't need may stay private (its kinds just aren't counted). Any other
+      // browser: a file turned down on its own whose kind isn't ticked keeps nothing else out (its kind stays uncounted).
+      let onlyUnticked = !refusedFiles.isEmpty && Set(refusedFiles.keys).isDisjoint(with: flow.selectedTypes)
+      if scan.blocked, browser.family == .safari ? !self.canReadSafari(flow.selectedTypes) : !onlyUnticked {
         // Leave kind counts unknown (`nil`) rather than recording unreadable data as 0, so Bring it over asks for access.
         flow.scan = scan
         if flow.stage == .chooseBrowser {
@@ -487,13 +493,14 @@ final class ImportSystem {
   /// - Safari: its folders, authorized in an open panel each (`authorizeSafariFolders`, at most two: `~/Library/Safari`
   ///   and Safari's container). Only when a pick doesn't let Dew in (or `viaSettings`): Full Disk Access, where System
   ///   Settings opens on its pane and the flow picks the grant up by itself (`waitForFullDiskAccess`).
-  /// - Chrome, Brave, Edge, Firefox on macOS 27: their data folder is kept from other apps. The flow lists it; if that's
-  ///   turned down, the same open panel on the browser's folder (`authorizeBrowserFolder`): Authorize lets Dew read
-  ///   every profile from then on. Only when the panel is closed, or the pick still doesn't let Dew in, does the flow
-  ///   stop (`folderNotAuthorized`: Try again, or `viaSettings`). Then System Settings › Privacy & Security › Files &
-  ///   Folders, where Dew may already have the browser's switch (a turned-down read may add it: unverified on 27.2): the
-  ///   flow tries again when Dew comes back to the front (`waitForBrowserData`), not on a timer, since a turned-down read
-  ///   may bring a notice (27.0.1 showed "Data Access Blocked"; the 27.2 probe saw none).
+  /// - Any other browser: the flow lists the folders its import reads (`BrowserImportLocator.accessFolders`); one that's
+  ///   turned down (Chrome's, Brave's, Edge's, Firefox's data folder on macOS 27, or any folder macOS keeps) gets the
+  ///   same open panel (`authorizeBrowserFolder`): Authorize lets Dew read every profile from then on. Only when the
+  ///   panel is closed, or the pick still doesn't let Dew in, does the flow stop (`folderNotAuthorized`: Try again, or
+  ///   `viaSettings`). Then System Settings › Privacy & Security › Files & Folders, where Dew may already have the
+  ///   browser's switch (a turned-down read may add it: unverified on 27.2): the flow tries again when Dew comes back to
+  ///   the front (`waitForBrowserData`), not on a timer, since a turned-down read may bring a notice (27.0.1 showed
+  ///   "Data Access Blocked"; the 27.2 probe saw none).
   func allowAccess(_ flow: ImportFlow, types: Set<ImportDataType>? = nil, viaSettings: Bool = false, then: (@MainActor () -> Void)? = nil) {
     guard let browser = flow.browser else { return }
     let types = types ?? flow.selectedTypes
@@ -523,10 +530,11 @@ final class ImportSystem {
       let wasWaiting = flow.access == .waitingForBrowserData
       flow.access = .checking
       flow.activePrompt = .browserData
-      let folder = locator.dataDirectory(for: browser)
+      let locator = locator
       Task { @MainActor [weak self, weak flow] in
-        // Listing the folder is the read macOS decides on.
-        let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+        // Listing the folders the import reads is the read macOS decides on; the panel goes on the one it turns down.
+        let refused = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) }.value
+        let allowed = refused == nil
         guard let self, let flow, flow.browser == browser else { return }
         flow.activePrompt = nil
         guard self.isLive(flow) else {
@@ -537,7 +545,10 @@ final class ImportSystem {
           self.showStopped(browser: browser, reason: allowed ? nil : "macOS didn't let Dew see \(browser.appName)'s data.")
           return
         }
-        if allowed {
+        if allowed, !wasWaiting, !viaSettings, let folder = self.fileFolderToAsk(flow, browser: browser, types: types) {
+          // Every folder lists, but a file was turned down on its own: the panel on the folder holding it, once.
+          self.authorizeBrowserFolder(folder, browser: browser, flow: flow, types: types, then: then)
+        } else if allowed {
           self.browserDataAllowed(flow, then: then)
         } else if wasWaiting {
           flow.mayNeedRelaunch = true
@@ -546,8 +557,8 @@ final class ImportSystem {
           flow.promptLog.append(.browserData)
           self.openSettings(for: .browserData, flow: flow)
           self.waitForBrowserData(flow, then: then)
-        } else {
-          self.authorizeBrowserFolder(folder, browser: browser, flow: flow, types: types, then: then)
+        } else if let refused {
+          self.authorizeBrowserFolder(refused, browser: browser, flow: flow, types: types, then: then)
         }
       }
     }
@@ -591,26 +602,39 @@ final class ImportSystem {
     }
   }
 
-  /// Chrome, Brave, Edge, Firefox on macOS 27: the open panel on the browser's data folder. Authorize lets Dew read it
-  /// (every profile, one made later too) from then on, through relaunches and restarts; macOS keeps that on the folder
-  /// for Dew's bundle id and team (`ImportFolderPanel`). Closed, or authorized but still kept: `folderNotAuthorized`.
+  /// The open panel on a folder of the browser's that macOS turned down (`BrowserImportLocator.refusedFolder`): Chrome's,
+  /// Brave's, Edge's and Firefox's data folder on macOS 27, or any browser's folder macOS keeps (Arc's and Ardia's app
+  /// folder above it too). Authorize lets Dew read it (every profile, one made later too) from then on, through
+  /// relaunches and restarts; macOS keeps that on the folder for Dew's bundle id and team (`ImportFolderPanel`). Then the
+  /// folders are listed again: one still turned down that's had no panel yet in this run (an inner folder a rule of its
+  /// own keeps) gets one too. Closed, or authorized but still kept: `folderNotAuthorized`. Also the folder holding a
+  /// file turned down on its own (`finish`).
   private func authorizeBrowserFolder(_ folder: URL, browser: ImportBrowser, flow: ImportFlow, types: Set<ImportDataType>,
                                       then: (@MainActor () -> Void)?) {
+    flow.panelFolders.insert(folder.standardizedFileURL.path)
     let prompt = ImportFolderPanel.Prompt(line: "Click **Authorize** to import from \(browser.appName)", step: nil)
     authorizeFolders([folder], prompts: [prompt], flow: flow, notAuthorized: { [weak self] flow in
       self?.folderNotAuthorized(flow, browser: browser, types: types)
     }, authorized: { [weak self] flow in
       guard let self else { return }
       flow.access = .checking
+      let locator = self.locator
       Task { @MainActor [weak self, weak flow] in
-        let allowed = await Task.detached(priority: .userInitiated) { ImportFileAccess.canList(folder) }.value
+        let refused = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) }.value
+        let allowed = refused == nil
         guard let self, let flow, flow.browser == browser, flow.access == .checking else { return }
         guard self.isLive(flow) else {
           flow.access = allowed ? .ready : .denied
           self.showStopped(browser: browser, reason: allowed ? nil : "Dew needs \(browser.appName)'s folder.")
           return
         }
-        if allowed { self.browserDataAllowed(flow, then: then) } else { self.folderNotAuthorized(flow, browser: browser, types: types) }
+        if let refused, !flow.panelFolders.contains(refused.standardizedFileURL.path) {
+          self.authorizeBrowserFolder(refused, browser: browser, flow: flow, types: types, then: then)
+        } else if allowed {
+          self.browserDataAllowed(flow, then: then)
+        } else {
+          self.folderNotAuthorized(flow, browser: browser, types: types)
+        }
       }
     })
   }
@@ -618,10 +642,23 @@ final class ImportSystem {
   /// The browser's folder panel was closed, or its pick didn't let Dew in: the flow stops and says so (Try again: the
   /// panel again; System Settings: Files & Folders, `allowInSettings`).
   private func folderNotAuthorized(_ flow: ImportFlow, browser: ImportBrowser, types: Set<ImportDataType>) {
+    flow.panelFolders = []
     flow.access = .denied
     flow.problem = ImportProblem(kind: .folderNotAuthorized, kinds: BrowserImporter.readOrder.filter(types.contains), browser: browser,
-                                 message: "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders.")
+                                 message: Self.folderNeededMessage(browser))
     if !isLive(flow) { showStopped(browser: browser, reason: "Dew needs \(browser.appName)'s folder.") }
+  }
+
+  /// The folder holding a file macOS turned down on its own (`ImportFlow.refusedFiles`) of one of `types`, the first in
+  /// read order, when it's one of the browser's folders or inside one and has had no panel in this run: where the
+  /// import's panel goes next. A file of a kind not imported asks for nothing.
+  private func fileFolderToAsk(_ flow: ImportFlow, browser: ImportBrowser, types: Set<ImportDataType>) -> URL? {
+    for type in BrowserImporter.readOrder where types.contains(type) {
+      guard let file = flow.refusedFiles[type], let folder = locator.folderToAuthorize(forRefusedFile: file, browser: browser),
+            !flow.panelFolders.contains(folder.path) else { continue }
+      return folder
+    }
+    return nil
   }
 
   /// Safari: the open panel on each folder `types` need that's still private, one after the other (`authorizeFolders`).
@@ -690,15 +727,15 @@ final class ImportSystem {
                                    message: "Dew still can't read Safari's data.")
     } else {
       flow.access = .denied
-      flow.problem = ImportProblem(kind: .browserDataDenied, kinds: Array(flow.selectedTypes),
-                                   message: Self.browserDataDeniedMessage(browser))
+      flow.problem = ImportProblem(kind: .browserDataDenied, kinds: Array(flow.selectedTypes), browser: browser,
+                                   message: Self.folderNeededMessage(browser))
     }
   }
 
-  /// macOS kept the browser's folder from Dew (after a read, or the count): Try again opens the folder panel, System
-  /// Settings the Files & Folders switch.
-  nonisolated static func browserDataDeniedMessage(_ browser: ImportBrowser) -> String {
-    "macOS keeps \(browser.appName)'s data from other apps. Try again and choose **Authorize** on its folder, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
+  /// The one message for a browser's folder macOS kept from Dew (after a read or the count, or a panel closed or not
+  /// letting Dew in): Try again brings the panel, System Settings the Files & Folders switch.
+  nonisolated static func folderNeededMessage(_ browser: ImportBrowser) -> String {
+    "Dew needs \(browser.appName)'s folder to import. Try again and choose **Authorize**, or let Dew read it in System Settings › Privacy & Security › Files & Folders."
   }
 
   /// Whether Safari's folders that `types` need can be read: authorized in the open panel, or Full Disk Access (never
@@ -926,6 +963,7 @@ final class ImportSystem {
     guard let problem = flow.problem else { return }
     let kinds = Set(problem.kinds)
     flow.problem = nil
+    flow.panelFolders = []
     if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded || problem.kind == .folderNotAuthorized {
       allowAccess(flow, types: kinds) { [weak self, weak flow] in
         guard let self, let flow else { return }
@@ -941,6 +979,7 @@ final class ImportSystem {
   func allowInSettings(_ flow: ImportFlow) {
     let kinds = flow.problem.map { Set($0.kinds) } ?? flow.selectedTypes
     flow.problem = nil
+    flow.panelFolders = []
     allowAccess(flow, types: kinds, viaSettings: true) { [weak self, weak flow] in
       guard let self, let flow else { return }
       self.startImport(flow, types: kinds)
@@ -995,16 +1034,34 @@ final class ImportSystem {
       flow.stage = .confirm
       flow.problem = problem
       if problem.kind == .browserDataDenied, !modalClosed {
-        // macOS turned the read down (the switch was turned off since): the same path as before a first import.
         flow.access = .denied
-        let kinds = Set(problem.kinds)
-        allowAccess(flow) { [weak self, weak flow] in
-          guard let self, let flow else { return }
-          self.startImport(flow, types: kinds)
+        // macOS turned the read down: an Authorize panel, once per folder in this run, then the read again. On a folder
+        // of the browser's it refuses now (the switch was turned off since, or one no panel covered yet): the same path
+        // as before a first import. Every folder listing fine, on the folder holding the file it turned down (the read
+        // says which), if that's one of the browser's folders or inside one. Else, or once each had its panel, the run
+        // stops on the message until Try again (reading again with no click would only be turned down again).
+        for kind in problem.kinds {
+          if case .permissionDenied(let path)? = summary.failures[kind] { flow.refusedFiles[kind] = path }
         }
-        return
+        let locator = locator
+        let refused = await Task.detached(priority: .userInitiated) { locator.refusedFolder(for: browser) }.value
+        // Only while the flow is still where it was: on screen, this browser, this stop.
+        if isLive(flow), flow.browser == browser, flow.problem == problem {
+          let asks = if let refused { !flow.panelFolders.contains(refused.standardizedFileURL.path) }
+                     else { fileFolderToAsk(flow, browser: browser, types: Set(problem.kinds)) != nil }
+          if asks {
+            let kinds = Set(problem.kinds)
+            allowAccess(flow) { [weak self, weak flow] in
+              guard let self, let flow else { return }
+              self.startImport(flow, types: kinds)
+            }
+            return
+          }
+        }
+        flow.panelFolders = []
+      } else if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded {
+        blocked(flow, browser: browser)
       }
-      if problem.kind == .browserDataDenied || problem.kind == .fullDiskAccessNeeded { blocked(flow, browser: browser) }
       if modalClosed || (!flow.inline && !isShowing(flow)) { showToast(for: flow.summary!, problem: problem) }
       return
     }
@@ -1023,6 +1080,8 @@ final class ImportSystem {
     let folders = summary.extensions.filter(\.isFromFolder)
     commands.extensions?.recordUnpacked(folders, browser: summary.browser.displayName)
     flow.folderCount = commands.extensions == nil ? 0 : offered.filter(\.isFromFolder).count
+    flow.panelFolders = []
+    flow.refusedFiles = [:]
     flow.stage = .finished
     if flow.inline {
       close(flow)
@@ -1281,6 +1340,14 @@ final class ImportFlow {
   @ObservationIgnored var didToastExtensions = false
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).
   @ObservationIgnored var folderPanelRun: UUID?
+  /// The folders of the browser's an Authorize panel opened on in the run going on (standardized paths): each gets at
+  /// most one, then the run stops on its message. Emptied when it stops or finishes, and on a pick, Try again or System
+  /// Settings (`ImportSystem.authorizeBrowserFolder`).
+  @ObservationIgnored var panelFolders: Set<String> = []
+  /// The browser's files macOS turned down, from the count or the read (their paths), by the kind each holds, while no
+  /// folder is: the import's Authorize panel goes on the folder holding one of a ticked kind (`ImportSystem.fileFolderToAsk`).
+  /// A kind unticked isn't read, so its file neither asks nor keeps the others out (`ImportSystem.scan`).
+  var refusedFiles: [ImportDataType: String] = [:]
   @ObservationIgnored var activationObserver: (any NSObjectProtocol)?
 
   /// One preset type (e.g. "Import bookmarks") imports as soon as a browser is picked.
@@ -1295,7 +1362,15 @@ final class ImportFlow {
   var upcomingPrompts: [ImportPermission] {
     guard let browser else { return [] }
     let toRead = selectedTypes.filter { kind(of: $0)?.count != 0 }
-    return browser.permissions(for: toRead).filter { permission in
+    var permissions = browser.permissions(for: toRead)
+    // A browser macOS isn't known to keep (`dataFolderIsProtected`) whose folder the pick found turned down: the same
+    // step as one it's known to keep.
+    // A file of an unticked kind alone asks for nothing.
+    if access == .denied, browser.family != .safari, !permissions.contains(.browserData),
+       refusedFiles.isEmpty || !Set(refusedFiles.keys).isDisjoint(with: selectedTypes) {
+      permissions.insert(.browserData, at: 0)
+    }
+    return permissions.filter { permission in
       switch permission {
       case .browserData: return access != .ready
       case .fullDiskAccess: return access != .ready
@@ -1328,7 +1403,9 @@ final class ImportFlow {
     for scan in scans { if let profile = scan.profile { profileScans[profile.id] = scan } }
     if profileScans.isEmpty { scan = first }
     recount()
-    if profileScans.isEmpty { for index in kinds.indices { kinds[index].count = first.counts[kinds[index].type] ?? 0 } }
+    if profileScans.isEmpty {
+      for index in kinds.indices { kinds[index].count = first.counts[kinds[index].type] ?? uncounted(kinds[index].type) }
+    }
   }
 
   /// The kinds' counts and the scan the pages show: the ticked profiles' sum.
@@ -1345,8 +1422,11 @@ final class ImportFlow {
       combined.spaces = ImportedSidebar(workspaces: sidebars.flatMap(\.workspaces), applets: sidebars.flatMap(\.applets))
     }
     scan = combined
-    for index in kinds.indices { kinds[index].count = combined.counts[kinds[index].type] ?? 0 }
+    for index in kinds.indices { kinds[index].count = combined.counts[kinds[index].type] ?? uncounted(kinds[index].type) }
   }
+
+  /// A kind with no count: 0, or unknown (`nil`) when its file was turned down, so ticked again the import still reads it.
+  private func uncounted(_ type: ImportDataType) -> Int? { refusedFiles[type] == nil ? 0 : nil }
 
   func handle(_ event: BrowserImportEvent) {
     switch event {
@@ -1449,7 +1529,8 @@ struct ImportProblem: Equatable {
   var kind: Kind
   var kinds: [ImportDataType]
   var message: String
-  /// Whose folder (`folderNotAuthorized`): Safari's fallback is Full Disk Access, the others' Files & Folders.
+  /// Whose folder (`folderNotAuthorized`, `browserDataDenied`): Safari's fallback is Full Disk Access, the others' Files &
+  /// Folders.
   var browser: ImportBrowser?
 
   var canRetry: Bool { kind != .nothingFound }
@@ -1460,7 +1541,7 @@ struct ImportProblem: Equatable {
     let what = names.isEmpty ? "Nothing" : names.prefix(1).uppercased() + names.dropFirst()
     switch kind {
     case .keychainDeclined: return "\(what) weren't imported: the Keychain prompt was declined."
-    case .browserDataDenied: return "\(what) weren't imported: macOS didn't allow access."
+    case .browserDataDenied: return "\(what) weren't imported: Dew needs \((browser ?? .chrome).appName)'s folder."
     case .fullDiskAccessNeeded: return "\(what) weren't imported: Dew needs Full Disk Access."
     case .folderNotAuthorized: return "\(what) weren't imported: Dew needs \((browser ?? .safari).appName)'s folder."
     case .cancelled: return message
@@ -1513,8 +1594,8 @@ struct ImportProblem: Equatable {
         self.init(kind: .fullDiskAccessNeeded, kinds: blocked, canContinueWithout: anySucceeded,
                   message: "Dew still can't read Safari's data.")
       } else {
-        self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded,
-                  message: ImportSystem.browserDataDeniedMessage(browser))
+        self.init(kind: .browserDataDenied, kinds: blocked, canContinueWithout: anySucceeded, browser: browser,
+                  message: ImportSystem.folderNeededMessage(browser))
       }
     } else if !keychain.isEmpty {
       self.init(kind: .keychainDeclined, kinds: keychain, canContinueWithout: anySucceeded,
