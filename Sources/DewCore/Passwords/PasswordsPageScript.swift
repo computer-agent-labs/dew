@@ -253,7 +253,9 @@ public enum PasswordsPageScript {
     announced = true;
     post({ type: 'fields', token: token, hasPassword: !!(watchedPass || watchedNew) });
   }
+  var focusedEl = null;
   function postFocus(el) {
+    focusedEl = el;
     var code = el === watchedCode;
     post({ type: 'focus', token: token, field: code ? 'code' : isPass(el) ? 'password' : 'username', rect: rectOf(el), dpr: window.devicePixelRatio || 1,
            empty: el.value === '', typed: !code && watchedUser && watchedUser !== el ? String(watchedUser.value || '').slice(0, 256) : '' });
@@ -268,7 +270,7 @@ public enum PasswordsPageScript {
         if (el === watchedNew) return;
         if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
       });
-      el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
+      el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
       el.addEventListener('keydown', function (e) {
         // The user's own keys only: page script must not drive the list (a synthetic Enter would ask for a fill).
         if (!e.isTrusted) return;
@@ -296,7 +298,7 @@ public enum PasswordsPageScript {
       if (document.activeElement !== el) return;
       if (el.value === '') postFocus(el); else post({ type: 'hide', token: token });
     });
-    el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
+    el.addEventListener('focusout', function () { if (focusedEl === el) focusedEl = null; post({ type: 'blur', token: token }); });
     el.addEventListener('keydown', function (e) {
       if (!e.isTrusted) return;
       var key = { ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'escape' }[e.key];
@@ -679,7 +681,7 @@ public enum PasswordsPageScript {
   }
   var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true });
-  else if (window.__dewFieldsLateReason === 'focusin' || window.__dewFieldsLateReason === 'pointerdown') setTimeout(scanFirst, 0);
+  else if (window.__dewFieldsLateReason === 'focusin' || window.__dewFieldsLateReason === 'pointerdown' || window.__dewFieldsLateReason === 'keydown') setTimeout(scanFirst, 0);
   else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {
@@ -693,6 +695,10 @@ public enum PasswordsPageScript {
         if (p.token === '') return null;
         relay(p);
         return 'relayed';
+      },
+      repostOffset: function () {
+        if (isTop || !focusedEl || document.activeElement !== focusedEl) return;
+        try { window.parent.postMessage({ __dewPwOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {}
       }
     }),
     writable: false, enumerable: false, configurable: false

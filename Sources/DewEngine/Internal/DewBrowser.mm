@@ -1287,6 +1287,13 @@ static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
   BOOL _devToolsPersistent;
   NSUInteger _devToolsDetachGen;
   std::set<std::string> _editableFrames;
+  // Nested cross-origin subframe ancestor arming (patch 0056): (childFrameId, requestId) -> remaining ancestor frameIds.
+  struct DewPendingAncestorArm {
+    std::set<std::string> waiting;
+    bool allArmed = true;
+  };
+  std::map<std::pair<std::string, int>, DewPendingAncestorArm> _pendingAncestorArms;
+  NSUInteger _remoteAncestorArmAcks;  // completed remote ancestor arm relays (patch 0056 diagnostics)
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
   int _nextLangSampleQuery;
@@ -4906,6 +4913,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _contentMIMEType = nil;
   if (_documentGeneration > 1 || _canGoBack || _canGoForward) {
     if (DewStateFields history = [self refreshHistoryState]) {
@@ -5180,6 +5188,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
   // Its frames are gone, video and Picture in Picture with them (as when freed in place, -markDiscarded): nothing holds
@@ -5315,6 +5324,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
   _hasVideo = NO;
@@ -5510,6 +5520,58 @@ static NSColor* ParseCSSColor(NSString* s) {
                            body:ToNS(args->GetString(1))
                          origin:origin
                     isMainFrame:frame ? frame->IsMain() : YES];
+  } else if (name == DEW_MSG_ARM_ANCESTORS) {
+    // Nested cross-origin iframe offset relay (patch 0056): arm every intermediate non-main ancestor subframe in its
+    // own renderer process and notify the child once all ancestors acknowledge so it re-posts its active offset.
+    const int reqId = (args && args->GetSize() > 0) ? args->GetInt(0) : 0;
+    std::vector<CefRefPtr<CefFrame>> ancestors;
+    for (CefRefPtr<CefFrame> parent = frame ? frame->GetParent() : nullptr;
+         parent && parent->IsValid() && !parent->IsMain();
+         parent = parent->GetParent()) {
+      ancestors.push_back(parent);
+    }
+    if (!ancestors.empty()) {
+      if (_pendingAncestorArms.size() > 64) {
+        _pendingAncestorArms.clear();
+      }
+      auto& pending = _pendingAncestorArms[{frameId, reqId}];
+      pending.waiting.clear();
+      pending.allArmed = true;
+      for (const auto& anc : ancestors) {
+        pending.waiting.insert(anc->GetIdentifier().ToString());
+      }
+      for (const auto& anc : ancestors) {
+        CefRefPtr<CefProcessMessage> m = CefProcessMessage::Create(DEW_MSG_ARM_SUBFRAME);
+        m->GetArgumentList()->SetInt(0, reqId);
+        m->GetArgumentList()->SetString(1, frameId);
+        anc->SendProcessMessage(PID_RENDERER, m);
+      }
+    }
+  } else if (name == DEW_MSG_ARM_SUBFRAME_ACK) {
+    if (args && args->GetSize() >= 2) {
+      const int reqId = args->GetInt(0);
+      const std::string childId = args->GetString(1).ToString();
+      const bool armed = args->GetSize() >= 3 ? args->GetBool(2) : true;
+      auto pit = _pendingAncestorArms.find({childId, reqId});
+      if (pit != _pendingAncestorArms.end()) {
+        if (!armed) {
+          pit->second.allArmed = false;
+        }
+        pit->second.waiting.erase(frameId);
+        if (pit->second.waiting.empty()) {
+          const bool allArmed = pit->second.allArmed;
+          _pendingAncestorArms.erase(pit);
+          if (allArmed && _cefBrowser) {
+            if (CefRefPtr<CefFrame> child = _cefBrowser->GetFrameByIdentifier(childId); child && child->IsValid()) {
+              ++_remoteAncestorArmAcks;
+              CefRefPtr<CefProcessMessage> done = CefProcessMessage::Create(DEW_MSG_ANCESTORS_ARMED);
+              done->GetArgumentList()->SetInt(0, reqId);
+              child->SendProcessMessage(PID_RENDERER, done);
+            }
+          }
+        }
+      }
+    }
   } else if (name == DEW_MSG_FOCUS) {
     bool editable = args && args->GetSize() > 0 && args->GetBool(0);
     if (editable) {
@@ -5830,6 +5892,20 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == "dew.framedetached") {
     bool changed = _editableFrames.erase(frameId) > 0;
+    for (auto pit = _pendingAncestorArms.begin(); pit != _pendingAncestorArms.end();) {
+      if (pit->first.first == frameId) {
+        pit = _pendingAncestorArms.erase(pit);
+      } else {
+        if (pit->second.waiting.erase(frameId) > 0) {
+          pit->second.allArmed = false;
+        }
+        if (pit->second.waiting.empty()) {
+          pit = _pendingAncestorArms.erase(pit);
+        } else {
+          ++pit;
+        }
+      }
+    }
     if (_mediaFrames.erase(frameId)) {
       [self recomputeMedia];
     }
@@ -8339,6 +8415,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"pageScrollSettled"] = @(_pageScrollSettled);
   d[@"topSampleReuses"] = @(_topSampleReuses);
   d[@"topSampleBackoffs"] = @(_topSampleBackoffs);
+  d[@"remoteAncestorArmAcks"] = @(_remoteAncestorArmAcks);
   d[@"topChurnInterval"] = @(_topChurnInterval);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
   d[@"topSampleProtectedHolds"] = @(_topSampleProtectedHolds);

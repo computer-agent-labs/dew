@@ -711,12 +711,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
       Log("engine: measurement switch DEW_FIELDS_INJECT=%s%s", start ? "start" : "late",
           (start || value == "late") ? "" : (value.empty() ? " (default)" : " (unknown value, default)"));
     }
-    // 0026 v2 / 0040 v3: which filter the renderers are asked for (the helper switches v2/v3 on by name).
-    if (dew::NativeFormSignalV2Exported() || dew::NativeFormSignalV3Exported() || getenv("DEW_ENGINE_FORM_SIGNAL")) {
+    // 0026 v2 / 0040 v3 / 0051 v4: which filter the renderers are asked for (the helper switches v2/v3/v4 on by name).
+    if (dew::NativeFormSignalV2Exported() || dew::NativeFormSignalV3Exported() || dew::NativeFormSignalV4Exported() ||
+        getenv("DEW_ENGINE_FORM_SIGNAL")) {
       const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
-      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine v2=%d v3=%d)",
+      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine v2=%d v3=%d v4=%d)",
           dew::NativeFormSignalFilter(), v ? v : "unset",
-          dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0);
+          dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0,
+          dew::NativeFormSignalV4Exported() ? 1 : 0);
     }
     std::string enabled = "ExtensionServiceWorkerVoter";
     // Patch 0016's feature.
@@ -3013,7 +3015,7 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
     std::vector<CefString> ids;
     cb->GetFrameIdentifiers(ids);
     for (const auto& fid : ids) {
-      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid)];
+      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid) isToggle:YES];
     }
   }
 }
@@ -3021,11 +3023,16 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 // The flag of now to a frame's renderer (`Client::OnFrameAttached`): a renderer made after the toggle (another site's
 // document) has only its page's creation-time extra_info otherwise. Nothing is sent while it was never on.
 - (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame {
+  [self sendProtectedPlaybackWatchToFrame:frame isToggle:NO];
+}
+
+- (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame isToggle:(BOOL)isToggle {
   if (!_protectedPlaybackWatchEverOn || !frame || !frame->IsValid()) {
     return;
   }
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("dew.drmwatch");
   msg->GetArgumentList()->SetBool(0, _protectedPlaybackWatch);
+  msg->GetArgumentList()->SetBool(1, isToggle);
   frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
@@ -4327,10 +4334,13 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
-    // 0026 v2 / 0040 v3: the engine has the narrow/coalesced mode, and the filter this run's renderers are asked for.
+    // 0026 v2 / 0040 v3 / 0051 v4: narrow/coalesced Blink mode, and the filter this run's renderers are asked for.
     @"nativeFormSignalV2" : @(dew::NativeFormSignalV2Exported()),
     @"nativeFormSignalV3" : @(dew::NativeFormSignalV3Exported()),
+    @"nativeFormSignalV4" : @(dew::NativeFormSignalV4Exported()),
     @"formSignal" : @(dew::NativeFormSignalFilter()),
+    @"nativePrintHold" : @(dew::NativePrintHoldExported()),
+    @"nativeSubframeBootstrap" : @(dew::NativeSubframeBootstrapExported()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),

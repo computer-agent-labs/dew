@@ -87,13 +87,28 @@ extension UISuites {
         await ctx.sleep(0.4)
       }
 
+      let brokenLinkProbe = """
+        (() => {
+          const a = document.createElement('a');
+          a.setAttribute('href', 'https://example.com%5C/path');
+          let seen = null;
+          a.addEventListener('click', e => { e.preventDefault(); seen = a.getAttribute('href'); });
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return seen;
+        })()
+        """
+
       try await ctx.step("Run this page without Dew: no window.dew after the reload, a toast says so, then back") {
         ctx.expectEqual(try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.js(b, "typeof window.dew") }.string, "object", "Dew's bridge before")
+        ctx.expectEqual(try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.js(b, brokenLinkProbe) }.string, "https://example.com/path", "broken link repaired before")
         env.run(.developerRunWithoutDew)
         try await ctx.waitUntil("the page runs without Dew", timeout: 5) { tab.liveState.runsWithoutDewSite != nil }
         try await ctx.waitUntil("reloaded", timeout: 15) { !b.state.isLoading && b.state.mainContentLoadedAt != nil }
         _ = try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.waitForJS(b, "window.__ready === true", timeout: 10) }
         ctx.expectEqual(try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.js(b, "typeof window.dew") }.string, "undefined", "no bridge")
+        ctx.expectEqual(try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.js(b, brokenLinkProbe) }.string, "https://example.com%5C/path", "broken link stays broken without Dew")
         try await ctx.waitUntil("its toast", timeout: 3) { app.toasts.toasts.contains { $0.id == DeveloperNoDewNotice.toastID(tab.id) } }
         // The menu's title is read as it opens (AppKit validates its items then: `NSMenu.update`), not on every page switch.
         developerMenu()?.update()
@@ -149,13 +164,38 @@ extension UISuites {
         try await captureShell("developer/page-report-toast")
       }
 
-      try await ctx.step("Run this page with Dew again: the bridge is back") {
+      try await ctx.step("Run this page with Dew again: the bridge and broken-link repair are back") {
         env.run(.developerRunWithoutDew)
         try await ctx.waitUntil("off", timeout: 5) { tab.liveState.runsWithoutDewSite == nil }
         _ = try await DeveloperMode.$bypassesNoDewGate.withValue(true) {
           try await ctx.waitForJS(b, "window.__ready === true && typeof window.dew === 'object'", timeout: 15)
         }
+        ctx.expectEqual(try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.js(b, brokenLinkProbe) }.string, "https://example.com/path", "broken link repaired again")
         try await ctx.waitUntil("the toast goes", timeout: 3) { !app.toasts.toasts.contains { $0.id == DeveloperNoDewNotice.toastID(tab.id) } }
+      }
+
+      try await ctx.step("Run this page without Dew: hidden window.print() is not held") {
+        let wsID = d.e2eCurrentWorkspaceID()
+        let printTabID = await d.e2eCreateTab(url: page, workspaceID: wsID, parentID: nil, select: true)
+        ctx.onCleanup { await d.e2eCloseTab(id: printTabID) }
+        let printBrowser = try await ctx.readyBrowser(d, w, printTabID)
+        let printTab = try ctx.unwrap(app.findTab(UUID(uuidString: printTabID)!), "the print page")
+        env.run(.developerRunWithoutDew)
+        try await ctx.waitUntil("print tab runs without Dew", timeout: 5) { printTab.liveState.runsWithoutDewSite != nil }
+        try await ctx.waitUntil("print tab reloaded", timeout: 15) { !printBrowser.state.isLoading && printBrowser.state.mainContentLoadedAt != nil }
+        _ = try await DeveloperMode.$bypassesNoDewGate.withValue(true) { try await ctx.waitForJS(printBrowser, "window.__ready === true", timeout: 10) }
+        // Hide the no-Dew tab behind another tab, then invoke print(): without Dew, Blink must not hold it.
+        try await ctx.clickRow(d, w, t["p"])
+        _ = try await DeveloperMode.$bypassesNoDewGate.withValue(true) {
+          try await ctx.waitForJS(printBrowser, "document.visibilityState === 'hidden'", timeout: 5)
+        }
+        _ = try await DeveloperMode.$bypassesNoDewGate.withValue(true) {
+          try await ctx.js(printBrowser, "(() => { window.addEventListener('beforeprint', () => { document.title = 'dev-beforeprint'; }); setTimeout(() => print(), 0); return true; })()", userGesture: true)
+        }
+        try await ctx.waitUntil("beforeprint fired while hidden without Dew", timeout: 6) {
+          printBrowser.state.title == "dev-beforeprint"
+        }
+        await d.e2eCloseTab(id: printTabID)
       }
 
       try await ctx.step("Animation speed and Slow motion: applied while set, noted in the menu, Normal when developer mode goes off") {
@@ -241,7 +281,6 @@ extension UISuites {
         ctx.expectEqual(prefs.developerSlowMotion, .normal, "back on: Normal")
         try await ctx.waitUntil("no note at Normal", timeout: 3) { developerMenu()?.items.first?.title == "Run this page without Dew" }
       }
-
       try await ctx.step("a private page: the page report doesn't read it") {
         let ws = app.actions.createPrivateWorkspace()
         ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws.id.uuidString) }

@@ -321,10 +321,52 @@ bool NativeFormSignalV3Exported() {
   return exported;
 }
 
+bool NativeFormSignalV4Exported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle && dew::EngineExport(handle, "native_form_signal_v4") != nullptr;
+  }();
+  return exported;
+}
+
+bool NativePrintHoldExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle &&
+           dew::EngineExport(handle, "native_print_hold_v1") != nullptr &&
+           dew::EngineExport(handle, "set_frame_shown_v1") != nullptr &&
+           dew::EngineExport(handle, "set_frame_native_hooks_v1") != nullptr;
+  }();
+  return exported;
+}
+
+bool NativeSubframeBootstrapExported() {
+  static const bool exported = [] {
+    void* handle = FrameworkHandle();
+    return handle &&
+           dew::EngineExport(handle, "native_passkey_gate_v1") != nullptr &&
+           dew::EngineExport(handle, "set_form_wake_callback_v1") != nullptr &&
+           dew::EngineExport(handle, "blink_focused_control_is_candidate_v1") != nullptr &&
+           dew::EngineExport(handle, "native_broken_link_repair_v1") != nullptr &&
+           dew::EngineExport(handle, "set_trusted_input_callback_v1") != nullptr &&
+           dew::EngineExport(handle, "set_form_submit_callback_v1") != nullptr &&
+           dew::EngineExport(handle, "frame_had_recent_trusted_input_v1") != nullptr &&
+           dew::EngineExport(handle, "native_print_hold_v1") != nullptr &&
+           dew::EngineExport(handle, "set_frame_shown_v1") != nullptr &&
+           dew::EngineExport(handle, "set_frame_native_hooks_v1") != nullptr &&
+           dew::EngineExport(handle, "register_media_wake_v1") != nullptr &&
+           dew::EngineExport(handle, "capture_media_hooks_v2") != nullptr;
+  }();
+  return exported;
+}
+
 const char* NativeFormSignalFilter() {
   const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
   if (v && strcmp(v, "v1") == 0) {
     return "v1";
+  }
+  if (NativeFormSignalV4Exported()) {
+    return "v4";
   }
   if (v && strcmp(v, "v2") == 0) {
     return NativeFormSignalV2Exported() ? "v2" : "v1";

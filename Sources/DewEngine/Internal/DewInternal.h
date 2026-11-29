@@ -47,6 +47,10 @@
 #define DEW_MSG_SPECULATIVE_PRELOAD "dew.speculative"  // browser → frame [speculative(bool)]: hidden command-bar preload active; cleared permanently on adoption
 #define DEW_MSG_NATIVE_FORM_SIGNAL "dew.nfs"  // main frame → browser [state]: patch 0026's native path in its renderer, at each document of a page running the field scripts (diagnostics)
 #define DEW_MSG_LANG_SAMPLE "dew.langSample"  // browser → main frame [query]; frame → browser [query, text]: CDP-free visible text sample for Translator language detection
+#define DEW_MSG_ARM_ANCESTORS "dew.armAncestors"      // subframe → browser [requestId]: lazily arm cross-origin intermediate ancestor subframes for offset relays (patch 0056)
+#define DEW_MSG_ARM_SUBFRAME "dew.armSubframe"        // browser → subframe [requestId, childFrameId]: arm zero-JS intermediate ancestor subframe for offset relays (patch 0056)
+#define DEW_MSG_ARM_SUBFRAME_ACK "dew.armSubframeAck" // subframe → browser [requestId, childFrameId]: ancestor subframe is armed and ready to relay offsets (patch 0056)
+#define DEW_MSG_ANCESTORS_ARMED "dew.ancestorsArmed"  // browser → subframe [requestId]: all remote intermediate ancestors are armed; re-post active offset (patch 0056)
 // Browser → main frame [ticket, query, scale, viewport width, height, actual width, fitted, previous fitted CSS width].
 // Main frame → browser [ticket, query, status, client width, content width, scale, width-query change, observing, CSS width].
 // Query 0 stops the ticket (browser), or asks for a recheck or reports pagehide (renderer, distinguished by observing).
@@ -264,6 +268,12 @@ bool NativeFormSignalExported();
 bool NativeFormSignalV2Exported();
 // 0040 (0026 v3): coalesced narrow signal + skipping Chrome's own AutofillAgent dynamic extraction when Dew owns autofill.
 bool NativeFormSignalV3Exported();
+// 0051 (0026 v4): fast coalesced Blink candidate classification (no QuerySelectorAll, no single-field non-candidate form false latch).
+bool NativeFormSignalV4Exported();
+// 0056: native Blink print hold (window.print held in C++ while hidden).
+bool NativePrintHoldExported();
+// 0056: native Blink hooks for broken-link repair, trusted input, print hold, and media wake (zero-JS subframe bootstrap).
+bool NativeSubframeBootstrapExported();
 // The 0026 filter this run's renderers are asked for: "v2" (narrow) on an engine with v2 unless DEW_ENGINE_FORM_SIGNAL=v1,
 // else "v1". What a renderer took is in its own report (`dew.nfs`); the off-switches (DEW_ENGINE_NO_NATIVE_FORM_SIGNAL,
 // no 0026) are reported on their own.

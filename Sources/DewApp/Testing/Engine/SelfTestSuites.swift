@@ -1437,13 +1437,18 @@ extension SelfTestRunner {
           "printed while \(droppedState); now \(dropped.handle.state.url?.absoluteString ?? "nil"), title \"\(dropped.handle.state.title ?? "nil")\"")
     await closeTab(dropped)
 
-    // The stand-in has print's shape: no prototype, not a constructor, its name and length, read as native code (a Proxy
-    // reads without its name), and Function.prototype.toString is the page's own (scripts that check for a real browser
-    // look at these).
+    // Native Blink print hold (patch 0056: window.print is the genuine native function) vs the JS Proxy stand-in
+    // fallback on older engines or when disabled: assert the exact expected shape for this run's active mode.
+    let printDiag = DewEngineBootstrap.diagnostics(harness.engine)
+    let printEnv = ProcessInfo.processInfo.environment
+    let nativePrintHold = (printDiag["nativePrintHold"] as? Bool) == true
+      && printEnv["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+      && printEnv["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+    let expectedPrintStr = nativePrintHold ? "function print() { [native code] }" : "function () { [native code] }"
     let shape = await eval(t.handle, "[String(print), 'prototype' in print, (() => { try { new print(); return 'constructed'; } catch (e) { return e instanceof TypeError ? 'TypeError' : String(e); } })(), print.name, print.length, String(Function.prototype.toString), Function.prototype.toString.name].join('|')") ?? "nil"
     check("print-stand-in-shape",
-          shape == "\"function () { [native code] }|false|TypeError|print|0|function toString() { [native code] }|toString\"",
-          "print=\(shape)")
+          shape == "\"\(expectedPrintStr)|false|TypeError|print|0|function toString() { [native code] }|toString\"",
+          "nativePrintHold=\(nativePrintHold) print=\(shape)")
 
     // Frames of a hidden page print themselves: the same-origin one (called from the page) and one from another site
     // (asked with postMessage); each frame's beforeprint is counted in the page's title. Held while hidden, the preview
@@ -2142,15 +2147,33 @@ extension SelfTestRunner {
   }
 
   private func noDewChecks() async {
+    engine.setUserScripts([BrokenLinkRepair.userScript])
+    defer { engine.setUserScripts([]) }
     let tab = harness.newTab(url: fixture("crossorigin-frame.html"))
     let h = tab.handle
     _ = await waitLoaded(h)
     let otherHost = altFixtures.host ?? "localhost"
+    let env = ProcessInfo.processInfo.environment
+    let diag = DewEngineBootstrap.diagnostics(engine)
+    let zeroJSSubframes = (diag["nativeSubframeBootstrap"] as? Bool) == true
+      && (diag["nativePasskeyGate"] as? Bool) == true
+      && (diag["passkeyDialog"] as? Bool) == true
+      && env["DEW_ENGINE_NO_NATIVE_BOOTSTRAP"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_BROKEN_LINK"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_EDIT"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_PRINT_HOLD"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_MEDIA_WAKE"] == nil
+      && env["DEW_ENGINE_NO_EDIT_OBSERVER"] == nil
+      && env["DEW_ENGINE_NO_MEDIA_OBSERVER"] == nil
+      && env["DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"] == nil
+      && env["DEW_MEDIA_EAGER"] == nil
+      && env["DEW_PASSKEY_JS_GATE"] == nil
+    let brokenLinkJS = "(() => { const a = document.createElement('a'); a.setAttribute('href', 'https://example.com%5C/p'); let seen = null; a.addEventListener('click', e => { e.preventDefault(); seen = a.getAttribute('href'); }); document.body.appendChild(a); a.click(); a.remove(); return seen; })()"
     // What the cross-site frame's main world has, posted up to the page (its own world, read from the main frame).
-    func frameDew() async -> String? {
+    func frameProbe() async -> String? {
       _ = await eval(h, "window.__frameDew = null; window.addEventListener('message', e => { window.__frameDew = e.data; }); true")
       for _ in 0..<20 {
-        _ = h.runScript("parent.postMessage('frame:' + typeof window.dew, '*')") { $0.host() == otherHost }
+        _ = h.runScript("parent.postMessage('frame:' + typeof window.dew + '|' + (\(brokenLinkJS)), '*')") { $0.host() == otherHost }
         try? await Task.sleep(nanoseconds: 250_000_000)
         if let answer = await eval(h, "window.__frameDew"), answer != "null" { return answer }
       }
@@ -2167,8 +2190,14 @@ extension SelfTestRunner {
     check("console-read-on-demand", texts.contains("nodew-console-error") && texts.contains { $0.contains("nodew-uncaught") }
           && !texts.contains("nodew-console-log"), "messages: \(texts.suffix(8))")
     let mainBefore = await eval(h, "typeof window.dew")
-    let frameBefore = await frameDew()
-    check("dew-scripts-there-before", mainBefore == "\"object\"" && frameBefore == "\"frame:object\"", "main=\(mainBefore ?? "nil") frame=\(frameBefore ?? "nil")")
+    let mainLinkBefore = await eval(h, brokenLinkJS)
+    let frameBefore = await frameProbe()
+    let expectedFrameBefore = zeroJSSubframes
+      ? "\"frame:undefined|https://example.com/p\""
+      : "\"frame:object|https://example.com/p\""
+    check("dew-scripts-there-before",
+          mainBefore == "\"object\"" && mainLinkBefore == "\"https://example.com/p\"" && frameBefore == expectedFrameBefore,
+          "main=\(mainBefore ?? "nil") link=\(mainLinkBefore ?? "nil") frame=\(frameBefore ?? "nil")")
 
     h.setRunsWithoutDew(true)
     _ = await waitUntil(8) { h.state.runsWithoutDew && h.state.isLoading }
@@ -2176,11 +2205,13 @@ extension SelfTestRunner {
     check("no-dew-on-for-site", h.state.runsWithoutDew && h.state.runsWithoutDewSite == fixtures.host, "site=\(h.state.runsWithoutDewSite ?? "nil")")
     check("no-dew-content-loaded", h.state.mainContentLoadedAt != nil, "the load's end stands in for DOMContentLoaded's report")
     let mainOff = await eval(h, "typeof window.dew")
+    let mainLinkOff = await eval(h, brokenLinkJS)
     let gateOff = await eval(h, credentialsNative)
-    let frameOff = await frameDew()
-    check("no-dew-main-frame", mainOff == "\"undefined\"", "typeof window.dew = \(mainOff ?? "nil")")
+    let frameOff = await frameProbe()
+    check("no-dew-main-frame", mainOff == "\"undefined\"" && mainLinkOff == "\"https://example.com%5C/p\"",
+          "typeof window.dew = \(mainOff ?? "nil") link = \(mainLinkOff ?? "nil")")
     check("no-dew-passkey-stand-ins", gateOff == "true", "navigator.credentials getter native = \(gateOff ?? "nil")")
-    check("no-dew-cross-site-frame", frameOff == "\"frame:undefined\"", "frame=\(frameOff ?? "nil")")
+    check("no-dew-cross-site-frame", frameOff == "\"frame:undefined|https://example.com%5C/p\"", "frame=\(frameOff ?? "nil")")
     // The app's own script calls are refused for the visit (page tweaks, Hindsight, agents' reads…).
     let refused = await DeveloperMode.$bypassesNoDewGate.withValue(false) { () -> String in
       do { _ = try await h.evaluateJavaScript("1"); return "ran" } catch { return String(describing: error) }

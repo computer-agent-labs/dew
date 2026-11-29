@@ -369,6 +369,27 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.loadFixture(b, "/popup/links.html")
         let href = try await ctx.js(b, "document.getElementById('broken-host').getAttribute('href')").string ?? ""
         ctx.expect(href.hasSuffix("%5C/popup/child.html?via=broken"), "the page wrote the broken address", href)
+        // Verify capture-time repair runs BEFORE the page's own click handler so handlers calling preventDefault() and
+        // reading a.href (SPA routers, window.open) also see the repaired address, then restore the broken href and
+        // verify default navigation opens the site.
+        _ = try await ctx.js(b, """
+          (function () {
+            var a = document.getElementById('broken-host');
+            var orig = a.getAttribute('href');
+            window.__dewPreventedHref = null;
+            a.addEventListener('click', function onFirst(e) {
+              e.preventDefault();
+              window.__dewPreventedHref = a.href;
+              a.removeEventListener('click', onFirst);
+              a.setAttribute('href', orig);
+            });
+            a.click();
+            return true;
+          })()
+          """)
+        let handlerHref = try await ctx.js(b, "window.__dewPreventedHref || ''").string ?? ""
+        ctx.expect(!handlerHref.contains("%5C") && handlerHref.hasSuffix("/popup/child.html?via=broken"),
+                   "page click handler calling preventDefault() sees repaired a.href", handlerHref)
         // The click as the page should get it: the window in front and the page's own mousedown recorded, so a click
         // that never reached the page (one run in 27 on a test Mac: no navigation, the fixture page still on
         // screen) is told apart from a link that doesn't open. Only a click the page never saw is tried again, once,
