@@ -267,9 +267,6 @@ final class TwinPageCard: NSView {
     /// The hub's middle: a setup started there over a chat with words draws its own chat here for now
     /// (`ShellExtras.hubLiveChat`), that chat's page kept as it was.
     var hubLiveChat: UUID?
-    /// Which of the agents' pages its address names (`dewRoute`): two threads, or the wall and `dew://agents`, share a
-    /// `DewPage`, and today's body reads the address itself.
-    var dewRoute: String?
     var away: Bool { miniWindow || fullscreenWindow }
   }
 
@@ -555,7 +552,6 @@ final class TwinPageCard: NSView {
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
-    p.dewRoute = dewRoute(tab)
     if tab.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
     let live = tab.liveState
     p.isFinding = live.isFinding
