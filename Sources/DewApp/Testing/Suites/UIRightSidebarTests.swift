@@ -11,9 +11,13 @@ import DewCore
 /// starts. Hidden, it waits past the window's right edge; floating, its panel comes over the page from there.
 extension UISuites {
   func addRightSidebarTests(_ s: E2ESuite) {
+    // In front: the drag from the right column starts from a press in the key window (the twin's row, as today's
+    // `DragGesture`, never starts one from the press that makes its window key, and a background run's window never is),
+    // and the title's click and the edge's reveal below run too.
     s.test("sidebar on the right: docked beside the page, split screen between them, hidden past the right edge, floating from it",
-           timeout: 90, requires: [.shellDriver, .fixtures]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let layout = app.layout
       let panel = app.rightPanel
