@@ -239,7 +239,7 @@ public struct SitePreferencesView: View {
       .frame(maxWidth: .infinity, alignment: .trailing)
     } else {
       let asksFirst = site != editor.host
-      let actionTitle = asksFirst ? "Clear data for \(site)…" : "Clear site data"
+      let actionTitle = asksFirst ? "Clear data for \(site)" : "Clear site data"
       Button {
         guard !clearedWebsiteData, !clearingWebsiteData else { return }
         if asksFirst {

@@ -282,6 +282,10 @@ LABEL_START = re.compile("|".join([
     r'\b(NSMenuItem|CommandRow|ModalOption|ModalButton|ContentModalButton|ContextMenuAction)\((id: "[^"]*", )?title: "',
     r'\baddItem\(withTitle: "', r'\b(actionTitle|buttonTitle|placeholder): "', r'\b[dD]ewToolTip\(\s*"',
     r'\brow\(.*?\btitle: "',
+    # The AppKit app's: its buttons and options (`TextButton`, `TwinModalOption`, …), Settings' `.button(title:)` and
+    # `TwinSettingsButton.make`, a suggestion list's rows, and a field's placeholder.
+    r'\b\w+(Button|Option)\((id: "[^"]*", )?title: "', r'\.(button|make)\((app: \w+, )?title: "',
+    r'\.Row\(icon: "[^"]*", title: "', r'\bslimButton\(\s*"', r'\bplaceholderString = "',
 ]))
 TRAILING_DOTS = ("…", "...")
 # 14. ...unless the "…" means "you finish it" (a question's start) or "and so on" (a list, with a comma).

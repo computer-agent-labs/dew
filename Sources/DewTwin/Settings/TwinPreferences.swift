@@ -867,7 +867,7 @@ enum TwinGeneralPreferences {
                              }
                            }),
           TwinSettings.Row(title: "Save downloads to", subtitle: nil, control: .picker(id: "advanced.downloadLocation",
-            titles: [(folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, "Other…", "Ask each time"],
+            titles: [(folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, "Other", "Ask each time"],
             selected: { folder != nil ? 0 : 2 }, pick: { index in
               switch index {
               case 0: ctx.downloadsFolder = folder ?? Preferences.defaultDownloadsFolder
@@ -1034,7 +1034,7 @@ enum TwinGeneralPreferences {
       // over Settings. The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
       _ = ctx.archivedWorkspaces.count   // the count's paused part follows archiving
       var waypoints = TwinSettings.Row(title: TwinLinkRulesCopy.title, subtitle: TwinLinkRulesCopy.subtitle,
-                                       control: .button(title: "Set waypoints…", prominent: false, id: "linkRules.manage") {
+                                       control: .button(title: "Set waypoints", prominent: false, id: "linkRules.manage") {
                                          guard let sheets = TwinPreferences.sheets(for: env) else { return }
                                          sheets.present(sheet: TwinWaypoints.sheet(app: app, env: env, editor: editor, state: ruleState, routes: routes) {
                                            sheets.closeSheet()

@@ -250,7 +250,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         link.bezelStyle = .roundedBezel
         link.isBezeled = true
         link.font = .systemFont(ofSize: 13)
-        link.placeholderString = "Paste link to a website or image…"
+        link.placeholderString = "Paste link to a website or image"
         link.target = self
         link.action = #selector(submitLink)
         addSubview(link)

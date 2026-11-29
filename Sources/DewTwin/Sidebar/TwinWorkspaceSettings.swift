@@ -131,7 +131,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     field.focusRingType = .none
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
-    field.placeholderString = "Enter title…"
+    field.placeholderString = "Enter title"
     // Today's `SidebarTextField(…, kerning: 0.1)`: the name as kerned text the field keeps while typing.
     field.allowsEditingTextAttributes = true
     setField(newTitle)
