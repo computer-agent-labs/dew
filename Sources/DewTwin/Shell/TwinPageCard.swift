@@ -267,6 +267,9 @@ final class TwinPageCard: NSView {
     /// The hub's middle: a setup started there over a chat with words draws its own chat here for now
     /// (`ShellExtras.hubLiveChat`), that chat's page kept as it was.
     var hubLiveChat: UUID?
+    /// Which of the agents' pages its address names (`dewRoute`): two threads, or the wall and `dew://agents`, share a
+    /// `DewPage`, and today's body reads the address itself.
+    var dewRoute: String?
     var away: Bool { miniWindow || fullscreenWindow }
   }
 
@@ -552,6 +555,7 @@ final class TwinPageCard: NSView {
     guard let tab = liveTab else { return p }
     p.isNativePage = tab.isNativePage
     p.dewPage = tab.dewPage
+    p.dewRoute = dewRoute(tab)
     if tab.dewPage == .findTheRaccoon { p.raccoon = .init(tab: tab.id, isPrivate: app.runtime.isPrivate(tab)) }
     let live = tab.liveState
     p.isFinding = live.isFinding
@@ -832,6 +836,7 @@ final class TwinPageCard: NSView {
     guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
     r.add(tab.dewPage)
+    r.add(dewRoute(tab))
     // Find the Raccoon's game is its own for a page turned private (today's `.id(RaccoonGamePage.Identity(…))`).
     if tab.dewPage == .findTheRaccoon { r.add(app.runtime.isPrivate(tab)) }
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
@@ -1204,6 +1209,16 @@ final class TwinPageCard: NSView {
         app.palette.backdropAppeared()
         app.palette.backdropDisappeared()
       }
+    }
+  }
+
+  /// The thread an agent-thread page names, or whether an agents page is the wall (`dew://agents/live`) or `dew://agents`:
+  /// an address edited in place from one to another keeps the same `DewPage`, so the pane compares this too.
+  /// A thread's record coming or changing kind counts as well (`ShellExtras.agentPageRoute`).
+  private func dewRoute(_ tab: BrowserTab) -> String? {
+    switch tab.dewPage {
+    case .agentThread?, .agents?: return AppExtras.shell?.agentPageRoute(app: app, tab: tab)
+    default: return nil
     }
   }
 
