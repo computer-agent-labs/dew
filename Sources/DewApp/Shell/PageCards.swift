@@ -19,6 +19,8 @@ enum PageCards {
   /// The pages' lists, observed: a view that asks whether a page has a card up is updated when its list is made.
   @MainActor @Observable final class Store {
     var presenters: [UUID: ModalPresenter] = [:]
+    /// A site's questions (by id) each page asked while it showed nowhere (`unseenQuestions`).
+    var askedUnseen: [UUID: Set<String>] = [:]
   }
   private static let store = Store()
   private static var presenters: [UUID: ModalPresenter] {
@@ -26,6 +28,8 @@ enum PageCards {
     set { store.presenters = newValue }
   }
   private static var hosts: [UUID: NSView] = [:]
+  /// The cards each page's list held at its last change: what came up since is new (`askedUnseen`).
+  private static var known: [UUID: Set<String>] = [:]
   /// The card layers showing each page now (a pane can be drawn twice for a moment: the one in a window takes the cards).
   private static var layers: [UUID: [WeakLayer]] = [:]
   private struct WeakLayer { weak var view: PageCardsLayerView? }
@@ -55,6 +59,7 @@ enum PageCards {
   static var allPresenters: [ModalPresenter] { Array(presenters.values) }
 
   private static func stackDidChange(_ tabID: UUID, _ presenter: ModalPresenter) {
+    noteUnseen(tabID, presenter)
     if presenter.current == nil {
       hosts.removeValue(forKey: tabID)?.removeFromSuperview()
     } else if hosts[tabID] == nil {
@@ -98,6 +103,49 @@ enum PageCards {
 
   private static func refreshLayers(of tabID: UUID) {
     for entry in layers[tabID] ?? [] { entry.view?.refresh() }
+  }
+
+  /// A site's question (`answerWaits`) asked while its page showed nowhere: a
+  /// needs-you card names the page and what it asks (`NeedsYou`'s `.waitingPage`), Go to it only; it's answered on the
+  /// page's own card. It goes once the page shows (`pageShown`), or the question is answered or ends (a reload, the page
+  /// closed). Newest last.
+  static func unseenQuestions() -> [(tabID: UUID, modal: ModalPresenter.Modal)] {
+    store.askedUnseen.flatMap { tabID, ids in
+      (presenters[tabID]?.all ?? []).filter { ids.contains($0.id) }.map { (tabID, $0) }
+    }
+  }
+
+  /// `tabID`'s list changed: what it holds still of its unseen questions stays; a site's question that came up while the
+  /// page showed nowhere is one.
+  private static func noteUnseen(_ tabID: UUID, _ presenter: ModalPresenter) {
+    let ids = Set(presenter.all.map(\.id))
+    let new = presenter.all.filter { answerWaits($0) && known[tabID]?.contains($0.id) != true }
+    known[tabID] = ids
+    var unseen = (store.askedUnseen[tabID] ?? []).intersection(ids)
+    if !isShown(tabID) { unseen.formUnion(new.map(\.id)) }
+    let now: Set<String>? = unseen.isEmpty ? nil : unseen
+    guard store.askedUnseen[tabID] != now else { return }
+    store.askedUnseen[tabID] = now
+    needsYouChanged()
+  }
+
+  /// `tabID` shows in a window on screen: its questions are seen, on its own card.
+  static func pageShown(_ tabID: UUID) {
+    // Read before writing: `removeValue` on the observed store is a change even when there's nothing to remove, and
+    // every card layer's refresh comes here: a view that reads the store would refresh its card layer again, and again
+    // (a hang).
+    guard store.askedUnseen[tabID] != nil else { return }
+    store.askedUnseen[tabID] = nil
+    needsYouChanged()
+  }
+
+  /// A card layer in a window on screen shows `tabID`.
+  private static func isShown(_ tabID: UUID) -> Bool {
+    (layers[tabID] ?? []).contains { $0.view?.window?.isVisible == true }
+  }
+
+  private static func needsYouChanged() {
+    (NSApp.delegate as? AppDelegate)?.appState?.services.needsYou.refresh()
   }
 
   /// The card layers in `window` showing a page now.
@@ -243,6 +291,11 @@ enum PageCards {
   private static func forget(_ tabID: UUID) {
     presenters[tabID]?.onStackChange = nil
     presenters[tabID] = nil
+    known[tabID] = nil
+    if store.askedUnseen[tabID] != nil {
+      store.askedUnseen[tabID] = nil
+      needsYouChanged()
+    }
     hosts.removeValue(forKey: tabID)?.removeFromSuperview()
     refreshLayers(of: tabID)
   }
@@ -466,6 +519,7 @@ final class PageCardsLayerView: NSView {
     }
     PageCards.update(host, app: app, style: style, inBrowserWindow: window is MainWindow, keysBlocked: keysBlocked)
     notePlaced(moved: attaching)
+    if window?.isVisible == true { PageCards.pageShown(tabID) }
     if attaching { focusCardField() }
   }
 

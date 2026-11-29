@@ -634,6 +634,136 @@ extension UISuites {
       }
     }
 
+    // A site's question asked while its page shows nowhere: its needs-you card. In the foreground: the needs-you cards
+    // show only while Dew is the active app (`NeedsYou.pickHost` reads `NSApp.isActive`).
+    s.test("page cards: a site's question asked while its page shows nowhere has a needs-you card naming the page (Go to it only), after split view closed too; a private page's only in its own window",
+           timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Page cards hint", tree: [("asker", []), ("other", [])],
+                                      urls: [try ctx.fixture("/tab", ["n": "asker"]), try ctx.fixture("/tab", ["n": "other"])])
+      try await ctx.clickRow(d, w, t["asker"])
+      _ = try await ctx.readyBrowser(d, w, t["asker"])
+      ctx.onCleanup { app.cards.dismissAllInWindow(closingPopups: true) }
+      @MainActor func shown(_ prefix: String) -> Bool { d.e2ePresentedModalIDs().contains { $0.hasPrefix(prefix) } }
+
+      // A site's question asked while its page shows nowhere gets a needs-you
+      // card naming the page and what it asks, as main's corner card did; Go to it shows the page, whose card answers it.
+      try await ctx.step("a site's question asked while its page is hidden: a needs-you card names the page and what it asks; Go to it shows the page with its card, answering nothing; seen, it doesn't come back; one that ends goes") {
+        let needsYou = app.services.needsYou
+        let askerID = try ctx.unwrap(UUID(uuidString: t["asker"]), "the asking page")
+        let askerTab = try ctx.unwrap(app.library.tab(withID: askerID), "its page")
+        @MainActor func hint() -> NeedsYou.Entry? {
+          needsYou.cards(for: needsYou.host(of: app)).first { $0.kind == .waitingPage && $0.tabID == askerID }
+        }
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        let request = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        app.effects.present(permission: request, for: askerTab)
+        try await ctx.waitUntil("a needs-you card for it", timeout: 5) {
+          hint().flatMap { E2EViewFrames.frame("needsYou.card.\($0.id)", in: w) } != nil
+        }
+        let entry = try ctx.unwrap(hint(), "its card")
+        ctx.expect(entry.title.contains(askerTab.drawnRowTitle), "it names the page as its row does", entry.title)
+        ctx.expect(entry.need.contains("maps.example.com") && entry.need.contains("your location"), "and what it asks", entry.need)
+        ctx.expect(!shown("perm.") || PageCards.existingPresenter(for: askerID)?.current != nil, "nothing over the page shown")
+        await ctx.sleep(0.6)
+        ctx.capture(w, "hidden-page-asks-hint")
+        let goTo = try ctx.unwrap(E2EViewFrames.frame("needsYou.goTo.\(entry.id)", in: w), "its Go to it")
+        await E2EInput.click(at: NSPoint(x: goTo.midX, y: goTo.midY), in: w)
+        try await ctx.waitUntil("its page shows, its card over it, the hint gone", timeout: 5) {
+          ctx.isDisplayed(d, w, t["asker"]) && PageCards.existingPresenter(for: askerID)?.current?.isPermissionPrompt == true && hint() == nil
+        }
+        ctx.expect(request.decision == nil, "Go to it answered nothing")
+        // Seen now: leaving the page again, it waits with it, no hint.
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        await ctx.sleep(0.5)
+        ctx.expect(hint() == nil, "seen, it doesn't come back as a hint")
+        PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault)
+        // One that ends while hidden (its page reloaded or closed): its hint goes with it.
+        let ending = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        app.effects.present(permission: ending, for: askerTab)
+        try await ctx.waitUntil("a needs-you card for the next", timeout: 5) { hint() != nil }
+        app.effects.pageQuestionsEnded(of: askerTab)
+        try await ctx.waitUntil("gone with its question", timeout: 5) { hint() == nil }
+        try await ctx.clickRow(d, w, t["asker"])
+        try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, t["asker"]) }
+      }
+
+      // A page that was split view's side page, split view closed (its slide out done) and the page shown nowhere: it asks,
+      // and its hint shows; no pane holds its card (the side pane let it go with the page).
+      try await ctx.step("the side page asks once split view has closed: its hint shows, and its card is in no pane") {
+        let needsYou = app.services.needsYou
+        let askerID = try ctx.unwrap(UUID(uuidString: t["asker"]), "the asking page")
+        let askerTab = try ctx.unwrap(app.library.tab(withID: askerID), "its page")
+        try await ctx.clickRow(d, w, t["other"])
+        try await ctx.waitUntil("the other page shows", timeout: 5) { ctx.isDisplayed(d, w, t["other"]) }
+        app.actions.setSecondary(askerTab, in: try ctx.unwrap(app.currentWorkspace, "workspace"))
+        app.effects.setSplitScreen(open: true)
+        try await ctx.waitUntil("the asking page is the side page", timeout: 8) { app.displayedSecondaryTab === askerTab }
+        await ctx.sleep(0.8)
+        app.effects.setSplitScreen(open: false)
+        try await ctx.waitUntil("split view closed, the side page let go", timeout: 8) { app.displayedSecondaryTab == nil }
+        await ctx.sleep(1.0)
+        let request = MockPermissionRequest.make(origin: URL(string: "https://maps.example.com"), kinds: [.geolocation])
+        app.effects.present(permission: request, for: askerTab)
+        ctx.onCleanup { PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault) }
+        try await ctx.waitUntil("its question is its page's", timeout: 5) { PageCards.hasCard(askerID) }
+        await ctx.sleep(0.6)
+        let hint = needsYou.cards(for: needsYou.host(of: app)).first { $0.kind == .waitingPage && $0.tabID == askerID }
+        ctx.expect(hint != nil, "its hint shows: the page is shown nowhere")
+        let holder = PageCards.host(for: askerID)?.superview
+        ctx.expect(holder?.window == nil, "no pane in a window holds its card", "\(holder.map { String(describing: type(of: $0)) } ?? "none")")
+        PageCards.existingPresenter(for: askerID)?.take().forEach(ModalPresenter.answerDefault)
+      }
+
+      // Privacy: a private page's hint shows only in its own window, as its question stayed there on main; never
+      // its name, address or asking site in an ordinary window's corner.
+      try await ctx.step("a private window's hidden page asks: no hint naming it in the ordinary window; its own window shows it") {
+        let needsYou = app.services.needsYou
+        let windows = try ctx.unwrap(app.services.windows, "the windows")
+        let priv = try ctx.unwrap(windows.openNewWindow(presentsSearch: false, private: true), "a private window")
+        let privWindow = try ctx.unwrap(priv.window, "its window")
+        ctx.onCleanup { if !priv.isClosed { privWindow.close() } }
+        let privateWorkspace = try ctx.unwrap(priv.currentWorkspace, "its private workspace")
+        ctx.expect(privateWorkspace.isPrivate, "a private workspace")
+        // Its workspace outlives its window: left, a later test's window could take it up (a workspace in no window) and
+        // hide that test's page.
+        let privateID = privateWorkspace.id.uuidString
+        ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: privateID) }
+        let hiddenID = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "private-hidden"]), workspaceID: privateWorkspace.id.uuidString,
+                                            parentID: nil, select: false)
+        let hidden = try ctx.unwrap(UUID(uuidString: hiddenID).flatMap(app.library.tab(withID:)), "the private window's hidden page")
+        ctx.expect(hidden.isPrivatePage, "a private page")
+        ctx.onCleanup { PageCards.existingPresenter(for: hidden.id)?.take().forEach(ModalPresenter.answerDefault) }
+        // The ordinary window in front: the needs-you cards show there.
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.env.ensureForeground(w)
+        try await ctx.waitUntil("the ordinary window is the active one", timeout: 5) { windows.active === app }
+        needsYou.refresh()
+        let request = MockPermissionRequest.make(origin: URL(string: "https://bank.example.com"), kinds: [.geolocation])
+        app.effects.present(permission: request, for: hidden)
+        try await ctx.waitUntil("its question waits on its page's card", timeout: 5) { PageCards.hasCard(hidden.id) }
+        await ctx.sleep(1.0)
+        @MainActor func hint(in window: AppState) -> NeedsYou.Entry? {
+          needsYou.cards(for: needsYou.host(of: window)).first { $0.kind == .waitingPage && $0.tabID == hidden.id }
+        }
+        ctx.expect(hint(in: app) == nil && !needsYou.entries.contains { $0.tabID == hidden.id }, "no hint for it while the ordinary window shows the cards")
+        ctx.expect(E2EViewFrames.ids(prefix: "needsYou.card.waiting.", in: w).isEmpty, "nothing naming it in the ordinary window's corner")
+        // Its own window in front: its hint shows there.
+        privWindow.makeKeyAndOrderFront(nil)
+        try await ctx.env.ensureForeground(privWindow)
+        needsYou.refresh()
+        try await ctx.waitUntil("its hint in its own window", timeout: 5) { hint(in: priv) != nil }
+        ctx.expect(request.decision == nil, "unanswered")
+        privWindow.close()
+        try await ctx.waitUntil("the private window closed", timeout: 5) { priv.isClosed }
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.env.ensureForeground(w)
+      }
+    }
+
     s.test("page cards: a click into the side page's pop-up makes it the focused pane: the pop-up's commands act on it, not the main page; the card and its action bar fit the narrowest side pane",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

@@ -30,6 +30,9 @@ final class NeedsYou {
     case askHuman
     /// Another Mac's agent's `dew ask-human` in its synced chat (Done and Skip, no field).
     case remoteAsk
+    /// A site's question asked while its page showed nowhere (`PageCards.unseenQuestions`): the page named, what it asks,
+    /// and Go to it only; its own card over the page answers it.
+    case waitingPage
   }
 
   /// One card.
@@ -310,7 +313,47 @@ final class NeedsYou {
     asks += AppExtras.needsYouAgents?.liveAsks(self, app: app, services: services, seen: seen) ?? []
     // An agent's question on a page (`dew ask-human`, Dew Agent's notice).
     asks += pageAsks(app: app, services: services, seen: seen)
+    // A site's question asked while its page showed nowhere, as main's corner
+    // card named its page: the page and what it asks. Go to it shows the page, whose own card answers it.
+    for (tabID, modal) in PageCards.unseenQuestions() {
+      guard let tab = services.library.tab(withID: tabID) else { continue }
+      // A private page's is shown only in its own window (one showing its private workspace), as its question stayed
+      // there on main: never its title, address or asking site in another window's corner. Elsewhere it just waits on
+      // its page's card.
+      if tab.isPrivatePage, host.flatMap(window(of:))?.currentWorkspace !== tab.workspace { continue }
+      let id = Self.waitingPageID(modal.id)
+      // The page as its sidebar row draws it (`drawnRowTitle`: drawn here only, never sent off the Mac).
+      asks.append((Entry(id: id, kind: .waitingPage, created: seen(id), agent: tab.drawnRowTitle,
+                         need: "\(Self.asker(modal, tab: tab)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
+                   Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
+    }
     return asks
+  }
+
+  static func waitingPageID(_ modalID: String) -> String { "waiting.\(modalID)" }
+
+  /// What a site's question asks, after "wants" ("your location", "to open Mail").
+  private static func wants(_ modal: ModalPresenter.Modal) -> String {
+    if case .externalProtocol(let request) = modal {
+      return "to open \(PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app")"
+    }
+    return modal.promptWants ?? "to ask you something"
+  }
+
+  /// A waiting page question's Go to it: its page in front, where its own card answers it (its mini-window, else a
+  /// window's pane, its workspace shown).
+  private func showPage(_ tab: BrowserTab) {
+    guard let services else { return }
+    if let mini = services.miniWindows.window(for: tab.id) {
+      if mini.isMiniaturized { mini.deminiaturize(nil) }
+      mini.makeKeyAndOrderFront(nil)
+    } else {
+      services.windows?.showActiveWindow()
+      services.actions.goToTab(tab)
+      services.windows?.active?.refreshDisplayedTabs()
+    }
+    NSApp.activate()
+    refreshSoon()
   }
 
   /// The outside agent's Dew ask a card answers in place, while it's still open in its chat.
