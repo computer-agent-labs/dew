@@ -216,8 +216,10 @@ final class PageCardsLayerView: NSView {
   static func asFirstClick(_ event: NSEvent, in window: NSWindow) -> NSEvent? {
     switch event.type {
     case .leftMouseDown:
+      // Pointer action: none — plumbing: the first click this resent, let through as it is
       if event.timestamp == madeAt, event.clickCount == 1 { return nil }
       let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
+      // Pointer action: none — plumbing: a sequence's first click, remembered for its later clicks
       guard event.clickCount > 1 else { firstHit = hit; return nil }
       guard let hit, let layer = containing(hit) else { return nil }
       if let first = firstHit, first.window === window,
@@ -230,6 +232,7 @@ final class PageCardsLayerView: NSView {
       return firstClick(event)
     case .leftMouseUp where upAsFirst:
       upAsFirst = false
+      // Pointer action: none — plumbing: the resent click's mouse-up, resent with it
       return event.clickCount > 1 ? firstClick(event) : nil
     default:
       return nil

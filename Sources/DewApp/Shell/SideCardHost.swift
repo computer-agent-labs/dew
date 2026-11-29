@@ -537,6 +537,7 @@ final class SideCardHostView: NSView {
     let wait = CAKeyframeAnimation(keyPath: "opacity")
     wait.values = [0, 0, 1]
     wait.keyTimes = [0, NSNumber(value: hold / (hold + fade)), 1]
+    // motion: both parts are scaled above (`Motion.duration`)
     wait.duration = hold + fade
     layer.add(wait, forKey: "fade")
   }

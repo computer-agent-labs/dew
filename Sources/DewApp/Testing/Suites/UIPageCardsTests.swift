@@ -4,6 +4,17 @@
 import AppKit
 import DewCore
 
+/// The quick-click step's down, sent once as its alert's card comes up.
+private final class QuickClickDown { var sent = false }
+
+/// The grow step's samples of the side page's width and edges, and the side card's shadow.
+private final class GrowWidths {
+  var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = []; var shadow: [Float] = []
+  /// Each sample as drawn and as laid out, with the motions on the page's and the pane's layers: attached when the page
+  /// wasn't still, so a failure comes with its frames.
+  var frames: [String] = []
+}
+
 /// A page's cards (its pop-up, its site's questions, its alerts) are its own (`PageCards`): each shows
 /// over its page wherever the page shows and dims only that page; in split view each page has its own; a question stays
 /// with its page, unanswered, while the page is hidden; an alert goes and comes back with its page, in the main window
@@ -230,8 +241,7 @@ extension UISuites {
         // it out (a run loop observer ahead of that pass). It took nothing: the card's views weren't at their places yet.
         try await ctx.step("\(which) page: a quick click in the turn its alert's card comes up answers it") {
           await click(point, count: 1)
-          final class Down { var sent = false }
-          let down = Down()
+          let down = QuickClickDown()
           let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
             MainActor.assumeIsolated {
               guard !down.sent, alertUp() else { return }
@@ -310,12 +320,6 @@ extension UISuites {
       // The side page's widths while its pane moves, sampled every few milliseconds: one layout each way, at the grow's
       // start and at the give-back's end. A page resized on the way (in steps) held the window's frames until it had
       // drawn, and just after its alert it's busy: the give-back showed its start, one frame and its end.
-      final class Widths {
-        var seen: [CGFloat] = []; var minXs: [CGFloat] = []; var maxXs: [CGFloat] = []; var shadow: [Float] = []
-        /// Each sample as drawn and as laid out, with the motions on the page's and the pane's layers: attached when the
-        /// page wasn't still, so a failure comes with its frames.
-        var frames: [String] = []
-      }
       // The side card's shadow as drawn, where a `SideCardShadowView` hosts it (-1 without one: the app's shadow
       // doesn't fall on the main card). Found once, by its class's name; walking the window's views every sample kept
       // the main thread from going idle, and the panel's grow waits for that.
@@ -331,8 +335,8 @@ extension UISuites {
         let shown = layer.presentation() ?? layer
         return shown.convert(shown.bounds, to: root.presentation() ?? root)
       }
-      @MainActor func sampleWidths(for seconds: Double) -> (Widths, Task<Void, Never>) {
-        let widths = Widths()
+      @MainActor func sampleWidths(for seconds: Double) -> (GrowWidths, Task<Void, Never>) {
+        let widths = GrowWidths()
         let start = CACurrentMediaTime()
         let task = Task { @MainActor in
           while CACurrentMediaTime() - start < seconds {
