@@ -1881,6 +1881,27 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(model.headerIcon, .symbol("clock"), "History's clock, not the magnifying glass")
   }
 
+  /// ⌘⌫ edits the field while there's text before the caret or a selection; only an empty field, or the caret at the
+  /// very start with nothing selected, gives it to the row. ⌥⌘⌫ is always the row's; ⇧⌘⌫ never is.
+  func testCommandDeleteGoesToTheRowOnlyWithNothingBeforeTheCaret() {
+    let rows: [(String, option: Bool, shift: Bool, caret: Int, length: Int, remainder: Bool, LazySearchDeleteKey)] = [
+      ("⌘⌫, an empty field or the caret at the start of typed text", false, false, 0, 0, false, .row),
+      ("⌘⌫, the caret after typed text", false, false, 5, 0, false, .field),
+      ("⌘⌫, all of it selected", false, false, 0, 5, false, .field),
+      ("⌘⌫, a word selected mid-line", false, false, 2, 3, false, .field),
+      ("⌘⌫, typed text and the grey completion's rest selected", false, false, 3, 7, true, .field),
+      ("⌥⌘⌫, an empty field", true, false, 0, 0, false, .row),
+      ("⌥⌘⌫, the caret after typed text", true, false, 5, 0, false, .row),
+      ("⌥⌘⌫, all of it selected", true, false, 0, 5, false, .row),
+      ("⇧⌘⌫, an empty field", false, true, 0, 0, false, .field),
+      ("⇧⌘⌫, the caret after typed text", false, true, 5, 0, false, .field),
+    ]
+    for (label, option, shift, caret, length, remainder, expected) in rows {
+      XCTAssertEqual(LazySearchDeleteKey.target(option: option, shift: shift, caret: caret, selectionLength: length,
+                                                completionRemainderSelected: remainder), expected, label)
+    }
+  }
+
   func testHistoryRemoveHighlightedWithUndo() {
     let model = historyModel()
     model.highlightedIndex = 1

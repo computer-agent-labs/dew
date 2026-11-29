@@ -1260,8 +1260,8 @@ public final class LazySearchModel {
     return true
   }
 
-  /// ⌘⌫ in History: the picked pages, else the highlighted one. False when there's none, or outside History (the field
-  /// then deletes the line).
+  /// ⌥⌘⌫, or ⌘⌫ with nothing typed before the caret (`LazySearchDeleteKey`): in History the picked pages, else the
+  /// highlighted one; elsewhere the highlighted page from history, or a saved page off Shelves. False when there's none.
   @discardableResult
   public func removeHighlightedHistory() -> Bool {
     if filterValue == nil { return removeHighlightedPage() }

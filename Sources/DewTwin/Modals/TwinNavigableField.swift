@@ -4,8 +4,9 @@ import DewCore
 /// The list modals' and Lazy Search's field (NavigableTextField+SwiftUI.swift's `NavigableTextField` and its coordinator,
 /// without SwiftUI): the same `NavigableNSTextField`, and the same delegate, line for line, with closures where today's
 /// has bindings. ↑/↓/⇥ move the highlight, ⏎ (also ⌥⏎ / ⌘⏎) chooses, ⎋ cancels, a domain completes inline with the
-/// rest selected. ⇥ / ⇧⇥ go to `onTab` first, ← / → to `horizontalMove`; ⌘⌫ (and ⌘⌥⌫) to `onCommandDelete` unless text is
-/// selected; `textRevision` makes the field show the owner's text.
+/// rest selected. ⇥ / ⇧⇥ go to `onTab` first, ← / → to `horizontalMove`; ⌘⌫ to `onCommandDelete` only with nothing typed
+/// before the caret and nothing selected, ⌥⌘⌫ always (`LazySearchDeleteKey`); `textRevision` makes the field show the
+/// owner's text.
 @MainActor
 final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   /// What today's `NavigableTextField` is given (its properties and `Options`), read again at every update.
@@ -96,6 +97,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     // (Only a config that brings one sets it: the Workspaces sheet sets the field's own, `TwinWorkspaceOverview`.)
     if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
     field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
+    field.rowDelete = config.onCommandDelete
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
   }
 
@@ -132,6 +134,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     // its own (the Workspaces sheet) keeps it.
     if config.isCommandBar || config.onUndoWhenEmpty != nil { field.undoWhenEmpty = config.onUndoWhenEmpty }
     field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
+    field.rowDelete = config.onCommandDelete
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
     field.startOver(autoFocus: config.autoFocus)
   }
@@ -165,6 +168,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     field.insertionColor = config.insertionColor
     if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
     field.copyWhenNothingSelected = config.onCopyWhenNothingSelected
+    field.rowDelete = config.onCommandDelete
     field.applyInsertionColor()
     if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
 
@@ -361,17 +365,23 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       }
     case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)),
          #selector(NSResponder.deleteWordBackward(_:)):
-      // ⌘⌫, and Arc's ⌘⌥⌫ (which arrives as either selector), remove the highlighted page from history. Not while text is
-      // selected: ⌘⌫ then deletes it, as in any field. The grey completion's selected remainder doesn't count.
+      // ⌘⌫ acts on the highlighted row only with nothing typed before the caret and nothing selected; otherwise it deletes
+      // as in any field (`LazySearchDeleteKey`). The grey completion's selected remainder isn't a selection: the line goes
+      // with it. ⌥⌘⌫, Arc's key, is always the row's (`NavigableNSTextField.rowDelete` takes it first); ⇧⌘⌫ never is.
       let selected = textView.selectedRange()
       let completionRemainder = currentSuggestion.map { suggestion -> Bool in
         let typed = Self.length(currentPrefix), whole = Self.length(suggestion)
         return field.stringValue == suggestion && whole > typed && selected == NSRange(location: typed, length: whole - typed)
       } ?? false
       // Pointer action: none — keys, not a click
-      if selector != #selector(NSResponder.deleteBackward(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
-         selected.length == 0 || completionRemainder, parent.onCommandDelete?() == true {
-        return true
+      if selector != #selector(NSResponder.deleteBackward(_:)), let flags = NSApp.currentEvent?.modifierFlags, flags.contains(.command),
+         let onCommandDelete = parent.onCommandDelete {
+        let target = LazySearchDeleteKey.target(option: flags.contains(.option), shift: flags.contains(.shift),
+                                                caret: selected.location, selectionLength: selected.length,
+                                                completionRemainderSelected: completionRemainder)
+        if target == .row, !textView.hasMarkedText(), onCommandDelete() || flags.contains(.option) { return true }
+        // Typed text and its grey rest: all of it goes, as the line before the caret and the completion after it.
+        if target == .field, completionRemainder { textView.selectedRange = NSRange(location: 0, length: Self.length(field.stringValue)) }
       }
       if currentSuggestion != nil { currentSuggestion = nil }
       if parent.text().isEmpty { parent.onEmptyDelete?() }

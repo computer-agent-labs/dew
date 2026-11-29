@@ -49,7 +49,7 @@ final class TwinLazySearch: NSView {
   private let modifierChips: [(modifier: LazySearchModifiers, chip: FieldKeyChip)]
   /// History: the pick bar in place of the chips, and the footer under the list.
   private let pickCount = TwinLabel(labelWithString: "")
-  private let removePicked = TextButton(title: "Remove", suffix: "⌘⌫", style: .pick)
+  private let removePicked = TextButton(title: "Remove", suffix: "⌥⌘⌫", style: .pick)
   private let cancelPicks = TextButton(title: "Cancel", style: .pick)
   private let viewMore = TextButton(title: "View more", style: .link)
   private let removeResults = TextButton(title: "", style: .removeResults)
@@ -146,7 +146,7 @@ final class TwinLazySearch: NSView {
     viewMore.action = { [weak self] in self?.model.incrementHistoryOptions() }
     removeResults.action = { [weak self] in self?.model.removeAllHistoryResults() }
     // Their tooltips (and VoiceOver hints), made on first hover; Remove's hover eases on fastSnap.
-    removePicked.tip(app: app, "Remove the picked pages from history", shortcut: ["command", "\u{7F}"], side: .above)
+    removePicked.tip(app: app, "Remove the picked pages from history", shortcut: Shortcut(.delete, [.command, .option]).strings, side: .above)
     removePicked.hoverMotion = .fastSnap
     cancelPicks.tip(app: app, "Unpick all", shortcut: ["esc"], side: .above)
     removeResults.tip(app: app, "Remove every page this search finds from history")
@@ -1295,7 +1295,7 @@ final class TwinLazySearch: NSView {
       }
       trailing += 8 - 10
     }
-    // History's pick bar: "3 selected", Remove (⌘⌫) on the accent's tint, Cancel; 20 pt from the end (or the ×), 8 apart.
+    // History's pick bar: "3 selected", Remove (⌥⌘⌫) on the accent's tint, Cancel; 20 pt from the end (or the ×), 8 apart.
     for view in [pickCount, removePicked, cancelPicks] as [NSView] { view.isHidden = !picking }
     if picking {
       cancelPicks.restyle(tint: nil, appearance: appearance)
@@ -1524,7 +1524,7 @@ final class TwinLazySearch: NSView {
         return end
       }
       let showsHints = option.style == .standard && !option.disabled && highlighted
-      // The ✕ under the pointer only (⌘⌫ from the keyboard).
+      // The ✕ under the pointer only (⌥⌘⌫ from the keyboard, ⌘⌫ with nothing typed before the caret).
       let pointerOver = rowHovered || LazySearchRow.forceHover
       if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage {
         let button = removeButton ?? {
@@ -1535,12 +1535,12 @@ final class TwinLazySearch: NSView {
         }()
         button.isHidden = false
         if option.shelfItemID != nil {
-          // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌘⌫ too), Undo in the toast.
-          button.show(help: "Remove from Shelves", shortcut: ["command", "\u{7F}"])
+          // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌥⌘⌫ too), Undo in the toast.
+          button.show(help: "Remove from Shelves", shortcut: Shortcut(.delete, [.command, .option]).strings)
           button.action = { [weak owner = self.owner] in _ = owner?.model.removeBookmark(option) }
         } else if option.isRemovablePage {
-          // Removes the page from history (⌘⌫ does the same), Undo in the toast.
-          button.show(help: "Remove from history", shortcut: ["command", "\u{7F}"])
+          // Removes the page from history (⌥⌘⌫ does the same), Undo in the toast.
+          button.show(help: "Remove from history", shortcut: Shortcut(.delete, [.command, .option]).strings)
           button.action = { [weak owner = self.owner] in _ = owner?.model.removePage(option) }
         } else if option.isSuggestion {
           // A suggestion: not now (it doesn't come back).
@@ -3072,7 +3072,7 @@ extension TwinLazySearch {
     enum Style { case pick, link, removeResults }
     var action: (() -> Void)?
     var title: String { didSet { if title != oldValue { restyle(tint: tint, appearance: effectiveAppearance) } } }
-    /// Words after the title at 70 %, 4 pt on (Remove's "⌘⌫").
+    /// Words after the title at 70 %, 4 pt on (Remove's "⌥⌘⌫").
     private let suffix: String?
     private let style: Style
     private let label = TwinLabel(labelWithString: "")
@@ -3116,7 +3116,9 @@ extension TwinLazySearch {
     private func text(color: NSColor) -> NSAttributedString {
       let font = NSFont.systemFont(ofSize: 13, weight: style == .pick ? .medium : .regular)
       guard let suffix else { return NSAttributedString(string: title, attributes: [.font: font, .foregroundColor: color]) }
-      let out = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color, .kern: 4])
+      // The 4 pt after the title's last letter only (today's `HStack(spacing: 4)`): on every letter it spaced "Remove" out.
+      let out = NSMutableAttributedString(string: title, attributes: [.font: font, .foregroundColor: color])
+      if let last = title.indices.last { out.addAttribute(.kern, value: 4, range: NSRange(last..., in: title)) }
       out.append(NSAttributedString(string: suffix, attributes: [.font: font, .foregroundColor: color.opacity(0.7)]))
       return out
     }

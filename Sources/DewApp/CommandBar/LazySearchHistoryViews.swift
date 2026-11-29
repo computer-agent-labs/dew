@@ -136,7 +136,7 @@ struct HistoryPickBar: View {
       Button(action: remove) {
         HStack(spacing: 4) {
           Text("Remove").fontWeight(.medium)
-          Text("⌘⌫").font(.body.weight(.medium)).opacity(0.7)
+          Text("⌥⌘⌫").font(.body.weight(.medium)).opacity(0.7)
         }
         .foregroundStyle(hoveringRemove ? Color.primary : Color.secondary)
         .padding(.horizontal, 10)
@@ -146,7 +146,7 @@ struct HistoryPickBar: View {
       }
       .buttonStyle(.dewPlain)
       .cmdHover { hoveringRemove = $0 }
-      .dewToolTip("Remove the picked pages from history", shortcut: Shortcut(.delete, .command).strings, side: .above)
+      .dewToolTip("Remove the picked pages from history", shortcut: Shortcut(.delete, [.command, .option]).strings, side: .above)
       .accessibilityIdentifier("lazySearch.historyRemovePicked")
       .e2eFrame("lazySearch.historyRemovePicked")
       Button(action: cancel) {

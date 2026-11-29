@@ -37,6 +37,10 @@ final class NavigableNSTextField: NSTextField {
   var undoWhenEmpty: (() -> Void)?
   /// ⌘C with nothing selected in the field (`NavigableTextField.onCopyWhenNothingSelected`): true when it copied.
   var copyWhenNothingSelected: (() -> Bool)?
+  /// ⌥⌘⌫ (`NavigableTextField.onCommandDelete`, Lazy Search): the highlighted or picked rows, whatever is
+  /// typed; the text is never edited (`LazySearchDeleteKey`). AppKit binds no command to ⌥⌘⌫, so it's taken here, before
+  /// the field.
+  var rowDelete: (() -> Bool)?
   private var didAutoFocus = false
   private(set) var tookKeyboard = false
   private var keyWindowObserver: NSObjectProtocol?
@@ -141,6 +145,14 @@ final class NavigableNSTextField: NSTextField {
        window?.firstResponder === editor, (editor as? NSTextView)?.hasMarkedText() != true,
        event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command,
        event.commandKeyCharacter == "c", copyWhenNothingSelected() {
+      return true
+    }
+    // ⌥⌘⌫: the rows', never the text's, also when no row takes it. ⇧⌘⌫ isn't: it stays the field's.
+    if let rowDelete, event.type == .keyDown, event.keyCode == 51, let editor = currentEditor(), window?.firstResponder === editor,
+       (editor as? NSTextView)?.hasMarkedText() != true,
+       case let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]),
+       flags == [.command, .option] {
+      _ = rowDelete()
       return true
     }
     return super.performKeyEquivalent(with: event)

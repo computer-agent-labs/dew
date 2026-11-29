@@ -129,14 +129,15 @@ struct LazySearchRow: View {
     removeButton
   }
 
-  /// The ✕ under the pointer only (⌘⌫ from the keyboard): one less thing on the row while typing.
+  /// The ✕ under the pointer only (⌥⌘⌫ from the keyboard, ⌘⌫ with nothing typed before the caret): one less thing on the
+  /// row while typing.
   @ViewBuilder private var removeButton: some View {
     if pointerOver, option.shelfItemID != nil {
-      // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌘⌫ too), Undo in the toast.
-      RemoveSuggestionButton(help: "Remove from Shelves", shortcut: ["command", "\u{7F}"]) { model.removeBookmark(option) }
+      // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌥⌘⌫ too), Undo in the toast.
+      RemoveSuggestionButton(help: "Remove from Shelves", shortcut: Shortcut(.delete, [.command, .option]).strings) { model.removeBookmark(option) }
     } else if pointerOver, option.isRemovablePage {
-      // Arc's ✕ on a suggestion: removes the page from history (⌘⌫ does the same), Undo in the toast.
-      RemoveSuggestionButton(help: "Remove from history", shortcut: ["command", "\u{7F}"]) { model.removePage(option) }
+      // Arc's ✕ on a suggestion: removes the page from history (⌥⌘⌫ does the same), Undo in the toast.
+      RemoveSuggestionButton(help: "Remove from history", shortcut: Shortcut(.delete, [.command, .option]).strings) { model.removePage(option) }
     } else if pointerOver, case .suggestion = option.action {
       // A suggestion: not now (it doesn't come back).
       RemoveSuggestionButton(help: "Not now", shortcut: []) { model.dismissSuggestion(option) }

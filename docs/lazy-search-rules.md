@@ -134,7 +134,8 @@ the search over the X page being read.)
 | ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it (a page row stays highlighted); else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
-| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with Duplicate ⌘⏎; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
+| ⌥⌘⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. In History: the picked pages, else the highlighted one. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too. Whatever is typed, which stays; on a row with nothing to remove (an open page, a search, a command) it does nothing |
+| ⌘⌫ | The field's, as in any Mac text field, while there's text before the caret or a selection (2026-11-28). With the field empty, or the caret at its very start and nothing selected, ⌥⌘⌫'s row action. A row with none: the field's (nothing to delete), and an empty field steps back out of ★ Bookmarks or History, as ⌫ does. ⇧⌘⌫ is no row key: the field's only. `LazySearchDeleteKey` |
 | ⇧⇥ | The previous row (also while a grey completion shows) |
 | Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
 | The ✕ on an open page's row | Closes that page (⌘Z brings it back) |
