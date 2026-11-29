@@ -58,7 +58,7 @@ struct FolderPeekView: View {
       Image(systemName: "magnifyingglass")
         .font(.system(size: 12, weight: .medium))
         .foregroundStyle(.secondary)
-      TextField("Search \(item.name)…", text: $query)
+      TextField("Search \(item.name)", text: $query)
         .textFieldStyle(.plain)
         .font(.system(size: 13))
         .focused($fieldFocused)

@@ -235,7 +235,7 @@ final class TwinExtensionsManager: NSView {
       [
         .button("Chrome Web Store", systemImage: "bag.fill") { [weak self] in self?.webStore?() },
         .divider,
-        .button("Load unpacked…", systemImage: "folder.fill") { [weak self] in self?.loadUnpacked?() },
+        .button("Load unpacked", systemImage: "folder.fill") { [weak self] in self?.loadUnpacked?() },
       ]
     }
 
@@ -1531,7 +1531,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     let global = scope == .global
     var items: [DewMenuItem] = []
     if info.needsPermissionApproval {
-      items.append(.button("Allow new permissions…") { [scope] in system.reviewNewPermissions(info.id, activate: scope == .disabled) })
+      items.append(.button("Allow new permissions") { [scope] in system.reviewNewPermissions(info.id, activate: scope == .disabled) })
       items.append(.divider)
     }
     if enabled {

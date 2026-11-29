@@ -11,9 +11,9 @@ import Observation
 final class MiniWindowRegistry {
   private var controllers: [UUID: MiniWindowController] = [:]
   /// Count of external-link mini-windows opened in this Tips session, independent of whether Dew was active when the
-  /// first link arrived (so a suppressed intro tip does not also block the Search from any app strip).
+  /// first link arrived (so a suppressed intro tip does not also block the Search from anywhere strip).
   @ObservationIgnored private var externalOpensCount = 0
-  /// Tips session (`HintSystem.currentSessionID`) in which the Search from any app strip was already offered.
+  /// Tips session (`HintSystem.currentSessionID`) in which the Search from anywhere strip was already offered.
   /// Resets automatically when Tips begins a new session after 30 minutes of inactivity.
   @ObservationIgnored private var offeredSearchTipSession: Date?
   @ObservationIgnored private var offeredSearchTipWithoutSession = false
@@ -25,7 +25,7 @@ final class MiniWindowRegistry {
   var hasActiveIntroTip: Bool {
     controllers.values.contains { $0.isShowingIntroTip }
   }
-  /// Dismisses the Search from any app tip from every open mini-window once retired or mastered.
+  /// Dismisses the Search from anywhere tip from every open mini-window once retired or mastered.
   func clearSearchTip() { for controller in controllers.values { controller.state.offersSearchTip = false } }
   /// A UI scenario's: the first-time tip on every mini-window that is open.
   func showTipForScenario() { for controller in controllers.values { controller.state.showsTip = true } }
@@ -123,7 +123,7 @@ final class MiniWindowRegistry {
     // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
     if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
     // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`). Track external opens separately so
-    // an intro suppressed while Dew was inactive does not also block the Search from any app strip on subsequent links.
+    // an intro suppressed while Dew was inactive does not also block the Search from anywhere strip on subsequent links.
     let session = app.hints?.currentSessionID
     let alreadyOfferedInSession = session != nil ? offeredSearchTipSession == session : offeredSearchTipWithoutSession
     // Clear any stale pending offer left on a hidden/background mini-window from an earlier Tips session.
@@ -147,7 +147,7 @@ final class MiniWindowRegistry {
         controller.state.offersSearchTip = true
       }
     } else if mayOfferSearchTip, externalOpensCount >= 2 || !app.tips.shouldShow(.miniWindowLinks) {
-      // Keep one pending Search from any app offer once per Tips session; if an intro tip is still visibly showing
+      // Keep one pending Search from anywhere offer once per Tips session; if an intro tip is still visibly showing
       // elsewhere, rendering defers until that intro tip clears.
       markSearchTipOffered()
       controller.state.offersSearchTip = true
@@ -489,7 +489,7 @@ final class MiniWindowState {
   var looksKey: Bool { isKey || showWorkspaceList }
   /// `MiniWindowExternalTip` shows.
   var showsTip = false
-  /// Eligible to display the live Search from any app (⌥⌘N) strip (derived from live `HintSystem` state).
+  /// Eligible to display the live Search from anywhere (⌥⌘N) strip (derived from live `HintSystem` state).
   var offersSearchTip = false
   /// A link from another app whose page was already open in its workspace shows that page. It stays there: another
   /// workspace picked in the ⌄ list gets a copy, and a click inside doesn't move it.

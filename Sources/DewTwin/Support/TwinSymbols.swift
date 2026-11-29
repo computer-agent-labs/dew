@@ -424,7 +424,7 @@ enum E2EViewFramesTwin {
   /// themselves with (`settingsSearchAnchor(title:)`, `SettingsSearch.rowAnchor(forTitle:)`).
   static func settingAnchor(forRowTitle title: String) -> String? {
     if let key = settingTitles[title] { return "settings.\(key)" }
-    if title.hasPrefix("Search from any app") { return "settings.search-from-any-app" }
+    if title.hasPrefix("Search from anywhere") { return "settings.search-from-any-app" }
     return SettingsSearch.rowAnchor(forTitle: title).map { "preferences.find.\($0)" }
   }
 

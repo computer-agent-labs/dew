@@ -3,7 +3,7 @@ import DewCore
 import Observation
 
 /// "Your buttons", edited in the bars themselves:
-/// "Customize Buttons…" (a right-click on either bar, the command bar, Settings › General) turns the top bar, the title
+/// "Customize Buttons" (a right-click on either bar, the command bar, Settings › General) turns the top bar, the title
 /// bar and the sidebar's row editable. Every button wears a − and can be dragged along its place, into another, or off
 /// them (a built-in is hidden, anything else removed); a panel under the top bar holds the hidden built-ins, a space (to drag between two buttons) and
 /// a search for any command, to drag in or click in; Done (⏎ / Esc) or Reset to default (Esc never resets). Outside it, a right-click on a button offers Remove Button. While editing, every place
@@ -226,7 +226,8 @@ final class ButtonEditing {
     // A built-in goes to the panel's Hidden; a command or a space is gone (the pick of "Hidden").
     let hidden: Bool = { if case .builtIn = item { return true } else { return false } }()
     let title = "\(hidden ? "Hid" : "Removed") \(name)"
-    app.effects.registerUndo(title: title, menuName: hidden ? "Hide Button" : "Remove Button", stack: false, undo: { [weak app] in
+    // The top bar's buttons only.
+    app.effects.registerUndo(title: title, menuName: hidden ? "Hide Button" : "Remove Button", stack: false, scope: .none, undo: { [weak app] in
       guard let app else { return }
       if case .builtIn(.backForward) = item {
         app.preferences.buttonLayout.restore(.backForward)

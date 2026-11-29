@@ -648,8 +648,9 @@ final class BrowserWindows {
 extension BrowserWindows: ActionEffects {
   func present(toast: ActionToast) { activeEffects.present(toast: toast) }
 
-  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    activeEffects.registerUndo(title: title, menuName: menuName, stack: stack, undo: undo, cleanup: cleanup)
+  func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?) {
+    activeEffects.registerUndo(title: title, menuName: menuName, stack: stack, scope: scope, undo: undo, cleanup: cleanup)
   }
   var undoChangeCount: Int? { activeEffects.undoChangeCount }
   func removeLastUndo() { activeEffects.removeLastUndo() }

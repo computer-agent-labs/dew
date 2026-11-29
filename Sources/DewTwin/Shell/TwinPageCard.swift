@@ -516,7 +516,7 @@ final class TwinPageCard: NSView {
     let showsIndicator = app.showsTypingIndicator
     let shows = showsIndicator && Self.isFocusedPane(tab)
     i.shows = shows
-    i.fieldFocused = tab?.liveState.isEditableFocused == true
+    i.fieldFocused = tab?.liveState.displaysEditableFocused == true
     if shows {
       i.accent = app.palette.accent
       i.look = TypingHaloLook.look(for: app.palette.resolvedColorScheme)
@@ -559,7 +559,7 @@ final class TwinPageCard: NSView {
     p.fullscreenWindow = live.inFullscreenWindow && !live.inEngineFullscreenWindow
     p.engineFullscreenWindow = live.inEngineFullscreenWindow
     p.pendingDeletion = live.pendingDeletion
-    p.error = live.loadState.error
+    p.error = live.loadError
     p.startedFirstLoad = live.startedFirstLoad
     p.hasTrouble = live.trouble != nil
     p.hasComeback = live.comeback != nil
@@ -756,7 +756,7 @@ final class TwinPageCard: NSView {
   /// setting is read first: with the indicator off, the edges observation doesn't track the page's editable focus, so a
   /// page moving focus in and out of its fields (TodoMVC, editors) fires nothing.
   private var isTyping: Bool {
-    guard app.showsTypingIndicator, let tab = liveTab, tab.liveState.isEditableFocused, let ws = tab.workspace else { return false }
+    guard app.showsTypingIndicator, let tab = liveTab, tab.liveState.displaysEditableFocused, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
   }
 
@@ -828,7 +828,7 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
     r.add(tab.liveState.inEngineFullscreenWindow)
-    r.add(tab.liveState.loadState.error)
+    r.add(tab.liveState.loadError)
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)

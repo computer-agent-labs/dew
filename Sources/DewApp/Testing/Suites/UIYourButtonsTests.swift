@@ -15,7 +15,7 @@ import DewCore
 /// the rest into a "…". Spaces from the panel group buttons.
 extension UISuites {
   func addYourButtonsTests(_ s: E2ESuite) {
-    // In front (`.foreground`): Settings' list is scrolled to its Customize Buttons… with the wheel, which a window in the
+    // In front (`.foreground`): Settings' list is scrolled to its Customize Buttons with the wheel, which a window in the
     // background doesn't get (the host's background runs: "Customize… in sight — nil").
     s.test("your buttons: customize in the bars (drag between them, add by search, −, drag off, Esc, Settings, Reset), a narrow window",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
@@ -53,7 +53,7 @@ extension UISuites {
       }
       ctx.capture(w, "buttons-default")
 
-      // "Customize Buttons…" from the command bar: a − on every button, the panel under the top bar. Nothing in the bars
+      // "Customize Buttons" from the command bar: a − on every button, the panel under the top bar. Nothing in the bars
       // moves; downloads (none yet) and reload (the pointer isn't on the title bar) are listed under Shown when needed.
       await ctx.sleep(0.3)
       let rest = YourButtonsLayout.controls(in: w)
@@ -258,7 +258,7 @@ extension UISuites {
       try await ctx.waitUntil("Esc ended it", timeout: 3) { !app.buttonEditing.isEditing }
       ctx.expect(!layout().isStandard, "Esc kept the changes")
       env.modals.present(.accountPreferences(.general))
-      let edit = try await ctx.visibleControl("preferences.button.editButtons", in: w, "Customize…", scrollingIn: "preferences.general.list")
+      let edit = try await ctx.visibleControl("preferences.button.editButtons", in: w, "Customize Buttons", scrollingIn: "preferences.general.list")
       await E2EInput.click(at: NSPoint(x: edit.midX, y: edit.midY), in: w)
       try await ctx.waitUntil("Settings closed, customizing", timeout: 3) { env.modals.modal == nil && app.buttonEditing.isEditing }
       await ctx.sleep(0.5)  // the panel slides in from above the window
@@ -312,7 +312,7 @@ extension UISuites {
         try await click("topbar.overflow.\(place)", "the \"…\"")
         // The list is a popover: its own window.
         let (list, row) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.command:\(pick.rawValue)", timeout: 3)
-        ctx.expect(E2EViewFrames.frame("buttonOverflow.editButtons", in: list) != nil, "Customize Buttons… at the bottom")
+        ctx.expect(E2EViewFrames.frame("buttonOverflow.editButtons", in: list) != nil, "Customize Buttons at the bottom")
         let dark = list.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         ctx.log("\(scheme.rawValue): window \(w.effectiveAppearance.name.rawValue), list \(list.effectiveAppearance.name.rawValue) (set: \(list.appearance?.name.rawValue ?? "none")), palette \(app.palette.resolvedColorScheme), content \(E2EViewFrames.frame("buttonOverflow.dark", in: list) != nil ? "dark" : "light")")
         ctx.expect(dark == (scheme == .dark), "\(scheme.rawValue) theme on a \(systemDark ? "dark" : "light") Mac: the list is \(scheme.rawValue)",
@@ -1463,7 +1463,7 @@ extension UISuites {
       }
     }
 
-    // `dew buttons` (and Dew Agent's buttons tool, which runs it after its card): the same layout Customize Buttons… sets, with
+    // `dew buttons` (and Dew Agent's buttons tool, which runs it after its card): the same layout Customize Buttons sets, with
     // a toast and its Undo; its refusals; a change through dew mcp is the person's, and Dew Agent's only with its card's yes.
     s.test("your buttons: dew buttons add puts Lock page in the top bar and Undo takes it back; through dew mcp only after Dew Agent's card",
            requires: [.shellDriver, .fixtures]) { ctx in
@@ -1500,7 +1500,7 @@ extension UISuites {
       env.run(.undoLastAction)
       try await ctx.waitUntil("Undo took it back", timeout: 3) { app.preferences.buttonLayout == .standard && E2EViewFrames.frame(ownID, in: w) == nil }
 
-      // The rules Customize Buttons… keeps, in words; what's already so changes nothing and isn't a failure.
+      // The rules Customize Buttons keeps, in words; what's already so changes nothing and isn't a failure.
       let sidebar = await dew("buttons", "hide", "sidebar")
       ctx.expect(sidebar.status == 1 && sidebar.stderr.contains("can't be hidden"), "the sidebar button stays", sidebar.stderr)
       let back = await dew("buttons", "move", "back and forward", "--in", "top")

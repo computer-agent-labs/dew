@@ -80,7 +80,7 @@ final class TwinCheatSheet: NSView {
     searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
     searchIcon.contentTintColor = .labelColor
-    search.placeholderString = "Search Commands…"
+    search.placeholderString = "Search Commands"
     search.isBordered = false
     search.drawsBackground = false
     search.focusRingType = .none

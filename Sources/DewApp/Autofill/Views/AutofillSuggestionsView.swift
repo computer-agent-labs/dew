@@ -34,7 +34,7 @@ struct AutofillSuggestionsOverlay: View {
 
 /// The passwords' suggestion list (`CredentialsListView`: accent glass, ⏎ on the highlighted row) for addresses: each
 /// entry's value for the focused field ("Jane Appleseed" in a name field, "12 Main St" in a street one) over a line of
-/// the rest, then "Manage addresses…". Hovering highlights; clicking fills the whole form.
+/// the rest, then "Manage addresses". Hovering highlights; clicking fills the whole form.
 struct AutofillListView: View {
   let system: AutofillSystem
   let tabID: UUID
@@ -74,7 +74,7 @@ struct AutofillListView: View {
         }
       }
       Divider()
-      row(index: suggestion.entryCount, icon: "ellipsis.circle.fill", title: suggestion.kind == .card ? "Manage cards…" : "Manage addresses…",
+      row(index: suggestion.entryCount, icon: "ellipsis.circle.fill", title: suggestion.kind == .card ? "Manage cards" : "Manage addresses",
           subtitle: "In Settings")
     }
     .environment(\.colorScheme, inkScheme)

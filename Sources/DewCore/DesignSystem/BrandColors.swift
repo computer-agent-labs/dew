@@ -12,9 +12,10 @@ extension Bundle {
 /// light/dark and high-contrast variants). Each resolves per appearance.
 public enum BrandColor: String, CaseIterable, Sendable {
   case zero, base, mandarin, raspberry, fig, peachCarbon
-  /// Mandarin as the app's accent (`Color.accentMain`): in light windows a little deeper (sRGB #E76E00 against the
-  /// brand's P3 #FF9638), so text and marks in it read at 3:1 on the light glass; the brand's own in dark windows. The
-  /// brand's art (the sign-in spark, the update icon) keeps `mandarin`.
+  /// Mandarin as the app's accent (`Color.accentMain`). It holds the same values as `mandarin`: P3
+  /// #F75C00 in light windows (red leaning, so it stays vivid and reads at 3:1 on the light glass) and a soft #FF9957
+  /// in dark ones. Raspberry (#FF405C / #FF859E) and fig (#9C6BFF / #C7A8FF) changed the same way. The stoplights, the
+  /// brand's art and every accent read these.
   case mandarinAccent
   case alertRed, lightModeOnlyShadow, brandOrange, brandPurple, brandRed
 
@@ -22,7 +23,10 @@ public enum BrandColor: String, CaseIterable, Sendable {
   public var nsColor: NSColor {
     if let color = NSColor(named: rawValue, bundle: .dewCore) { return color }
     let (light, dark) = fallback
-    return NSColor(name: nil) { ColorMath.isDark($0) ? NSColor(themeRGBA: dark) : NSColor(themeRGBA: light) }
+    // The P3 colorsets' values are Display-P3 components (`isDisplayP3`): read them as such, not as sRGB.
+    let p3 = [BrandColor.mandarin, .mandarinAccent, .raspberry, .fig].contains(self)
+    let make: @Sendable (RGBA) -> NSColor = { c in p3 ? NSColor(displayP3Red: c.r, green: c.g, blue: c.b, alpha: c.a) : NSColor(themeRGBA: c) }
+    return NSColor(name: nil) { ColorMath.isDark($0) ? make(dark) : make(light) }
   }
 
   /// The catalog colour's components as stored (Display-P3 ones for the P3 colours) in the light or dark appearance: for
@@ -35,7 +39,7 @@ public enum BrandColor: String, CaseIterable, Sendable {
     return resolved ?? stored
   }
 
-  /// Whether the catalog stores it in Display P3 (today mandarin, raspberry and fig) rather than sRGB, read from the
+  /// Whether the catalog stores it in Display P3 (today mandarin, mandarinAccent, raspberry and fig) rather than sRGB, read from the
   /// colorset itself.
   var isDisplayP3: Bool {
     var isP3 = false
@@ -59,7 +63,7 @@ public enum BrandColor: String, CaseIterable, Sendable {
     case .lightModeOnlyShadow: return (RGBA(r: 0, g: 0, b: 0), RGBA(r: 0, g: 0, b: 0, a: 0))
     case .brandOrange: return (RGBA(r: 0.922, g: 0.451, b: 0.122), RGBA(r: 0.969, g: 0.612, b: 0.427))
     case .brandPurple: return (RGBA(r: 0.600, g: 0.502, b: 0.961), RGBA(r: 0.718, g: 0.659, b: 0.961))
-    case .brandRed: return (RGBA(r: 0.949, g: 0.392, b: 0.439), RGBA(r: 0.965, g: 0.596, b: 0.624))
+    case .brandRed: return (RGBA(r: 0.949, g: 0.388, b: 0.439), RGBA(r: 0.965, g: 0.596, b: 0.624))
     }
   }
 }

@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import DewCore
 
@@ -83,6 +84,23 @@ final class TabRuntimeTests: XCTestCase {
     browser.reload(ignoringCache: false)
     XCTAssertEqual(documents, [tab.id, tab.id], "a same-URL reload is a new document")
     XCTAssertEqual(loaded.count, loadedBeforeReload + 1, "a same-URL reload fires onDocumentLoaded once it finishes")
+  }
+
+  func testCoalescedLoadedUpdateAfterMainDocumentCommitRestoresHasCompletedLoad() {
+    let tab = openTab("https://example.test/one")
+    let browser = mock(tab)
+    XCTAssertTrue(tab.liveState.hasCompletedLoad)
+    // Next document commits (bumping `documentGeneration`, which clears `hasCompletedLoad`) while Chromium coalesces
+    // the load straight to `!isLoading` without an intermediate `.loading` report.
+    browser.delegate?.browserDidStartMainDocument(browser)
+    XCTAssertFalse(tab.liveState.hasCompletedLoad)
+    XCTAssertEqual(tab.liveState.loadPhase, .loaded(nil))
+    final class Counter: @unchecked Sendable { var value = 0 }
+    let phaseWakes = Counter()
+    withObservationTracking { _ = tab.liveState.loadPhase } onChange: { phaseWakes.value += 1 }
+    browser.simulateLateLoadingEndNotification()
+    XCTAssertTrue(tab.liveState.hasCompletedLoad, "TabRuntime.apply must restore completion even when loadPhase stays .loaded(nil)")
+    XCTAssertEqual(phaseWakes.value, 0, "unchanged loadPhase must not wake phase readers")
   }
 
   func testDisplaysEditableFocusQuietDuringRapidScriptFlipsAndImmediateForPersonInput() {

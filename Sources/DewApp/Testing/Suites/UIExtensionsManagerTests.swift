@@ -6,12 +6,12 @@ import DewCore
 
 private final class Loaded { var ids: [String] = [] }
 
-/// The Extensions panel (⌥E), design D (2026-11-19): the Popular page went; "+" offers the Chrome Web Store and,
-/// under a divider, Load unpacked…; an empty panel offers the Web Store alone (2026-11-20); the tiles sit about
+/// The Extensions panel (⌥E): "+" offers the Chrome Web Store and,
+/// under a divider, Load unpacked; an empty panel offers the Web Store alone; the tiles sit about
 /// three a row with their pin on the tile, Passwords and the ad blocker on the grid's first two columns.
 extension UISuites {
   func addExtensionsManagerTests(_ s: E2ESuite) {
-    s.test("extensions panel: + offers the Chrome Web Store and Load unpacked…, an empty panel offers the Web Store, and tiles sit three a row with the pin on the tile",
+    s.test("extensions panel: + offers the Chrome Web Store and Load unpacked, an empty panel offers the Web Store, and tiles sit three a row with the pin on the tile",
            timeout: 120, requires: [.shellDriver, .realEngine]) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -40,28 +40,28 @@ extension UISuites {
       panel.showing = true
       let add = try await ctx.visibleControl("extensions.add", in: w, "the panel's +")
 
-      try await ctx.step("nothing installed: a line and the Chrome Web Store, no Load unpacked…, no empty drop zones") {
+      try await ctx.step("nothing installed: a line and the Chrome Web Store, no Load unpacked, no empty drop zones") {
         guard model.installed.isEmpty else {
           ctx.log("skipped: \(model.installed.count) already installed in this profile")
           return
         }
         _ = try await ctx.visibleControl("extensions.empty.webStore", in: w, "the empty panel's Chrome Web Store")
-        ctx.expect(E2EViewFrames.frame("extensions.empty.loadUnpacked", in: w) == nil, "no Load unpacked… there")
+        ctx.expect(E2EViewFrames.frame("extensions.empty.loadUnpacked", in: w) == nil, "no Load unpacked there")
         ctx.expect(E2EViewFrames.frame("extension.section.global", in: w) == nil, "no drop zones")
         _ = ctx.capture(w, "extensions-empty")
       }
 
-      try await ctx.step("+ opens a menu of the Chrome Web Store, a divider and Load unpacked…, and dew lists the same") {
+      try await ctx.step("+ opens a menu of the Chrome Web Store, a divider and Load unpacked, and dew lists the same") {
         let point = NSPoint(x: add.midX, y: add.midY)
         let listed = DewBackgroundMenus.items(at: point, in: w)?.map(\.title)
-        ctx.expectEqual(listed, ["Chrome Web Store", "Load unpacked…"], "what dew ui click lists")
+        ctx.expectEqual(listed, ["Chrome Web Store", "Load unpacked"], "what dew ui click lists")
         let menus = E2EMenuWatch()
         defer { menus.stop() }
         let before = menus.opened.count
         await E2EInput.click(at: point, in: w)
         try await ctx.waitUntil("+ opens its menu", timeout: 2) { menus.opened.count > before }
         let menu = try ctx.unwrap(menus.opened.last, "the + menu")
-        ctx.expectEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, ["Chrome Web Store", "—", "Load unpacked…"],
+        ctx.expectEqual(menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, ["Chrome Web Store", "—", "Load unpacked"],
                         "its items, a divider between")
         ctx.expect(panel.sideViewType == .extensions && panel.showing, "the panel stays as it was: no other page")
         let closed = menus.closed

@@ -56,8 +56,8 @@ final class LagWalkthroughSuites: E2ESuiteProvider {
             for _ in 0..<3 {
               try await ctx.env.ensureForeground(w)
               let before = windows.open.count
-              await E2EInput.press("n", modifiers: [.command, .option], in: w)
-              try await ctx.waitUntil("⌥⌘N opens a window", timeout: 6) { windows.open.count == before + 1 }
+              await E2EInput.press("n", modifiers: .command, in: w)
+              try await ctx.waitUntil("⌘N opens a window", timeout: 6) { windows.open.count == before + 1 }
               await ctx.sleep(1.5)
             }
             ctx.onCleanup { for other in windows.open where other !== app { other.window?.close() } }

@@ -1049,7 +1049,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
     // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
     items.append(.divider)
-    items.append(.button("Export all bookmarks…") { env.run(.exportShelves) })
+    items.append(.button("Export all bookmarks") { env.run(.exportShelves) })
     return items
   }
 

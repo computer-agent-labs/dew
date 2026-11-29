@@ -636,7 +636,7 @@ struct PagesAndLinksPreferencesView: View {
           .uiAnchor("settings.link-preview")
         // Variant B (2026-11-16): the button opens the rules in a sheet over Settings.
         // The row isn't greyed while Dew doesn't get the links, so its rules can still be seen, greyed.
-        LinkRulesRow(env: env, buttonTitle: "Set waypoints…") {
+        LinkRulesRow(env: env, buttonTitle: "Set waypoints") {
           sheets?.present(Self.waypointsSheet(env: env, editor: editor, draft: $ruleDraft, routes: routes) {
             sheets?.close()
             navigate(.general)

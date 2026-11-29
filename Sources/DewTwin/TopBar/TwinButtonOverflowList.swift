@@ -260,7 +260,7 @@ final class TwinButtonListRow: NSView {
 }
 
 /// The "…" of a place whose buttons don't all fit (`ButtonOverflowList`): the folded buttons one per row, each its icon,
-/// name and shortcut, dimmed while its command can't run; a click runs it and closes the list. "Customize Buttons…" at
+/// name and shortcut, dimmed while its command can't run; a click runs it and closes the list. "Customize Buttons" at
 /// the bottom, after a divider. In Dew's own popover (`DewPopover`), on Dew's own surface (the palette's background), in
 /// the window's light or dark. 260 pt wide, 6 pt in, rows 2 pt apart.
 ///
@@ -394,7 +394,7 @@ final class TwinButtonOverflowList: NSView, NSPopoverDelegate {
       }
     }
     if !editing {
-      let row = TwinButtonListRow(icon: .symbol("slider.horizontal.below.rectangle"), title: "Customize Buttons…")
+      let row = TwinButtonListRow(icon: .symbol("slider.horizontal.below.rectangle"), title: "Customize Buttons")
       row.setAccessibilityIdentifier("buttonOverflow.editButtons")
       E2EViewFramesTwin.tag(row, "buttonOverflow.editButtons")
       row.action = { [weak self] in

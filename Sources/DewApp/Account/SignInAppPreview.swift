@@ -300,8 +300,7 @@ struct PreviewWindow: View {
   private func titleBar(_ t: PreviewTheme) -> some View {
     ZStack(alignment: .topLeading) {
       HStack(spacing: Metrics.stoplightSpacing) {
-        ForEach([Color(red: 1, green: 77 / 255, blue: 112 / 255), Color(red: 1, green: 150 / 255, blue: 56 / 255),
-                 Color(red: 146 / 255, green: 114 / 255, blue: 1)], id: \.self) {
+        ForEach([BrandColor.raspberry, .mandarin, .fig].map { $0.color(dark: t.dark) }, id: \.self) {
           Circle().fill($0).frame(width: Metrics.stoplightSize, height: Metrics.stoplightSize)
         }
       }

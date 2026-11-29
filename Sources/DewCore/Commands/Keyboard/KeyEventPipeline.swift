@@ -109,7 +109,7 @@ public final class KeyEventPipeline {
         let key = ShortcutKey.fromTranslated(digit ?? keyCharacter ?? "_")
         let modifiers = flags.subtracting(env.overrideFlag)
         let shortcut = Shortcut(key, modifiers)
-        if env.shortcuts.refusal(shortcut) != nil {
+        if env.shortcuts.refusal(shortcut, for: recording.id) != nil {
           keyboard.recordingRefused = shortcut
           return consumed(event)
         }
@@ -212,6 +212,15 @@ public final class KeyEventPipeline {
         scheduleEscapeUnfocus(area: area, snapshot: snapshot)
       }
       return .passThrough
+    }
+
+    // 9a. Search from anywhere's keys close the window's Lazy Search they opened (the command toggles), though its field
+    // has the keyboard: a native field's keys go on to the menus, and no menu item has ⌥⌘N. Only keys with ⌘, as for
+    // the Workspaces sheet below.
+    if case .textField(true, _) = snapshot.responder, env.modals.modal?.isLazySearch == true, flags.contains(.command),
+       isShortcut(event, keys: keys, of: .searchFromAnyApp) {
+      if !event.isARepeat { env.run(.searchFromAnyApp, keyboardShortcut: true) }
+      return consumed(event)
     }
 
     // 9. Lazy Search field: only ⌥A (voice) and Space on an empty field (closes it) are shortcuts.

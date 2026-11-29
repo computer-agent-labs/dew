@@ -10,7 +10,7 @@ extension ExtensionsSystem {
 
 /// Extensions Manager: header (Back · Extensions ⓘ · +), info nudge, default password
 /// manager / ad blocker, then the three drop zones "Active everywhere" / "Active in <workspace>" / "Disabled" with
-/// draggable tiles, pin toggles and the tile context menu. "+" opens a menu: the Chrome Web Store, or Load unpacked….
+/// draggable tiles, pin toggles and the tile context menu. "+" opens a menu: the Chrome Web Store, or Load unpacked.
 /// With nothing installed, a line and the same two actions take the sections' place.
 struct ExtensionsManagerView: View {
   @Environment(Palette.self) private var palette: Palette?
@@ -106,7 +106,7 @@ struct ExtensionsManagerView: View {
       .button("Chrome Web Store", systemImage: "bag.fill") { system.openWebStore() },
       .divider,
       // A developer's option (2026-11-20): here, under the divider, and not on the empty panel.
-      .button("Load unpacked…", systemImage: "folder.fill") { system.loadUnpacked() },
+      .button("Load unpacked", systemImage: "folder.fill") { system.loadUnpacked() },
     ]
   }
 
@@ -127,7 +127,7 @@ struct ExtensionsManagerView: View {
     .e2eFrame("extensions.add")
   }
 
-  /// Nothing installed: a line and the Chrome Web Store, rather than three empty drop zones. Load unpacked… stays in "+".
+  /// Nothing installed: a line and the Chrome Web Store, rather than three empty drop zones. Load unpacked stays in "+".
   private var emptyState: some View {
     VStack(spacing: 12) {
       Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 30, weight: .semibold)).foregroundColor(.secondary.opacity(0.6))
@@ -514,7 +514,7 @@ struct ExtensionTileMenu: View {
     let enabled = scope != .disabled
     let global = scope == .global
     if info.needsPermissionApproval {
-      Button("Allow new permissions…") { system.reviewNewPermissions(info.id, activate: scope == .disabled) }
+      Button("Allow new permissions") { system.reviewNewPermissions(info.id, activate: scope == .disabled) }
       Divider()
     }
     if enabled {

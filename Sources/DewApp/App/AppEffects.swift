@@ -24,7 +24,7 @@ final class ModalPresenter {
     /// A site's passkey request with a phone or a security key (Chromium patch 0029).
     case passkey(any PasskeyRequest)
     case popup(any BrowserHandle, sourceTabID: UUID)
-    /// After an update, or What's New… in the app menu (`WhatsNewModalView`): what the update card shows
+    /// After an update, or What's New in the app menu (`WhatsNewModalView`): what the update card shows
     /// (`WhatsNewHistory.card(afterUpdateFrom:…)`, `menuCard`).
     case whatsNew(WhatsNewCard)
     /// "Claude Code wants to control github.com" (`AgentPermissions`): only the person answers it, never `dew`.
@@ -507,8 +507,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
                           sticky: toast.sticky, showsDismissButton: toast.sticky, action: action))
   }
 
-  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
-    app.undoStack.push(title: title, menuName: menuName, stackUndo: stack, undo: undo, cleanup: cleanup ?? {})
+  func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?) {
+    app.undoStack.push(title: title, menuName: menuName, stackUndo: stack, scope: scope, undo: undo, cleanup: cleanup ?? {})
   }
   var undoChangeCount: Int? { app.undoStack.changeCount }
   func removeLastUndo() { app.undoStack.removeLast() }
@@ -539,7 +540,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let id = workspace.id
     let profile = app.library.profile(of: workspace).name
     present(toast: ActionToast(title: "\(count) \("link".pluralize(count: count)) from \(profile)’s other workspaces could open here",
-                               subtitle: workspace.titleWithIcon(), icon: "arrow.triangle.branch", sticky: true, actionTitle: "Choose…",
+                               subtitle: workspace.titleWithIcon(), icon: "arrow.triangle.branch", sticky: true, actionTitle: "Choose",
                                action: { [weak app] in app?.commandSystem?.env.modals.present(.moveLinkRules(workspaceID: id)) }))
   }
 

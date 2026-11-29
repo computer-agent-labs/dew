@@ -79,7 +79,7 @@ final class TwinRootView: NSView {
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
   private let sidebarDivider: TwinSidebarDivider
-  /// "Customize Buttons…" (`ButtonEditing`): the pages' shields, the panel under the top bar and a dragged button.
+  /// "Customize Buttons" (`ButtonEditing`): the pages' shields, the panel under the top bar and a dragged button.
   private let buttonEditor: TwinButtonEditorLayer
   /// RootView's `WorkspaceSwitcherHUD`, over the sidebar's place while the sidebar is hidden.
   private let workspaceSwitcher: TwinWorkspaceSwitcherHUD
@@ -712,7 +712,7 @@ final class TwinRootView: NSView {
     let shadowMotion = peek != shadowPeek
       ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     shadowPeek = peek
-    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `CardShadows`); the
+    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `ShellCardShadows`); the
     // side card's own is in its host, under it (`SideCardHostView.showShadow`).
     step("cardShadow") { cardShadow.show([mainShadow], cutouts: sideShadow.map { [$0] } ?? [], animation: shadowMotion) }
     if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
@@ -745,7 +745,7 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
-    // "Customize Buttons…": the pages' shields and the panel, centred on the main card under the top bar.
+    // "Customize Buttons": the pages' shields and the panel, centred on the main card under the top bar.
     buttonEditor.frame = bounds
     buttonEditor.place(geo, sideLanded: sideLanded)
     // The HUD lays itself out in its own layout(): no nested layout inside Root's.

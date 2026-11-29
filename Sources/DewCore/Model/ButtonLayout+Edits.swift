@@ -1,9 +1,9 @@
 import Foundation
 
 /// `dew buttons` and Dew Agent's `buttons` tool: one change to the layout, by name, held to
-/// the layout's own rules (`place`, `remove`, `restore`), so the command line, Dew Agent and Customize Buttons… can't
+/// the layout's own rules (`place`, `remove`, `restore`), so the command line, Dew Agent and Customize Buttons can't
 /// disagree on what's allowed. The app resolves names (a command by its id or title, as `dew run` does) and applies the
-/// result as Customize Buttons… does, to the synced preference, with Undo.
+/// result as Customize Buttons does, to the synced preference, with Undo.
 public enum ButtonEdit: Equatable, Sendable {
   /// A button into a place (nil: a command's at the top bar's end, a built-in's back where it goes), after `after`
   /// (nil: at the end). A built-in that's hidden is shown there; a button already on another bar moves there (no place:

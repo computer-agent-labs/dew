@@ -23,6 +23,29 @@ final class LegacyStoreLocatorTests: XCTestCase {
     )
   }
 
+  /// The folder the Authorize panel asks for: the container `Data` that holds a store (release first), else the first
+  /// container there, else none.
+  func testDataDirectoryToRead() throws {
+    let fm = FileManager.default
+    let home = fm.temporaryDirectory.appendingPathComponent("legacy-locator-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: home) }
+    let locator = LegacyStoreLocator(homeDirectory: home)
+    let release = locator.containerDataDirectory(bundleID: LegacyStoreLocator.releaseBundleID)
+    let debug = locator.containerDataDirectory(bundleID: LegacyStoreLocator.debugBundleID)
+    XCTAssertNil(locator.dataDirectoryToRead(), "no SigmaOS here")
+    try fm.createDirectory(at: debug, withIntermediateDirectories: true)
+    try fm.createDirectory(at: release, withIntermediateDirectories: true)
+    XCTAssertEqual(locator.dataDirectoryToRead()?.path, release.path, "no store yet: the release container (its sign-in)")
+    let debugStore = locator.candidateStoreURLs()[1]
+    try fm.createDirectory(at: debugStore.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: debugStore)
+    XCTAssertEqual(locator.dataDirectoryToRead()?.path, debug.path, "the one holding a store")
+    let releaseStore = locator.candidateStoreURLs()[0]
+    try fm.createDirectory(at: releaseStore.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: releaseStore)
+    XCTAssertEqual(locator.dataDirectoryToRead()?.path, release.path, "release first")
+  }
+
   /// The copy must include the WAL: in WAL mode recent changes live only there until a checkpoint.
   func testCopyIncludesWALAndIsReadable() throws {
     let fixture = try LegacyStoreFixture(walMode: true)

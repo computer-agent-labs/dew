@@ -85,7 +85,7 @@ final class TwinPageSwitchCommit {
           shown.liveState.browserGeneration == generation,
           // Nor a leaving page with a load error: its pane trades the page for the error card as it's laid out, so the
           // early frame could show that card before the next page.
-          shown.liveState.loadState.error == nil else { return }
+          shown.liveState.loadError == nil else { return }
     SwitchCost.measure("switch.earlyCommit") {
       TwinUpdateCycle.shared.flush()
       window.layoutIfNeeded()

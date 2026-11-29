@@ -177,7 +177,7 @@ public enum DewSettings {
                kind: .choice(OverrideModifier.allCases.map(\.rawValue)),
                get: { $0.settings.settings.overrideModifier.rawValue },
                set: { env, value in env.settings.settings.overrideModifier = OverrideModifier(rawValue: value) ?? .function }),
-    .command("search-from-any-app", section: "Shortcuts", title: "Search from any app", \.searchFromAnyApp),
+    .command("search-from-any-app", section: "Shortcuts", title: "Search from anywhere", \.searchFromAnyApp),
     .command("same-key-for-focus-mode", section: "Shortcuts", title: "Enter and leave Focus mode with the same shortcut",
              \.mergeEnterAndExitFocusMode),
     .command("quit-protection", section: "Shortcuts", title: "Hold or double tap ⌘Q to quit", \.blockAccidentalQuitProtection, inverted: true),

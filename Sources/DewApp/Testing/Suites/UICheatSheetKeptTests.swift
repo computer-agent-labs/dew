@@ -39,7 +39,7 @@ extension UISuites {
       @MainActor func searchField() -> NSTextField? {
         var found: NSTextField?
         func walk(_ view: NSView) {
-          if found == nil, let field = view as? NSTextField, field.placeholderString == "Search Commands…" { found = field }
+          if found == nil, let field = view as? NSTextField, field.placeholderString == "Search Commands" { found = field }
           if found == nil { view.subviews.forEach(walk) }
         }
         if let root = w.contentView?.superview ?? w.contentView { walk(root) }
@@ -64,7 +64,7 @@ extension UISuites {
       /// What an assistive app finds of the cheat sheet: elements with its field's placeholder, its toggles' titles or its
       /// first section's title; and the whole tree's size.
       @MainActor func axRead() -> (cheatSheet: Int, elements: Int) {
-        let marks: Set<String> = ["Search Commands…", "Expert Mode", "Key Actions", "Side Page Shortcuts"]
+        let marks: Set<String> = ["Search Commands", "Expert Mode", "Key Actions", "Side Page Shortcuts"]
         var hits = 0, n = 0
         func string(_ e: AXUIElement, _ attribute: String) -> String? {
           var v: CFTypeRef?

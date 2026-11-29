@@ -351,9 +351,8 @@ final class TwinPreviewWindow: NSView {
   private var columnWidth: CGFloat { Self.columnWidth - dx }
   /// All workspaces' box in the sidebar's foot with the workspace row (`ClutterBoxGlyph`, closed).
   private let footBox = TwinClutterBoxGlyph()
-  private static let stoplights: [NSColor] = [NSColor(srgbRed: 1, green: 77 / 255, blue: 112 / 255, alpha: 1),
-                                              NSColor(srgbRed: 1, green: 150 / 255, blue: 56 / 255, alpha: 1),
-                                              NSColor(srgbRed: 146 / 255, green: 114 / 255, blue: 1, alpha: 1)]
+  /// The window's stoplights (`TrafficLightsView`): raspberry, mandarin and fig in the preview's appearance.
+  private static func stoplights(dark: Bool) -> [NSColor] { [BrandColor.raspberry, .mandarin, .fig].map { $0.nsColor(dark: dark) } }
   /// The page card in the window.
   static let pageFrame = CGRect(x: 316, y: 9, width: 556, height: 843)
 
@@ -674,7 +673,7 @@ final class TwinPreviewWindow: NSView {
     let size = Metrics.stoplightSize, gap = Metrics.stoplightSpacing
     let lights = d.group("lights", in: root, frame: CGRect(x: 15, y: 22, width: 3 * size + 2 * gap, height: size))
     targets.append((part: .previewStoplights, layer: lights))
-    for (i, color) in Self.stoplights.enumerated() {
+    for (i, color) in Self.stoplights(dark: t.dark).enumerated() {
       let rect = CGRect(x: CGFloat(i) * (size + gap), y: 0, width: size, height: size)
       d.shape("lights.\(i)", in: lights, frame: rect, path: CGPath(ellipseIn: CGRect(origin: .zero, size: rect.size), transform: nil), fill: color)
     }

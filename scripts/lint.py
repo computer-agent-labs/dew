@@ -69,12 +69,17 @@
    `withAnimationWrapper` block: on macOS 26 a hosting view in the window that watches the panel's state made SwiftUI
    flush the root's waiting update inside the change, and the root missed it (⌘→ every half second left the window
    open). The root's own animation for the panel's width moves it. Tests are skipped.
-13. The shortcut style is Modern or Classic, never Traditional, its old name. No .swift, .json or .md under
-   Sources says
-   "traditional", in any case, code and comments alike, but where it means something else (the language "Chinese
-   (Traditional)") or keeps the old name on purpose: a line saying `Old name:` (or a .swift line under comment lines
-   that do), such as the style's saved value and the words search still finds it by, and a Help page's or guide's
-   `keywords` line.
+13. The shortcut style is Modern or Classic, never Traditional, its old name, anywhere in the app. No .swift, .json
+   or .md under Sources says "traditional", in any case, code and comments alike, but where it means something else
+   (the language "Chinese (Traditional)") or keeps the old name on purpose: a line saying `Old name:` (or a .swift
+   line under comment lines that do), such as the style's saved value and the words search still finds it by, and a
+   Help page's or guide's `keywords` line.
+14. No label ends in "…". A button, menu item, picker choice,
+    command, toast action, field placeholder or tooltip whose title is a string literal doesn't end in "…" or "...":
+    `Button("Export")`, not `Button("Export…")`. A status line that means "in progress" ("Downloading…") is not a label:
+    it goes through `Text`, a toast's title or a ternary (`sending ? "Sending…" : "Send"`), which this rule doesn't read.
+    Two kinds keep it: words the person finishes, a question's start ("How do I…"), and a list that goes on
+    ("Search by website, username, label…").
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
@@ -270,6 +275,26 @@ def harness_import(rel, lines):
              "a harness file sees the app through `#if DEW_HARNESS_BUNDLE` / `@testable import Dew` / `#endif`, above "
              "its other imports: Debug compiles the harness as a module of its own (DewHarness)")]
 
+# 14. Labels: a literal right after one of these is the control's own title.
+LABEL_START = re.compile("|".join([
+    r'\b(Button|Label|Menu|TextField|SecureField|Toggle|Picker|SettingsButton|DewChoice)\(\s*"',
+    r'\.(button|menu)\(\s*"',
+    r'\b(NSMenuItem|CommandRow|ModalOption|ModalButton|ContentModalButton|ContextMenuAction)\((id: "[^"]*", )?title: "',
+    r'\baddItem\(withTitle: "', r'\b(actionTitle|buttonTitle|placeholder): "', r'\b[dD]ewToolTip\(\s*"',
+    r'\brow\(.*?\btitle: "',
+    # The AppKit app's: its buttons and options (`TextButton`, `TwinModalOption`, …), Settings' `.button(title:)` and
+    # `TwinSettingsButton.make`, a suggestion list's rows, and a field's placeholder.
+    r'\b\w+(Button|Option)\((id: "[^"]*", )?title: "', r'\.(button|make)\((app: \w+, )?title: "',
+    r'\.Row\(icon: "[^"]*", title: "', r'\bslimButton\(\s*"', r'\bplaceholderString = "',
+]))
+TRAILING_DOTS = ("…", "...")
+# 14. ...unless the "…" means "you finish it" (a question's start) or "and so on" (a list, with a comma).
+SENTENCE_START = re.compile(r"^(How|What|Why|Where|When|Who|Which|Can|Should|Is|Are|Do|Does|A way to)\b")
+
+
+def keeps_dots(text):
+    """A label whose "…" isn't a dialog's: a question the person finishes, or a list that goes on."""
+    return bool(SENTENCE_START.match(text)) or "," in text
 
 def swift_files(sources):
     """Every .swift file under `sources` (hidden folders too, symlinked folders not followed), as paths from it."""
@@ -446,6 +471,51 @@ def harness_depth(rel):
     return []
 
 
+def string_from(code, start):
+    """The literal whose text starts at `start` (just past its opening quote), up to its closing quote: `\\(…)`
+    interpolations, with their own strings, are read through. None when the line ends first (a multi-line literal)."""
+    i, depth = start, 0
+    while i < len(code):
+        c = code[i]
+        if c == "\\":
+            if depth == 0 and code.startswith("\\(", i):
+                depth, i = 1, i + 2
+                continue
+            i += 2
+            continue
+        if depth:
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            elif c == '"':
+                end = code.find('"', i + 1)
+                if end < 0:
+                    return None
+                i = end
+        elif c == '"':
+            return code[start:i]
+        i += 1
+    return None
+
+
+def label_dots(rel, lines):
+    """A control's title literal that ends in "…" or "..."."""
+    found = []
+    for i, line in enumerate(lines):
+        code = code_of(line)
+        if code.strip(WHITESPACES).startswith("//"):
+            continue
+        for m in LABEL_START.finditer(code):
+            text = string_from(code, m.end())
+            if text is not None and text.endswith(TRAILING_DOTS) and not keeps_dots(text):
+                found.append((rel, i + 1, line.strip(WHITESPACES), 'a label ending in "…": drop it; a status line '
+                              'that means "in progress" goes through `Text` '
+                              "or a toast's title instead"))
+                break
+    return found
+
+
 # 12. The right panel opens and closes outside an animated transaction.
 ANIMATED_BLOCK = re.compile(r"\bwith(AppAnimation|Animation|AnimationWrapper)\s*[({]")
 PANEL_WRITE = re.compile(r"rightPanel\s*\.\s*(showing\s*=(?!=)|toggleShowing\(|toggleSideView\(|showExtensionSidePanel\(|"
@@ -523,6 +593,7 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS):
         findings += animated_panel_writes(rel, lines)
         findings += glass_cuts(rel, lines)
         findings += old_style_name(rel, lines)
+        findings += label_dots(rel, lines)
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -590,7 +661,7 @@ def main(argv=None):
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
-                                                 "never called Traditional).")
+                                                 "never called Traditional, no label ending in an ellipsis).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)

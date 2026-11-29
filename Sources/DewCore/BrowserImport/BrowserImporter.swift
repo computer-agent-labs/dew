@@ -80,6 +80,11 @@ public struct BrowserImporter: Sendable {
         payload.failures[type] = .unreadable(String(describing: error))
       }
     }
+    // The pages' site icons, so they show before each page is visited: best effort, capped in time and size
+    // (`PageIconReader`); nothing found leaves the import as it is.
+    if !isCancelled(), let profile, let source = PageIconReader.source(for: browser) {
+      payload.pageIcons = PageIconReader.read(source, profile: profile.directory, pages: PageIconReader.pages(of: payload))
+    }
     return payload
   }
 

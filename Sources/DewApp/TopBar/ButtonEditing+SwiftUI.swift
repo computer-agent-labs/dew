@@ -82,7 +82,7 @@ private struct EditableButton: ViewModifier {
       .contextMenu {
         Button(item.isSpace ? "Remove Space" : "Remove Button") { remove() }
         Divider()
-        Button("Customize Buttons…") { app.customizeButtons() }
+        Button("Customize Buttons") { app.customizeButtons() }
       }
       .accessibilityActions {
         if isEditing {
@@ -293,7 +293,7 @@ struct ButtonEditingShield: View {
 
 // MARK: - The panel under the top bar
 
-/// "Customize Buttons…"'s panel: what to drag in (Shown when needed, Hidden, a search for any command and the command bar's
+/// "Customize Buttons"'s panel: what to drag in (Shown when needed, Hidden, a search for any command and the command bar's
 /// own list and filter), Reset to default and Done.
 struct ButtonEditorPanel: View {
   @Environment(AppState.self) private var app

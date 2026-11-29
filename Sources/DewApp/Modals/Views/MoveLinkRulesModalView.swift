@@ -10,6 +10,9 @@ struct MoveLinkRulesModalView: View {
   let workspaceID: UUID
   @Environment(\.commandEnvironment) private var env
   @State private var ticked: Set<UUID>?
+  /// The list's own height, so it's as tall as its rows up to 280 pt (a scroll view takes all it's offered: with few
+  /// rules or none the card was ~280 pt of blank).
+  @State private var listHeight: CGFloat?
 
   var body: some View {
     let workspace = app.library.workspace(withID: workspaceID)
@@ -21,22 +24,32 @@ struct MoveLinkRulesModalView: View {
       title: "Move links to \(title)?", icon: .symbol("arrow.triangle.branch"),
       text: "These links open in \(profile)’s other workspaces. Tick the ones that should open here.",
       buttons: [
+        // Always the main action: with nothing ticked it's off (dimmed, no ⏎), never a second cancel beside Not now.
         ModalButton(title: picked.isEmpty ? "Move" : "Move \(picked.count) \("link".pluralize(count: picked.count))",
-                    style: picked.isEmpty ? .cancelAction : .mainAction) { [env] in
-          if let workspace, !picked.isEmpty { app.actions.moveLinkRules(picked, to: workspace) }
+                    style: .mainAction, isEnabled: !picked.isEmpty) { [env] in
+          guard let workspace, !picked.isEmpty else { return }
+          app.actions.moveLinkRules(picked, to: workspace)
           env?.modals.dismiss()
         },
         ModalButton(title: "Not now", style: .cancelAction) { [env] in env?.modals.dismiss() },
       ],
       style: .wide
     ) {
-      ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
-          ForEach(groups) { group in groupRows(group, picked: picked) }
+      if groups.isEmpty {
+        Text("No links to move right now.")
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        ScrollView {
+          VStack(alignment: .leading, spacing: 10) {
+            ForEach(groups) { group in groupRows(group, picked: picked) }
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // At most its rows' height (and 280), and less in a short window, so Move and Not now stay on screen.
+        .frame(maxHeight: listHeight.map { min(280, $0) } ?? 280)
       }
-      .frame(maxHeight: 280)
     }
   }
 

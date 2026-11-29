@@ -83,14 +83,14 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
 
   public var placeholder: String {
     switch self {
-    case .ai: return "Start typing…"
-    case .agents: return "Search agents…"
-    case .askDew: return "Ask about this page…"
-    case .agent(_, let name): return "Reply to \(name)…"
-    case .app(_, let name): return "Go to a place in \(name)…"
+    case .ai: return "Start typing"
+    case .agents: return "Search agents"
+    case .askDew: return "Ask about this page"
+    case .agent(_, let name): return "Reply to \(name)"
+    case .app(_, let name): return "Go to a place in \(name)"
     case .history: return "Search history"
-    case .command, .commandCategory: return "Search commands…"
-    case .bookmarks: return "Search bookmarks…"  // the chip says which shelf or folder
+    case .command, .commandCategory: return "Search commands"
+    case .bookmarks: return "Search bookmarks"  // the chip says which shelf or folder
     default: return ""
     }
   }

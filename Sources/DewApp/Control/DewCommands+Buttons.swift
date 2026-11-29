@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// `dew buttons`: lists the buttons in the top bar, the title pill and the sidebar's
-/// row, and adds, hides, shows, moves or resets them as Customize Buttons… does: the same synced layout
+/// row, and adds, hides, shows, moves or resets them as Customize Buttons does: the same synced layout
 /// (`Preferences.buttonLayout`), held to its rules (`ButtonLayout.applying`), each change with a toast and its Undo (⌘Z).
 /// A change is the person's: refused through `dew mcp` (`personOnlyVerbs`), except Dew Agent's after its card
 /// (`buttonsAllowedOnCard`).
@@ -75,7 +75,7 @@ extension DewCommands {
 
   /// Whether a button on a bar is drawn now: a built-in by its rule (downloads while there are some), a command when it
   /// can run here. Back and forward (once a page has history) and reload (the pointer on the title bar) are the title
-  /// pill's own: "when needed", as Customize Buttons… lists them.
+  /// pill's own: "when needed", as Customize Buttons lists them.
   static func showsNow(_ item: ButtonLayout.Item, app: AppState) -> Bool {
     switch item {
     case .builtIn(.backForward), .builtIn(.reload): return false
@@ -85,14 +85,15 @@ extension DewCommands {
     }
   }
 
-  /// The new layout, as Customize Buttons… sets it (synced), with a toast whose Undo (⌘Z too) puts back what was there,
+  /// The new layout, as Customize Buttons sets it (synced), with a toast whose Undo (⌘Z too) puts back what was there,
   /// while nothing else changed it since.
   static func applyButtons(_ layout: ButtonLayout, summary: String, app: AppState) {
     let before = app.preferences.buttonLayout
     app.preferences.buttonLayout = layout
     // Dew Agent's change, after its card: the chat's step carries the Undo, so no second one here.
     guard !buttonsAllowedOnCard else { return }
-    app.effects.registerUndo(title: summary, menuName: "Button Change", stack: false, undo: { [weak app] in
+    // The top bar's buttons only.
+    app.effects.registerUndo(title: summary, menuName: "Button Change", stack: false, scope: .none, undo: { [weak app] in
       guard let app, app.preferences.buttonLayout == layout else { return }
       app.preferences.buttonLayout = before
     }, cleanup: nil)
@@ -101,7 +102,7 @@ extension DewCommands {
 
   /// A button by name: a built-in ("downloads", "Side page"), "space", or a command (its id or title, as `dew run` takes
   /// it); a built-in's own command (Lazy Search, copy link…) is that built-in. `adding`: a command must be one that can be
-  /// a button here (the command bar offers it, as Customize Buttons…'s search does).
+  /// a button here (the command bar offers it, as Customize Buttons's search does).
   func buttonItem(_ text: String, adding: Bool = false) throws -> ButtonLayout.Item {
     let trimmed = text.trimmingCharacters(in: .whitespaces)
     if trimmed.lowercased() == "space" { return .newSpace }

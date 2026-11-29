@@ -348,6 +348,37 @@ class LintTests(unittest.TestCase):
         self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nkeywords: keys traditional modern\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
 
+    # 14. Labels.
+
+    def test_a_label_ending_in_an_ellipsis_fails(self):
+        for code in ('Button("Export…") { export() }', 'Label("Move to...", systemImage: "arrow")',
+                     'items += [.button("New Profile…") { make() }]', 'NSMenuItem(title: "Find…", action: nil, keyEquivalent: "")',
+                     'submenu.addItem(withTitle: "Import…", action: nil, keyEquivalent: "")',
+                     'CommandRow(title: "Add applet…", subtitle: "Pin a web app")', 'toast(actionTitle: "Review…")',
+                     'TextField("Search \\(name)…", text: $q)', 'Button("Settings for \\(host ?? "this website")…") {}',
+                     'row(index: 1, icon: "key", title: "More Passwords…", subtitle: "x")', '.dewToolTip("Ask about a folder…")',
+                     'ContextMenuAction(id: "a", title: "Ask…")', 'LinkRulesRow(buttonTitle: "Set waypoints…") {}',
+                     # The AppKit app's.
+                     'let more = TextButton(title: "View more…", style: .link)', 'TwinModalOption(title: "Add a card…", subtitle: "x")',
+                     'control: .button(title: "Export…", prominent: false, id: "x") {}', 'TwinSettingsButton.make(app: app, title: "Add Folder…", id: "x") {}',
+                     'rows.append(TwinSuggestionList.Row(icon: "key", title: "More Passwords…", subtitle: "x"))',
+                     'slimButton("\\(blocker.title)…", color: c, id: "x")', 'field.placeholderString = "Workspace…"'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_a_status_line_or_a_label_without_one_is_fine(self):
+        for code in ('Button("Export") { export() }', 'Text("Downloading…")', 'Toast(title: "Downloading…", text: name)',
+                     'Button(sending ? "Sending…" : "Send") { send() }', 'Button("Settings for \\(host ?? "x…")") {}',
+                     'Button("…and more") {}', '// Button("Export…") in a comment', 'Button("Open") {}  // was "Open…"',
+                     # The two kinds that keep it: a question the person finishes, a list that goes on.
+                     'CommandRow(title: "How do I…", subtitle: "ask Dew")', 'TextField("A way to…", text: $t)',
+                     'PrefSearchField(placeholder: "Search by website, username, label…", text: $q)',
+                     'row(index: 2, icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: nil)',
+                     # The AppKit app's status lines: a Settings row's title, a button's title while it waits.
+                     'rows.append(TwinSettings.Row(title: "Looking for agents…"))', 'TextButton(title: waiting ? "Reading…" : "Send")'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")

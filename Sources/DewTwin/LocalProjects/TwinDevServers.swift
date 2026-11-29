@@ -349,7 +349,7 @@ final class TwinDevServerDrawerLayer: NSView {
   private func read() -> Shown {
     guard let tab, tab.liveState.miniWindowID == nil, app.localProjects.servers.drawers.contains(tab.id),
           let run = app.localProjects.serverRun(for: tab.url) else { return Shown() }
-    var starting = tab.liveState.loadState.error != nil
+    var starting = tab.liveState.loadError != nil
     if case .notRunning? = app.localProjects.state(for: tab.url)?.state { starting = true }
     return Shown(runID: run.id, phase: run.phase, starting: starting)
   }
