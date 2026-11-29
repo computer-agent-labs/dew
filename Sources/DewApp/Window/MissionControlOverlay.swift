@@ -501,7 +501,7 @@ final class MissionControlOverlayView: NSView {
   func fadeIn() {
     fadingOut = false
     setBlur(true)
-    fade(to: 1, duration: Motion.duration(0.15))  // today's: at the app's length
+    fade(to: 1, duration: Motion.duration(0.15))  // at the app's length
   }
 
   func fadeOutAndRemove(animated: Bool) {

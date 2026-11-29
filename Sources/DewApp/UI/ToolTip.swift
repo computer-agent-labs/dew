@@ -429,7 +429,7 @@ final class ToolTip: NSResponder {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
-    fade.duration = Motion.duration(0.12)  // today's ToolTipWindow: at the app's length
+    fade.duration = Motion.duration(0.12)  // at the app's length
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     layer.add(fade, forKey: "dew.toolTip.fadeIn")
   }

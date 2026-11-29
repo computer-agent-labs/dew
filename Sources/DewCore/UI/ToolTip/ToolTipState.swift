@@ -116,7 +116,7 @@ public final class ToolTipState {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = 0
-    fade.duration = Motion.duration(0.1)  // today's DewToolTipCenter: at the app's length
+    fade.duration = Motion.duration(0.1)  // `DewToolTipCenter`'s fade, at the app's length
     // `NSAnimationContext`'s default timing.
     fade.timingFunction = CAMediaTimingFunction(name: .default)
     view.alphaValue = 0

@@ -99,11 +99,11 @@ extension UISuites {
     }
 
     // A pointer resting where the stack comes up: on the card, the stack takes it as hovered as the card comes up under
-    // it (today's too: hover at 0.02 s, a test Mac, 26 Nov), and the toast stays until the pointer moves off; just off the
-    // card (above it, where Clear all comes after a hover, or beside it) it isn't on the stack, and the toast goes 1.5 s
-    // after it came. Foreground: the real pointer stays put while the stack comes up under it (a background run's pointer
-    // only moves).
-    s.test("toast life: with the pointer resting where the stack comes up the toast goes as today's (on the card it waits for the pointer to move off)",
+    // it (hover at 0.02 s, a test Mac, 26 Nov), and the toast stays until the pointer moves off; just off the card
+    // (above it, where Clear all comes after a hover, or beside it) it isn't on the stack, and the toast goes 1.5 s
+    // after it came. Foreground: the real pointer stays put while the stack comes up under it (a background run's
+    // pointer only moves).
+    s.test("toast life: with the pointer resting where the stack comes up the toast goes 1.5 s after it came (on the card it waits for the pointer to move off)",
            timeout: 120, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -170,15 +170,14 @@ extension UISuites {
       await E2EInput.hover(to: away, in: w)
     }
 
-    // The card comes up as today's: from just below the window on the 0.55-damped spring, settling at the same time after
-    // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later),
-    // and goes back down to just below it. Where its slide starts and ends as set (`toastSlide`: today's spring's from and
-    // to, the app's clip frames), its offset from where it rests every ~4 ms from `removeTab` (`toastCardOffset`: what's
-    // drawn, the layers' presentation, against the card's frame), and the stack's shadows cast while it moves
-    // (`toastShadowsCast`), on the glass frame (macOS 26 on: the cards cast their own) and the solid one (full screen: the
-    // stack casts three). The main window's toast layer's: with `DEW_TOASTS_IN_ROOT=1` the root's stack moves by its own
-    // height (`.move(edge: .bottom)`).
-    s.test("toast entrance: the Mark as done card comes up from just below the window and settles as today's, and goes back down as far",
+    // The card comes up from just below the window on the 0.55-damped spring, settling when the spring does (measured
+    // on an M2: the card changed ~33 ms sooner but was still ~32–43 ms late), and goes back down to just
+    // below it. Where its slide starts and ends as set (`toastSlide`: the clip frames), its offset from where it rests
+    // every ~4 ms from `removeTab` (`toastCardOffset`: what's drawn, the layers' presentation, against the card's
+    // frame), and the stack's shadows cast while it moves (`toastShadowsCast`), on the glass frame (macOS 26 on: the
+    // cards cast their own) and the solid one (full screen: the stack casts three). The main window's toast layer's:
+    // with `DEW_TOASTS_IN_ROOT=1` the root's stack moves by its own height (`.move(edge: .bottom)`).
+    s.test("toast entrance: the Mark as done card comes up from just below the window and settles within its spring's envelope, and goes back down as far",
            timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
       if AppState.toastsInRoot { try ctx.skip("DEW_TOASTS_IN_ROOT=1: no toast layer, the root's stack moves by its own height") }
       let (d, w) = try await ctx.shell()
@@ -207,8 +206,8 @@ extension UISuites {
         ctx.expect(entrance.drawn > 0.5 && entrance.drawn <= entrance.travel + 1, "\(name): it's drawn coming up from there", detail)
         // Its motion within the 0.55 spring's envelope from that travel, with a 50 ms margin for the ~4 ms main-actor
         // samples and a missed frame at its start.
-        ctx.expect(entrance.still - entrance.moved <= motion + 0.05, "\(name): it settles as soon after it starts as today's", detail)
-        // Today's stack casts its shadows as it moves (`.shadow`s of what it draws); none appear only once it rests.
+        ctx.expect(entrance.still - entrance.moved <= motion + 0.05, "\(name): it settles within its spring's envelope", detail)
+        // The stack casts its shadows as it moves; none appear only once it rests.
         ctx.expect(entrance.moving > 0 && entrance.shadowless == 0, "\(name): its shadows come up with it", detail)
         // Its way out: the layer slides from where it rests to its card's top `clipMargin` below the window
         // (`animateSlideOut`, from its last rects).

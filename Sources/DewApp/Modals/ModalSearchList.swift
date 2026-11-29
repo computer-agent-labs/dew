@@ -403,7 +403,7 @@ final class ModalSearchList: NSView {
         let slide = CABasicAnimation(keyPath: "transform.translation.x")
         slide.fromValue = done.intrinsicContentSize.width + 10
         slide.toValue = 0
-        slide.duration = Motion.duration(0.1)  // today's through animationWrapper: at the app's length
+        slide.duration = Motion.duration(0.1)  // at the app's length
         slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
         layer.add(slide, forKey: "dew.done")
       }
@@ -1344,7 +1344,7 @@ final class Spinner: NSView {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1
-    fade.duration = Motion.duration(0.3)  // today's through animationWrapper: at the app's length
+    fade.duration = Motion.duration(0.3)  // at the app's length
     fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
     fade.fillMode = .backwards
     layer.add(fade, forKey: "dew.spinner.fadeIn")

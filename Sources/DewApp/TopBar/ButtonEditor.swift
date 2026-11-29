@@ -232,7 +232,7 @@ final class ButtonEditorLayer: NSView {
         made.material = .popover
         made.blendingMode = .withinWindow
         made.state = .active
-        made.ownMaterial = .regular   // today's `.regularMaterial` here
+        made.ownMaterial = .regular   // the regular material
         made.autoresizingMask = [.width, .height]
         chip.addSubview(made, positioned: .below, relativeTo: glyphHolder)
         material = made

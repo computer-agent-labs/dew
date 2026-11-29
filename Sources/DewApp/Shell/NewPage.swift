@@ -126,8 +126,8 @@ final class NewPage: NSView {
   /// reached (1-2 levels off all over: no dither).
   private let gradient: CALayer = GradientPath.chosen == .renderbox ? SwiftUIGradient.layer() ?? StillLayer() : StillLayer()
   private var drawsWithRenderBox: Bool { !(gradient is StillLayer) }
-  /// Today's Canvas bytes: through RenderBox, or the public route's own shader.
-  private var drawsTodaysBytes: Bool { drawsWithRenderBox || GradientPath.chosen == .public }
+  /// The `Canvas` fill's exact bytes: through RenderBox, or the public route's own shader.
+  private var drawsExactGradient: Bool { drawsWithRenderBox || GradientPath.chosen == .public }
   /// The dithered picture (`look.picture`), over the gradient's layer while the look has one: nearest-neighbour both ways
   /// (`.interpolation(.none)`), aspect fill in the box the backdrop reaches, its edges on device pixels (`filledFrame`).
   private let picture = StillLayer()
@@ -467,7 +467,7 @@ final class NewPage: NSView {
     guard size.width > 0, size.height > 0 else { return }
     let look = self.look
     let scale = window?.backingScaleFactor ?? 2
-    let reach = drawsTodaysBytes ? reachUp : 0
+    let reach = drawsExactGradient ? reachUp : 0
     if let drawn, drawn.look == look, drawn.size == size, drawn.scale == scale, drawn.reach == reach { return }
     if let art = look.picture {
       // The picture, nearest-neighbour and aspect-filled, in the box the backdrop reaches: up past the card as the

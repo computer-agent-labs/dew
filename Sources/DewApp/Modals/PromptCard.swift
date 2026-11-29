@@ -731,7 +731,7 @@ final class PromptCard: NSView {
         if !isEnabled, pressed { setPressed(false) }
         needsLayout = true
         Pointer.refresh(self)
-        setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
+        setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed
       }
     }
     /// A disabled look (0.5): each part fades on its own, the fill (a layer at that opacity) and the title, glyph and

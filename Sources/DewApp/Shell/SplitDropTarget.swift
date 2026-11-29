@@ -181,7 +181,7 @@ enum FadingDropTargetView {
   static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
     fadeCount += 1
-    let duration = Motion.duration(duration)  // today's FadingDropTargetView: at the app's length
+    let duration = Motion.duration(duration)  // at the app's length
     lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from

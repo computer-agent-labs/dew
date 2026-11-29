@@ -115,8 +115,8 @@ final class FrameBackground: NSView {
         glass?.removeFromSuperview()
         fill.removeFromSuperview()
         let glassView = GlassView()
-        glassView.overDesktop = true   // the frame sits right on the desktop (today's RootView)
-        glassView.clipsContent = false   // today's fill and accent aren't cut to the glass's shape
+        glassView.overDesktop = true   // the frame sits right on the desktop
+        glassView.clipsContent = false   // the fill and accent aren't cut to the glass's shape
         glassContent.addSubview(fill)
         glassView.contentView = glassContent
         addSubview(glassView, positioned: .above, relativeTo: focusGlassView)

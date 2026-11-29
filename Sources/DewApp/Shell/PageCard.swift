@@ -1638,7 +1638,7 @@ final class PoppedOutPlaceholder: NSView {
   private func setHovering(_ on: Bool) {
     hovering = on
     let fade = CATransition()
-    fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.3) : 0  // today's through the policy
+    fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.3) : 0  // through the app's animation policy
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer?.add(fade, forKey: "dew.hover")
     pulse(on)

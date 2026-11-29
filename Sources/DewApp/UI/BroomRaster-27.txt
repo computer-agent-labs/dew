@@ -1,4 +1,4 @@
-# BroomRaster: SwiftUI's on-screen raster of today's template SVG images (their layer's contents)
+# BroomRaster: SwiftUI's on-screen raster of the template SVG images (their layer's contents)
 # macOS 27.0.0 (26A428), screen 2.0x
 # asset	points	scale	width	height	coverage (rows from the top, raw deflate, base64)
 tidy.broom	15.0	1.0	15	15	Y2CAAUkRBmRwdjYyT+d/GDK38wMHEo/pCYpa5/92cLaaH+vCB4xwbtf/Nz/nwXn8s2qX//h/KwTCY5v4//+NqfU7UyBcnx//geDvdqjadf/B4ASUq1S//wWQuwVuFq/BouP/VzEgACN7qj6IBgA=

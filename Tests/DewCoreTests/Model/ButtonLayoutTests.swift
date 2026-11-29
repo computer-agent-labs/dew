@@ -22,7 +22,7 @@ final class ButtonLayoutTests: XCTestCase {
 
   // MARK: Migration from the fixed buttons
 
-  func testNothingStoredIsTodaysButtons() {
+  func testNothingStoredIsTheStandardLayout() {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(prefs.buttonLayout, .standard)
     XCTAssertEqual(prefs.buttonLayout.topBar, [.builtIn(.focusMode), .builtIn(.downloads), .builtIn(.splitScreen)],
@@ -34,7 +34,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.buttonLayout), "reading doesn't store anything")
   }
 
-  func testNotALayoutIsTodaysButtons() {
+  func testNotALayoutIsTheStandardLayout() {
     defaults.set("focusMode", forKey: Preferences.Keys.buttonLayout)
     XCTAssertEqual(Preferences(defaults: defaults).buttonLayout, .standard)
     defaults.set(["topBar": ["dewAgent"]], forKey: Preferences.Keys.buttonLayout)

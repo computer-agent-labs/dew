@@ -125,7 +125,7 @@ extension UISuites {
         p.cardFrame().map { abs($0.height - NowPlayingCard.restHeight) < 0.5 } == true
       }
       if !UISuites.nowPlayingTitleSampled {
-        ctx.log("today's app: the title row is SwiftUI's; the frames are the check")
+        ctx.log("the title row isn't sampled; the frames are the check")
       } else {
         for (what, list) in [("opening", growing), ("closing", samples)] {
           let off = list.map { abs($0.offFromTop) }.max() ?? 0, faded = list.map(\.opacity).min() ?? 1

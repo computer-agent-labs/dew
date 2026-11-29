@@ -1440,7 +1440,7 @@ final class PopupStack: NSView {
         let animation = CABasicAnimation(keyPath: keyPath)
         animation.fromValue = from
         animation.toValue = keyPath == "opacity" ? 1.0 : 0.0
-        animation.duration = Motion.duration(0.5)  // today's through the policy: at the app's length
+        animation.duration = Motion.duration(0.5)  // through the policy: at the app's length
         animation.timingFunction = ease
         layer.add(animation, forKey: "dew.popup.bar.\(keyPath)")
       }

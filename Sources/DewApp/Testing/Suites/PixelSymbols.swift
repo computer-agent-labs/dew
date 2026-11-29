@@ -16,11 +16,11 @@ extension PixelSymbols {
     return probes.map { name, size, weight in
       let appKit = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: size, weight: weight, scale: .medium))
-      let twin = SymbolImages.image(name, pointSize: size, weight: weight, color: .labelColor, appearance: NSAppearance(named: .aqua)!,
-                                   scale: scale)
+      let images = SymbolImages.image(name, pointSize: size, weight: weight, color: .labelColor, appearance: NSAppearance(named: .aqua)!,
+                                     scale: scale)
       let placed = appKit.flatMap { SymbolOutlines.placed(name, pointSize: size, weight: weight, symbol: $0, scale: scale) }
       return "\(name) \(Int(size))\(weight == .regular ? "" : " \(weight.rawValue)"): appKit \(appKit.map { "\($0.size)" } ?? "none")"
-        + " twin \(twin.map { "\($0.size) outline \($0.outline != nil)" } ?? "none") placed \(placed.map { "\($0.size.map { "\($0)" } ?? "-") shape \($0.isShape)" } ?? "nil")"
+        + " images \(images.map { "\($0.size) outline \($0.outline != nil)" } ?? "none") placed \(placed.map { "\($0.size.map { "\($0)" } ?? "-") shape \($0.isShape)" } ?? "nil")"
     }.joined(separator: "; ")
   }
 

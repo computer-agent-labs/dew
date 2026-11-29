@@ -40,7 +40,7 @@ import DewCore
 final class AXDumpSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axdump", explicitOnly: true) { s in
-      s.summary = "The window's accessibility tree in five states, written to the artifacts (no checks): today's app vs the app"
+      s.summary = "The window's accessibility tree in five states, written to the artifacts (no checks)"
       s.test("accessibility tree: docked, slid away, command bar, Settings, long list", timeout: 300,
              requires: [.shellDriver, .fixtures]) { ctx in
         try await AXDumpRun(ctx).run()

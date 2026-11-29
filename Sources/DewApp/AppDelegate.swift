@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private func completeDidFinishLaunching() {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
-    MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    MaxGlass.log(MaxGlass.arm)   // the glass's arm, for every perf result (MaxGlass.swift)
     #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product has neither
     if MaxGlass.strict, MaxGlass.mode == .own, !MaxGlass.isSupported {
       MaxGlass.log("VOID: our glass was asked for, and this macOS draws our flat colour (unsupported)")

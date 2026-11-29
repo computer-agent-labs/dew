@@ -1028,7 +1028,8 @@ enum GeneralPreferences {
         ]),
       ] : [])
     }
-    // Opened for the switch (`settingsScrollTarget`, today's `SettingsScrollMark`): the page opens at Developer.
+    built = page
+    // Opened for the switch (`settingsScrollTarget`): the page opens at Developer.
     if env.settingsScrollTarget == "settings.developer-mode" {
       page.opensScrolledTo = ("Developer", { env.settingsScrollTarget = nil })
     }

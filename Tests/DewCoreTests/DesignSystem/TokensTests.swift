@@ -75,7 +75,7 @@ final class MotionTests: XCTestCase {
     }
   }
 
-  func testReduceMotionKeepsTodaysLengths() {
+  func testReduceMotionKeepsUnscaledLengths() {
     withMotion(reduce: true) {
       XCTAssertEqual(Motion.effectiveFactor, 1)
       XCTAssertEqual(AnimationPolicy.enabled(.fastSnap), .fastSnap)
@@ -114,12 +114,12 @@ final class MotionTests: XCTestCase {
       prefs.developerMode = false
       DeveloperSpeed.applyMotionFactors(prefs)
       XCTAssertEqual(Motion.developerFactor, 1, "developer mode off: Normal")
-      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "Normal is today's app")
-      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3), "Normal is today's app")
+      XCTAssertEqual(Motion.duration(0.2), 0.15, accuracy: 1e-12, "Normal is unscaled")
+      XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), Animation.slowSmooth.speed(4.0 / 3), "Normal is unscaled")
     }
   }
 
-  func testFactorOneIsTodaysApp() {
+  func testFactorOneIsUnscaled() {
     withMotion(factor: 1) {
       XCTAssertEqual(AnimationPolicy.enabled(.slowSmooth), .slowSmooth)
       XCTAssertEqual(Motion.slowSmooth, .slowSmooth)

@@ -1184,7 +1184,7 @@ final class StepDots: NSView {
     for _ in 1...max(count, 1) {
       let capsule = StillLayer()
       capsule.cornerRadius = 2.5
-      capsule.cornerCurve = .continuous  // today's `Capsule().fill`: Core Animation's continuous corner (Shapes.fill)
+      capsule.cornerCurve = .continuous  // a capsule: Core Animation's continuous corner (Shapes.fill)
       capsule.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(capsule)
       capsules.append(capsule)

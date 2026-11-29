@@ -599,7 +599,7 @@ def animated_panel_writes(rel, lines):
 # outside the glass's own choice.
 CLEAR_OVER_THE_FRAME = {
     ("DewApp/Shell/FrameBackground.swift", "FrameBackground"):
-        (2, "the frame itself and its focus glass, the window's bottom layer (today's RootView)"),
+        (2, "the frame itself and its focus glass, the window's bottom layer"),
     ("DewApp/Shell/ContentPages.swift", "IncognitoNewPage"):
         (1, "the incognito new page: the page card's own background, on the frame"),
     ("DewApp/Onboarding/SetupPieces.swift", "SetupCard"):

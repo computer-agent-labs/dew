@@ -3659,7 +3659,7 @@ extension SelfTestRunner {
           handle.setVisible(true)
           handle.activate()
           handle.load(fixture("basic.html"))
-        case "late-attach":  // the page loads (and is checked) before SwiftUI puts the host view in the window
+        case "late-attach":  // the page loads (and is checked) before the host view goes in the window
           w.makeKeyAndOrderFront(nil)
           handle.setVisible(true)
           handle.activate()

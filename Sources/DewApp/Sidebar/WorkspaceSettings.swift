@@ -154,7 +154,7 @@ final class WorkspaceSettings: NSView, NSTextFieldDelegate {
     incognito.target = self
     incognito.action = #selector(toggleIncognito)
     tips = [
-      ToolTip(on: iconButton, app: app) { [DewToolTip("Change icon")] },  // rows: no VoiceOver help, as today
+      ToolTip(on: iconButton, app: app) { [DewToolTip("Change icon")] },  // rows: no VoiceOver help
       ToolTip(on: profileHelp, app: app, text: { [weak workspace] in
         workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
       }, kind: .info),

@@ -224,7 +224,7 @@ final class Sidebar: NSView {
     addSubview(panelHeader)
     // (The window's list is `app.dragController.tabList` once it's laid out: `layout()`.)
     TabListController.listen(controller)  // `tabRow.row.<page>` from this window's list (UIAnchors.resolvers)
-    ViewAnchors.anchor(self, "sidebar")  // today's uiAnchor sidebar on SidebarContainer
+    ViewAnchors.anchor(self, "sidebar")  // the sidebar's UI anchor (every build: Help's guides)
     observation = StateObservation(value: { [weak self] in self?.readListed() ?? Listed() }, changed: { [weak self] _ in
       self?.updateWorkspace()
     })

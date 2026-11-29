@@ -12,7 +12,7 @@ import DewCore
 final class AXShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("ax-shell", explicitOnly: true) { s in
-      s.summary = "The shell's tagged frames per state (no checks): today's app vs the app, diffed as text"
+      s.summary = "The shell's tagged frames per state (no checks), for diffing two runs as text"
       s.test("ax-shell: column, folder, split, focus mode, sidebar hidden and floating, row mode", timeout: 240,
              requires: [.shellDriver, .fixtures]) { ctx in
         try await AXShellRun.run(ctx)

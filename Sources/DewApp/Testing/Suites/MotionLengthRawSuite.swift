@@ -12,8 +12,8 @@ import DewCore
 final class MotionLengthRawSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("motion-length-raw", explicitOnly: true) { s in
-      s.summary = "Animations outside the policy (Motion.scaled) at × 0.75 of today's on screen; Reduce Motion and animations off as today."
-      s.test("raw: a 0.35 s ease-out and a bouncy spring play at × 0.75, same ends; today's with Reduce Motion or animations off",
+      s.summary = "Animations outside the policy (Motion.scaled) at × 0.75 of the unscaled lengths on screen; Reduce Motion and animations off unscaled."
+      s.test("raw: a 0.35 s ease-out and a bouncy spring play at × 0.75, same ends; unscaled with Reduce Motion or animations off",
              timeout: 300, requires: [.shellDriver, .foreground]) { ctx in
         try await MotionLengthRawChecks.raw(ctx)
       }
@@ -91,7 +91,7 @@ enum MotionLengthRawChecks {
           continue
         }
         ctx.metric("motion.raw.\(way)\(kind).ratio", r, unit: "ratio")
-        ctx.expect(abs(r - expected) < 0.1, "raw \(kind.isEmpty ? "ease-out" : "spring") \(way): × \(expected) of today's",
+        ctx.expect(abs(r - expected) < 0.1, "raw \(kind.isEmpty ? "ease-out" : "spring") \(way): × \(expected) of the unscaled length",
                    String(format: "× %.2f", r))
       }
       if let p = MotionMeasure.median(peaks[way] ?? []), let t = MotionMeasure.median(peaks["today"] ?? []) {

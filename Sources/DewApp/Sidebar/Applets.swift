@@ -43,7 +43,7 @@ final class Applets: NSView {
     dropZone.isHidden = true
     addSubview(dropZone)
     ViewAnchors.tag(dropZone, "applets.dropZone")
-    ViewAnchors.anchor(self, "applets")  // today's uiAnchor applets on AppletsSectionView
+    ViewAnchors.anchor(self, "applets")  // the applets section's UI anchor
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
     slotTip = ToolTip(on: slot, app: app, text: { "Add a pinned page" })

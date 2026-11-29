@@ -2110,7 +2110,7 @@ public final class MaxGlassWallpaperView: NSView {
     if nowClear != toldClear {
       toldClear = nowClear
       let tell = onBacked
-      DispatchQueue.main.async { tell?(nowClear) }   // a SwiftUI state write (the app: its root view), after this update
+      DispatchQueue.main.async { tell?(nowClear) }   // the root view's state write, after this update
     }
     // The other displays the window lies across, each with its own picture (separate Spaces off; none otherwise); with
     // Reduce Transparency, the main layer's solid fill.

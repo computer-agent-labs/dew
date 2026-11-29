@@ -78,7 +78,7 @@ final class TidyWave {
     let count = max(2, Int(duration * fps) + 1)
     let animation = CAKeyframeAnimation(keyPath: "path")
     animation.values = (0..<count).map { path(t0 + duration * Double($0) / Double(count - 1)) }
-    animation.duration = duration  // motion: as designed — Tidy's trace tracks real work (today's TimelineView)
+    animation.duration = duration  // motion: as designed — Tidy's trace tracks real work
     animation.calculationMode = .linear
     return animation
   }

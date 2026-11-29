@@ -386,7 +386,7 @@ final class SuggestionList: NSView {
       surface.cornerCurve = .continuous
       surface.masksToBounds = true
       luminosity.backgroundColor = NSColor.black.withAlphaComponent(0.1).cgColor
-      luminosity.compositingFilter = CommandSurfaces.ciName("luminosityBlendMode")  // SwiftUI's luminosity
+      luminosity.compositingFilter = CommandSurfaces.ciName("luminosityBlendMode")  // the luminosity blend
       burn.backgroundColor = NSColor(srgbRed: 0xDA / 255, green: 0xDA / 255, blue: 0xDA / 255, alpha: 0.92).cgColor
       burn.compositingFilter = "colorBurnBlendMode"
       surface.addSublayer(luminosity)

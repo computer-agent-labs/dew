@@ -14,7 +14,7 @@ import DewCore
 final class PixelKitSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-kit", explicitOnly: true) { s in
-      s.summary = "Pixel sweep captures of the kit area (extensions, passwords, downloads, applets, popovers, tooltips, key caps, themes), for today vs the app."
+      s.summary = "Pixel sweep captures of the kit area (extensions, passwords, downloads, applets, popovers, tooltips, key caps, themes)."
       let needs: Set<E2ERequirement> = [.shellDriver, .captures, .foreground]
 
       s.test("kit extensions", timeout: 600, requires: needs) { ctx in

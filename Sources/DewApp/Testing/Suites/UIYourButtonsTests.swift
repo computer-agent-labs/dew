@@ -48,8 +48,8 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
-      // Default: today's buttons.
-      try await ctx.waitUntil("today's top-bar buttons", timeout: 3) {
+      // Default: Dew's own buttons.
+      try await ctx.waitUntil("the standard top-bar buttons", timeout: 3) {
         shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && shown("topbar.button.link")
       }
       ctx.capture(w, "buttons-default")
@@ -266,7 +266,7 @@ extension UISuites {
       try await click("buttonEditor.reset", "Reset to default")
       try await ctx.waitUntil("Dew's buttons again", timeout: 3) { layout().isStandard }
       try await click("buttonEditor.done", "Done")
-      try await ctx.waitUntil("today's buttons are back", timeout: 3) {
+      try await ctx.waitUntil("the standard buttons are back", timeout: 3) {
         !app.buttonEditing.isEditing && shown("topbar.focusMode") && shown("topbar.splitScreen") && shown("topbar.button.link")
       }
 
@@ -508,7 +508,7 @@ extension UISuites {
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
       let layout = { app.preferences.buttonLayout }
-      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: the frame of one
       /// that just moved can be a step behind.
       @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
         // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
@@ -525,9 +525,10 @@ extension UISuites {
         let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
         return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
       }
-      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
-      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
-      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one.
+      /// Both points are on screen, and `drawn` (the target's control as drawn, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop
+      /// there.
       @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
                            in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
         let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
@@ -757,7 +758,7 @@ extension UISuites {
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
       let layout = { app.preferences.buttonLayout }
-      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: the frame of one
       /// that just moved can be a step behind.
       @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
         // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
@@ -774,9 +775,10 @@ extension UISuites {
         let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
         return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
       }
-      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
-      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
-      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one.
+      /// Both points are on screen, and `drawn` (the target's control as drawn, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop
+      /// there.
       @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
                            in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
         let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
@@ -885,7 +887,7 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
-      try await ctx.waitUntil("today's buttons, no downloads", timeout: 3) {
+      try await ctx.waitUntil("the standard buttons, no downloads", timeout: 3) {
         shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && !shown("topbar.downloads")
       }
       await ctx.sleep(0.4)

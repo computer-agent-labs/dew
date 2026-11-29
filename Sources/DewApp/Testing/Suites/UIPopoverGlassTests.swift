@@ -218,7 +218,7 @@ extension UISuites {
     // Every popover's colour by its rule against its site's old code, on macOS 26 and before it: no Mac on the route runs
     // macOS 15, so this is where its rules are proven.
     s.test("popover glass: every popover's colour keeps its site's rule, on macOS 26 and before it") { ctx in
-      guard let mismatches = PopoverGlassProbe.fillRuleMismatches() else { try ctx.skip("today's app paints with popoverFill") }
+      guard let mismatches = PopoverGlassProbe.fillRuleMismatches() else { try ctx.skip("no colour rules to check") }
       for line in mismatches { ctx.log(line) }
       ctx.expect(mismatches.isEmpty, "\(mismatches.count) site, theme, look and macOS rows differ from the old code")
     }

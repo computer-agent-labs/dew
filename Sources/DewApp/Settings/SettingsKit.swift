@@ -373,7 +373,7 @@ final class SettingsGroupView: NSView {
     layer?.addSublayer(card)
     layer?.addSublayer(edge)
     footer.font = Settings.subtitleFont
-    footer.isSelectable = false  // as the rows' subtitles: today's `Text` isn't selectable
+    footer.isSelectable = false  // as the rows' subtitles: not selectable
     footer.stringValue = group.footer ?? ""
     footer.isHidden = group.footer == nil
     addSubview(footer)

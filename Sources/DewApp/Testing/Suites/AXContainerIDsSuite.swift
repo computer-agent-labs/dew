@@ -16,7 +16,7 @@ import DewCore
 final class AXContainerIDSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axids", explicitOnly: true) { s in
-      s.summary = "The elements that carry a container's accessibility id, per state (no checks): today's app vs the app"
+      s.summary = "The elements that carry a container's accessibility id, per state (no checks)"
       s.test("pages: new page, title bar, error card, raccoon offer, trouble, slow page, popped out, HTML fullscreen",
              timeout: 300, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
         try await AXContainerIDsRun(ctx).pages()

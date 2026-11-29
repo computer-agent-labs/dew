@@ -2116,7 +2116,7 @@ final class TabRow: NSView {
   /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s, or comes at once
   /// while Dew is unseen and not in front (`UnseenRowFade`).
   private func layoutFaviconLook() {
-    SidebarRowRenderCounters.note(.icon, tab.id)   // today's `TabRowIcon` body
+    SidebarRowRenderCounters.note(.icon, tab.id)   // the icon's redraw
     let active = shown.faviconActive
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil

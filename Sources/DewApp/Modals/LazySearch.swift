@@ -179,8 +179,8 @@ final class LazySearch: NSView {
     setAccessibilityIdentifier("lazySearch")
     // The E2E frame `lazySearch.card`: the card's frame as laid out, not its press.
     ViewAnchors.tag(self, "lazySearch.card")
-    ViewAnchors.anchor(self, "commandBar.panel")  // today's uiAnchor commandBar.panel: field and results, as tall as they are
-    ViewAnchors.anchor(field.field, "commandBar.field")  // today's uiAnchor commandBar.field
+    ViewAnchors.anchor(self, "commandBar.panel")  // field and results, as tall as they are
+    ViewAnchors.anchor(field.field, "commandBar.field")  // the bar's text field
     observation = StateObservation(value: { [weak self] in self?.readState() ?? Reads() }, changed: { [weak self] _ in self?.update() })
     // The rows under a resting pointer don't take the highlight: the model rested it as it built them
     // (`LazySearchModel.restingPointer`).
@@ -2746,7 +2746,7 @@ extension LazySearch {
       animation.values = values
       animation.keyTimes = times
       animation.calculationMode = .linear
-      animation.duration = Motion.duration(1.1)  // today's timingCurve over 1.1 s, through Motion.scaled
+      animation.duration = Motion.duration(1.1)  // the timing curve over 1.1 s, at the app's length
       return animation
     }
     glow.add(run("shadowPath", paths), forKey: "dew.halo.spread")
@@ -2829,7 +2829,7 @@ extension LazySearch {
       content.layer?.addSublayer(picked)
       for l in [icon, chevron] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]; content.layer?.addSublayer(l) }
       content.addSubview(lane)
-      ToolTipLane.mark(lane)  // the 8 pt-inset pill is its tooltips' lane, as today
+      ToolTipLane.mark(lane)  // the 8 pt-inset pill is its tooltips' lane
       for label in [title, site, time, action] {
         label.font = .systemFont(ofSize: 13)
         label.maximumNumberOfLines = 1

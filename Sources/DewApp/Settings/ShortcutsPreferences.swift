@@ -66,7 +66,7 @@ final class ShortcutsPage: NSView {
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     search.changed = { [weak self] in self?.rebuild() }
-    ViewAnchors.anchor(search, "preferences.shortcuts.search")  // today's uiAnchor preferences.shortcuts.search
+    ViewAnchors.anchor(search, "preferences.shortcuts.search")
     resetLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
     reset.content.addSubview(resetLabel)
     reset.action = { [weak self] in self?.confirmReset() }

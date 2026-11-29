@@ -17,7 +17,7 @@ import DewCore
 final class PixelSettingsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-settings", explicitOnly: true) { s in
-      s.summary = "Pixel sweep: Settings, sign-in and account stills for today's app vs the app"
+      s.summary = "Pixel sweep: Settings, sign-in and account stills"
       let shell: Set<E2ERequirement> = [.shellDriver, .captures]
 
       s.test("settings: every tab, scrolled, light and dark; themes; tab and close hover", timeout: 420, requires: shell) { ctx in

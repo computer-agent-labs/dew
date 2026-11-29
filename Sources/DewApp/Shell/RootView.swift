@@ -1246,7 +1246,7 @@ final class RootView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyAppearance()
-    copyTodaysMinimumSize()
+    clearContentMinimumSize()
     installMaxGlassWallpaperSoon()
     followIntroForWallpaper()
     scheduleNewPagePrewarm()
@@ -1285,7 +1285,7 @@ final class RootView: NSView {
   /// skips the write (the controller's own minimum, the same floor).
   static let keepsWindowMinimum = ProcessInfo.processInfo.environment["DEW_WINDOW_MIN"] == "1"
 
-  private func copyTodaysMinimumSize() {
+  private func clearContentMinimumSize() {
     guard let window, !Self.keepsWindowMinimum else { return }
     window.contentMinSize = .zero
   }

@@ -67,7 +67,7 @@ final class CheatSheet: NSView {
     for label in [expertLabel, splitLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
     // `Toggle(title, isOn:).labelsHidden()`: VoiceOver still names each switch by its title.
     expert.setAccessibilityLabel("Expert Mode")
-    ViewAnchors.anchor(expert, "settings.expert-mode")  // today's uiAnchor settings.expert-mode on its toggle
+    ViewAnchors.anchor(expert, "settings.expert-mode")  // its toggle's UI anchor (every build: Help's guides)
     split.setAccessibilityLabel("Side Page")
     expert.target = self
     expert.action = #selector(toggleExpert)
