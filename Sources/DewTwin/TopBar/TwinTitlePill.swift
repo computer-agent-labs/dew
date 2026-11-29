@@ -1186,7 +1186,12 @@ final class TwinTitlePill: NSView {
       } else if s.threadAgentName != nil {
         shownTitleInk = nil
       }
-      setTitleOpacity(s.addressDragged ? 0 : CGFloat(s.threadAgentName == nil ? 1 : textOpacity), animation: carryMotion ?? layoutMotion)
+      // Standing in for the words' layer, which shows and hides at once: there at once too, so a title cut short as the
+      // sidebar shows doesn't fade in from nothing on the move's curve while the words are already gone. Read here, as the
+      // last layout left it, before the words' block below sets it for this one.
+      let wordsShown = restTitle.map { !$0.layer.isHidden } ?? false
+      setTitleOpacity(s.addressDragged ? 0 : CGFloat(s.threadAgentName == nil ? 1 : textOpacity),
+                      animation: carryMotion ?? (wordsShown ? nil : layoutMotion))
     }
     // Group opacity (the favicon's plate and picture overlap, so it can't go on each part instead), set only on a change.
     // Compared with what it last set: the layer keeps the opacity as a Float, so reading it back never matched.
