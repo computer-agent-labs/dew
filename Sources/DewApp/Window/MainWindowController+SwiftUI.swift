@@ -33,6 +33,8 @@ extension MainWindowController {
     if makeCornerLayer == nil { makeCornerLayer = { root, anchor, app in NeedsYouCornerLayer.install(root: root, anchor: anchor, app: app) } }
     // Pages' permission cards and agents' boxes go to that layer.
     ModalPresenter.hasCorner = true
+    // macOS 27: the pointer hidden while typing would stop SwiftUI's hover (`TypingPointerHide`). Once, before any window.
+    TypingPointerHide.install()
     let root = RootView()
       .environment(app)
       .environment(app.palette)
