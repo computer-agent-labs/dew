@@ -26,6 +26,10 @@ extension UISuites {
     return suites
   }
 
+  /// The sidebar widths the seed resizes the two windows to (neither the default 315 nor a limit).
+  static let relaunchSidebarA: CGFloat = 262
+  static let relaunchSidebarB: CGFloat = 238
+
   private func addWindowRelaunchSeed(_ s: E2ESuite) {
     s.test("window relaunch: seed two windows at known frames", timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -46,6 +50,12 @@ extension UISuites {
       try await ctx.waitUntil("the second window is at B", timeout: 3) { w2.frame == b }
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the first window is the active one", timeout: 3) { windows.active === app }
+      // Each window's sidebar resized as the divider leaves it (`TwinSidebarDivider.mouseUp` / `ShellChrome`), the first
+      // one's then collapsed: both widths come back at every launch, not the default width,
+      // and the collapsed one opens at its own width again.
+      app.layout.leftPanelWidth = Self.relaunchSidebarA
+      app.layout.showLeftPanel = false
+      second.layout.leftPanelWidth = Self.relaunchSidebarB
       windows.saveWindows()
       let saved = app.defaults.string(forKey: MainWindowController.frameKey)
       ctx.expectEqual(saved, NSStringFromRect(a), "mainWindowFrame is A")
@@ -90,6 +100,19 @@ extension UISuites {
       }
       let active = try ctx.unwrap(windows.active, "the active window")
       ctx.expect(active.window?.isKeyWindow == true, "launch \(n): the active window is the key one")
+      for state in windows.open where state.window != nil {
+        let wanted = state.isActiveWindow ? Self.relaunchSidebarA : Self.relaunchSidebarB
+        ctx.log("launch \(n) \(state.isActiveWindow ? "active" : "other"): sidebar opens at \(state.layout.savedLeftPanelWidth), "
+                + "now \(state.layout.leftPanelWidth), floating \(state.layout.leftPanelFloatingEnabled), small \(state.layout.isSmallWindow)")
+        ctx.expectEqual(Double(state.layout.savedLeftPanelWidth), Double(wanted),
+                        "launch \(n) \(state.isActiveWindow ? "active" : "other") window: the sidebar's width as it was resized")
+      }
+      // The collapsed sidebar opens again at its own width.
+      if !active.layout.showLeftPanel {
+        active.layout.showLeftPanel = true
+        ctx.expectEqual(Double(active.layout.leftPanelWidth), Double(Self.relaunchSidebarA), "launch \(n): reopened at its width")
+        active.layout.showLeftPanel = false
+      }
       ctx.expectEqual(frames["active"], a, "launch \(n): the active window is back at A")
       ctx.expectEqual(frames["other"], b, "launch \(n): the other window is back at B")
       ctx.expectEqual(first.defaults.string(forKey: MainWindowController.frameKey), NSStringFromRect(a),
