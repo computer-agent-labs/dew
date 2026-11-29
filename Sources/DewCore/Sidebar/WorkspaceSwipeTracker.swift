@@ -17,7 +17,8 @@ import Foundation
 /// - Settling: a critically damped spring from the lift's speed to the target, at `slowSmooth`'s designed response
 ///   played at the app's length (`Motion.response`, design rule M1). It always finishes (`step`); it's stepped per
 ///   display frame, not handed to the render server, so a new gesture can catch it where it is.
-/// - Caught: a new gesture on the sidebar while it settles stops it where it is and follows the fingers from there.
+/// - Caught: a new sideways gesture on the sidebar while it settles stops it where it is and follows the fingers from
+///   there. A touch, a vertical scroll or a wheel's tick leaves it to land.
 ///
 /// Times are passed in (the events' and the display's), so tests drive it with their own clock.
 public struct WorkspaceSwipeTracker: Equatable, Sendable {
@@ -28,7 +29,9 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
   /// A lift this fast (workspaces per second) is a flick.
   public static let flickSpeed: CGFloat = 2
   /// The settling spring's designed response: `slowSmooth`'s (design rule M1, "Big reveal"); the app plays it at
-  /// `Motion.response(settleResponse)`.
+  /// `Motion.response(settleResponse)`. The token lives on each app's own `Animation` (`Animation.slowSmoothResponse` in
+  /// today's `Tokens+SwiftUI.swift` and in `DewTwinCore/TwinAnimation.swift`), which this shared code can read in
+  /// neither build: the same number, until it moves to a plain type (`Motion`), when this reads it.
   public static let settleResponse: TimeInterval = 0.4
   /// Speed is read from the last 80 ms of finger motion; fingers still for 60 ms before lifting lift with none.
   public static let velocityWindow: TimeInterval = 0.08
@@ -178,15 +181,16 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
     return false
   }
 
-  /// A new gesture on the sidebar while the column settles: it stops where it is (on screen now) and follows the
-  /// fingers from there. Returns where it was going (−1 the next workspace, +1 the previous one, 0 back), for `rebase`.
+  /// A new sideways gesture on the sidebar while the column settles: it stops where it is on screen at `time` (the
+  /// last frame drawn) and follows the fingers from their packet at `fingersAt` (their speed is measured on the
+  /// packets' clock). Returns where it was going (−1 the next workspace, +1 the previous one, 0 back), for `rebase`.
   @discardableResult
-  public mutating func catchIt(at time: TimeInterval) -> Int {
+  public mutating func catchIt(at time: TimeInterval, fingersAt: TimeInterval? = nil) -> Int {
     guard phase == .settling else { return 0 }
     let heading = Int(target)
     step(to: time)
     if phase == .idle { return 0 }
-    follow(at: time)
+    follow(at: fingersAt ?? time)
     return heading
   }
 

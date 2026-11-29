@@ -78,10 +78,8 @@ final class WorkspaceRowController {
   @ObservationIgnored private var tracker: WorkspaceSwipeTracker?
   /// Steps the settling spring once per display frame.
   @ObservationIgnored private var swipeLink: CADisplayLink?
-  /// This gesture caught a settling swipe: if it turns out vertical, the swipe is let go where it is.
-  @ObservationIgnored private var caughtGesture = false
-  /// It caught it on the fingers' touch (`mayBegin`), before they moved.
-  @ObservationIgnored private var caughtOnTouch = false
+  /// The spring's last frame time (the display link's target): a catch stops it where that frame drew it.
+  @ObservationIgnored private var lastSpringFrame: CFTimeInterval?
   @ObservationIgnored private var swipeIDs: (previous: UUID?, next: UUID?)
   /// The window's workspace switches when the swipe began (`BrowserLibrary.workspaceSwitchCount`): a ⌘↑ / ⌘↓, a click
   /// or anything else that switches before the swipe lands wins, even a round trip back to where it began.
@@ -262,7 +260,6 @@ final class WorkspaceRowController {
     recognizer.reset()
     stopSwipeLink()
     tracker = nil
-    caughtGesture = false
     swipeSession = nil
     handoffToken = nil
     deferredTitle = nil
@@ -774,10 +771,8 @@ final class WorkspaceRowController {
       || event.phase.contains(.mayBegin) && scrollRoute == .idle
       || event.phase == [] && event.momentumPhase == []
     if began {
-      // Fingers that never reported lifting (the window lost the gesture's end): let go where they left it. Not the
-      // gesture whose touch (`mayBegin`) just caught the swipe, now beginning to move.
-      if tracker?.phase == .following, !(caughtGesture && caughtOnTouch && event.phase.contains(.began)) {
-        caughtGesture = false
+      // Fingers that never reported lifting (the window lost the gesture's end): let go where they left it.
+      if tracker?.phase == .following {
         tracker?.release(at: CACurrentMediaTime())
         startSwipeLink()
       }
@@ -794,13 +789,10 @@ final class WorkspaceRowController {
       } else {
         scrollRoute = .other
       }
-      // Only a gesture on the sidebar touches a swipe still on screen: it catches a settling one where it is
-      // (2026-11-29), or finishes a hand-over. One that begins over the page, the row or a menu leaves it to land on its
-      // own (a page swipe right after a sidebar flick switched workspace "from the page").
-      if scrollRoute == .sidebar, swipe.isActive {
-        catchSwipe(at: CACurrentMediaTime())
-        caughtOnTouch = event.phase.contains(.mayBegin)
-      }
+      // A swipe still on screen is touched only by a sidebar gesture that turns out sideways (`.lock` below): it catches
+      // a settling one where it is. A touch, a vertical scroll, a wheel's tick, or a gesture over the page, the row or
+      // a menu leaves it to land on its own (otherwise a page swipe right after a sidebar flick would switch workspace
+      // from the page, and a wheel tick would freeze it mid-way).
       workspaceRowLog.debug("scroll began route=\(String(describing: self.scrollRoute), privacy: .public) at=\(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public)")
     }
     let ended = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
@@ -819,14 +811,6 @@ final class WorkspaceRowController {
                                    momentum: Self.momentum(event.momentumPhase), precise: event.hasPreciseScrollingDeltas)
       switch output {
       case .passThrough:
-        let lifted = !event.phase.intersection([.ended, .cancelled]).isEmpty
-        if caughtGesture, tracker?.phase == .following, recognizer.isVertical || lifted {
-          // The gesture that caught the swipe turned out vertical, or lifted without moving sideways (a touch): it
-          // settles from where it is, to the nearest workspace.
-          caughtGesture = false
-          tracker?.release(at: CACurrentMediaTime())
-          startSwipeLink()
-        }
         return false
       case .consume:
         followFingers(event)
@@ -835,7 +819,16 @@ final class WorkspaceRowController {
         swipeSwitch(step)
         return true
       case .lock:
-        if tracker?.phase == .following { followFingers(event) } else { beginSwipe(at: Self.time(of: event), delta: event.scrollingDeltaX) }
+        // Sideways on the sidebar: a settling swipe is caught where it is; a hand-over still running (or a spring that
+        // came to rest as it was caught) finishes now, so it can't end the new swipe under the fingers.
+        let time = Self.time(of: event)
+        if tracker?.phase == .settling { catchSwipe(fingersAt: time) }
+        if tracker?.phase == .following {
+          followFingers(event)
+        } else {
+          if swipe.isActive { supersedeSwipe() }
+          beginSwipe(at: time, delta: event.scrollingDeltaX)
+        }
         return true
       }
     }
@@ -850,6 +843,8 @@ final class WorkspaceRowController {
 
   /// E2E: the threshold switch, as with "Swipe between pages" off (posted scrolls drive the fluid swipe otherwise).
   static var thresholdSwipesForTests = false
+  /// The fluid swipe is on here (E2E specs of it skip on a Mac with "Swipe between pages" off or Reduce Motion on).
+  static var fluidSwipes: Bool { nativeSwipes }
 
   /// The fluid swipe (`WorkspaceSwipeTracker`): Dew follows the gesture's own scroll deltas, one
   /// column per workspace, and settles it on a spring when the fingers lift. Deliberately not AppKit's
@@ -885,7 +880,6 @@ final class WorkspaceRowController {
     let time = Self.time(of: event)
     if event.scrollingDeltaX != 0 { moveSwipe(by: event.scrollingDeltaX, at: time) }
     if !event.phase.intersection([.ended, .cancelled]).isEmpty {
-      caughtGesture = false
       tracker?.lift(at: time)
       startSwipeLink()
     }
@@ -905,25 +899,22 @@ final class WorkspaceRowController {
     swipe.offset = t.position * swipe.pitch
   }
 
-  /// A gesture on the sidebar while a swipe is on screen. Settling: caught where it is, and if it was on its way to a
-  /// neighbour it switches there now, with the column staying put on screen, so a swipe back returns and a flick on
-  /// goes one further (quick swipes keep going, one workspace each). A hand-over finishes at once.
-  private func catchSwipe(at time: TimeInterval) {
-    guard var t = tracker, t.phase == .settling else {
-      if tracker == nil { supersedeSwipe() }
-      return
-    }
-    let heading = t.catchIt(at: time)
+  /// A sideways gesture on the sidebar while a swipe settles: caught where the last frame drew it, and if it was on its
+  /// way to a neighbour it switches there now, with the column staying put on screen, so a swipe back returns and a
+  /// flick on goes one further (quick swipes keep going, one workspace each). `fingersAt`: the gesture's packet time,
+  /// which the fingers' speed is measured from (the display's clock can be ahead of packets queued behind a switch).
+  private func catchSwipe(fingersAt: TimeInterval) {
+    guard var t = tracker, t.phase == .settling else { return }
+    let heading = t.catchIt(at: lastSpringFrame ?? CACurrentMediaTime(), fingersAt: fingersAt)
     tracker = t
     stopSwipeLink()
     guard t.phase == .following else { return finishTracker() }
     swipeSession = UUID()
-    caughtGesture = true
     swipe.offset = t.position * swipe.pitch
     let before = swipe.offset
     workspaceRowLog.debug("swipe caught at \(t.position, privacy: .public) heading=\(heading, privacy: .public)")
     if heading != 0, let target = landable(heading < 0 ? swipeIDs.next : swipeIDs.previous) {
-      switchCaught(to: target, step: heading, at: time)
+      switchCaught(to: target, step: heading, at: fingersAt)
     }
     debugLastCatch = (before, swipe.offset, heading)
   }
@@ -957,6 +948,9 @@ final class WorkspaceRowController {
     if !listed { uncoverWhenListed(target.id) }
   }
 
+  // Design exception M1: the settle runs here, a spring stepped once per
+  // display frame on the main thread (`WorkspaceSwipeTracker.step`), not a render-server `CASpringAnimation`, so a new
+  // gesture can catch it where it is.
   private func startSwipeLink() {
     guard tracker?.phase == .settling, swipeLink == nil, let host = (swipe.view as NSView?) ?? (view as NSView?) else { return }
     let link = host.displayLink(target: SwipeSpringTick(self), selector: #selector(SwipeSpringTick.tick(_:)))
@@ -967,12 +961,14 @@ final class WorkspaceRowController {
   private func stopSwipeLink() {
     swipeLink?.invalidate()
     swipeLink = nil
+    lastSpringFrame = nil
   }
 
-  /// One display frame of the settling spring.
-  fileprivate func springTick() {
+  /// One display frame of the settling spring, at the time that frame shows.
+  fileprivate func springTick(at frame: CFTimeInterval) {
     guard var t = tracker, t.phase == .settling else { return stopSwipeLink() }
-    let rested = t.step(to: CACurrentMediaTime())
+    lastSpringFrame = frame
+    let rested = t.step(to: frame)
     tracker = t
     swipe.offset = t.position * swipe.pitch
     if rested { finishTracker() }
@@ -983,7 +979,6 @@ final class WorkspaceRowController {
     stopSwipeLink()
     let place = Int((tracker?.position ?? 0).rounded())
     tracker = nil
-    caughtGesture = false
     swipeSession = nil
     swipe.offset = CGFloat(place) * swipe.pitch
     if place < 0, let next = landable(swipeIDs.next) {
@@ -996,14 +991,12 @@ final class WorkspaceRowController {
     }
   }
 
-  /// A swipe the tests drive: begins as a gesture on the sidebar does (catching a settling one), fingers at 0.
+  /// A swipe the tests drive: begins as a sideways gesture on the sidebar does (catching a settling one), fingers at 0.
   func debugBeginSwipe() -> UUID? {
     let now = CACurrentMediaTime()
-    if swipe.isActive { catchSwipe(at: now) }
-    if tracker?.phase == .following {
-      caughtGesture = false
-      return swipeSession
-    }
+    if tracker?.phase == .settling { catchSwipe(fingersAt: now) }
+    if tracker?.phase == .following { return swipeSession }
+    if swipe.isActive { supersedeSwipe() }
     return beginSwipe(at: now) ? swipeSession : nil
   }
 
@@ -1090,7 +1083,6 @@ final class WorkspaceRowController {
       target = settling
       stopSwipeLink()
       tracker = nil
-      caughtGesture = false
       swipeSession = nil
       handoffToken = nil
       swipe.land(on: target)
@@ -1134,7 +1126,6 @@ final class WorkspaceRowController {
   private func abandonSwipe() {
     stopSwipeLink()
     tracker = nil
-    caughtGesture = false
     swipeSession = nil
     handoffToken = nil
     recognizer.reset()
@@ -1387,6 +1378,6 @@ private final class SwipeSpringTick: NSObject {
   init(_ controller: WorkspaceRowController) { self.controller = controller }
   @objc func tick(_ link: CADisplayLink) {
     guard let controller else { return link.invalidate() }
-    controller.springTick()
+    controller.springTick(at: link.targetTimestamp)
   }
 }

@@ -47,8 +47,9 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
         timer.start(on: try ctx.unwrap(w.contentView, "content"))
         defer { timer.stop() }
 
-        /// One swipe as fingers make it: ~200 ms of movement, lift past halfway, two settle frames. A chained one is
-        /// left settling (the next gesture lands it); the last of a chain, or a single one, completes.
+        /// One swipe as fingers make it: ~200 ms of movement, then the lift past halfway (the spring takes it on). A
+        /// chained one is left settling (the next swipe catches it on its way, which switches there); the last of a
+        /// chain, or a single one, completes at once.
         @MainActor func swipe(_ direction: CGFloat, completes: Bool) async throws {
           let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe token")
           for step in 1...12 {
@@ -56,10 +57,7 @@ final class WorkspaceSwipePerfSuites: E2ESuiteProvider {
             await ctx.sleep(0.016)
           }
           row.debugSwipe(token, amount: direction * 0.6, ended: true)
-          for amount in [0.72, 0.84] as [CGFloat] {
-            await ctx.sleep(0.016)
-            row.debugSwipe(token, amount: direction * amount)
-          }
+          await ctx.sleep(0.032)
           guard completes else { return }
           await ctx.sleep(0.016)
           row.debugSwipe(token, amount: direction, complete: true)

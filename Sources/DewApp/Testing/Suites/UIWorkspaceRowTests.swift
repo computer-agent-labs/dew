@@ -748,6 +748,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
       try workspaceRowOn(ctx, app)
+      guard WorkspaceRowController.fluidSwipes else { try ctx.skip("the fluid swipe is off here (\"Swipe between pages\" off, or Reduce Motion)") }
       _ = try await ctx.workspace(d, "Page swipe A", tree: [("a1", [])])
       _ = try await ctx.workspace(d, "Page swipe B", tree: [("b1", [])])
       let list = app.library.visibleWorkspacesInThisWindow
@@ -846,6 +847,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let row = try ctx.unwrap(app.workspaceRow, "row controller")
       try workspaceRowOn(ctx, app)
+      guard WorkspaceRowController.fluidSwipes else { try ctx.skip("the fluid swipe is off here (\"Swipe between pages\" off, or Reduce Motion)") }
       _ = try await ctx.workspace(d, "Catch A", tree: [("ca", [])])
       _ = try await ctx.workspace(d, "Catch B", tree: [("cb", [])])
       let list = app.library.visibleWorkspacesInThisWindow
@@ -867,7 +869,10 @@ extension UISuites {
       try await first()
       await flick()
       try ctx.require(row.swipe.isActive, "the flick is settling", "no swipe on screen")
+      // It catches once it's sideways (its first packet past the recognizer's slop), not on the fingers' touch.
       E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 1))
+      await ctx.sleep(0.016)
+      E2EInput.scroll(dx: 12, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 2))
       await ctx.sleep(0.04)
       let caught = try ctx.unwrap(row.debugLastCatch, "the gesture caught the settling swipe")
       ctx.log("caught at \(caught.before / row.swipe.pitch) of a workspace, going \(caught.heading); then \(caught.after / row.swipe.pitch) from \(String(describing: index()))")
@@ -879,7 +884,7 @@ extension UISuites {
       // the old workspace's neighbours there).
       ctx.expect(row.swipe.view?.debugPreviewID(at: -1) == list[0].id,
                  "the workspace the swipe came from waits on the column's left (\(String(describing: row.swipe.view?.debugPreviewID(at: -1))))")
-      await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 12, count: 8), gap: 0.016, began: false)
+      await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 12, count: 7), gap: 0.016, began: false)
       try await landed("the caught swipe lands")
       ctx.expect(index() == 0, "swiped back from where it was caught, it lands where it began (\(String(describing: index())))")
 
@@ -898,6 +903,28 @@ extension UISuites {
       await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 3, count: 20), gap: 0.016)
       try await landed("a slow short drag settles")
       ctx.expect(index() == 1, "a slow short drag goes back where it began")
+
+      // Only a sideways gesture catches it: a wheel's tick, a touch that lifts without moving, or a vertical scroll on the
+      // sidebar during a settle leaves it to land where it was going (a wheel tick froze it mid-way, under the panes'
+      // cover; a touch reversed a small flick). Quartz phases: may begin 128, cancelled 8.
+      for what in ["a wheel's tick", "a touch", "a vertical scroll"] {
+        try await first()
+        await flick()
+        try ctx.require(row.swipe.isActive, "\(what): the flick is settling", "no swipe on screen")
+        switch what {
+        case "a wheel's tick":
+          E2EInput.scroll(dx: 0, dy: -10, at: onList, in: w, precise: false)
+        case "a touch":
+          E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 128))
+          await ctx.sleep(0.03)
+          E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 8))
+        default:
+          await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 0.5, count: 6), dy: -8, gap: 0.012)
+        }
+        try await ctx.waitUntil("\(what): the flick lands", timeout: 2) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+        ctx.expect(index() == 1, "\(what) during a settle: the flick lands where it was going (on \(String(describing: index())))")
+        ctx.expect(app.presentationHold == nil, "\(what): the panes aren't left under the chain's cover")
+      }
     }
 
     // The row draws a dragged tile at its projected place, so that place is what's under the pointer on release

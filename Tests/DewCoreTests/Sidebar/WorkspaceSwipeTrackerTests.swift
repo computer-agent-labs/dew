@@ -135,7 +135,7 @@ final class WorkspaceSwipeTrackerTests: XCTestCase {
     t.catchIt(at: end + 0.03)
     let place = t.position
     t.release(at: end + 0.05)
-    XCTAssertEqual(t.landing, Int(place.rounded()), "a vertical scroll that caught it lets it settle to the nearest")
+    XCTAssertEqual(t.landing, Int(place.rounded()), "fingers whose end was lost let it settle to the nearest")
   }
 
   /// A flick goes to the next boundary in its direction, not past the workspace it began on the other way.
@@ -153,6 +153,21 @@ final class WorkspaceSwipeTrackerTests: XCTestCase {
     let end = drag(&t, -0.12, steps: 3, from: 0)
     t.move(by: 0, at: end + 0.004)
     XCTAssertEqual(t.lift(at: end + 0.004), -1, "the lift's own packet carries no motion, and no rest either")
+  }
+
+  /// Caught on the display's clock, followed on the packets': packets queued behind a switch, timed before the frame
+  /// the catch stopped it at, still read as the slow drag they are.
+  func testACaughtSwipesSpeedIsMeasuredOnThePacketsClock() {
+    var t = T(hasPrevious: true, hasNext: true, response: 0.3)
+    t.follow(at: 0)
+    let end = drag(&t, -0.15, steps: 3, from: 0)
+    t.lift(at: end)
+    t.step(to: end + 0.1)
+    t.catchIt(at: end + 0.1, fingersAt: end + 0.04)
+    let place = t.position
+    let back = drag(&t, 0.12, steps: 30, from: end + 0.04)
+    XCTAssertEqual(t.lift(at: back), (place + 0.12 + 0.5 * T.projection).rounded(), accuracy: 0.0001,
+                   "a slow drag (0.5 workspaces/s) lands where it coasts, not as a flick")
   }
 
   func testMovesAfterTheLiftChangeNothing() {
