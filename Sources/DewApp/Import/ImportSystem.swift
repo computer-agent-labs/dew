@@ -970,7 +970,7 @@ final class ImportSystem {
       if !payload.succeeded.isEmpty {
         do {
           let engine = self.engine
-          one = try await BrowserImportApplier(library: library, database: database).apply(payload, into: target, cookieSink: { cookies, profile in
+          one = try await BrowserImportApplier(library: library, database: database, iconStore: FaviconLoader.shared.diskCache).apply(payload, into: target, cookieSink: { cookies, profile in
             await engine?.setCookies(cookies, profile: profile) ?? 0
           }, passwordSink: savePasswords)
           if one.workspaces > 0 { replaceEmptyStarterWorkspace() }
