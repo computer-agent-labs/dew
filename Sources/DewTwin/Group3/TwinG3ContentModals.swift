@@ -161,55 +161,74 @@ final class TwinG3Padded: NSView {
 
 // MARK: - Files
 
-/// `FileAccessModalView`: a site's question about files on the Mac (File System Access).
+/// `FileAccessModalView`: a site's question about files on the Mac (File System Access). Its words and answers are its
+/// own statics (`title`, `text`, `buttons`), which a corner card at the window's top right reads too.
 @MainActor
 enum TwinFileAccessModal {
   static func card(app: AppState, question: any FileAccessQuestion, onDismiss: @escaping () -> Void) -> NSView {
-    let site = PromptCopy.host(question.origin)
-    let name = question.files.first?.name ?? "this file"
-    let isFolder = question.files.first?.isDirectory ?? question.isDirectory
-    let wantsWrite = question.files.contains { $0.access != .read }
     let respond = { (answer: FileAccessAnswer) in
       question.respond(answer)
       onDismiss()
     }
-    let title: String
-    let text: String
-    let buttons: [TwinPromptCard.Button]
-    switch question.kind {
-    case .access:
-      title = wantsWrite ? "Let \(site) edit \(isFolder ? "files" : "“\(name)”")?" : "Let \(site) view files?"
-      if isFolder && wantsWrite { text = "It can make changes to files in “\(name)” until you close its pages." }
-      else if isFolder { text = "It can see files in “\(name)” until you close its pages." }
-      else { text = "It can save changes to “\(name)” until you close its pages." }
-      buttons = [TwinPromptCard.Button(title: wantsWrite ? "Allow edits" : "Allow", role: .mainAction) { respond(.allow) },
-                 TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(.deny) }]
-    case .restore:
-      title = "Let \(site) open its files again?"
-      text = "You allowed it before: \(question.files.map { "“\($0.name)”" }.joined(separator: ", "))."
-      buttons = [TwinPromptCard.Button(title: "Allow on every visit", role: .mainAction) { respond(.allowEveryVisit) },
-                 TwinPromptCard.Button(title: "Allow this time", role: .secondaryAction) { respond(.allow) },
-                 TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(.deny) }]
-    case .restrictedFolder:
-      title = "\(site) can't open this \(question.isDirectory ? "folder" : "file")"
-      text = "It has system files. Choose another \(question.isDirectory ? "folder" : "file")."
-      buttons = [TwinPromptCard.Button(title: "Choose another", role: .mainAction) { respond(.allow) },
-                 TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(.deny) }]
-    case .dangerousFile:
-      title = "Save “\(name)”?"
-      text = "This type of file can harm your Mac. \(site) wants to save it."
-      buttons = [TwinPromptCard.Button(title: "Cancel", role: .mainAction) { respond(.deny) },
-                 TwinPromptCard.Button(title: "Save anyway", role: .mildDanger) { respond(.allow) }]
-    }
-    let icon: String
-    switch question.kind {
-    case .dangerousFile, .restrictedFolder: icon = "exclamationmark.triangle.fill"
-    default: icon = isFolder ? "folder.fill" : "doc.fill"
-    }
     // `ContentModalCard { EmptyView() }`: an empty content adds no room (SwiftUI's stack skips it).
-    let card = TwinPromptCard(app: app, title: title, icon: icon, text: text, buttons: buttons, identifier: "modal.fileAccess")
+    let card = TwinPromptCard(app: app, title: title(question), icon: icon(question), text: text(question),
+                              buttons: buttons(question, respond: respond), identifier: "modal.fileAccess")
     card.handsIdentifier = true
     return card
+  }
+
+  static func site(_ question: any FileAccessQuestion) -> String { PromptCopy.host(question.origin) }
+  static func name(_ question: any FileAccessQuestion) -> String { question.files.first?.name ?? "this file" }
+  static func isFolder(_ question: any FileAccessQuestion) -> Bool { question.files.first?.isDirectory ?? question.isDirectory }
+  static func wantsWrite(_ question: any FileAccessQuestion) -> Bool { question.files.contains { $0.access != .read } }
+
+  static func title(_ question: any FileAccessQuestion) -> String {
+    let site = site(question), name = name(question)
+    switch question.kind {
+    case .access: return wantsWrite(question) ? "Let \(site) edit \(isFolder(question) ? "files" : "“\(name)”")?" : "Let \(site) view files?"
+    case .restore: return "Let \(site) open its files again?"
+    case .restrictedFolder: return "\(site) can't open this \(question.isDirectory ? "folder" : "file")"
+    case .dangerousFile: return "Save “\(name)”?"
+    }
+  }
+
+  static func text(_ question: any FileAccessQuestion) -> String {
+    let site = site(question), name = name(question)
+    switch question.kind {
+    case .access:
+      if isFolder(question) && wantsWrite(question) { return "It can make changes to files in “\(name)” until you close its pages." }
+      if isFolder(question) { return "It can see files in “\(name)” until you close its pages." }
+      return "It can save changes to “\(name)” until you close its pages."
+    case .restore: return "You allowed it before: \(question.files.map { "“\($0.name)”" }.joined(separator: ", "))."
+    case .restrictedFolder: return "It has system files. Choose another \(question.isDirectory ? "folder" : "file")."
+    case .dangerousFile: return "This type of file can harm your Mac. \(site) wants to save it."
+    }
+  }
+
+  /// Its answers, each calling `respond` with its answer.
+  static func buttons(_ question: any FileAccessQuestion, respond: @escaping (FileAccessAnswer) -> Void) -> [TwinPromptCard.Button] {
+    switch question.kind {
+    case .access:
+      return [TwinPromptCard.Button(title: wantsWrite(question) ? "Allow edits" : "Allow", role: .mainAction) { respond(.allow) },
+              TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(.deny) }]
+    case .restore:
+      return [TwinPromptCard.Button(title: "Allow on every visit", role: .mainAction) { respond(.allowEveryVisit) },
+              TwinPromptCard.Button(title: "Allow this time", role: .secondaryAction) { respond(.allow) },
+              TwinPromptCard.Button(title: "Don't allow", role: .cancelAction) { respond(.deny) }]
+    case .restrictedFolder:
+      return [TwinPromptCard.Button(title: "Choose another", role: .mainAction) { respond(.allow) },
+              TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(.deny) }]
+    case .dangerousFile:
+      return [TwinPromptCard.Button(title: "Cancel", role: .mainAction) { respond(.deny) },
+              TwinPromptCard.Button(title: "Save anyway", role: .mildDanger) { respond(.allow) }]
+    }
+  }
+
+  static func icon(_ question: any FileAccessQuestion) -> String {
+    switch question.kind {
+    case .dangerousFile, .restrictedFolder: return "exclamationmark.triangle.fill"
+    default: return isFolder(question) ? "folder.fill" : "doc.fill"
+    }
   }
 }
 
@@ -271,22 +290,36 @@ final class TwinDeviceChooserModal: TwinG3Modal {
             cancelButton]
   }
 
+  private var title: String { Self.title(state) }
+  private var note: String? { Self.note(state) }
+  private var message: String? { Self.message(state) }
+
   /// Chromium names the site by its origin ("http://127.0.0.1:8080 wants to connect"): without the scheme.
-  private var title: String {
+  static func title(_ state: DeviceChooserState) -> String {
     for scheme in ["https://", "http://"] where state.title.hasPrefix(scheme) { return String(state.title.dropFirst(scheme.count)) }
     return state.title
   }
 
-  private var note: String? {
+  static func note(_ state: DeviceChooserState) -> String? {
     if state.notAllowed { return "Bluetooth is off for Dew in System Settings › Privacy & Security › Bluetooth." }
     if state.adapterOff { return "Bluetooth is off on this Mac." }
     return nil
   }
 
-  private var message: String? {
-    if let note { return note }
+  /// What it says when it has no list to show (Bluetooth off, nothing found yet).
+  static func message(_ state: DeviceChooserState) -> String? {
+    if let note = note(state) { return note }
     guard state.options.isEmpty else { return nil }
     return state.isScanning ? state.scanningLabel : state.noOptionsText
+  }
+
+  /// A choice stays on its device when the list changes around it, or the device's signal or pairing does (Chromium
+  /// names repeated devices apart).
+  static func keep(_ selected: Set<Int>, from previous: [DeviceChooserState.Option], in state: DeviceChooserState) -> Set<Int> {
+    Set(selected.compactMap { index in
+      guard index < previous.count else { return nil }
+      return state.options.firstIndex { $0.name == previous[index].name }
+    })
   }
 
   override func viewDidMoveToWindow() {
@@ -304,11 +337,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
   private func refresh() {
     let previous = state.options
     state = request.state
-    // A choice stays on its device when the list changes around it, or the device's signal or pairing does.
-    selected = Set(selected.compactMap { index in
-      guard index < previous.count else { return nil }
-      return state.options.firstIndex { $0.name == previous[index].name }
-    })
+    selected = Self.keep(selected, from: previous, in: state)
     syncContent()
     host.rebuild()
   }

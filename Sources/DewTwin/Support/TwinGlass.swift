@@ -106,6 +106,11 @@ final class TwinMaxGlassView: NSView {
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
 
+  /// The glass lies on a picture the page has already frosted (the hub's cards on `TwinNewPage`'s frost): today's
+  /// `maxGlassOverFrostedUnderlay`. Our glass draws only its fill there, keeping Increase Contrast's veil and edge; with
+  /// Reduce Transparency it keeps its backdrop, which draws the flat colour.
+  var overFrostedUnderlay = false { didSet { if overFrostedUnderlay != oldValue { arrange() } } }
+
   /// How far in from the glass's shape its Increase Contrast edge is drawn: today's `maxGlassEdgeInset`, 1 under a clip
   /// that cuts the panel 1 pt in (`TwinPanelGlass.rimInset`), where an edge on the shape itself would be cut away.
   var edgeInset: CGFloat = 0 { didSet { if edgeInset != oldValue { needsLayout = true } } }
@@ -148,6 +153,8 @@ final class TwinMaxGlassView: NSView {
       self.increaseContrast = flags.increaseContrast
       self.reduceTransparency = flags.reduceTransparency
       self.applyContrast()
+      // Over a frosted picture, Reduce Transparency picks the glass (`overFrostedUnderlay`).
+      if self.overFrostedUnderlay { self.arrange() }
     })
     // No glass until it's in a window (`arrange`): the callers set `overDesktop` after init, and which glass it is
     // depends on the window.
@@ -169,12 +176,12 @@ final class TwinMaxGlassView: NSView {
   /// A sidebar parked or unparked (`TwinSidebar.setParked`): today's `maxGlassParked`, which reaches every glass in the
   /// sidebar's subtree (the panel, the now-playing and update cards, the workspace row). Unparked in the same turn the
   /// sidebar starts to come back, so its backdrop is on for the slide in (`MaxGlassView.parked`).
-  @objc private func parkingChanged() { own?.parked = TwinSidebar.isParked(self) }
+  @objc private func parkingChanged() { own?.setParked(TwinSidebar.isParked(self), immediately: true) }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     arrange()
-    own?.parked = TwinSidebar.isParked(self)
+    own?.setParked(TwinSidebar.isParked(self), immediately: true)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -257,6 +264,8 @@ final class TwinMaxGlassView: NSView {
     }
     #endif
     if overDesktop, TwinMaxGlass.clearsOverDesktop(window), !MaxGlass.tests.contains("liveframe") { return .clear }
+    // On a picture already frosted: its fill alone (Reduce Transparency keeps our backdrop's flat colour).
+    if overFrostedUnderlay, !reduceTransparency { return .clear }
     return .own
   }
 
@@ -291,7 +300,7 @@ final class TwinMaxGlassView: NSView {
       let glass = MaxGlassView(frame: bounds)
       glass.outline = .rect(radius: cornerRadius, continuous: !circularCorners)
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-      glass.parked = TwinSidebar.isParked(self)
+      glass.setParked(TwinSidebar.isParked(self), immediately: true)
       addSubview(glass)
       own = glass
       addSubview(clip)

@@ -24,6 +24,8 @@ final class MissionControlOverlayView: NSView {
     var background: NSColor
     var dark: Bool
     var icon: WorkspaceIcon?
+    /// Dew's own workspaces' tile glyph, drawn in the icon's place (`SpecialWorkspaceGlyph`).
+    var glyph: SpecialWorkspaceGlyph?
     var loaded: NSImage?
   }
   private var look: Look
@@ -106,7 +108,7 @@ final class MissionControlOverlayView: NSView {
   private static func look(_ info: MissionControlOverlayInfo) -> Look {
     let icon = info.workspace?.workspaceIcon
     return Look(background: info.palette.background, dark: info.palette.resolvedColorScheme == .dark, icon: icon,
-                loaded: icon.flatMap(TwinWorkspaceIcon.loadedImage))
+                glyph: info.workspace.flatMap { SpecialWorkspaceGlyph.glyph(for: $0) }, loaded: icon.flatMap(TwinWorkspaceIcon.loadedImage))
   }
 
   /// `.environment(\.colorScheme, info.palette.resolvedColorScheme)`.
@@ -197,7 +199,7 @@ final class MissionControlOverlayView: NSView {
       let x = (midX - rowWidth / 2).rounded()
       let ink = primary.withAlphaComponent(0.8)
       let box = CGRect(x: x, y: y + (row.height - row.iconSide) / 2, width: row.iconSide, height: row.iconSide)
-      if let drawn = TwinWorkspaceIcon.draw(icon, loaded: look.loaded, color: ink, fontSize: m.workspaceSize * 0.85, weight: .regular,
+      if let drawn = TwinWorkspaceIcon.draw(icon, glyph: look.glyph, loaded: look.loaded, color: ink, fontSize: m.workspaceSize * 0.85, weight: .regular,
                                             box: row.iconSide, imageCornerRadius: m.workspaceSize * 0.2, maxGlyphWidth: nil,
                                             appearance: appearance, scale: scale) {
         drawn.apply(to: workspaceIcon)

@@ -41,9 +41,21 @@ public struct LiveSyncApplier {
   /// This plan is a join's (the account's records coming to this Mac whole): an extension installed here that the account
   /// uninstalled stays, and goes up again (a new Mac's extensions join the account's: `LiveExtensions.swift`).
   public var extensionsUnion = false
+  /// Another Mac's agent thread comes here: kept, with its chat's tab in the hub (the app's `BrowserActions`).
+  public var openAgentThread: (AgentThread) -> Void
+  /// An agent thread taken away on another Mac: it goes, with its tab, folder and pages (the app's `BrowserActions`),
+  /// without being retired here (a retirement comes as its own record).
+  public var deleteAgentThread: (UUID) -> Void
+  /// One of this Mac's threads archived (a date) or brought back (nil) on another Mac: as it would be here, its run
+  /// stopped and pages unloaded, keeping the synced time (the app's `BrowserActions`).
+  public var archiveAgentThread: (UUID, Date?) -> Void
 
   public init(sources: LiveSyncSources) {
     self.sources = sources
+    let library = sources.library
+    openAgentThread = { library.addAgentThread($0) }
+    deleteAgentThread = { library.removeAgentThread($0, retire: false) }
+    archiveAgentThread = { id, at in library.updateAgentThread(id) { $0.archivedAt = at } }
   }
 
   public func apply(_ plan: LiveApplyPlan) -> (result: LiveApplyResult, summary: LiveSyncApplySummary) {
@@ -62,6 +74,10 @@ public struct LiveSyncApplier {
     run.settings()
     run.extensions()
     run.tips()
+    // Retirements first: a thread taken back is never made, nor are its events.
+    run.agentRetired()
+    run.agentThreads()
+    run.agentEvents()
     return (run.result, run.summary)
   }
 
@@ -178,8 +194,9 @@ public struct LiveSyncApplier {
           fail(key); continue
         }
         // Quick's name, icon, profile, place and being open are Dew's: it's made here as it always is, and a record saying
-        // otherwise (an incognito one too) gets this Mac's back. Its order (its place is `specialRank`'s) and pinned
-        // extensions are taken as they come, so two Macs agree and don't send it back and forth.
+        // otherwise (an incognito one too) gets this Mac's back. `title` is left out of the mismatch check so Macs on
+        // different builds with a renamed built-in title don't ping-pong records. Its order (its place is
+        // `specialRank`'s) and pinned extensions are taken as they come, so two Macs agree and don't send it back and forth.
         if id == Workspace.quickWorkspaceId {
           let quick = library.ensureQuick()
           let before = (quick.sortKey, quick.pinnedExtensionIds)
@@ -190,7 +207,9 @@ public struct LiveSyncApplier {
             quick.pinnedExtensionIds = v.compactMap(\.string) + own
           }
           let canonical = LiveSyncRecords.workspaceRecord(quick, in: library) ?? [:]
-          if canonical.contains(where: { key, value in f[key].map { $0 != value } ?? false }) { summary.republish.insert(id) }
+          if canonical.contains(where: { key, value in
+            key != "title" && (f[key].map { $0 != value } ?? false)
+          }) { summary.republish.insert(id) }
           continue
         }
         var ws = library.workspace(withID: id)
@@ -739,6 +758,143 @@ public struct LiveSyncApplier {
         if let v = f["tidyInstructions"]?.string, v != a.tidyInstructions { a.tidyInstructions = v }
         summary.changed += 1
       }
+    }
+
+    // MARK: Agents' threads
+
+    /// This Mac's own thread whose source turned private: it stays here, local for good, whatever comes back of what it
+    /// took back from the server (its own retirement and tombstones).
+    func keptPrivate(_ id: UUID) -> Bool {
+      guard let thread = library.agentThread(id) else { return false }
+      return !thread.isRemote && thread.sourceIsPrivate == true
+    }
+
+    /// Threads taken back on another Mac (deleted, or turned private there): kept as such here, and the thread goes with
+    /// its tab, folder and pages; this Mac's own one whose source turned private there stays here, private. A delete of
+    /// the record is let go (they're never deleted; a reset empties the account, and this Mac's go up again).
+    mutating func agentRetired() {
+      var retired: [UUID: Date] = [:]
+      var sourcePrivate = Set<UUID>()
+      for (key, f) in upserts(LiveSyncRecords.agentRetired) {
+        guard let id = UUID(uuidString: key.id) else { continue }
+        retired[id] = Date(timeIntervalSince1970: f["at"]?.number ?? 0)
+        if f["private"]?.bool == true { sourcePrivate.insert(id) }
+      }
+      guard !retired.isEmpty else { return }
+      library.takeRetiredAgentThreads(retired, sourcePrivate: sourcePrivate)
+      for id in retired.keys.sorted(by: { $0.uuidString < $1.uuidString }) where library.agentThread(id) != nil && !keptPrivate(id) {
+        applier.deleteAgentThread(id)
+        summary.deleted += 1
+      }
+    }
+
+    /// Threads: another Mac's made here as a chat with no folder ("On <Mac name>", drawn from its events), changed
+    /// field by field. What a thread's run is doing (`execution`) is taken only for another Mac's thread: this Mac's own is
+    /// only ever written here. A thread taken back is never made again.
+    mutating func agentThreads() {
+      let device = applier.sources.deviceID
+      // Only another Mac's thread goes with its record: this Mac's own goes only by its retirement (`agentRetired`),
+      // never with its pages on a tombstone (its source turned unverified there, a reset).
+      for key in deletes(LiveSyncRecords.agentThread) {
+        guard let id = UUID(uuidString: key.id), library.agentThread(id)?.isRemote == true else { continue }
+        applier.deleteAgentThread(id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.agentThread) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        if library.retiredAgentThreads[id] != nil { continue }
+        if let kept = library.agentThread(id) {
+          // This Mac's own thread archived or brought back on another Mac: through its archive here.
+          if !kept.isRemote, let v = f["archived"] {
+            let at = v.number.map(Date.init(timeIntervalSince1970:))
+            if (at == nil) != (kept.archivedAt == nil) { applier.archiveAgentThread(id, at) }
+          }
+          library.updateAgentThread(id) { Self.applyThreadFields(f, to: &$0) }
+          if let thread = library.agentThread(id), let tab = thread.tabID.flatMap(library.tab(withID:)), tab.title != thread.displayTitle {
+            tab.title = thread.displayTitle
+          }
+          summary.changed += 1
+          continue
+        }
+        guard let kind = f["kind"]?.string.map({ AgentThread.Kind(rawValue: $0) ?? .outside }), let created = f["created"]?.number else {
+          fail(key)
+          continue
+        }
+        // A thread's record names the Mac that runs it; one that doesn't (written by a Mac that only shows it) is no one's
+        // to make here.
+        guard let mac = f["executionMac"]?.string else { continue }
+        var thread = AgentThread(id: id, kind: kind, agentName: f["agentName"]?.string ?? "Agent", title: f["title"]?.string,
+                                 sourceWorkspaceID: f["sourceWorkspace"]?.uuid, sourceProfileID: f["sourceProfile"]?.uuid,
+                                 surface: f["surface"]?.string.flatMap(AgentThread.Surface.init(rawValue:)) ?? .outside,
+                                 createdAt: Date(timeIntervalSince1970: created), executionMacID: mac, sourceIsPrivate: false)
+        thread.isRemote = mac != device
+        Self.applyThreadFields(f, to: &thread)
+        applier.openAgentThread(thread)
+        if library.agentThread(id) == nil { fail(key); continue }
+        summary.created += 1
+      }
+    }
+
+    static func applyThreadFields(_ f: LiveFields, to thread: inout AgentThread) {
+      func date(_ field: String) -> Date?? { f[field].map { $0.number.map(Date.init(timeIntervalSince1970:)) } }
+      // A title cut for its record (`maxTitleBytes`) isn't this Mac's longer one changed.
+      if let v = f["title"], v.string != thread.title.map({ LiveSyncRecords.clipped($0, to: LiveSyncRecords.maxTitleBytes) }) { thread.title = v.string }
+      if let v = f["agentName"]?.string, v != LiveSyncRecords.clipped(thread.agentName, to: LiveSyncRecords.maxNameBytes) { thread.agentName = v }
+      if let v = f["titleSource"] { thread.titleSource = v.string.flatMap(AgentThread.TitleSource.init(rawValue:)) }
+      if let v = date("archived") { thread.archivedAt = v }
+      if let v = date("readAt") { thread.readAt = v }
+      if let v = date("usedAt") { thread.usedAt = v }
+      if let v = date("lastMessage") { thread.lastMessageAt = v }
+      if let v = date("lastActivity") { thread.lastActivityAt = v }
+      guard thread.isRemote else { return }
+      if let v = f["executionMacName"] { thread.executionMacName = v.string }
+      if let e = f["execution"]?.object {
+        thread.state = e["state"]?.string.flatMap(AgentThread.State.init(rawValue:)) ?? .idle
+        thread.runID = e["runId"]?.uuid
+        thread.pendingRequest = e["pendingId"]?.uuid.map {
+          AgentThread.PendingRequest(id: $0, runID: thread.runID, title: e["pendingTitle"]?.string ?? "")
+        }
+      }
+    }
+
+    /// Events: what happened in a thread, made here once its thread is here (else tried again after the next sync), and
+    /// changed field by field (a reply's delivery, as the Mac that delivers it says). A taken-back thread's are let go.
+    /// A tombstone takes only another Mac's thread's event: this Mac's own events go only with their thread (its delete or
+    /// retirement), never with tombstones that come back.
+    mutating func agentEvents() {
+      for key in deletes(LiveSyncRecords.agentEvent) {
+        guard let id = UUID(uuidString: key.id), let event = library.agentThreadEvent(id),
+              library.agentThread(event.threadID)?.isRemote == true else { continue }
+        library.removeAgentThreadEvent(id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.agentEvent) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        let thread = f["thread"]?.uuid ?? library.agentThreadEvent(id)?.threadID
+        if let thread, library.retiredAgentThreads[thread] != nil { continue }
+        if library.agentThreadEvent(id) != nil {
+          library.updateAgentThreadEvent(id) { Self.applyEventFields(f, to: &$0) }
+          summary.changed += 1
+          continue
+        }
+        guard let thread, library.agentThread(thread) != nil, let kind = f["kind"]?.string.flatMap(AgentThreadEvent.Kind.init(rawValue:)),
+              let author = f["author"]?.string.flatMap(AgentThreadEvent.Author.init(rawValue:)), let created = f["created"]?.number else {
+          fail(key)
+          continue
+        }
+        var event = AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: f["text"]?.string ?? "",
+                                     requestID: f["requestId"]?.uuid, createdAt: Date(timeIntervalSince1970: created))
+        Self.applyEventFields(f, to: &event)
+        library.insertAgentThreadEvent(event)
+        summary.created += 1
+      }
+    }
+
+    static func applyEventFields(_ f: LiveFields, to event: inout AgentThreadEvent) {
+      if let v = f["claimed"] { event.claimedAt = v.number.map(Date.init(timeIntervalSince1970:)) }
+      if let v = f["delivery"] { event.delivery = v.string.flatMap(AgentThreadEvent.Delivery.init(rawValue:)) }
+      if let v = f["deliveryNote"] { event.deliveryNote = v.string }
+      if let v = f["fromMac"] { event.fromMac = v.string }
     }
   }
 }

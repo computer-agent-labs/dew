@@ -347,10 +347,24 @@ public enum PermissionDecision: Sendable { case allow, deny, dismiss }
   /// a kind of it once (notifications, clipboard) or the engine can't, and an Allow is kept for the site.
   var canAllowOnce: Bool { get }
   func respond(_ decision: PermissionDecision, remember: Bool)
+  /// Dew's own no to a question nobody saw (a page no window shows): `respond(.dismiss, remember: false)`, except that
+  /// it never adds to the site's count of turned-down asks (Chromium blocks a site's asks of a kind for 7 days after
+  /// three), so the site still asks the person later.
+  func dismissUnseen()
+  /// Set by whoever shows the question: called when the engine closed it before it was answered (the asking frame went
+  /// away or navigated; Chromium's `OnDismissPermissionPrompt`). Answering it does nothing then; it's taken down.
+  var onClose: (@MainActor () -> Void)? { get set }
 }
 
 public extension PermissionRequest {
   var canAllowOnce: Bool { false }
+  /// An engine that never closes its questions by itself (WebKit's, a test's own).
+  var onClose: (@MainActor () -> Void)? {
+    get { nil }
+    set {}
+  }
+  /// No count to keep apart (WebKit, mocks): a plain dismissal.
+  func dismissUnseen() { respond(.dismiss, remember: false) }
 }
 
 public struct FindResult: Sendable, Equatable {
@@ -634,7 +648,14 @@ public struct FileAccessFile: Sendable, Equatable {
   var url: URL { get }
   var origin: URL? { get }
   var userGesture: Bool { get }
+  /// The page's pop-up that asked, when one did rather than the page itself: its question goes with that pop-up, never
+  /// over the page that opened it. Nil: the page asked.
+  var askingPopup: (any BrowserHandle)? { get }
   func respond(open: Bool, remember: Bool)
+}
+
+public extension ExternalProtocolRequest {
+  var askingPopup: (any BrowserHandle)? { nil }
 }
 
 public enum MediaCaptureKind: String, Sendable, CaseIterable { case camera, microphone, screenVideo, screenAudio }
@@ -754,6 +775,8 @@ public struct PageCapabilities: Sendable, Equatable {
   /// document shows no notification and reports each one it tried (`WebNotificationFilter.messageName`). A new document
   /// starts unmuted. Default: the filter script in the page's main world (Chromium); a WebKit page holds the flag itself.
   func setNotificationsMuted(_ muted: Bool)
+  /// Enables strict navigation policy routing (including ordinary http/https subframes) while a hidden spare preloads.
+  func setSpeculativePreload(_ enabled: Bool)
   /// Asks the page's media session to play, pause, or go to the next / previous track: the page's own handler when it
   /// took one, else (play and pause) the element the session follows. Nothing happens without a session.
   func mediaControl(_ action: MediaControlAction)
@@ -872,6 +895,9 @@ public extension BrowserHandle {
 
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest)
   func browser(_ browser: any BrowserHandle, requestsMediaCapture request: any MediaCaptureRequest)
+  /// True when a hidden preloaded / loaded-ahead page must not automatically activate preapproved camera or microphone
+  /// capture before the user actually navigates to it.
+  func browserSuppressesPreapprovedMedia(_ browser: any BrowserHandle) -> Bool
   /// Before a camera / microphone request the engine doesn't answer from its own settings is refused (blocked for the
   /// site, e.g. by the default) or asked: true when the app's own settings for the site answered it. They may also just
   /// write some of its kinds' settings (false): the engine then reads them again and asks only what is undecided.
@@ -1232,12 +1258,19 @@ public enum WebsiteDataClearResult: Equatable, Sendable {
   /// Hidden pages can be freed in place, keeping their history (`BrowserHandle.discard`); without it a page is freed by
   /// closing its browser and reopens at its URL only.
   var canDiscardPages: Bool { get }
+  /// The engine is activating a page for Chromium while one of the app's text fields has the keys (`DewEngineCore
+  /// holdsPageFocus`): a page taking the keys now would end that field's editing, so the window refuses it.
+  var holdsPageFocus: Bool { get }
   /// Pages can draw `<select>` and other popups themselves (`BrowserHandle.keepPopupsInPage`); without it a `<select>`
   /// opens a native menu.
   var canKeepPopupsInPage: Bool { get }
   /// Pages give Chromium's Annotated Page Content (`BrowserHandle.pageContent`); without it `dew snapshot` can't see into
   /// another site's frames.
   var canReadPageContent: Bool { get }
+  /// Extensions allowed in incognito see private pages (Chromium patch 0052): a web page one opens from a private page
+  /// is made in that page's own context. Without it, `TabRuntime.unparented` keeps its old handling of a kept profile's
+  /// tab over a private workspace, so people see no change until a release engine carries the patch.
+  var extensionsSeePrivatePages: Bool { get }
   /// e.g. "Chromium 158.0.8127.18 (CEF 158.0.3+g8c29be2+chromium-158.0.8127.18)".
   var versionDescription: String { get }
   func createBrowser(_ config: BrowserConfig) -> any BrowserHandle

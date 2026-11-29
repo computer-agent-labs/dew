@@ -1,5 +1,18 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+private final class Seen { var downs = 0; var ups = 0 }
+
+private enum Expected {
+  case rgb([Double])
+  /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
+  case drawn
+  /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
+  case defaultCanvas
+}
 
 /// Lag the perf study measured on a large profile (2026-10-26): a page switch waited 100 ms before showing the page,
 /// 1 in 20 workspace tile clicks did nothing, and chrome animations / the split divider / live resize resized the page on
@@ -31,7 +44,6 @@ extension UISuites {
       }
       ctx.log("tile targets: \(targets.count), pages \(targets.map { id in app.library.workspaces.first { $0.id.uuidString == id }?.tabs.count ?? 0 })")
 
-      final class Seen { var downs = 0; var ups = 0 }
       let seen = Seen()
       let monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { event in
         nonisolated(unsafe) let event = event
@@ -72,7 +84,7 @@ extension UISuites {
 
     // The 1-in-20 tile click the perf study saw: a page of the shown workspace asked for a site permission as it showed,
     // and the question's backdrop, over the whole window, took the click (it only answered the question).
-    s.test("lag: a page's permission question doesn't take a click on a workspace tile; leaving the page answers it", timeout: 120,
+    s.test("lag: a page's permission question doesn't take a click on a workspace tile or the page; leaving the page answers it", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -83,19 +95,22 @@ extension UISuites {
       let asking = try await ctx.workspace(d, "Asking", tree: [("q", []), ("r", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, asking["q"])
       let b = try await ctx.readyBrowser(d, w, asking["q"], fixtureReady: false)
-      @MainActor func asked() -> Bool { if case .permission = app.modals.current { return true } else { return false } }
+      @MainActor func asked() -> Bool { app.modals.all.contains { if case .permission = $0 { true } else { false } } }
       @MainActor func ask() async throws {
         _ = try await ctx.js(b, "(Notification.requestPermission(), true)", userGesture: true)
         try await ctx.waitUntil("the page's permission question shows", timeout: 5) { asked() }
         await ctx.sleep(0.3)
       }
 
-      // A click beside the question, on the page: it answers the question, as before (nothing else happens).
+      // A click beside the question, on the page: the page takes it and the question stays (a corner card has no
+      // backdrop); its ✕ answers it.
       try await ask()
       let page = b.view.convert(b.view.bounds, to: nil)
-      await E2EInput.click(at: NSPoint(x: page.maxX - 60, y: page.minY + 60), in: w)
-      try await ctx.waitUntil("a click on the page answers the question", timeout: 3) { !asked() }
+      await E2EInput.click(at: NSPoint(x: page.minX + 60, y: page.minY + 60), in: w)
+      await ctx.sleep(0.5)
+      ctx.expect(asked(), "a click on the page answers nothing")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
+      app.modals.dismissNewest()
 
       // A click on another workspace's tile: it goes there, and the question of the page left behind is answered.
       try await ask()
@@ -105,7 +120,7 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       let switched = await ctx.poll(timeout: 2, interval: 0.01) { d.e2eCurrentWorkspaceID() == away.ws }
       ctx.expect(switched, "the tile click goes to its workspace with the question up")
-      ctx.expect(!asked() && app.modals.current == nil, "the question of the page left behind is gone")
+      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left behind is gone")
       let state = try? await ctx.js(b, "Notification.permission")
       ctx.expectEqual(state?.string, "default", "it was answered 'not now' (not allowed, not blocked)")
 
@@ -118,11 +133,11 @@ extension UISuites {
       try await ctx.clickRow(d, w, asking["r"])
       let rowSwitched = await ctx.poll(timeout: 3, interval: 0.01) { ctx.isDisplayed(d, w, asking["r"]) }
       ctx.expect(rowSwitched, "the row click goes to its page with the question up")
-      ctx.expect(!asked() && app.modals.current == nil, "the question of the page left is gone (row click)")
+      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left is gone (row click)")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
-      // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
-      // backdrop there: a click on that part of the page answers the question, as before. Asked from the fixtures' other
+      // The sidebar hidden (focus mode): it's still laid out, over the page's left part: a click on that part of the
+      // page reaches the page and answers nothing (no backdrop); leaving the page answers it. Asked from the fixtures' other
       // origin: the three questions above were each answered "not now", and after three Chrome stops the site asking
       // (its embargo), so a fourth from this origin would never show.
       try await ctx.clickRow(d, w, asking["q"])
@@ -138,8 +153,10 @@ extension UISuites {
       let focused = b.view.convert(b.view.bounds, to: nil)
       // Inside where the sidebar would be at any width (210–350 pt).
       await E2EInput.click(at: NSPoint(x: max(focused.minX + 20, 100), y: focused.midY), in: w)
-      try await ctx.waitUntil("with the sidebar hidden, a click where it would be answers the question", timeout: 3) { !asked() }
+      await ctx.sleep(0.5)
+      ctx.expect(asked(), "with the sidebar hidden, a click where it would be answers nothing")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
+      app.modals.dismissNewest()
     }
 
     s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one",
@@ -248,9 +265,8 @@ extension UISuites {
     // While the shell moves, the root view answers AppKit's first-responder question from its last answer
     // (`RootHostingView.acceptsFirstResponder`); a key press or click asks again. Keys
     // pressed during a slide go where they go after the same toggle at rest: ⌘L opens Lazy Search (in the root view),
-    // every letter typed at once lands in it, and after Esc the keyboard is with the page or the window, as at rest —
-    // never left in a view of the shell. (Which of the two is a race that predates this: the page is focused on the next
-    // turn after the modal closes unless Lazy Search's field still has the keyboard then, `AppState.refocusDisplayedPage`.)
+    // every letter typed at once lands in it, and after Esc the keyboard is with the page, as at rest — never left in a
+    // view of the shell, nor on the window (design rule M12, keyboard home: `KeyboardHome`).
     s.test("lag: keys pressed while the sidebar slides go where they would at rest (⌘L, typing, Esc)", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
@@ -292,7 +308,7 @@ extension UISuites {
         let onPage = (responder as? NSView).map { view in page.map { view.isDescendant(of: $0) } ?? false } ?? false
           || name.hasPrefix("RenderWidgetHostView")   // Chromium's view for the page
         ctx.log("\(label): after Esc the keyboard is with \(name)\(onPage ? " (the page)" : "")")
-        ctx.expect(onPage || responder === w, "\(label): after Esc the keyboard is with the page or the window", name)
+        ctx.expect(onPage, "\(label): after Esc the keyboard is with the page", name)
         return name
       }
 
@@ -616,13 +632,6 @@ extension UISuites {
         return [c.redComponent * 255, c.greenComponent * 255, c.blueComponent * 255]
       }
       @MainActor func describe(_ v: [Double]?) -> String { v.map { String(format: "rgb(%.0f, %.0f, %.0f)", $0[0], $0[1], $0[2]) } ?? "none" }
-      enum Expected {
-        case rgb([Double])
-        /// The root's colour as the page itself draws it in sRGB, read back from a 1 px canvas.
-        case drawn
-        /// The default canvas for the root's used color-scheme: the CSS system colour Canvas as the page resolves it.
-        case defaultCanvas
-      }
       // (what, root's and body's styles, the canvas expected within 3). On a Mac whose system preference is light, a
       // root asking for a dark scheme has a dark canvas all the same.
       let cases: [(String, String, String, Expected)] = [

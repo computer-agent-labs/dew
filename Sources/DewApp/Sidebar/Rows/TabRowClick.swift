@@ -37,7 +37,8 @@ extension AppState {
     if tab.displayInSideView {
       if inPlace && workspace.secondaryTab === tab && rightPanel.sideViewType == .sideWebView && rightPanel.showing {
         if workspace.liveState.focusedOn == .secondary {
-          withAppAnimation(.fastSnap) { rightPanel.toggleShowing() }
+          // Not in an animated transaction, as ⌘→ (`AppState.toggleSplitScreen`): the root's width animation moves it.
+          rightPanel.toggleShowing()
           refreshDisplayedTabs()
         } else {
           workspace.liveState.focusedOn = .secondary

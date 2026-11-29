@@ -7,6 +7,8 @@ public enum DewPage: String, CaseIterable, Sendable {
   case unpackedExtensions = "unpacked-extensions"
   /// The licences of what ships with Dew, and the currency rates' sources (`Acknowledgements`).
   case acknowledgements
+  /// The coding agents' past threads (`NativePages`): drawn by its own view, hidden from agents.
+  case agents
   /// An agent's thread in the Agents workspace (`dew://agent-thread/<id>`): its chat, drawn in
   /// the pane where a page would be. The id in its path is the thread's (`AgentThread`): how the tab finds its chat again
   /// after a relaunch.
@@ -20,6 +22,7 @@ public enum DewPage: String, CaseIterable, Sendable {
     switch self {
     case .unpackedExtensions: return "From folders on your Mac"
     case .acknowledgements: return "Acknowledgements"
+    case .agents: return "Agent threads"
     case .agentThread: return "Dew Agent"
     case .findTheRaccoon: return "Find the Raccoon"
     }

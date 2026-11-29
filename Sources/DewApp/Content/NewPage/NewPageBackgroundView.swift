@@ -10,6 +10,8 @@ struct NewPageBackgroundView: View {
   /// Under frosted glass (`NewPageFrost`): a Dew Agent chat's tab, where the picture's dots fought the words over them.
   var frosted = false
   @Environment(AppState.self) private var app
+  /// What the frost's veil is drawn in (`NewPageFrost`), for the palette's frosted colour.
+  @Environment(\.colorScheme) private var colorScheme
   /// Updated via `.NSCalendarDayChanged` and system wake (instead of polling every minute via `TimelineView(.everyMinute)`)
   /// so a New Page left open past midnight, sleep, DST, or timezone changes advances with zero idle timers or wakeups.
   @State private var day = Calendar.current.startOfDay(for: Date())
@@ -20,15 +22,22 @@ struct NewPageBackgroundView: View {
       .modifier(NewPageFrost(isOn: frosted))
       .onAppear {
         refreshDay()
-        app.palette.apply(wallpaper: Self.look(app.palette, on: day).wallpaperColors)
+        report(Self.look(app.palette, on: day))
       }
-      .onChange(of: look) { _, look in app.palette.apply(wallpaper: look.wallpaperColors) }
+      .onChange(of: look) { _, look in report(look) }
       .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in refreshDay() }
       .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in refreshDay() }
       .ignoresSafeArea()
-      // Paired on the same view, and counted: another background going away leaves this one's wallpaper on.
-      .onAppear { app.palette.backdropAppeared() }
-      .onDisappear { app.palette.backdropDisappeared() }
+      // Paired on the same view, and counted by kind: another background going away leaves this one's wallpaper on, and a
+      // plain one on screen keeps the frame on the picture's raw colours.
+      .onAppear { app.palette.backdropAppeared(frosted: frosted) }
+      .onDisappear { app.palette.backdropDisappeared(frosted: frosted) }
+      // A view reused for a page of the other kind, and the veil's appearance: reported again.
+      .onChange(of: frosted) { _, frosted in
+        app.palette.backdropChangedKind(frosted: frosted)
+        report(Self.look(app.palette, on: day))
+      }
+      .onChange(of: colorScheme) { _, scheme in if frosted { app.palette.frostVeilDark = scheme == .dark } }
       .accessibilityIdentifier("content.newPageBackground")
       .e2eFrame("content.newPageBackground")
   }
@@ -37,6 +46,12 @@ struct NewPageBackgroundView: View {
     guard NewPageLook.pinnedDate == nil else { return }
     let today = Calendar.current.startOfDay(for: Date())
     if day != today { day = today }
+  }
+
+  /// Its picture's colours to the palette, and for a frosted one the veil's appearance.
+  private func report(_ look: NewPageBackdrop.Look) {
+    if frosted { app.palette.frostVeilDark = colorScheme == .dark }
+    app.palette.apply(wallpaper: look.wallpaperColors)
   }
 
   /// Today's look (its picture, else its gradient) in the window's appearance: the Light or Dark theme's, else the Mac's.
@@ -54,10 +69,10 @@ struct NewPageFrost: ViewModifier {
   let isOn: Bool
   @Environment(\.colorScheme) private var colorScheme
 
-  /// How far the blur spreads, in points: the dither's dots and the picture's small shapes gone, its large light kept.
-  static let blurRadius: CGFloat = 28
-  /// How much of the veil (black in dark, white in light) lies over the blurred picture.
-  static func veilOpacity(dark: Bool) -> Double { dark ? 0.5 : 0.55 }
+  /// How far the blur spreads, and how much of the veil (black in dark, white in light) lies over the blurred picture:
+  /// `NewPageBackdrop.Frost`'s, which the palette's frosted colour takes too.
+  static let blurRadius = NewPageBackdrop.Frost.blurRadius
+  static func veilOpacity(dark: Bool) -> Double { NewPageBackdrop.Frost.veilOpacity(dark: dark) }
 
   func body(content: Content) -> some View {
     if isOn {

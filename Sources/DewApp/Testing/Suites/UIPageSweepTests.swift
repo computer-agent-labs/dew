@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -184,7 +187,7 @@ extension UISuites {
       ctx.expectEqual(DewEngineBootstrap.diagnostics(page)["pageWidthFitObserving"] as? Bool, false,
                       "the new, clean document has no active width observer")
 
-      let viewport = try ctx.unwrap(try await ctx.js(page, "document.scrollingElement.clientWidth").double, "fixture viewport")
+      let viewport = try ctx.unwrap(try await ctx.js(page, "innerWidth").double, "fixture viewport")
       let frame = w.frame
       let shrink: CGFloat = 120
       let breakpoint = (viewport + (viewport - Double(shrink)) / 0.95) / 2
@@ -289,7 +292,7 @@ extension UISuites {
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
       @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
         app.allWindows.map(\.modals).flatMap { presenter in  // every window's, the main one's included
-          presenter.stack.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
+          presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
         }
       }
       @MainActor func answer(_ decision: PermissionDecision, remember: Bool) throws {

@@ -65,7 +65,7 @@ struct DewToolTipAnchor: NSViewRepresentable {
       }
       session.pointerIsOver = { [weak self] in self?.pointerIsOnAnchor ?? false }
       // Not while another app is in front (a control that tracks the pointer in the background would start one).
-      guard isPresented, let parent = anchor.window, layer == .standalone || NSApp.isActive,
+      guard isPresented, let parent = anchor.window, layer == .standalone || PanelKeyboard.appIsActive,
             DewToolTipCenter.shared.gate(parent, layer) else {
         close(animated: animates)
         return

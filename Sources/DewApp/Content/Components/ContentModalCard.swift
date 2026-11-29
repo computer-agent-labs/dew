@@ -20,6 +20,9 @@ struct ContentModalButton: Identifiable {
   /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
   /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
   var morePersonOnly: String?
+  /// Its list shows every row whole (`DewMenuList.wholeRows`): a corner card's split buttons and an outside
+  /// agent's approval in its chat, whose rows say exactly what they grant.
+  var moreWholeRows = false
   var toolTip: String?
   /// What VoiceOver adds after the title ("For this chat").
   var hint: String?
@@ -329,7 +332,7 @@ struct ContentModalActionButton: View {
         if !shown, showingMore { moreClosedAt = Date() }
         showingMore = shown
       }), items: button.more, id: "\(id).list", label: button.moreLabel,
-                   hiddenFromAgents: button.morePersonOnly != nil)
+                   hiddenFromAgents: button.morePersonOnly != nil, wholeRows: button.moreWholeRows)
       .accessibilityLabel(button.moreLabel)
       .accessibilityIdentifier("\(id).more")
       .e2eFrame("\(id).more")

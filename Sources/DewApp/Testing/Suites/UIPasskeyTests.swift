@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -140,7 +143,7 @@ extension UISuites {
       let tree = try await ctx.workspace(d, "Passkeys", tree: [("p", [])], urls: [try ctx.unwrap(page.url, "localhost URL")])
       try await ctx.clickRow(d, w, tree["p"])
       let b = try await ctx.readyBrowser(d, w, tree["p"])
-      ctx.onCleanup { while app.modals.current != nil { app.modals.dismiss() } }
+      ctx.onCleanup { while !app.modals.all.isEmpty { app.modals.dismissNewest() } }
       @MainActor func shown() -> (any PasskeyRequest)? {
         if case .passkey(let r)? = app.modals.current { return r } else { return nil }
       }

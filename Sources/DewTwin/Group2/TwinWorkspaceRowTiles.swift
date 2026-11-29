@@ -305,11 +305,23 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     didSet {
       guard inBottomBar != oldValue else { return }
       setAccessibilityElement(!inBottomBar)
-      show(Shown(self))
+      observeLater.startSoon { [weak self] in self?.restartObservation() }
+      needsLayout = true
     }
   }
   /// Its button's hover (in the bottom bar).
-  var bottomBarHovered = false { didSet { if bottomBarHovered != oldValue { show(Shown(self)) } } }
+  var bottomBarHovered = false {
+    didSet {
+      guard bottomBarHovered != oldValue else { return }
+      // `TwinSidebar.place` can clear hover during shell layout: defer observation restart outside layout.
+      observeLater.startSoon { [weak self] in self?.restartObservation() }
+      needsLayout = true
+    }
+  }
+  private let observeLater = TwinObserveLater()
+  /// Captured outside observation tracking when a tile transitions from lit/hovered (`on`) to off so the 0.12 s
+  /// fade-out uses the exact `frameHighlight` colour without subscribing idle tiles to Magic palette flips.
+  private var fadeOutHighlight: NSColor?
   private let icon = TwinStillLayer()
   /// Dew's own workspaces' glyph (`SpecialWorkspaceGlyph`), in place of the icon's picture (made on first use).
   private var springGlyph: TwinSpringGlyph?
@@ -348,10 +360,19 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
     tooltip = tip
     show(Shown(self))
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.show(Shown(self))
+    startObservation()
+  }
+
+  private func startObservation() {
+    observation?.cancel()
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, onChange: { [weak self] next, _ in
+      self?.show(next)
     })
+  }
+
+  private func restartObservation() {
+    show(Shown(self))
+    startObservation()
   }
 
   override var tileID: UUID? { workspace.id }
@@ -392,6 +413,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var showNumbers = false
     var fullyVisible: Range<Int> = 0..<0
     var tileColor = NSColor.clear
+    /// A page's drop target's and a drag's place: Magic's plain glass is the selected tile's only, these keep the accent
+    /// (WorkspaceRowContent.swift's `WorkspaceRowIcon`).
+    var dropTileColor = NSColor.clear
     var frameHighlight = NSColor.clear
     var accent = NSColor.clear
 
@@ -413,7 +437,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       // person is lit, not grayed.
       grayedOut = ws.isGrayedOut && !ws.agentsNeedYou
       glyph = SpecialWorkspaceGlyph.glyph(for: ws)
-      glyphInk = SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent)
+      glyphInk = glyph != nil ? SpecialWorkspaceGlyph.ink(for: ws, accent: app.palette.accent) : .clear
       isPrivate = ws.isPrivate
       incognitoIcon = ws.icon == Workspace.incognitoIcon
       showBadge = ws.showBadge
@@ -423,11 +447,22 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       settledIdle = controller.isSettledIdle
       showNumbers = app.sidebar.showWorkspaceNumbers
       fullyVisible = controller.fullyVisibleSlots
+      // Subscribe only to palette colours this tile actually renders with, and use cached `accentTileSelection`.
+      let lit = selected || dropTarget || dragPlaceholder
       let palette = app.palette
-      tileColor = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
-      frameHighlight = palette.frameHighlight
-      accent = palette.accent
-      background = palette.background
+      if lit {
+        // Magic's plain glass is the selected tile's only: a page's drop target and a drag's place keep the accent.
+        let neutral = palette.neutralSelection?.tile
+        if selected {
+          tileColor = neutral ?? palette.accentTileSelection
+        } else {
+          dropTileColor = (palette.plainGlassSelection ? nil : neutral) ?? palette.accentTileSelection
+        }
+      } else if hovered && !sidebarDragging {
+        frameHighlight = palette.frameHighlight
+      }
+      if showBadge || agentsNeedYou || agentsWorking { accent = palette.accent }
+      if agentsNeedYou { background = palette.background }
     }
   }
 
@@ -446,6 +481,15 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   private var shownLabel: String?
 
   private func show(_ new: Shown) {
+    let wasOn = shown.selected || shown.dropTarget || shown.dragPlaceholder || (shown.hovered && !shown.sidebarDragging)
+    let isOn = new.selected || new.dropTarget || new.dragPlaceholder || (new.hovered && !new.sidebarDragging)
+    if wasOn, !isOn {
+      // Capture `frameHighlight` outside observation tracking so the 0.12 s fade-out matches `main` bit-for-bit
+      // without subscribing idle tiles to Magic palette flips.
+      fadeOutHighlight = app.palette.frameHighlight
+    } else if isOn {
+      fadeOutHighlight = nil
+    }
     shown = new
     isFocused = new.focused
     // Accessibility: its name, what's new about it, and whether it's the current one.
@@ -522,7 +566,11 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let lit = isSelected || shown.dropTarget || isDragPlaceholder
     let on = lit || shown.hovered && !shown.sidebarDragging
     TwinShapes.fill(chip, cell, radius: WorkspaceRowSlots.cellRadius)
-    chip.backgroundColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
+    if on {
+      chip.backgroundColor = (isSelected ? shown.tileColor : lit ? shown.dropTileColor : shown.frameHighlight).cgColor(in: appearance)
+    } else if shownOn == true, let fadeOutHighlight {
+      chip.backgroundColor = fadeOutHighlight.cgColor(in: appearance)
+    }
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on

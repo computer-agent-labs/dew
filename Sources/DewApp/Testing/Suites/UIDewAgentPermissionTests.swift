@@ -1,5 +1,16 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+/// What a run in the background gives back (its JSON as text: a `Task`'s value must be Sendable).
+private struct RanWithText: Sendable { var status: Int32; var stderr: String; var text: String? }
+
+private struct RanStatus: Sendable { var status: Int32; var stderr: String }
+
+/// A run in the background: what it gave back (a `Task`'s value must be Sendable).
+private struct RanWithOutput: Sendable { var status: Int32; var stderr: String; var stdout: String }
 
 /// Per-agent, per-site permission for `dew` (`AgentPermissions`): the real tool, run from a shell that
 /// stays up between commands (dew ← sh ← Dew), so the shell is "this session". The first command that reads a page asks
@@ -29,7 +40,9 @@ extension UISuites {
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
       permissions.asks = true
       permissions.drawsAttention = false
-      AgentPermissions.waitLimit = 4
+      // Room for the box at the top right to slide in and wait out its double-click guard before a list opens and a row
+      // answers: 4 s ran out mid-answer.
+      AgentPermissions.waitLimit = 10
       var shell = try DewShell(tool: tool, profile: profile, folder: scratch)
       ctx.onCleanup {
         shell.end()
@@ -99,13 +112,11 @@ extension UISuites {
         await ctx.sleep(0.3)
         try await click("preferences.button.agentAccess.remove", "Remove 1 answer")
       }
-      /// What a run in the background gives back (its JSON as text: a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String; var text: String? }
-      @MainActor func read() -> Task<Ran, Never> {
+      @MainActor func read() -> Task<RanWithText, Never> {
         let current = shell
         return Task { @MainActor in
           let result = await current.run(["js", "document.title", "--tab", id])
-          return Ran(status: result.status, stderr: result.stderr, text: result.json as? String)
+          return RanWithText(status: result.status, stderr: result.stderr, text: result.json as? String)
         }
       }
 
@@ -169,8 +180,7 @@ extension UISuites {
       let agentKey = "claude-code"
       store.removeAll(agentKey: agentKey)
       ctx.onCleanup { store.removeAll(agentKey: agentKey) }
-      // Its first `dew open` (6.) starts its automatic session, in a window of its own: ending the session closes it, so
-      // the tests after this one aren't run in that window.
+      // Its sessions end with the test, their threads in Agents archived.
       ctx.onCleanup {
         for session in Self.agentSessions?(agentKey) ?? [] { _ = await dewArgs(["session", "end", session]) }
       }
@@ -204,7 +214,9 @@ extension UISuites {
       // 6. Every site: chosen on the question, another site doesn't ask; removing it in Settings asks again.
       let file = scratch.appendingPathComponent("every-site.html")
       try Data("<title>Every site</title><p>files</p>".utf8).write(to: file)
-      let fileOpened = await shell.run(["open", file.absoluteString, "--wait", "--timeout", "15"])
+      // In the person's workspace: a page in an agent run's own thread in Agents is that run's alone, and the next
+      // shell below is another run.
+      let fileOpened = await shell.run(["open", file.absoluteString, "--workspace", ws, "--wait", "--timeout", "15"])
       try ctx.require(fileOpened.status == 0, "dew open a file", fileOpened.stderr)
       let fileID = try ctx.unwrap((fileOpened.json as? [String: Any])?["id"] as? String, "the file page's id")
       shell.end()
@@ -214,11 +226,14 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow this session", in: w) != nil, "this site, this session, first")
       ctx.expect(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow this session.list", 3),
                  "this session, Allow once, a line and Always allow in its list, for this site")
-      try await AgentDialogE2E.pick(ctx, w, control: "agentPermission.scope", row: "agentPermission.scope.list.1")
+      try await AgentDialogE2E.pickEverySite(ctx, w)
       try await ctx.waitUntil("the answer goes for every site", timeout: 3) {
         E2EViewFrames.frame("promptModal.button.Allow this session", in: w) == nil
       }
-      ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", 3)),
+      // A box at the window's top right ends its list with where it applies (a line, "Where", this site, every site):
+      // without Allow once, its every-site list has 7 rows (0 to 6); a chat's card's list, 3 (0 to 2).
+      let pastLast = E2EViewFrames.frame("agentPermission.scope", in: w) != nil ? 3 : 7
+      ctx.expect(!(try await AgentDialogE2E.listHasRow(ctx, w, list: "promptModal.button.Allow every site.list", pastLast)),
                  "no Allow once for every site: its list has this session, a line and Always allow every site")
       ctx.expect(!store.grants.contains { $0.agentKey == agentKey && $0.everySite }, "choosing Every site grants nothing by itself")
       ctx.expect(E2EViewFrames.frame("promptModal.button.Allow every site", in: w) != nil, "the main button says every site")
@@ -272,6 +287,7 @@ extension UISuites {
       try await press("Don't allow")
       ctx.expectEqual(await fileRead.value, DewCommands.notAllowedCode, "asked again, and refused")
     }
+
 
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
@@ -327,11 +343,10 @@ extension UISuites {
       @MainActor func press(_ title: String) async throws {
         try await AgentDialogE2E.answer(ctx, title, in: w)
       }
-      struct Ran: Sendable { var status: Int32; var stderr: String }
-      @MainActor func run(_ args: [String]) -> Task<Ran, Never> {
+      @MainActor func run(_ args: [String]) -> Task<RanStatus, Never> {
         Task { @MainActor in
           let result = await shell.run(args + ["--tab", id])
-          return Ran(status: result.status, stderr: result.stderr)
+          return RanStatus(status: result.status, stderr: result.stderr)
         }
       }
 
@@ -522,12 +537,10 @@ extension UISuites {
         }
         return try ctx.unwrap(permissions.questions.first, "the open question")
       }
-      /// A run in the background: what it gave back (a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
-      @MainActor func later(_ args: [String]) -> Task<Ran, Never> {
+      @MainActor func later(_ args: [String]) -> Task<RanWithOutput, Never> {
         Task { @MainActor in
           let result = await dew(args)
-          return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+          return RanWithOutput(status: result.status, stderr: result.stderr, stdout: result.stdout)
         }
       }
       @MainActor func press(_ title: String) async throws {
@@ -649,10 +662,9 @@ extension UISuites {
       await ctx.sleep(0.5)
       let button = try ctx.unwrap(E2EViewFrames.frame("content.errorPage.proceed", in: w), "Continue anyway")
       let point = "\(Int(button.midX)),\(Int(w.frame.height - button.midY))"
-      struct Ran: Sendable { var status: Int32; var stderr: String; var stdout: String }
       let running = Task { @MainActor in
         let result = await shell.run(["ui", "click", point])
-        return Ran(status: result.status, stderr: result.stderr, stdout: result.stdout)
+        return RanWithOutput(status: result.status, stderr: result.stderr, stdout: result.stdout)
       }
       try await ctx.waitUntil("Dew asks about the failing site", timeout: 10) {
         permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil

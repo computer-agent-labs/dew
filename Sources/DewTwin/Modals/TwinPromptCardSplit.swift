@@ -101,7 +101,7 @@ extension TwinPromptCard {
       if let refusal = spec.morePersonOnly, AgentInput.refuse(refusal) { return }
       DewToolTipCenter.shared.dismissAll()
       let list = TwinDewMenuList(app: app, items: spec.more, id: "\(id).list", label: spec.moreLabel,
-                                 hiddenFromAgents: spec.morePersonOnly != nil)
+                                 hiddenFromAgents: spec.morePersonOnly != nil, wholeRows: spec.moreWholeRows)
       self.list = list
       arrow.held = true
       list.present(from: arrow) { [weak self, weak list] in
@@ -216,6 +216,8 @@ extension TwinPromptCard {
       override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
       // Pointer action: none — the hover look
       override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+      // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
+      override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
       // Pointer action: none — a button
       override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
       // Pointer action: none — a button

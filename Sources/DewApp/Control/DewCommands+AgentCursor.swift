@@ -47,7 +47,10 @@ extension DewCommands {
     }
     try Task.checkCancellation()
     switch end {
-    case .handedBack: return Date().timeIntervalSince(started)
+    case .handedBack:
+      // The person may have moved it to another thread meanwhile.
+      try refuseOtherThreadsPage(page.id)
+      return Date().timeIntervalSince(started)
     case .timedOut:
       throw Failure("\(Self.pausedNotice) and didn't hand it back within \(Int(Self.pausedWaitLimit)) s, so nothing was sent. "
                     + "Try again later", code: 6)

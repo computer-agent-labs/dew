@@ -920,6 +920,8 @@ private struct PreviewRow: View {
         Color.clear.frame(height: Metrics.tabRowPitch)
       case .newChat:
         Color.clear.frame(height: Metrics.tabRowPitch)
+      case .liveWall:
+        Color.clear.frame(height: Metrics.tabRowPitch)
       case .hubHeader:
         Color.clear.frame(height: TabListRowMetrics.dividerHeight(atTop: false))
       }
@@ -934,8 +936,10 @@ private struct WorkspaceTitlePreview: View {
 
   var body: some View {
     HStack(spacing: WorkspaceRowTitleView.nameGap) {
-      SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
-                      ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+      WorkspaceIconOrGlyph(workspace: workspace, glyphSize: 14 * 4 / 3) {
+        SidebarIconView(icon: workspace.workspaceIcon, font: .system(size: 14), size: Metrics.workspaceTitleIconSize,
+                        ignoreSizeForIcons: true, imageCornerRadius: 4, maxGlyphWidth: Metrics.workspaceTitleIconSize + 6)
+      }
         .frame(height: Metrics.workspaceTitleIconSize)
         .frame(width: Metrics.leftIconWidth)
       if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {

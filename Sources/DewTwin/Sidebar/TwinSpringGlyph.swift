@@ -78,6 +78,15 @@ final class TwinSpringGlyph {
     }
   }
 
+  /// `glyph` at rest into `c` (points, y down, `size` square), in black (today's `SpringGlyph(open: false)` in a title or a
+  /// list, `WorkspaceIconOrGlyph`): no layer, no springs; the caller tints it.
+  static func drawStill(_ glyph: SpecialWorkspaceGlyph, in c: CGContext, size: CGSize) {
+    let still = TwinSpringGlyph()
+    still.design = glyph.design
+    still.springs = still.design.parts.map { _ in [SpringGlyphSegment(start: 0, from: 0, velocity: 0, to: 0, duration: 0, bounce: 0)] }
+    still.draw(in: c, size: size, at: .infinity)
+  }
+
   /// Stops its frames (its host leaves the window or is thrown away).
   func stop() {
     stopTicking()

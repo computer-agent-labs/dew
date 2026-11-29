@@ -878,7 +878,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         later.add("scenarios") { [weak self, weak app] in
           guard let self, let app else { return }
 #if DEW_E2E
-          if let window = self.services?.windows.controller(of: app)?.window { UIScenarios.run(app: app, window: window, options: options) }
+          if let window = self.services?.windows.controller(of: app)?.window { Harness.hooks?.runUIScenarios(app: app, window: window, options: options) }
 #endif
           runScriptedImports(app: app)
         }
@@ -1049,7 +1049,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
 #if DEW_E2E
-        if let window = controller?.window { UIScenarios.run(app: app, window: window, options: options) }
+        if let window = controller?.window { Harness.hooks?.runUIScenarios(app: app, window: window, options: options) }
 #endif
         runScriptedImports(app: app)
       }
@@ -1393,13 +1393,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if let path = TestLaunch.value("ui-import-legacy") {
       LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
     } else if let spec = TestLaunch.value("ui-import-browser"), let importer {
-      ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
-                            noPrompt: TestLaunch.has("ui-import-browser-no-prompt"),
-                            openOnly: TestLaunch.has("ui-import-browser-open-only"),
-                            profileFolder: TestLaunch.value("ui-import-browser-profile"),
-                            home: TestLaunch.value("ui-import-browser-home"),
-                            allowMore: TestLaunch.has("ui-import-browser-allow-more"),
-                            quitWhenDone: TestLaunch.has("ui-import-browser-quit"))
+      Harness.hooks?.runScriptedImport(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory)
     } else if let path = TestLaunch.value("ui-import-legacy-cookies") {
       LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
                                       app: app, userDataDirectory: options.dataDirectory,
@@ -1588,7 +1582,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     app.runtime.onPopupScriptMessage = { [weak passwords] name, body, origin, isMainFrame, popup, openerTabID in
       passwords?.handlePopupScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, popup: popup, openerTabID: openerTabID)
     }
-    app.runtime.onPopupDocumentLoadStarted = { [weak passwords] popup in passwords?.popupDidNavigate(popup) }
+    app.runtime.onPopupDocumentLoadStarted = { [weak passwords, weak app] popup in
+      passwords?.popupDidNavigate(popup)
+      // Open-app questions the popup's previous document asked: Cancel, wherever they show.
+      guard let app else { return }
+      for presenter in app.allWindows.map(\.modals) + app.effects.miniWindowTabs.compactMap({ app.effects.miniWindows.modals(for: $0.id) }) {
+        presenter.popupNavigated(popup)
+      }
+    }
     app.runtime.onPopupGone = { [weak passwords] popup in passwords?.popupGone(popup) }
     passwords.pageOfBrowser = { [weak app] browser in app?.runtime.tab(for: browser)?.id }
     let engine = app.engine
@@ -1671,10 +1672,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     extensions.isRightPanelShowingSplitPage = { [weak self] in self?.appState?.splitScreenShowsSideTab ?? false }
     extensions.isKeyWindowMiniWindow = { [weak self] in self?.appState?.miniWindowTabID != nil }
+    // A corner card counts too: an extension's popup opening by itself would cover a page's question at the top right,
+    // or take the keyboard from it.
     extensions.isQuestionShowing = { [weak self] in
       guard let app = self?.appState else { return false }
-      if app.modals.current != nil { return true }
-      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.current } != nil
+      if !app.modals.all.isEmpty { return true }
+      // A needs-you card the window shows too (a held ask, a chat's).
+      let needsYou = app.services.needsYou
+      if !needsYou.cards(for: needsYou.host(of: app)).isEmpty { return true }
+      if let tabID = app.miniWindowTabID, !needsYou.cards(for: .miniWindow(tabID)).isEmpty { return true }
+      return app.miniWindowTabID.flatMap { app.effects.miniWindows.modals(for: $0)?.all.isEmpty == false } == true
     }
     extensions.setSidePopupVisible = { [weak self, weak extensions] visible in
       guard let app = self?.appState else { return }
@@ -1850,9 +1857,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   /// What's new waits while the person is onboarding, signed out, or in another modal: a page's or Dew's question (the
-  /// prompt stack) or one of Dew's own (Help, Settings, Lazy Search, the report sheet).
+  /// prompt stack, a card at the top right included: centred, What's New would hide it) or one of Dew's own
+  /// (Help, Settings, Lazy Search, the report sheet).
   static func isFreeForWhatsNew(_ app: AppState) -> Bool {
-    app.onboarding == nil && !app.requiresSignIn && app.modals.current == nil && app.commandSystem?.env.modals.modal == nil
+    // A needs-you card the window shows counts as a question too.
+    let needsYou = app.services.needsYou
+    return app.onboarding == nil && !app.requiresSignIn && app.modals.all.isEmpty && app.commandSystem?.env.modals.modal == nil
+      && needsYou.cards(for: needsYou.host(of: app)).isEmpty
   }
 
   /// Tries again when onboarding finishes, the person signs in or the modal closes (same rules; re-arms while still
@@ -1880,7 +1891,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// The version the update card's title names ("0.0.96"): this app's, as published.
   static var shortVersion: String { AppVersion.value("CFBundleShortVersionString", in: Bundle.main.infoDictionary) ?? "" }
 
-  /// About Dew, with the version people see ("0.0.4 (5)" or "Development").
+  /// About Dew, with the version people see ("0.0.4" or "Development").
   @objc func showAboutPanel(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [.applicationVersion: AppVersion.display(), .version: ""])
   }
@@ -1901,17 +1912,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     launchRun = (run, CrashReports.recordLaunch(run, in: defaults))
   }
 
+  /// How long after the window's first frame the previous run's crashes are looked for (`lookForPreviousRunCrashes`):
+  /// 25 s, so the note after a crash shows soon after the relaunch, with time for macOS to have
+  /// written Dew's own crash report. The relaunch spec waits from it.
+  static let previousRunCrashLookDelay: TimeInterval = 25
+
   /// What crashed in this profile's previous run (`CrashReports`): Dew's own crash report, looked for off the main
-  /// actor 10 s after launch (macOS writes it a few seconds after a crash, and a relaunch right after one still finds it),
-  /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
-  /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
+  /// actor `previousRunCrashLookDelay` after the first frame (macOS writes it a few seconds after a crash, so a relaunch
+  /// right after one still finds it), and the page crashes that run counted. This run counts its own as they happen. A
+  /// note not acted on yet shows at once; the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
     crashLookStarted = true
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in
-      // Cleanly past the initial post-launch fresh-idle window and well before 2-min settled idle.
-      try? await Task.sleep(for: .seconds(65))
+      try? await Task.sleep(for: .seconds(Self.previousRunCrashLookDelay))
       await Self.lookAtPreviousRun(previous, in: CrashReports.directories, appName: appName, appBundleID: bundleID, app: app)
     }
   }
@@ -1960,7 +1975,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// Stable per-profile defaults suite (SHA-256 of the standardized path; `String.hashValue` is seeded per process).
   static func defaultsSuiteName(forProfile directory: URL) -> String {
     let digest = SHA256.hash(data: Data(directory.standardizedFileURL.path.utf8))
-    return "com.dewbrowser.macos.profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    return "\(LaunchOptions.productionBundleIdentifier).profile." + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
   /// ⌘Q's hold / double-tap is the keyboard pipeline's (`KeyEventPipeline.handleQuit`, with "Hold or double tap ⌘Q to
@@ -2131,7 +2146,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       guard let modal = ModalPresenter.Modal.agent(question) else { return }
       for window in self?.appState?.allWindows ?? [] { window.modals.remove(id: modal.id) }
     }
+    permissions.threadIsKept = { [weak self] id in
+      self?.appState?.library.agentThread(id).map { $0.archivedAt == nil } ?? false
+    }
     permissions.present = { [weak self, weak permissions] question in
+      // An outside agent's ask in its session's chat in Agents, as its other asks are; never the box
+      // (`threadIsKept` was checked as it opened).
+      if question.threadID != nil {
+        if let app = self?.appState, let permissions {
+          AppExtras.commandLineStart?.openThreadAsk(question, permissions: permissions, app: app)
+        }
+        return
+      }
       // Dew Agent's: in its chat while that's on screen, else the box (`DewAgentChatController.placeAccess`).
       if let app = self?.appState, let permissions,
          AppExtras.commandLineStart?.placeAsk(question, permissions: permissions, app: app,
@@ -2141,6 +2167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       showBox(question)
     }
     permissions.withdraw = { [weak self] question in
+      if let app = self?.appState { AppExtras.commandLineStart?.threadAskClosed(question, app: app) }
       hideBox(question)
       if let app = self?.appState { AppExtras.commandLineStart?.askClosed(question, app: app) }
     }

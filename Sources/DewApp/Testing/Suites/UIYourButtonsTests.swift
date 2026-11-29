@@ -1,5 +1,10 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+@MainActor private final class Outcomes { var by: [String: (folded: Bool, unfolded: Bool, docked: Bool)] = [:] }
 
 /// "Your buttons": the top bar's, the title bar's and the sidebar row's buttons follow
 /// `Preferences.buttonLayout`, edited in place (`ButtonEditing`). Dew's own buttons by default;
@@ -272,7 +277,9 @@ extension UISuites {
         app.preferences.buttonLayout.add(id, to: .topBar)
         app.preferences.buttonLayout.add(id, to: .titleBar)
       }
-      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 760, height: frame.height), display: true)
+      // 640 pt: with the sidebar hidden the page's pill follows the band's buttons, and at 760 pt four
+      // of them and the title's least width all fit.
+      w.setFrame(NSRect(x: frame.minX, y: frame.minY, width: 640, height: frame.height), display: true)
       await ctx.sleep(0.6)
       try await ctx.waitUntil("a \"…\" shows", timeout: 3) { shown("topbar.overflow.topBar") || shown("topbar.overflow.titleBar") }
       let contentWidth = try ctx.unwrap(w.contentView?.bounds.width, "content width")
@@ -281,7 +288,7 @@ extension UISuites {
       ctx.expect(titleArea.width >= ButtonFit.titleMinimum - 1, "the title keeps its least width",
                  "\(titleArea.width) pt, at least \(ButtonFit.titleMinimum)")
       let topShown = own.filter { shown("topbar.own.\($0.rawValue)") }, titleShown = own.filter { shown("topbar.button.own.\($0.rawValue)") }
-      ctx.log("760 pt: top bar shows \(topShown.map(\.rawValue)), title bar \(titleShown.map(\.rawValue))")
+      ctx.log("640 pt: top bar shows \(topShown.map(\.rawValue)), title bar \(titleShown.map(\.rawValue))")
       for id in ["topbar.overflow.topBar", "topbar.overflow.titleBar", "topbar.focusMode", "topbar.dewAgent"] + own.map({ "topbar.own.\($0.rawValue)" }) {
         guard let f = E2EViewFrames.frame(id, in: w) else { continue }
         ctx.expect(f.maxX <= contentWidth + 0.5, "\(id) is inside the window", "\(f.maxX) of \(contentWidth)")
@@ -1145,7 +1152,6 @@ extension UISuites {
         return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
       }
       // Each phase folds the pill while narrow and unfolds it as the sidebar comes back: it tests a fold.
-      @MainActor final class Outcomes { var by: [String: (folded: Bool, unfolded: Bool, docked: Bool)] = [:] }
       let outcome = Outcomes()
       let phases: [(String, @MainActor () async throws -> Void)] = [
         ("one page", { outcome.by["one page"] = await narrowAndBack() }),
@@ -1383,10 +1389,12 @@ extension UISuites {
       // while narrow (as it did) and light again before it widened.
       let bad1 = await WindowLayoutScan.during(w) {
         app.preferences.buttonLayout = withOwn
-        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        // 640 pt: with the sidebar hidden the page's pill follows the band's buttons, and at 760 pt
+        // four of the person's own and the title's least width all fit.
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         await ctx.sleep(0.8)
-        ctx.expect(overflow(), "at 760 pt with four of the person's own, the top bar folds into a \"…\"")
-        expectInsideCluster("760 pt")
+        ctx.expect(overflow(), "at 640 pt with four of the person's own, the top bar folds into a \"…\"")
+        expectInsideCluster("640 pt")
         for scheme in [ColorSchemeSetting.dark, .light] {
           app.preferences.colorScheme = scheme
           app.updatePalette()
@@ -1405,9 +1413,9 @@ extension UISuites {
       app.preferences.buttonLayout = withOwn
       await ctx.sleep(0.8)
       let bad2 = await WindowLayoutScan.during(w) {
-        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 760, height: wide.height), display: true)
+        w.setFrame(NSRect(x: wide.minX, y: wide.minY, width: 640, height: wide.height), display: true)
         await ctx.sleep(0.8)
-        ctx.expect(overflow(), "docked sidebar, 760 pt: the top bar folds into a \"…\"")
+        ctx.expect(overflow(), "docked sidebar, 640 pt: the top bar folds into a \"…\"")
         w.setFrame(wide, display: true)
         await ctx.sleep(0.8)
         ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar docked again")
@@ -1600,12 +1608,13 @@ extension E2EContext {
   }
 }
 
+private final class Seen { var bad: [String] = [] }
+
 /// Every view in a window, checked at the end of each main run-loop pass while `work` runs: the ones laid out at a
 /// non-finite or absurd place (AppKit clamps an infinite one to ±2^44 pt, an infinite width to 2^45), named with the E2E
 /// or guide anchor they carry.
 @MainActor enum WindowLayoutScan {
   static func during(_ w: NSWindow, _ work: @MainActor () async throws -> Void) async rethrows -> [String] {
-    final class Seen { var bad: [String] = [] }
     let seen = Seen()
     func scan(_ view: NSView) {
       let f = view.frame

@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import DewCore
+import IOSurface
 
 /// A new page's backdrop in its card (NewPageBackgroundView.swift's `NewPageBackgroundView` + `NewPageBackdropView`, on
 /// Core Animation): today's dithered picture where its look has one (`look.picture`, `BackdropArt`: the 4 daily
@@ -23,6 +24,101 @@ import DewCore
 /// Three ways to draw the gradient, picked by the twin's render flag (`DEW_TWIN_RENDER`, `TwinRenderPath`): `public`
 /// (the default: the twin's own Metal shader doing RenderBox's arithmetic, public API only, the same bytes),
 /// `renderbox` (a test arm) and `cg` (Core Graphics, 1-2 levels off).
+/// Bounded cache of rendered `.public` Metal gradient surfaces (`IOSurface`, max 2 entries) shared across `TwinNewPage`
+/// instances so repeated `⌘T` opens hit a cached `IOSurface` (0.05 ms) instead of blocking the main thread on
+/// `MTLCommandBuffer.waitUntilCompleted()`. Exact same Metal bytes. Kept at file scope (outside `@MainActor`) so
+/// background prewarm completions store directly without hopping isolation.
+private struct TwinNewPageGradientCacheKey: Equatable, Sendable {
+  var look: NewPageBackdrop.Look
+  var pointWidthBits: UInt64
+  var pointHeightBits: UInt64
+  var width: Int
+  var height: Int
+  var scaleBits: UInt64
+  var reachBits: UInt64
+  var space: String
+
+  init(look: NewPageBackdrop.Look, size: CGSize, pixels: (width: Int, height: Int), scale: CGFloat, reach: CGFloat) {
+    self.look = look
+    pointWidthBits = Double(size.width).bitPattern
+    pointHeightBits = Double(size.height).bitPattern
+    width = pixels.width
+    height = pixels.height
+    scaleBits = Double(scale).bitPattern
+    reachBits = Double(reach).bitPattern
+    space = TwinGradientMetal.surfaceSpace as String
+  }
+}
+
+private final class TwinNewPageGradientCache: @unchecked Sendable {
+  private final class Inflight: @unchecked Sendable {
+    let key: TwinNewPageGradientCacheKey
+    let group = DispatchGroup()
+    var surface: IOSurface?
+    init(key: TwinNewPageGradientCacheKey) { self.key = key }
+  }
+
+  static let shared = TwinNewPageGradientCache()
+  private let lock = NSLock()
+  private var entries: [(key: TwinNewPageGradientCacheKey, surface: IOSurface)] = []
+  private var inflight: [Inflight] = []
+
+  /// Returns a cached surface, awaiting an in-flight prewarm for the exact same key and reading its result directly
+  /// so cache eviction between completion and wake never forces a second render.
+  func surface(for key: TwinNewPageGradientCacheKey) -> IOSurface? {
+    lock.lock()
+    if let hit = entries.first(where: { $0.key == key })?.surface {
+      lock.unlock()
+      return hit
+    }
+    let pending = inflight.first(where: { $0.key == key })
+    lock.unlock()
+    if let pending {
+      pending.group.wait()
+      return pending.surface
+    }
+    return nil
+  }
+
+  func store(_ surface: IOSurface, for key: TwinNewPageGradientCacheKey) {
+    lock.lock()
+    defer { lock.unlock() }
+    entries.removeAll { $0.key == key }
+    entries.append((key, surface))
+    if entries.count > 2 { entries.removeFirst(entries.count - 2) }
+  }
+
+  func beginPrewarm(_ key: TwinNewPageGradientCacheKey) -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if entries.contains(where: { $0.key == key }) || inflight.contains(where: { $0.key == key }) { return false }
+    let job = Inflight(key: key)
+    job.group.enter()
+    inflight.append(job)
+    return true
+  }
+
+  func endPrewarm(_ key: TwinNewPageGradientCacheKey, surface: IOSurface?) {
+    lock.lock()
+    var finished: [Inflight] = []
+    inflight.removeAll { job in
+      if job.key == key {
+        job.surface = surface
+        finished.append(job)
+        return true
+      }
+      return false
+    }
+    if let surface {
+      entries.removeAll { $0.key == key }
+      entries.append((key, surface))
+      if entries.count > 2 { entries.removeFirst(entries.count - 2) }
+    }
+    lock.unlock()
+    for job in finished { job.group.leave() }
+  }
+}
+
 @MainActor
 final class TwinNewPage: NSView {
   private let app: AppState
@@ -44,10 +140,57 @@ final class TwinNewPage: NSView {
       guard frosted != oldValue else { return }
       drawn = nil
       needsLayout = true
+      // A view reused for a page of the other kind (`NewPageBackgroundView`'s `onChange(of: frosted)`): counted again by
+      // kind, and its colours reported again.
+      if shown, countedFrosted != frosted {
+        countedFrosted = frosted
+        app.palette.backdropChangedKind(frosted: frosted)
+        report(NewPageLook.look(app.palette))
+      }
     }
   }
+  /// The kind it was counted as while shown (`Palette.backdropAppeared(frosted:)`), so it leaves as the kind it came.
+  private var countedFrosted = false
   /// What the picture was drawn for: drawn again only when one of these changes.
   private var drawn: (look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat)?
+
+  /// Bounded cache of frosted wallpaper images (max 2 entries) shared across `TwinNewPage` instances so reopening an
+  /// Dew Agent new-page tab skips a full `CIContext.createCGImage` Gaussian blur pass when art, box, scale and colour space match.
+  private struct FrostCacheEntry {
+    let art: CGImage
+    let boxWidthBits: UInt64
+    let boxHeightBits: UInt64
+    let width: Int
+    let height: Int
+    let scaleBits: UInt64
+    let space: String
+    let image: CGImage
+
+    func matches(art: CGImage, boxWidthBits: UInt64, boxHeightBits: UInt64, width: Int, height: Int,
+                 scaleBits: UInt64, space: String) -> Bool {
+      self.art === art && self.boxWidthBits == boxWidthBits && self.boxHeightBits == boxHeightBits
+        && self.width == width && self.height == height && self.scaleBits == scaleBits && self.space == space
+    }
+  }
+  private static var frostImageCache: [FrostCacheEntry] = []
+
+  /// Pre-renders the `.public` Metal gradient surface for `look` at `size` off the main thread so the first `⌘T` hits
+  /// `TwinNewPageGradientCache` instead of stalling on synchronous Metal render+wait.
+  static func prewarm(look: NewPageBackdrop.Look, size: CGSize, scale: CGFloat, reach: CGFloat) {
+    guard !TwinGradientPath.timesDraws, TwinGradientPath.chosen == .public, look.art == nil,
+          size.width > 0, size.height > 0, scale > 0 else { return }
+    let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+    guard pixels.width > 0, pixels.height > 0 else { return }
+    let key = TwinNewPageGradientCacheKey(look: look, size: size, pixels: pixels, scale: scale, reach: reach)
+    guard TwinNewPageGradientCache.shared.beginPrewarm(key) else { return }
+    var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
+    fill.origin = CGPoint(x: 0, y: -reach)
+    let immutableFill = fill
+    DispatchQueue.global(qos: .userInitiated).async {
+      let out = TwinGradientMetal.render(immutableFill, pixels: pixels, scale: scale)
+      TwinNewPageGradientCache.shared.endPrewarm(key, surface: out?.surface)
+    }
+  }
   /// The frosted picture's contexts (`frostedPicture`), one per window colour space, each working in that space's own
   /// encoded values, not Core Image's default linear light: SwiftUI's `.blur` (Core Animation's) mixes the encoded values
   /// of the window's backing, so a light cloud spreads less into a dark sky. Blurred in linear light, a dark picture came
@@ -61,13 +204,14 @@ final class TwinNewPage: NSView {
     frostContexts[key] = context
     return context
   }
-  /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`).
-  static let frostBlurRadius: CGFloat = 28
+  /// The frost's blur, in points (`NewPageFrost.blurRadius`), and the veil's share (`NewPageFrost.veilOpacity`): both
+  /// `NewPageBackdrop.Frost`'s, which the palette's frosted colour takes too.
+  static let frostBlurRadius: CGFloat = NewPageBackdrop.Frost.blurRadius
   /// The Gaussian's standard deviation that spreads as SwiftUI's blur of `frostBlurRadius` does, in points. Core
   /// Animation's blur isn't an exact Gaussian: fitted to today's captures (macOS 27, 2x, the clouds light and dark), its
   /// 28 spreads like a 26.5 pt deviation (53 px; at 28 the twin's clouds came out about 1 % flatter).
   static let frostBlurSigma: CGFloat = 26.5
-  static func frostVeilOpacity(dark: Bool) -> CGFloat { dark ? 0.5 : 0.55 }
+  static func frostVeilOpacity(dark: Bool) -> CGFloat { CGFloat(NewPageBackdrop.Frost.veilOpacity(dark: dark)) }
   /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
   private var look: NewPageBackdrop.Look
   private var timer: Timer?
@@ -169,10 +313,13 @@ final class TwinNewPage: NSView {
 
   private func appeared() {
     look = NewPageLook.look(app.palette)
+    if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
     Self.writePalette(app)
     // Counted (`Palette.backdropAppeared`, main 5cf3d3a35): two backdrops can show at once (a Dew Agent chat's tab and the
-    // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other.
-    app.palette.backdropAppeared()
+    // one replacing it, a page beside another), and one going away mustn't turn the wallpaper off under the other. By
+    // kind: a plain one on screen keeps the frame on the picture's raw colours.
+    countedFrosted = frosted
+    app.palette.backdropAppeared(frosted: frosted)
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
@@ -184,7 +331,7 @@ final class TwinNewPage: NSView {
     timer?.invalidate()
     timer = nil
     // `NewPageBackgroundView.onDisappear`'s `backdropDisappeared`: off only when no other backdrop still shows.
-    app.palette.backdropDisappeared()
+    app.palette.backdropDisappeared(frosted: countedFrosted)
   }
 
   private func refresh() {
@@ -192,8 +339,14 @@ final class TwinNewPage: NSView {
     let look = NewPageLook.look(app.palette)
     guard look != self.look else { return }
     self.look = look
-    app.palette.apply(wallpaper: look.wallpaperColors)
+    report(look)
     needsLayout = true
+  }
+
+  /// Its picture's colours to the palette, and for a frosted one the veil's appearance (`NewPageBackgroundView.report`).
+  private func report(_ look: NewPageBackdrop.Look) {
+    if frosted { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
+    app.palette.apply(wallpaper: look.wallpaperColors)
   }
 
   /// The picture's box: the card's, reaching up to the window's top as the backdrop does (`reachUp`).
@@ -233,7 +386,10 @@ final class TwinNewPage: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    if frosted { needsLayout = true }
+    guard frosted else { return }
+    needsLayout = true
+    // The veil's appearance, for the palette's frosted colour (`NewPageBackgroundView`'s `onChange(of: colorScheme)`).
+    if shown { app.palette.frostVeilDark = ColorMath.isDark(effectiveAppearance) }
   }
 
   /// The window's colour space, the frost's blur is mixed in (`frostedPicture`); sRGB before it has a window.
@@ -256,6 +412,16 @@ final class TwinNewPage: NSView {
   private static func frostedPicture(_ art: CGImage, box: CGSize, scale: CGFloat, space window: CGColorSpace) -> CGImage? {
     let work = max(0.5, scale / 4)
     let width = Int((box.width * work).rounded(.up)), height = Int((box.height * work).rounded(.up))
+    let spaceKey = window.name.map { $0 as String } ?? "\(window)"
+    let scaleBits = Double(scale).bitPattern
+    let boxWidthBits = Double(box.width).bitPattern
+    let boxHeightBits = Double(box.height).bitPattern
+    if let hit = frostImageCache.first(where: {
+      $0.matches(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width, height: height,
+                 scaleBits: scaleBits, space: spaceKey)
+    })?.image {
+      return hit
+    }
     guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -272,7 +438,15 @@ final class TwinNewPage: NSView {
     // today's light clouds near the right and top edges by up to 6 levels).
     let blurred = CIImage(cgImage: still).applyingGaussianBlur(sigma: Double(frostBlurSigma * work)).cropped(to: extent)
       .unpremultiplyingAlpha().settingAlphaOne(in: extent)
-    return frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window)
+    guard let image = frostContext(window).createCGImage(blurred, from: extent, format: .RGBA8, colorSpace: window) else { return nil }
+    frostImageCache.removeAll {
+      $0.matches(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width, height: height,
+                 scaleBits: scaleBits, space: spaceKey)
+    }
+    frostImageCache.append(FrostCacheEntry(art: art, boxWidthBits: boxWidthBits, boxHeightBits: boxHeightBits, width: width,
+                                           height: height, scaleBits: scaleBits, space: spaceKey, image: image))
+    if frostImageCache.count > 2 { frostImageCache.removeFirst(frostImageCache.count - 2) }
+    return image
   }
 
   /// Where today's `.resizable().aspectRatio(contentMode: .fill)` image lands in `box`: the picture scaled to cover it
@@ -337,11 +511,20 @@ final class TwinNewPage: NSView {
       return
     }
     if TwinGradientPath.chosen == .public {
+      let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
+      let useCache = !TwinGradientPath.timesDraws
+      let cacheKey = TwinNewPageGradientCacheKey(look: look, size: size, pixels: pixels, scale: scale, reach: reach)
+      if useCache, let cached = TwinNewPageGradientCache.shared.surface(for: cacheKey) {
+        gradient.contents = cached
+        gradient.contentsScale = scale
+        drawn = (look, size, scale, reach)
+        return
+      }
       var fill = Self.fill(look, in: CGSize(width: size.width, height: size.height + reach))
       fill.origin = CGPoint(x: 0, y: -reach)
-      let pixels = (width: Int((size.width * scale).rounded(.up)), height: Int((size.height * scale).rounded(.up)))
       TwinGradientPath.draw(pixels) {
         if let out = TwinGradientMetal.render(fill, pixels: pixels, scale: scale) {
+          if useCache { TwinNewPageGradientCache.shared.store(out.surface, for: cacheKey) }
           gradient.contents = out.surface
           return "metal"
         }

@@ -26,7 +26,7 @@ extension SidebarRowsBuilder {
   /// The hub's rows (`HubBase`), with the drag projection applied inside a thread's folder: a page moves only among its
   /// thread's pages (`AgentHub.accepts`).
   static func hubRows(_ hub: HubBase, in workspace: Workspace, drag: TabDragSession?) -> [SidebarRow] {
-    var rows: [SidebarRow] = [.init(kind: .newChat)]
+    var rows: [SidebarRow] = [.init(kind: .newChat), .init(kind: .liveWall)]
     func add(_ thread: AgentThread) {
       guard let tab = thread.tabID.flatMap({ id in workspace.tabs.first { $0.id == id } }) else { return }
       guard let folder = thread.folderID.flatMap(workspace.folder(withID:)) else {
@@ -84,15 +84,22 @@ public enum AgentHub {
     return first + members.filter { ($0.parent ?? $0) !== chat }
   }
 
-  /// The hub's pages in no thread's folder, as they're listed.
+  /// The hub's pages in no thread's folder, as they're listed. Its live wall's page isn't one: the "Agents at work" row
+  /// stands for it.
   static func loosePages(in workspace: Workspace, threads: [AgentThread]) -> [BrowserTab] {
     let chats = Set(threads.compactMap(\.tabID))
     let folders = Set(threads.compactMap(\.folderID).filter { workspace.folder(withID: $0) != nil })
     return workspace.tabs.filter { tab in
       let root = tab.parent ?? tab
       return !chats.contains(root.id) && !(root.folderID.map { folders.contains($0) } ?? false)
-        && tab.parent?.collapseChildren != true
+        && tab.parent?.collapseChildren != true && !NativePages.isLive(root.url)
     }
+  }
+
+  /// The hub's one live wall page (`dew://agents/live`), if it has one; `except` isn't counted.
+  public static func liveWall(in workspace: Workspace, except: BrowserTab? = nil) -> BrowserTab? {
+    guard workspace.isAgents else { return nil }
+    return workspace.tabs.first { $0 !== except && NativePages.isLive($0.url) && !$0.liveState.pendingDeletion }
   }
 
   // MARK: Keys

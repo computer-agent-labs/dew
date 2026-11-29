@@ -3,12 +3,13 @@
 set -u
 ROOT="${0:A:h:h:h:h}"
 OUT="$1"; RUNS="$2"; URLS="$3"
-APP="$ROOT/build/DerivedData/Build/Products/Debug/Dew.app"
+APP="${QUIT_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"   # QUIT_APP: another build (the AppKit twin)
+ENVARGS=(); for kv in ${=QUIT_ENV:-}; do ENVARGS+=(--env "$kv"); done   # QUIT_ENV="K=V K2=V2": the app's environment
 source "$ROOT/scripts/e2e-background.sh"
 for i in $(seq 1 $RUNS); do
   D="$OUT/run$i"; rm -rf "$D"; mkdir -p "$D"
   DATA="/tmp/dew-engine-data-quit-$$-$i"
-  open -n -W "${BG_OPEN[@]}" "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain ${=QUIT_GPU_FLAG---in-process-gpu} --user-data-dir="$DATA" \
+  open -n -W "${BG_OPEN[@]}" "${ENVARGS[@]}" "$APP" --args "${BG_ARGS[@]}" -ApplePersistenceIgnoreState YES --use-mock-keychain ${=QUIT_GPU_FLAG---in-process-gpu} --user-data-dir="$DATA" \
     --reset-state --e2e-output="$D" --skip-onboarding --engine-quit-test="$URLS" &
   pid=$!
   t=0

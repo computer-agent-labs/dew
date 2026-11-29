@@ -37,6 +37,7 @@ public final class ModelChangeLog {
   public func touchTweak(_ id: UUID) { record { $0.tweaks.insert(id) } }
   public func touchBookmark(_ id: String) { record { $0.bookmarks.insert(id) } }
   public func touchAgentThread(_ id: UUID) { record { $0.agentThreads.insert(id) } }
+  public func touchAgentThreadEvent(_ id: UUID) { record { $0.agentThreadEvents.insert(id) } }
   public func touchSetting(_ key: String) { record { $0.settings.insert(key) } }
   public func touchCurrentWorkspace() { record { $0.currentWorkspace = true } }
   public func touchLibrary() { record { $0.library = true } }
@@ -65,6 +66,8 @@ public final class ModelChangeLog {
     public internal(set) var bookmarks: Set<String> = []
     /// Agents' threads (`AgentThread.id`).
     public internal(set) var agentThreads: Set<UUID> = []
+    /// Outside agents' threads' events (`AgentThreadEvent.id`).
+    public internal(set) var agentThreadEvents: Set<UUID> = []
     /// `SettingKey`s.
     public internal(set) var settings: Set<String> = []
     public internal(set) var currentWorkspace = false
@@ -82,7 +85,7 @@ public final class ModelChangeLog {
     public var isEmpty: Bool {
       tabsByObject.isEmpty && workspacesByObject.isEmpty && foldersByObject.isEmpty && dividersByObject.isEmpty && appletsByObject.isEmpty
         && profiles.isEmpty && sitesByObject.isEmpty && removedSites.isEmpty && linkRules.isEmpty && tweaks.isEmpty && bookmarks.isEmpty
-        && agentThreads.isEmpty && settings.isEmpty && !currentWorkspace && !library
+        && agentThreads.isEmpty && agentThreadEvents.isEmpty && settings.isEmpty && !currentWorkspace && !library
     }
 
     /// Adds `other`'s items. An item in both keeps this side's (the same object either way).
@@ -99,6 +102,7 @@ public final class ModelChangeLog {
       tweaks.formUnion(other.tweaks)
       bookmarks.formUnion(other.bookmarks)
       agentThreads.formUnion(other.agentThreads)
+      agentThreadEvents.formUnion(other.agentThreadEvents)
       settings.formUnion(other.settings)
       currentWorkspace = currentWorkspace || other.currentWorkspace
       library = library || other.library

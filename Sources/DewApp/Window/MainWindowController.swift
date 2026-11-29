@@ -17,6 +17,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
   /// nil with `DEW_PEEK_IN_ROOT=1` (and in the twin, whose layer is in its root: `makeModalLayer`).
   private(set) var modalLayer: NSView?
+  /// The needs-you cards at the top right (`NeedsYouCornerLayer`), beside the root hosting view above the modal layer and
+  /// under the command layer; made on demand when the window first has a card. In the AppKit app it is a view of its root
+  /// (`TwinNeedsYouLayer`), as its other layers are.
+  private var cornerLayer: NSView?
+  /// Makes the corner layer (set by `makeRootView`).
+  static var makeCornerLayer: (@MainActor (_ root: NSView, _ anchor: NSView?, _ app: AppState) -> NSView?)?
   private var raccoonLayer: RaccoonLayerView?
   /// Lightweight AppKit inactive-window dim used while `CommandLayer` is deferred, so background launches or focus loss
   /// don't instantiate unused `NSHostingView` trees (`AG::Graph` + RenderBox surfaces) just to draw a 12% grey veil.
@@ -145,7 +151,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.title = "Dew"
     window.setStandardButtonsHidden(true)
     window.acceptsResponder = { [weak app] responder in
-      guard let app, app.isAnyModalShowing, let responder else { return true }
+      guard let app, let responder else { return true }
+      // A page activated for Chromium after the commit while one of Dew's fields has the keys (a rename, with another
+      // page shown by `dew select` or an agent): Chromium's focus restore for it would end that field's editing, and
+      // AppKit ends it before asking the page. The page doesn't get the keys then; Chromium is still told.
+      if app.engine.holdsPageFocus, app.webArea(containing: responder) != nil { return false }
+      guard app.isAnyModalShowing else { return true }
       // Chromium's CommitPending can focus a replacement renderer without asking CEF's OnSetFocus. A modal owns
       // input until dismissed; web popups and native controls remain eligible because they are not the main panes.
       return app.webArea(containing: responder) == nil
@@ -157,24 +168,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
-    LaunchMarks.mark("root.viewStart")
-    let rootView = MainWindowController.makeRootView(app: app)
     // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
     // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
     if contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: initialFrame.size)
       LaunchMarks.mark("root.viewMade")
     }
     super.init(window: window)
     LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    // The keyboard goes back to the page whenever nothing has it (design rule M12); started once, for every Dew window.
+    KeyboardHome.shared.install()
     LaunchMarks.mark("controller.windowSet")
     restoreFrame(saved, alreadySized: !contentFirst, expectedFrame: initialFrame)
     launchFrame = (saved, window.frame)
     LaunchMarks.mark("controller.frameRestored")
     if !contentFirst {
-      window.contentView = rootView
+      LaunchMarks.mark("root.viewStart")
+      let contentSize = window.contentRect(forFrameRect: window.frame).size
+      window.contentView = MainWindowController.makeRootView(app: app, initialSize: contentSize)
       LaunchMarks.mark("root.viewMade")
     }
     self.deferOverlays = deferOverlays
@@ -188,6 +202,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       // Defensively mount any overlay whose state became active before this controller attached.
       if !app.toasts.toasts.isEmpty { ensureToastLayer() }
       if app.modals.current != nil { ensureModalLayer() }
+      if !app.modals.corner.isEmpty { ensureCornerLayer() }
       if app.isCommandModalShowing || app.commandSystem?.env.recentPages.isVisible == true { ensureCommandLayer() }
       if app.displayedPrimaryTab?.dewPage == .findTheRaccoon || app.displayedSecondaryTab?.dewPage == .findTheRaccoon {
         ensureRaccoonLayer()
@@ -268,7 +283,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if dim.frame != rootView.frame { dim.frame = rootView.frame }
       } else {
         dim = InactiveWindowDimView(frame: rootView.frame)
-        let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+        let anchor: NSView = cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
         frameView.addSubview(dim, positioned: .above, relativeTo: anchor)
         inactiveDimView = dim
       }
@@ -278,14 +293,22 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// Installs a single window overlay layer at its exact z-order (`root < raccoon < modal < command/dim < toast`).
+  /// Installs a single window overlay layer at its exact z-order (`root < raccoon < modal < corner < command/dim < toast`).
   func ensureOverlayLayer(_ layer: AppState.OverlayLayer) {
     switch layer {
     case .toast: ensureToastLayer()
     case .command: ensureCommandLayer()
     case .modal: ensureModalLayer()
     case .raccoon: ensureRaccoonLayer()
+    case .corner: ensureCornerLayer()
     }
+  }
+
+  /// Right above the modal layer (or what it would be above), under the command layer, its dim and the toasts.
+  private func ensureCornerLayer() {
+    guard cornerLayer == nil, let make = Self.makeCornerLayer, let rootView = window?.contentView else { return }
+    let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+    cornerLayer = make(rootView, anchor, app)
   }
 
   private func ensureRaccoonLayer() {
@@ -303,7 +326,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard commandLayer == nil, !AppState.commandLayerInRoot, let rootView = window?.contentView else { return }
     inactiveDimView?.removeFromSuperview()
     inactiveDimView = nil
-    let anchor: NSView = modalLayer ?? raccoonLayer ?? rootView
+    let anchor: NSView = cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
     commandLayer = Self.makeCommandLayer(above: rootView, relativeTo: anchor, app: app)
   }
 
@@ -311,7 +334,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     toastTeardownWork?.cancel()
     toastTeardownWork = nil
     guard toastLayer == nil, !AppState.toastsInRoot, let rootView = window?.contentView else { return }
-    let anchor: NSView = commandLayer ?? inactiveDimView ?? modalLayer ?? raccoonLayer ?? rootView
+    let anchor: NSView = commandLayer ?? inactiveDimView ?? cornerLayer ?? modalLayer ?? raccoonLayer ?? rootView
     toastLayer = Self.makeToastLayer(above: rootView, relativeTo: anchor, app: app)
   }
 
@@ -342,6 +365,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // Once the root is in the window (the layers go beside it, in the frame view).
     ensureRaccoonLayer()
     ensureModalLayer()
+    ensureCornerLayer()
     ensureCommandLayer()
     ensureToastLayer()
     LaunchMarks.mark("controller.toastLayer")
@@ -626,6 +650,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       if toastLayer?.frame != frame { toastLayer?.frame = frame }
       if commandLayer?.frame != frame { commandLayer?.frame = frame }
       if modalLayer?.frame != frame { modalLayer?.frame = frame }
+      if cornerLayer?.frame != frame { cornerLayer?.frame = frame }
       if raccoonLayer?.frame != frame { raccoonLayer?.frame = frame }
       if inactiveDimView?.frame != frame { inactiveDimView?.frame = frame }
     }
@@ -700,6 +725,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     commandLayer = nil
     modalLayer?.removeFromSuperview()
     modalLayer = nil
+    cornerLayer?.removeFromSuperview()
+    cornerLayer = nil
     raccoonLayer?.end()
     raccoonLayer?.removeFromSuperview()
     raccoonLayer = nil

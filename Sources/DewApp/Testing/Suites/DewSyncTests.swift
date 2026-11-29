@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -270,7 +273,7 @@ final class DewSyncSuites: E2ESuiteProvider {
           env.settings.restore(savedCommands)
           env.shortcuts.rebuild()
         }
-        let otherStyle: ShortcutMappingMode = savedCommands.shortcutMappingMode == .modern ? .traditional : .modern
+        let otherStyle: ShortcutMappingMode = savedCommands.shortcutMappingMode == .modern ? .classic : .modern
         let theirKeys = [Shortcut("y", [.command, .option])]
         _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
           ["collection": "commandsettings", "id": "all", "create": true, "set": set(["style": otherStyle.rawValue, "searchEngine": "duckDuckGo"])],
@@ -599,6 +602,11 @@ final class DewSyncSuites: E2ESuiteProvider {
         let reapplied = await record(otherKey)
         ctx.expectEqual(reapplied, read, "applied again, the same (\(differences(read, reapplied)))")
       }
+    },
+    E2ESuite("sync-agents") { s in
+      s.summary = "Agents' threads on the account's other Macs: another Mac's thread in Agents, its reply back (mock server)"
+      s.test("another Mac's thread shows in Agents as a chat 'On <Mac>', drawn from its events; a reply typed here goes to that Mac",
+             timeout: 120, requires: [.shellDriver, .captures]) { ctx in try await Self.agentThreadFromAnotherMac(ctx) }
     },
     E2ESuite("sync-cookie-wipe", explicitOnly: true) { s in
       s.summary = "The server refuses an accidental wipe, keeps ordinary sign-outs, and accepts confirmed cookie deletion across profiles (mock server)"
@@ -1113,6 +1121,105 @@ final class DewSyncSuites: E2ESuiteProvider {
     let pushesEnd = try await pushes(emailA), rowsEnd = try await sites.rows(emailA)
     ctx.expectEqual(pushesEnd, pushesA, "nothing went up for A")
     ctx.expect(unchanged(rowsEnd), "A's sets are as they were")
+  }
+
+  /// Another Mac ("Studio Mac", the mock's `other-mac`) runs Claude Code in a thread that needs the person: it comes here
+  /// as a chat row in Agents with no folder, "On Studio Mac", its middle drawn from its events with the question's card;
+  /// a reply typed here goes up for that Mac (`sending`, from this Mac), and shows what that Mac made of it.
+  @MainActor
+  static func agentThreadFromAnotherMac(_ ctx: E2EContext) async throws {
+    try refusePrivateRun(ctx)
+    try await E2EDew.resetMock(ctx)
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap(E2EDew.app, "app")
+    let backend = try E2EDew.backend(ctx)
+    let sync = try ctx.unwrap(backend.sync, "cloud sync")
+    let live = try ctx.unwrap(app.liveSync, "live sync")
+    let email = "sync-agents@example.com"
+    try await E2EDew.signIn(ctx, email: email)
+    let savedAutoSync = sync.autoSync, savedPoll = live.pollInterval, savedUrgent = live.urgentDelay
+    let shownBefore = app.currentWorkspace?.id.uuidString
+    live.pollInterval = .seconds(1)
+    live.urgentDelay = .milliseconds(300)
+    let threadID = UUID(), asked = UUID()
+    ctx.onCleanup {
+      app.actions.deleteAgentThread(threadID)
+      sync.setAutoSync(savedAutoSync, showNotification: false)
+      live.pollInterval = savedPoll
+      live.urgentDelay = savedUrgent
+      if let shownBefore { await d.e2eSelectWorkspace(id: shownBefore) }
+    }
+    sync.setAutoSync([.session], showNotification: false)
+    try await ctx.waitUntil("live sync is on", timeout: 15) { live.isActive && !live.isSyncing }
+
+    let now = Date().timeIntervalSince1970
+    func set(_ fields: [String: Any]) -> [String: Any] { fields.mapValues { [$0, (now + 1) * 1000] } }
+    func event(_ id: UUID, _ kind: String, _ text: String, at offset: Double, request: UUID? = nil) -> [String: Any] {
+      ["collection": "agentevent", "id": id.uuidString, "create": true, "set": set([
+        "thread": threadID.uuidString, "kind": kind, "author": "agent", "text": text, "requestId": request?.uuidString ?? NSNull(),
+        "created": now - 60 + offset, "claimed": NSNull(), "delivery": NSNull(), "deliveryNote": NSNull(), "fromMac": NSNull()])]
+    }
+    let pushed = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+      ["collection": "agentthread", "id": threadID.uuidString, "create": true, "set": set([
+        "kind": "outside", "agentName": "Claude Code", "title": "Fix the login page", "titleSource": "person", "sourceWorkspace": NSNull(),
+        "sourceProfile": NSNull(), "surface": "outside", "executionMac": "other-mac", "executionMacName": "Studio Mac",
+        "execution": ["state": "needsYou", "runId": NSNull(), "pendingId": asked.uuidString, "pendingTitle": "Sign in to the staging site for me?"],
+        "archived": NSNull(), "readAt": NSNull(), "usedAt": NSNull(), "created": now - 120, "lastMessage": now - 30, "lastActivity": now - 30])],
+      event(UUID(), "say", "Looking at why the login page loops back to itself.", at: 0),
+      event(UUID(), "step", "Opened staging.example.com/login", at: 10),
+      event(UUID(), "say", "The session cookie is set on the wrong domain. I need to be signed in to check the fix.", at: 20),
+      event(UUID(), "ask", "Sign in to the staging site for me?", at: 30, request: asked),
+    ]])
+    ctx.expect((pushed["seq"].int ?? 0) > 0, "the other Mac's push went through")
+    try await ctx.waitUntil("the other Mac's thread is here", timeout: 15) {
+      app.library.agentThread(threadID) != nil && app.library.agentThreadEvents(threadID).count == 4
+    }
+    let thread = try ctx.unwrap(app.library.agentThread(threadID), "the thread")
+    ctx.expect(thread.isRemote, "another Mac's thread")
+    ctx.expectEqual(thread.executionMacName, "Studio Mac", "named by its Mac")
+    ctx.expect(thread.folderID == nil, "no folder")
+    ctx.expectEqual(thread.state, .needsYou, "its Mac's state")
+    let hub = try ctx.unwrap(app.library.workspace(withID: Workspace.agentsWorkspaceId), "Agents")
+    let chat = try ctx.unwrap(thread.tabID.flatMap(app.library.tab(withID:)), "its chat's tab")
+    ctx.expect(chat.workspace === hub, "a chat row in Agents")
+
+    await d.e2eSelectWorkspace(id: Workspace.agentsWorkspaceId.uuidString)
+    ctx.expect(app.actions.openAgentThreadChat(threadID), "its chat opens")
+    app.refreshDisplayedTabs()
+    try await ctx.waitUntil("its row says which Mac, and its middle is drawn from its events", timeout: 10) {
+      E2EViewFrames.frame("agents.remote.\(threadID.uuidString)", in: w) != nil && E2EViewFrames.frame("agents.outside.thread", in: w) != nil
+        && E2EViewFrames.frame("agents.outside.ask", in: w) != nil
+    }
+    await ctx.sleep(0.5)
+    ctx.capture(w, "sync-agents-remote-thread")
+
+    // A reply typed here: up for the other Mac to deliver, from this Mac.
+    let field = try await ctx.visibleControl("agents.outside.field", in: w, "the reply field")
+    await E2EInput.click(at: NSPoint(x: field.midX, y: field.midY), in: w)
+    await E2EInput.type("Use the test account in the vault\n", in: w)
+    try await ctx.waitUntil("the reply is in the thread", timeout: 5) {
+      app.library.agentThreadEvents(threadID).contains { $0.kind == .reply && $0.text == "Use the test account in the vault" }
+    }
+    let reply = try ctx.unwrap(app.library.agentThreadEvents(threadID).last { $0.kind == .reply }, "the reply")
+    ctx.expectEqual(reply.delivery, .sending, "sending, for the other Mac")
+    ctx.expectEqual(reply.fromMac, backend.config.deviceID, "from this Mac")
+    try await ctx.waitUntil("the reply is on the server", timeout: 15) {
+      let records = try await E2EDew.mock(ctx, "GET", "/__mock/records?email=\(email)")["records"].array ?? []
+      return records.contains { $0["collection"].string == "agentevent" && $0["id"].string == reply.id.uuidString }
+    }
+    // The other Mac delivers it (its `dew replies` hands it over).
+    _ = try await E2EDew.mock(ctx, "POST", "/__mock/records", body: ["email": email, "deviceId": "other-mac", "changes": [
+      ["collection": "agentevent", "id": reply.id.uuidString, "set": ["delivery": ["pull", (Date().timeIntervalSince1970 + 1) * 1000],
+                                                                      "claimed": [Date().timeIntervalSince1970, (Date().timeIntervalSince1970 + 1) * 1000]]],
+    ]])
+    try await ctx.waitUntil("what the other Mac made of it shows here", timeout: 15) {
+      app.library.agentThreadEvent(reply.id)?.claimedAt != nil
+    }
+    ctx.expectEqual(app.library.agentThreadEvent(reply.id)?.delivery, .pull, "handed over there")
+    ctx.expect(live.state.pending.keys.allSatisfy { !$0.hasPrefix("agentthread/") || !(live.state.pending[$0]?.fields.keys.contains("execution") ?? false) },
+               "this Mac never writes what the other Mac's run is doing")
+    await ctx.sleep(0.5)
+    ctx.capture(w, "sync-agents-reply-delivered")
   }
 
   /// A real profile's session is never uploaded or replaced by a test, even against the local mock.

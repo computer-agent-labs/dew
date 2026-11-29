@@ -1,5 +1,11 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
+
+/// What a run in the background gives back (a `Task`'s value must be Sendable).
+private struct Ran: Sendable { var status: Int32; var stderr: String }
 
 /// With "Allow agents" off, a Dew that asks keeps its socket open only to ask the person "Let …
 /// use Dew?" (`AgentSwitchGate`): the real tool, run from Dew's own shell. Not now refuses (exit 4) and
@@ -33,8 +39,6 @@ extension UISuites {
       app.setBoolPreference(.allowCommandLineControl, false)
       ctx.expect(server.isListening, "off, a Dew that asks still listens")
 
-      /// What a run in the background gives back (a `Task`'s value must be Sendable).
-      struct Ran: Sendable { var status: Int32; var stderr: String }
       @MainActor func run(_ args: String...) -> Task<Ran, Never> {
         Task { @MainActor in
           let result = await dewArgs(args)
@@ -42,7 +46,7 @@ extension UISuites {
         }
       }
       @MainActor func cards() -> Int {
-        app.allWindows.reduce(0) { count, window in count + window.modals.stack.filter { if case .agentSwitch = $0 { true } else { false } }.count }
+        app.allWindows.reduce(0) { count, window in count + window.modals.all.filter { if case .agentSwitch = $0 { true } else { false } }.count }
       }
       @MainActor func question(_ what: String) async throws -> AgentSwitchQuestion {
         try await ctx.waitUntil("Dew asks (\(what))", timeout: 10) {

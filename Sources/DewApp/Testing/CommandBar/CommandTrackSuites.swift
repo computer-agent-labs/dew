@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import Carbon.HIToolbox
 import CryptoKit
@@ -5,6 +8,8 @@ import DewCore
 import DewEngine
 import GRDB
 import Observation
+
+private final class Slide { var leaving = 0, mirrored = 0 }
 
 /// Command-bar features end to end in the real app with the real engine (`scripts/run-e2e.sh cmd`):
 /// the built-in password manager on a local login form, the extensions UX with the probe extension, browser import from a
@@ -1346,7 +1351,6 @@ final class CommandTrackSuites: E2ESuiteProvider {
             // with a mirror of its page (a picture of the page as it goes, not the manager and Home
             // flipping in); the live page is already in the popover. Round 3: with animations off nothing slides, so
             // nothing is mirrored and the side view goes at once.
-            final class Slide { var leaving = 0, mirrored = 0 }
             let slide = Slide()
             let observer = round == 1 ? CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
               MainActor.assumeIsolated {

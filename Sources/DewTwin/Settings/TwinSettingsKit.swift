@@ -166,12 +166,17 @@ final class TwinSettingsPage: NSView {
   /// Built again each time Dew comes to the front (`.onReceive(didBecomeActiveNotification)`: General's default-browser
   /// row, after System Settings).
   func reloadsOnActivation() {
-    NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(reloadIfShown), name: NSApplication.didBecomeActiveNotification, object: nil)
   }
 
-  @objc private func appBecameActive() {
+  @objc private func reloadIfShown() {
     guard window != nil else { return }
     reload()
+  }
+
+  /// Built again when `name` is posted: a value changed outside the page (Nightly updates moved by the server).
+  func reloads(on name: Notification.Name) {
+    NotificationCenter.default.addObserver(self, selector: #selector(reloadIfShown), name: name, object: nil)
   }
 
   /// Each group's shape as last shown.
@@ -250,6 +255,35 @@ final class TwinSettingsPage: NSView {
   final class Flipped: NSView { override var isFlipped: Bool { true } }
 }
 
+/// A Settings card's look (`.settingsCard()`): the fill (r10), its edge and the hairlines between rows, 14 pt in. One
+/// source for every card drawn by hand: `TwinSettingsGroupView` and Settings › Shortcuts' `TwinShortcutCard`.
+@MainActor
+enum TwinSettingsCardLook {
+  /// The layers' fixed parts, once.
+  static func setUp(card: CALayer, edge: CAShapeLayer) {
+    card.cornerRadius = 10
+    card.cornerCurve = .continuous
+    card.masksToBounds = true
+    edge.fillColor = nil
+    edge.lineWidth = 1
+  }
+
+  /// The card filling `cardRect`, its edge on a layer as big as the view (`bounds`).
+  static func layout(card: CALayer, edge: CAShapeLayer, cardRect: CGRect, bounds: CGRect, appearance: NSAppearance) {
+    card.frame = cardRect
+    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
+    edge.frame = bounds
+    edge.path = TwinShapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
+    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+  }
+
+  /// A hairline at `y` across a card `width` wide.
+  static func layout(hairline: CALayer, y: CGFloat, width: CGFloat, appearance: NSAppearance) {
+    hairline.frame = CGRect(x: 14, y: y, width: width - 14, height: 1)
+    hairline.backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+  }
+}
+
 /// A named group (`SettingsGroup`).
 @MainActor
 final class TwinSettingsGroupView: NSView {
@@ -323,12 +357,8 @@ final class TwinSettingsGroupView: NSView {
     // Today's heading is named by its words (`AXHeading label="Basics"`).
     label.setAccessibilityLabel(group.title)
     addSubview(label)
-    card.cornerRadius = 10
-    card.cornerCurve = .continuous
-    card.masksToBounds = true
+    TwinSettingsCardLook.setUp(card: card, edge: edge)
     layer?.addSublayer(card)
-    edge.fillColor = nil
-    edge.lineWidth = 1
     layer?.addSublayer(edge)
     footer.font = TwinSettings.subtitleFont
     footer.isSelectable = false  // as the rows' subtitles: today's `Text` isn't selectable
@@ -370,8 +400,7 @@ final class TwinSettingsGroupView: NSView {
     let top = y
     for (k, row) in rows.enumerated() {
       if k > 0 {
-        hairlines[k - 1].frame = CGRect(x: 14, y: y, width: bounds.width - 14, height: 1)
-        hairlines[k - 1].backgroundColor = NSColor.labelColor.opacity(0.07).cgColor(in: appearance)
+        TwinSettingsCardLook.layout(hairline: hairlines[k - 1], y: y, width: bounds.width, appearance: appearance)
         y += 1
       }
       let h = row.height(width: bounds.width)
@@ -381,11 +410,7 @@ final class TwinSettingsGroupView: NSView {
     let cardRect = CGRect(x: 0, y: top, width: bounds.width, height: y - top)
     card.isHidden = rows.isEmpty
     edge.isHidden = rows.isEmpty
-    card.frame = cardRect
-    card.backgroundColor = NSColor.labelColor.opacity(0.045).cgColor(in: appearance)
-    edge.frame = bounds
-    edge.path = TwinShapes.continuous(cardRect.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    edge.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+    TwinSettingsCardLook.layout(card: card, edge: edge, cardRect: cardRect, bounds: bounds, appearance: appearance)
     if !footer.isHidden {
       footer.textColor = TwinSettings.secondaryText
       let fs = footer.sizeThatFits(NSSize(width: bounds.width - 28 + 4, height: .greatestFiniteMagnitude))

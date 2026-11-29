@@ -128,6 +128,34 @@ extension BrowserActions {
     return true
   }
 
+  /// The Agents hub's one live wall page (`dew://agents/live`, "Agents at work") in its
+  /// middle, the hub in front: its sidebar row's click, and where the address goes when it's typed or opened anywhere.
+  /// `stray`, a page with that address that isn't the hub's wall (typed in another workspace, or a second one in the hub),
+  /// closes, with no Undo. A page shown beside goes back to its folder, as for a chat. Its page never syncs: the hub
+  /// doesn't (`LiveSyncRecords.isSynced`).
+  @discardableResult
+  public func openLiveWall(replacing stray: BrowserTab? = nil) -> BrowserTab? {
+    let hub = ensureAgents()
+    let wall: BrowserTab
+    if let kept = AgentHub.liveWall(in: hub, except: stray) {
+      wall = kept
+    } else if let stray, stray.workspace === hub, !stray.displayInSideView {
+      wall = stray
+    } else {
+      guard let made = createTab(in: hub, url: NativePages.liveURL) else { return nil }
+      wall = made
+    }
+    if let stray, stray !== wall { removeTab(stray, userInitiated: false, canUndo: false, showLockWarning: false) }
+    let splitOpen = hub.secondaryTab != nil && hub === library.currentWorkspace
+      && fx.rightPanelShown.map { $0.showing && $0.view == .sideWebView } == true
+    if let side = hub.secondaryTab { setBesideInHub(side, false, in: hub) }
+    if library.currentWorkspace !== hub || library.isShownInOtherWindow(hub) { goToWorkspace(hub, userInitiated: false) }
+    goToTab(wall)
+    if splitOpen, hub.secondaryTab == nil { fx.setSplitScreen(open: false) }
+    hub.liveState.focusedOn = .primary
+    return wall
+  }
+
   /// The person used thread `id` (its chat opened in the hub, or used in a panel: opened, focused, typed in, sent from,
   /// scrolled, a card answered; `DewAgentChatController.notePanelUse`): its 7-day time starts over, on the archive's
   /// clock, which counts from the person's last use. Callers check it's the person's act.
@@ -309,13 +337,14 @@ extension BrowserActions {
   /// Deletes a thread (its row's menu, after `confirmDeleteAgentThread`): its work stops first, then the thread, its chat's
   /// tab, its folder and its pages go, without Undo and without a place in Recent Pages. Every panel showing it goes to
   /// its list (`BrowserLibrary.onAgentThreadsLeft`), and the hub's panes move off it.
-  public func deleteAgentThread(_ id: UUID) {
+  /// `retire`: taken back on every Mac for good (`BrowserLibrary.removeAgentThread`); live sync's removals don't.
+  public func deleteAgentThread(_ id: UUID, retire: Bool = true) {
     guard let thread = library.agentThread(id) else { return }
     onAgentThreadsStopping?([id])
     let hub = library.workspaces.first(where: \.isAgents)
     if let hub { stepHubOff([id], in: hub) }
     let pages = hub.map { agentThreadPages(id, in: $0) } ?? []
-    library.removeAgentThread(id)
+    library.removeAgentThread(id, retire: retire)
     keepingRecentlyClosed {
       for page in pages where page.workspace != nil && !page.liveState.pendingDeletion {
         removingTab(page, userInitiated: false, canUndo: false)
@@ -325,7 +354,7 @@ extension BrowserActions {
   }
 
   /// A thread's pages in the hub: its chat's tab, its folder's pages and their subpages.
-  func agentThreadPages(_ id: UUID, in hub: Workspace) -> [BrowserTab] {
+  public func agentThreadPages(_ id: UUID, in hub: Workspace) -> [BrowserTab] {
     hub.tabs.filter { library.agentThread(owning: $0)?.id == id }
   }
 

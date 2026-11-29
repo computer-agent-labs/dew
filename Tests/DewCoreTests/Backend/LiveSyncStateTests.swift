@@ -196,6 +196,7 @@ final class LiveSyncStateTests: XCTestCase {
     let preferences = try XCTUnwrap(server.row(LiveSyncRecords.settings, LiveSyncRecords.preferencesID))
     // This Mac's own, and what each Mac keeps per account (window places, 120 FPS, the download folder).
     for perMac in ["prefer60FPS", "enableAutomaticPageSuspension", "enableAutoHideTopbar", "preferHardwareVideoOnYouTube",
+                   "preloadTopSites",
                    "appsWithoutAsking", "glassBackground", "enableAnimations", "highRefreshRate", "downloadsFolder", "mainWindowFrame",
                    "mainWindowInitialFullScreen", "popoutInitialFrameSize"] {
       XCTAssertNil(preferences.fields[perMac], "\(perMac) is this Mac's own")

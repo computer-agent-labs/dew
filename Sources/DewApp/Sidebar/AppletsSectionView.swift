@@ -207,13 +207,17 @@ private struct AppletTile: View {
     let active = app.activeApplet === tab && workspace === app.currentWorkspace
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let lit: Double = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
-    // Only read `palette.accent` when the tile is actually lit; resting tiles draw `.clear` and skip Magic redraws.
-    let tint: Color = lit > 0 ? appletTint(app, palette).opacity(lit) : .clear
+    // Magic with nothing lending a colour: the open one plain glass, as a page's pill (`Palette.neutralSelection`), the
+    // hovered one hover's glass. `palette.accent` is read only while the tile is lit: resting tiles draw `.clear` and skip
+    // Magic's redraws.
+    let fill: Color = lit == 0 ? .clear
+      : !palette.plainGlassSelection ? appletTint(app, palette).opacity(lit)
+      : active ? palette.neutralSelection?.tile ?? .clear : palette.frameHighlight
     Button { app.actions.goToApplet(tab) } label: {
       TabFaviconView(tab: tab, size: 18, cornerRadius: 3.8)
         .frame(maxWidth: .infinity)
         .frame(height: AppletGrid.tileHeight)
-        .background { AppletTileSurface(tint: tint) }
+        .background { AppletTileSurface(tint: fill) }
         .overlay(alignment: .bottomTrailing) {
           if let number {
             ShortcutNumberBadge(number: number)

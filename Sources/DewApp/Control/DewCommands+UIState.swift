@@ -54,7 +54,7 @@ extension DewCommands {
       topBar: chrome.topBarShowing, focusMode: chrome.focusMode,
       rightPanel: chrome.rightPanelShowing ? chrome.sideView.map(Self.panelName) ?? "showing" : nil,
       commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
-      modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
+      modal: modal, questions: questionPresenters(app).flatMap(\.all).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
       focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
   }
@@ -91,10 +91,21 @@ extension DewCommands {
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
-  /// (an agent session's own), then the mini-windows.
+  /// (an agent session's own), then the mini-windows, then the questions held for the person in needs-you cards (a
+  /// running job's unseen pages', `NeedsYou.held`: listed and safely dismissed only).
   func questionPresenters(_ app: AppState) -> [ModalPresenter] {
     let windows = [app] + app.allWindows.filter { $0 !== app }
-    return windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    let all = windows.map(\.modals) + app.effects.miniWindowTabs.compactMap { app.effects.miniWindows.modals(for: $0.id) }
+    // The key browser window's first (a window ordered forward without taking focus isn't the front one), then the
+    // windows' order on screen (a key mini-window's before the active main window's), then any window not on screen.
+    var ordered: [ModalPresenter] = []
+    for window in [NSApp?.keyWindow].compactMap({ $0 }) + (NSApp?.orderedWindows ?? []) {
+      let presenter = app.effects.miniWindows.tabID(for: window).flatMap { app.effects.miniWindows.modals(for: $0) }
+        ?? windows.first { $0.window === window }?.modals
+      if let presenter, !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
+    }
+    for presenter in all where !ordered.contains(where: { $0 === presenter }) { ordered.append(presenter) }
+    return ordered + [app.services.needsYou.held]
   }
 
   static func uiPage(_ t: TabSummary) -> DewUIState.Page {
@@ -212,6 +223,10 @@ extension DewCommands {
   func focus(in window: NSWindow, app: AppState) -> DewUIState.Focus {
     let area = app.focusedArea.rawValue
     guard let responder = window.firstResponder else { return DewUIState.Focus(kind: "none", area: area) }
+    // In one of Dew's agents pages: that it's there, nothing of what's in it (`HiddenFromAgents`).
+    if let view = responder as? NSView, HiddenFromAgents.covers(view) {
+      return DewUIState.Focus(kind: "hidden", area: area, label: HiddenFromAgents.placeholder)
+    }
     let editor = responder as? NSTextView
     // A field being edited answers through its field editor, whose delegate is the field.
     let field = editor.flatMap { $0.isFieldEditor ? $0.delegate as? NSTextField : nil } ?? responder as? NSTextField

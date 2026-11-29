@@ -118,6 +118,29 @@ public struct NewPageBackdrop: Equatable, Sendable {
     public var prefersLightScheme: Bool { average.prefersLightScheme }
   }
 
+  /// The frosted glass over the picture where words lie on it (a Dew Agent chat's tab, the Agents hub's pages: `NewPageFrost`):
+  /// the picture blurred by `blurRadius`, under a veil toward the window's appearance, white in light and black in dark.
+  /// One source for the view that draws it and the palette, whose frame takes the colour the page then shows, not the
+  /// raw lavender average, which over a warm desktop cancels to a flat grey-pink.
+  public enum Frost {
+    /// How far the blur spreads, in points: the dither's dots and the picture's small shapes gone, its large light kept.
+    public static let blurRadius: CGFloat = 28
+    /// How much of the veil lies over the blurred picture.
+    public static func veilOpacity(dark: Bool) -> Double { dark ? 0.5 : 0.55 }
+    /// `colour` under the veil (a blur keeps a picture's average, so this is the frosted page's average).
+    public static func veiled(_ colour: RGBA, dark: Bool) -> RGBA {
+      let veil = veilOpacity(dark: dark), to: Double = dark ? 0 : 1
+      return RGBA(r: colour.r * (1 - veil) + to * veil, g: colour.g * (1 - veil) + to * veil, b: colour.b * (1 - veil) + to * veil,
+                  a: colour.a)
+    }
+    /// A picture's colours as its frosted page shows them: the average under the veil, the rest as they are.
+    public static func veiled(_ colours: WallpaperColors, dark: Bool) -> WallpaperColors {
+      var frosted = colours
+      frosted.average = colours.average.map { veiled($0, dark: dark) }
+      return frosted
+    }
+  }
+
   // MARK: The set
 
   public static let lavenderSky = NewPageBackdrop(

@@ -2584,6 +2584,7 @@ private struct ParkedKey: EnvironmentKey { static let defaultValue = false }
 private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = false }
 private struct EdgeInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct ContrastEdgeOverKey: EnvironmentKey { static let defaultValue = false }
+private struct OverFrostedUnderlayKey: EnvironmentKey { static let defaultValue = false }
 
 public extension EnvironmentValues {
   /// The glass inside sits right on the desktop (the frame, the sign-in card, the incognito new page) or on the frame's
@@ -2621,6 +2622,16 @@ public extension EnvironmentValues {
   var maxGlassEdgeInset: CGFloat {
     get { self[EdgeInsetKey.self] }
     set { self[EdgeInsetKey.self] = newValue }
+  }
+
+  /// The glass inside lies on a picture the page has already frosted (`NewPageFrost`: blurred 28 pt under its veil), with
+  /// nothing of Dew's moving under it but a transcript masked clear before it: the extra backdrop would blur and colour it
+  /// twice, so normal glass draws only its fill, keeping Increase Contrast's veil and edge. With
+  /// Reduce Transparency, or where our glass can't draw, it keeps the flat colour. Glass on the frame or the desktop uses
+  /// `maxGlassOverDesktop`. Its sites and their reasons: `MaxGlassClearGlassListTests`.
+  var maxGlassOverFrostedUnderlay: Bool {
+    get { self[OverFrostedUnderlayKey.self] }
+    set { self[OverFrostedUnderlayKey.self] = newValue }
   }
 
   /// The surface draws Increase Contrast's edge itself, over content laid on the glass from outside (Dew's own popover,
@@ -2691,6 +2702,7 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.maxGlassEdgeInset) private var edgeInset
   @Environment(\.maxGlassContrastEdgeOver) private var edgeDrawnOver
+  @Environment(\.maxGlassOverFrostedUnderlay) private var overFrostedUnderlay
 
   func body(content: Content) -> some View {
     #if DEW_MAX_GLASS_LAB   // APPLE-ARM
@@ -2713,6 +2725,9 @@ struct MaxGlassModifier<S: Shape>: ViewModifier {
     let veiled = content.background { if let veil = contrast?.veil { shape.fill(Color(cgColor: veil)) } }
     return Group {
       if overDesktop && wallpaperWindow && !MaxGlass.tests.contains("liveframe") {
+        veiled
+      } else if overFrostedUnderlay && !display.reduceTransparency {
+        // On a picture already frosted: its fill alone (Reduce Transparency keeps the flat colour below).
         veiled
       } else {
         veiled.background { MaxGlassBackground(shape: shape) }

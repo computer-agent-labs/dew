@@ -36,6 +36,8 @@ public struct SidebarRow: Identifiable, Equatable {
     case folderDropArea(PageFolder)
     /// Agents (the hub) only: "New chat", its first row; the hub has no New Page.
     case newChat
+    /// Agents only: "Agents at work", under New chat: the live wall (`dew://agents/live`). Always there, and the same: no scanned names or counts on it.
+    case liveWall
     /// Agents only: a section's label (Chats, Working, Archived; `AgentHubSection`), with its thread count (Archived
     /// shows it; a click there opens or folds it).
     case hubHeader(AgentHubSection, count: Int)
@@ -51,7 +53,7 @@ public struct SidebarRow: Identifiable, Equatable {
       case (.folder(let f), .folder(let g)): return f === g
       case (.divider(let d, let f), .divider(let e, let g)): return d === e && f === g
       case (.folderDropArea(let f), .folderDropArea(let g)): return f === g
-      case (.newChat, .newChat): return true
+      case (.newChat, .newChat), (.liveWall, .liveWall): return true
       case (.hubHeader(let x, let n), .hubHeader(let y, let m)): return x == y && n == m
       default: return false
       }
@@ -62,7 +64,7 @@ public struct SidebarRow: Identifiable, Equatable {
   /// between sections is a new identity. Folder rows by the
   /// folder's id, divider rows by the divider's.
   public struct RowID: Hashable, Sendable, CustomStringConvertible {
-    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, sideLine, newChat, hubHeader }
+    public enum Kind: UInt8, Sendable { case header, tab, create, empty, folder, divider, folderEmpty, actions, lockDrop, lockRoom, sideLine, newChat, hubHeader, liveWall }
     public var kind: Kind
     /// The page's, folder's or divider's id.
     public var tabID: UUID?
@@ -83,6 +85,7 @@ public struct SidebarRow: Identifiable, Equatable {
       case .lockRoom: return "lockRoom"
       case .sideLine: return "sideLine"
       case .newChat: return "newChat"
+      case .liveWall: return "liveWall"
       case .hubHeader: return "hubHeader.\(hub?.rawValue ?? "")"
       }
     }
@@ -132,6 +135,7 @@ public struct SidebarRow: Identifiable, Equatable {
     case .divider(let d, _): id = RowID(kind: .divider, tabID: d.id, section: .main)
     case .folderDropArea(let f): id = RowID(kind: .folderEmpty, tabID: f.id, section: .main)
     case .newChat: id = RowID(kind: .newChat, tabID: nil, section: nil)
+    case .liveWall: id = RowID(kind: .liveWall, tabID: nil, section: nil)
     case .hubHeader(let h, _): id = RowID(kind: .hubHeader, tabID: nil, section: nil, hub: h)
     }
   }

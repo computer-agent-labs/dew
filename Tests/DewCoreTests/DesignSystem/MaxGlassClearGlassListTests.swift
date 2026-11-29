@@ -41,6 +41,14 @@ final class MaxGlassClearGlassListTests: XCTestCase {
       (1, "the open workspace row at rest, over the page rows (its drip's material is a fill over the same underlay)"),
   ]
 
+  /// Sites whose glass lies on the new page's frosted picture (`maxGlassOverFrostedUnderlay`) and so draws its fill alone:
+  /// how many, and why.
+  static let clearOverTheFrostedPicture: [Place: (count: Int, why: String)] = [
+    Place(file: "DewApp/Sidebar/Rows/Embossed.swift", anchor: "EmbossedCardBackground"):
+      (1, "cards and chips on a frosted page (Agents' pages, a Dew Agent chat's tab): the picture under them is already blurred "
+        + "28 pt under its veil, and the transcript is masked clear before it reaches the composer"),
+  ]
+
   static var sources: URL {
     URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().appendingPathComponent("Sources")
@@ -79,6 +87,30 @@ final class MaxGlassClearGlassListTests: XCTestCase {
                     "\(place) floats over Dew's content with clear glass but lays no MaxGlassFrameUnderlay under it: its rows read through")
       XCTAssertTrue(text.contains("MaxGlassFrameUnderlay.canShow("),
                     "\(place) must be clear only where its underlay shows (MaxGlassFrameUnderlay.canShow), live glass otherwise")
+    }
+  }
+
+  /// The frosted-underlay mark's sites (`maxGlassOverFrostedUnderlay`): each listed with its reason, as the desktop mark's.
+  func testEveryFrostedUnderlaySiteIsListedWithItsReason() throws {
+    var found: [Place: Int] = [:]
+    let root = Self.sources.standardizedFileURL.path + "/"
+    let files = FileManager.default.enumerator(at: Self.sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+    for file in files where file.pathExtension == "swift" {
+      let name = file.standardizedFileURL.path.replacingOccurrences(of: root, with: "")
+      if name.hasPrefix("DewTwin") { continue }
+      let text = try String(contentsOf: file, encoding: .utf8)
+      for site in ClearGlassScan.sites(in: text, mark: "maxGlassOverFrostedUnderlay") { found[Place(file: name, anchor: site.anchor), default: 0] += 1 }
+    }
+    for (place, count) in found.sorted(by: { $0.key.description < $1.key.description }) {
+      guard let entry = Self.clearOverTheFrostedPicture[place] else {
+        XCTFail("\(place) draws our glass without its backdrop over a frosted picture (\(count) site(s)): list it in "
+                + "clearOverTheFrostedPicture only if what's under it is the frosted picture alone")
+        continue
+      }
+      XCTAssertEqual(count, entry.count, "\(place): \(count) sites, \(entry.count) listed (\(entry.why))")
+    }
+    for place in Self.clearOverTheFrostedPicture.keys where found[place] == nil {
+      XCTFail("\(place) no longer sets the frosted-underlay mark: take it out of the list")
     }
   }
 
@@ -191,14 +223,18 @@ enum ClearGlassScan {
   private static let declaration = regex(#"\b(class|struct|enum|extension|actor|protocol)\s+([A-Za-z_][A-Za-z0-9_.]*)"#)
   private static let notTypeNames: Set<String> = ["func", "var", "let", "override", "final", "private", "public", "internal",
                                                   "fileprivate", "static", "case", "open", "required", "convenience"]
-  /// `.environment(\.maxGlassOverDesktop, …)`, over several lines too.
-  private static let environment = regex(#"\.environment\(\s*\\\.maxGlassOverDesktop\s*,\s*([^)]*?)\s*\)"#)
-  /// `….maxGlassOverDesktop = …` (not `==`).
-  private static let assignment = regex(#"\bmaxGlassOverDesktop\s*=(?!=)\s*([^\n;{}]*)"#)
-  /// `maxGlassOverDesktop: …` as an argument (a property's type, `: Bool`, isn't one).
-  private static let label = regex(#"\bmaxGlassOverDesktop\s*:\s*([^\n,)]*)"#)
+  /// The mark's three forms, for `mark` (`maxGlassOverDesktop`, or `maxGlassOverFrostedUnderlay`):
+  /// `.environment(\.<mark>, …)` over several lines too; `….<mark> = …` (not `==`); `<mark>: …` as an argument (a
+  /// property's type, `: Bool`, isn't one).
+  private static func patterns(_ mark: String) -> (environment: NSRegularExpression, assignment: NSRegularExpression,
+                                                   label: NSRegularExpression) {
+    (regex(#"\.environment\(\s*\\\."# + mark + #"\s*,\s*([^)]*?)\s*\)"#),
+     regex(#"\b"# + mark + #"\s*=(?!=)\s*([^\n;{}]*)"#),
+     regex(#"\b"# + mark + #"\s*:\s*([^\n,)]*)"#))
+  }
 
-  static func sites(in text: String) -> [Site] {
+  static func sites(in text: String, mark: String = "maxGlassOverDesktop") -> [Site] {
+    let (environment, assignment, label) = patterns(mark)
     let s = stripped(text)
     let ns = s as NSString
     let all = NSRange(location: 0, length: ns.length)

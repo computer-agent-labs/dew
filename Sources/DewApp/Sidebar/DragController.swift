@@ -373,7 +373,7 @@ final class DragController {
       case .header:
         // Only a header with no row under it (`tabListHit` takes the row under a header).
         session.leaveTargets()
-      case .newChat, .hubHeader:
+      case .newChat, .liveWall, .hubHeader:
         // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }
@@ -980,7 +980,7 @@ final class DragController {
                                     windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: 1,
                                     pressure: type == .leftMouseUp ? 0 : 1) {
 #if DEW_E2E
-        E2EVirtualPointer.track(e)
+        Harness.hooks?.trackPointer(e)
 #endif
         NSApp.postEvent(e, atStart: false)
       }

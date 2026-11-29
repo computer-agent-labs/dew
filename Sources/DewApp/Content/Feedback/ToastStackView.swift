@@ -8,6 +8,9 @@ import SwiftUI
 /// `.allowsHitTesting(false)` here: on a container it also switches off the cards' ✕, action pills, hover fan-out and
 /// "Clear all", and a descendant's `.allowsHitTesting(true)` can't turn it back on.
 struct ToastStackView: View {
+  /// The main window's stack (over its whole frame): it keeps clear of a chat's composer (`ToastPlacement`). A
+  /// mini-window's stays at its card's bottom.
+  var keepsClearOfComposers = false
   /// Optional override used by `ToastLayerRoot` so the last toast stays rendered while sliding out on Core Animation.
   var displayedToasts: [Toast]? = nil
   /// When true (`ToastLayerRoot`), the empty↔non-empty slide-in/out spring runs on `ToastHostingView`'s Core Animation
@@ -15,8 +18,26 @@ struct ToastStackView: View {
   var slidesInCoreAnimation: Bool = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var size: CGSize = .zero
+  @State private var stackHeight: CGFloat = 0
 
   private var toasts: [Toast] { displayedToasts ?? app.toasts.visibleToasts }
+
+  private var areas: [ToastPlacement.Area] {
+    keepsClearOfComposers ? ToastPlacement.regions(Array(app.toastAvoids.values)) : []
+  }
+
+  /// Over the Agents hub's composer: its column's middle (nil elsewhere: the window's).
+  private var centreX: CGFloat? { ToastPlacement.centreX(in: size, areas: areas, width: ToastStack<Toast, EmptyView>.width) }
+
+  /// How far up it sits so its cards cover no composer (0 elsewhere).
+  private var lift: CGFloat {
+    guard keepsClearOfComposers, !app.toastAvoids.isEmpty else { return 0 }
+    let cards = stackHeight - ToastStack<Toast, EmptyView>.clipMargin - ToastStack<Toast, EmptyView>.bottomMargin
+    return ToastPlacement.lift(in: size, cardsHeight: cards, avoiding: areas.map(\.frame),
+                               width: ToastStack<Toast, EmptyView>.width, margin: ToastStack<Toast, EmptyView>.bottomMargin,
+                               centreX: centreX)
+  }
 
   var body: some View {
     if slidesInCoreAnimation {
@@ -29,9 +50,18 @@ struct ToastStackView: View {
             ToastCardView(toast: toast)
           }
           .onDisappear { app.toasts.resetHoverIfEmpty() }
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stackHeight = $0 }
+          // Its cards in the hub composer's glass (`ToastCardBackground`).
+          .environment(\.toastOverFrostedPicture, centreX != nil)
+          .padding(.bottom, lift)
+          // Moved by padding, not an offset, so its hit area (`ToastHitArea`) moves with what's drawn.
+          .padding(.leading, max(0, 2 * ((centreX ?? size.width / 2) - size.width / 2)))
+          .padding(.trailing, max(0, 2 * (size.width / 2 - (centreX ?? size.width / 2))))
         }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
+      // The whole window's size (the stack's own frame is only its column).
+      .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
       .accessibilityIdentifier("content.toastStack")
     } else {
       VStack(spacing: 0) {
@@ -184,14 +214,25 @@ private struct ToastCardView: View {
 /// side); `ToastStack` leaves room for the shadow and casts none of its own. Else the frame colour with a hairline, and
 /// `ToastStack`'s shadows after its clip (a shadow inside the clip was cut into a grey box). Rounded like the pages and
 /// the update card (2026-10-28).
-private struct ToastCardBackground: View {
+///
+/// Over the Agents hub's composer (`toastOverFrostedPicture`), on the glass frame and not incognito: the hub's cards'
+/// white glass a step off the frosted page, as the composer under it (`EmbossedCardBackground.frostedWhite`), with its
+/// own backdrop: it floats over the chat's words, which the composer's glass (lying on the page) doesn't.
+struct ToastCardBackground: View {
   static let cornerRadius = Metrics.tabRowCornerRadius
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.toastOverFrostedPicture) private var overFrostedPicture
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-    if palette.glassFrame {
+    // The hub chips' lighter white step, so its own blur shows through (the cards' step read as a
+    // near-opaque white slab once it floats with its own backdrop).
+    let frostedWhite = EmbossedCardBackground.frostedWhite(dark: colorScheme == .dark, stepsUp: false)
+    if overFrostedPicture, !palette.incognito, palette.glassFrame {
+      FrameGlass(fill: .white, shape: shape, fillOpacity: frostedWhite)
+        .embossed(cornerRadius: Self.cornerRadius)
+    } else if palette.glassFrame {
       FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
         .embossed(cornerRadius: Self.cornerRadius)
     } else {
@@ -203,11 +244,13 @@ private struct ToastCardBackground: View {
 
 /// Main action pill: accent title + arrow, or key caps when `shortcutHint` is set ("Undo ⌘Z"), or the title alone
 /// (`plain`). A toast's second action: its title alone in the secondary colour.
-private struct ToastActionPill: View {
+struct ToastActionPill: View {
   let action: Toast.Action
   var secondary = false
   /// The pill's accessibility id and E2E frame (default: `toast.action` / `toast.secondaryAction`).
   var testID: String? = nil
+  /// The main action's ink when not the accent as it is (a needs-you card's Go to it, made to read on its glass, design rule C10).
+  var ink: Color? = nil
   let perform: () -> Void
   @Environment(Palette.self) private var palette
 
@@ -225,7 +268,7 @@ private struct ToastActionPill: View {
           ContentKeyCapRow(keys: action.shortcutHint, size: 18, style: .text)
         }
       }
-      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(palette.accent))
+      .foregroundStyle(secondary ? AnyShapeStyle(.secondary) : AnyShapeStyle(ink ?? palette.accent))
       // A plain button takes clicks only on what it draws: the gap between the title and the key caps went through.
       .contentShape(Rectangle())
     }
@@ -249,5 +292,39 @@ private struct ToastProgressBar: View {
       }
     }
     .frame(height: 3)
+  }
+}
+
+extension View {
+  /// Marks something to click at a chat's bottom (its composer, the suggestion chips above it): the window's toasts sit
+  /// above it, not over it (`ToastPlacement`). Marks under one `toastKeepsClearArea` are one area.
+  func toastKeepsClear() -> some View { modifier(ToastKeepsClear()) }
+
+  /// The marks inside are one area a toast keeps clear of (a chat's composer and its chips: their union).
+  func toastKeepsClearArea(_ group: String) -> some View { environment(\.toastKeepsClearGroup, group) }
+}
+
+extension EnvironmentValues {
+  /// The area `toastKeepsClear` marks belong to (`toastKeepsClearArea`); nil: each on its own.
+  @Entry var toastKeepsClearGroup: String? = nil
+  /// The toast stack sits over the Agents hub's composer: its cards take the hub's glass (`ToastCardBackground`).
+  @Entry var toastOverFrostedPicture = false
+}
+
+/// A mark over the frosted picture (the Agents hub's composer and its chips) centres the stack on it too.
+private struct ToastKeepsClear: ViewModifier {
+  @Environment(AppState.self) private var app
+  @Environment(\.toastKeepsClearGroup) private var group
+  @Environment(\.overFrostedPicture) private var overFrostedPicture
+  @State private var id = UUID()
+
+  func body(content: Content) -> some View {
+    content
+      .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+        let avoid = ToastPlacement.Avoid(frame: frame, group: group, centres: overFrostedPicture)
+        if app.toastAvoids[id] != avoid { app.toastAvoids[id] = avoid }
+      }
+      .onChange(of: overFrostedPicture) { _, now in app.toastAvoids[id]?.centres = now }
+      .onDisappear { app.toastAvoids[id] = nil }
   }
 }

@@ -136,7 +136,7 @@ final class MultipleWindowsTests: XCTestCase {
   }
 
   func testAnEmptyInboxShownInAnotherWindowStaysInTheSidebar() {
-    let inbox = Fixture.sharedWithMe(in: library)
+    let inbox = Fixture.workspace("External links", in: library, id: Workspace.sharedWithMeWorkspaceId)
     library.otherWindowsWorkspaces = [b, inbox]
     XCTAssertFalse(library.visibleWorkspacesInThisWindow.contains(inbox))
     XCTAssertTrue(library.visibleWorkspaces.contains(inbox))

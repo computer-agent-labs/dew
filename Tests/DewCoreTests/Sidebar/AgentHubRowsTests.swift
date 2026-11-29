@@ -33,12 +33,13 @@ final class AgentHubRowsTests: XCTestCase {
     return library.agentThread(made.id)!
   }
 
-  /// The rows as they show: "+chat", "#chats" (a section's label, "#archived(2)" with its count), "Dew Agent · x" a chat's
+  /// The rows as they show: "+chat", "@work" (Agents at work, the live wall), "#chats" (a section's label, "#archived(2)" with its count), "Dew Agent · x" a chat's
   /// row, "[Dew Agent · x]" a thread's folder, "  page" a row on its card.
   private func shown() -> [String] {
     SidebarRowsBuilder.rows(for: hub, drag: nil).map { row in
       switch row.kind {
       case .newChat: return "+chat"
+      case .liveWall: return "@work"
       case .hubHeader(let s, let n): return s == .archived ? "#\(s.rawValue)(\(n))" : "#\(s.rawValue)"
       case .folder(let f): return "[\(f.name)]"
       case .tab(let t, _): return (row.card != nil ? "  " : "") + (t.userFacingTitle ?? "")
@@ -47,8 +48,29 @@ final class AgentHubRowsTests: XCTestCase {
     }
   }
 
-  func testAnEmptyHubHasNewChatOnly() {
-    XCTAssertEqual(shown(), ["+chat"], "no New Page in the hub")
+  /// New chat and Agents at work; the wall's page, once open, is that row's, never under Chats.
+  func testAnEmptyHubHasNewChatAndAgentsAtWorkOnly() throws {
+    XCTAssertEqual(shown(), ["+chat", "@work"], "no New Page in the hub")
+    let wall = try XCTUnwrap(actions.openLiveWall())
+    XCTAssertTrue(wall.workspace === hub && hub.primaryTab === wall, "the wall in the hub's middle")
+    XCTAssertEqual(shown(), ["+chat", "@work"], "its page isn't listed under Chats")
+    thread("Busy", .working, minutes: 1)
+    XCTAssertEqual(shown(), ["+chat", "@work", "#working", "Dew Agent · Busy"])
+  }
+
+  /// `dew://agents/live` typed anywhere goes to the hub's one wall page: the typed page closes, no second wall is made,
+  /// and the hub comes forward with the wall in its middle.
+  func testTheLiveWallIsTheHubsOnePage() throws {
+    let wall = try XCTUnwrap(actions.openLiveWall())
+    let typedElsewhere = try XCTUnwrap(actions.createTab(in: home, url: NativePages.liveURL, switchToTab: true))
+    library.currentWorkspace = home
+    XCTAssertTrue(actions.openLiveWall(replacing: typedElsewhere) === wall)
+    XCTAssertFalse(home.tabs.contains { $0 === typedElsewhere && !$0.liveState.pendingDeletion }, "the typed page closed")
+    XCTAssertTrue(library.currentWorkspace === hub && hub.primaryTab === wall)
+    let typedInHub = try XCTUnwrap(actions.createTab(in: hub, url: NativePages.liveURL, switchToTab: true))
+    XCTAssertTrue(actions.openLiveWall(replacing: typedInHub) === wall, "still one")
+    XCTAssertEqual(hub.tabs.filter { NativePages.isLive($0.url) && !$0.liveState.pendingDeletion }.count, 1)
+    XCTAssertTrue(AgentHub.loosePages(in: hub, threads: AgentHub.threads(in: hub)).isEmpty, "never under Chats")
   }
 
   /// Chats newest first by their threads' times, whatever order their tabs are in; Working under them; needs-you threads
@@ -58,10 +80,10 @@ final class AgentHubRowsTests: XCTestCase {
     thread("Busy", .working, minutes: 2)
     thread("Waits", .needsYou, minutes: 3)
     thread("New", minutes: 4)
-    XCTAssertEqual(shown(), ["+chat", "#chats", "Dew Agent · New", "Dew Agent · Waits", "Dew Agent · Old", "#working", "Dew Agent · Busy"])
+    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · New", "Dew Agent · Waits", "Dew Agent · Old", "#working", "Dew Agent · Busy"])
     // Something happens in the old one: it comes first, its tab where it was.
     library.updateAgentThread(old.id) { $0.lastMessageAt = self.t0.addingTimeInterval(10 * 60) }
-    XCTAssertEqual(Array(shown().prefix(3)), ["+chat", "#chats", "Dew Agent · Old"])
+    XCTAssertEqual(Array(shown().prefix(4)), ["+chat", "@work", "#chats", "Dew Agent · Old"])
   }
 
   /// Working is the list's lower part (placed as the Side section is); Archived after it, at the very bottom.
@@ -80,9 +102,9 @@ final class AgentHubRowsTests: XCTestCase {
     thread("C", minutes: 3)
     library.updateAgentThread(a.id) { $0.archivedAt = Date() }
     library.updateAgentThread(b.id) { $0.archivedAt = Date() }
-    XCTAssertEqual(shown(), ["+chat", "#chats", "Dew Agent · C", "#archived(2)"])
+    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · C", "#archived(2)"])
     actions.toggleArchivedThreads(in: hub)
-    XCTAssertEqual(shown(), ["+chat", "#chats", "Dew Agent · C", "#archived(2)", "Dew Agent · B", "Dew Agent · A"])
+    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · C", "#archived(2)", "Dew Agent · B", "Dew Agent · A"])
   }
 
   /// A thread with pages is its folder, its chat first on the card; closed, only its shown page peeks out.
@@ -90,10 +112,10 @@ final class AgentHubRowsTests: XCTestCase {
     let t = thread("Trip", minutes: 1)
     let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://hotels.example")!, thread: t.id))
     page.title = "Hotels"
-    XCTAssertEqual(shown(), ["+chat", "#chats", "[Dew Agent · Trip]", "  Dew Agent · Trip", "  Hotels"])
+    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "[Dew Agent · Trip]", "  Dew Agent · Trip", "  Hotels"])
     let folder = try XCTUnwrap(t.folderID.flatMap(hub.folder(withID:)) ?? library.agentThread(t.id)?.folderID.flatMap(hub.folder(withID:)))
     folder.isCollapsed = true
-    XCTAssertEqual(shown(), ["+chat", "#chats", "[Dew Agent · Trip]"])
+    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "[Dew Agent · Trip]"])
   }
 
   // MARK: Keys

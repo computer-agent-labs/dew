@@ -19,9 +19,12 @@ extension DewCommands {
     guard isAsking else { return nil }
     var site = await currentSite(of: summary)
     for _ in 0..<5 {
+      // The person may have moved the page to another thread in Agents meanwhile.
+      try refuseOtherThreadsPage(summary.id)
       guard let checked = site else { return nil }
       try await requireAgentAccess(toSite: checked, for: kind)
       site = await currentSite(of: summary)
+      try refuseOtherThreadsPage(summary.id)
       if site == checked { return checked }
     }
     throw Failure("the page kept going to other sites while Dew asked the person; try again")
@@ -66,8 +69,17 @@ extension DewCommands {
     // lost its task-locals) isn't let through on that account.
     guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
+    // A hub session's ask goes to its chat in Agents; one whose chat was archived or deleted meanwhile is
+    // over, never a dialog in the front window instead.
+    let thread = try askThread()
     // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
-    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) })
+    // Dew Agent's own read after a step (`DewAgentAutomaticRead`) never asks: what the person said before, or nothing.
+    let automatic = AgentPermissions.isDewAgent(caller) && AppExtras.commandLine?.automaticRead == true
+    let outcome = await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, thread: thread, asksPerson: !automatic,
+                                                                      notice: { notice($0) }) })
+    if automatic, outcome != .allowed {
+      throw Failure("not read: Dew reads a page after a step only where Dew Agent may already \(wants)", code: Self.notAllowedCode)
+    }
     if AgentPermissions.isDewAgent(caller), let refusal = AppExtras.commandLine?.dewAgentRefusal(outcome, wants: wants, site: site) {
       throw refusal
     }
@@ -89,6 +101,12 @@ extension DewCommands {
         open in Dew for \(Int(AgentPermissions.openWithoutWaiters / 60)) minutes: ask them to answer it, then try again
         """, code: Self.unansweredCode)
     }
+  }
+
+  /// Where the caller's ask goes: its hub session's chat while that's kept and not archived (`sessionThread`), nil for
+  /// the front window's dialog (no session, or a session of a workspace). A hub session whose chat is gone is refused.
+  func askThread() throws -> UUID? {
+    try AppExtras.commandLine?.askThread(self)
   }
 
   /// Answering a question a page asked (its alert, its request for the camera) acts on that page's site.
@@ -125,7 +143,7 @@ extension DewCommands {
       try await requireAgentAccess(toSite: AgentSite.site(of: origin))
     }
     // The answer is still wanted (the person may have answered while the agent waited).
-    guard presenter.stack.contains(where: { $0.id == modal.id }) else { throw Failure("that question was answered meanwhile") }
+    guard presenter.owns(modal.id) else { throw Failure("that question was answered meanwhile") }
   }
 
   /// What a window's screenshot shows: its pages (main, and the split screen's side) and the popups and Peeks over them.

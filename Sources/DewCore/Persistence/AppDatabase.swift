@@ -348,6 +348,36 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v22-extension-sync", foreignKeyChecks: .immediate) { db in
       try applyLearnedRecords(db, keys: extensionRecordKeys)
     }
+    // What happens in outside agents' threads (`AgentThreadEvent`: `dew say`, asks and answers, replies and their
+    // delivery). An event goes with its thread.
+    m.registerMigration("v23-agent-thread-events", foreignKeyChecks: .immediate) { db in
+      try db.create(table: "agentThreadEvent", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("threadId", .text).notNull().indexed().references("agentThread", onDelete: .cascade)
+        t.column("kind", .text).notNull()
+        t.column("author", .text).notNull()
+        t.column("text", .text).notNull()
+        t.column("requestId", .text)
+        t.column("createdAt", .datetime).notNull()
+        t.column("claimedAt", .datetime)
+        t.column("delivery", .text)
+        t.column("deliveryNote", .text)
+        t.column("fromMac", .text)
+      }
+    }
+    // Agents' threads on every Mac of the account: the name of the Mac a thread runs
+    // on, whether its source was private (nil: not known, a thread kept before this: it stays here until its source is
+    // checked), another Mac's thread shown here; and another Mac's reply this Mac took to deliver.
+    m.registerMigration("v24-agent-thread-sync", foreignKeyChecks: .immediate) { db in
+      let threadColumns = Set(try db.columns(in: "agentThread").map(\.name))
+      try db.alter(table: "agentThread") { t in
+        if !threadColumns.contains("executionMacName") { t.add(column: "executionMacName", .text) }
+        if !threadColumns.contains("sourceIsPrivate") { t.add(column: "sourceIsPrivate", .boolean) }
+        if !threadColumns.contains("remote") { t.add(column: "remote", .boolean) }
+      }
+      guard try !db.columns(in: "agentThreadEvent").contains(where: { $0.name == "dispatchedAt" }) else { return }
+      try db.alter(table: "agentThreadEvent") { t in t.add(column: "dispatchedAt", .datetime) }
+    }
     // Dew Agent's run journals (`DewAgentRunJournal`): a run's steps as it goes, for a crash or force quit to come back from.
     // This Mac's only, never synced.
     m.registerMigration("v25-dew-agent-run-journal", foreignKeyChecks: .immediate) { db in
@@ -356,6 +386,11 @@ public struct AppDatabase: Sendable {
     // A side page attached to a main page (`BrowserTab.attachedToID`): opening that main page brings it beside.
     m.registerMigration("v26-attached-side-page", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "tab") { t in t.add(column: "attachedTo", .text) }
+    }
+    // A Dew Agent job's worker is a thread in Agents: the thread that leads its job.
+    m.registerMigration("v27-agent-thread-lead", foreignKeyChecks: .immediate) { db in
+      guard try !db.columns(in: "agentThread").contains(where: { $0.name == "leadId" }) else { return }
+      try db.alter(table: "agentThread") { t in t.add(column: "leadId", .text) }
     }
     return m
   }

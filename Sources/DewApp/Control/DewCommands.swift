@@ -103,15 +103,34 @@ final class DewCommands {
   /// Where a Dew Agent thread's new pages go (`threadPages`): the hub, then into the thread's folder (`place`, right after
   /// the page is made, before its browser is: it starts in the thread's sign-ins). `refusal`: why none may open (the
   /// sign-ins it browses with are gone).
+  /// `--workspace Agents`: the hub's pages are its threads'.
+  static let agentsNotAWorkspace = Failure("Agents holds agents' threads, not pages of its own: open without --workspace, in your session "
+                                           + "(dew session start makes one), and the page goes in its thread's folder there", code: 2)
+
   struct ThreadPages: Sendable {
     var workspace: UUID
     var refusal: String?
+    /// A job's worker's thread: every page it names, lists or gets by default
+    /// is one of its own folder's (`ownThreadPages`), never the person's or another thread's.
+    var ownThread: UUID? = nil
+    /// A Dew Agent chat's `navigate`, `back` or `forward`: only on a page of this thread's
+    /// folder, after any wait as before it (`refuseOtherThreadsPage`).
+    var navigatesOnlyIn: UUID? = nil
     var place: @MainActor @Sendable (UUID) -> Void
+  }
+
+  /// A job's worker's own pages (`ThreadPages.ownThread`): its folder's web pages in Agents, never its chat. Nil for
+  /// every other caller.
+  func ownThreadPages() -> [BrowserTab]? {
+    guard let id = Self.threadPages?.ownThread, let app = delegate?.appState else { return nil }
+    guard let hub = app.library.workspace(withID: Workspace.agentsWorkspaceId) else { return [] }
+    return app.actions.agentThreadPages(id, in: hub).filter { $0.dewPage != .agentThread && !$0.liveState.pendingDeletion }
   }
 
   func handle(_ request: DewRequest, caller: AgentIdentity, stream: @escaping @Sendable (String) -> Void,
               notice: @escaping @Sendable (String) -> Void) async -> DewResponse {
-    await Self.$caller.withValue(caller) {
+    let caller = AppExtras.commandLine?.identity(for: caller) ?? caller
+    return await Self.$caller.withValue(caller) {
       await Self.$stream.withValue(stream) {
         await Self.$notice.withValue(notice) {
           if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }
@@ -392,6 +411,15 @@ final class DewCommands {
   /// The current workspace's pages in sidebar order, numbered from 1 as `dew tabs` shows them.
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
+    // A job's worker's are its folder's, whatever workspace is in front.
+    if let own = ownThreadPages() { return own.compactMap { app.tab($0.id) } }
+    // A hub session's pages are its thread's own.
+    if workspaceID == nil || workspaceID == Workspace.agentsWorkspaceId, let own = sessionThreadPages() {
+      return own.compactMap { app.tab($0.id) }
+    }
+    // An outside agent without a hub session lists none of Agents: its pages are its threads'.
+    if (workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID) == Workspace.agentsWorkspaceId, let caller = DewCaller.current,
+       Self.agentRun(caller) != nil || Self.forAgentTool, !caller.isDewAgent, Self.threadPages == nil { return [] }
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
     return app.pages(inWorkspace: workspaceID)
   }
@@ -408,6 +436,7 @@ final class DewCommands {
   private func resolveTab(_ ref: String?) throws -> TabSummary {
     let app = try app
     let ref = ref ?? "active"
+    if let own = ownThreadPages() { return try resolveOwn(ref, in: own, app: app) }
     let id: UUID?
     let inSession = sessionWorkspace != nil
     switch ref.lowercased() {
@@ -430,6 +459,25 @@ final class DewCommands {
     return summary
   }
 
+  /// A job's worker's page (`ownThreadPages`): "active" and "main" are its newest, a number is from its own list, an id
+  /// matches only its own pages; it has no side page.
+  private func resolveOwn(_ ref: String, in own: [BrowserTab], app: AppState) throws -> TabSummary {
+    let id: UUID?
+    switch ref.lowercased() {
+    case "active", "current", "focused", "main", "primary": id = own.max { $0.createdAt < $1.createdAt }?.id
+    case "side", "secondary": id = nil
+    default:
+      switch DewReference.find(ref, numbered: own.map(\.id), among: own.map { .init(id: $0.id) }) {
+      case .found(let match): id = match
+      case .empty: throw Failure("the page's name is empty (dew tabs lists them)", code: 2)
+      case .none: throw Failure("no page \"\(ref)\" of yours (dew tabs lists them): open one of your own with open")
+      case .ambiguous(let count): throw Failure("\"\(ref)\" matches \(count) pages; give more of its id")
+      }
+    }
+    guard let id, let summary = app.tab(id) else { throw Failure("you have no page yet: open one of your own with open") }
+    return summary
+  }
+
   func browserTab(_ summary: TabSummary) throws -> BrowserTab {
     guard let tab = try app.library.tab(withID: summary.id) else { throw Failure("that page is gone") }
     return tab
@@ -441,11 +489,21 @@ final class DewCommands {
   func browser(_ summary: TabSummary, underErrorCard: Bool = false) async throws -> any BrowserHandle {
     let app = try app
     let tab = try browserTab(summary)
+    try requireNotHidden(tab)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
-    if !wasLoaded { _ = try await waitForLoad(summary, timeout: 30) }
+    if !wasLoaded {
+      _ = try await waitForLoad(summary, timeout: 30)
+      // Still the caller's after the wait: the person may have moved it to another thread, or out of a worker's folder.
+      try refuseOtherThreadsPage(summary.id)
+    }
     guard let browser = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
     if !underErrorCard { try refuseUnderErrorCard(browser) }
     return browser
+  }
+
+  /// A page `dew` can't read or act in (`HiddenFromAgents`): Dew's agents pages.
+  func requireNotHidden(_ tab: BrowserTab, _ what: String = "dew can't read or act in that page") throws {
+    if HiddenFromAgents.hides(tab.url) { throw Failure(HiddenFromAgents.refusal(what), code: HiddenFromAgents.code) }
   }
 
   func noWebsite(_ summary: TabSummary) -> Failure {
@@ -504,6 +562,7 @@ final class DewCommands {
   func waitForLoad(_ summary: TabSummary, timeout: TimeInterval, since mark: NavigationMark? = nil) async throws -> TabSummary {
     let app = try app
     let tab = try browserTab(summary)
+    try requireNotHidden(tab)
     let wasLoaded = app.runtime.browser(for: tab) != nil && !tab.liveState.isDiscarded
     guard let first = app.runtime.ensureBrowser(for: tab, startsHidden: true) else { throw noWebsite(summary) }
     let mark = mark ?? (wasLoaded ? nil : NavigationMark(url: first.state.url))
@@ -587,7 +646,7 @@ extension DewCommands {
     },
     Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
-    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | new --temporary (Quick) | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | new --temporary (Junk drawer) | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
             summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
@@ -809,7 +868,7 @@ extension DewCommands {
         items.append(Self.modalName(modal, shown: app.commandSystem?.env.modals.shownPreferencesCategory))
       }
     }
-    items += questionPresenters(app).flatMap(\.stack).map { "question: \(Self.questionName($0))" }
+    items += questionPresenters(app).flatMap(\.all).map { "question: \(Self.questionName($0))" }
     items += app.toasts.visibleToasts.map { "toast: \($0.title)" }
     items += openMenus.map { "menu: \($0.title.isEmpty ? "(untitled)" : $0.title)" }
     return items
@@ -894,11 +953,11 @@ extension DewCommands {
       // --background.
       if args.has("temporary") {
         guard !args.has("private") else {
-          throw Failure("Quick isn't private: use --private alone for a private workspace", code: 2)
+          throw Failure("\(Workspace.quickTitle) isn't private: use --private alone for a private workspace", code: 2)
         }
         let quick = app.actions.ensureQuick()
         if !args.has("background") { app.goToWorkspace(quick.id) }
-        return Output("pages without a home go in Quick (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
+        return Output("pages without a home go in \(Workspace.quickTitle) (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
       }
       let title = rest.joined(separator: " ")
       guard let id = app.createWorkspace(title: title.isEmpty ? "New Workspace" : title, icon: args[option: "icon"] ?? "",
@@ -951,6 +1010,18 @@ extension DewCommands {
 
   func tabs(_ args: DewArguments) throws -> Output {
     let app = try app
+    // A job's worker: its own folder's pages, numbered as it names them (`resolveOwn`), whatever workspace is in front.
+    if let own = ownThreadPages() {
+      var rows: [[String]] = []
+      var data: [[String: Any]] = []
+      for (i, page) in own.enumerated() {
+        guard let t = app.tab(page.id) else { continue }
+        let (row, entry) = tabRow(t, number: i + 1, app: app)
+        rows.append(row)
+        data.append(entry)
+      }
+      return rows.isEmpty ? Output("no pages", data: data) : Output(Self.table(rows), data: data)
+    }
     let workspaces: [WorkspaceSummary] = args.has("all") ? try listedWorkspaces() : [try workspace(args[option: "workspace"])]
     var rows: [[String]] = []
     var data: [[String: Any]] = []
@@ -1021,22 +1092,28 @@ extension DewCommands {
     let app = try app
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew open <url or search>", code: 2) }
     let url = try url(from: text)
+    if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     let asked = Date()
-    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named.
-    let thread = args[option: "workspace"] == nil ? Self.threadPages : nil
+    // A Dew Agent thread's page: in its folder in Agents, unless another workspace is named. An outside agent's session's
+    // page: in its thread's folder there.
+    if args[option: "workspace"] == nil, Self.threadPages == nil { try ensureAutomaticSession() }
+    let thread = args[option: "workspace"] == nil ? Self.threadPages ?? sessionThreadPlacement : nil
     if let refusal = thread?.refusal { throw Failure(refusal) }
-    if args[option: "workspace"] == nil, thread == nil { try ensureAutomaticSession() }
-    let workspaceID = try args[option: "workspace"].map { try workspace($0).id } ?? thread?.workspace ?? sessionWorkspace?.id
+    let named = try args[option: "workspace"].map { try workspace($0).id }
+    if named == Workspace.agentsWorkspaceId, Self.threadPages == nil { throw Self.agentsNotAWorkspace }
+    let workspaceID = named ?? thread?.workspace ?? sessionWorkspace?.id
     // In a session, never by switching the person's window: the session's own window shows it (`showInSession`).
     let inSession = workspaceID != nil && workspaceID == sessionWorkspace?.id
-    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side"), switchToTab: !args.has("background") && !inSession,
+    let hubSession = thread != nil && Self.threadPages == nil
+    guard let id = app.createTab(url: url, options: TabOpenOptions(inSide: args.has("side") && !hubSession, switchToTab: !args.has("background") && !inSession,
                                                                  createLast: true, workspaceID: workspaceID)),
           var summary = app.tab(id) else { throw Failure("couldn't open the page") }
     if let thread {
       thread.place(id)
       summary = app.tab(id) ?? summary
     }
-    if inSession, !args.has("background"), !args.has("side") { showInSession(id) }
+    if inSession, !args.has("background"), !args.has("side") || hubSession { showInSession(id) }
+    if hubSession { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
     try touchPage(summary)
     if args.has("wait") || args.has("settled") { summary = try await waitForLoad(summary, timeout: timeout(args), since: NavigationMark(url: nil, at: asked)) }
     return try await settleAfter(args, summary, began: asked, Output("opened \(Self.shortID(id)) \(url.absoluteString)",
@@ -1047,7 +1124,8 @@ extension DewCommands {
     let began = Date()
     try requireBrowser()
     var t = try tab(args.positionals.first)
-    try app.goToTab(t.id)
+    // A hub session's page is its own page in front, never the person's window moved.
+    if sessionThread != nil, isOwnSessionPage(t.id) { showInSession(t.id) } else { try app.goToTab(t.id) }
     if args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args)) }
     return try await settleAfter(args, t, began: began, Output("now on \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString]))
   }
@@ -1058,19 +1136,26 @@ extension DewCommands {
     let app = try app
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew navigate <url or search>", code: 2) }
     let url = try url(from: text)
+    if HiddenFromAgents.hides(url) || HiddenFromAgents.hides(URL(string: text)) { throw Failure(HiddenFromAgents.refusal("dew can't open \(url.absoluteString)"), code: HiddenFromAgents.code) }
     var summary: TabSummary
     var mark = NavigationMark(url: nil)
     var waited: TimeInterval?
     // An agent without a session navigating "the page": a page of its own, in its automatic session, not the person's.
     if args[option: "tab"] == nil { try ensureAutomaticSession() }
     let session = sessionWorkspace
-    let nothingOpen = session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) } ?? ((app.activeTabID ?? app.primaryTabID) == nil)
+    let own = sessionThreadPages() ?? ownThreadPages()
+    let nothingOpen = own.map(\.isEmpty) ?? session.map { $0.tabs.allSatisfy(\.liveState.pendingDeletion) }
+      ?? ((app.activeTabID ?? app.primaryTabID) == nil)
     if args[option: "tab"] == nil, nothingOpen {
-      // Nothing open: a new page, as the command bar would (in a session, there).
+      // Nothing open: a new page, as the command bar would (in a session, there; a hub session's in its thread's folder).
+      let placement = sessionThreadPlacement
+      if let refusal = placement?.refusal { throw Failure(refusal) }
       guard let id = app.createTab(url: url, options: TabOpenOptions(switchToTab: session == nil, createLast: true, workspaceID: session?.id)),
             let created = app.tab(id) else {
         throw Failure("couldn't open the page")
       }
+      placement?.place(id)
+      if placement != nil { noteSessionStep("Opened \(Self.clip(url.absoluteString, 80))") }
       if session != nil { showInSession(id) }
       try touchPage(created)
       summary = created
@@ -1149,6 +1234,8 @@ extension DewCommands {
     }
     let gone = asked.filter { app.tab($0.id) == nil || app.library.tab(withID: $0.id)?.liveState.pendingDeletion == true }
     let targets = asked.filter { t in !gone.contains { $0.id == t.id } }
+    // Each still its session's after the waits: the person may have moved one to another thread.
+    for t in targets { try refuseOtherThreadsPage(t.id) }
     let before = app.undoChangeCount
     for t in targets {
       app.closeTab(t.id, source: .commandLine, stackUndo: app.undoChangeCount > before, userInitiated: true, canUndo: true)
@@ -1430,7 +1517,7 @@ extension DewCommands {
         rows.append([id.rawValue, shortcuts.map(\.dewDescription).joined(separator: ", "), Self.clip(title, 44), custom ? "changed" : ""])
         data.append(["command": id.rawValue, "title": title, "shortcuts": shortcuts.map(\.dewDescription), "changed": custom])
       }
-      let header = "mapping: \(env.settings.settings.shortcutMappingMode.rawValue) (dew settings set shortcut-mapping …)\n"
+      let header = "mapping: \(env.settings.settings.shortcutMappingMode.name) (dew settings set shortcut-mapping …)\n"
       return Output(rows.isEmpty ? "no shortcuts match" : header + Self.table(rows), data: data)
     }
   }
@@ -1462,7 +1549,32 @@ extension DewCommands {
     let page = try args[option: "tab"].map { try tab($0) }
     let open = page == nil ? questionsInReach(app, openQuestions(app)) : openQuestions(app)
     let verb = args.positionals.first?.lowercased()
-    let onTop = open.first { $0.presenter.current?.id == $0.modal.id }
+    let held = app.services.needsYou.held
+    // A held question is in no window: never "on top" (an accept mustn't find it by being first).
+    @MainActor func inCorner(_ question: OpenQuestion) -> Bool {
+      question.presenter !== held && question.presenter.current == nil && question.presenter.isInCorner(question.modal)
+    }
+    // One a bare `dew dialog ask` can put to the person now: a site's permission, camera or microphone (not a device
+    // chooser or a file question, `askAboutPrompt`), its page known, its request watched, no banner already over that page.
+    @MainActor func askable(_ question: OpenQuestion) -> Bool {
+      Self.canPutToPerson(question.modal) && question.modal.watchedPrompt != nil
+        && question.tabID.map { presence.question(on: $0) == nil } == true
+    }
+    // On top, window by window, front first: its centred card, else its newest corner card
+    // (for a bare `dew dialog ask`, its newest one that can be put to the person). Else, for an ask, the newest corner
+    // card anywhere, which says why it can't.
+    let onTop: OpenQuestion? = {
+      var windows: [ModalPresenter] = []
+      for question in open where question.presenter !== held && !windows.contains(where: { $0 === question.presenter }) {
+        windows.append(question.presenter)
+      }
+      for presenter in windows {
+        let mine = open.filter { $0.presenter === presenter }
+        if let centred = mine.first(where: { $0.presenter.current?.id == $0.modal.id }) { return centred }
+        if let corner = mine.first(where: { inCorner($0) && (verb != "ask" || askable($0)) }) { return corner }
+      }
+      return verb == "ask" ? open.first(where: inCorner) : nil
+    }()
     // One under another (a session page's, below a question of the person's) is only listed or turned down: an accept
     // mustn't answer a confirm nobody can see.
     let buried = verb == nil || DewPermissionPrompts.ruling(for: verb) == .deny ? open.first : nil
@@ -1475,8 +1587,31 @@ extension DewCommands {
       return Output(page == nil ? "nothing is asking" : "nothing is asking on that page", data: ["question": NSNull(), "questions": [Any]()])
     }
     let asker = asked.tabID.map(Self.shortID)
-    let (top, modals) = (asked.modal, asked.presenter)
+    let top = asked.modal
+    var modals = asked.presenter
     let name = Self.questionName(top)
+    /// After a wait (the person's page, the agent's access): that question, by id, where it is now (its page went to or
+    /// from a mini-window meanwhile). Gone, or held for the person in a needs-you card: nothing is answered.
+    @MainActor func current() throws -> ModalPresenter {
+      guard let owner = questionOwner(top.id, app) else { throw Failure("it isn't asking any more: \(name)") }
+      guard owner !== held else {
+        throw Failure("\(name) went to the person in a needs-you card meanwhile: only they answer it there",
+                      code: DewPermissionPrompts.personOnlyCode)
+      }
+      return owner
+    }
+    // Held for the person in a needs-you card: listed, and turned down only as Dew's own uncounted no.
+    if verb != nil, modals === held {
+      guard ["dismiss", "deny", "cancel", "no"].contains(verb ?? "") else {
+        throw Failure("\(name) is held for the person in a needs-you card (a running job's page nobody can see): only they answer "
+                      + "it there; dew dialog dismiss turns it down", code: DewPermissionPrompts.personOnlyCode)
+      }
+      try await requireAgentAccess(toQuestion: top, in: modals)
+      // That one, by id, where it is now (it may have moved into its page's window meanwhile).
+      guard modals.owns(top.id) else { throw Failure("it isn't held any more: \(name)") }
+      app.services.needsYou.dismissFromCommandLine(top)
+      return Output("dismissed: \(name)")
+    }
     if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
     if verb != nil, case .setupPreview = top { throw setupPreviewIsOpen() }
     // Put to the person (`dialog ask`, `ask-human`): theirs to answer.
@@ -1497,6 +1632,7 @@ extension DewCommands {
       case .deny where verb == "button":
         // Its own Don't allow / Not now: turned down, as `deny` does.
         try await requireAgentAccess(toQuestion: top, in: modals)
+        modals = try current()
         modals.remove(id: top.id)
         ModalPresenter.answerDefault(top)
         return Output("dismissed: \(name)")
@@ -1509,7 +1645,7 @@ extension DewCommands {
     // Answering a page's question acts on the page: it waits for a page the person has, and then the question may be
     // theirs to have answered.
     if verb != nil, let asker = modals.asker(of: top), let summary = app.tab(asker), try await waitForPerson(summary) != nil,
-       !modals.stack.contains(where: { $0.id == top.id }) {
+       questionOwner(top.id, app) == nil {
       throw Failure("the person answered it while they had the page: \(name)")
     }
     switch verb {
@@ -1521,6 +1657,7 @@ extension DewCommands {
       return Output(([name + advice] + others).joined(separator: "\n"), data: data)
     case "accept", "allow", "ok", "yes":
       try await requireAgentAccess(toQuestion: top, in: modals)
+      modals = try current()
       modals.remove(id: top.id)
       switch top {
       case .jsDialog(let request, _): request.respond(accept: true, text: args.rest(from: 1) ?? request.defaultPrompt)
@@ -1538,6 +1675,7 @@ extension DewCommands {
     case "dismiss", "deny", "cancel", "no":
       try await requireAgentAccess(toQuestion: top, in: modals)
       // That one, by id: after the wait something else may be on top (another agent's question).
+      modals = try current()
       modals.remove(id: top.id)
       // A permission is turned down for this time (Chrome's dismiss): nothing is kept for the site.
       ModalPresenter.answerDefault(top)
@@ -1548,11 +1686,25 @@ extension DewCommands {
       guard let button = request.buttons.first(where: { $0.title.lowercased() == title.lowercased() }) else {
         throw Failure("its buttons are \(request.buttons.map(\.title).joined(separator: ", "))")
       }
+      modals = try current()
       modals.remove(id: top.id)
       button.action()
       return Output("pressed \(button.title)")
     default:
       throw Failure("usage: \(Self.dialogUsage)", code: 2)
+    }
+  }
+
+  /// Where question `id` is now, by id (a window, a mini-window, or held for the person): it moves with its page.
+  func questionOwner(_ id: String, _ app: AppState) -> ModalPresenter? {
+    questionPresenters(app).first { $0.owns(id) }
+  }
+
+  /// `dew dialog ask` can put this question to the person: a site's permission, camera or microphone (`askAboutPrompt`).
+  static func canPutToPerson(_ modal: ModalPresenter.Modal) -> Bool {
+    switch modal {
+    case .permission, .mediaCapture: return true
+    default: return false
     }
   }
 

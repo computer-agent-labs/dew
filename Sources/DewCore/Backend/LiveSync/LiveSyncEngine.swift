@@ -212,16 +212,18 @@ public enum LiveSyncEngine {
   /// `diff` for every record of `collections` at once (a join, live sync turned on, a library swapped in): what the
   /// server has of them that this Mac doesn't is deleted, except what isn't applied here yet (`unapplied`).
   @discardableResult
+  /// `held`: keys of records that are here but don't sync for now (`LiveSyncRecords.heldAgentRecords`): left as they
+  /// are, never taken for deletes.
   public static func diffAll(_ all: [LiveRecordKey: LiveFields], collections: Set<String>, state: inout LiveSyncState,
-                             now: Double) -> Set<String> {
+                             now: Double, held: Set<String> = []) -> Set<String> {
     var local: [LiveRecordKey: LiveFields?] = all.mapValues { .some($0) }
-    for (k, base) in state.base where !base.isDeleted {
+    for (k, base) in state.base where !base.isDeleted && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       // Always there; none here is a profile still untouched (`CommandSettings.untouched`): it waits for the account's.
       if key.collection == LiveSyncRecords.commandSettings { continue }
       local[key] = .some(nil)
     }
-    for k in state.pending.keys where !state.unapplied.contains(k) {
+    for k in state.pending.keys where !state.unapplied.contains(k) && !held.contains(k) {
       guard let key = LiveRecordKey(string: k), collections.contains(key.collection), local[key] == nil else { continue }
       local[key] = .some(nil)
     }
@@ -262,7 +264,8 @@ public enum LiveSyncEngine {
   /// The pending changes as a push sends them (at most `limit`, deletes and records in the order they're applied).
   /// Shelves' rows go parents first and their deletes deepest first (`bookmarkRank`): a push cut in several never shows
   /// another Mac a page before its folder, nor a deleted folder whose pages are still there.
-  public static func changes(_ state: LiveSyncState, limit: Int = 500, includeCookies: Bool = true) -> [LiveChange] {
+  /// `skipping`: pending keys left out before the limit (writes this Mac may not send now).
+  public static func changes(_ state: LiveSyncState, limit: Int = 500, includeCookies: Bool = true, skipping: Set<String> = []) -> [LiveChange] {
     let order = Dictionary(uniqueKeysWithValues: LiveSyncRecords.collections.enumerated().map { ($1, $0) })
     let rank = bookmarkRank(state)
     // The first `limit` in that order, without sorting them all: a first upload of 20,000 bookmarks has them all pending
@@ -272,7 +275,7 @@ public enum LiveSyncEngine {
     var first: [Place] = []
     first.reserveCapacity(min(limit, state.pending.count))
     for k in state.pending.keys {
-      guard limit > 0, let key = LiveRecordKey(string: k), includeCookies || key.collection != LiveSyncRecords.cookies else { continue }
+      guard limit > 0, !skipping.contains(k), let key = LiveRecordKey(string: k), includeCookies || key.collection != LiveSyncRecords.cookies else { continue }
       let place: Place = (order[key.collection] ?? 99, key.collection == LiveSyncRecords.bookmark ? rank[key.id] ?? 0 : 0, key.id, key)
       if first.count == limit {
         guard before(place, first[limit - 1]) else { continue }

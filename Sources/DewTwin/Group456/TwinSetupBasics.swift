@@ -482,7 +482,7 @@ final class TwinSetupAIGroupRow: TwinSetupDecor {
 
 /// Browse in peace (SetupBasicsPages.swift's `BrowsingColumn`): the ad blocker's switch (off, or back to what blocked ads
 /// before), Passwords (what fills them in; a click opens the choices in Dew's glass under the row, picked once it has
-/// closed), and Shortcuts as two cards, Modern and Traditional, each with a new page's key.
+/// closed), and Shortcuts as two cards, Modern and Classic, each with a new page's key.
 @MainActor
 final class TwinBrowsingColumn: TwinSetupPageColumn {
   private let adBlocker: TwinSetupSettingRow
@@ -496,7 +496,7 @@ final class TwinBrowsingColumn: TwinSetupPageColumn {
       system.setAdBlocker(on: !system.adBlockerOn)
     }
     passwords = TwinSetupSettingRow(id: "setup.basics.passwords", title: "Passwords", state: TwinBrowsingColumn.passwordsState(system), chevron: true) {}
-    cards = [ShortcutMappingMode.modern, .traditional].map { mode in
+    cards = [ShortcutMappingMode.modern, .classic].map { mode in
       (mode, TwinSetupShortcutCard(mode: mode, on: system.settings.shortcutMappingMode == mode) { [weak system] in system?.setShortcutMode(mode) })
     }
     let primary = TwinSetupPrimaryButton(title: "Continue") { [weak system] in
@@ -615,7 +615,7 @@ final class TwinSetupShortcutCard: TwinSetupButton {
     for keycap in keycaps { addSubview(keycap) }
     addSubview(radio)
     setAccessibilityLabel(mode.title)
-    E2EViewFramesTwin.tag(self, "setup.shortcuts.\(mode.rawValue)")
+    E2EViewFramesTwin.tag(self, "setup.shortcuts.\(mode.name)")
     apply()
   }
 

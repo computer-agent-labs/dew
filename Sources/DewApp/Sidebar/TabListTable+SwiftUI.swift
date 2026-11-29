@@ -182,6 +182,8 @@ extension TabListController {
       FolderDropAreaRowView(folder: folder, card: row.card ?? .init(top: true, bottom: true))
     case .newChat:
       Color.clear.frame(height: Metrics.tabRowPitch)
+    case .liveWall:
+      Color.clear.frame(height: Metrics.tabRowPitch)
     case .hubHeader:
       // The Agents hub's header is the private side's (`AppExtras`): none here.
       EmptyView()

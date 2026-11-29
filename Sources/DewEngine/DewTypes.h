@@ -256,6 +256,13 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL canAllowOnce;
 /// Allow: with `remember`, or when `canAllowOnce` is NO, kept for the site; otherwise for this visit only.
 - (void)respondWithDecision:(DewPermissionDecision)decision remember:(BOOL)remember;
+/// Dew's own no to a question nobody saw (a page no window shows): dismissed, as a Don't allow without Remember, but
+/// the site's count of turned-down asks is put back as it was, so it never adds to Chrome's block of a site turned down
+/// three times (no asks for 7 days).
+- (void)dismissUnseen;
+/// Called (once, on the main thread) when Chrome closed the prompt before it was answered (the asking frame navigated or
+/// went away: `OnDismissPermissionPrompt`). Whoever shows it takes it down; an answer after does nothing.
+@property(nonatomic, copy, nullable) void (^onEngineClose)(void);
 @end
 
 /// A page whose renderer stopped answering (15 s after a person's input). `keepWaiting` once; `terminate` also after it

@@ -225,6 +225,7 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"],
                runsOthers: true, appName: "ChatGPT"),
     KnownAgent(key: "gemini-cli", name: "Gemini CLI", executables: ["gemini"], markers: ["@google/gemini-cli"]),
+    KnownAgent(key: "grok", name: "Grok Build", executables: ["grok"], markers: ["@xai-official/grok"]),
     KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
                runsOthers: true),
     KnownAgent(key: "copilot", name: "GitHub Copilot", executables: ["copilot"], markers: ["@github/copilot"]),

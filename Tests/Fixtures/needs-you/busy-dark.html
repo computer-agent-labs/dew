@@ -1,0 +1,34 @@
+<!doctype html>
+<html data-fixture="needs-you.busy-dark">
+<head><meta charset="utf-8"><title>Night market</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #0e1016; color: #e9e6df; color-scheme: dark; font: 15px -apple-system, sans-serif }
+  .hero { height: 300px; background: radial-gradient(circle at 78% 30%, #ff7a3d 0, #b8325a 22%, #3a1e5c 45%, #10131c 70%),
+          linear-gradient(120deg, #1b2a4a, #0e1016); position: relative; overflow: hidden }
+  .hero h1 { position: absolute; left: 32px; bottom: 28px; margin: 0; font-size: 44px; letter-spacing: -1px; color: #fff4e8 }
+  .stripes { position: absolute; inset: 0; background: repeating-linear-gradient(-35deg, rgba(255,255,255,.07) 0 6px, transparent 6px 22px) }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px }
+  .tile { height: 92px; border-radius: 8px; padding: 8px; font-size: 12px; line-height: 1.35; color: #fff; overflow: hidden }
+  .tile:nth-child(6n+1) { background: #2b6f6a } .tile:nth-child(6n+2) { background: #d9a21b; color: #1a1408 }
+  .tile:nth-child(6n+3) { background: #6b2c91 } .tile:nth-child(6n+4) { background: #c8453b }
+  .tile:nth-child(6n+5) { background: #e8e2d4; color: #222 } .tile:nth-child(6n) { background: #1f3c82 }
+  p { margin: 0 32px 12px; color: #b9b4aa; max-width: 70ch }
+</style>
+</head>
+<body>
+<div class="hero"><div class="stripes"></div><h1>Night market, tonight from 7</h1></div>
+<div class="grid" id="grid"></div>
+<p>Dumplings, skewers and noodles from forty stalls; live music on the north stage; the last tram leaves at 23:40.</p>
+<script>
+  const words = ['Dumplings $6', 'Skewers 3 for $9', 'Hand-pulled noodles', 'Bao bar', 'Mochi', 'Bubble tea', 'Satay', 'Takoyaki',
+                 'Grilled corn', 'Churros', 'Arepas', 'Tacos al pastor'];
+  const grid = document.getElementById('grid');
+  for (let i = 0; i < 24; i++) {
+    const tile = document.createElement('div');
+    tile.className = 'tile';
+    tile.textContent = words[i % words.length] + ' · stall ' + (i + 1) + ' · open till late, queue short';
+    grid.appendChild(tile);
+  }
+</script>
+</body>
+</html>

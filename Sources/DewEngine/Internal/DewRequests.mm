@@ -485,10 +485,26 @@ const ExtensionActionExports& ExtensionAction() {
 
 // MARK: - Permission prompts (geolocation, notifications, clipboard, ...)
 
+namespace {
+// A block run as a CEF task (`CefPostTask`).
+class DewPermissionBlockTask final : public CefTask {
+ public:
+  explicit DewPermissionBlockTask(void (^run)(void)) : run_([run copy]) {}
+  void Execute() override { run_(); }
+
+ private:
+  void (^run_)(void);
+  IMPLEMENT_REFCOUNTING(DewPermissionBlockTask);
+};
+}  // namespace
+
 @implementation DewPermissionRequest {
   CefRefPtr<CefMediaAccessCallback> _media;
   uint32_t _requested;
   CefRefPtr<CefPermissionPromptCallback> _prompt;
+  CefRefPtr<CefRequestContext> _context;
+  // Chrome closed the prompt (the page navigated or closed): `dismissFromEngine` from `onDismissPermissionPrompt`.
+  BOOL _engineClosed;
 }
 
 - (instancetype)initMediaWithOrigin:(NSURL*)origin
@@ -508,11 +524,13 @@ const ExtensionActionExports& ExtensionAction() {
 - (instancetype)initPromptWithOrigin:(NSURL*)origin
                                kinds:(DewPermissionKinds)kinds
                             promptId:(uint64_t)promptId
+                             context:(CefRefPtr<CefRequestContext>)context
                             callback:(CefRefPtr<CefPermissionPromptCallback>)callback {
   if ((self = [super init])) {
     _origin = origin;
     _kinds = kinds;
     _promptId = promptId;
+    _context = context;
     _prompt = callback;
   }
   return self;
@@ -553,6 +571,7 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
 }
 
 - (void)dismissFromEngine {
+  _engineClosed = YES;
   if (_hasResponded) {
     return;
   }
@@ -565,9 +584,96 @@ static const DewPermissionKinds kAllowOnceKinds = DewPermissionGeolocation | Dew
     _prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
     _prompt = nullptr;
   }
+  void (^closed)(void) = _onEngineClose;
+  _onEngineClose = nil;
+  if (closed) {
+    dispatch_async(dispatch_get_main_queue(), closed);
+  }
+}
+
+// Chrome counts every dismissed ask per site and kind in PERMISSION_AUTOBLOCKER_DATA (keyed by the asking origin alone)
+// and blocks the site's asks of that kind for 7 days once a kind's count reaches 3, counts left over from an ended block
+// included (`PermissionRequestManager::RecordActionAndGetEmbargoStatus` → `PermissionDecisionAutoBlocker::
+// RecordDismissAndEmbargo`, which reads the record, adds one and writes it back as the dismissal is handled; an Ignore
+// counts too, 4 to a block). Dew's own no to a page nobody sees is no dismissal of the person's. It runs in a UI task of
+// its own, after OnShowPermissionPrompt has returned and CEF has attached the callback, so `Continue` has Chrome count at
+// once, inside the task: the site's record is read, every kind's count in it set to 0 (Chrome's +1 never reaches a
+// block, so nothing is blocked or announced to the page), the ask dismissed, and the record put back as it was, with
+// nothing else running in between (`GetWebsiteSetting`/`SetWebsiteSetting` act at once on the UI thread). A private
+// profile reads the regular one's record until it has its own (inherited in incognito): putting it back keeps that copy
+// for the private session, which then doesn't see later changes from regular windows.
+static CefRefPtr<CefValue> ZeroedDismissCounts(CefRefPtr<CefValue> record) {
+  if (!record || record->GetType() != VTYPE_DICTIONARY) {
+    return nullptr;
+  }
+  CefRefPtr<CefDictionaryValue> copy = record->GetDictionary()->Copy(false);
+  CefDictionaryValue::KeyList kinds;
+  copy->GetKeys(kinds);
+  bool zeroed = false;
+  for (const CefString& kind : kinds) {
+    if (copy->GetType(kind) != VTYPE_DICTIONARY) {
+      continue;
+    }
+    CefRefPtr<CefDictionaryValue> counts = copy->GetDictionary(kind);
+    if (counts->GetType("dismiss_count") == VTYPE_INT && counts->GetInt("dismiss_count") > 0) {
+      counts->SetInt("dismiss_count", 0);
+      zeroed = true;
+    }
+  }
+  if (!zeroed) {
+    return nullptr;
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetDictionary(copy);
+  return value;
+}
+
+- (void)dismissUnseen {
+  if (_hasResponded) {
+    return;
+  }
+  if (!_prompt || !_context || !_origin.absoluteString) {
+    [self respondWithDecision:DewPermissionDecisionDismiss remember:NO];
+    return;
+  }
+  _hasResponded = YES;
+  CefRefPtr<CefPermissionPromptCallback> prompt = _prompt;
+  _prompt = nullptr;
+  CefRefPtr<CefRequestContext> context = _context;
+  CefString site(_origin.absoluteString.UTF8String);
+  DewPermissionRequest* request = self;
+  bool posted = CefPostTask(TID_UI, new DewPermissionBlockTask(^{
+    // Chrome closed it meanwhile: nothing to answer or count, and the record is left alone.
+    if (request->_engineClosed) {
+      return;
+    }
+    const cef_content_setting_types_t type = CEF_CONTENT_SETTING_TYPE_PERMISSION_AUTOBLOCKER_DATA;
+    CefRefPtr<CefValue> before = context->GetWebsiteSetting(site, CefString(), type);
+    CefRefPtr<CefValue> zeroed = ZeroedDismissCounts(before);
+    if (zeroed) {
+      context->SetWebsiteSetting(site, CefString(), type, zeroed);
+    }
+    prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+    // The design rests on Chrome counting inside `Continue` (CEF runs the callback at once once it's attached). If an
+    // engine update ever posts it instead, the count would land after the put-back. An unchanged record also means a
+    // kind or origin Chrome doesn't count, so the log only says what it saw.
+    CefRefPtr<CefValue> after = context->GetWebsiteSetting(site, CefString(), type);
+    CefRefPtr<CefValue> expected = zeroed ? zeroed : before;
+    if ((!after && !expected) || (after && expected && after->IsEqual(expected))) {
+      Log("uncounted dismiss: the site's record didn't change in the task (prompt %llu)", (unsigned long long)request.promptId);
+    }
+    // nullptr: the site had no record; setting none removes the one this dismissal made.
+    context->SetWebsiteSetting(site, CefString(), type, before);
+  }));
+  if (!posted) {
+    // The UI thread is going away (engine shutdown): a plain dismissal.
+    prompt->Continue(CEF_PERMISSION_RESULT_DISMISS);
+  }
 }
 
 - (void)dealloc {
+  // Dropped unanswered: nobody shows it any more, so nobody is told.
+  _onEngineClose = nil;
   [self dismissFromEngine];
 }
 @end

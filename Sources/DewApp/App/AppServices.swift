@@ -37,6 +37,11 @@ final class AppServices {
   let downloads: DownloadsModel
   /// Pop-out mini-windows, whichever window they came from.
   @ObservationIgnored let miniWindows = MiniWindowRegistry()
+  /// What agents need from the person while they can't see where it asks: the top-right cards (`NeedsYou`).
+  @ObservationIgnored let needsYou = NeedsYou()
+  /// The private side's objects for the whole app (`AppExtras`; `agentPicker`, … in `Private/`), one per
+  /// type, made on first use.
+  @ObservationIgnored let extras = ExtrasBag()
   /// The browser windows; also where model and engine side effects go (`actions.effects`, `runtime.host`).
   @ObservationIgnored private(set) var windows: BrowserWindows!
   @ObservationIgnored let keyHandlerBox = KeyHandlerBox()
@@ -112,7 +117,7 @@ final class AppServices {
 
   /// The data folder's database file.
   nonisolated static func databaseURL(in userDataDirectory: URL) -> URL {
-    userDataDirectory.appendingPathComponent("Dew.sqlite")
+    userDataDirectory.appendingPathComponent(AccountDataFolders.databaseFileName)
   }
 
   /// Known early-window size during cold launch before `MainWindowController` attaches `app.window`, avoiding a
@@ -193,6 +198,7 @@ final class AppServices {
     downloads = DownloadsModel(scheduler: scheduler)
     LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
+    needsYou.start(services: self)
     runtime.preferredBrowserSize = { [weak self] tab in
       self?.preferredBrowserSize(for: tab) ?? .zero
     }
@@ -668,7 +674,7 @@ final class AppServices {
     // Once a launch: another account's data opening isn't Dew opening.
     if !Self.notedLaunch {
       Self.notedLaunch = true
-      journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
+      journal.note(.launched, note: AppVersion.diagnostic(info: Bundle.main.infoDictionary))
     }
     let workspace = NSWorkspace.shared.notificationCenter
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })

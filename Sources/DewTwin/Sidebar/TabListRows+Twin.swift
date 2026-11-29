@@ -26,6 +26,8 @@ struct RowContent {
     case lockDropArea(taken: Bool, workspace: Workspace?)
     /// The Agents hub's New chat and a section's label (the private side's: `SidebarExtras.hubRow`).
     case newChat
+    /// "Agents at work", under New chat (`LiveWallRowView`).
+    case liveWall
     case hubHeader(AgentHubSection, count: Int)
     case notBuilt(String)
   }
@@ -135,7 +137,7 @@ struct RowContent {
       area.workspace = workspace
       area.appeared()
       return area
-    case .newChat, .hubHeader:
+    case .newChat, .liveWall, .hubHeader:
       // The Agents hub's rows are the private side's (`SidebarExtras.hubRow`); without it, an empty row.
       return AppExtras.sidebar?.hubRow(kind, reusing: current, app: app)
         ?? current.flatMap { type(of: $0) == NSView.self ? $0 : nil } ?? NSView()
@@ -339,6 +341,7 @@ extension TabListController {
     case .divider(let divider, let folder): return RowContent(app: app, kind: .divider(divider, folder, card: row.card))
     case .folderDropArea(let folder): return RowContent(app: app, kind: .folderDropArea(folder, card: row.card ?? .init(top: true, bottom: true)))
     case .newChat: return RowContent(app: app, kind: .newChat)
+    case .liveWall: return RowContent(app: app, kind: .liveWall)
     case let .hubHeader(section, count): return RowContent(app: app, kind: .hubHeader(section, count: count))
     }
   }

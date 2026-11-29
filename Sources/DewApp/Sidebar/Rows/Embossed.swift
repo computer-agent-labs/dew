@@ -95,36 +95,82 @@ struct EmbossedCardBackground: View {
     if dark || !stepsUp || MaxGlass.fill != nil { return nil }
     return min(1, Palette.glassFillOpacity(dark: false) + 0.15)
   }
+  /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
+  /// card under it being its surface, never a second fill stacked on it.
+  var onCard = false
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.overFrostedPicture) private var overFrostedPicture
+
+  /// Over a frosted picture (`overFrostedPicture`): how much white fills the card, a step lighter than the page under it
+  /// in light, a step out of it in dark; buttons (chips) a step under the cards. Its tint is the page's, under it.
+  @MainActor static func frostedWhite(dark: Bool, stepsUp: Bool) -> Double {
+    #if DEW_E2E
+    if let steps = frostedStepsForTests { return dark ? (stepsUp ? steps.darkCard : steps.darkChip) : (stepsUp ? steps.lightCard : steps.lightChip) }
+    #endif
+    // Hill climb (2026-11-25): the brighter step read best (7.8 against 7.7 and 7.5); dark at 0.10 keeps the
+    // card inside the review's 25-luma ceiling on the darkest part of the page.
+    return dark ? (stepsUp ? 0.10 : 0.06) : (stepsUp ? 0.50 : 0.28)
+  }
+
+  #if DEW_E2E
+  /// E2E only: other card steps for the hill climb's captures (`hub-glass-steps`); nil: `frostedWhite`'s own.
+  @MainActor static var frostedStepsForTests: (lightCard: Double, lightChip: Double, darkCard: Double, darkChip: Double)?
+  #endif
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    let dark = colorScheme == .dark
     Group {
-      if palette.glassFrame {
+      if overFrostedPicture && !palette.incognito {
+        // Over the frosted picture: white on its glass, which draws no second backdrop over the blur under it.
+        if onCard {
+          Color.clear
+        } else if palette.glassFrame {
+          FrameGlass(fill: .white, shape: shape, fillOpacity: Self.frostedWhite(dark: dark, stepsUp: stepsUp))
+            .environment(\.maxGlassOverFrostedUnderlay, true)   // the page under it is frosted already (MaxGlassWallpaper)
+        } else {
+          shape.fill(Color.white.opacity(Self.frostedWhite(dark: dark, stepsUp: stepsUp)))
+        }
+      } else if palette.glassFrame {
         FrameGlass(fill: palette.background, shape: shape,
-                   fillOpacity: Self.fillOpacity(dark: colorScheme == .dark, incognito: palette.incognito, stepsUp: stepsUp))
+                   fillOpacity: Self.fillOpacity(dark: dark, incognito: palette.incognito, stepsUp: stepsUp))
           .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
       } else {
-        shape.fill(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.42))
+        shape.fill(Color.white.opacity(dark ? 0.06 : 0.42))
       }
     }
     .embossed(cornerRadius: cornerRadius)
   }
 }
 
+private struct OverFrostedPictureKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+  /// What's inside lies on the new page's frosted picture (`NewPageFrost`: a Dew Agent chat's tab, the Agents hub's pages):
+  /// `EmbossedCardBackground` there is white glass a step off the page, not the frame's tint.
+  /// Set where `PaneCards` lays a frosted page; cleared inside the composer's menus, whose rows keep their look.
+  var overFrostedPicture: Bool {
+    get { self[OverFrostedPictureKey.self] }
+    set { self[OverFrostedPictureKey.self] = newValue }
+  }
+}
+
 /// The bottom of a key, on Lazy Search's highlighted row and the selected page rows (2026-11-25), from the
 /// landing page's keys (site.css `.btn.light` / `.btn`: its bottom rim, half the page's 3 pt
-/// depth, in light and dark): the key's side showing below the face (slate in light, black in dark); in light a line
-/// pressed in along the face's bottom, in dark nothing on the face (it stays flat). It goes under the page rows' emboss
-/// (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom. The side is
-/// drawn outside the face only, so glass never shows it through.
+/// depth, in light and dark): the key's side showing below the face (slate in light, black in dark) and a line pressed in
+/// along the face's bottom (the foot). In dark the foot is on the page rows only (`darkFoot`; 2026-11-27: light's
+/// bottom rim in dark as well, look A); Lazy Search's face stays flat in dark. It goes under the page
+/// rows' emboss (`EmbossedEdges`), which keeps the light along the top and the shadow: the only new part is the bottom.
+/// The side is drawn outside the face only, so glass never shows it through.
 struct KeyEdge: ViewModifier {
   /// Off, the content is left alone (same identity, so turning it on or off doesn't restart the content's animations).
   var isOn = true
   var cornerRadius: CGFloat
   /// How far the side shows below the face (the landing page's is 3).
   var depth: CGFloat = 1.5
+  /// The foot in dark too (the page rows); light always has it.
+  var darkFoot = false
   @Environment(\.colorScheme) private var colorScheme
 
   func body(content: Content) -> some View {
@@ -132,10 +178,10 @@ struct KeyEdge: ViewModifier {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
     content
       .overlay {
-        // Light only. Dark draws nothing on the face: a white foot there joined the emboss's light round the right end
-        // into one rim, and a fade toward the bottom lost to a flat face.
-        if isOn && !dark {
-          shape.fill(Color.black.opacity(0.06))
+        // A dark foot, never a white one: a white foot joined the emboss's light round the right end into one rim, and
+        // a fade toward the bottom lost to a flat face.
+        if isOn && (!dark || darkFoot) {
+          shape.fill(Color.black.opacity(EmbossMetrics.keyFootOpacity(dark: dark)))
             .maskedOutside(reach: 4) { shape.offset(y: -2) }
             .clipShape(shape)
             .allowsHitTesting(false)
@@ -154,7 +200,7 @@ struct KeyEdge: ViewModifier {
 
 extension View {
   /// `KeyEdge`: a key's side and pressed foot under a raised face; pair it with `embossed`.
-  func keyEdge(_ isOn: Bool = true, cornerRadius: CGFloat, depth: CGFloat = 1.5) -> some View {
-    modifier(KeyEdge(isOn: isOn, cornerRadius: cornerRadius, depth: depth))
+  func keyEdge(_ isOn: Bool = true, cornerRadius: CGFloat, depth: CGFloat = 1.5, darkFoot: Bool = false) -> some View {
+    modifier(KeyEdge(isOn: isOn, cornerRadius: cornerRadius, depth: depth, darkFoot: darkFoot))
   }
 }

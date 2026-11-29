@@ -122,7 +122,13 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   /// page's id. Opening the main page brings this page beside it (`BrowserActions.followPair`). Only a side page carries
   /// it; a main page has at most one attached (`Workspace.attachedSide(of:)`). An id that names no main page of its
   /// workspace any more (closed, moved to Side, another workspace) is no pair: read through `Workspace`.
-  public var attachedToID: UUID? { didSet { if oldValue != attachedToID { touch() } } }
+  public var attachedToID: UUID? {
+    didSet {
+      guard oldValue != attachedToID else { return }
+      workspace?.refreshAttachedMainIDs()
+      touch()
+    }
+  }
   public var lastAccessed: Date? { didSet { if oldValue != lastAccessed { touch() } } }
   public var createdAt: Date
 
@@ -294,7 +300,7 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
       if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
       if let title, !title.isEmpty { return title }
     }
-    if let dewPage { return dewPage.title }
+    if let dewPage { return NativePages.title(url) ?? dewPage.title }
     if let overriddenTitle, !overriddenTitle.isEmpty { return overriddenTitle }
     if let terms = SearchTerms.extract(from: url) { return terms }
     if let title, !title.isEmpty { return title }

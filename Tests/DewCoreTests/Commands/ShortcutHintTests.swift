@@ -33,8 +33,8 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .goToWorkspace(2)), ["command", "3"])
   }
 
-  func testTraditionalShowsTheBrowsersKeys() {
-    let store = makeStore(.traditional)
+  func testClassicShowsTheBrowsersKeys() {
+    let store = makeStore(.classic)
     // On the active-page twin: Chrome's back / forward, close tab, address bar.
     XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
     XCTAssertEqual(store.keycaps(for: .goForward), ["command", "]"])
@@ -64,8 +64,8 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.glyphs(for: .goBack), "⌘[")
   }
 
-  func testTraditionalWithoutSingleKeysShowsNoneForSingleKeyCommands() {
-    let store = makeStore(.traditional, singleKeys: false)
+  func testClassicWithoutSingleKeysShowsNoneForSingleKeyCommands() {
+    let store = makeStore(.classic, singleKeys: false)
     XCTAssertEqual(store.keycaps(for: .selectMainPage), [], "X is off: no hint")
     XCTAssertEqual(store.keycaps(for: .lazySearch), [])
     XCTAssertEqual(store.keycaps(for: .goBackInSideView), [], "⇧[ counts as a single key")
@@ -75,17 +75,17 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .toggleMainPagePopOut), ["option", "o"])
   }
 
-  /// (A tip said ⇧→ in Traditional, whose "Always the website" keeps it for the page): a key that never runs while
+  /// Reported (a tip said ⇧→ in Classic, whose "Always the website" keeps it for the page): a key that never runs while
   /// a page has the keyboard is off, as single keys while they're off. Hints show none, Settings › Shortcuts says why; a
   /// command with a ⌘ / ⌥ / ⌃ key keeps that one. Only under "Always the website", in either style.
   func testUnderAlwaysTheWebsiteAKeyAPageKeepsIsOff() {
     let env = CommandEnvironment(context: PreviewCommandContext(), settingsPersistence: InMemorySettingsPersistence())
     let store = env.shortcuts
-    env.setMappingMode(.traditional)
-    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Traditional's default")
-    // Single keys turned on (Traditional starts with them off, and then they're off for that reason first).
+    env.setMappingMode(.classic)
+    XCTAssertEqual(env.settings.settings.shortcutPreference, .preferWebsite, "Classic's default")
+    // Single keys turned on (Classic starts with them off, and then they're off for that reason first).
     env.settings.settings.enableSingleKeyShortcuts = true
-    // Traditional (Classic v1) gives these a modified key as well: that one is shown, never the single key the page keeps.
+    // Classic gives these a modified key as well: that one is shown, never the single key the page keeps.
     for id: CommandID in [.sendToSideView, .toggleAssistant, .focusMode, .goToQuick, .toggleCheatSheet, .copyLinkMainPage] {
       let shown = store.displayShortcut(for: id)
       XCTAssertFalse(shown?.isSingleKey ?? true, "\(id): \(String(describing: shown))")
@@ -132,13 +132,13 @@ final class ShortcutHintTests: XCTestCase {
       XCTAssertEqual(store.keycaps(for: id), [], "\(id): Modern, Always the website picked by hand")
     }
     // Single keys off says that first.
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     env.settings.settings.enableSingleKeyShortcuts = false
     XCTAssertEqual(store.offReason(Shortcut("a"), for: .toggleAssistant), "Single-key shortcuts are off")
   }
 
   func testARebindIsShownInBothMappings() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       let store = makeStore(mode)
       store.setShortcuts([Shortcut("b", [.command, .option])], for: .goBack)
       XCTAssertEqual(store.keycaps(for: .goBack), ["command", "option", "b"], "\(mode): the user's key, not ⌘[ / [")
@@ -149,20 +149,20 @@ final class ShortcutHintTests: XCTestCase {
     }
   }
 
-  func testARebindKeepsTheUsersOrderButTraditionalPrefersAModifiedKey() {
+  func testARebindKeepsTheUsersOrderButClassicPrefersAModifiedKey() {
     let modern = makeStore(.modern)
     modern.update(Shortcut("b", .option), replacing: nil, for: .selectMainPage)
     XCTAssertEqual(modern.keycaps(for: .selectMainPage), ["x"], "the user kept X first")
-    let traditional = makeStore(.traditional)
-    traditional.update(Shortcut("b", .option), replacing: nil, for: .selectMainPage)
-    XCTAssertEqual(traditional.keycaps(for: .selectMainPage), ["option", "b"])
+    let classic = makeStore(.classic)
+    classic.update(Shortcut("b", .option), replacing: nil, for: .selectMainPage)
+    XCTAssertEqual(classic.keycaps(for: .selectMainPage), ["option", "b"])
   }
 
   func testAnUnboundCommandShowsNone() {
-    for mode in [ShortcutMappingMode.modern, .traditional] {
+    for mode in [ShortcutMappingMode.modern, .classic] {
       let store = makeStore(mode)
       store.setShortcuts([], for: .goBack)
-      XCTAssertEqual(store.keycaps(for: .goBack), [], "\(mode): unbound, even though ⌘[ still goes back in Traditional")
+      XCTAssertEqual(store.keycaps(for: .goBack), [], "\(mode): unbound, even though ⌘[ still goes back in Classic")
       store.clear(Shortcut("r", .command), for: .reloadPage)
       XCTAssertNil(store.displayShortcut(for: .reloadPage), "\(mode)")
     }
@@ -174,7 +174,7 @@ final class ShortcutHintTests: XCTestCase {
 
     let changed = ChangeFlag()
     withObservationTracking { _ = store.keycaps(for: .goBack) } onChange: { changed.value = true }
-    store.settings.settings.shortcutMappingMode = .traditional
+    store.settings.settings.shortcutMappingMode = .classic
     store.rebuild()
     XCTAssertTrue(changed.value, "a view reading the hint redraws on a mode switch")
     XCTAssertEqual(store.keycaps(for: .goBack), ["command", "["])
@@ -192,11 +192,11 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .selectMainPage), [])
   }
 
-  func testEveryTwinHoldsABrowserShortcutInTraditionalOnly() {
-    let traditional = makeStore(.traditional), modern = makeStore(.modern)
+  func testEveryTwinHoldsABrowserShortcutInClassicOnly() {
+    let classic = makeStore(.classic), modern = makeStore(.modern)
     for (command, twin) in DefaultShortcuts.activePageTwins {
-      XCTAssertTrue(traditional.shortcuts(for: twin).contains { DefaultShortcuts.isBrowserShortcut($0, for: twin) }, "\(twin)")
-      XCTAssertNotEqual(modern.displayShortcut(for: command), traditional.displayShortcut(for: command), "\(command)")
+      XCTAssertTrue(classic.shortcuts(for: twin).contains { DefaultShortcuts.isBrowserShortcut($0, for: twin) }, "\(twin)")
+      XCTAssertNotEqual(modern.displayShortcut(for: command), classic.displayShortcut(for: command), "\(command)")
     }
   }
 
@@ -204,15 +204,15 @@ final class ShortcutHintTests: XCTestCase {
     let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
     let row = try XCTUnwrap(env.row(.goBack))
     XCTAssertEqual(env.rowShortcutStrings(.goBack, row: row), ["["])
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     XCTAssertEqual(env.rowShortcutStrings(.goBack, row: row), ["command", "["])
   }
 
-  /// A row's fixed shortcut is labelled once: under a custom table swapping W and Z, Traditional's "Mark mini-window as
+  /// A row's fixed shortcut is labelled once: under a custom table swapping W and Z, Classic's "Mark mini-window as
   /// done" shows ⌘Z, the key that works (Done's ⌘W, moved), not ⌘W (labelled twice).
   func testARowsFixedShortcutIsLabelledOnce() throws {
     let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence())
-    env.setMappingMode(.traditional)
+    env.setMappingMode(.classic)
     env.shortcuts.customLayoutTables = KeyboardLayouts.parseCustom(Data(#"{"always": {"w": "z", "z": "w"}}"#.utf8))
     env.shortcuts.rebuild()
     XCTAssertEqual(env.shortcuts.keycaps(for: .doneMainPage), ["command", "z"])
@@ -223,9 +223,9 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.keycaps(for: .createWorkspace), ["command", "control", "n"], "N isn't moved")
   }
 
-  /// Traditional prefers a key with ⌘ / ⌥ / ⌃: Make subpage ⌥→ (Traditional's own), not the ⇧> alias.
-  func testTraditionalPrefersAModifiedKeyOverASingleKeyAlias() {
-    let store = makeStore(.traditional)
+  /// Classic prefers a key with ⌘ / ⌥ / ⌃: Make subpage ⌥→ (Classic's own), not the ⇧> alias.
+  func testClassicPrefersAModifiedKeyOverASingleKeyAlias() {
+    let store = makeStore(.classic)
     XCTAssertEqual(store.glyphs(for: .makeSubpage), "⌥→")
     XCTAssertEqual(store.glyphs(for: .removeSubpage), "⌥←")
     XCTAssertEqual(makeStore(.modern).glyphs(for: .makeSubpage), makeStore(.modern).hintShortcut(for: .makeSubpage)?.glyphDescription)
@@ -253,12 +253,12 @@ final class ShortcutHintTests: XCTestCase {
     XCTAssertEqual(store.keycaps(for: .newPageInSide), [])
   }
 
-  /// Every walkthrough step and contextual tip command resolves to the right keycaps in both Modern and Traditional
+  /// Every walkthrough step and contextual tip command resolves to the right keycaps in both Modern and Classic
   /// modes (including the Classic v1 shortcuts and Tidy's Undo key).
-  func testWalkthroughAndTipCommandsFollowModernAndTraditionalModes() {
+  func testWalkthroughAndTipCommandsFollowModernAndClassicModes() {
     let modern = makeStore(.modern)
-    let traditional = makeStore(.traditional)
-    let expected: [(CommandID, modern: [String], traditional: [String])] = [
+    let classic = makeStore(.classic)
+    let expected: [(CommandID, modern: [String], classic: [String])] = [
       (.doneMainPage, ["d"], ["command", "w"]),
       (.goToQuick, ["q"], ["control", "q"]),
       (.toggleAssistant, ["a"], ["command", "option", "a"]),
@@ -274,10 +274,10 @@ final class ShortcutHintTests: XCTestCase {
     ]
     for (command, mod, trad) in expected {
       XCTAssertEqual(modern.keycaps(for: command), mod, "modern \(command)")
-      XCTAssertEqual(traditional.keycaps(for: command), trad, "traditional \(command)")
+      XCTAssertEqual(classic.keycaps(for: command), trad, "classic \(command)")
     }
-    // Lazy Search shows Space in Modern and ⌘T (via `.newPage`) in Traditional.
+    // Lazy Search shows Space in Modern and ⌘T (via `.newPage`) in Classic.
     XCTAssertEqual(modern.keycaps(for: .lazySearch), ["space"])
-    XCTAssertEqual(traditional.keycaps(for: .newPage), ["command", "t"])
+    XCTAssertEqual(classic.keycaps(for: .newPage), ["command", "t"])
   }
 }

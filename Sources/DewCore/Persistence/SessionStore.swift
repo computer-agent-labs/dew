@@ -198,6 +198,18 @@ public final class SessionStore {
     return ids.allSatisfy(stored.contains)
   }
 
+  /// Saves what's changed and reads `event` back from the database (off the main actor): true when its row is there as
+  /// it is now (its delivery), so that save went through, whatever other saves did meanwhile.
+  public func saveAndCheck(_ event: AgentThreadEvent) async -> Bool {
+    await waitForWrites()
+    let database = self.database, id = event.id.uuidString, delivery = event.delivery?.rawValue
+    let stored = try? await Task.detached {
+      try database.writer.read { db in try AgentThreadEventRecord.fetchOne(db, key: id) }
+    }.value
+    guard let stored else { return false }
+    return stored.delivery == delivery
+  }
+
   /// Writes everything now on the calling thread (app termination).
   /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
   /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.
@@ -319,6 +331,15 @@ public final class SessionStore {
         batch.deleteAgentThreadIds.append(id.uuidString)
       }
     }
+    // Their events, item by item (a deleted thread's go with its row).
+    for id in drained.agentThreadEvents.sorted(by: { $0.uuidString < $1.uuidString }) {
+      if let event = library.agentThreadEvent(id) {
+        guard library.agentThread(event.threadID) != nil else { continue }
+        batch.upsertAgentThreadEvents.append(record(for: event))
+      } else {
+        batch.deleteAgentThreadEventIds.append(id.uuidString)
+      }
+    }
     guard !drained.library else {
       batch.libraryRows = libraryRows(library)
       return batch
@@ -389,6 +410,11 @@ public final class SessionStore {
     case SettingKey.tweaksOff: library.tweaksOff ? DewStorageMigration.encode(true) : nil
     case SettingKey.globalPinnedExtensionIds:
       library.globalPinnedExtensionIds.isEmpty ? nil : DewStorageMigration.encode(library.globalPinnedExtensionIds)
+    case SettingKey.retiredAgentThreads:
+      library.retiredAgentThreads.isEmpty ? nil
+        : DewStorageMigration.encode(RetiredAgentThreadsSetting(
+          at: Dictionary(uniqueKeysWithValues: library.retiredAgentThreads.map { ($0.key.uuidString, $0.value.timeIntervalSince1970) }),
+          sourcePrivate: library.privatelyRetiredAgentThreads.map(\.uuidString).sorted()))
     default: nil
     }
     return SettingRecord(key: key, value: value)
@@ -451,7 +477,26 @@ public final class SessionStore {
                       createdAt: thread.createdAt, lastMessageAt: thread.lastMessageAt, lastActivityAt: thread.lastActivityAt,
                       readAt: thread.readAt, archivedAt: thread.archivedAt, state: thread.state.rawValue, runId: thread.runID?.uuidString,
                       pendingRequest: thread.pendingRequest.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) },
-                      transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt)
+                      transcript: thread.transcript, titleSource: thread.titleSource?.rawValue, usedAt: thread.usedAt,
+                      executionMacName: thread.executionMacName, sourceIsPrivate: thread.sourceIsPrivate, remote: thread.isRemote ? true : nil,
+                      leadId: thread.leadID?.uuidString)
+  }
+
+  static func record(for event: AgentThreadEvent) -> AgentThreadEventRecord {
+    AgentThreadEventRecord(id: event.id.uuidString, threadId: event.threadID.uuidString, kind: event.kind.rawValue,
+                           author: event.author.rawValue, text: event.text, requestId: event.requestID?.uuidString,
+                           createdAt: event.createdAt, claimedAt: event.claimedAt, delivery: event.delivery?.rawValue,
+                           deliveryNote: event.deliveryNote, fromMac: event.fromMac, dispatchedAt: event.dispatchedAt)
+  }
+
+  /// An event from its row (nil when its id, thread, kind or author can't be read: a newer Dew's kind is left out).
+  nonisolated static func agentThreadEvent(from r: AgentThreadEventRecord) -> AgentThreadEvent? {
+    guard let id = UUID(uuidString: r.id), let thread = UUID(uuidString: r.threadId), let kind = AgentThreadEvent.Kind(rawValue: r.kind),
+          let author = AgentThreadEvent.Author(rawValue: r.author) else { return nil }
+    return AgentThreadEvent(id: id, threadID: thread, kind: kind, author: author, text: r.text,
+                            requestID: r.requestId.flatMap(UUID.init(uuidString:)), createdAt: r.createdAt, claimedAt: r.claimedAt,
+                            delivery: r.delivery.flatMap(AgentThreadEvent.Delivery.init(rawValue:)), deliveryNote: r.deliveryNote,
+                            fromMac: r.fromMac, dispatchedAt: r.dispatchedAt)
   }
 
   /// A thread from its row (nil without a readable id). A kind or surface a newer Dew wrote reads as an outside agent's.
@@ -469,6 +514,10 @@ public final class SessionStore {
                        transcript: r.transcript)
     thread.titleSource = r.titleSource.flatMap(AgentThread.TitleSource.init(rawValue:))
     thread.usedAt = r.usedAt
+    thread.executionMacName = r.executionMacName
+    thread.sourceIsPrivate = r.sourceIsPrivate
+    thread.isRemote = r.remote == true
+    thread.leadID = r.leadId.flatMap(UUID.init(uuidString:))
     return thread
   }
 
@@ -586,6 +635,7 @@ public final class SessionStore {
     /// Every bookmark row's id, read or not: the ones `bookmarks` couldn't take are held (`restoreShelves`).
     var bookmarkIDs: [String]
     var agentThreads: [AgentThreadRecord]
+    var agentThreadEvents: [AgentThreadEventRecord]
     var settings: [SettingRecord]
     var appState: [AppStateRecord]
     var skipped: Int
@@ -605,6 +655,7 @@ public final class SessionStore {
                             bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
                             bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
                             agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
+                            agentThreadEvents: try readable(AgentThreadEventRecord.order(Column("threadId"), Column("createdAt")), db, skipped: &skipped),
                             settings: try readable(SettingRecord.all(), db, skipped: &skipped),
                             appState: try readable(AppStateRecord.all(), db, skipped: &skipped),
                             skipped: skipped)
@@ -732,6 +783,9 @@ public final class SessionStore {
     var linkRules: [LinkRule]
     var tweaks: [Tweak]
     var agentThreads: [AgentThread]
+    var agentThreadEvents: [AgentThreadEvent]
+    /// The threads this Mac retired for the account (part 4): their ids and when, and those taken back as private.
+    var retiredAgentThreads: RetiredAgentThreadsSetting?
     var shelfItems: [ShelfItem]
     var heldBookmarkIDs: Set<String>
     var appState: [String: String?]
@@ -869,6 +923,8 @@ public final class SessionStore {
       self.linkRules = rows.linkRules.compactMap(SessionStore.linkRule(from:))
       self.tweaks = rows.tweaks.compactMap(SessionStore.tweak(from:))
       self.agentThreads = rows.agentThreads.compactMap(SessionStore.agentThread(from:))
+      self.agentThreadEvents = rows.agentThreadEvents.compactMap(SessionStore.agentThreadEvent(from:))
+      self.retiredAgentThreads = setting(SettingKey.retiredAgentThreads, as: RetiredAgentThreadsSetting.self)
       self.shelfItems = shelfItems
       self.heldBookmarkIDs = heldBookmarkIDs
       self.appState = state
@@ -1028,6 +1084,12 @@ public final class SessionStore {
       library.restoreLinkRules(prepared.linkRules, previewMode: prepared.linkPreviewMode)
       library.restoreTweaks(prepared.tweaks, off: prepared.tweaksOff)
       library.restoreAgentThreads(prepared.agentThreads)
+      let retired = prepared.retiredAgentThreads
+      library.retiredAgentThreads = Dictionary((retired?.at ?? [:])
+        .compactMap { id, at in UUID(uuidString: id).map { ($0, Date(timeIntervalSince1970: at)) } }, uniquingKeysWith: { a, _ in a })
+      library.privatelyRetiredAgentThreads = Set((retired?.sourcePrivate ?? []).compactMap(UUID.init(uuidString:)))
+        .intersection(library.retiredAgentThreads.keys)
+      library.restoreAgentThreadEvents(prepared.agentThreadEvents)
     }
     // No run outlives its process: threads saved working or waiting are idle again (recorded, so their rows say so).
     library.settleInterruptedAgentThreads()

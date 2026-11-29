@@ -1,6 +1,12 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import ApplicationServices
 import DewCore
+
+/// `y`: the strip's bottom; `right`: how far its right edge is in from the window's.
+private struct Row { let label: String; let settings: NSRect; let y: CGFloat; let right: CGFloat }
 
 /// When Dew needs a switch in System Settings (camera, microphone, screen recording, Full
 /// Disk Access, a browser's data), the permission guide (`PermissionGuide`) opens the pane, sits beside System Settings'
@@ -71,7 +77,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       ctx.onCleanup {
         SystemPermission.statusOverride = [:]
-        while app.modals.current != nil { app.modals.dismiss() }
+        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       }
       @MainActor func note() -> NSRect? { E2EViewFrames.frame("modal.mediaCapture.macOSNote", in: w) }
       SystemPermission.statusOverride = [.camera: .denied, .microphone: .granted]
@@ -81,13 +87,13 @@ extension UISuites {
       try await ctx.waitUntil("the prompt says macOS has the camera off", timeout: 3) { note() != nil }
       await ctx.sleep(0.4)
       ctx.capture(w, "camera prompt - macOS has it off")
-      app.modals.dismiss()
+      app.modals.dismissNewest()
       SystemPermission.statusOverride = [.camera: .granted, .microphone: .granted]
       let on = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.camera], site: URL(string: "https://meet.example"))
       app.modals.present(.mediaCapture(on, tabTitle: "Meet", isPrivate: false))
       await ctx.sleep(0.6)
       ctx.expect(note() == nil, "nothing said when macOS allows it")
-      app.modals.dismiss()
+      app.modals.dismissNewest()
       // Asked only about the microphone, the camera allowed by the site already but off in macOS: said too (an Allow
       // takes the user to the camera's switch).
       let mixed = MockMediaCaptureRequest(origin: URL(string: "https://meet.example"), kinds: [.microphone],
@@ -237,8 +243,6 @@ extension UISuites {
       let size = CGSize(width: PermissionGuide.stripWidth(in: NSRect(x: 0, y: 0, width: 715, height: 560)), height: 110)
       let gap = PermissionGuide.stripGap, inset = PermissionGuide.stripInset
       let lowest = visible.minY + inset   // as low as the strip goes: the inset above the Dock
-      /// `y`: the strip's bottom; `right`: how far its right edge is in from the window's.
-      struct Row { let label: String; let settings: NSRect; let y: CGFloat; let right: CGFloat }
       let rows = [
         Row(label: "room below", settings: NSRect(x: 100, y: 300, width: 715, height: 560), y: 300 - gap - 110, right: 0),
         Row(label: "just room", settings: NSRect(x: 100, y: lowest + 110 + gap, width: 715, height: 560), y: lowest, right: 0),

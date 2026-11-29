@@ -26,7 +26,15 @@ final class TwinPointer: NSResponder {
   required init?(coder: NSCoder) { fatalError() }
 
   override func cursorUpdate(with event: NSEvent) {
-    (wants() && !Self.arrowHeld(over: view) ? NSCursor.pointingHand : NSCursor.arrow).set()
+    (wants() && !Self.arrowHeld(over: view) && !Self.coveredByModal(view, at: event.locationInWindow)
+      ? NSCursor.pointingHand : NSCursor.arrow).set()
+  }
+
+  /// Under a modal (`TwinModalHoverGate.covers`): the arrow, as today's buttons there show. The gate's monitor holds
+  /// back the cursor updates it sees, but not every way here sets the cursor goes through it.
+  private static func coveredByModal(_ view: NSView?, at windowPoint: NSPoint) -> Bool {
+    guard let view else { return false }
+    return TwinModalHoverGate.covers(view, at: windowPoint)
   }
 
   // MARK: The arrow held
@@ -79,7 +87,9 @@ final class TwinPointer: NSResponder {
 
   /// `view`'s pointer's cursor at `point` (view points).
   private static func set(_ view: NSView, at point: NSPoint) {
-    if let region = objc_getAssociatedObject(view, &regionKey) as? Region {
+    if coveredByModal(view, at: view.convert(point, to: nil)) {
+      NSCursor.arrow.set()
+    } else if let region = objc_getAssociatedObject(view, &regionKey) as? Region {
       region.set(at: point)
     } else if let pointer = objc_getAssociatedObject(view, &buttonKey) as? TwinPointer {
       (pointer.wants() && !arrowHeld(over: view) ? NSCursor.pointingHand : NSCursor.arrow).set()
@@ -189,7 +199,10 @@ final class TwinPointer: NSResponder {
     override func mouseMoved(with event: NSEvent) { set(event) }
 
     private func set(_ event: NSEvent) {
-      guard let view, TwinPointer.owns(view, at: event.locationInWindow) else { return }
+      guard let view else { return }
+      // Under a modal: the arrow (its own cursor updates and moves come straight here, not through `set(_:at:)`).
+      if TwinPointer.coveredByModal(view, at: event.locationInWindow) { return NSCursor.arrow.set() }
+      guard TwinPointer.owns(view, at: event.locationInWindow) else { return }
       set(at: view.convert(event.locationInWindow, from: nil))
     }
 

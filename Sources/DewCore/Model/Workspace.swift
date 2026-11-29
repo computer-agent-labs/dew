@@ -7,19 +7,21 @@ import Observation
 @Observable
 public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public nonisolated static let sharedWithMeWorkspaceId = UUID(uuidString: "7CE2513D-2C5F-4A49-977C-5FB1382DCEA4")!
-  /// Quick: one inbox, the same id on every Mac. A new id, not SigmaOS's
+  /// External links' name, the same on every Mac (formerly "Shared with me"; 2026-11-27).
+  public nonisolated static let sharedWithMeTitle = "External links"
+  /// Junk drawer (formerly Quick, renamed 2026-11-27): one inbox, the same id on every Mac. A new id, not SigmaOS's
   /// (`EA18D4ED…`), which SigmaOS left on an ordinary workspace when it took Quick out.
   public nonisolated static let quickWorkspaceId = UUID(uuidString: "B26731CF-5384-4C99-8ECB-2DCA3EB04A01")!
-  /// Quick's name and icon, the same on every Mac.
-  public nonisolated static let quickTitle = "Quick"
+  /// Junk drawer's name and icon, the same on every Mac.
+  public nonisolated static let quickTitle = "Junk drawer"
   public nonisolated static let quickIcon = "⚡️"
-  /// The Agents workspace, the hub: Dew's own, always there, where
-  /// agents' threads live, between Quick and Shared with me. The same id on every Mac, though it stays on this one in
-  /// Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
+  /// The Agent hub workspace (2026-11-17; renamed 2026-11-27): Dew's own,
+  /// always there, where agents' threads live, between Junk drawer and External links. The same id on every Mac, though
+  /// it stays on this one in Part 1 (not synced yet, `LiveSyncRecords.isSynced`).
   public nonisolated static let agentsWorkspaceId = UUID(uuidString: "5D0A4E7B-91C3-4F26-B8E1-3A6C2F9D7B14")!
   /// Its name, and the Dew Agent sparkle for its icon (`DewSymbol.dewAgent`, the custom symbol the tile draws), until the drawn
   /// special icons come.
-  public nonisolated static let agentsTitle = "Agents"
+  public nonisolated static let agentsTitle = "Agent hub"
   public nonisolated static let agentsIcon = "dew.sparkle"
   /// The tour's Playground 🛝 (`PlaygroundPages`, the app's `HintSystem`): a fixed id like "Shared with me", so it is known
   /// everywhere without asking the tour. It is this Mac's only: never synced, never in a session's copy, never a place
@@ -44,6 +46,8 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
         tab.privateWorkspaceID = isPrivate ? id : nil
         library?.changeLog.touch(tab)
       }
+      // Agents' threads started from it stay on this Mac for good, sync on or off.
+      if isPrivate { library?.agentSourceTurnedPrivate(id) }
     }
   }
   /// The profile (`BrowserProfile`) its pages and applets use: nil for Personal, the shared one. Kept while the workspace
@@ -87,7 +91,41 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   }
 
   /// The ordered pages. Mutate only through `insertIntoTabs` / `removeFromTabs` / `addToTabs`.
-  public private(set) var tabs: [BrowserTab] = []
+  public private(set) var tabs: [BrowserTab] = [] { didSet { refreshAttachedMainIDs(listGrew: tabs.count > oldValue.count) } }
+
+  /// The ids its pages' `attachedToID`s name: every main page with a side page attached is among them (more may be, an id
+  /// whose side page is closing or back in Main). Kept by `tabs`' and `BrowserTab.attachedToID`'s `didSet`.
+  @ObservationIgnored private var attachedMainIDs: Set<UUID> = []
+  /// Whether a page's id is among `attachedMainIDs`, one observable flag per main page asked about (`isNamedAsMain`), so
+  /// a sidebar row depends on its own page's flag alone: ⌘T's New Page coming and going redraws no row whose page
+  /// didn't change, and a pair made or ended redraws only its main page's row, not every row the list holds.
+  @ObservationIgnored private var namedFlags: [UUID: NamedAsMainFlag] = [:]
+
+  /// A side page here names `id` as its main page (`attachedMainIDs`), observed through that page's own flag.
+  public func isNamedAsMain(_ id: UUID) -> Bool {
+    if let flag = namedFlags[id] { return flag.named }
+    let flag = NamedAsMainFlag(named: attachedMainIDs.contains(id))
+    namedFlags[id] = flag
+    return flag.named
+  }
+
+  /// How many pages' flags `isNamedAsMain` keeps (tests).
+  var namedFlagCount: Int { namedFlags.count }
+
+  func refreshAttachedMainIDs(listGrew: Bool = false) {
+    // Flags of pages no longer here go once there are twice as many flags as pages (⌘T's New Pages come and go, the
+    // named ids staying the same). Here, as the list changes, not in `isNamedAsMain`: a row's read of the list there
+    // would have it observe the list again. Only as the list grows: a page moved in it is taken out and put back
+    // (`insertIntoTabs`), and its row, kept, still watches its flag.
+    if listGrew, namedFlags.count >= 2 * max(tabs.count, 32) {
+      let here = Set(tabs.map(\.id))
+      namedFlags = namedFlags.filter { here.contains($0.key) }
+    }
+    let named = Set(tabs.compactMap(\.attachedToID))
+    guard named != attachedMainIDs else { return }
+    for id in named.symmetricDifference(attachedMainIDs) { namedFlags[id]?.named = named.contains(id) }
+    attachedMainIDs = named
+  }
 
   /// The Main section's folders (`PageFolder`), in no particular order: a folder shows where its pages are
   /// (`FolderLayout`). Mutate through `insertFolder` / `removeFolder`.
@@ -324,7 +362,7 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   /// The side page attached to main page `main` (`BrowserTab.attachedToID`), if it's still a side page here. With more
   /// than one naming it (two Macs attached at once), the first in the list.
   public func attachedSide(of main: BrowserTab) -> BrowserTab? {
-    guard main.workspace === self, !main.displayInSideView else { return nil }
+    guard main.workspace === self, !main.displayInSideView, isNamedAsMain(main.id) else { return nil }
     return tabs.first { $0.displayInSideView && $0.attachedToID == main.id && !$0.liveState.pendingDeletion }
   }
 
@@ -343,10 +381,10 @@ public final class Workspace: Identifiable, Hashable, CustomStringConvertible {
   public var isQuick: Bool { id == Workspace.quickWorkspaceId }
   /// The Agents workspace (the hub).
   public var isAgents: Bool { id == Workspace.agentsWorkspaceId }
-  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Quick, Agents and Shared with me.
+  /// One of Dew's own workspaces, not the person's to rename, archive or reorder: Junk drawer, Agent hub and External links.
   public var isSpecial: Bool { isSharedWithMe || isQuick || isAgents }
-  /// Where it goes among the workspaces: the person's (0), then Dew's own, left to right in the sidebar's bottom bar
-  /// between All workspaces and "+": Quick (1), Agents (2), Shared with me (3).
+  /// Where it goes among the workspaces: the person's (0), then Dew's own left to right in the sidebar's bottom bar
+  /// between All workspaces and +: Junk drawer (1), Agent hub (2), External links (3).
   public var specialRank: Int { isQuick ? 1 : isAgents ? 2 : isSharedWithMe ? 3 : 0 }
   public var isPlayground: Bool { id == Workspace.playgroundWorkspaceID }
   /// One of Dew's own ("Shared with me", Quick, Agents, the tour's Playground): not the person's to archive, delete or
@@ -546,4 +584,12 @@ extension String {
     guard scalars.count >= 2, scalars[0].properties.isEmoji, scalars[1].value == 0xFE0F else { return false }
     return scalars[0].value > 0x7F || scalars.last?.value == 0x20E3
   }
+}
+
+/// `Workspace.isNamedAsMain`'s flag for one main page: observed by that page's sidebar row alone.
+@MainActor
+@Observable
+final class NamedAsMainFlag {
+  var named: Bool
+  init(named: Bool) { self.named = named }
 }

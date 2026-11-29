@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -70,7 +73,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   /// The window's modals (prompts, popups) then the command system's modal (Lazy Search, alerts, "Quitting Dew?").
   func e2ePresentedModalIDs() -> [String] {
-    var ids = app?.modals.stack.map(\.id) ?? []
+    var ids = app?.modals.all.map(\.id) ?? []
     if let modal = app?.commandSystem?.env.modals.modal {
       ids.append(modal == .quitting ? "cmd.Quitting Dew?" : "cmd.\(modal)")
     }
@@ -288,7 +291,7 @@ final class E2EShellAdapter: E2EShellDriving {
 
   /// The main window's modals, then each mini-window's (a popped-out page's popup shows there).
   private func presentedModals(_ app: AppState) -> [ModalPresenter.Modal] {
-    app.modals.stack + app.effects.miniWindowTabs.flatMap { app.effects.miniWindows.modals(for: $0.id)?.stack ?? [] }
+    app.modals.all + app.effects.miniWindowTabs.flatMap { app.effects.miniWindows.modals(for: $0.id)?.all ?? [] }
   }
 
   func e2eMiniWindow(tabID: String) -> NSWindow? {

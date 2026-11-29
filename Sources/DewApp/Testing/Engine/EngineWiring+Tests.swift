@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 import DewEngine
@@ -100,7 +103,7 @@ extension EngineWiring {
       r["click"] = click ?? "nil"
       let prompted = await waitFor(15) { ext.pendingInstall != nil }
       r["promptShown"] = prompted
-      r["modals"] = app.modals.stack.map(\.id)
+      r["modals"] = app.modals.all.map(\.id)
       if let req = ext.pendingInstall {
         r["prompt"] = ["id": req.extensionID, "name": req.name, "permissions": req.permissions, "iconBytes": req.iconPNG?.count ?? 0]
         let t1 = Date()

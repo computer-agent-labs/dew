@@ -71,6 +71,10 @@ final class TwinRootView: NSView {
   private let hintOverlay: HintOverlayView
   /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
   private let shellModals: TwinShellModalLayer
+  /// The cards at the window's top right (`TwinNeedsYouLayer`): over the page questions' layer, under the
+  /// command modals, the not-key dim and the toasts, as today's corner layer sits beside its root. Made on demand
+  /// (`installCornerLayer`, from `MainWindowController.ensureOverlayLayer(.corner)`), held by the window's controller.
+  private weak var cornerLayer: TwinNeedsYouLayer?
   /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
   /// sidebar, under the modals.
   private let extensionPopups: NSView?
@@ -96,7 +100,7 @@ final class TwinRootView: NSView {
   /// `MaxGlassWallpaperBackground`, first in its stack). macOS 26 on: before it the frame is solid, so none is laid.
   private var maxGlassWallpaper: MaxGlassWallpaperView?
 
-  init(app: AppState) {
+  init(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) {
     self.app = app
     frameBackground = TwinFrameBackground(app: app)
     mainCard = TwinPageCard(app: app, pane: .main)
@@ -127,7 +131,8 @@ final class TwinRootView: NSView {
     hintOverlay = HintOverlayView(app: app)
     state = ShellState(app)
     presence = Presence(app)
-    super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
+    let startSize = initialSize.width > 0 && initialSize.height > 0 ? initialSize : CGSize(width: 1440, height: 900)
+    super.init(frame: NSRect(origin: .zero, size: startSize))
     // Nothing under a modal hovers (today's RootHostingView, 9f504aedd).
     TwinModalHoverGate.install()
     TwinRootView.announceOnce()
@@ -165,6 +170,7 @@ final class TwinRootView: NSView {
     missionControlBlur.frame = bounds
     addSubview(missionControlBlur)
     addSubview(shellModals)
+    app.shellModalLayer = shellModals
     // The toast layer above the not-key dim, as today's (its layer sits beside the root, over everything in it); in the
     // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim, as before.
     if toastLayer != nil {
@@ -193,6 +199,16 @@ final class TwinRootView: NSView {
     updateStandInDesktops()
     updatePresence()
     prepareSideView()
+  }
+
+  /// The corner layer, made once, right above the page questions' layer (`MainWindowController.makeCornerLayer`).
+  func installCornerLayer() -> NSView {
+    if let cornerLayer { return cornerLayer }
+    let layer = TwinNeedsYouLayer(app: app)
+    addSubview(layer, positioned: .above, relativeTo: shellModals)
+    layer.place(size: bounds.size)
+    cornerLayer = layer
+    return layer
   }
 
   /// The split's side view, made for its type while the panel shows one (`TwinSideViews.prepare`), outside layout.
@@ -415,6 +431,8 @@ final class TwinRootView: NSView {
       mark = now
     }
     if panesBehind { app.settleTwinPanes(); lap("settle") }
+    mainCard.prepareNewPagePaletteAhead()
+    sideCard.prepareNewPagePaletteAhead()
     let cycle = TwinUpdateCycle.shared
     cycle.flush()
     lap("updates")
@@ -745,6 +763,8 @@ final class TwinRootView: NSView {
     }
     shellModals.isHidden = presence.requiresSignIn
     if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
+    // The corner's cards place themselves from the shell's geometry (their own observation): only the size here.
+    step("cornerLayer") { cornerLayer?.place(size: bounds.size) }
     step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
     // ToastStackView, over the modal layer, under the not-key dim: in its own layer, which lays its changes out itself
     // (`ToastLayer`, kept in the root: see `toastLayer`); with `AppState.toastsInRoot` here, with the shell.
@@ -1131,7 +1151,8 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { _ = app.backend?.account.isSignedIn }, changed: { _ in
       guard app.enforcesAccountGate else { return }
       if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-      while app.modals.current != nil { app.modals.dismiss() }
+      // Centred and corner cards alike.
+      while !app.modals.all.isEmpty { app.modals.dismissNewest() }
       if app.requiresSignIn {
         for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
       }
@@ -1222,6 +1243,35 @@ final class TwinRootView: NSView {
     copyTodaysMinimumSize()
     installMaxGlassWallpaperSoon()
     followIntroForWallpaper()
+    scheduleNewPagePrewarm()
+  }
+
+  private var newPagePrewarmScheduled = false
+
+  /// Pre-renders the New Page `.public` Metal gradient off the main thread once the window has settled so the very
+  /// first `⌘T` hits `TwinNewPage`'s `IOSurface` cache instead of blocking on GPU sync.
+  private func scheduleNewPagePrewarm() {
+    guard !newPagePrewarmScheduled, window != nil,
+          TwinGradientPath.chosen == .public, !TwinGradientPath.timesDraws else { return }
+    newPagePrewarmScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.window, !self.app.isClosed,
+              TwinGradientPath.chosen == .public, !TwinGradientPath.timesDraws else { return }
+        let size = self.mainCard.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        // Built-in themes and art-backed Custom presets render dithered PNGs rather than the Metal gradient, and
+        // constructing their `NewPageBackdrop.Look` synchronously decodes `BackdropArt` PNGs on the main thread.
+        guard self.app.palette.setting == .custom,
+              !CustomTheme.backdropArt.contains(where: { self.app.palette.customTheme.uses($0.preset) }) else { return }
+        let look = NewPageLook.look(self.app.palette)
+        guard look.art == nil else { return }
+        let rect = self.convert(self.mainCard.bounds, from: self.mainCard)
+        let titleBar = self.bounds.height - window.contentLayoutRect.maxY
+        let reach = max(0, min(rect.minY, titleBar)).rounded()
+        TwinNewPage.prewarm(look: look, size: size, scale: window.backingScaleFactor, reach: reach)
+      }
+    }
   }
 
   /// Today's root `NSHostingView` (`sizingOptions = []`) sets the window's `contentMinSize` to 0 × 0 once it's in the

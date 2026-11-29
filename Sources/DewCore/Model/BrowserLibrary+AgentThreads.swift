@@ -2,7 +2,8 @@ import Foundation
 
 /// Agents' threads in the library (`AgentThread`, the Agents workspace). Every change goes
 /// through these, so each is logged (`ModelChangeLog.touchAgentThread`) and written with the next flush, in the same
-/// batch as its tab. Local to this Mac in Part 1: never synced.
+/// batch as its tab. Synced by `BrowserLibrary+AgentThreadSync.swift`: the threads and their events, never the
+/// Agents workspace, its pages or folders.
 extension BrowserLibrary {
   public func agentThread(_ id: UUID) -> AgentThread? { agentThreads.first { $0.id == id } }
 
@@ -105,16 +106,28 @@ extension BrowserLibrary {
     change(&thread)
     guard thread != agentThreads[i] else { return }
     let archived = agentThreads[i].archivedAt == nil && thread.archivedAt != nil
+    let back = agentThreads[i].archivedAt != nil && thread.archivedAt == nil
     agentThreads[i] = thread
     changeLog.touchAgentThread(id)
-    if archived { onAgentThreadsLeft?([id]) }
+    if archived { agentThreadsLeft([id]) }
+    if back { for observe in agentThreadsBackObservers.values { observe([id]) } }
   }
 
-  public func removeAgentThread(_ id: UUID) {
+  private func agentThreadsLeft(_ ids: [UUID]) {
+    onAgentThreadsLeft?(ids)
+    for observe in agentThreadsLeftObservers.values { observe(ids) }
+  }
+
+  /// `retire`: one that may have gone up is taken back on every Mac, for good: its id stays retired. Not
+  /// for a thread live sync removes (another Mac took it off the account).
+  public func removeAgentThread(_ id: UUID, retire: Bool = true) {
     guard let i = agentThreads.firstIndex(where: { $0.id == id }) else { return }
+    let thread = agentThreads[i]
+    if retire, thread.isRemote || thread.sourceIsPrivate == false || agentThreadSyncs(thread) { retireAgentThread(id) }
     agentThreads.remove(at: i)
+    dropAgentThreadEvents(id)
     changeLog.touchAgentThread(id)
-    onAgentThreadsLeft?([id])
+    agentThreadsLeft([id])
   }
 
   /// The threads as saved, without recording changes (session restore), oldest first. Repeated ids keep the first.
@@ -127,13 +140,33 @@ extension BrowserLibrary {
   /// never resumes an interrupted local Dew Agent run or revives its old Allow buttons). A thread
   /// saved working or waiting on the person is idle now, its run and request gone, so no old reply can answer them.
   /// Recorded, so the rows say so too. The ones saved working or waiting are kept in `interruptedAtLoad` as they were.
-  public func settleInterruptedAgentThreads() {
-    interruptedAtLoad += agentThreads.filter { $0.state != .idle }
-    for thread in agentThreads where thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil {
+  /// Another Mac's threads are left alone: their run is that Mac's. So are Dew Agent's in a build without it
+  /// (`DewExtras.core` nil): their cut run stays as saved for Dew's own build's recovery (`libraryRead`).
+  public func settleInterruptedAgentThreads(dewAgentRecovers: Bool = DewExtras.hasPrivateFeatures) {
+    let settles = { (thread: AgentThread) in !thread.isRemote && (dewAgentRecovers || thread.kind != .dewAgent) }
+    interruptedAtLoad += agentThreads.filter { settles($0) && $0.state != .idle }
+    for thread in agentThreads where settles(thread) && (thread.state != .idle || thread.runID != nil || thread.pendingRequest != nil) {
       updateAgentThread(thread.id) {
         $0.state = .idle
         $0.runID = nil
         $0.pendingRequest = nil
+      }
+    }
+  }
+
+  /// After a load, once this Mac's id is known (`installBackend`): a reply this Mac was pushing into its agent's own chat
+  /// when Dew quit may have arrived: in doubt, never sent again. Only in threads this Mac runs
+  /// (`executionMacID`; nil: from before Macs were named): another Mac's thread is that Mac's to settle, its reservation
+  /// synced here included. Another Mac's reply (`fromMac`) is that Mac's to deliver,
+  /// unless this one reserved it (Continue in Dew claims it here).
+  public func settleInterruptedReplies(thisMac: String?) {
+    let owned = Set(agentThreads.filter { $0.executionMacID == nil || $0.executionMacID == thisMac }.map(\.id))
+    for (threadID, events) in agentThreadEvents where owned.contains(threadID) {
+      for event in events where event.kind == .reply && event.delivery == .sending && (event.fromMac == nil || event.claimedAt != nil) {
+        updateAgentThreadEvent(event.id) {
+          $0.delivery = .inDoubt
+          $0.deliveryNote = "Dew closed while sending it, so it may have arrived. Dew won't send it again."
+        }
       }
     }
   }

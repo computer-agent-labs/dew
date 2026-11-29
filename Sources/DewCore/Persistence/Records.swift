@@ -194,6 +194,33 @@ public struct AgentThreadRecord: Codable, Sendable, Equatable, FetchableRecord, 
   public var titleSource: String? = nil
   /// `AgentThread.usedAt` (`v20-agent-thread-used-at`).
   public var usedAt: Date? = nil
+  /// `AgentThread.executionMacName`, `sourceIsPrivate`, `isRemote` (`v24-agent-thread-sync`).
+  public var executionMacName: String? = nil
+  public var sourceIsPrivate: Bool? = nil
+  public var remote: Bool? = nil
+  /// `AgentThread.leadID` (`v27-agent-thread-lead`).
+  public var leadId: String? = nil
+}
+
+/// An event in an outside agent's thread (`AgentThreadEvent`), oldest first per thread (`createdAt`, `id`). Goes with
+/// its thread (`ON DELETE CASCADE`).
+public struct AgentThreadEventRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "agentThreadEvent"
+  public var id: String
+  public var threadId: String
+  /// `AgentThreadEvent.Kind`, `Author`.
+  public var kind: String
+  public var author: String
+  public var text: String
+  public var requestId: String?
+  public var createdAt: Date
+  public var claimedAt: Date?
+  /// `AgentThreadEvent.Delivery`.
+  public var delivery: String?
+  public var deliveryNote: String?
+  public var fromMac: String?
+  /// `AgentThreadEvent.dispatchedAt` (`v24-agent-thread-sync`).
+  public var dispatchedAt: Date? = nil
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.
@@ -210,7 +237,18 @@ public enum SettingKey {
   public static let globalPinnedExtensionIds = "globalPinnedExtensionIds"
   /// `BrowserLibrary.tweaksOff`.
   public static let tweaksOff = "tweaksOff"
-  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff]
+  /// `BrowserLibrary.retiredAgentThreads`: agents' threads deleted or turned private, by id, with when (seconds), and
+  /// which were turned private (`privatelyRetiredAgentThreads`): `RetiredAgentThreadsSetting`.
+  public static let retiredAgentThreads = "retiredAgentThreads"
+  public static let all = [defaultProfileId, linkPreviewMode, globalPinnedExtensionIds, tweaksOff, retiredAgentThreads]
+}
+
+/// The setting `SettingKey.retiredAgentThreads` holds.
+struct RetiredAgentThreadsSetting: Codable, Sendable {
+  /// By id, when (seconds).
+  var at: [String: Double]
+  /// Those taken back because their source turned private.
+  var sourcePrivate: [String]?
 }
 
 public struct AppStateRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -387,6 +425,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteBookmarkIds: [String] = []
   public var upsertAgentThreads: [AgentThreadRecord] = []
   public var deleteAgentThreadIds: [String] = []
+  public var upsertAgentThreadEvents: [AgentThreadEventRecord] = []
+  public var deleteAgentThreadEventIds: [String] = []
   public var settings: [SettingRecord] = []
   public var appState: [AppStateRecord] = []
   /// When non-nil, replaces every row the library holds besides the workspaces' (`ModelChangeLog.touchLibrary`).
@@ -437,6 +477,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
     for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
+    for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds {
       _ = try AgentThreadRecord.deleteOne(db, key: id)
       // Its run's journal goes with it (`DewAgentRunJournal`).
@@ -454,6 +495,8 @@ public struct ChangeBatch: Sendable, Equatable {
     for tweak in upsertTweaks { try tweak.upsert(db) }
     for bookmark in upsertBookmarks { try bookmark.upsert(db) }
     for thread in upsertAgentThreads { try thread.upsert(db) }
+    // After their threads: an event's thread row is there first.
+    for event in upsertAgentThreadEvents { try event.upsert(db) }
     for setting in settings { try setting.upsert(db) }
     for s in appState { try s.upsert(db) }
     try libraryRows?.replace(db)
@@ -465,6 +508,9 @@ public struct ChangeBatch: Sendable, Equatable {
 public enum AppStateKey {
   public static let currentWorkspaceId = "currentWorkspaceId"
   public static let legacyImportMarker = "legacyImport.sourceStoreUUID"
+  /// Set once a SigmaOS import read every login store it found (`LegacyImportFlow.importCookies`): "Bring it over"
+  /// then doesn't run the data half again for the logins (`DewBackend.sigmaOSLoginsImported`).
+  public static let legacyLoginsMarker = "legacyImport.loginsRead"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
   /// Set once this Mac's data has been put right for the Locked section (`BrowserActions.repairLockedSections`).
   public static let didMigrateLockedSection = "didMigrateLockedSection"
