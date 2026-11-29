@@ -209,10 +209,22 @@ final class E2EScreenSampler: @unchecked Sendable {
   /// The mean colour of `part` (window coordinates) in a capture of `rect` (a sample's `image`): two regions read from
   /// one frame.
   static func mean(of image: CGImage, part: NSRect, of rect: NSRect, at time: TimeInterval) -> Sample? {
+    crop(image, part: part, of: rect).flatMap { mean(of: $0, at: time) }
+  }
+
+  /// `part` (window coordinates) of a capture of `rect`: a region read from a bigger frame (a window stream's).
+  static func crop(_ image: CGImage, part: NSRect, of rect: NSRect) -> CGImage? {
     let sx = CGFloat(image.width) / rect.width, sy = CGFloat(image.height) / rect.height
     let crop = CGRect(x: (part.minX - rect.minX) * sx, y: (rect.maxY - part.maxY) * sy, width: part.width * sx, height: part.height * sy)
-    guard let cropped = image.cropping(to: crop.integral) else { return nil }
-    return mean(of: cropped, at: time)
+    return image.cropping(to: crop.integral)
+  }
+
+  /// A sample of `part` read from a capture of `rect`, as this sampler takes them: its mean colour and, with `grid` > 0,
+  /// its cells (for frames recorded another way, a window stream's).
+  static func sample(of image: CGImage, part: NSRect, of rect: NSRect, at time: TimeInterval, grid: Int = 0) -> Sample? {
+    guard let cropped = crop(image, part: part, of: rect), var sample = mean(of: cropped, at: time) else { return nil }
+    if grid > 0 { sample.cells = cells(of: cropped, side: grid) }
+    return sample
   }
 
   /// The cells (as `Sample.cellDistance(to:skipping:)` numbers them) of a `grid` × `grid` capture of `rect` that `part`
