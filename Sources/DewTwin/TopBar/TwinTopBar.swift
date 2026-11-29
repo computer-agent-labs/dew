@@ -956,7 +956,11 @@ final class TwinTopBar: NSView {
     let homeBefore = buttonsHome
     // Set (once) by `sidebarRowFolds` while the side title's width can fold the row; taken off otherwise.
     if !(onRight && inline && geometry.sideCard != nil), sidePill?.onTitleWidthChange != nil { sidePill?.onTitleWidthChange = nil }
-    moveSidebarButtons(to: !onRight ? .left : inline ? .inline : .sidebar)
+    let home: ButtonsHome = !onRight ? .left : inline ? .inline : .sidebar
+    // Moved to another band, they take its look as they're moved in (AppKit works out a view's appearance again as it
+    // joins its new superview), before the ink below: on the move's curve too, or the toggle and Lazy Search switched
+    // colour at once.
+    if home != buttonsHome { fadesSidebarButtons(motion) { moveSidebarButtons(to: home) } } else { moveSidebarButtons(to: home) }
     // Back from the band beside the page (a right sidebar shown again): they slide to the column's head, so the segment
     // they land in is there at once. Fading in from clear, it hid them on the way: the toggle and Lazy Search went from
     // the band and came back in the sidebar a frame or two later.
