@@ -100,7 +100,8 @@ struct SideCardHost: NSViewRepresentable {
   func updateNSView(_ view: SideCardHostView, context: Context) {
     let wasAway = view.phase == .hidden
     view.clip(toWidth: slideWidth)
-    view.update(shown: shown, transaction: context.transaction, windowWidth: slideWidth, restCard: place?.card, edgeGap: edgeGap)
+    let shifted = view.update(shown: shown, transaction: context.transaction, windowWidth: slideWidth, restCard: place?.card,
+                              edgeGap: edgeGap)
     // The hosted card watches the app's state itself: its root is given again, once per update, only for where it rests
     // (`SideCardPlace`, which follows the window's size: a live resize's step gives it again) and the environment values
     // it draws with. Handed over through an observable written in the root's transaction instead, the hosted card was
@@ -111,11 +112,17 @@ struct SideCardHost: NSViewRepresentable {
     var moved = false
     if given != view.given, view.phase != .hidden || keptSide.kept {
       // A card on screen moves to a new place with the root's animation (a focus-mode toggle's curve moves it too;
-      // `SideCardHostContent` applies it); one coming from away is at its place at once.
-      let moves = given.place != view.given.place && !wasAway && !context.transaction.disablesAnimations
-      moved = moves && context.transaction.animation != nil
+      // `SideCardHostContent` applies it); one coming from away is at its place at once. One shifted sideways beside
+      // the main card (`SideCardHostView.shift`) is at its new place at once too, laid out now, in this pass: its
+      // translation, set in this pass, shows it where it was. Either way it moves on screen: its shadow waits (below).
+      let moves = given.place != view.given.place && !wasAway && !context.transaction.disablesAnimations && !shifted
+      moved = (moves || shifted) && context.transaction.animation != nil
       view.given = given
       view.hosting.rootView = root(given, animation: moves ? context.transaction.animation : nil)
+      if shifted {
+        view.hosting.needsLayout = true
+        view.hosting.layoutSubtreeIfNeeded()
+      }
     }
     // The shadow's layers follow the card's place while it's on screen (two frames and a mask path; not while it leaves
     // or is away, unseen then).
@@ -388,6 +395,10 @@ final class SideCardHostView: NSView {
   /// sublayers.
   private let clipView = NSView()
   private var clipWidth: CGFloat = .infinity
+  /// Shown, moving to a new place beside the main card as it moves (`shift`): the translation follows its edge.
+  private var shifting = false
+  /// How far the clip reaches past `clipWidth` meanwhile: the translation, so the cut moves with the card.
+  private var clipShift: CGFloat = 0
   /// What its root was last given (`SideCardHost.Given`): what `updateNSView` compares with.
   var given: SideCardHost.Given
   /// The card's levitation shadow, under it: shown only while it rests (faded in as it lands).
@@ -422,7 +433,7 @@ final class SideCardHostView: NSView {
 
   override func layout() {
     super.layout()
-    clipView.frame = CGRect(x: 0, y: 0, width: min(clipWidth, bounds.width), height: bounds.height)
+    placeClip()
     // The whole window's size, whatever the clip: the card is laid out in window coordinates.
     hosting.frame = CGRect(origin: .zero, size: bounds.size)
     shadowView.frame = CGRect(origin: .zero, size: bounds.size)
@@ -435,9 +446,19 @@ final class SideCardHostView: NSView {
     needsLayout = true
   }
 
+  private func placeClip() {
+    let width = max(0, min(clipWidth + clipShift, bounds.width))
+    guard clipView.frame != CGRect(x: 0, y: 0, width: width, height: bounds.height) else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    clipView.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+    CATransaction.commit()
+  }
+
   /// Out of the window: a slide under way ends where it was going (its timeout can't, holding this view weakly).
   func dismantle() {
     generation &+= 1
+    shifting = false
     if motion.phase == .leaving || motion.phase == .entering {
       let shown = motion.phase == .entering
       slideTranslation = shown ? 0 : away
@@ -476,20 +497,24 @@ final class SideCardHostView: NSView {
   private var away: CGFloat { max(0, windowWidth - (restCard?.minX ?? windowWidth)) }
 
   /// Shows the card (sliding in from past the window's right edge, following the main card's edge as SwiftUI moves it)
-  /// or hides it (sliding out the same way) when SwiftUI animates this change; else at once.
+  /// or hides it (sliding out the same way) when SwiftUI animates this change; else at once. Shown, a new place beside
+  /// the main card shifts it the same way (`shift`): true then, and the caller lays the card out at its new place now.
+  @discardableResult
   func update(shown: Bool, transaction: Transaction, windowWidth: CGFloat, restCard: CGRect?, edgeGap: CGFloat,
-              initial: Bool = false) {
+              initial: Bool = false) -> Bool {
+    let wasResting = self.restCard
     self.restCard = restCard
     self.edgeGap = edgeGap
     self.windowWidth = windowWidth
-    guard let layer = clipView.layer else { return }
+    guard let layer = clipView.layer else { return false }
     let showing = motion.phase == .entering || motion.phase == .shown
     guard initial || shown != showing else {
       // Past the edge (hidden, a window or panel resized): keep it just past it.
       if motion.phase == .hidden { setTranslation(layer, away) }
-      return
+      return motion.phase == .shown && shift(from: wasResting, transaction: transaction)
     }
     generation &+= 1
+    endShift(at: nil)
     if !initial, transaction.animation != nil, AnimationPolicy.app.enabled, restCard != nil {
       // From past the edge (where a hidden card is kept) or from where a slide out has got to: on from there.
       motion.phase = shown ? .entering : .leaving
@@ -506,10 +531,66 @@ final class SideCardHostView: NSView {
     } else {
       finish(shown: shown)
     }
+    return false
   }
 
-  /// The main card's right edge moved: while sliding, the card's left edge goes to it plus the gutter.
+  /// A docked sidebar on the right shown or hidden with the card on screen moves the main card's right edge, and the
+  /// card's place with it (sideways, same size). Moved by SwiftUI in this host, on the root's animation, the card ran
+  /// on a clock of its own: it set off a frame or more after the main card (which moves in the root), overlapping it
+  /// or leaving a hole beside it, over and over with the shortcut held. So, as for a slide: it's laid out at its new
+  /// place at once and its translation, in this pass, puts it back where it was; then it follows the main card's edge
+  /// in the same transaction (`follow`), to 0. Another kind of new place (a resize, focus mode) ends a shift at once.
+  /// True when this new place is taken by a shift.
+  private func shift(from was: CGRect?, transaction: Transaction) -> Bool {
+    guard let was, let rest = restCard, let layer = clipView.layer, rest != was else { return false }
+    guard rest.size == was.size, rest.minY == was.minY, transaction.animation != nil, !transaction.disablesAnimations,
+          AnimationPolicy.app.enabled else {
+      endShift(at: 0)
+      return false
+    }
+    // Where it shows now (the translation set last: a shift under way, the shortcut held), from its new place.
+    let now = (layer.value(forKeyPath: Self.keyPath) as? NSNumber).map { CGFloat($0.doubleValue) } ?? 0
+    shifting = true
+    move(was.minX + now - rest.minX)
+    generation &+= 1
+    // Should the main card's edge not move (nothing to follow), the card lands where it's going.
+    let generation = self.generation
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(Motion.duration(Self.followTimeout)))
+      guard let self, self.generation == generation, self.shifting else { return }
+      self.endShift(at: 0)
+    }
+    return true
+  }
+
+  /// The shift's translation `x` now, the clip moving with the card.
+  private func move(_ x: CGFloat) {
+    guard let layer = clipView.layer else { return }
+    setTranslation(layer, x)
+    clipShift = x
+    placeClip()
+    // The main card's shadow cut-out moves with it (`ShellCardShadows`).
+    motion.onSlideChange?()
+  }
+
+  /// No more shifting: the card at `x` (0: where it rests; nil: as the caller sets it).
+  private func endShift(at x: CGFloat?) {
+    guard shifting else { return }
+    shifting = false
+    clipShift = 0
+    if let x, let layer = clipView.layer {
+      setTranslation(layer, x)
+      motion.onSlideChange?()
+    }
+    placeClip()
+  }
+
+  /// The main card's right edge moved: while sliding, the card's left edge goes to it plus the gutter; shifting, the
+  /// same, to its new place (it keeps following to the end, a spring's overshoot included).
   func follow(mainEdge: CGFloat) {
+    if shifting, motion.phase == .shown, let restCard {
+      return move(mainEdge + edgeGap - restCard.minX)
+    }
     let phase = motion.phase
     guard phase == .entering || phase == .leaving, let restCard, let layer = clipView.layer else { return }
     let x = min(max(mainEdge + edgeGap - restCard.minX, 0), away)
@@ -521,6 +602,7 @@ final class SideCardHostView: NSView {
 
   private func finish(shown: Bool) {
     guard let layer = clipView.layer else { return }
+    endShift(at: nil)
     let landing = shown && motion.phase == .entering
     setTranslation(layer, shown ? 0 : away)
     motion.phase = shown ? .shown : .hidden

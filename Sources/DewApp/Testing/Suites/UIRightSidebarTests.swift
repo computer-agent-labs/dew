@@ -114,6 +114,42 @@ extension UISuites {
       ctx.expect(mainCard.maxX < sideCard.minX, "the side page is right of the main page",
                  "main \(NSStringFromRect(mainCard)), side \(NSStringFromRect(sideCard))")
       ctx.expect(sideCard.maxX <= width - sidebarWidth + 0.5, "the side card ends where the column starts", NSStringFromRect(sideCard))
+      // The sidebar hidden and shown again with the side page up: the side card moves with the main card's edge, the
+      // gutter between them the same at every pass of the main thread (moved by SwiftUI in a host of its own, it set off
+      // a frame or more after the main card: overlapping it closing, leaving a hole opening). Where each view is, as
+      // set this pass (frames and translations, not what Core Animation still shows).
+      @MainActor func setX(_ view: NSView) -> CGFloat {
+        var x = view.convert(view.bounds, to: nil).minX
+        var up = view.superview
+        while let v = up {
+          x += v.layer?.sublayerTransform.m41 ?? 0
+          up = v.superview
+        }
+        return x
+      }
+      let restGap = sideCard.minX - mainCard.maxX
+      final class Worst { var off: CGFloat = 0, at = "", passes = 0 }
+      let worst = Worst()
+      let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
+        MainActor.assumeIsolated {
+          guard let main = browser.view.superview, let side = sideBrowser.view.superview, side.window === w else { return }
+          worst.passes += 1
+          let gap = setX(side) - main.convert(main.bounds, to: nil).maxX
+          if abs(gap - restGap) > worst.off {
+            worst.off = abs(gap - restGap)
+            worst.at = String(format: "gap %.1f (at rest %.1f), sidebar %@", gap, restGap, layout.showLeftPanel ? "shown" : "hidden")
+          }
+        }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
+      for _ in 0..<2 {
+        withAppAnimation(.fastSnap) { layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
+        await ctx.sleep(0.6)
+      }
+      CFRunLoopRemoveObserver(CFRunLoopGetMain(), watch, .commonModes)
+      ctx.expect(layout.showLeftPanel && layout.sidebarVisible, "the sidebar is back")
+      ctx.expect(worst.off <= 1.5, "the side card keeps its gutter beside the main card as the sidebar hides and shows",
+                 "\(worst.passes) passes, worst \(worst.at)")
       // The sidebar's buttons still head its column, the toggle on the outer edge (what's under the pointer there logged).
       if let toggle = E2EViewFrames.frame("topbar.sidebarToggle", in: w), let content = w.contentView {
         let hit = content.superview?.hitTest(NSPoint(x: toggle.midX, y: toggle.midY))
