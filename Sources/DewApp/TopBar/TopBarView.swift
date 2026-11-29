@@ -369,11 +369,12 @@ struct TopBarLeftSegment: View {
   private func row(_ items: [ButtonLayout.Item], editing: Bool) -> some View {
     let folds = (width ?? .infinity) >= Metrics.sidebarMinWidth
     return ViewThatFits(in: .horizontal) {
-      ForEach(ButtonFold.variants(items)) { fold in
+      ForEach(ButtonFold.variants(items, dewAgentWords: true)) { fold in
         HStack(spacing: 5) {
           ForEach(fold.shown, id: \.self) { item in
             rowButton(item)
               .editableButton(item, in: .sidebar, app: app, id: "sidebar.\(item.id)", enabled: editable)
+              .environment(\.dewAgentButtonCompact, fold.compactDewAgent)
           }
           if folds, !fold.folded.isEmpty {
             Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
@@ -399,11 +400,11 @@ struct TopBarLeftSegment: View {
     }
   }
 
-  /// One of the row's buttons: Lazy Search as it always was here, Ask Dew as the top bar draws it (its default place
-  /// since 2026-11-26), any other as `TopBarItemButton`.
+  /// One of the row's buttons: Lazy Search as it always was here, Ask Dew on its raised key (its default place since
+  /// 2026-11-26; its words since 2026-11-28), any other as `TopBarItemButton`.
   @ViewBuilder private func rowButton(_ item: ButtonLayout.Item) -> some View {
     if item == .builtIn(.dewAgent) {
-      TopBarDewAgentButton()
+      TopBarDewAgentButton(raised: true)
     } else if item == .builtIn(.lazySearch) {
       Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
         Image(systemName: "magnifyingglass")
@@ -461,29 +462,113 @@ private struct AtMostWidthLayout: Layout {
   }
 }
 
-/// Ask Dew, in the sidebar's row by default or in the top bar's cluster: the tour's anchor, its tooltips, and its glyph lit
-/// while the chat shows or the page is being reworded.
+/// Ask Dew, in the sidebar's row by default or in the top bar's cluster: the tour's anchor, its tooltips, and its lit
+/// look while the chat shows or the page is being reworded. In the sidebar's row (`raised`) it says "Ask Dew" on a
+/// raised glass key, next to Lazy Search (picked from real-app captures:
+/// words only"); where the row is too narrow for the words (`dewAgentButtonCompact`, the narrowest sidebar), its glyph on
+/// the same key. Among the top bar's buttons it's its glyph, as theirs are.
 struct TopBarDewAgentButton: View {
+  var raised = false
   @Environment(\.toolbarInk) private var ink
+  @Environment(\.dewAgentButtonCompact) private var compact
   @Environment(AppState.self) private var app
 
   var body: some View {
-    // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses).
-    // Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).
+    // `dew.sparkle.filled` in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); the
+    // words in Dew Agent's colour then. Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`).
     let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
-    Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
-      DewImage.symbol(dewAgentActive || rewording ? .dewAgentFilled : .dewAgent)
-        .pulsing(rewording, intensity: .strong)
-        .foregroundColor(dewAgentActive || rewording ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary)
+    let lit = dewAgentActive || rewording
+    let tint = lit ? ink?.accent(.dewAgent) ?? .dewAgent : ink?.icon ?? .secondary
+    let symbol = DewImage.symbol(lit ? .dewAgentFilled : .dewAgent).pulsing(rewording, intensity: .strong)
+    Group {
+      if raised {
+        Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+          Group {
+            if compact {
+              symbol.font(.system(size: Metrics.dewAgentKeyGlyphSize))
+            } else {
+              Text("Ask Dew").font(.system(size: 13, weight: .medium)).pulsing(rewording, intensity: .soft)
+            }
+          }
+          .foregroundColor(tint)
+        }
+        .buttonStyle(DewAgentKeyStyle(inset: compact ? Metrics.dewAgentKeyGlyphInset : Metrics.dewAgentKeyWordsInset))
+      } else {
+        Button { app.commandSystem?.env.run(.toggleAssistant) } label: {
+          symbol.foregroundColor(tint)
+        }
+        .buttonStyle(TopBarButtonStyle())
+        .hintAnchor(.dewAgentButton)
+      }
     }
-    .buttonStyle(TopBarButtonStyle())
-    .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
+    // On its key the words already say "Ask Dew": the tooltip invites a question instead (2026-11-29).
+    .dewToolTip(raised ? [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))]
+                : [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
     .accessibilityLabel("Ask Dew")
     .accessibilityIdentifier("topbar.dewAgent")
     .e2eFrame("topbar.dewAgent")
     .uiAnchor("topbar.dewAgent")
-    .hintAnchor(.dewAgentButton)
+  }
+}
+
+private struct DewAgentButtonCompactKey: EnvironmentKey { static let defaultValue = false }
+
+extension EnvironmentValues {
+  /// Ask Dew's key shows its glyph, not its words (`ButtonFold.compactDewAgent`).
+  var dewAgentButtonCompact: Bool {
+    get { self[DewAgentButtonCompactKey.self] }
+    set { self[DewAgentButtonCompactKey.self] = newValue }
+  }
+}
+
+/// Ask Dew's key in the sidebar's row: the page rows' raised key (recipe 3: the emboss plus `KeyEdge`'s
+/// bottom), glass at the frame's level (design rule G13: a control doesn't step up), its light full white in light (design rule G14: a neutral
+/// face), `Metrics.dewAgentKeyHeight` tall at radius 8, centred in the row's 28. Hovered, a light wash over it (Dew Agent's
+/// suggestion chips'); pressed, flat, the emboss and the key's side gone, springing back as a page row does. No 1.2×
+/// hover of the top bar's glyphs: a word grows past its key. Tips ring the key itself (`.hintAnchor` on it).
+// A raised key on a button, not only a selected row (design rule G14): picked for Ask Dew from
+// real-app captures beside the keycap and the plain words.
+private struct DewAgentKeyStyle: ButtonStyle {
+  let inset: CGFloat
+
+  func makeBody(configuration: Configuration) -> some View {
+    DewAgentKey(configuration: configuration, inset: inset)
+  }
+
+  private struct DewAgentKey: View {
+    let configuration: Configuration
+    let inset: CGFloat
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+      let pressed = configuration.isPressed
+      let dark = colorScheme == .dark
+      let radius = Metrics.dewAgentKeyCornerRadius
+      let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+      configuration.label
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, inset)
+        .frame(height: Metrics.dewAgentKeyHeight)
+        .background {
+          EmbossedCardBackground(cornerRadius: radius, stepsUp: false, embossed: !pressed, raisedKey: true, peak: dark ? nil : 1)
+            .overlay(shape.fill(Color.primary.opacity(hovering && !pressed ? (dark ? 0.08 : 0.05) : 0)))
+            .allowsHitTesting(false)
+        }
+        .contentShape(shape)
+        .hintAnchor(.dewAgentButton)
+        .frame(height: Metrics.topBarButtonHeight)
+        .contentShape(Rectangle())
+        .opacity(isEnabled ? 1 : StandardButtonStyle.disabledOpacity)
+        // Pointer action: none — the hover look
+        .onHover { hovering = $0 }
+        .animationWrapper(.easeInOut(duration: 0.1), value: hovering)
+        .animationWrapper(pressed ? .easeOut(duration: 0.06) : .spring(response: 0.22, dampingFraction: 0.82), value: pressed)
+        .dewButtonPointer(enabled: isEnabled)
+    }
   }
 }
 

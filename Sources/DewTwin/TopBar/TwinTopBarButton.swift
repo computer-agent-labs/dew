@@ -21,7 +21,87 @@ final class TwinTopBarButton: NSView {
   /// toward 1.1× and −4°, so the glyph swings between 1 and 1.2× and 0 and −8° once a second, for as long as it's on.
   var pulsing = false { didSet { if pulsing != oldValue { updatePulse() } } }
 
-  private func updatePulse() { TwinPulse.set(pulsing, on: glyph, intensity: .strong) }
+  private func updatePulse() {
+    // On its key: the words pulse softly (`.pulsing(rewording, intensity: .soft)`), the glyph as it does elsewhere.
+    if let keyLabel, !keyCompact {
+      TwinPulse.set(false, on: glyph)
+      keyLabel.wantsLayer = true
+      if let layer = keyLabel.layer { TwinPulse.set(pulsing, on: layer, intensity: .soft) }
+    } else {
+      if let layer = keyLabel?.layer { TwinPulse.set(false, on: layer) }
+      TwinPulse.set(pulsing, on: glyph, intensity: .strong)
+    }
+  }
+
+  // MARK: Ask Dew's raised key (TopBarView.swift's `DewAgentKeyStyle`)
+
+  /// The words it says on a raised glass key (Ask Dew in the sidebar's row, the pick 2026-11-28); nil: a glyph
+  /// as the top bar's others. Set once, by `makeKey`.
+  private(set) var keyTitle: String?
+  /// The key shows its glyph, not its words (`ButtonFold.compactDewAgent`: the row too narrow for them).
+  var keyCompact = false {
+    didSet {
+      guard keyCompact != oldValue, keyTitle != nil else { return }
+      keyLabel?.isHidden = keyCompact
+      content.isHidden = !keyCompact
+      updatePulse()
+      invalidateIntrinsicContentSize()
+      needsLayout = true
+    }
+  }
+  /// The key's glass (`EmbossedCardBackground(stepsUp: false, raisedKey: true)`): what Tips ring.
+  private var keyFace: TwinEmbossedCard?
+  private var keyLabel: TwinKeyLabel?
+  /// Pressed on its key: flat (`!pressed`) until the release.
+  private var keyPressed = false { didSet { if keyPressed != oldValue { updateKeyFace() } } }
+  /// What Tips point at: the key, or the button.
+  var hintTarget: NSView { keyFace ?? self }
+
+  /// Makes it `title` on a raised key (`DewAgentKeyStyle`): the glass under the words, 24 pt tall in its 28, radius 8, the
+  /// page rows' emboss and key's side, its light full white in light; no 1.2× hover (a light wash instead); pressed, flat.
+  // A raised key on a button (design rule G14): the pick for Ask Dew (2026-11-28).
+  func makeKey(title: String, app: AppState) {
+    guard keyTitle == nil else { return }
+    keyTitle = title
+    layer?.masksToBounds = false
+    let face = TwinEmbossedCard(app: app)
+    face.cornerRadius = Metrics.dewAgentKeyCornerRadius
+    face.stepsUp = false
+    face.raisedKey = true
+    addSubview(face)
+    keyFace = face
+    let label = TwinKeyLabel(labelWithString: title)
+    label.font = .systemFont(ofSize: 13, weight: .medium)
+    label.setAccessibilityElement(false)
+    addSubview(label)
+    keyLabel = label
+    // The glyph (shown compact) over the glass: a layer of this view's own sits under its subviews' otherwise.
+    content.zPosition = 3
+    content.isHidden = !keyCompact
+    label.isHidden = keyCompact
+    updateLook(animated: false)
+    invalidateIntrinsicContentSize()
+    needsLayout = true
+  }
+
+  /// Its width on its key showing its glyph (`compact`) or its words, whichever it shows now (what the row fits from).
+  func keyWidth(compact: Bool) -> CGFloat {
+    // The words' own width, as a SwiftUI `Text` takes it (a label's intrinsic width adds its cell's few points).
+    let words = keyLabel.map { ($0.stringValue as NSString).size(withAttributes: [.font: $0.font ?? .systemFont(ofSize: 13, weight: .medium)]).width } ?? 0
+    let inner = compact ? glyphSize.width : words
+    return inner + 2 * (compact ? Metrics.dewAgentKeyGlyphInset : Metrics.dewAgentKeyWordsInset)
+  }
+
+  private func updateKeyFace() {
+    guard let keyFace else { return }
+    keyFace.embossed = !keyPressed
+    keyFace.washColor = hovering && !keyPressed ? NSColor(name: nil) { ColorMath.isDark($0) ? .white.withAlphaComponent(0.08) : .black.withAlphaComponent(0.05) } : nil
+  }
+
+  /// The words' own label: draws them, takes no clicks (the button does).
+  private final class TwinKeyLabel: TwinLabel {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
 
   /// A button, not the title bar under it (today's top bar is a hosting view over `TopBarChromeNSView`, neither of which
   /// moves the window). Two quick presses are the button's too (`TwinTitlebarClickClaim`), not the title bar's
@@ -48,7 +128,18 @@ final class TwinTopBarButton: NSView {
   func setEditScale(_ scale: CGFloat, animation: Animation?) {
     guard scale != editScale else { return }
     editScale = scale
+    // A key shrinks whole, its glass with its words or glyph (SwiftUI's `.scaleEffect` on the item), about its middle.
+    if keyTitle != nil { scaleKey(animation: animation); return }
     TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: animation)
+  }
+
+  /// The key at `editScale` about its middle (the layer's anchor is its corner, as `TwinLocalProjects`' press).
+  private func scaleKey(animation: Animation?) {
+    guard let layer else { return }
+    let c = CGPoint(x: bounds.midX, y: bounds.midY)
+    let t = CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-c.x, -c.y, 0), CATransform3DMakeScale(editScale, editScale, 1)),
+                                CATransform3DMakeTranslation(c.x, c.y, 0))
+    TwinLayerMotion.replace(layer, "sublayerTransform", to: NSValue(caTransform3D: t), animation: animation)
   }
 
   // Pointer action: button-right-click
@@ -118,8 +209,10 @@ final class TwinTopBarButton: NSView {
     if moved { needsLayout = true }
   }
 
-  /// Its width: the glyph's plus 5 pt on each side, at most 35 pt.
+  /// Its width: the glyph's plus 5 pt on each side, at most 35 pt; on its key, the words' (or the glyph's) and the key's
+  /// inset each side, as wide as that is.
   override var intrinsicContentSize: NSSize {
+    if keyTitle != nil { return NSSize(width: keyWidth(compact: keyCompact), height: Metrics.topBarButtonHeight) }
     let width = min(Metrics.topBarButtonMaxWidth, glyphSize.width + 10)
     return NSSize(width: width, height: Metrics.topBarButtonHeight)
   }
@@ -144,6 +237,7 @@ final class TwinTopBarButton: NSView {
   /// The glyph, drawn in the ink resolved in this view's appearance (a layer's contents don't follow it by themselves).
   private func updateLook(animated: Bool) {
     let ink: NSColor = tint ?? (self.ink?.strong == true ? .labelColor : .secondaryLabelColor)
+    keyLabel?.textColor = ink
     // `TopBarItemButton`'s `IconGlyph(size: icon.isIconLike ? nil : 16)`: a glyph (a symbol, an emoji) at its own size, in
     // no box; an image in a 16 pt one. Its width is the button's ideal width, which decides what folds into the "…" (a
     // 20 pt box made each of the person's own commands 30 pt or more, not today's 23 or so: at 760 pt the twin folded one
@@ -165,7 +259,7 @@ final class TwinTopBarButton: NSView {
       alphaValue = isEnabled ? 1 : StandardButtonMetrics.disabledOpacity
       return
     }
-    if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
+    if let image = TwinSymbols.image(symbol, pointSize: keyTitle != nil ? Metrics.dewAgentKeyGlyphSize : Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // LayerSymbol (focus mode): today's mask under the ink, from the table.
       if let frame = showLayerSymbol(image, ink: ink, animated: animated) {
@@ -239,6 +333,15 @@ final class TwinTopBarButton: NSView {
 
   override func layout() {
     super.layout()
+    if let keyFace {
+      let face = CGRect(x: 0, y: (bounds.height - Metrics.dewAgentKeyHeight) / 2, width: bounds.width, height: Metrics.dewAgentKeyHeight)
+      keyFace.frame = face
+      if let keyLabel {
+        let size = keyLabel.intrinsicContentSize
+        keyLabel.frame = CGRect(x: face.midX - size.width / 2, y: face.midY - size.height / 2, width: size.width, height: size.height)
+      }
+      if editScale != 1 { scaleKey(animation: nil) }   // its middle moves when its width does (words, glyph)
+    }
     // Centred; it scales about its centre.
     let showsBar = progress != nil
     let size = CGSize(width: showsBar ? max(glyphSize.width, 25) : glyphSize.width, height: glyphSize.height + (showsBar ? 4 : 0))
@@ -319,15 +422,29 @@ final class TwinTopBarButton: NSView {
     TwinHoverMoves.watch(self, hovered: grown) { [weak self] in self?.setHovering(false) }
     // LayerSymbol's mask is drawn finer while the button is grown (`hoverScale`), at once.
     if layerSymbolFont != nil { updateLook(animated: false) }
+    // On its key: the wash, at once (no growing: a word grows past its key).
+    if keyTitle != nil {
+      updateKeyFace()
+      return
+    }
     let scale: CGFloat = grown ? 1.2 : 1
     TwinLayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
 
-  // Pointer action: none — a button
-  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button (its key goes flat while held)
+  override func mouseDown(with event: NSEvent) {
+    if keyTitle != nil, isEnabled { keyPressed = true }
+  }
+
+  // Pointer action: none — a button (its key goes flat while held, as `.buttonStyle`'s `isPressed`)
+  override func mouseDragged(with event: NSEvent) {
+    guard keyTitle != nil, isEnabled else { return }
+    keyPressed = bounds.contains(convert(event.locationInWindow, from: nil))
+  }
 
   // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
+    keyPressed = false
     guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     action?()
   }

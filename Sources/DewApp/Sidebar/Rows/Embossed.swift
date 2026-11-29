@@ -98,6 +98,13 @@ struct EmbossedCardBackground: View {
   /// On another card (the composer's agent squircle, in its box): over a frosted picture it draws its emboss alone, the
   /// card under it being its surface, never a second fill stacked on it.
   var onCard = false
+  /// Off while pressed: a raised key goes flat, the emboss with it (recipe 1's press, the page rows' `!pressed`).
+  var embossed = true
+  /// The raised key's bottom (`KeyEdge`, the foot in dark too) between the glass and the emboss, as the page rows draw it
+  /// (recipe 3): Ask Dew's key in the sidebar's row. Off: as before.
+  var raisedKey = false
+  /// The emboss's light (`embossed(peak:)`); nil: its own.
+  var peak: Double? = nil
   @Environment(Palette.self) private var palette
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.overFrostedPicture) private var overFrostedPicture
@@ -140,7 +147,8 @@ struct EmbossedCardBackground: View {
         shape.fill(Color.white.opacity(dark ? 0.06 : 0.42))
       }
     }
-    .embossed(cornerRadius: cornerRadius)
+    .keyEdge(raisedKey && embossed, cornerRadius: cornerRadius, darkFoot: true)
+    .embossed(embossed, cornerRadius: cornerRadius, peak: peak)
   }
 }
 

@@ -91,12 +91,14 @@ extension UISuites {
         ctx.expect(search.maxX <= width - Metrics.appMargin + 0.5, "\(Int(width)) pt: the row ends inside the sidebar",
                    "Lazy Search ends at \(search.maxX)")
         ctx.expect(abs(search.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: Lazy Search not squeezed", "\(search.width) pt")
-        // The sidebar button and Ask Dew (by Lazy Search) whole too.
+        // The sidebar button and Ask Dew (by Lazy Search) whole too: Ask Dew its words on its key at the
+        // usual width, its glyph on it where they don't fit (the narrowest sidebar), never squeezed between.
         let toggle = try ctx.unwrap(frame("topbar.sidebarToggle"), "the sidebar button")
         ctx.expect(abs(toggle.width - Metrics.topBarButtonMaxWidth) < 0.5, "\(Int(width)) pt: the sidebar button not squeezed", "\(toggle.width) pt")
         let dewAgent = try ctx.unwrap(frame("topbar.dewAgent"), "\(Int(width)) pt: Ask Dew in the row")
-        ctx.expect(abs(dewAgent.width - Metrics.topBarButtonMaxWidth) < 0.5 && dewAgent.maxX <= search.minX + 0.5,
-                   "\(Int(width)) pt: Ask Dew whole, before Lazy Search", "\(dewAgent)")
+        let words = width >= Metrics.sidebarDefaultWidth
+        ctx.expect((words ? dewAgent.width > 60 : dewAgent.width >= 26 && dewAgent.width <= Metrics.topBarButtonMaxWidth) && dewAgent.maxX <= search.minX + 0.5,
+                   "\(Int(width)) pt: Ask Dew whole (\(words ? "its words" : "its glyph") on its key), before Lazy Search", "\(dewAgent)")
       }
     }
 

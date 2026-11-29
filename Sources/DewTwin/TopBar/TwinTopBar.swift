@@ -84,7 +84,7 @@ final class TwinTopBar: NSView {
     // Today's `LayerSymbol(name:color:font: .system(size: Metrics.topBarSymbolSize))`: the ink under ImageRenderer's mask.
     focusMode.layerSymbolFont = "system16"
     dewAgent = TwinDewAgentButton.make(app: app)
-    sidebarDewAgent = TwinDewAgentButton.make(app: app)
+    sidebarDewAgent = TwinDewAgentButton.make(app: app, raised: true)
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     downloads.progressFrameID = "topbar.downloads.progress"
@@ -571,7 +571,7 @@ final class TwinTopBar: NSView {
     shownDewAgentInSidebar = shown.dewAgentInSidebar
     taggedDewAgentLive = live
     HintAnchors.tag(dewAgent, .dewAgentButton, when: !shownDewAgentInSidebar)
-    HintAnchors.tag(sidebarDewAgent, .dewAgentButton, when: shownDewAgentInSidebar && live)
+    HintAnchors.tag(sidebarDewAgent.hintTarget, .dewAgentButton, when: shownDewAgentInSidebar && live)
   }
 
   private func updateRows() {
@@ -1238,21 +1238,25 @@ extension ShellGeometry.Input {
   }
 }
 
-/// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default or in the top bar's buttons: Dew's
-/// sparkle, filled in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); its tooltips;
+/// Ask Dew (TopBarView.swift's `TopBarDewAgentButton`), in the sidebar's row by default ("Ask Dew" on a raised key,
+/// `make(raised:)`) or in the top bar's buttons: Dew's sparkle, filled in Dew Agent's colour while the chat shows or the page is being reworded (then it pulses); its tooltips;
 /// "Ask Dew" to VoiceOver. Hidden with Ask Dew off in Settings › AI (`BarButtons.applies`, the row's rule).
 @MainActor
 enum TwinDewAgentButton {
-  static func make(app: AppState) -> TwinTopBarButton {
+  /// `raised`: in the sidebar's row, "Ask Dew" on its raised key (`TopBarDewAgentButton(raised: true)`).
+  static func make(app: AppState, raised: Bool = false) -> TwinTopBarButton {
     let button = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
+    if raised { button.makeKey(title: "Ask Dew", app: app) }
     button.setAccessibilityLabel("Ask Dew")
     button.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     return button
   }
 
   static func toolTip(on button: TwinTopBarButton, app: AppState) -> TwinToolTip {
-    TwinToolTip(on: button, app: app) { [weak app] in
+    TwinToolTip(on: button, app: app) { [weak app, weak button] in
       guard let app else { return [] }
+      // On its key the words already say "Ask Dew": the tooltip invites a question instead (`TopBarDewAgentButton`).
+      if button?.keyTitle != nil { return [DewToolTip("Questions? Just ask Dew", shortcut: app.keycaps(.toggleAssistant))] }
       return [DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")]
     }
   }

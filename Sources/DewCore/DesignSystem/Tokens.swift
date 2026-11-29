@@ -32,6 +32,14 @@ public enum Metrics {
   public static let topBarButtonHeight: CGFloat = 28
   public static let topBarButtonCornerRadius: CGFloat = 5
   public static let topBarSymbolSize: CGFloat = 16
+  /// Ask Dew in the sidebar's row: "Ask Dew" on a raised glass key, 24 pt tall in the
+  /// row's 28, at the Lazy Search highlighted row's radius 8; 10 pt either side of the words, 7 either side of the glyph
+  /// it shows instead where the row is too narrow for them (the narrowest sidebar). Tips ring the key, not the 28 pt.
+  public static let dewAgentKeyHeight: CGFloat = 24
+  public static let dewAgentKeyCornerRadius: CGFloat = 8
+  public static let dewAgentKeyWordsInset: CGFloat = 10
+  public static let dewAgentKeyGlyphInset: CGFloat = 7
+  public static let dewAgentKeyGlyphSize: CGFloat = 15
   /// Custom stoplights: 12pt circles, spacing 7.
   public static let stoplightSize: CGFloat = 12
   public static let stoplightSpacing: CGFloat = 7

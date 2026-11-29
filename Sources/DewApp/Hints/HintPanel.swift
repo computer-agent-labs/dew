@@ -286,6 +286,15 @@ enum HintCardLayout {
     return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
   }
 
+  /// Ask Dew's card with AI off while Ask Dew lives in the sidebar's row (its default place since 2026-11-26): under
+  /// the top bar at the page's near end, beside the row where its key comes once AI is on.
+  static func underSidebarRow(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {
+    let area = page.width >= body.width ? page : b
+    let x = max(min(area.minX + 16, b.maxX - body.width), b.minX)
+    let y = max(min(area.minY + Metrics.topBarButtonHeight + 28, b.maxY - body.height), b.minY)
+    return HintPlacement(card: CGRect(x: x, y: y, width: body.width, height: body.height))
+  }
+
   /// Ask Dew's card with AI off: under the top bar's far end, where Dew Agent's button comes once AI is on, so it doesn't
   /// jump across the window then.
   static func underTopBarEnd(body: CGSize, bounds b: CGRect, page: CGRect) -> HintPlacement {

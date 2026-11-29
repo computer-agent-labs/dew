@@ -638,7 +638,10 @@ final class HintPresenter {
         return HintCardLayout.centred(body: body, bounds: bounds, page: area).rounded()
       }
       if case .tour(let model) = content, model.step == .askDew, model.needsAI {
-        return HintCardLayout.underTopBarEnd(body: body, bounds: bounds, page: page).rounded()
+        // Beside where its button comes once AI is on: the sidebar's row (its default place), else the top bar's end.
+        let inRow = app?.preferences.buttonLayout.place(of: .dewAgent) == .sidebar
+        return (inRow ? HintCardLayout.underSidebarRow(body: body, bounds: bounds, page: page)
+                      : HintCardLayout.underTopBarEnd(body: body, bounds: bounds, page: page)).rounded()
       }
       return content.isTour ? HintCardLayout.centredLow(body: body, bounds: bounds, page: page).rounded() : nil
     }
@@ -658,7 +661,7 @@ final class HintPresenter {
                                             minTrailingX: minTrailingX, verticalTipInset: verticalTipInset)
       if HintLook.targetCue == .tint, !content.isTour {
         placement.target = frame
-        placement.targetRadius = Self.cornerRadius(of: id)
+        placement.targetRadius = Self.cornerRadius(of: id, frame: frame)
         // As much as a selected row has. Active page rows already carry selection tint: a light extra touch, never a
         // double slab.
         placement.plate = id == .activePageRow || id == .folderTarget ? 0.08 : 0.25
@@ -670,14 +673,14 @@ final class HintPresenter {
                                               prefers: preferredSide, tip: false, minTrailingX: minTrailingX,
                                               verticalTipInset: verticalTipInset)
         placement.target = frame.insetBy(dx: -m.ringOutset, dy: -m.ringOutset)
-        placement.targetRadius = Self.cornerRadius(of: id) + m.ringOutset
+        placement.targetRadius = Self.cornerRadius(of: id, frame: frame) + m.ringOutset
         return placement.rounded()
       }
       fallthrough
     case .line:
       // Over the page: Lazy Search's button is over the sidebar, so its card goes beside it, not under it.
       // Dew Agent's button is at the top bar's far end, with no room beside it: its card hangs under it, over the page.
-      return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id), bounds: bounds, page: page,
+      return HintCardLayout.apart(body: body, anchor: frame, radius: Self.cornerRadius(of: id, frame: frame), bounds: bounds, page: page,
                                   // (A tile of the open workspace row: under it, in the sidebar, so the line swerves
                                   // down to the card and doesn't run across the other tiles.)
                                   prefers: id == .dewAgentButton || id == .sidebarToggle || (id == .homeWorkspaceTile && Self.rowIsOn(in: window)) ? .vertical : .trailing,
@@ -758,9 +761,12 @@ final class HintPresenter {
   }
 
   /// The control's own corner radius: its ring is concentric with it.
-  private static func cornerRadius(of id: HintAnchorID) -> CGFloat {
+  /// Ask Dew's: its raised key's in the sidebar's row (the key is what's tagged, `dewAgentKeyHeight` tall), its glyph's 5
+  /// among the top bar's buttons.
+  private static func cornerRadius(of id: HintAnchorID, frame: CGRect) -> CGFloat {
     switch id {
-    case .lazySearchButton, .dewAgentButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
+    case .dewAgentButton: frame.height < Metrics.topBarButtonHeight - 1 ? Metrics.dewAgentKeyCornerRadius : Metrics.topBarButtonCornerRadius
+    case .lazySearchButton, .focusModeButton, .sidebarToggle: Metrics.topBarButtonCornerRadius
     case .tidyBroom, .clearButton: 7
     case .activePageRow, .playgroundPageRow, .folderTarget, .agentsNewChatButton, .workspaceRow, .homeWorkspaceTile: Metrics.tabRowCornerRadius
     case .sidebarParts, .nowPlayingCard: 12

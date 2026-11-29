@@ -725,13 +725,22 @@ final class TwinButtonCluster: NSView {
   // MARK: Fitting
 
   /// A view's width at rest: a button's whole 35 pt, a space's 24.
-  private func fullWidth(_ item: ButtonLayout.Item) -> CGFloat {
-    item.isSpace ? TwinSpaceSlot.barWidth : Metrics.topBarButtonMaxWidth
+  /// Ask Dew on its key (the sidebar's row): as wide as its words, or its glyph in a `compact` variant.
+  private func fullWidth(_ item: ButtonLayout.Item, compact: Bool = false) -> CGFloat {
+    if let key = keyButton(item) { return key.keyWidth(compact: compact) }
+    return item.isSpace ? TwinSpaceSlot.barWidth : Metrics.topBarButtonMaxWidth
+  }
+
+  /// The home button that's a raised key (Ask Dew in the sidebar's row), when `item` is one.
+  private func keyButton(_ item: ButtonLayout.Item) -> TwinTopBarButton? {
+    guard let button = homeView(item), button.keyTitle != nil else { return nil }
+    return button
   }
 
   /// Its ideal width, what `ViewThatFits` measures: a button's glyph and 5 pt each side (at most 35), a space's 24.
-  private func idealWidth(_ item: ButtonLayout.Item) -> CGFloat {
+  private func idealWidth(_ item: ButtonLayout.Item, compact: Bool = false) -> CGFloat {
     if item.isSpace { return TwinSpaceSlot.barWidth }
+    if let key = keyButton(item) { return key.keyWidth(compact: compact) }
     guard let button = views[item] as? TwinTopBarButton else { return Metrics.topBarButtonMaxWidth }
     return min(Metrics.topBarButtonMaxWidth, button.intrinsicContentSize.width)
   }
@@ -787,7 +796,7 @@ final class TwinButtonCluster: NSView {
     let groupParts: [[(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)]] = groups.map { group in
       var parts: [(item: ButtonLayout.Item?, least: CGFloat, most: CGFloat)] = []
       for (i, item) in group.enumerated() {
-        parts.append((item, idealWidth(item), fullWidth(item)))
+        parts.append((item, idealWidth(item, compact: fold.compactDewAgent), fullWidth(item, compact: fold.compactDewAgent)))
         if item == .builtIn(.downloads), i < group.count - 1 { parts.append((nil, 1, 1)) }
       }
       return parts
@@ -815,27 +824,29 @@ final class TwinButtonCluster: NSView {
   /// customizing an empty place is a button wide (44 pt) to drop onto.
   @discardableResult
   func fit(room: CGFloat) -> CGFloat {
-    let variants = ButtonFold.variants(state.items)
+    let variants = ButtonFold.variants(state.items, dewAgentWords: place == .sidebar)
     var chosen = variants.last ?? ButtonFold(shown: [], folded: [])
     var w: CGFloat
     if place == .topBar {
       let full = Metrics.topBarButtonMaxWidth
-      for variant in variants where width(variant, fullWidth, overflowWidth: full) <= room + 0.01 {
+      for variant in variants where width(variant, { self.fullWidth($0) }, overflowWidth: full) <= room + 0.01 {
         chosen = variant
         break
       }
-      w = width(chosen, fullWidth, overflowWidth: full)
+      w = width(chosen, { self.fullWidth($0) }, overflowWidth: full)
     } else {
       let overflowIdeal = min(Metrics.topBarButtonMaxWidth, overflow.intrinsicContentSize.width)
-      for variant in variants where width(variant, idealWidth, overflowWidth: overflowIdeal) <= room {
+      for variant in variants where width(variant, { self.idealWidth($0, compact: variant.compactDewAgent) }, overflowWidth: overflowIdeal) <= room {
         chosen = variant
         break
       }
       w = widths(chosen, proposal: room).total
     }
     if state.editing, state.items.isEmpty { w = max(w, 44) }
-    let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown } ?? true
+    let foldChanged = fitted.map { $0.fold.folded != chosen.folded || $0.fold.shown != chosen.shown || $0.fold.compactDewAgent != chosen.compactDewAgent } ?? true
     fitted = (chosen, w)
+    // Ask Dew's key: its words, or its glyph where they don't fit.
+    if let key = keyButton(.builtIn(.dewAgent)) { key.keyCompact = chosen.compactDewAgent }
     // Today's top bar shows its variant as a new view (`.id(fold.id)`, `.transition(.identity)`): another fold's buttons
     // are at their places at once, the one it replaces gone at once; within one fold (a download starting) they glide.
     // (Its `ViewThatFits` before kept every variant alive and unplaced, at ±2^44 pt, and one it switched to in an animated
@@ -872,7 +883,7 @@ final class TwinButtonCluster: NSView {
     let shownSet = Set(fold.shown)
     // Its width shared out as today's `HStack` does (`widths`).
     let sized = widths(fold, proposal: bounds.width)
-    func w(_ item: ButtonLayout.Item) -> CGFloat { sized.items[item] ?? idealWidth(item) }
+    func w(_ item: ButtonLayout.Item) -> CGFloat { sized.items[item] ?? idealWidth(item, compact: fold.compactDewAgent) }
     var x: CGFloat = 0
     let gap: CGFloat = place == .topBar ? 8 : 5
     downloadsDivider.isHidden = true

@@ -63,7 +63,7 @@ final class TwinPanelHeader: NSView {
   init(app: AppState) {
     self.app = app
     lights = TwinTrafficLights(app: app)
-    dewAgent = TwinDewAgentButton.make(app: app)
+    dewAgent = TwinDewAgentButton.make(app: app, raised: true)
     row = TwinButtonCluster(place: .sidebar, app: app, home: [.dewAgent: dewAgent, .lazySearch: lazySearch])
     row.editable = false
     super.init(frame: .zero)
@@ -162,7 +162,7 @@ final class TwinPanelHeader: NSView {
 
   /// Tips point at its Ask Dew while it shows and the row has it.
   private func tagDewAgent() {
-    HintAnchors.tag(dewAgent, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar)
+    HintAnchors.tag(dewAgent.hintTarget, .dewAgentButton, when: !isHiddenWhenOut && shown.dewAgentInSidebar)
   }
 
   override var isFlipped: Bool { true }

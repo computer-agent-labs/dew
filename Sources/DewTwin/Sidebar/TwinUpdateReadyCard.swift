@@ -13,7 +13,14 @@ final class TwinEmbossedCard: NSView {
   private var glass: NSView?
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
+  private let keyEdge = TwinKeyEdge()
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  /// Off while pressed: a raised key goes flat, the emboss with it (`EmbossedCardBackground.embossed`).
+  var embossed = true { didSet { if embossed != oldValue { needsLayout = true } } }
+  /// The raised key's bottom (`TwinKeyEdge`, the foot in dark too) between the glass and the emboss, as the page rows
+  /// draw it (`EmbossedCardBackground.raisedKey`: Ask Dew's key in the sidebar's row). Its light full white in light
+  /// then (design rule G14: a neutral face, `peak: dark ? nil : 1`).
+  var raisedKey = false { didSet { if raisedKey != oldValue { needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
@@ -64,7 +71,11 @@ final class TwinEmbossedCard: NSView {
     fill.wantsLayer = true
     for l in [chip, wash] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()] }
     layer?.addSublayer(emboss.shadow)
+    // The key's side over the emboss's shadow and under the face; its foot over the glass, under the wash and the light.
+    layer?.addSublayer(keyEdge.side)
     layer?.addSublayer(chip)
+    keyEdge.foot.zPosition = 1
+    layer?.addSublayer(keyEdge.foot)
     layer?.addSublayer(wash)
     layer?.addSublayer(emboss.light)
     // The wash goes over the glass (`EmbossedGlassCircle`: the accent's circle over `FrameGlass`): the glass is a subview,
@@ -170,7 +181,9 @@ final class TwinEmbossedCard: NSView {
     wash.frame = bounds
     wash.path = path
     wash.fillColor = washColor?.cgColor(in: appearance)
-    emboss.update(rect: bounds, cornerRadius: min(cornerRadius, bounds.height / 2), dark: dark, isOn: true, circle: isCircle)
+    let radius = min(cornerRadius, bounds.height / 2)
+    keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raisedKey && embossed, scale: window?.backingScaleFactor ?? 2, darkFoot: true)
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossed, circle: isCircle, peak: raisedKey && !dark ? 1 : nil)
   }
 
   override func viewDidChangeEffectiveAppearance() {
