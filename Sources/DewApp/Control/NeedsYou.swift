@@ -158,7 +158,7 @@ final class NeedsYou {
   /// Each window's card frames, in its window's top-left coordinates (`dew ui` input landing there is refused).
   @ObservationIgnored var cardFrames: [Host: [CGRect]] = [:]
 
-  /// Cards from outside the app's own asks: only the look renderer's stand-ins (E2E, `ui/needs-you look`), set by
+  /// Cards from outside the app's own asks: only the look renderer's stand-ins (E2E, the `needs-you-look` suite), set by
   /// `Testing` and cleared after it. Nil in use: no stand-in lives here.
   var testingSource: (any NeedsYouCardSource)?
 
