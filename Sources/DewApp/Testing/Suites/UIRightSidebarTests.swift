@@ -132,8 +132,7 @@ extension UISuites {
         return x
       }
       let restGap = sideCard.minX - mainCard.maxX
-      final class Worst { var off: CGFloat = 0, at = "", passes = 0 }
-      let worst = Worst()
+      let worst = RightSidebarGutterTally()
       let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, true, 0) { _, _ in
         MainActor.assumeIsolated {
           guard let main = browser.view.superview, let side = sideBrowser.view.superview, side.window === w else { return }
@@ -275,4 +274,11 @@ extension UISuites {
       }
     }
   }
+}
+
+/// The side card's gutter as the sidebar hides and shows (`addRightSidebarTests`): the worst pass off its gutter at rest.
+@MainActor private final class RightSidebarGutterTally {
+  var off: CGFloat = 0
+  var at = ""
+  var passes = 0
 }
