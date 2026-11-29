@@ -19,12 +19,23 @@ extension AppState {
   /// (`PageCards`) and whenever the displayed pages do.
   func fitSideCard() {
     if let declined = sideCardFitDeclined, PageCards.existingPresenter(for: declined)?.current == nil { sideCardFitDeclined = nil }
+    // The side page held at its size before the panel moves for its cards (a page that became the side page with one up).
+    if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
     rightPanel.setTemporaryWidth(sideCardNeed())
+  }
+
+  /// `tabID` is this window's side page and its cards grow the right panel (or keep it grown): its page keeps its size
+  /// meanwhile (`PageCards`), as `setTemporaryWidth` will grow it (wider than the person's width).
+  func sideCardGrows(for tabID: UUID) -> Bool {
+    guard displayedSecondaryTab?.id == tabID, let need = sideCardNeed() else { return false }
+    return need > min(rightPanel.savedWidth, rightPanel.maxWidth)
   }
 
   /// The person dragged the divider while the panel was grown for the side page's cards.
   func sideCardFitDropped() {
     sideCardFitDeclined = displayedSecondaryTab?.id
+    // Its page lays out at the person's width again, no longer held for the grow.
+    if let side = displayedSecondaryTab { PageCards.holdPage(side.id, app: self) }
   }
 
   /// The panel width the side page's widest card needs (nil: none to grow for).

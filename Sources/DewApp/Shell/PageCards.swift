@@ -72,16 +72,9 @@ enum PageCards {
     if presenter.current != nil { for entry in layers[tabID] ?? [] { entry.view?.focusCardField() } }
     // The page under a card stops hovering, wherever it is (shown or not: it keeps that until its last card goes).
     guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
-    // A side page's card wider than its pane grows the right panel for now; its last card gone, it goes back.
-    // A page blocked on its alert, confirm or prompt keeps its size while its pane grows for the card and gives back.
-    if let tab = app.library.tab(withID: tabID), let browser = app.runtime.browser(for: tab),
-       let container = browser.view.superview as? BrowserContainerView {
-      let blocked = presenter.stack.contains { if case .jsDialog = $0 { return true } else { return false } }
-      // The colour the page's view shows where the page hasn't drawn: Chromium's host view's (the canvas the page last
-      // reported), WebKit's under-page background.
-      let fill = browser.pageEngine == .webkit ? browser.state.pageBackgroundColor?.nsColor.cgColor : browser.view.layer?.backgroundColor
-      container.keepPageSize(of: browser.view, fill: blocked ? fill ?? NSColor.white.cgColor : nil)
-    }
+    // A side page's card wider than its pane grows the right panel for now; its last card gone, it goes back. Its page
+    // keeps its size meanwhile (`holdPage`).
+    holdPage(tabID, app: app)
     for window in app.allWindows where window.displayedSecondaryTab?.id == tabID { window.fitSideCard() }
     if let tab = app.library.tab(withID: tabID), let browser = app.runtime.browser(for: tab) {
       let shownIn = app.allWindows.first { [$0.displayedPrimaryTab, $0.displayedSecondaryTab].contains { $0 === tab } }
@@ -286,6 +279,22 @@ enum PageCards {
       if case .popup(let handle, _) = modal { app.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
     }
     forget(tab.id)
+  }
+
+  /// A page under a card keeps its size while its pane grows for the card and gives back: one blocked on its alert,
+  /// confirm or prompt, which can't lay out till it's answered, and any side page whose cards grow the panel (a site's
+  /// question, a pop-up), which would otherwise lay out again under its card and move what the person was clicking.
+  /// Worked out as its cards change, and wherever the side panel is fitted to them (`AppState.fitSideCard`: a page that
+  /// becomes the side page with a question waiting, the divider dragged while grown).
+  static func holdPage(_ tabID: UUID, app: AppState) {
+    guard let tab = app.library.tab(withID: tabID), let browser = app.runtime.browser(for: tab),
+          let container = browser.view.superview as? BrowserContainerView else { return }
+    let holds = existingPresenter(for: tabID)?.stack.contains { if case .jsDialog = $0 { return true } else { return false } } == true
+      || app.allWindows.contains { $0.sideCardGrows(for: tabID) }
+    // The colour the page's view shows where the page hasn't drawn: Chromium's host view's (the canvas the page last
+    // reported), WebKit's under-page background.
+    let fill = browser.pageEngine == .webkit ? browser.state.pageBackgroundColor?.nsColor.cgColor : browser.view.layer?.backgroundColor
+    container.keepPageSize(of: browser.view, fill: holds ? fill ?? NSColor.white.cgColor : nil)
   }
 
   private static func forget(_ tabID: UUID) {

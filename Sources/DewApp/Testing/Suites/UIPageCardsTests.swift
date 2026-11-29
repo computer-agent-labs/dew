@@ -442,6 +442,9 @@ extension UISuites {
       // The panel grows for the card as laid out, widened to keep its title on one line, up to 460 pt.
       try await ctx.step("a site's question whose title needs more than 300 pt grows it to the card as laid out, up to 460 pt, the usual margin each side; answered, the person's width is back") {
         let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
+        let pageWidth = side.view.frame.width
+        @MainActor func rightGap() -> CGFloat { container.convert(container.bounds, to: nil).maxX - side.view.convert(side.view.bounds, to: nil).maxX }
+        let gapBefore = rightGap()
         let request = MockPermissionRequest.make(origin: URL(string: "https://appointments.northbay-dental-clinic.example.com"), kinds: [.geolocation])
         let modal = ModalPresenter.Modal.permission(request, tabTitle: nil)
         let list = PageCards.presenter(for: sideTab.id)
@@ -469,9 +472,35 @@ extension UISuites {
         ctx.expect(paneFrame.insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the grown pane", "card \(card), pane \(paneFrame)")
         ctx.expect(abs(paneFrame.width - card.width - 2 * PopupCardMetrics.margin) <= 1.5, "the usual margin each side",
                    "pane \(paneFrame.width), card \(card.width)")
+        // The page under it keeps its size, held to the pane's right, as under an alert: it doesn't lay out again under the
+        // card and move what the person was clicking.
+        ctx.expect(abs(side.view.frame.width - pageWidth) < 0.5, "the page under it keeps its size", "\(side.view.frame.width) vs \(pageWidth)")
+        ctx.expect(abs(rightGap() - gapBefore) < 0.5, "held to the pane's right", "\(rightGap()) vs \(gapBefore)")
         ctx.capture(w, "grow-widened-side")
         list.remove(id: modal.id)
         try await ctx.waitUntil("answered, the person's width is back", timeout: 4) { atPersonsWidth() && app.rightPanel.temporaryWidth == nil }
+      }
+
+      // The hold is worked out wherever the panel is fitted to the side page's cards, not only as they change: a page
+      // shown as the side page with its question already up keeps its size too.
+      try await ctx.step("a side page shown again with its question already up: the panel grows for it and the page keeps its size") {
+        let pageWidth = side.view.frame.width
+        app.effects.setSplitScreen(open: false)
+        try await ctx.waitUntil("the side page is put away", timeout: 6) { !app.splitScreenShowsSideTab }
+        let request = MockPermissionRequest.make(origin: URL(string: "https://appointments.northbay-dental-clinic.example.com"), kinds: [.geolocation])
+        let modal = ModalPresenter.Modal.permission(request, tabTitle: nil)
+        let list = PageCards.presenter(for: sideTab.id)
+        list.present(modal, for: sideTab.id)
+        ctx.onCleanup { list.remove(id: modal.id) }
+        app.effects.setSplitScreen(open: true)
+        try await ctx.waitUntil("shown again, the panel grows for its card", timeout: 6) {
+          app.splitScreenShowsSideTab && side.view.window === w && app.rightPanel.temporaryWidth != nil
+        }
+        try await Task.sleep(for: .milliseconds(900))
+        ctx.expect(abs(side.view.frame.width - pageWidth) < 0.5, "the page keeps its size", "\(side.view.frame.width) vs \(pageWidth)")
+        list.remove(id: modal.id)
+        try await ctx.waitUntil("answered, the person's width is back", timeout: 4) { atPersonsWidth() && app.rightPanel.temporaryWidth == nil }
+        try await ctx.waitUntil("the side page at its pane's width again", timeout: 4) { pane().width < 200 }
       }
 
       // A page that leaves its pane while its alert is up and is answered elsewhere comes back to
@@ -521,15 +550,19 @@ extension UISuites {
           d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:))?.view.window === w
         }
         let popup = try ctx.unwrap(d.e2ePresentedPopupTabID().flatMap(d.e2eBrowser(tabID:)), "the pop-up")
-        // The page as wide as the pop-up asked, with the margins (unless the window's share for the side view stops it).
+        // The pane as wide as the pop-up asked, with the margins (unless the window's share for the side view stops it); the
+        // page under the pop-up keeps its size meanwhile, as under an alert, and doesn't lay out again under it.
+        let pageWidth = side.view.frame.width
+        let place = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's pane")
         let want = 500 + 2 * PopupCardMetrics.margin
         try await ctx.waitUntil("the panel grows for the pop-up", timeout: 4) {
-          abs(pane().width - want) < 1 || (pane().width < want && abs(app.rightPanel.width - app.rightPanel.maxWidth) < 0.5)
+          abs(place.currentPageSize.width - want) < 1 || (place.currentPageSize.width < want && abs(app.rightPanel.width - app.rightPanel.maxWidth) < 0.5)
         }
         await ctx.sleep(0.6)
         let shown = popup.view.convert(popup.view.bounds, to: nil)
-        ctx.expect(abs(shown.width - min(500, pane().width - 2 * PopupCardMetrics.margin)) <= 1, "the pop-up as wide as it asked",
-                   "\(shown.width) in a pane \(pane().width)")
+        ctx.expect(abs(shown.width - min(500, place.currentPageSize.width - 2 * PopupCardMetrics.margin)) <= 1, "the pop-up as wide as it asked",
+                   "\(shown.width) in a pane \(place.currentPageSize.width)")
+        ctx.expect(abs(side.view.frame.width - pageWidth) < 0.5, "the page under it keeps its size", "\(side.view.frame.width) vs \(pageWidth)")
         ctx.expectEqual(app.rightPanel.savedWidth, RightPanelState.minWidth, "the person's width is kept, not the grown one")
         ctx.capture(w, "grow-popup-side")
         app.cards.dismissAllInWindow(closingPopups: true)
