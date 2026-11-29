@@ -455,15 +455,21 @@ extension UISuites {
       }
       // The cheat sheet's own key (C: `toggleSideView`) and Ask Dew's own open and close, the same way.
       await rhythm("C") { _ in app.toggleSideView(.cheatSheet) }
-      // (Ask Dew where the build has it: `E2EDew.showAskDew`.)
+      // (Ask Dew in a build with Dew Agent: `E2EDew.showAskDew`.)
       if let askDew = E2EDew.showAskDew {
         await rhythm("Ask Dew") { opening in askDew(app, opening) }
+        // The Tips tour's close of Dew Agent (`HintSystem.closeDewAgentPanel`, what its "Start browsing" runs), the same way,
+        // with Ask Dew in the side card. In an animated transaction, on macOS 26, main lost 7 of 30 closes called this way.
+        let hints = try ctx.unwrap(app.hints, "the hint system")
+        await rhythm("Tips close") { opening in
+          if opening { askDew(app, true) } else { hints.closeDewAgentPanel(in: app) }
+        }
       }
       app.rightPanel.sideViewType = .home
       if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
       _ = await poll(1.5) { sideHost.phase == .hidden }
       ctx.log("every half second: \(lost.count) of \(presses) presses left the window as it was")
-      ctx.expect(lost.isEmpty, "⌘→, C and Ask Dew every half second, with each kind of side view: every press moves the window",
+      ctx.expect(lost.isEmpty, "⌘→, C, Ask Dew and the Tips close every half second, with each kind of side view: every press moves the window",
                  lost.joined(separator: "; "))
       guard lost.isEmpty else { return }
       // The card rests at the panel's open width: a divider drag (which sets the width, `ShellChrome`) moves it with the
