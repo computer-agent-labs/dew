@@ -735,15 +735,15 @@ final class TwinWorkspaceColumnPreview: NSView {
     guard workspace != nil else { return }
     let width = bounds.width
     var y: CGFloat = 0
-    // The applets, 16 pt above the title (the row on: no tile to centre on).
+    // The applets, 12 pt above the title (the row on: no tile to centre on).
     if let applets {
       let h = applets.height(width: width)
       applets.frame = CGRect(x: 0, y: y, width: width, height: h)
-      y += h + 16
+      y += h + TwinSidebar.appletsToTitle
     }
     title.frame = CGRect(x: 0, y: y, width: width, height: Metrics.tabPillHeight)
     y += Metrics.tabPillHeight
-    // With Classic sidebar on, as the column has it: 2 pt to the fixed line, in its row's height at the top (22 + 6);
+    // With Classic sidebar on, as the column has it: 1 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
     if shown.lockedSection {
       y += shown.titleToList

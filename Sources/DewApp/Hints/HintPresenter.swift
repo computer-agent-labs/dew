@@ -713,7 +713,7 @@ final class HintPresenter {
     let actions = CGRect(x: broom.minX, y: height - broom.maxY, width: broom.width, height: broom.height)
     let titleTop = actions.minY - TabColumnView.titleToActions - Metrics.tabPillHeight
     // The first band's middle as it looks: from the applets' edge down to the title's words, which start well inside
-    // its pill (measured: 27 pt between them, the pill's top 16 pt under the applets).
+    // its pill (measured: 27 pt between them with the pill's top 16 pt under the applets, so the words start 11 pt in).
     let bands = [titleTop - TabColumnView.appletsToTitle / 2 + 5.5, actions.maxY + TabColumnView.actionsToFirstPage / 2]
     if nearest { return bands.min { abs($0 - rail.midY) < abs($1 - rail.midY) } }
     return bands.first { $0 >= rail.minY + 16 && $0 <= rail.maxY - 16 }

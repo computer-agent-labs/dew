@@ -17,7 +17,7 @@ struct WorkspaceActionsRow: View {
   var atTop = true
   @Environment(AppState.self) private var app
 
-  /// The hairline's own height; the title above keeps 2 pt from it.
+  /// The hairline's own height; the title above keeps 1 pt from it (the line 12 pt under its pill).
   static let height: CGFloat = 22
   /// Under it to the first row's pill, with that row's own 2 pt: Clear's hover pill as far from the New Page button's
   /// as the title's is from the row (`TabColumnView.actionsToFirstPage`).
