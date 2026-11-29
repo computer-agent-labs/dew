@@ -112,13 +112,14 @@ private struct MiniWindowActions: View {
       .animationWrapper(.easeInOut(duration: 0.1), value: hidden)
   }
 
-  /// "Keep in <workspace icon> <workspace>": the page stays in that workspace and shows in the main window (⌥O).
+  /// "Keep in <workspace> <workspace icon>": the page stays in that workspace and shows in the main window (⌥O). The
+  /// icon ends the sentence (2026-11-29); a long name truncates before it.
   private func keepButton(_ workspace: Workspace) -> some View {
     Button { app.effects.returnFromMiniWindow(tab) } label: {
       HStack(spacing: 4) {
         Text("Keep in")
-        OpenInWorkspaceIcon(workspace: workspace, size: 13)
         Text(workspace.displayTitle).lineLimit(1)
+        OpenInWorkspaceIcon(workspace: workspace, size: 13)
       }
       .padding(.horizontal, 6)
       .frame(maxWidth: 240)

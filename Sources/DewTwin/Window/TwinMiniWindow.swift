@@ -1069,8 +1069,9 @@ final class TwinMiniWindowActions: NSView {
     updateDividers()
   }
 
-  /// "Keep in <workspace icon> <workspace>" (a page row's text action: 13 pt, primary 50 %, 60 % hovered, 6 pt in, at
-  /// most 240 pt): the page stays in that workspace and shows in the main window.
+  /// "Keep in <workspace> <workspace icon>" (a page row's text action: 13 pt, primary 50 %, 60 % hovered, 6 pt in, at
+  /// most 240 pt): the page stays in that workspace and shows in the main window. The icon ends the sentence
+  /// (2026-11-29); a long name truncates before it.
   final class KeepButton: NSView {
     /// The first click into a window that isn't key (or with Dew behind) presses it, as on today's Button.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -1180,10 +1181,12 @@ final class TwinMiniWindowActions: NSView {
           let ls = lead.intrinsicContentSize
           lead.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
           x += ls.width - 4 + 4
-          icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - box) / 2)
-          x += box + 4
+          // The name, cut short enough to leave the icon its 4 pt gap and box before the 6 pt edge.
           let ns = name.intrinsicContentSize
-          name.frame = CGRect(x: x - 2, y: (bounds.height - ns.height) / 2, width: max(0, min(ns.width, bounds.width - 6 - x + 4)), height: ns.height)
+          let nameWidth = max(0, min(ns.width, bounds.width - 6 - box - x))
+          name.frame = CGRect(x: x - 2, y: (bounds.height - ns.height) / 2, width: nameWidth, height: ns.height)
+          x += nameWidth - 4 + 4
+          icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - box) / 2)
         }
       }
     }
