@@ -1,3 +1,6 @@
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
 import AppKit
 import DewCore
 
@@ -233,7 +236,7 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
 
     /// The cards up anywhere (every list `dew` and the tests can see), and the command system's.
     func cardIDs() -> [String] {
-      ModalCards.allPresenters(app).flatMap(\.stack).map(\.id) + d.e2ePresentedModalIDs()
+      ModalCards.allPresenters(app).flatMap(\.all).map(\.id) + d.e2ePresentedModalIDs()
     }
 
     /// Every card answered as a click beside it is, pop-ups closed.
@@ -242,12 +245,12 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
       try? await Task.sleep(for: .milliseconds(500))
     }
 
-    /// Every list's cards (`ModalCards.allPresenters`): a pop-up closed, the rest answered as a click beside, so a scene
-    /// starts with none left from the one before.
+    /// Every list's cards (`ModalCards.allPresenters`), centred and at the top right: a pop-up closed, the rest answered
+    /// as a click beside, so a scene starts with none left from the one before.
     static func dismissAll(_ app: AppState) {
       for presenter in ModalCards.allPresenters(app) {
-        while let modal = presenter.current {
-          if case .popup(let handle, _) = modal { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) } else { presenter.dismiss() }
+        while let modal = presenter.all.last {
+          if case .popup(let handle, _) = modal { app.runtime.closePopup(handle); presenter.dismissPopup(browserID: handle.id) } else { presenter.dismissNewest() }
         }
       }
     }
