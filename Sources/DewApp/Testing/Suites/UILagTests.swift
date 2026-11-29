@@ -197,8 +197,12 @@ extension UISuites {
       ctx.expect(view?.window === w && view?.isHiddenOrHasHiddenAncestor == false, "its own page view is the one attached")
     }
 
+    // On screen as ScreenCaptureKit's window stream has it, the frames the window server shows (with the page's own pixels,
+    // in its GPU process): a window image has the window as of its last commit, and the AppKit app moves the sidebar and
+    // the card on Core Animation from one commit.
     s.test("lag: the sidebar and focus mode move the page's clip and resize the page once, covering its card on every frame", timeout: 180,
-           requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
+           requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -210,12 +214,8 @@ extension UISuites {
       // in which the red page's share of it changed are the card's steps on screen (the sidebar sliding there isn't red).
       // Logged: how many the window server shows depends on the machine's load.
       let band = NSRect(x: 0, y: content.bounds.midY - 20, width: sidebarEdge + 30, height: 40)
-      @MainActor func onScreenSteps(_ act: () async -> Void) async -> Int {
-        guard let sampler = E2EScreenSampler(window: w, rect: band) else { await act(); return -1 }
-        await ctx.sleep(0.1)
-        await act()
-        await ctx.sleep(0.6)
-        let red = sampler.stop().map { $0.r - max($0.g, $0.b) }
+      func onScreenSteps(_ band: [E2EScreenSampler.Sample]) -> Int {
+        let red = band.map { $0.r - max($0.g, $0.b) }
         return zip(red, red.dropFirst()).filter { abs($0.1 - $0.0) >= 2 }.count
       }
 
@@ -232,14 +232,23 @@ extension UISuites {
         let card = container.convert(container.bounds, to: nil)
         // A strip 40 pt inside the card's right edge, mid-height: the part a page resized late leaves blank.
         let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-        let sampler = E2EScreenSampler(window: w, rect: strip)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 180)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(label): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
         let probe = PageFrameProbe(page: page)
         probe.start()
-        var steps = -1
-        if index < 2 { steps = await onScreenSteps(act) } else { await act() }
+        await ctx.sleep(0.1)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await act()
         await ctx.sleep(0.9)
         probe.stop()
-        let samples = sampler?.stop() ?? []
+        // The band and the strip in each frame shown (frames ScreenCaptureKit scaled down to fit are left out).
+        let shown = await stream.stop().filter { $0.contentScale == 1 }
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let steps = index < 2 ? onScreenSteps(shown.compactMap { E2EScreenSampler.mean(of: $0.image, part: band, of: shotRect, at: $0.time) }) : -1
+        // The strip from the action on (the frames before it show the card at rest).
+        let samples = shown.filter { $0.time >= t0 }.compactMap { E2EScreenSampler.mean(of: $0.image, part: strip, of: shotRect, at: $0.time) }
         let notRed = samples.filter { $0.r - max($0.g, $0.b) <= 60 }
         ctx.log("\(label): \(probe.samples) passes, card moved in \(probe.cardSteps), on screen \(steps) steps, page resized \(probe.resizes)×, largest uncovered strip \(String(format: "%.1f", probe.worstGap)) pt, \(samples.count) screen samples, \(notRed.count) not the page's red")
         ctx.expect(probe.samples > 10, "\(label): sampled through the animation", "\(probe.samples)")
@@ -255,9 +264,8 @@ extension UISuites {
         // Once per layout change (focus mode hides the sidebar and the top bar) and once to fit, not on every frame.
         ctx.expect(probe.resizes <= (index < 2 ? 2 : 3), "\(label): the page is resized a few times, not on every frame", "\(probe.resizes)×")
         ctx.expect(probe.worstGap <= 0.5, "\(label): the page covers its card on every frame", String(format: "%.1f pt", probe.worstGap))
-        if !samples.isEmpty {
-          ctx.expect(notRed.isEmpty, "\(label): on screen, the card's right part shows the page on every frame", notRed.prefix(3).map(\.description).joined(separator: ", "))
-        }
+        ctx.expect(samples.count >= 5, "\(label): on screen, the card's right part was recorded through the move", "\(samples.count) frames")
+        ctx.expect(notRed.isEmpty, "\(label): on screen, the card's right part shows the page on every frame", notRed.prefix(3).map(\.description).joined(separator: ", "))
         ctx.expect(LagPage.fits(page), "\(label): settled, the page is its card's size", LagPage.describe(page))
       }
     }
@@ -560,10 +568,9 @@ extension UISuites {
     // Follow-up to the test above: what shows where a dark busy page grows is its own colour
     // (`darkBusyPageGrows`, below).
     s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (25 rounds)",
-           timeout: 300, requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
-      // 50 growths: the base build showed white in about 2 in 100 (a run of 60 caught it in 2 of 6), so one run without
-      // the fix fails with about 64 % odds, and two in a row over 85 %; a return of the white shows within a run or two.
-      // The colour behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
+           timeout: 300, requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
+      // 50 growths: the base build showed white in about 2 in 100 (window images of in-process-GPU runs on a real
+      // Mac, 2026-10-27, before this moved to the window stream). The colour behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
       // `lag-soak`, run by name.
       try await Self.darkBusyPageGrows(ctx, rounds: 25)
     }
@@ -879,14 +886,14 @@ enum LagStats {
 }
 
 /// The 150-growth soak of `ui/lag: where a dark busy page grows…` (75 rounds), run only when named (`lag-soak`): for PRs
-/// that touch page resizing or the colour behind the page. A build without the fix fails it with about 95 % odds; the
-/// routine spec takes 25 rounds of the same body.
+/// that touch page resizing or the colour behind the page. A build without the fix failed it with about 95 % odds (window
+/// images of in-process-GPU runs, before this moved to the window stream); the routine spec takes 25 rounds of the same body.
 final class UILagSoakSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("lag-soak", explicitOnly: true) { s in
       s.summary = "A dark busy page grown 150 times (sidebar hiding, focus mode on): never a white frame where it grows (soak)."
       s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
-             timeout: 720, requires: [.shellDriver, .fixtures, .foreground, .realEngine, .inProcessGPU]) { ctx in
+             timeout: 720, requires: [.shellDriver, .fixtures, .foreground, .realEngine, .captures]) { ctx in
         try await UISuites.darkBusyPageGrows(ctx, rounds: 75)
       }
     }]
@@ -898,7 +905,10 @@ extension UISuites {
   /// paints the strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame
   /// there. On a dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is
   /// the page's own colour. `rounds` of growing each way: 25 in the routine spec, 75 in `lag-soak`.
+  /// On screen as ScreenCaptureKit's window stream has it (the page's own pixels, in its GPU process): a window image has
+  /// the window as of its last commit, and the AppKit app grows the card on Core Animation from one commit.
   @MainActor static func darkBusyPageGrows(_ ctx: E2EContext, rounds: Int) async throws {
+    guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -929,13 +939,21 @@ extension UISuites {
         let card = container.convert(container.bounds, to: nil)
         // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
         let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-        let sampler = E2EScreenSampler(window: w, rect: strip)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 180)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("round \(round) \(label): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
         await ctx.sleep(0.05)
+        let t0 = ProcessInfo.processInfo.systemUptime
         await grow()
         await ctx.sleep(0.7)
-        let samples = sampler?.stop() ?? []
+        // The strip in each frame shown from the growth on (frames ScreenCaptureKit scaled down to fit are left out).
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let samples = await stream.stop().filter { $0.contentScale == 1 && $0.time >= t0 }
+          .compactMap { E2EScreenSampler.mean(of: $0.image, part: strip, of: shotRect, at: $0.time) }
         events += 1
-        if !samples.isEmpty { sampled += 1 }
+        // Sampled: a few frames from the growth on (the busy page repaints all the time, so the stream has them).
+        if samples.count >= 3 { sampled += 1 }
         frames += samples.count
         // White, or anything well lighter than the page's rgb(28, 28, 32).
         let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }

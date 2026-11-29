@@ -89,11 +89,16 @@ final class E2EWindowStream: NSObject, SCStreamOutput, @unchecked Sendable {
     self.maxFrames = maxFrames
   }
 
-  /// Stops recording; the frames shown, oldest first. A stop that hangs (ScreenCaptureKit's, on a host) is left after
-  /// `limit` seconds: the frames come back all the same, and none after.
+  /// Stops recording; the frames shown, oldest first, handed over: the stream keeps none, so a later stop (a test's
+  /// cleanup) returns none and a test's many streams don't hold their full-window images until it ends. A stop that
+  /// hangs (ScreenCaptureKit's, on a host) is left after `limit` seconds: the frames come back all the same, and none after.
   func stop(within limit: TimeInterval = 3) async -> [Frame] {
     _ = await withTimeout(limit) { try await self.stream.stopCapture() }
-    return lock.withLock { stopped = true; return frames }
+    return lock.withLock {
+      stopped = true
+      defer { frames = [] }
+      return frames
+    }
   }
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
