@@ -634,12 +634,14 @@ final class AppState {
   @ObservationIgnored private(set) var sideCardSlidingOut = false
 
   /// The side card started sliding out (`true`) or has gone or come back (`false`): its page is kept while it slides,
-  /// and the side pane is refreshed once it has gone.
-  func sideCardSliding(out: Bool, gone: Bool = false) {
+  /// and the side pane is refreshed once the slide is over.
+  func sideCardSliding(out: Bool) {
     guard out != sideCardSlidingOut else { return }
     sideCardSlidingOut = out
-    // Its page is let go on the next turn (not the close's 100 ms debounce: the slide is over).
-    if gone { refreshDisplayedTabs(nextTurn: true) }
+    // The slide is over: the page it kept is let go on the next turn (not the close's 100 ms debounce, and not from the
+    // side card's layout pass or commit that says so). Turned back (the card shown again, never gone past the edge), a side
+    // page that left the workspace while it slid goes too; one still there stays.
+    if !out { Task { @MainActor [weak self] in self?.refreshDisplayedTabs(nextTurn: true) } }
     // Over (gone past the edge, or opened again on its way): an extension popup that left this window's panel lets its
     // side view go back now.
     if !out { extensions?.endLeavingSide(from: self) }

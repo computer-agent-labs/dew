@@ -316,7 +316,7 @@ extension UISuites {
 
       // The card starts sliding out; the side page leaves the workspace meanwhile: kept while the card slides.
       app.sideCardSliding(out: true)
-      ctx.onCleanup { if app.sideCardSlidingOut { app.sideCardSliding(out: false, gone: true) } }
+      ctx.onCleanup { if app.sideCardSlidingOut { app.sideCardSliding(out: false) } }
       workspace.secondaryTab = nil
       app.refreshDisplayedTabs(immediately: true)
       ctx.expect(app.displayedSecondaryTab === side, "kept while the card slides out")

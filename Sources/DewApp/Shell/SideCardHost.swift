@@ -413,7 +413,7 @@ final class SideCardHostView: NSView {
       motion.phase = shown ? .shown : .hidden
       motion.onSlideChange?()
     }
-    if let app, app.sideCardSlidingOut { app.sideCardSliding(out: false, gone: true) }
+    if let app, app.sideCardSlidingOut { app.sideCardSliding(out: false) }
   }
 
   /// Where the card is (tests).
@@ -497,7 +497,7 @@ final class SideCardHostView: NSView {
     showShadow(shown, fading: landing)
     // Gone past the edge: its page is let go now (not from a layout pass: `follow` runs in the main card's).
     if !shown, app?.sideCardSlidingOut == true {
-      Task { @MainActor [weak app] in app?.sideCardSliding(out: false, gone: true) }
+      Task { @MainActor [weak app] in app?.sideCardSliding(out: false) }
     } else {
       app?.sideCardSliding(out: false)
     }

@@ -211,7 +211,7 @@ final class SideCardHostView: NSView {
     showShadow(shown, fading: landing)
     // Gone past the edge: its page is let go on the next turn (not from inside a layout or a commit's completion).
     if !shown, app?.sideCardSlidingOut == true {
-      Task { @MainActor [weak app] in app?.sideCardSliding(out: false, gone: true) }
+      Task { @MainActor [weak app] in app?.sideCardSliding(out: false) }
     } else {
       app?.sideCardSliding(out: false)
     }
