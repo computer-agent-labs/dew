@@ -576,8 +576,12 @@ extension UISuites {
     // Watched on
     // screen from a strip opened in the middle of a row of cards (as a real profile's is): each key that narrows the
     // matching cards, down to one, or brings them back, changes the strip in one frame, with nothing sliding after it.
+    // Recorded with ScreenCaptureKit's window stream, the frames the window server shows: a window image has the window as
+    // of its last commit, so a slide the AppKit app ran on Core Animation from one commit would show there only at its
+    // ends. The card the keys raise eases its own look (the raise spec above): blanked where it eases in place.
     s.test("workspace overview: a search that narrows or widens the cards shows them in their places at once, with no slide",
-           requires: shell) { ctx in
+           requires: shell.union([.captures])) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }
@@ -606,6 +610,20 @@ extension UISuites {
         shownCards().map { i in "\(i)@\(state.cardFrames[ids[i]].map { "\(Int($0.minX))" } ?? "-")" }.joined(separator: " ")
       }
 
+      /// `image` (a capture of `rect`, window coordinates) with `parts` (window coordinates) painted black.
+      func blanked(_ image: CGImage, _ parts: [NSRect], in rect: NSRect) -> CGImage? {
+        guard !parts.isEmpty else { return image }
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let sx = CGFloat(image.width) / rect.width, sy = CGFloat(image.height) / rect.height
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        for part in parts {
+          context.fill(CGRect(x: (part.minX - rect.minX) * sx, y: (part.minY - rect.minY) * sy, width: part.width * sx, height: part.height * sy))
+        }
+        return context.makeImage()
+      }
       /// The strip's frames from `act` until the cards are `expected` and 0.6 s after: how many changed from the one
       /// before. The first few that changed are kept as pictures.
       @MainActor func changes(_ name: String, expected: [Int], _ act: () async -> Void) async throws -> Int {
@@ -613,23 +631,44 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: 6, y: 6), in: w)
         await ctx.sleep(0.6)
         let before = xs()
-        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true, thumbnails: true), "sampler")
-        try await ctx.firstCapture(sampler)
+        @MainActor func frame(_ id: UUID?) -> NSRect? { id.flatMap { E2EViewFrames.frame(card($0.uuidString), in: w) } }
+        let raisedBefore = state.raisedCard, raisedWas = frame(raisedBefore)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 200)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(name): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        await ctx.sleep(0.05)
         let t0 = ProcessInfo.processInfo.systemUptime
         await act()
         try await ctx.waitUntil("\(name): the cards \(expected) show", timeout: 3) { shownCards() == expected }
         await ctx.sleep(0.6)
-        let samples = sampler.stop()
-        // Finer than a change of colour across the strip: a card's name and first row sliding over a few frames change
-        // little of a 64-pixel-wide thumbnail, and only a little each (main's slide, 2026-11-23: 0.3-0.7 % of it by more
-        // than 24 levels a frame, 1-8 % by more than 8).
-        let pairs = zip(samples.dropFirst(), samples).filter {
-          (E2EScreenSampler.changedFraction($0.thumb, $1.thumb, threshold: 8) ?? 0) > 0.005
+        let frames = await stream.stop().filter { $0.contentScale == 1 }
+        // Only what eases in place, with its lift's shadow round it: the raised card where it is now (its lift plays
+        // there), and the card raised before only when it's another card still shown where it was (it eases down in
+        // place). A raised card that moved leaves its old place in the picture, so a slide of its own shows.
+        let raisedNow = state.raisedCard
+        var eases = [frame(raisedNow)]
+        if let before = raisedBefore, before != raisedNow, let was = raisedWas, let now = frame(before),
+           abs(now.minX - was.minX) < 0.5, abs(now.minY - was.minY) < 0.5 { eases.append(was) }
+        let blanks = eases.compactMap { $0?.insetBy(dx: -14, dy: -14) }
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let samples: [(time: TimeInterval, image: CGImage, thumb: [UInt8]?)] = frames.compactMap { f in
+          guard let image = E2EScreenSampler.crop(f.image, part: strip, of: shotRect).flatMap({ blanked($0, blanks, in: strip) }) else { return nil }
+          return (f.time, image, E2EScreenSampler.thumbnail(of: image))
         }
+        // As fine as the stream allows: its frames are the same to the level while nothing moves (no frame but the
+        // change itself differed by even 2 levels anywhere), and a card slid 40 pt over 0.3 s moves only 0.2-0.6 % of a
+        // 64-pixel-wide thumbnail by more than 2 levels a frame (almost none by more than 8).
+        let pairs = zip(samples.dropFirst(), samples).filter {
+          (E2EScreenSampler.changedFraction($0.thumb, $1.thumb, threshold: 2) ?? 0) > 0.001
+        }
+        // A recording with few frames would pass "at most two changed" by having nothing to compare: a slide's 0.3 s
+        // shows in about 18 frames at 60 Hz, and the change and the 0.6 s after it in about 40 (61-77 on the hosts).
+        ctx.expect(samples.count >= 20, "\(name): the strip was recorded through the change", "\(samples.count) frames")
         ctx.log("\(name): \(pairs.count) of \(samples.count) captures changed, at " +
                 pairs.map { String(format: "%.0f", ($0.0.time - t0) * 1000) }.joined(separator: ", ") + " ms; cards (index@x) \(before) → \(xs())")
         for (i, pair) in pairs.prefix(8).enumerated() {
-          guard let image = pair.0.image, let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
+          guard let png = NSBitmapImageRep(cgImage: pair.0.image).representation(using: .png, properties: [:]) else { continue }
           ctx.attach(png, name: String(format: "%@-%02d-%03.0fms.png", name, i, (pair.0.time - t0) * 1000), allowedWhenPrivate: true)
         }
         ctx.metric("wso.search.\(name)_frames_changed", samples: [Double(pairs.count)], unit: "count")
@@ -639,7 +678,10 @@ extension UISuites {
       // The tag as typed, a key at a time; then the keys that narrow it to one card, and the ones that bring them back.
       for c in tag { await key(c); await ctx.sleep(0.05) }
       try await ctx.waitUntil("the five matching cards show", timeout: 3) { shownCards() == [1, 3, 5, 7, 9] }
-      // One change is the cards going; a second, the next frame's rows or the card's raise. A slide is many.
+      // One change is the cards going; a second and a third, the next frame's rows, or the ease of a card that moved and
+      // was lowered in the same update (its new place isn't blanked, so a slide of its own would show). Clean steps
+      // showed at most three; up to five leaves room for those. A slide is many: a card slid 40 pt over 0.3 s changed
+      // 17-20 frames, and any slide longer than about 100 ms changes 6 or more at 60 Hz.
       let steps: [(String, [Int], () async -> Void)] = [
         ("narrow-b", [5, 9], { await key("b") }),
         ("narrow-q", [9], { await key("q") }),
@@ -648,7 +690,7 @@ extension UISuites {
       ]
       for (name, expected, act) in steps {
         let changed = try await changes(name, expected: expected, act)
-        ctx.expect(changed <= 2, "\(name): the cards are in their places at once", "\(changed) frames changed")
+        ctx.expect(changed <= 5, "\(name): the cards are in their places at once", "\(changed) frames changed")
       }
     }
 
