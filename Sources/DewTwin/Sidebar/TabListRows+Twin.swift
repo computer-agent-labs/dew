@@ -26,7 +26,7 @@ struct RowContent {
     case lockDropArea(taken: Bool, workspace: Workspace?)
     /// The Agents hub's New chat and a section's label (the private side's: `SidebarExtras.hubRow`).
     case newChat
-    /// "Agents at work", under New chat (`LiveWallRowView`).
+    /// "Agents at work", above New chat (`LiveWallRowView`).
     case liveWall
     case hubHeader(AgentHubSection, count: Int)
     case notBuilt(String)

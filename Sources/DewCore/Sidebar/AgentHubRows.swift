@@ -3,7 +3,7 @@ import Foundation
 /// The Agents workspace's sidebar (the hub): a projection of its threads
 /// inside the tab list's rows, in place of Main and Side. Ordinary workspaces' rows don't change.
 ///
-/// Top to bottom: New chat; Chats (threads not running: done, idle, waiting on the person, newest first); Working
+/// Top to bottom: Agents at work (the live wall); New chat; Chats (threads not running: done, idle, waiting on the person, newest first); Working
 /// (running now); Archived, folded at the very bottom with its count. A thread with pages of its own (`AgentThread.folderID`)
 /// is its folder's row with its chat's tab first on the card, then its pages; one without is its chat's row. The
 /// sections follow the threads' states and times, never where a page was dropped.
@@ -26,7 +26,8 @@ extension SidebarRowsBuilder {
   /// The hub's rows (`HubBase`), with the drag projection applied inside a thread's folder: a page moves only among its
   /// thread's pages (`AgentHub.accepts`).
   static func hubRows(_ hub: HubBase, in workspace: Workspace, drag: TabDragSession?) -> [SidebarRow] {
-    var rows: [SidebarRow] = [.init(kind: .newChat), .init(kind: .liveWall)]
+    // Agents at work first, then New chat.
+    var rows: [SidebarRow] = [.init(kind: .liveWall), .init(kind: .newChat)]
     func add(_ thread: AgentThread) {
       guard let tab = thread.tabID.flatMap({ id in workspace.tabs.first { $0.id == id } }) else { return }
       guard let folder = thread.folderID.flatMap(workspace.folder(withID:)) else {
