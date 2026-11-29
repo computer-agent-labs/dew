@@ -166,10 +166,8 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
 
   private func rowHeight(_ index: Int, width: CGFloat = 0) -> CGFloat {
     switch rows[index] {
-    case .action(let item, _):
-      guard wholeRows, let row = views[index] as? RowView else {
-        return item.subtitle == nil ? DewMenuList.rowHeight : DewMenuList.rowHeight + 10
-      }
+    case .action:
+      guard wholeRows, let row = views[index] as? RowView else { return DewMenuList.rowHeight }
       return row.height(width: width)
     case .header: return (index == 0 ? 2 : 6) + ceil(NSFont.systemFont(ofSize: 11, weight: .semibold).boundingRectForFont.height) + 2
     case .divider: return 9
@@ -323,8 +321,6 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
     private let fill = TwinStillLayer()
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "")
-    /// Its second line (`DewMenuItem.subtitle`): 11 pt, secondary, whole.
-    private let detail = TwinLabel(labelWithString: "")
     private var pressed = false
     private var tracking: NSTrackingArea?
     private var hover = TwinHoverAfterMove()
@@ -355,15 +351,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       }
       label.stringValue = item.title
       addSubview(label)
-      if let subtitle = item.subtitle {
-        detail.font = .systemFont(ofSize: 11)
-        detail.lineBreakMode = .byTruncatingMiddle
-        detail.stringValue = subtitle
-        addSubview(detail)
-      }
-      // An off row fades whole; one with a second line keeps that line readable (it says why), its title and icon in the
-      // disabled ink instead (as today's `ComposerMenuRowView`).
-      alphaValue = enabled || item.subtitle != nil ? 1 : 0.4
+      alphaValue = enabled ? 1 : 0.4
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(item.title)
@@ -376,9 +364,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
 
     override var isFlipped: Bool { true }
 
-    var idealWidth: CGFloat {
-      8 + (leading ? 16 + 8 : 0) + max(label.intrinsicContentSize.width, item.subtitle == nil ? 0 : detail.intrinsicContentSize.width) - 4 + 8
-    }
+    var idealWidth: CGFloat { 8 + (leading ? 16 + 8 : 0) + label.intrinsicContentSize.width - 4 + 8 }
 
     /// The words' room in a row `width` wide.
     private func labelWidth(_ width: CGFloat) -> CGFloat { max(0, width - 8 - (leading ? 16 + 8 : 0) - 8) }
@@ -404,7 +390,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
       TwinShapes.fill(fill, bounds, radius: DewMenuList.rowRadius)
       let color = NSColor.labelColor.opacity(pressed ? 0.14 : selected ? 0.08 : 0).cgColor(in: appearance)
       TwinLayerMotion.replace(fill, "backgroundColor", to: color, animation: AnimationPolicy.app(.easeOut(duration: 0.1)))
-      let ink: NSColor = !enabled && item.subtitle != nil ? .disabledControlTextColor : item.role == .destructive ? .systemRed : .labelColor
+      let ink: NSColor = item.role == .destructive ? .systemRed : .labelColor
       var x: CGFloat = 8
       // The check's line: the row's middle, or a wrapped row's first line's.
       let mid = wraps ? (DewMenuList.rowHeight - Self.line) / 2 + Self.line / 2 : bounds.height / 2
@@ -432,16 +418,7 @@ final class TwinDewMenuList: NSView, NSPopoverDelegate {
         return
       }
       let s = label.intrinsicContentSize
-      guard item.subtitle != nil else {
-        label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - x - 8 + 4), height: s.height)
-        return
-      }
-      // Two lines: the title, then its second line 1 pt under it, the pair centred.
-      let d = detail.intrinsicContentSize
-      let top = (bounds.height - s.height - d.height - 1) / 2
-      label.frame = CGRect(x: x - 2, y: top, width: min(s.width, bounds.width - x - 8 + 4), height: s.height)
-      detail.textColor = .secondaryLabelColor
-      detail.frame = CGRect(x: x - 2, y: top + s.height + 1, width: min(d.width, bounds.width - x - 8 + 4), height: d.height)
+      label.frame = CGRect(x: x - 2, y: (bounds.height - s.height) / 2, width: min(s.width, bounds.width - x - 8 + 4), height: s.height)
     }
 
     override func viewDidMoveToWindow() {
