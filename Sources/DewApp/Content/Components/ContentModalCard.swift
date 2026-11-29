@@ -56,6 +56,7 @@ struct ContentModalSwitch {
 /// (`ModalCardWidth`). One that fills its width (Dew Agent's Help card in the chat) stays centred, flat and stacked.
 struct ContentModalCard<Content: View>: View {
   @Environment(Palette.self) private var palette
+  @Environment(\.modalCardRoom) private var cardRoom
 
   var title: String?
   var icon: ContentModalIcon?
@@ -111,7 +112,7 @@ struct ContentModalCard<Content: View>: View {
     .padding(.horizontal, 20)
     Group {
       if let width {
-        ModalCardWidth(base: width) { card }
+        ModalCardWidth(base: width, room: cardRoom) { card }
       } else {
         card.frame(maxWidth: .infinity)
       }

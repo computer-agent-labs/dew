@@ -90,6 +90,9 @@ final class TwinPromptCard: NSView {
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   private(set) var cardWidth: CGFloat
+  /// Its width before it widens (`width`), and widened to hold its row and title (`ModalCardWidth`).
+  private let baseWidth: CGFloat
+  private var widenedWidth: CGFloat
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
@@ -114,6 +117,8 @@ final class TwinPromptCard: NSView {
     self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
+    baseWidth = width
+    widenedWidth = width
     self.fillsWidth = fillsWidth
     sideBySide = buttonsSideBySide && buttons.count == 2
     glass = TwinPanelGlass(app: app)
@@ -180,14 +185,15 @@ final class TwinPromptCard: NSView {
     // A skinny card widens to hold its buttons' row (`TwinModalButtonRow`).
     if !fillsWidth, self.buttons.count >= 2 {
       let row = TwinModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth))
-      cardWidth = min(TwinModalButtonRow.widestCard, max(cardWidth, row + 40))
+      cardWidth = max(cardWidth, min(TwinModalButtonRow.widestCard, row + 40))
     }
     // Read from the left, it widens to keep its title on one line too, its icon before it.
     if !fillsWidth, let title, !title.isEmpty {
       let one = ceil(NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 22)]).size().width)
       let needed = one + 40 + (iconSpec != nil ? Self.inlineIconRoom : 0) + 2
-      cardWidth = min(TwinModalButtonRow.widestCard, max(cardWidth, needed))
+      cardWidth = max(cardWidth, min(TwinModalButtonRow.widestCard, needed))
     }
+    widenedWidth = cardWidth
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
@@ -480,6 +486,15 @@ final class TwinPromptCard: NSView {
 
   override var fittingSize: NSSize { NSSize(width: cardWidth, height: height(width: cardWidth)) }
 
+  /// Widened no further than `room` (what's around it less 20 pt each side: a 400 pt mini-window's page), never under
+  /// its own width (`ModalCardWidth.room`).
+  func fit(room: CGFloat) {
+    let width = max(baseWidth, min(widenedWidth, room))
+    guard width != cardWidth else { return }
+    cardWidth = width
+    needsLayout = true
+  }
+
   /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
   func height(width: CGFloat) -> CGFloat {
     fitTitle(width: width)
@@ -612,7 +627,9 @@ final class TwinPromptCard: NSView {
     private let dimFill = TwinStillLayer()
     /// A modal's raised key under the words (`TwinModalKeyFace`): nil for the flat fill (outside modals).
     private var face: TwinModalKeyFace?
-    private var hovering = false
+    /// The pointer is over it; it shows as hovered only while it's on (SwiftUI's `pointerInside && isEnabled`).
+    private var pointerInside = false
+    private var hovering: Bool { pointerInside && isEnabled }
     private var pressed = false
     /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
     /// `.animationWrapper(.interactiveSpring(), value: hovered)` and the press's `value: animatableIsPressed`.
@@ -634,6 +651,7 @@ final class TwinPromptCard: NSView {
     var isEnabled = true {
       didSet {
         guard isEnabled != oldValue else { return }
+        needsLayout = true
         TwinPointer.refresh(self)
         setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
       }
@@ -727,6 +745,7 @@ final class TwinPromptCard: NSView {
       layer?.masksToBounds = false
       let c = colors()
       face.fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      face.neutral = TwinModalKeyFace.isNeutral(spec.role, hovered: hovering)
       face.pressed = pressed
       face.alphaValue = partsOpacity
       layer?.backgroundColor = nil
@@ -830,7 +849,9 @@ final class TwinPromptCard: NSView {
     /// hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc, space…) rounded medium, a symbol
     /// rounded bold; 2 pt either side; 15 pt in from the button's end. Returns their width.
     private func layoutCaps(ink: NSColor) -> CGFloat {
-      let keys = showsKeys && (hovering || [.mainAction, .cancelAction].contains(spec.role)) ? spec.triggerKeys : []
+      // Laid out even while hidden, so a button in a row keeps its hover-only keys' room (`ModalActionButtonView.hints`).
+      let keys = showsKeys ? spec.triggerKeys : []
+      let shown = hovering || [.mainAction, .cancelAction].contains(spec.role)
       let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
       if shownCaps?.keys != keys || shownCaps?.hovering != hovering || shownCaps?.color != color {
         shownCaps = (keys, hovering, color)
@@ -876,7 +897,7 @@ final class TwinPromptCard: NSView {
         caps.frame.size = CGSize(width: x, height: 17)
       }
       let width = caps.frame.width
-      caps.isHidden = width == 0
+      caps.isHidden = width == 0 || !shown
       caps.frame.origin = CGPoint(x: bounds.width - 15 - width, y: (bounds.height - 17) / 2)
       return width
     }
@@ -902,21 +923,22 @@ final class TwinPromptCard: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; needsLayout = true }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; needsLayout = true }
     // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {
-      guard spec.isEnabled else { return }
+      // Off (its spec's, or its owner's `isEnabled`): no press, as a `.disabled` SwiftUI button.
+      guard isEnabled else { return }
       setPressed(true)
     }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
-      guard spec.isEnabled else { return }
+      guard pressed else { return }
       setPressed(false)
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
+      if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
     }
 
     /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).

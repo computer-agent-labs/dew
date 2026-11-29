@@ -47,8 +47,8 @@ struct MoveLinkRulesModalView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
         }
-        .frame(height: listHeight.map { min(280, $0) })
-        .frame(maxHeight: 280)
+        // At most its rows' height (and 280), and less in a short window, so Move and Not now stay on screen.
+        .frame(maxHeight: listHeight.map { min(280, $0) } ?? 280)
       }
     }
   }

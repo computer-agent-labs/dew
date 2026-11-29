@@ -14,6 +14,7 @@ struct ModalDialogView<Content: View>: View {
   typealias Style = ModalDialogStyle
 
   @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.modalCardRoom) private var cardRoom
   private var theme: CommandTheme { CommandTheme(palette) }
 
   var title: String?
@@ -43,7 +44,7 @@ struct ModalDialogView<Content: View>: View {
     .padding(.horizontal, style == .wide ? 40 : 20)
     Group {
       if style == .skinny {
-        ModalCardWidth(base: style.width) { card }
+        ModalCardWidth(base: style.width, room: cardRoom) { card }
       } else {
         card.frame(width: style.width)
       }

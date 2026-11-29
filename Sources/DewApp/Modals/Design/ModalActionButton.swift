@@ -19,12 +19,15 @@ struct ModalActionButtonView: View {
   private var triggerShortcuts: [String] { button.triggerShortcuts }
 
   @ViewBuilder private var hints: some View {
-    if hovering || [.mainAction, .cancelAction].contains(button.style), !triggerShortcuts.isEmpty {
+    // Laid out even while hidden, so a button in a row keeps its hover-only keys' room (`TwinPromptCard.ActionButton`'s
+    // caps): shown, they'd otherwise widen it and move the row.
+    if !triggerShortcuts.isEmpty {
       HStack(spacing: 0) {
         ForEach(Array(ShortcutModifiers.menuOrdered(triggerShortcuts).enumerated()), id: \.offset) { _, token in
           KeycapView(token: token, highlighted: hovering, size: 17, style: .actionButton(button.style))
         }
       }
+      .opacity(hovering || [.mainAction, .cancelAction].contains(button.style) ? 1 : 0)
     }
   }
 
@@ -117,6 +120,7 @@ struct ModalKeyButtonStyle: ButtonStyle {
 private struct ModalKeyButtonBody: View {
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.isEnabled) private var isEnabled
+  @Environment(\.colorScheme) private var colorScheme
   let configuration: ButtonStyleConfiguration
   let role: ActionButtonRole
   @State private var pointerInside = false
@@ -127,6 +131,8 @@ private struct ModalKeyButtonBody: View {
     let colors = ActionButtonStyle.colors(for: role, background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain)
     let hovered = pointerInside && isEnabled
     let fill = pressed ? colors.hoveredBackground.highlighted(.low) : hovered ? colors.hoveredBackground : colors.background
+    // A grey (untinted) face in light takes the emboss's full-white light (design rule G14), as Lazy Search's row.
+    let peak: Double? = colorScheme == .light && Self.isNeutral(role, hovered: hovered) ? 1 : nil
     let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
     configuration.label
       .font(.system(size: 13, weight: .semibold))
@@ -140,7 +146,7 @@ private struct ModalKeyButtonBody: View {
         // As `TabRowView`'s pill pairs them: the key's bottom under the emboss; pressed, flat with it.
         shape.fill(fill)
           .keyEdge(!pressed, cornerRadius: 8, darkFoot: true)
-          .embossed(!pressed, cornerRadius: 8)
+          .embossed(!pressed, cornerRadius: 8, peak: peak)
       }
       .contentShape(Rectangle())
       .opacity(isEnabled ? 1 : StandardButtonStyle.disabledOpacity)
@@ -148,6 +154,12 @@ private struct ModalKeyButtonBody: View {
       .onHover { pointerInside = $0 }
       .animationWrapper(.interactiveSpring(), value: hovered)
       .animationWrapper(pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: pressed)
+  }
+
+  /// Its face is the window's grey, not a colour: Cancel, and the surprise delete until hovered turns it red
+  /// (`TwinModalKeyFace.isNeutral`).
+  static func isNeutral(_ role: ActionButtonRole, hovered: Bool) -> Bool {
+    role == .cancelAction || (role == .surpriseDanger && !hovered)
   }
 }
 
@@ -161,10 +173,10 @@ extension View {
 }
 
 /// Where a modal's action buttons sit (after Arc's dialogs), as `TwinModalButtonRow`: one row at
-/// the buttons' own widths (whole points) against the right edge, 8 pt apart, cancels then the rest then the main, so
-/// the main is rightmost. With three or more, when there are both, the extra choices go to the left edge. Its ideal
-/// width is what the row needs, so a `ViewThatFits` falls back to the stack when it doesn't fit, and a skinny card
-/// widens to hold it (`ModalCardWidth`).
+/// the buttons' own widths (whole points) against the right edge, 8 pt apart, cancels then the rest then the primaries,
+/// the main last, so the main is rightmost. With three or more, when there are both, the extra choices go to the left
+/// edge. Its ideal width is what the row needs, so a `ViewThatFits` falls back to the stack when it doesn't fit, and a
+/// skinny card widens to hold it (`ModalCardWidth`).
 struct ModalButtonRow: Layout {
   /// The buttons' roles, in their order.
   var roles: [ActionButtonRole]
@@ -185,7 +197,8 @@ struct ModalButtonRow: Layout {
     let indices = Array(widths.indices)
     let role = { (i: Int) in i < roles.count ? roles[i] : .secondaryAction }
     let cancels = indices.filter { isCancel(role($0)) }
-    let primaries = indices.filter { isPrimary(role($0)) }
+    // The main action last, so it's rightmost beside a danger (Cancel as the main, Save anyway).
+    let primaries = indices.filter { isPrimary(role($0)) && role($0) != .mainAction } + indices.filter { role($0) == .mainAction }
     let others = indices.filter { !isCancel(role($0)) && !isPrimary(role($0)) }
     let split = widths.count >= 3 && !others.isEmpty && !primaries.isEmpty
     let left = split ? others : []
@@ -239,9 +252,12 @@ struct ModalCardWidth: Layout {
   /// Its width before it widens (300 pt, `Metrics.modalWidthSkinny`).
   var base: CGFloat
 
+  /// The most it may widen to: what's around it less 20 pt each side (`EnvironmentValues.modalCardRoom`).
+  var room: CGFloat = .infinity
+
   private func width(_ subviews: Subviews) -> CGFloat {
     let ideal = subviews.first.map { ceil($0.sizeThatFits(.unspecified).width) } ?? 0
-    return max(base, min(ModalButtonRow.widestCard, ideal))
+    return max(base, min(ModalButtonRow.widestCard, ideal, room))
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -253,6 +269,13 @@ struct ModalCardWidth: Layout {
   func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
     subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
   }
+}
+
+extension EnvironmentValues {
+  /// How wide a skinny modal card may widen where it shows (`ModalCardWidth.room`): a mini-window's page less 20 pt each
+  /// side, so a long title can't push the card past a 400 pt window (`TwinPromptCard.fit(room:)`). Unset in a browser
+  /// window, at least 600 pt wide.
+  @Entry var modalCardRoom: CGFloat = .infinity
 }
 
 /// A modal card's title reads on one line: its width with the 2 pt AppKit gives a label (`TwinPromptCard`'s `needed`,

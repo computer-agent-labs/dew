@@ -161,6 +161,7 @@ struct MiniWindowRootView: View {
             .transition(.opacity)
           }
         }
+        .environment(\.modalCardRoom, pageFrame.width - 40)
         .frame(width: pageFrame.width, height: pageFrame.height)
         .clipShape(RoundedRectangle(cornerRadius: pageRadius, style: .continuous))
         .offset(x: pageFrame.minX, y: pageFrame.minY)

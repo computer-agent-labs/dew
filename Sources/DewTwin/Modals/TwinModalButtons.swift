@@ -14,6 +14,14 @@ final class TwinModalKeyFace: NSView {
   var pressed = false { didSet { if pressed != oldValue { needsLayout = true } } }
   /// The role's fill as the button shows it now (hovered or pressed included).
   var fill = NSColor.clear { didSet { if fill != oldValue { needsLayout = true } } }
+  /// A grey face (`isNeutral`): in light the emboss's light goes to full white (design rule G14), as Lazy Search's row.
+  var neutral = false { didSet { if neutral != oldValue { needsLayout = true } } }
+
+  /// Its face is the window's grey, not a colour: Cancel, and the surprise delete until hovered turns it red
+  /// (`ModalKeyButtonBody.isNeutral`).
+  static func isNeutral(_ role: ActionButtonRole, hovered: Bool) -> Bool {
+    role == .cancelAction || (role == .surpriseDanger && !hovered)
+  }
 
   init() {
     super.init(frame: .zero)
@@ -56,13 +64,13 @@ final class TwinModalKeyFace: NSView {
     face.path = TwinShapes.continuous(bounds, radius: radius)
     face.fillColor = fill.cgColor(in: appearance)
     keyEdge.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale, darkFoot: true)
-    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale)
+    emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: !pressed, scale: scale, peak: neutral && !dark ? 1 : nil)
   }
 }
 
 /// Where a modal's action buttons sit (after Arc's dialogs): one row against the right edge, 8 pt
-/// apart, cancels then the rest then the main, so the main is rightmost. With three or more, the extra choices go to
-/// the left edge. A skinny card widens (up to `widestCard`) to hold its row.
+/// apart, cancels then the rest then the primaries, the main last, so the main is rightmost. With three or more, the
+/// extra choices go to the left edge. A skinny card widens (up to `widestCard`) to hold its row.
 enum TwinModalButtonRow {
   /// The widest a skinny card grows to hold its row, or its title on one line.
   static let widestCard: CGFloat = 460
@@ -79,7 +87,8 @@ enum TwinModalButtonRow {
     guard !widths.isEmpty, widths.count == roles.count, rowWidth(widths) <= inner + 0.5 else { return nil }
     let indices = Array(widths.indices)
     let cancels = indices.filter { isCancel(roles[$0]) }
-    let primaries = indices.filter { isPrimary(roles[$0]) }
+    // The main action last, so it's rightmost beside a danger (Cancel as the main, Save anyway).
+    let primaries = indices.filter { isPrimary(roles[$0]) && roles[$0] != .mainAction } + indices.filter { roles[$0] == .mainAction }
     let others = indices.filter { !isCancel(roles[$0]) && !isPrimary(roles[$0]) }
     let split = widths.count >= 3 && !others.isEmpty && !primaries.isEmpty
     let left = split ? others : []

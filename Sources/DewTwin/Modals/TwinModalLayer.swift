@@ -549,7 +549,9 @@ final class TwinModalLayer: NSView {
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
     let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal || content is any WideModal
-    // A skinny card may widen to hold its buttons' row or its title (`TwinModalButtonRow`): the card's own width.
+    // A skinny card may widen to hold its buttons' row or its title (`TwinModalButtonRow`): the card's own width, no
+    // wider than the layer less 20 pt each side (a mini-window's page: `ModalCardWidth.room`).
+    ((content as? TwinPromptCard) ?? (content as? TwinG3Modal)?.promptCard)?.fit(room: bounds.width - 40)
     let width = (content as? TwinPromptCard)?.cardWidth ?? (wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
       : content is TwinPreferences || content is TwinG3Modal || content is TwinSyncBrowserModalView ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480)
