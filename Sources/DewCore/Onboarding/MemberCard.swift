@@ -161,7 +161,7 @@ public struct MemberCard: View {
         .rotationEffect(.degrees(-8))
         .padding(.leading, 12).padding(.top, Self.window.maxY - Self.stickerRise)
       if let memberSince {
-        MemberStamp(date: memberSince, ink: dark ? Color(red: 1, green: 180 / 255, blue: 114 / 255)
+        MemberStamp(date: memberSince, ink: dark ? BrandColor.mandarin.color(dark: true)
                                                 : Color(red: 233 / 255, green: 120 / 255, blue: 28 / 255),
                     opacity: dark ? 1 : 0.88,
                     // In light the small label takes a deeper orange: the mandarin read about 2.3:1 on peach, this

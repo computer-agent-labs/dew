@@ -818,7 +818,7 @@ extension MemberCard {
   /// the left (the turned ring then starts on the window's and the name's left edge) and 22 up from the bottom.
   /// Continuous corners, as today's `RoundedRectangle`s.
   private static func stamp(_ cg: CGContext, _ date: Date, dark: Bool) {
-    let ink = dark ? NSColor(srgbRed: 1, green: 180 / 255, blue: 114 / 255, alpha: 1) : NSColor(srgbRed: 233 / 255, green: 120 / 255, blue: 28 / 255, alpha: 1)
+    let ink = dark ? BrandColor.mandarin.nsColor(dark: true) : NSColor(srgbRed: 233 / 255, green: 120 / 255, blue: 28 / 255, alpha: 1)
     let labelInk = dark ? ink : NSColor(srgbRed: 0xB5 / 255, green: 0x56 / 255, blue: 0x0C / 255, alpha: 1)
     let caption = NSAttributedString(string: "MEMBER SINCE", attributes: [.font: NSFont.systemFont(ofSize: 8.5, weight: .bold), .kern: 1.4, .foregroundColor: labelInk])
     _ = DewFont.registerBundledFonts()

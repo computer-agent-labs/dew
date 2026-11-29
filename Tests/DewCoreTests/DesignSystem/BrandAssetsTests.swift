@@ -25,7 +25,7 @@ final class BrandAssetsTests: XCTestCase {
     assertHex(Swatch.mandarin.rgba(for: Appearances.dark), "FF9957", tolerance: 0)
     // ...while the engine-facing conversion maps them into sRGB (mandarin is out of gamut).
     let srgb = Swatch.mandarin.srgbRGBA(for: Appearances.light)
-    XCTAssertLessThan(srgb.g, 0.58)
+    XCTAssertLessThan(srgb.g, 0.34) // P3 green 0.361 is about 0.30 in sRGB
     // The accent is the brand's mandarin, and its marks read at 3:1 on the light glass; so do raspberry's and fig's
     // (design rule C10: icons and state marks 3:1).
     assertHex(Color.accentMain.rgba(for: Appearances.light), "F75C00", tolerance: 0)
