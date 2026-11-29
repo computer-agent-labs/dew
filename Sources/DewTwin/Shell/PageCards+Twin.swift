@@ -23,6 +23,11 @@ extension PageCards {
   static func shownCardWidth(tabID: UUID, app: AppState) -> CGFloat? {
     (host(for: tabID) as? TwinPageCardsRoot)?.shownCardWidth(app: app)
   }
+
+  /// The point (in the window) is on `tabID`'s top card, not its dim (`PageCardsLayerView`'s answer guard). nil: no card.
+  static func cardContains(tabID: UUID, windowPoint: NSPoint) -> Bool? {
+    (host(for: tabID) as? TwinPageCardsRoot)?.cardContains(windowPoint: windowPoint)
+  }
 }
 
 /// What a page's card layer draws (`PageCardsRoot`): the page dimmed (only the page: grey at 30 % in luminosity in a pane,
@@ -92,6 +97,15 @@ final class TwinPageCardsRoot: NSView {
     if self.app == nil { self.app = app }
     if shown?.id != presenter.current?.id || card == nil { takeShown() }
     return card.flatMap(TwinPromptCard.first(in:))?.naturalWidth
+  }
+
+  /// The point (in the window) is on the card shown, not the dim. nil: no card, or not yet made or placed for the top of
+  /// the list.
+  func cardContains(windowPoint: NSPoint) -> Bool? {
+    guard shown?.id == presenter.current?.id else { return nil }
+    if needsLayout { layoutSubtreeIfNeeded() }
+    guard let card, !card.isHidden, !card.frame.isEmpty else { return nil }
+    return card.frame.contains(convert(windowPoint, from: nil))
   }
 
   /// The card for the top of the page's list, made as it changes (a new one per view key; the pop-ups' stack kept while

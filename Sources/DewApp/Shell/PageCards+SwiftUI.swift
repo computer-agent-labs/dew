@@ -28,6 +28,14 @@ extension PageCards {
   /// The width `tabID`'s top card takes where nothing narrows it, for the side panel's grow (the AppKit app's measures its
   /// widened card): nil here, its own width (`AppState.fitSideCard`).
   static func shownCardWidth(tabID: UUID, app: AppState) -> CGFloat? { nil }
+
+  /// The point (in the window) is on `tabID`'s top card, not its dim (`PageCardsLayerView`'s answer guard). nil: not
+  /// laid out yet (a frame read for another card, or none).
+  static func cardContains(tabID: UUID, windowPoint: NSPoint) -> Bool? {
+    guard let host = host(for: tabID), let drawn = cardFrames[tabID], !drawn.frame.isEmpty,
+          drawn.id == existingPresenter(for: tabID)?.current?.id else { return nil }
+    return drawn.frame.contains(host.convert(windowPoint, from: nil))
+  }
 }
 
 /// The card layer of a page's place (a pane, a mini-window's page, HTML full screen): the top of it, taking clicks and
@@ -71,6 +79,9 @@ struct PageCardsRoot: View {
   /// Something of the place's own is over the card (`PageCardsLayer.keysBlocked`).
   let keysBlocked: Bool
 
+  /// The layer's own coordinates (its host's: the stack fills it), where the card's frame is read (`PageCards.cardFrames`).
+  private static let space = "pageCardsRoot"
+
   var body: some View {
     if let app {
       GeometryReader { proxy in
@@ -83,8 +94,10 @@ struct PageCardsRoot: View {
               .onTapGesture { ModalLayer.backdropTapped(modal, in: presenter, app: app) }
             PresentedModalView(modal: modal, presenter: presenter, popupSize: popupSize(in: fit),
                                popupLimit: popupLimit(in: fit))
+              .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { PageCards.cardFrames[tabID] = (modal.id, $0) }
           }
           .frame(width: proxy.size.width, height: proxy.size.height)
+          .coordinateSpace(.named(Self.space))
           .environment(\.modalCardRoom, style == .pane ? PageCards.paneCardWidth(in: fit.width) : proxy.size.width - 40)
           .transition(.opacity)
         }

@@ -140,6 +140,34 @@ extension UISuites {
       try await ctx.waitUntil("\(refuseTitle) answered it", timeout: 10) { await answer("locate") == "error 1" }
       ctx.expect(questions.all.isEmpty, "the card went")
 
+      // 3a. Quick clicks at the asking button's own spot, beside its card, as an alert's button takes them: the first asks,
+      // the second (a double-click's, in the card's answer guard) turns it down as a slow click beside the card does,
+      // the third (a triple-click's) asks again. Only a click on the card waits out the guard.
+      _ = try await ctx.js(b, "(delete __answers.locate, 1)")
+      let askSpot = try await ctx.windowPoint(for: "#locate", handle: b)
+      @MainActor func pressBeside(at point: NSPoint, count: Int) async {
+        if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: w, clickCount: count) { E2EInput.dispatch(e) }
+        await ctx.sleep(0.03)
+        if let e = E2EInput.mouseEvent(.leftMouseUp, at: point, in: w, clickCount: count, pressure: 0) { E2EInput.dispatch(e) }
+      }
+      await pressBeside(at: askSpot, count: 1)
+      try await ctx.waitUntil("the quick clicks' first asks", timeout: 2, poll: 0.005) { shows(isLocation) && button(allowTitle) != nil }
+      let quickCard = try ctx.unwrap(E2EViewFrames.frame("contentModal.card", in: w), "its card")
+      ctx.expect(!quickCard.contains(askSpot), "the page's button is beside the card", "\(askSpot) vs \(quickCard)")
+      await pressBeside(at: askSpot, count: 2)
+      try await ctx.waitUntil("the second turns it down, as a click beside the card does", timeout: 2, poll: 0.005) {
+        !questions.all.contains { isLocation($0) }
+      }
+      try await ctx.waitUntil("the page heard it turned down", timeout: 5) { await answer("locate").hasPrefix("error") }
+      _ = try await ctx.js(b, "(delete __answers.locate, 1)")
+      await pressBeside(at: askSpot, count: 3)
+      try await ctx.waitUntil("the third asks again", timeout: 3, poll: 0.005) { shows(isLocation) }
+      // Taken down as Dew's own uncounted no (the site's embargo counts only the person's dismissals).
+      if let asked = questions.current, case .permission(let r, _) = asked { questions.remove(id: asked.id); r.dismissUnseen() }
+      ctx.expect(questions.all.isEmpty, "taken down")
+      // Heard before the next ask: the engine's answer reaches the page later, and the next step checks it heard nothing.
+      try await ctx.waitUntil("the page heard it taken down", timeout: 5) { await answer("locate") != "" }
+
       // 3b. A double-click on the page's button that asks, put where the question's Allow shows: the first click asks, the
       // second lands on the card come up over the button, in its guard, and answers nothing.
       let pageNow = try ctx.unwrap(b.view.superview.map { $0.convert(b.view.frame, to: nil) }, "the page's frame")
@@ -164,8 +192,10 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.expect(shows(isLocation), "the double-click's second click answered nothing: still asking")
       ctx.expectEqual(await answer("locate"), "", "and the page heard nothing")
-      // Taken down as Dew's own uncounted no (the site's embargo counts only the person's dismissals).
+      // Taken down as Dew's own uncounted no (the site's embargo counts only the person's dismissals), and heard before the
+      // next ask: one made while the engine still held this one showed no card (one run in several).
       if let asked = questions.current, case .permission(let r, _) = asked { questions.remove(id: asked.id); r.dismissUnseen() }
+      try await ctx.waitUntil("the page heard the double-click's question taken down", timeout: 5) { await answer("locate") != "" }
 
       // 3c. What its answers keep is really kept, read back from the engine: Always allow and Never allow (in the ⌄) are
       // the site's setting; Don't allow keeps nothing. An engine that can't grant location once: its Always allow is

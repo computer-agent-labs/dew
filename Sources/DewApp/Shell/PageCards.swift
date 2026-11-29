@@ -297,8 +297,13 @@ enum PageCards {
     container.keepPageSize(of: browser.view, fill: holds ? fill ?? NSColor.white.cgColor : nil)
   }
 
+  /// Where each page's top card is drawn, in its host's coordinates, and which card. `cardContains` asks the card view
+  /// itself (`PageCardsRoot`).
+  static var cardFrames: [UUID: (id: String, frame: CGRect)] = [:]
+
   private static func forget(_ tabID: UUID) {
     presenters[tabID]?.onStackChange = nil
+    cardFrames[tabID] = nil
     presenters[tabID] = nil
     known[tabID] = nil
     if store.askedUnseen[tabID] != nil {
@@ -415,14 +420,15 @@ final class PageCardsLayerView: NSView {
     if moved, !subviews.isEmpty { notePlaced(moved: true) }
   }
 
-  /// A click on a site's question in its guard (its down and its up), or Return, Enter or Space while such a card would
-  /// take the keys, goes nowhere.
+  /// A click on a site's question's card in its guard (its down and its up), or Return, Enter or Space while such a card
+  /// would take the keys, goes nowhere. A click beside the card, on the page's dim, isn't an answer: it does what a slow
+  /// one does.
   private static func guardsAnswer(_ event: NSEvent, in window: NSWindow) -> Bool {
     switch event.type {
     case .leftMouseDown:
       // Pointer action: none — plumbing: a click on a site's question in its answer guard is dropped
       guard let hit = window.contentView?.superview?.hitTest(event.locationInWindow), let layer = containing(hit),
-            layer.inAnswerGuard else { return false }
+            layer.inAnswerGuard, layer.cardContains(event.locationInWindow) else { return false }
       upDropped = true
       return true
     case .leftMouseUp where upDropped:
@@ -449,7 +455,8 @@ final class PageCardsLayerView: NSView {
       let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
       // Pointer action: none — plumbing: a sequence's first click, remembered for its later clicks
       guard event.clickCount > 1 else { firstHit = hit; return nil }
-      guard let hit, let layer = containing(hit), layer.showsPageDialog else { return nil }
+      guard let hit, let layer = containing(hit),
+            layer.showsPageDialog || layer.showsSiteQuestion && !layer.cardContains(event.locationInWindow) else { return nil }
       if let first = firstHit, first.window === window,
          hit === first || hit.isDescendant(of: first) || first.isDescendant(of: hit) { return nil }
       // A card that came up this turn (the click before opened its alert) is laid out at the window's next display
@@ -467,11 +474,24 @@ final class PageCardsLayerView: NSView {
     }
   }
 
-  /// Its card is a page's alert, confirm or prompt: the cards the quick-click resend is for. Never a site's question,
-  /// whose answer a resent click would give unseen.
+  /// Its card is a page's alert, confirm or prompt: the cards the quick-click resend is for. Never a site's question's
+  /// card, whose answer a resent click would give unseen (`showsSiteQuestion`: only clicks beside it).
   private var showsPageDialog: Bool {
     guard let tabID, case .jsDialog? = PageCards.existingPresenter(for: tabID)?.current else { return false }
     return true
+  }
+
+  /// Its card is a site's question (`PageCards.answerWaits`): a quick click beside it, on the dim, is resent as the
+  /// click-out it is (the question turned down, as a slow one does); never one on the card.
+  private var showsSiteQuestion: Bool {
+    guard let tabID, let modal = PageCards.existingPresenter(for: tabID)?.current else { return false }
+    return PageCards.answerWaits(modal)
+  }
+
+  /// `windowPoint` is on the card shown here, not its dim. Not known yet (not laid out): taken as the card's.
+  func cardContains(_ windowPoint: NSPoint) -> Bool {
+    guard let tabID else { return false }
+    return PageCards.cardContains(tabID: tabID, windowPoint: windowPoint) ?? true
   }
 
   /// What the click sequence's first click hit (AppKit's target for its later clicks).
