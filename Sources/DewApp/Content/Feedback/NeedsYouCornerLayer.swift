@@ -86,8 +86,7 @@ struct NeedsYouLayerRoot: View {
       let geometry = ShellGeometry(ShellGeometry.Input(app: app, size: proxy.size))
       NeedsYouCornerView(host: app.services.needsYou.host(of: app),
                          area: NeedsYouCornerView.area(geometry: geometry, size: proxy.size, sidePage: showsSidePage),
-                         avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)), yields: yields, presenter: app.modals,
-                         namesPages: app.displayedSecondaryTab != nil)
+                         avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)), yields: yields, presenter: app.modals)
     }
     .coordinateSpace(.named(NeedsYouCornerView.coordinateSpace))
     .onPreferenceChange(NeedsYouCornerView.FramesKey.self) { [hitArea, app] frames in
@@ -132,10 +131,8 @@ struct NeedsYouCornerView: View {
   /// Something centred is up: nothing shows.
   var yields = false
   var width: CGFloat = NeedsYouCornerView.width
-  /// The questions of the host's pages that show here (`ModalPresenter.corner`).
+  /// The window's own questions that show here: an agent's box (`ModalPresenter.corner`).
   var presenter: ModalPresenter?
-  /// Two pages show side by side: each page card names its page.
-  var namesPages = false
   @Environment(AppState.self) private var app
   @State private var expanded = false
   @State private var height: CGFloat = 0
@@ -209,7 +206,7 @@ struct NeedsYouCornerView: View {
             ForEach(shown) { item in
               Group {
                 if let modal = item.page, let presenter {
-                  CornerPageCard(modal: modal, presenter: presenter, host: host, namesPage: namesPages)
+                  CornerPageCard(modal: modal, presenter: presenter, host: host)
                 } else if let entry = item.entry {
                   NeedsYouCard(entry: entry, host: host)
                 }
@@ -365,17 +362,8 @@ struct NeedsYouCard: View {
   }
 
   /// The accent ✋ on every needs-you card, a held page question's too: it means needs you everywhere (design rule A9, LAW; the
-  /// corner cards' climb). The site's favicon is the page's own permission card's (`CornerPageCard`).
+  /// corner cards' climb).
   private var icon: String { "hand.raised.fill" }
-
-  /// A page's real favicon, as its row shows it: never fetched for a card (the Dew mark stands in, design rule I3).
-  @MainActor static func favicon(of tab: BrowserTab?) -> NSImage? {
-    guard let tab else { return nil }
-    let icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                            isPrivate: tab.isPrivatePage, preferOffline: true)
-    if case .image(let image) = icon { return image }
-    return nil
-  }
 
   /// ✕: a held question's is the person's own dismissal, as on its page; a chat's ask's only hides its card.
   private func close() {
@@ -443,7 +431,7 @@ private struct NeedsYouCardBelow: View {
   @ViewBuilder private var content: some View {
     if let modal = needsYou.heldModal(entry) {
       // Its line already says what the site wants: no row saying it again.
-      CornerAnswers(modal: modal, idPrefix: "needsYou", listsKinds: false, answers: answers) { needsYou.answeredInCard(modal) }
+      CornerAnswers(modal: modal, answers: answers) { needsYou.answeredInCard(modal) }
     } else if let open = needsYou.agentAsk(entry) {
       NeedsYouAgentAsk(ask: open, answers: answers)
     } else if let question = needsYou.pageAsk(entry), !question.isNotice, !question.allowsReply {
@@ -544,33 +532,6 @@ extension NeedsYou {
   }
 }
 
-/// A card's carved well (design rule G5, `AgentInsetCardWell`) holding words to read whole before deciding (an exact call, an
-/// outgoing message), scrolling inside the card's clamped height when long.
-private struct NeedsYouWell: View {
-  let text: String
-  var code = false
-  let id: String
-
-  var body: some View {
-    let words = Text(verbatim: text)
-      .font(code ? .system(size: 12, design: .monospaced) : .system(size: 12))
-      .foregroundStyle(.primary)
-      .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .textSelection(.enabled)
-      .padding(9)
-    ViewThatFits(in: .vertical) {
-      words
-      ScrollView { words }.frame(height: 160)
-    }
-    .frame(maxHeight: 160)
-    .background { AgentInsetCardWell() }
-    .accessibilityLabel(Text(verbatim: text))
-    .accessibilityIdentifier(id)
-    .e2eFrame(id)
-  }
-}
-
 /// `dew ask-human` asked without `--reply` on a page off screen, answered as its banner does (`AgentQuestionBanner`):
 /// Skip (its "Can't") and Done; one it can't take keeps the card up with why.
 private struct NeedsYouPageAskAnswers: View {
@@ -593,20 +554,16 @@ private struct NeedsYouPageAskAnswers: View {
   }
 }
 
-/// A page question moved to the window's top right: a site's permission, camera / microphone, opening another app,
-/// a device chooser, a question about files, or an agent's box, on the needs-you card itself: the
-/// floating tip card's surface and `HintA2StripBody` at 350, insets 11 x 9, the site's favicon (the Dew mark when it has
-/// none; an agent's box the accent ✋), its own question as the title, the toast's ✕, then its answers in a row (design rule K3). No
-/// dim, no backdrop and no window-wide keys: its controls answer clicks only, the person's alone, and not in the
-/// double-click interval after it came up or moved. ✕ is the question's safe answer (a site permission's: the person's
-/// own dismissal, which counts toward Chromium's block as in Chrome).
+/// An agent's box at the window's top right (a page's questions are its page cards, `PageCards`): Dew's own question
+/// about an agent, on the needs-you card itself (one look): the floating tip card's surface and
+/// `HintA2StripBody` at 350, insets 11 x 9, the accent ✋, "<Agent> needs you" as the title, the toast's ✕, then its
+/// inline controls. No dim, no backdrop and no window-wide keys: its controls answer clicks only, the person's alone, and
+/// not in the double-click interval after it came up or moved. ✕ is the question's safe answer.
 struct CornerPageCard: View {
   let modal: ModalPresenter.Modal
   let presenter: ModalPresenter
   /// The window or mini-window it shows in: the keyboard goes back to its page after an answer (design rule M12).
   let host: NeedsYou.Host
-  /// Split view: it says which page asks.
-  var namesPage = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
   @Environment(\.colorSchemeContrast) private var contrast
@@ -632,10 +589,10 @@ struct CornerPageCard: View {
 
   var body: some View {
     let shape = HintCardShape(side: nil, tip: nil)
-    HintA2StripBody(icon: modal.isAgentQuestion ? "hand.raised.fill" : HintIconView.dewMark, iconImage: favicon, title: title,
+    HintA2StripBody(icon: "hand.raised.fill", iconImage: nil, title: title,
                     bodyParts: text.map { [.text($0)] } ?? [], ink: NeedsYouCard.ink(palette, increasedContrast: contrast == .increased),
                     gotIt: close, trailing: .close(label: "Dismiss", id: "corner.dismiss.\(modal.id)"),
-                    below: AnyView(below), titleLineLimit: modal.isAgentQuestion ? 1 : nil,
+                    below: AnyView(below), titleLineLimit: 1,
                     titleID: "corner.title.\(modal.id)")
       .padding(.horizontal, NeedsYouCard.insets.width)
       .padding(.vertical, NeedsYouCard.insets.height)
@@ -650,58 +607,28 @@ struct CornerPageCard: View {
       .reportsNeedsYouFrame()
   }
 
-  @ViewBuilder private var below: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      if modal.isAgentQuestion {
-        CornerAgentBox(modal: modal, answers: { answers }, settle: settle)
-      } else {
-        // The rows of what it asks only where its line introduces them ("would like to:"); a line that says it whole
-        // isn't said again under it.
-        CornerAnswers(modal: modal, idPrefix: "promptModal", listsKinds: Self.listsKinds(modal) || text?.hasSuffix(":") ?? true,
-                      answers: { answers }, settle: settle)
-      }
-    }
-    .padding(.top, 3)
+  private var below: some View {
+    CornerAgentBox(modal: modal, answers: { answers }, settle: settle)
+      .padding(.top, 3)
   }
 
-  /// The page that asks (its favicon, its name in split view).
-  private var page: BrowserTab? { presenter.asker(of: modal).flatMap(app.library.tab(withID:)) }
-
-  /// The asking site's real favicon, as its page row shows it (never fetched for the card); none for an agent's box.
-  private var favicon: NSImage? { modal.isAgentQuestion ? nil : NeedsYouCard.favicon(of: page) }
-
-  /// An agent's box: "<Agent> needs you", as the needs-you card of an agent's ask (its box under it, bare); a page's
-  /// question: the centred card's own title.
+  /// "<Agent> needs you", as the needs-you card of an agent's ask (its box under it, bare).
   private var title: String {
-    if let ask = Self.agentAsk(modal) { return "\(AppExtras.needsYouAgents?.agentName(ask) ?? "An agent") needs you" }
-    return Self.title(modal)
+    Self.agentAsk(modal).map { "\(AppExtras.needsYouAgents?.agentName($0) ?? "An agent") needs you" } ?? ""
   }
 
-  /// An agent's box: what it wants, as a needs-you card's line ("Wants to control github.com"; the title names the
-  /// agent), under its task where it has one. A box here has no chat (an ask with one is drawn in it), so no Go to it.
+  /// What it wants, as a needs-you card's line ("Wants to control github.com"; the title names the agent), under its task
+  /// where it has one. A box here has no chat (an ask with one is drawn in it), so no Go to it.
   private var text: String? {
-    if let ask = Self.agentAsk(modal) {
-      var task: String?
-      if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
-      return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)).line
-    }
-    // Split view: which page asks, named once: "On White" over the rows of a permission, or leading the line.
-    guard namesPage, let page else { return Self.text(modal) }
-    let on = "On \(page.titleForTabRow)"
-    return Self.text(modal).map { "\(on): \($0)" } ?? on
+    guard let ask = Self.agentAsk(modal) else { return nil }
+    var task: String?
+    if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
+    return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)).line
   }
 
   private func close() {
     guard !AgentInput.refuse(AgentPresence.onlyYouAnswer), answers, settle() else { return }
     ModalPresenter.answerDefault(modal)
-  }
-
-  /// A site's permission and the camera show the rows of what they ask: they're its words.
-  static func listsKinds(_ modal: ModalPresenter.Modal) -> Bool {
-    switch modal {
-    case .permission, .mediaCapture: return true
-    default: return false
-    }
   }
 
   static func agentAsk(_ modal: ModalPresenter.Modal) -> AgentAsk? {
@@ -713,72 +640,22 @@ struct CornerPageCard: View {
     }
   }
 
-  /// The centred card's own id, so what VoiceOver and the AX checks find stays the same.
+  /// The centred dialog's own id, so what VoiceOver and the AX checks find stays the same.
   static func accessibilityID(_ modal: ModalPresenter.Modal) -> String {
     switch modal {
-    case .permission: return "modal.permission"
-    case .mediaCapture: return "modal.mediaCapture"
-    case .externalProtocol: return "modal.externalProtocol"
-    case .deviceChooser: return "modal.deviceChooser"
-    case .fileAccess: return "modal.fileAccess"
     case .agentPermission: return "modal.agentPermission"
     case .agentSwitch: return "modal.agentSwitch"
     case .agentFiles: return "modal.agentFiles"
     default: return "corner.card"
     }
   }
-
-  /// The centred card's title: the site, the app it opens, the chooser's or the file question's own.
-  static func title(_ modal: ModalPresenter.Modal) -> String {
-    switch modal {
-    case .permission(let request, _): return PromptCopy.host(request.origin)
-    case .mediaCapture(let request, _, _): return PromptCopy.host(request.origin)
-    case .externalProtocol(let request): return "Open \(appName(request))?"
-    // The site, as every permission card's title; "Wants to connect to:" is its line.
-    case .deviceChooser(let request): return deviceAsk(request.state).site
-    case .fileAccess(let question): return FileAccessModalView(question: question, onDismiss: {}).title
-    default: return ""
-    }
-  }
-
-  static func text(_ modal: ModalPresenter.Modal) -> String? {
-    switch modal {
-    // A site's permission and the camera: what it asks is the rows under the site's name (no lead line
-    // saying again who asks).
-    case .permission, .mediaCapture: return nil
-    case .externalProtocol(let request): return "Do you want to allow this page to open “\(appName(request))”?"
-    case .deviceChooser(let request): return deviceAsk(request.state).line
-    // The files it opened before are listed whole under it (`CornerAnswers`), not cut at the body's end.
-    case .fileAccess(let question) where question.kind == .restore: return "You allowed it before:"
-    case .fileAccess(let question): return FileAccessModalView(question: question, onDismiss: {}).text
-    default: return nil
-    }
-  }
-
-  /// Chromium's chooser title ("shop.example.com wants to connect") as a permission card's: the site, and its line.
-  static func deviceAsk(_ state: DeviceChooserState) -> (site: String, line: String?) {
-    let whole = DeviceChooserModalView.title(state)
-    guard let range = whole.range(of: " wants to ") else { return (whole, nil) }
-    let what = String(whole[range.upperBound...])
-    return (String(whole[..<range.lowerBound]), what == "connect" ? "Wants to connect to:" : "Wants to \(what):")
-  }
-
-  static func appName(_ request: any ExternalProtocolRequest) -> String {
-    PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
-  }
 }
 
-/// A page question's answers in a corner card (a moved page card's, or a held one's in its needs-you card): what it
-/// asks (the page card's rows, a device list, the files) and its buttons in one row (design rule K3), the lasting answers in their
-/// button's ⌄. `settle` takes the question from its owner first and says whether it was
-/// still open there; only then is it answered (once). Every control is the person's alone.
+/// A question held for the person's answers in its needs-you card (a running job's unseen page's site permission or
+/// camera / microphone, `NeedsYou.holds`): its buttons in one row (design rule K3), the lasting answers in their button's ⌄. `settle` takes the question from its owner first and says whether it was still open there; only then is it
+/// answered (once). Every control is the person's alone.
 struct CornerAnswers: View {
   let modal: ModalPresenter.Modal
-  /// `needsYou` (a held question's card) or `promptModal` (a moved page card, the centred card's ids).
-  let idPrefix: String
-  /// The card's line introduces what it asks ("This website would like to:"): its rows show under it. Off where the line
-  /// says it whole (a held question's "kayak.com wants your location").
-  var listsKinds = true
   let answers: () -> Bool
   let settle: () -> Bool
   @Environment(Palette.self) private var palette
@@ -786,22 +663,11 @@ struct CornerAnswers: View {
 
   /// The card's body ink, for its rows.
   private var ink: Color { NeedsYouCard.ink(palette, increasedContrast: contrast == .increased).body }
-  @State private var selected: Set<Int> = []
-  @State private var device: DeviceChooserState?
-
-  /// A chooser's rows: the person's picks alone.
-  private var selection: Binding<Set<Int>> {
-    Binding(get: { selected }, set: { value in
-      if AgentInput.refuse(AgentPresence.onlyYouAnswer) { return }
-      selected = value
-    })
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       switch modal {
       case .permission(let request, _):
-        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds, pageURL: request.pageURL) : [])
         if request.canAllowOnce {
           // Design rule A10: Don't allow asks again next visit, Never allow (its ⌄) is the lasting block (R7-1); Allow once, with
           // Always allow in its ⌄. No Remember row (design rule K5).
@@ -817,14 +683,9 @@ struct CornerAnswers: View {
                button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: false)) }])
         }
       case .mediaCapture(let request, _, let isPrivate):
-        let screenShare = PromptCopy.isScreenShare(request.kinds)
-        // The centred camera card's System Settings note (D).
-        rowsView(listsKinds ? PromptCopy.rows(for: request.kinds) : [], note: MediaCaptureModalView.macOSNote(for: request))
-        if screenShare {
-          // Plain Don't allow and Allow, neither kept; no ⌄ until the engine can keep what to share.
-          row([button("Don't allow", role: .cancelAction) { request.respond(allowed: [], remember: false) },
-               button("Allow", role: .mainAction) { request.respond(allowed: request.kinds, remember: false) }])
-        } else if request.canAllowOnce {
+        // The centred camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
+        if let note = MediaCaptureModalView.macOSNote(for: request) { PermissionRowsView(rows: [], remember: nil, note: note, bodyInk: ink) }
+        if request.canAllowOnce {
           row([split("Don't allow", role: .cancelAction, { request.respond(allowed: [], remember: false) },
                      rows: [("Never allow", false, { request.respond(allowed: [], remember: true) })], label: "More ways to refuse"),
                split("Allow once", role: .mainAction, { request.respond(allowed: request.kinds, remember: false) },
@@ -835,122 +696,17 @@ struct CornerAnswers: View {
           row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: false)) },
                button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: false)) }])
         }
-      case .externalProtocol(let request):
-        let name = CornerPageCard.appName(request)
-        // Design rule A10: Cancel and Open asked again next time; Always open <App> (its ⌄) kept. The checkbox goes.
-        row([button("Cancel", role: .cancelAction) { request.respond(open: false, remember: false) },
-             split("Open \(name)", role: .mainAction, { request.respond(open: true, remember: false) },
-                   rows: [("Open \(name)", true, { request.respond(open: true, remember: false) }), nil,
-                          ("Always open \(name)", false, { request.respond(open: true, remember: true) })])])
-      case .fileAccess(let question):
-        fileAccess(question)
-      case .deviceChooser(let request):
-        deviceChooser(request)
       default:
         EmptyView()
       }
     }
-    // The card's line to its first row of answers: 10, as a page card's line to its rows.
-    .padding(.top, listsKinds ? 0 : 2)
+    // Its line to its answers: 2 more.
+    .padding(.top, 2)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  /// The rows of what it asks and the macOS note, only when there's one of them: an empty list would add a second gap
-  /// between the card's line and its buttons (18 pt on a held card, 10 on a page's). No Remember row: a lasting
-  /// answer is in its button's ⌄.
-  @ViewBuilder private func rowsView(_ rows: [PromptCopy.Row], note: String? = nil) -> some View {
-    if !rows.isEmpty || note != nil {
-      PermissionRowsView(rows: rows, remember: nil, note: note, bodyInk: ink)
-    }
-  }
-
-  /// A site's question about files: the file it names, or every file it opened before in a well that scrolls inside the
-  /// clamped card (none hidden while it offers every visit); its own answers (`FileAccessModalView`'s).
-  @ViewBuilder private func fileAccess(_ question: any FileAccessQuestion) -> some View {
-    let view = FileAccessModalView(question: question, onDismiss: {})
-    if question.kind == .restore {
-      NeedsYouWell(text: question.files.map(\.name).joined(separator: "\n"), id: "\(idPrefix).fileAccess.files")
-    } else if question.kind == .access, let name = question.files.first?.name {
-      Text(verbatim: name).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-    }
-    row(fileButtons(view, kind: question.kind))
-  }
-
-  /// A file question's own answers (`FileAccessModalView`'s), behind the card's checks. Three don't sit in one row at
-  /// 128 each (design rule K3): a restore's this time is the main answer, every visit the rarer one in its list, as an agent's Allow
-  /// carries its lengths.
-  private func fileButtons(_ view: FileAccessModalView, kind: FileAccessQuestionKind) -> [ContentModalButton] {
-    let made = view.buttons.map { source in button(source.title, role: source.role, source.action) }
-    guard kind == .restore, let every = made.first(where: { $0.role == .mainAction }),
-          var main = made.first(where: { $0.role == .secondaryAction }), let deny = made.first(where: { $0.role == .cancelAction }) else {
-      return made
-    }
-    main.role = .mainAction
-    // Its own action, behind the card's checks (`button`); the list runs it on the main actor, where it was made.
-    nonisolated(unsafe) let everyVisit = every.action
-    main.more = [DewMenuItem.button(every.title) { everyVisit() }]
-    main.moreLabel = "More ways to allow"
-    main.morePersonOnly = AgentPresence.onlyYouAnswer
-    return [deny, main]
-  }
-
-  /// The chooser's list as it is now (it follows the engine's), its rows clicked, never the arrow keys.
-  @ViewBuilder private func deviceChooser(_ request: any DeviceChooserRequest) -> some View {
-    let state = device ?? request.state
-    let message = DeviceChooserModalView.message(state)
-    Group {
-      if let message {
-        HStack(spacing: 6) {
-          if state.isScanning && DeviceChooserModalView.note(state) == nil { ProgressView().controlSize(.small) }
-          Text(verbatim: message).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-        }
-      } else {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(state.options.enumerated()), id: \.offset) { index, option in
-              DeviceChooserRow(index: index, option: option, state: state, selected: selection)
-            }
-          }
-        }
-        .frame(maxHeight: 150)
-        .fixedSize(horizontal: false, vertical: true)
-        // The rows' circles on the text edge the title and buttons share; their highlight reaches past it.
-        .padding(.horizontal, -6)
-        if state.isScanning {
-          HStack(spacing: 6) {
-            ProgressView().controlSize(.small)
-            Text(state.scanningLabel).font(.system(size: 12)).foregroundStyle(.secondary)
-          }
-        }
-      }
-      if state.canRescan && !state.isScanning {
-        Button("Look again") {
-          guard !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-          request.rescan()
-        }
-        .buttonStyle(.link).dewButtonPointer()
-        .accessibilityIdentifier("modal.deviceChooser.rescan")
-      }
-    }
-    .onAppear {
-      request.onChange = { [request] in
-        let previous = (device ?? request.state).options
-        let next = request.state
-        selected = DeviceChooserModalView.keep(selected, from: previous, in: next)
-        device = next
-      }
-    }
-    let canConnect = state.isPrompt || !selected.isEmpty
-    if state.isPrompt || !state.options.isEmpty {
-      row([button(state.cancelLabel, role: .cancelAction) { request.cancel() },
-           button(state.okLabel, role: .mainAction, enabled: canConnect) { request.select(state.isPrompt ? [] : selected.sorted()) }])
-    } else {
-      row([button(state.cancelLabel, role: .cancelAction) { request.cancel() }])
-    }
-  }
-
-  /// The needs-you cards' row (design rule K3) (side by side, one width, at least 128 each, trailing, the way out first); a page card
-  /// has no Go to it to fall back on, so when they don't fit they share the row.
+  /// The needs-you cards' row (design rule K3) (side by side, one width, at least 128 each, trailing, the way out first), sharing the
+  /// row when they don't fit.
   private func row(_ buttons: [ContentModalButton]) -> some View {
     NeedsYouButtonRow(buttons: buttons, sharesRow: true)
   }
@@ -973,9 +729,9 @@ struct CornerAnswers: View {
   }
 
   /// Clicks only, the person's alone, not in the guard after the card came up, and once: its owner gives it up first.
-  private func button(_ title: String, role: ActionButtonStyle.Role, enabled: Bool = true, _ action: @escaping () -> Void) -> ContentModalButton {
-    ContentModalButton(title: title, role: role, shortcutEnabled: false, testID: "\(idPrefix).button.\(title)") {
-      guard enabled, !AgentInput.refuse(AgentPresence.onlyYouAnswer), answers(), settle() else { return }
+  private func button(_ title: String, role: ActionButtonStyle.Role, _ action: @escaping () -> Void) -> ContentModalButton {
+    ContentModalButton(title: title, role: role, shortcutEnabled: false, testID: "needsYou.button.\(title)") {
+      guard !AgentInput.refuse(AgentPresence.onlyYouAnswer), answers(), settle() else { return }
       action()
     }
   }

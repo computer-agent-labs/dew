@@ -185,15 +185,6 @@ enum NeedsYouCornerLook {
     return HintInk(title: .labelColor, body: NSColor.labelColor.opacity(ic ? 1 : 0.8), mainFill: colors.accent,
                    mainLabel: colors.background, quietLabel: NSColor.labelColor.opacity(ic ? 1 : 0.7), discInk: accentInk(colors))
   }
-
-  /// A page's real favicon, as its row shows it: never fetched for a card (the Dew mark stands in, design rule I3).
-  static func favicon(of tab: BrowserTab?) -> NSImage? {
-    guard let tab else { return nil }
-    let icon = FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                            isPrivate: tab.isPrivatePage, preferOffline: true)
-    if case .image(let image) = icon { return image }
-    return nil
-  }
 }
 
 /// The toast's dismiss on a card's title line (design rule X10, `HintA2StripBody.Trailing.close`): `multiply` 13 semibold in the
@@ -338,8 +329,6 @@ final class TwinNeedsYouGoToArrow: NSView {
 final class TwinCornerCard: NSView {
   enum Icon {
     case symbol(String)
-    case favicon(NSImage)
-    case dewMark
   }
 
   let id: String
@@ -458,10 +447,9 @@ final class TwinCornerCard: NSView {
     needsLayout = true
   }
 
-  /// The icon's size: a favicon or the Dew mark 14 pt (`size + 2`), a symbol its own at 12 pt semibold.
+  /// The icon's size: the symbol's own at 12 pt semibold.
   private func iconSize(_ appearance: NSAppearance, _ scale: CGFloat) -> CGSize {
     switch icon {
-    case .favicon, .dewMark: return CGSize(width: 14, height: 14)
     case .symbol(let name):
       return TwinSymbols.image(name, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale)?.size
         ?? CGSize(width: 12, height: 12)
@@ -521,19 +509,6 @@ final class TwinCornerCard: NSView {
       if let image = TwinSymbols.image(name, pointSize: 12, weight: .semibold, color: ink.discInk, appearance: appearance, scale: scale) {
         image.apply(to: iconLayer)
       }
-      iconLayer.cornerRadius = 0
-      iconLayer.masksToBounds = false
-    case .favicon(let image):
-      TwinSymbols.clear(iconLayer)
-      iconLayer.contents = image.layerContents(forContentsScale: scale)
-      iconLayer.contentsScale = scale
-      iconLayer.cornerRadius = Metrics.faviconCornerRadius
-      iconLayer.cornerCurve = .continuous
-      iconLayer.masksToBounds = true
-    case .dewMark:
-      TwinSymbols.clear(iconLayer)
-      iconLayer.contents = TwinDewMark.image(points: 14, icon: DewImage.logoChoice, appearance: appearance, scale: scale)
-      iconLayer.contentsScale = scale
       iconLayer.cornerRadius = 0
       iconLayer.masksToBounds = false
     }
@@ -607,11 +582,11 @@ enum TwinCornerCards {
     return card
   }
 
-  /// A page question moved to the window's top right (`CornerPageCard`): the site's favicon (the Dew mark when it has
-  /// none; an agent's box the accent ✋), its own question as the title (named whole), its line, then its answers in a K3
-  /// row. ✕ is the question's safe answer. Its controls answer clicks only, the person's alone, and not in the
-  /// double-click interval after it came up or moved.
-  static func page(app: AppState, modal: ModalPresenter.Modal, presenter: ModalPresenter, host: NeedsYou.Host, namesPage: Bool) -> TwinCornerCard {
+  /// An agent's box at the window's top right (`CornerPageCard`; a page's questions are its page cards, `PageCards`):
+  /// the accent ✋, "<Agent> needs you" as the title (one line), its line, then its inline controls. ✕ is the question's
+  /// safe answer. Its controls answer clicks only, the person's alone, and not in the double-click interval after it came
+  /// up or moved.
+  static func page(app: AppState, modal: ModalPresenter.Modal, presenter: ModalPresenter, host: NeedsYou.Host) -> TwinCornerCard {
     let needsYou = app.services.needsYou
     let guardID = pageGuardID(modal)
     weak let presenter = presenter
@@ -626,26 +601,9 @@ enum TwinCornerCards {
       needsYou?.keysBack(from: host)
       return true
     }
-    let page = presenter?.asker(of: modal).flatMap(app.library.tab(withID:))
-    let text = TwinCornerPageCopy.text(modal, app: app, page: page, namesPage: namesPage)
-    let below: any TwinCornerPart
-    if modal.isAgentQuestion {
-      below = TwinCornerStack([TwinCornerAgentBox(app: app, modal: modal, answers: answers, settle: settle)], spacing: 8, top: 3)
-    } else {
-      below = TwinCornerStack([TwinCornerAnswers.make(app: app, modal: modal, idPrefix: "promptModal",
-                                                      listsKinds: TwinCornerPageCopy.listsKinds(modal) || text?.hasSuffix(":") ?? true,
-                                                      answers: answers, settle: settle)], spacing: 8, top: 3)
-    }
-    let icon: TwinCornerCard.Icon
-    if modal.isAgentQuestion {
-      icon = .symbol("hand.raised.fill")
-    } else if let image = NeedsYouCornerLook.favicon(of: page) {
-      icon = .favicon(image)
-    } else {
-      icon = .dewMark
-    }
-    let card = TwinCornerCard(app: app, id: guardID, icon: icon, title: TwinCornerPageCopy.title(modal, app: app),
-                              titleLines: modal.isAgentQuestion ? 1 : 0, titleID: "corner.title.\(modal.id)", body: text,
+    let below = TwinCornerStack([TwinCornerAgentBox(app: app, modal: modal, answers: answers, settle: settle)], spacing: 8, top: 3)
+    let card = TwinCornerCard(app: app, id: guardID, icon: .symbol("hand.raised.fill"), title: TwinCornerPageCopy.title(modal),
+                              titleLines: 1, titleID: "corner.title.\(modal.id)", body: TwinCornerPageCopy.text(modal, app: app),
                               closeID: "corner.dismiss.\(modal.id)", below: below) {
       guard !AgentInput.refuse(NeedsYou.onlyYouAnswer), answers(), settle() else { return }
       ModalPresenter.answerDefault(modal)
@@ -655,11 +613,11 @@ enum TwinCornerCards {
     return card
   }
 
-  /// A page card's place in the column, for the guard (`NeedsYou.placed`), apart from the needs-you cards' ids.
+  /// A corner card's place in the column, for the guard (`NeedsYou.placed`), apart from the needs-you cards' ids.
   static func pageGuardID(_ modal: ModalPresenter.Modal) -> String { "page.\(modal.id)" }
 }
 
-/// `CornerPageCard`'s words: its title, its line, which kinds list their rows, and its accessibility id.
+/// `CornerPageCard`'s words: its title, its line and its accessibility id.
 @MainActor
 enum TwinCornerPageCopy {
   static func agentAsk(_ modal: ModalPresenter.Modal) -> AgentAsk? {
@@ -671,79 +629,28 @@ enum TwinCornerPageCopy {
     }
   }
 
-  /// An agent's box: "<Agent> needs you"; a page's question: the centred card's own title.
-  static func title(_ modal: ModalPresenter.Modal, app: AppState) -> String {
-    if let ask = agentAsk(modal) { return "\(AppExtras.needsYouAgents?.agentName(ask) ?? "An agent") needs you" }
-    switch modal {
-    case .permission(let request, _): return PromptCopy.host(request.origin)
-    case .mediaCapture(let request, _, _): return PromptCopy.host(request.origin)
-    case .externalProtocol(let request): return "Open \(appName(request))?"
-    // The site, as every permission card's title; "Wants to connect to:" is its line.
-    case .deviceChooser(let request): return deviceAsk(request.state).site
-    case .fileAccess(let question): return TwinFileAccessModal.title(question)
-    default: return ""
-    }
+  /// "<Agent> needs you".
+  static func title(_ modal: ModalPresenter.Modal) -> String {
+    agentAsk(modal).map { "\(AppExtras.needsYouAgents?.agentName($0) ?? "An agent") needs you" } ?? ""
   }
 
-  /// An agent's box: what it wants, as a needs-you card's line, under its task where it has one; a page's question: its
-  /// line, which page asks named first in split view ("On White").
-  static func text(_ modal: ModalPresenter.Modal, app: AppState, page: BrowserTab?, namesPage: Bool) -> String? {
-    if let ask = agentAsk(modal) {
-      var task: String?
-      if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
-      let need = AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)
-      return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: need).line
-    }
-    guard namesPage, let page else { return text(modal) }
-    let on = "On \(page.titleForTabRow)"
-    return text(modal).map { "\(on): \($0)" } ?? on
+  /// What it wants, as a needs-you card's line, under its task where it has one.
+  static func text(_ modal: ModalPresenter.Modal, app: AppState) -> String? {
+    guard let ask = agentAsk(modal) else { return nil }
+    var task: String?
+    if let thread = ask.threadID, let chat: AgentThread = app.library.agentThread(thread) { task = chat.title }
+    let need = AppExtras.needsYouAgents?.cardNeed(ask) ?? AgentPermissions.historyTitle(ask)
+    return NeedsYou.Entry(id: modal.id, kind: .agentAsk, created: Date(), agent: "", task: task, need: need).line
   }
 
-  static func text(_ modal: ModalPresenter.Modal) -> String? {
-    switch modal {
-    case .permission, .mediaCapture: return nil
-    case .externalProtocol(let request): return "Do you want to allow this page to open “\(appName(request))”?"
-    case .deviceChooser(let request): return deviceAsk(request.state).line
-    // The files it opened before are listed whole under it, not cut at the body's end.
-    case .fileAccess(let question) where question.kind == .restore: return "You allowed it before:"
-    case .fileAccess(let question): return TwinFileAccessModal.text(question)
-    default: return nil
-    }
-  }
-
-  /// A site's permission and the camera show the rows of what they ask: they're its words.
-  static func listsKinds(_ modal: ModalPresenter.Modal) -> Bool {
-    switch modal {
-    case .permission, .mediaCapture: return true
-    default: return false
-    }
-  }
-
-  /// The centred card's own id, so what VoiceOver and the AX checks find stays the same.
+  /// The centred dialog's own id, so what VoiceOver and the AX checks find stays the same.
   static func accessibilityID(_ modal: ModalPresenter.Modal) -> String {
     switch modal {
-    case .permission: return "modal.permission"
-    case .mediaCapture: return "modal.mediaCapture"
-    case .externalProtocol: return "modal.externalProtocol"
-    case .deviceChooser: return "modal.deviceChooser"
-    case .fileAccess: return "modal.fileAccess"
     case .agentPermission: return "modal.agentPermission"
     case .agentSwitch: return "modal.agentSwitch"
     case .agentFiles: return "modal.agentFiles"
     default: return "corner.card"
     }
-  }
-
-  /// Chromium's chooser title ("shop.example.com wants to connect") as a permission card's: the site, and its line.
-  static func deviceAsk(_ state: DeviceChooserState) -> (site: String, line: String?) {
-    let whole = TwinDeviceChooserModal.title(state)
-    guard let range = whole.range(of: " wants to ") else { return (whole, nil) }
-    let what = String(whole[range.upperBound...])
-    return (String(whole[..<range.lowerBound]), what == "connect" ? "Wants to connect to:" : "Wants to \(what):")
-  }
-
-  static func appName(_ request: any ExternalProtocolRequest) -> String {
-    PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app"
   }
 }
 
@@ -825,7 +732,7 @@ final class NeedsYouBelow: NSView, TwinCornerPart {
     let answers: () -> Bool = { [weak needsYou] in needsYou?.answerable(entry, in: host) ?? false }
     if let modal = needsYou.heldModal(entry) {
       // Its line already says what the site wants: no row saying it again.
-      return TwinCornerAnswers.make(app: app, modal: modal, idPrefix: "needsYou", listsKinds: false, answers: answers) { [weak needsYou] in
+      return TwinCornerAnswers.make(app: app, modal: modal, answers: answers) { [weak needsYou] in
         needsYou?.answeredInCard(modal) ?? false
       }
     }
@@ -915,21 +822,20 @@ final class TwinCornerPageAskAnswers: NSView, TwinCornerPart {
   }
 }
 
-// MARK: - A page question's answers
+// MARK: - A held question's answers
 
-/// A page question's answers in a corner card (`CornerAnswers`: a moved page card's, or a held one's in its needs-you
-/// card): what it asks (the page card's rows, a device list, the files) and its buttons in one row (design rule K3), the lasting
-/// answers in their button's ⌄. `settle` takes the question from its owner first and says
-/// whether it was still open there; only then is it answered (once). Every control is the person's alone.
+/// A question held for the person's answers in its needs-you card (`CornerAnswers`: a running job's unseen page's site
+/// permission or camera / microphone, `NeedsYou.holds`): its buttons in one row (design rule K3), the lasting answers in their button's
+/// ⌄. `settle` takes the question from its owner first and says whether it was still open there; only
+/// then is it answered (once). Every control is the person's alone.
 @MainActor
 enum TwinCornerAnswers {
-  static func make(app: AppState, modal: ModalPresenter.Modal, idPrefix: String, listsKinds: Bool, answers: @escaping () -> Bool,
-                   settle: @escaping () -> Bool) -> any TwinCornerPart {
+  static func make(app: AppState, modal: ModalPresenter.Modal, answers: @escaping () -> Bool, settle: @escaping () -> Bool) -> any TwinCornerPart {
     let only = NeedsYou.onlyYouAnswer
     /// Clicks only, the person's alone, not in the guard after the card came up, and once: its owner gives it up first.
-    func button(_ title: String, role: ActionButtonRole, enabled: @escaping () -> Bool = { true }, _ action: @escaping () -> Void) -> TwinPromptCard.Button {
-      TwinPromptCard.Button(title: title, role: role, testID: "\(idPrefix).button.\(title)", shortcutEnabled: false) {
-        guard enabled(), !AgentInput.refuse(only), answers(), settle() else { return }
+    func button(_ title: String, role: ActionButtonRole, _ action: @escaping () -> Void) -> TwinPromptCard.Button {
+      TwinPromptCard.Button(title: title, role: role, testID: "needsYou.button.\(title)", shortcutEnabled: false) {
+        guard !AgentInput.refuse(only), answers(), settle() else { return }
         action()
       }
     }
@@ -950,20 +856,9 @@ enum TwinCornerAnswers {
       main.moreWholeRows = true
       return main
     }
-    let bodyInk = NeedsYouCornerLook.ink(TwinPaletteColors(app.palette)).body
-    /// The rows of what it asks and the macOS note, only when there's one of them. No Remember row: a lasting
-    /// answer is in its button's ⌄ (design rules A9, K5).
-    func rows(_ list: [PromptCopy.Row], note: String? = nil) -> TwinPermissionRows? {
-      guard !list.isEmpty || note != nil else { return nil }
-      let view = TwinPermissionRows(rows: list, remember: false, note: note, bodyInk: bodyInk)
-      view.rememberPersonOnly = only
-      return view
-    }
-    func part(_ rows: TwinPermissionRows) -> TwinCornerBox { TwinCornerBox(rows) { [weak rows] width in rows?.height(width: width) ?? 0 } }
     var parts: [any TwinCornerPart] = []
     switch modal {
     case .permission(let request, _):
-      if let list = rows(listsKinds ? PromptCopy.rows(for: request.kinds, pageURL: request.pageURL) : []) { parts.append(part(list)) }
       if request.canAllowOnce {
         // Design rule A10: Don't allow asks again next visit, Never allow (its ⌄) is the lasting block (R7-1); Allow once, with Always
         // allow in its ⌄.
@@ -979,16 +874,12 @@ enum TwinCornerAnswers {
                           button(copy.allowTitle, role: .mainAction) { request.respond(.allow, remember: copy.remember(allow: true, toggle: false)) }]))
       }
     case .mediaCapture(let request, _, let isPrivate):
-      let screen = PromptCopy.isScreenShare(request.kinds)
-      // The centred camera card's System Settings note (D).
-      if let list = rows(listsKinds ? PromptCopy.rows(for: request.kinds) : [], note: TwinMediaNote.note(for: request, screenShare: screen)) {
-        parts.append(part(list))
+      // The centred camera card's System Settings note (D). Screen sharing is never held (`NeedsYou.holds`).
+      if let note = TwinMediaNote.note(for: request, screenShare: false) {
+        let view = TwinPermissionRows(rows: [], remember: false, note: note, bodyInk: NeedsYouCornerLook.ink(TwinPaletteColors(app.palette)).body)
+        parts.append(TwinCornerBox(view) { [weak view] width in view?.height(width: width) ?? 0 })
       }
-      if screen {
-        // Plain Don't allow and Allow, neither kept; no ⌄ until the engine can keep what to share.
-        parts.append(row([button("Don't allow", role: .cancelAction) { request.respond(allowed: [], remember: false) },
-                          button("Allow", role: .mainAction) { request.respond(allowed: request.kinds, remember: false) }]))
-      } else if request.canAllowOnce {
+      if request.canAllowOnce {
         parts.append(row([split("Don't allow", role: .cancelAction, { request.respond(allowed: [], remember: false) },
                                 rows: [("Never allow", false, { request.respond(allowed: [], remember: true) })], label: "More ways to refuse"),
                           split("Allow once", role: .mainAction, { request.respond(allowed: request.kinds, remember: false) },
@@ -999,229 +890,10 @@ enum TwinCornerAnswers {
         parts.append(row([button(copy.refuseTitle, role: .cancelAction) { request.respond(allowed: [], remember: copy.remember(allow: false, toggle: false)) },
                           button(copy.allowTitle, role: .mainAction) { request.respond(allowed: request.kinds, remember: copy.remember(allow: true, toggle: false)) }]))
       }
-    case .externalProtocol(let request):
-      let name = TwinCornerPageCopy.appName(request)
-      // Design rule A10: Cancel and Open asked again next time; Always open <App> (its ⌄) kept. The checkbox goes.
-      parts.append(row([button("Cancel", role: .cancelAction) { request.respond(open: false, remember: false) },
-                        split("Open \(name)", role: .mainAction, { request.respond(open: true, remember: false) },
-                              rows: [("Open \(name)", true, { request.respond(open: true, remember: false) }), nil,
-                                     ("Always open \(name)", false, { request.respond(open: true, remember: true) })])]))
-    case .fileAccess(let question):
-      if question.kind == .restore {
-        parts.append(TwinCornerWell(app: app, text: question.files.map(\.name).joined(separator: "\n"), id: "\(idPrefix).fileAccess.files"))
-      } else if question.kind == .access, let name = question.files.first?.name {
-        parts.append(TwinCornerText(name, font: .systemFont(ofSize: 12), color: .secondaryLabelColor, lines: 1, middle: true))
-      }
-      let made = TwinFileAccessModal.buttons(question) { [weak question] answer in question?.respond(answer) }.map { source -> TwinPromptCard.Button in
-        let respond = source.action
-        return button(source.title, role: source.role, respond)
-      }
-      // Three don't sit in one row at 128 each (design rule K3): a restore's this time is the main answer, every visit the rarer
-      // one in its list, as an agent's Allow carries its lengths.
-      if question.kind == .restore, let every = made.first(where: { $0.role == .mainAction }),
-         var main = made.first(where: { $0.role == .secondaryAction }), let deny = made.first(where: { $0.role == .cancelAction }) {
-        main.role = .mainAction
-        let everyVisit = every.action
-        main.more = [DewMenuItem.button(every.title) { everyVisit() }]
-        main.moreLabel = "More ways to allow"
-        main.morePersonOnly = only
-        parts.append(row([deny, main]))
-      } else {
-        parts.append(row(made))
-      }
-    case .deviceChooser(let request):
-      parts.append(TwinCornerDevices(app: app, request: request, button: button))
     default:
       break
     }
-    let stack = TwinCornerStack(parts, spacing: 10, top: listsKinds ? 0 : 2)
-    return stack
-  }
-}
-
-/// The chooser's list as it is now in a corner card (`CornerAnswers.deviceChooser`): it follows the engine's, its rows
-/// clicked (the person's picks alone), never the arrow keys. With no list: its message (a small spinner before it
-/// while scanning); else the rows (2 apart, up to 150 pt, then scrolling; their circles on the text edge the title and
-/// buttons share, their highlight 6 pt past it) and, while scanning, a spinner and its label; "Look again" when it can
-/// look again; then Cancel and Connect (Connect once a device is picked, or always for a prompt).
-@MainActor
-final class TwinCornerDevices: NSView, TwinCornerPart {
-  private let app: AppState
-  private let request: any DeviceChooserRequest
-  private let makeButton: (String, ActionButtonRole, @escaping () -> Bool, @escaping () -> Void) -> TwinPromptCard.Button
-  private var state: DeviceChooserState
-  private var selected: Set<Int> = []
-  private let scroll = NSScrollView()
-  private let list = TwinCornerWell.Flipped()
-  private var rows: [TwinDeviceChooserModal.DeviceContent.Row] = []
-  private let spinner = NSProgressIndicator()
-  private let message = TwinCornerText("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
-  private let scanning = TwinLabel(labelWithString: "")
-  private let again = NSButton(title: "Look again", target: nil, action: nil)
-  private var buttons: TwinCornerButtonRow?
-
-  static let listMax: CGFloat = 150
-
-  init(app: AppState, request: any DeviceChooserRequest,
-       button: @escaping (String, ActionButtonRole, @escaping () -> Bool, @escaping () -> Void) -> TwinPromptCard.Button) {
-    self.app = app
-    self.request = request
-    makeButton = button
-    state = request.state
-    super.init(frame: .zero)
-    scroll.drawsBackground = false
-    scroll.hasVerticalScroller = true
-    scroll.autohidesScrollers = true
-    scroll.verticalScrollElasticity = .none
-    scroll.documentView = list
-    addSubview(scroll)
-    spinner.style = .spinning
-    spinner.controlSize = .small
-    spinner.isIndeterminate = true
-    addSubview(spinner)
-    addSubview(message)
-    scanning.font = .systemFont(ofSize: 12)
-    scanning.textColor = .secondaryLabelColor
-    addSubview(scanning)
-    again.isBordered = false
-    again.font = .systemFont(ofSize: 13)
-    again.contentTintColor = .linkColor
-    TwinAccessibility.setIdentifier("modal.deviceChooser.rescan", on: again)
-    TwinG3Action.attach(again) { [weak request] in
-      guard !AgentInput.refuse(NeedsYou.onlyYouAnswer) else { return }
-      request?.rescan()
-    }
-    TwinPointer.button(again) { [weak self] in self?.again.isEnabled ?? false }
-    addSubview(again)
-    request.onChange = { [weak self] in self?.refresh() }
-    show()
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-
-  private func refresh() {
-    let previous = state.options
-    state = request.state
-    selected = TwinDeviceChooserModal.keep(selected, from: previous, in: state)
-    show()
-    cornerCardResized()
-  }
-
-  private func toggle(_ index: Int) {
-    guard !state.isPrompt, !AgentInput.refuse(AgentPresence.onlyYouAnswer) else { return }
-    if state.allowsMultiple {
-      if selected.contains(index) { selected.remove(index) } else { selected.insert(index) }
-    } else {
-      selected = [index]
-    }
-    show()
-  }
-
-  private var text: String? { TwinDeviceChooserModal.message(state) }
-
-  private func show() {
-    let words = text
-    message.isHidden = words == nil
-    message.label.stringValue = words ?? ""
-    message.label.font = .systemFont(ofSize: 12)
-    message.label.textColor = .secondaryLabelColor
-    while rows.count < state.options.count {
-      let index = rows.count
-      let row = TwinDeviceChooserModal.DeviceContent.Row(app: app, index: index)
-      row.tap = { [weak self] in self?.toggle(index) }
-      list.addSubview(row)
-      rows.append(row)
-    }
-    while rows.count > state.options.count { rows.removeLast().removeFromSuperview() }
-    for (index, option) in state.options.enumerated() { rows[index].show(option, selected: selected.contains(index), prompt: state.isPrompt) }
-    scroll.isHidden = words != nil
-    let spins = (words != nil && state.isScanning && TwinDeviceChooserModal.note(state) == nil) || (words == nil && state.isScanning)
-    spinner.isHidden = !spins
-    if spins { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
-    scanning.stringValue = state.scanningLabel
-    scanning.isHidden = !(words == nil && state.isScanning)
-    again.isHidden = !(state.canRescan && !state.isScanning)
-    buttons?.removeFromSuperview()
-    let request = self.request
-    let picked = selected
-    let isPrompt = state.isPrompt
-    let canConnect = { [weak self] in (self?.state.isPrompt ?? false) || !(self?.selected.isEmpty ?? true) }
-    var specs = [makeButton(state.cancelLabel, .cancelAction, { true }) { request.cancel() }]
-    if state.isPrompt || !state.options.isEmpty {
-      specs.append(makeButton(state.okLabel, .mainAction, canConnect) { request.select(isPrompt ? [] : picked.sorted()) })
-    }
-    let row = TwinCornerButtonRow(app: app, buttons: specs, sharesRow: true)
-    addSubview(row)
-    buttons = row
-    needsLayout = true
-  }
-
-  private var rowsHeight: CGFloat { rows.isEmpty ? 0 : CGFloat(rows.count) * (TwinDeviceChooserModal.DeviceContent.Row.height + 2) - 2 }
-
-  private func place(width: CGFloat, apply: Bool) -> CGFloat {
-    var y: CGFloat = 0
-    var any = false
-    func gap() { if any { y += 10 }; any = true }
-    if let words = text {
-      _ = words
-      gap()
-      let lead: CGFloat = spinner.isHidden ? 0 : 16 + 6
-      let h = message.height(width: width - lead)
-      if apply {
-        if !spinner.isHidden { spinner.frame = CGRect(x: 0, y: y + max(0, (h - 16) / 2), width: 16, height: 16) }
-        message.frame = CGRect(x: lead, y: y, width: width - lead, height: h)
-      }
-      y += max(h, spinner.isHidden ? 0 : 16)
-    } else {
-      gap()
-      // 2 pt down, as today's list sits under the card's line (measured against today's capture, look-device).
-      y += 2
-      let lh = min(rowsHeight, Self.listMax)
-      if apply {
-        scroll.frame = CGRect(x: -6, y: y, width: width + 12, height: lh)
-        var ry: CGFloat = 0
-        for row in rows {
-          row.frame = CGRect(x: 0, y: ry, width: width + 12, height: TwinDeviceChooserModal.DeviceContent.Row.height)
-          ry += TwinDeviceChooserModal.DeviceContent.Row.height + 2
-        }
-        list.frame = CGRect(x: 0, y: 0, width: width + 12, height: max(lh, ry - 2))
-      }
-      y += lh
-      if state.isScanning {
-        y += 8
-        if apply {
-          spinner.frame = CGRect(x: 0, y: y, width: 16, height: 16)
-          let s = scanning.intrinsicContentSize
-          scanning.frame = CGRect(x: 16 + 6 - 2, y: y + (16 - s.height) / 2, width: min(s.width, width - 22), height: s.height)
-        }
-        y += 16
-      }
-    }
-    if !again.isHidden {
-      y += 8
-      let s = again.intrinsicContentSize
-      if apply { again.frame = CGRect(x: 0, y: y, width: s.width, height: s.height) }
-      y += ceil(s.height)
-    }
-    if let buttons {
-      let bh = buttons.height(width: width)
-      if bh > 0 {
-        gap()
-        if apply { buttons.frame = CGRect(x: 0, y: y, width: width, height: bh) }
-        y += bh
-      }
-    }
-    return y
-  }
-
-  func height(width: CGFloat) -> CGFloat { place(width: width, apply: false) }
-
-  override func layout() {
-    super.layout()
-    _ = place(width: bounds.width, apply: true)
+    return TwinCornerStack(parts, spacing: 10, top: 2)
   }
 }
 

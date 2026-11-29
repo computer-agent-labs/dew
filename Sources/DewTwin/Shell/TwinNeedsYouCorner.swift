@@ -24,7 +24,6 @@ final class TwinNeedsYouLayer: NSView {
     var area: CGRect
     var avoiding: [CGRect]
     var yields: Bool
-    var namesPages: Bool
   }
 
   init(app: AppState) {
@@ -66,14 +65,14 @@ final class TwinNeedsYouLayer: NSView {
     return Inputs(area: NeedsYouPlacement.column(window: size, topBar: geometry.topBar, pages: pages),
                   avoiding: ToastPlacement.areas(Array(app.toastAvoids.values)),
                   // A centred card, the command bar's modals, the sign-in card or setup: the corner gives way.
-                  yields: needsYou.yields(needsYou.host(of: app)), namesPages: app.displayedSecondaryTab != nil)
+                  yields: needsYou.yields(needsYou.host(of: app)))
   }
 
   private func apply() {
     let now = inputs()
     column.frame = CGRect(origin: .zero, size: size.width > 0 ? size : bounds.size)
     column.place(area: now.area, width: NeedsYouPlacement.width, avoiding: now.avoiding)
-    column.set(yields: now.yields, namesPages: now.namesPages)
+    column.set(yields: now.yields)
   }
 
   override func layout() {
@@ -115,7 +114,6 @@ final class TwinNeedsYouColumn: NSView {
   private var area: CGRect = .zero
   private var avoiding: [CGRect] = []
   private var yields = false
-  private var namesPages = false
 
   private let scroll = NSScrollView()
   private let document = TwinCornerWell.Flipped()
@@ -186,14 +184,10 @@ final class TwinNeedsYouColumn: NSView {
     needsLayout = true
   }
 
-  /// Whether something centred is up (nothing shows), and whether two pages show side by side (each page card names
-  /// its page): the cards worked out again (never from a layout pass).
-  func set(yields: Bool, namesPages: Bool) {
-    guard yields != self.yields || namesPages != self.namesPages else { return }
-    let reworded = namesPages != self.namesPages
+  /// Whether something centred is up (nothing shows): the cards worked out again (never from a layout pass).
+  func set(yields: Bool) {
+    guard yields != self.yields else { return }
     self.yields = yields
-    self.namesPages = namesPages
-    if reworded { made = made.filter { !$0.key.hasPrefix("page.") } }
     relayout()
   }
 
@@ -242,7 +236,7 @@ final class TwinNeedsYouColumn: NSView {
         cards[item.id]?.removeFromSuperview()
         let card: TwinCornerCard?
         if let modal = item.page, let presenter {
-          card = TwinCornerCards.page(app: app, modal: modal, presenter: presenter, host: host, namesPage: namesPages)
+          card = TwinCornerCards.page(app: app, modal: modal, presenter: presenter, host: host)
         } else if let entry = item.entry {
           card = TwinCornerCards.needsYou(app: app, entry: entry, host: host)
         } else {

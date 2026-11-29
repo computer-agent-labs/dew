@@ -265,7 +265,7 @@ final class TwinMiniWindowRoot: NSView {
     updateEngineFullscreenCard()
     updateTip(question: question)
     // The corner gives way to a question over the page and to a command modal.
-    corner.set(yields: question, namesPages: false)
+    corner.set(yields: question)
     needsLayout = true
   }
 
