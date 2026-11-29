@@ -126,7 +126,7 @@ final class TwinExtensionsSideSlot: NSView {
     }
     // Going after its ‹ Back (`ExtensionsSystem.backClosing`): the popup stays as it was (the same view, its page in it) at
     // opacity 0, taking no clicks and out of VoiceOver's tree, under the Extensions list (the manager the Extensions slot
-    // shows), until a commit holds the list and its page closes (`SidePopupBackClose`).
+    // shows), until a frame with the list was shown and its page closes (`SidePopupBackClose`).
     let closing = showsPopup && extensions.backClosing != nil
     let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil || closing)
     if popup != shownPopup {

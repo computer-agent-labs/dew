@@ -625,7 +625,7 @@ final class ExtensionsSystem {
        responder === page || responder.isDescendant(of: page) {
       window.makeFirstResponder(nil)
     }
-    backCloser = SidePopupBackCloser(system: self, back: back)
+    backCloser = SidePopupBackCloser(system: self, back: back, window: session.handle?.view.window)
   }
 
   /// The Extensions list has joined the docked popup's slot (`ExtensionsSideSlot`): the window's next commit holds it.
@@ -649,9 +649,9 @@ final class ExtensionsSystem {
     popup = nil
     popupDelegate = nil
     // ‹ Back to the manager in the open panel (no close and open: that slid the card out and back): the popup's slot
-    // shows the Extensions list over the popup, its page closes after a commit holds the list, then the kind becomes
-    // Extensions (`SidePopupBackClose`). Taken out first, its page left a committed frame with the popup's header over
-    // an empty card.
+    // shows the Extensions list over the popup, its page closes once a frame of a commit holding the list was shown,
+    // then the kind becomes Extensions (`SidePopupBackClose`). Taken out first, its page left a committed frame with the
+    // popup's header over an empty card.
     if session.placement == .side, returnToManager, isSidePopupShowing() {
       startBackClose(session)
       return
@@ -1026,26 +1026,34 @@ private final class PrefetchedExtensionSettingsPersistence: ExtensionSettingsPer
   }
 }
 
-/// Drives a docked popup's ‹ Back (`SidePopupBackClose`) from the window's commits: right after each Core Animation
-/// commit (CA's beforeWaiting is at 2,000,000; this doesn't wake the run loop), the first one that holds the Extensions
-/// list closes the page and makes the panel's kind Extensions (`ExtensionsSystem.finishBackClose`). Capped at 1 s (then
-/// the same, counted in `capped` and logged): the page is never left open.
+/// Drives a docked popup's ‹ Back (`SidePopupBackClose`): right after each Core Animation commit (CA's beforeWaiting is
+/// at 2,000,000; this doesn't wake the run loop), the first one that holds the Extensions list starts the window's
+/// display link; its first frame composed after that commit closes the page and makes the panel's kind Extensions
+/// (`ExtensionsSystem.finishBackClose`). A link's `timestamp` is when the frame last shown went up on the window's
+/// display, composed during the refresh before it (`duration`): one that started after the commit went to the render
+/// server shows the list. Capped at 1 s (then the same, counted in `capped` and logged): the page is never left open.
 @MainActor
-final class SidePopupBackCloser {
-  /// Backs the cap ended (no commit with the list within 1 s): for tests, and logged.
+final class SidePopupBackCloser: NSObject {
+  /// Backs the cap ended (no frame with the list within 1 s): for tests, and logged.
   private(set) static var capped = 0
   static let cap: TimeInterval = 1
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "extensions")
   private weak var system: ExtensionsSystem?
   private let back: SidePopupBackClose
+  private weak var window: NSWindow?
   private var observer: CFRunLoopObserver?
+  private var link: CADisplayLink?
   private var timer: Timer?
+  /// When the commit that held the list went to the render server (media time).
+  private var committedAt: CFTimeInterval = 0
 
-  init(system: ExtensionsSystem, back: SidePopupBackClose) {
+  init(system: ExtensionsSystem, back: SidePopupBackClose, window: NSWindow?) {
     self.system = system
     self.back = back
+    self.window = window
+    super.init()
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
-      MainActor.assumeIsolated { self?.act(self?.back.committed() ?? .wait, capped: false) }
+      MainActor.assumeIsolated { self?.committed() }
     }
     self.observer = observer
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -1056,11 +1064,29 @@ final class SidePopupBackCloser {
     RunLoop.main.add(timer, forMode: .common)
   }
 
+  private func committed() {
+    guard back.committed() == .watchDisplay else { return }
+    committedAt = CACurrentMediaTime()
+    if let observer { CFRunLoopObserverInvalidate(observer) }
+    observer = nil
+    // Off screen (no display to show it): nothing to wait for.
+    guard let window, window.screen != nil else { return act(back.shown(), capped: false) }
+    // On the display's frames, in every run loop mode (a menu or a drag may be tracking).
+    let link = window.displayLink(target: self, selector: #selector(frame(_:)))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+  }
+
+  @objc private func frame(_ link: CADisplayLink) {
+    guard link.timestamp - link.duration >= committedAt else { return }
+    act(back.shown(), capped: false)
+  }
+
   private func act(_ step: SidePopupBackClose.Step, capped: Bool) {
     guard step == .closeAndShowManager else { return }
     if capped {
       Self.capped += 1
-      Self.log.notice("docked popup's ‹ Back: page closed by the 1 s cap, no commit held the list")
+      Self.log.notice("docked popup's ‹ Back: page closed by the 1 s cap, no frame with the list shown")
     }
     system?.finishBackClose(showManager: true)
     stop()
@@ -1069,6 +1095,8 @@ final class SidePopupBackCloser {
   func stop() {
     if let observer { CFRunLoopObserverInvalidate(observer) }
     observer = nil
+    link?.invalidate()
+    link = nil
     timer?.invalidate()
     timer = nil
   }
