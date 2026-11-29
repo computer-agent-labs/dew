@@ -382,6 +382,7 @@ public struct CardLevitationShadow: View {
 
   private struct SliceKey: Hashable, Sendable {
     var cornerRadius: CGFloat
+    var coverRadius: CGFloat?
     var continuous: Bool
     var dark: Bool
     var scale: CGFloat
@@ -392,21 +393,26 @@ public struct CardLevitationShadow: View {
   /// The blurred shapes of a card just big enough for both corners, with `reach` around it.
   /// Rendered on the CPU with Accelerate's separable Gaussian (`vImageConvolve_PlanarF`) instead of SwiftUI's
   /// `ImageRenderer`, avoiding a ~70-150 ms cold start of RenderBox/Metal/CoreImage during launch layout.
-  @MainActor public static func slice(cornerRadius: CGFloat, style: RoundedCornerStyle, dark: Bool, scale: CGFloat) -> CGImage? {
-    cachedSlice(cornerRadius: cornerRadius, continuous: style == .continuous, dark: dark, scale: scale)
+  /// Pass `coverRadius` to pre-cutout the card's own interior in the slice so single-card native shadow hosts need no
+  /// full-window `CAShapeLayer` mask pass.
+  @MainActor public static func slice(cornerRadius: CGFloat, coverRadius: CGFloat? = nil, style: RoundedCornerStyle,
+                                      dark: Bool, scale: CGFloat) -> CGImage? {
+    cachedSlice(cornerRadius: cornerRadius, coverRadius: coverRadius, continuous: style == .continuous, dark: dark, scale: scale)
   }
 
   /// Pre-renders the light and dark slices for `cornerRadius` at `scale` off the main thread so Frame 0 hits warm cache.
-  nonisolated public static func warmUp(cornerRadius: CGFloat, continuous: Bool = true, scale: CGFloat) {
+  nonisolated public static func warmUp(cornerRadius: CGFloat, coverRadius: CGFloat? = nil, continuous: Bool = true, scale: CGFloat) {
     guard scale > 0, cornerRadius > 0 else { return }
-    _ = cachedSlice(cornerRadius: cornerRadius, continuous: continuous, dark: false, scale: scale)
-    _ = cachedSlice(cornerRadius: cornerRadius, continuous: continuous, dark: true, scale: scale)
+    _ = cachedSlice(cornerRadius: cornerRadius, coverRadius: coverRadius, continuous: continuous, dark: false, scale: scale)
+    _ = cachedSlice(cornerRadius: cornerRadius, coverRadius: coverRadius, continuous: continuous, dark: true, scale: scale)
   }
 
-  nonisolated private static func cachedSlice(cornerRadius: CGFloat, continuous: Bool, dark: Bool, scale: CGFloat) -> CGImage? {
-    let key = SliceKey(cornerRadius: cornerRadius, continuous: continuous, dark: dark, scale: scale)
+  nonisolated private static func cachedSlice(cornerRadius: CGFloat, coverRadius: CGFloat?, continuous: Bool,
+                                              dark: Bool, scale: CGFloat) -> CGImage? {
+    let key = SliceKey(cornerRadius: cornerRadius, coverRadius: coverRadius, continuous: continuous, dark: dark, scale: scale)
     if let image = slicesLock.withLock({ $0[key] }) { return image }
-    guard let image = renderSlice(cornerRadius: cornerRadius, continuous: continuous, dark: dark, scale: scale) else { return nil }
+    guard let image = renderSlice(cornerRadius: cornerRadius, coverRadius: coverRadius, continuous: continuous,
+                                  dark: dark, scale: scale) else { return nil }
     return slicesLock.withLock { cache in
       if let existing = cache[key] { return existing }
       cache[key] = image
@@ -414,7 +420,8 @@ public struct CardLevitationShadow: View {
     }
   }
 
-  nonisolated private static func renderSlice(cornerRadius: CGFloat, continuous: Bool, dark: Bool, scale: CGFloat) -> CGImage? {
+  nonisolated private static func renderSlice(cornerRadius: CGFloat, coverRadius: CGFloat?, continuous: Bool,
+                                              dark: Bool, scale: CGFloat) -> CGImage? {
     guard scale > 0 else { return nil }
     let style: RoundedCornerStyle = continuous ? .continuous : .circular
     let side = 2 * cornerExtent(cornerRadius: cornerRadius) + 2
@@ -458,6 +465,28 @@ public struct CardLevitationShadow: View {
       for i in 0..<count {
         let a = plane[i]
         total[i] = a + total[i] * (1 - a)
+      }
+    }
+
+    if let coverRadius {
+      mask.withUnsafeMutableBufferPointer { buf in buf.initialize(repeating: 0) }
+      let coverRect = CGRect(x: reach, y: reach, width: side, height: side)
+      let coverPath = RoundedRectangle(cornerRadius: coverRadius, style: style).path(in: coverRect).cgPath
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let ctx = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8,
+                                  bytesPerRow: pixels, space: gray, bitmapInfo: CGImageAlphaInfo.none.rawValue) else {
+          return false
+        }
+        ctx.translateBy(x: 0, y: CGFloat(pixels))
+        ctx.scaleBy(x: scale, y: -scale)
+        ctx.setFillColor(fillColor)
+        ctx.addPath(coverPath)
+        ctx.fillPath()
+        return true
+      }
+      guard drawn else { return nil }
+      for i in 0..<count {
+        total[i] *= 1 - Float(mask[i]) / 255.0
       }
     }
 
@@ -761,23 +790,29 @@ public final class CardLevitationShadowCanvasView: NSView {
   private let cutoutMask = CAShapeLayer()
   private var shadowLayers: [CALayer] = []
   private var renderedCards: [CardLevitationShadow.Card] = []
+  private var renderedCutouts: [CardLevitationShadow.Card] = []
   private var style: RoundedCornerStyle = .continuous
   private var isDark = false
   private var displayScale: CGFloat = 2
   private var peekInset: CGFloat = 0
   private var sideShrinksWithPeek = false
+  private var maskedCutoutCards: [CardLevitationShadow.Card]?
+  private var maskedBounds: CGRect = .zero
+  private var maskedStyle: RoundedCornerStyle?
 
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  public override func isAccessibilityElement() -> Bool { false }
+  public override func accessibilityChildren() -> [Any]? { [] }
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    layerContentsRedrawPolicy = .never
     clipsToBounds = false
     host.masksToBounds = false
     cutoutMask.fillRule = .evenOdd
     cutoutMask.fillColor = NSColor.black.cgColor
-    host.mask = cutoutMask
     layer?.masksToBounds = false
     layer?.addSublayer(host)
   }
@@ -795,34 +830,44 @@ public final class CardLevitationShadowCanvasView: NSView {
     CATransaction.commit()
     if let onBoundsChange {
       onBoundsChange()
+      if maskedCutoutCards != nil, maskedBounds != bounds {
+        applyGeometry(animated: false, springFactory: nil)
+      }
     } else {
       applyGeometry(animated: false, springFactory: nil)
     }
   }
 
-  /// Updates the card set, appearance, and Peek inset. When only `peekInset` changes and `springFactory` is provided,
-  /// the shadow layers and cutout mask animate smoothly in Core Animation without triggering SwiftUI layout passes.
-  public func update(cards: [CardLevitationShadow.Card], style: RoundedCornerStyle, dark: Bool, scale: CGFloat,
+  /// Updates the card set, extra cutout cards, appearance, and Peek inset. When only `peekInset` changes and
+  /// `springFactory` is provided, the shadow layers and cutout mask animate smoothly in Core Animation without
+  /// triggering SwiftUI layout passes.
+  public func update(cards: [CardLevitationShadow.Card], cutouts: [CardLevitationShadow.Card] = [],
+                     style: RoundedCornerStyle, dark: Bool, scale: CGFloat,
                      peekInset: CGFloat = 0, sideShrinksWithPeek: Bool = false,
                      springFactory: ((_ keyPath: String, _ from: Any?, _ to: Any) -> CASpringAnimation)? = nil) {
     let filtered = cards.filter { $0.cornerRadius > 0 }
+    let filteredCutouts = cutouts.filter { $0.cornerRadius > 0 }
     let peekChanged = peekInset != self.peekInset
     let onlyPeekChanged = peekChanged
       && filtered == renderedCards
+      && filteredCutouts == renderedCutouts
       && style == self.style
       && dark == isDark
       && scale == displayScale
       && sideShrinksWithPeek == self.sideShrinksWithPeek
     if !peekChanged
         && filtered == renderedCards
+        && filteredCutouts == renderedCutouts
         && style == self.style
         && dark == isDark
         && scale == displayScale
-        && sideShrinksWithPeek == self.sideShrinksWithPeek {
+        && sideShrinksWithPeek == self.sideShrinksWithPeek
+        && (maskedCutoutCards == nil || maskedBounds == bounds) {
       return
     }
     let animatePeek = onlyPeekChanged && springFactory != nil && !bounds.isEmpty && !filtered.isEmpty
     renderedCards = filtered
+    renderedCutouts = filteredCutouts
     self.style = style
     isDark = dark
     displayScale = scale
@@ -835,6 +880,15 @@ public final class CardLevitationShadowCanvasView: NSView {
     guard peekInset > 0 else { return renderedCards }
     return renderedCards.enumerated().map { index, card in
       guard index == 0 || sideShrinksWithPeek else { return card }
+      var shrunk = card
+      shrunk.rect = card.rect.insetWithin(dx: peekInset, dy: peekInset)
+      return shrunk
+    }
+  }
+
+  private func effectiveCutouts() -> [CardLevitationShadow.Card] {
+    guard peekInset > 0, sideShrinksWithPeek else { return renderedCutouts }
+    return renderedCutouts.map { card in
       var shrunk = card
       shrunk.rect = card.rect.insetWithin(dx: peekInset, dy: peekInset)
       return shrunk
@@ -859,6 +913,7 @@ public final class CardLevitationShadowCanvasView: NSView {
 
     // Capture current presentation state before mutating model values when animating Peek.
     let oldFrames: [CGRect] = animated ? shadowLayers.map { ($0.presentation() ?? $0).frame } : []
+    let oldHidden: [Bool] = animated ? shadowLayers.map(\.isHidden) : []
     let oldPath: CGPath? = animated ? (cutoutMask.presentation()?.path ?? cutoutMask.path) : nil
 
     CATransaction.begin()
@@ -881,11 +936,28 @@ public final class CardLevitationShadowCanvasView: NSView {
       shadowLayers.append(layer)
     }
 
+    let extraCutouts = effectiveCutouts()
+    // Single-card hosts bake their own cover cutout into the 9-slice image so single-pane frames (`1.01`, `1.04`,
+    // `1.08`, `1.09-close`, `1.10-close`, single-pane resize/Peek) drop the full-window `CAShapeLayer` mask entirely.
+    // Guard that the cover's corner curve stays strictly inside the unstretched corner cap (`extent`), and keep
+    // multi-card hosts on the uncut slice + shared even-odd mask so corners aren't double-antialiased.
+    let usePreCutoutSlice: Bool = {
+      guard cards.count == 1 else { return false }
+      let card = cards[0]
+      let extent = CardLevitationShadow.cornerExtent(cornerRadius: card.cornerRadius)
+      let curveLead: CGFloat = style == .continuous ? 1.55 : 1.0
+      return card.coverRadius >= 0 && card.coverRadius * curveLead + 1 <= extent
+    }()
+    let maskCards: [CardLevitationShadow.Card] = usePreCutoutSlice ? extraCutouts : (cards + extraCutouts)
+    let needsMask = !maskCards.isEmpty && !cards.isEmpty
+
     for (index, card) in cards.enumerated() {
       let layer = shadowLayers[index]
       let extent = CardLevitationShadow.cornerExtent(cornerRadius: card.cornerRadius)
+      let sliceCoverRadius: CGFloat? = usePreCutoutSlice ? card.coverRadius : nil
       guard card.rect.width >= 2 * extent, card.rect.height >= 2 * extent,
-            let image = CardLevitationShadow.slice(cornerRadius: card.cornerRadius, style: style, dark: isDark, scale: scale) else {
+            let image = CardLevitationShadow.slice(cornerRadius: card.cornerRadius, coverRadius: sliceCoverRadius,
+                                                   style: style, dark: isDark, scale: scale) else {
         layer.isHidden = true
         layer.removeAnimation(forKey: "dew.peek.bounds")
         layer.removeAnimation(forKey: "dew.peek.position")
@@ -906,7 +978,7 @@ public final class CardLevitationShadowCanvasView: NSView {
       layer.frame = targetFrame
       layer.removeAnimation(forKey: "dew.peek.bounds")
       layer.removeAnimation(forKey: "dew.peek.position")
-      if animated, let springFactory, index < oldFrames.count {
+      if animated, let springFactory, index < oldFrames.count, !oldHidden[index] {
         let old = oldFrames[index]
         if old.size != targetFrame.size {
           let fromBounds = CGRect(origin: .zero, size: old.size)
@@ -920,11 +992,25 @@ public final class CardLevitationShadowCanvasView: NSView {
       }
     }
 
-    let newPath = cutoutPath(for: cards)
-    cutoutMask.removeAnimation(forKey: "dew.peek.path")
-    cutoutMask.path = newPath
-    if animated, let springFactory, let oldPath {
-      cutoutMask.add(springFactory("path", oldPath, newPath), forKey: "dew.peek.path")
+    if needsMask {
+      if host.mask !== cutoutMask { host.mask = cutoutMask }
+      if maskedCutoutCards != maskCards || maskedBounds != bounds || maskedStyle != style {
+        let newPath = cutoutPath(for: maskCards)
+        cutoutMask.removeAnimation(forKey: "dew.peek.path")
+        cutoutMask.path = newPath
+        maskedCutoutCards = maskCards
+        maskedBounds = bounds
+        maskedStyle = style
+        if animated, let springFactory, let oldPath {
+          cutoutMask.add(springFactory("path", oldPath, newPath), forKey: "dew.peek.path")
+        }
+      }
+    } else {
+      if host.mask != nil { host.mask = nil }
+      cutoutMask.removeAnimation(forKey: "dew.peek.path")
+      cutoutMask.path = nil
+      maskedCutoutCards = nil
+      maskedStyle = nil
     }
     host.isHidden = cards.isEmpty
     CATransaction.commit()

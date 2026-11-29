@@ -200,9 +200,9 @@ final class TwinShortcutsPage: NSView {
                                                     get: { settings.settings.enableSingleKeyShortcuts },
                                                     set: { settings.settings.enableSingleKeyShortcuts = $0 })))
     }
-    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \(store.glyphs(for: $0))" } ?? ""
-    rows.append(TwinSettings.Row(title: "Search from any app\(keys)",
-                                 subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
+    let keys = store.searchFromAnyAppKeys.map { " with \(store.glyphs(for: $0))" } ?? ""
+    rows.append(TwinSettings.Row(title: "Search from anywhere\(keys)",
+                                 subtitle: "From other apps: the search shows over the app in front; what you pick opens in a mini-window.",
                                  control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.searchFromAnyApp },
                                                   set: { settings.settings.searchFromAnyApp = $0 })))
     rows.append(TwinSettings.Row(title: "One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
@@ -1323,7 +1323,7 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
 
     /// Why the last keys were refused, if they were.
     private static func refused(_ env: CommandEnvironment) -> String? {
-      env.keyboard.recordingRefused.flatMap { env.shortcuts.refusal($0) }
+      env.keyboard.recordingRefused.flatMap { env.shortcuts.refusal($0, for: env.keyboard.recording?.id) }
     }
 
     /// The modifier keys held, the override key left out.

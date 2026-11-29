@@ -278,7 +278,7 @@ struct SidebarCreateMenu: View {
       // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
       case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
       case .page: isNewChat(in: app) ? "New Chat" : "New Page"
-      case .applet: "Add Pinned Page…"
+      case .applet: "Add Pinned Page"
       }
     }
 
@@ -290,7 +290,7 @@ struct SidebarCreateMenu: View {
       }
     }
 
-    /// The page row in Agents: it starts a chat there.
+    /// The page row in Agents: it starts a chat there (`DewAgentChatController.newHubChat`).
     @MainActor func isNewChat(in app: AppState) -> Bool { self == .page && app.currentWorkspace?.isAgents == true }
 
     /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag). Agents' folders

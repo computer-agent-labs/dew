@@ -160,25 +160,12 @@ enum PixelSidebarRow {
     return url
   }
 
-  /// `rect` of `window` (window points, origin bottom left), from one capture of its own pixels.
-  static func crop(_ image: CGImage, _ window: NSWindow, _ rect: NSRect) -> CGImage? {
-    let height = window.contentView?.bounds.height ?? window.frame.height
-    let scale = CGFloat(image.width) / window.frame.width
-    // A titled window's image includes its title bar strip above the content: measure from the image's bottom.
-    let imageHeight = CGFloat(image.height) / scale
-    let top = imageHeight - height
-    let px = CGRect(x: rect.minX * scale, y: (top + height - rect.maxY) * scale, width: rect.width * scale,
-                    height: rect.height * scale).integral
-      .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    return image.cropping(to: px)
-  }
-
   /// The sidebar (or `rect`) of the main window as `<surface>/<state>/<appearance>`.
   static func shoot(_ rig: Rig, _ surface: String, _ state: String, _ look: String, rect: NSRect? = nil) {
     let path = "\(surface)/\(state)/\(look)"
     guard let image = E2ESettledCapture.image(rig.w, name: path).image else { rig.ctx.log("pixel \(path): no image"); return }
     write(rig.ctx, image, path, context: true)
-    guard let cut = crop(image, rig.w, rect ?? sidebarRect(rig)) else { rig.ctx.log("pixel \(path): no crop"); return }
+    guard let cut = E2ERegion.crop(image, rig.w, rect ?? sidebarRect(rig)) else { rig.ctx.log("pixel \(path): no crop"); return }
     write(rig.ctx, cut, path)
   }
 

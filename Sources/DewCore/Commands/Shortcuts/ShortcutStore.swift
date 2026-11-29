@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// A press of the "Search from any app" hot key (`ShortcutStore.searchFromAnyAppPress`).
+/// A press of the Search from anywhere hot key (`ShortcutStore.searchFromAnyAppPress`).
 public enum SearchFromAnyAppPress: Equatable, Sendable {
   /// ⌥⌘N's bar, over the app in front.
   case search
@@ -92,9 +92,11 @@ public final class ShortcutStore {
   }
 
   /// Why a shortcut is off, for its keys in Preferences › Shortcuts (tooltip and VoiceOver hint); nil while it works.
-  /// `id`: its command, for a key that's off over pages (`isOffOverPages`).
+  /// `id`: its command, for a key that's off over pages (`isOffOverPages`), or a Search from anywhere key saved before the
+  /// recorder refused it, which works inside Dew only (`systemWideProblem`).
   public func offReason(_ shortcut: Shortcut, for id: CommandID? = nil) -> String? {
     if isDisabled(shortcut) { return "Single-key shortcuts are off" }
+    if id == .searchFromAnyApp, let problem = Self.systemWideProblem(shortcut, glyphs: glyphs(for: shortcut)) { return "Inside Dew only. \(problem)" }
     guard let id, isOffOverPages(shortcut, for: id) else { return nil }
     let control = settings.settings.overrideModifier == .control
     // The override key held makes it Dew's there; said only where macOS leaves that key to the app. With fn, for ↑ and ↓
@@ -208,38 +210,53 @@ public final class ShortcutStore {
     (remappableOrder + extraRemappableOrder).filter { settings.settings.remappedCommands[$0.rawValue] != nil }.count
   }
 
-  /// The system-wide hot key searching from any app (`DefaultShortcuts.systemWide`), unless turned off in Preferences ›
-  /// Shortcuts.
+  /// Search from anywhere's key in other apps (`QuickSearchHotKey`): its first key other apps can give up
+  /// (`systemWideProblem`), unless its switch in Preferences › Shortcuts is off. Inside Dew its keys are an ordinary
+  /// command's, switch or not.
   public var searchFromAnyAppShortcut: Shortcut? {
-    guard settings.settings.searchFromAnyApp else { return nil }
-    return shortcuts(for: .searchFromAnyApp).first
+    settings.settings.searchFromAnyApp ? searchFromAnyAppKeys : nil
   }
 
-  /// What a press of the "Search from any app" hot key does (`QuickSearchHotKey`). Once registered, macOS sends it to
-  /// Dew whichever app is in front, and AppKit's active state, which says when it's registered, lags the app in front:
-  /// macOS puts Dew in front before AppKit makes it active (about 50 ms on an idle Mac, longer while Dew is busy), and
-  /// a non-activating panel changes it with no notification (⌥⌘N's bar over another app). A press in between (⌘⇥ to
-  /// Dew, then ⌥⌘N) showed the search over Dew, and the bar closed again as Dew's activation took the keyboard. The
-  /// press goes by the app macOS has in front (`dewInFront`):
-  /// - Dew: the keys are Dew's own, what they do inside Dew (⌥⌘N: New Window), never the search.
+  /// Search from anywhere's key in other apps while its switch is on: the one Settings › Shortcuts names on the switch.
+  public var searchFromAnyAppKeys: Shortcut? {
+    shortcuts(for: .searchFromAnyApp).first { Self.systemWideProblem($0, glyphs: "") == nil }
+  }
+
+  /// Why `shortcut` can't be Search from anywhere's key while another app is in front, or nil. A Carbon hot key takes its
+  /// keys from every app: measured on macOS 26 and 27 (2026-11-27), a background app holding J, Space, ⇧K, F5, ⌥L or ⌃U
+  /// got every press and the app in front typed none of them. So it needs ⌘, ⌥ or ⌃, and never a key macOS, text
+  /// editing or quitting Dew has (`HelpShortcutRules.macOS` / `.editing`,
+  /// `Shortcut.quitsDew`: ⌘V taken would stop pasting in every app), nor fn (F-keys come with it: Dew's shortcuts have
+  /// none yet). `glyphs` writes it as the person reads it.
+  public static func systemWideProblem(_ shortcut: Shortcut, glyphs: String) -> String? {
+    let plain = Shortcut(shortcut.key, shortcut.modifiers)
+    if plain.quitsDew { return "\(glyphs) quits Dew." }
+    if HelpShortcutRules.macOS.contains(plain) { return "\(glyphs) belongs to macOS." }
+    if HelpShortcutRules.editing.contains(plain) { return "\(glyphs) is for copying, pasting and undoing text everywhere." }
+    if plain.modifiers.contains(.function) { return "\(glyphs): fn and Globe shortcuts are macOS's." }
+    guard !plain.modifiers.isDisjoint(with: [.command, .option, .control]) else { return "Add ⌘, ⌥ or ⌃, so other apps keep their keys." }
+    return nil
+  }
+
+  /// What a press of the Search from anywhere hot key does (`QuickSearchHotKey`). Once registered, macOS sends it to Dew
+  /// whichever app is in front, and AppKit's active state, which says when it's registered, lags the app in front: macOS
+  /// puts Dew in front before AppKit makes it active (about 50 ms on an idle Mac, longer while Dew is busy), and a
+  /// non-activating panel changes it with no notification (⌥⌘N's bar over another app). A press in between (⌘⇥ to Dew,
+  /// then ⌥⌘N) showed the search over Dew, and the bar closed again as Dew's activation took the keyboard. The press goes
+  /// by the app macOS has in front (`dewInFront`):
+  /// - Dew: what the keys do inside Dew (Search from anywhere's own Lazy Search, or the command that wins a clash on them).
   /// - another app, with Dew holding the keyboard over it (`dewActive`: ⌥⌘N's bar is up): nothing.
   /// - another app: the search.
   public func searchFromAnyAppPress(dewInFront: Bool, dewActive: Bool) -> SearchFromAnyAppPress {
     guard let keys = searchFromAnyAppShortcut else { return .nothing }
     if dewInFront {
-      if let command = standardMapping.entries.first(where: { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(keys) }) {
-        return .inApp(command.id)
-      }
-      if mappingMode == .classic {
-        return .inApp(.searchFromAnyApp)
-      }
-      return .nothing
+      let command = standardMapping.entries.first { !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(keys) }
+      return command.map { .inApp($0.id) } ?? .nothing
     }
     return dewActive ? .nothing : .search
   }
 
   /// Shortcuts appearing more than once within the app mapping or within the popup mapping (each occurrence listed).
-  /// System-wide hot keys live outside both and conflict with nothing.
   public var conflictingShortcuts: [Shortcut] {
     func duplicates(in entries: [ShortcutMapping.Entry]) -> [Shortcut] {
       let all = entries.flatMap(\.shortcuts)
@@ -248,17 +265,13 @@ public final class ShortcutStore {
       for shortcut in all where !seen.insert(shortcut).inserted { conflicting.insert(shortcut) }
       return all.filter { conflicting.contains($0) }
     }
-    let appEntries = standardMapping.entries.filter {
-      !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id)
-    }
+    let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
     return duplicates(in: appEntries) + duplicates(in: popupMapping.entries)
   }
 
   /// Commands whose shortcuts conflict with another command's in the same context (app or popup).
   public var conflictingCommandIDs: Set<CommandID> {
-    let appEntries = standardMapping.entries.filter {
-      !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id)
-    }
+    let appEntries = standardMapping.entries.filter { !DefaultShortcuts.popupOnly.contains($0.id) }
     func ids(in entries: [ShortcutMapping.Entry]) -> Set<CommandID> {
       var seen = Set<Shortcut>()
       var dupes = Set<Shortcut>()
@@ -269,16 +282,15 @@ public final class ShortcutStore {
   }
 
   /// The other commands that have `shortcut` too, in mapping order (Preferences › Shortcuts names them on a clashing
-  /// row, whatever the search shows). System-wide keys clash with nothing; Peek-only keys check popup peers.
+  /// row, whatever the search shows). Peek-only keys check popup peers.
   public func commands(sharing shortcut: Shortcut, with id: CommandID) -> [CommandID] {
-    guard !DefaultShortcuts.systemWide.contains(id) else { return [] }
     if DefaultShortcuts.popupOnly.contains(id) {
       return popupMapping.entries
         .filter { $0.id != id && $0.shortcuts.contains(shortcut) }
         .map { entry in DefaultShortcuts.popupBorrowing.first { $0.0 == entry.id }?.1 ?? entry.id }
     }
     return standardMapping.entries
-      .filter { $0.id != id && !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut) }
+      .filter { $0.id != id && !DefaultShortcuts.popupOnly.contains($0.id) && $0.shortcuts.contains(shortcut) }
       .map(\.id)
   }
 
@@ -316,16 +328,18 @@ public final class ShortcutStore {
 
   // MARK: Remapping
 
-  /// Why recording `shortcut` is refused, as the "Recording shortcut…" popover says it, or nil. ⌘Q and ⌥⌘Q quit Dew
-  /// before any shortcut runs (`Shortcut.quitsDew`).
-  public func refusal(_ shortcut: Shortcut) -> String? {
-    shortcut.quitsDew ? "\(glyphs(for: shortcut)) quits Dew." : nil
+  /// Why recording `shortcut` for `id` is refused, as the "Recording shortcut…" popover says it, or nil. ⌘Q and ⌥⌘Q quit
+  /// Dew before any shortcut runs (`Shortcut.quitsDew`); Search from anywhere takes only keys other apps can give up
+  /// (`systemWideProblem`).
+  public func refusal(_ shortcut: Shortcut, for id: CommandID? = nil) -> String? {
+    if id == .searchFromAnyApp { return Self.systemWideProblem(shortcut, glyphs: glyphs(for: shortcut)) }
+    return shortcut.quitsDew ? "\(glyphs(for: shortcut)) quits Dew." : nil
   }
 
   /// Replace `oldShortcut` (or append when nil / not found) — recording a shortcut in the remap UI. Refused keys
   /// (`refusal`) change nothing.
   public func update(_ shortcut: Shortcut, replacing oldShortcut: Shortcut?, for id: CommandID) {
-    guard refusal(shortcut) == nil else { return }
+    guard refusal(shortcut, for: id) == nil else { return }
     if knowUserCommand(id, (settings.settings.remappedCommands[id.rawValue] ?? []).filter { $0 != oldShortcut } + [shortcut]) { return }
     guard remappableIDs.contains(id) else { return }
     var shortcuts = standardMapping[id] ?? []
@@ -386,7 +400,10 @@ public final class ShortcutStore {
   }
 
   private func persistRemap(_ shortcuts: [Shortcut], for id: CommandID) {
-    settings.settings.remappedCommands[id.rawValue] = shortcuts
+    var next = settings.settings
+    next.remappedCommands[id.rawValue] = shortcuts
+    if id == .newWindow || id == .createWorkspace { next.keysSavedSinceAnywhere.insert(id.rawValue) }
+    settings.settings = next
     rebuild()
   }
 
@@ -405,7 +422,17 @@ public final class ShortcutStore {
   public func rebuild() {
     var mapping = defaultStandardMapping
     // Remaps in registry order: remove and re-append (moves remapped commands to the end of the priority order).
-    let remaps = settings.settings.remappedCommands
+    var remaps = settings.settings.remappedCommands
+    let savedSinceAnywhere = settings.settings.keysSavedSinceAnywhere
+    let optionN = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command)
+    // ⌘N was Modern's alias for New Workspace until New Window took it: a
+    // remap of New Workspace saved before lists it. In Modern it reads as gone, here and for the keys that give way
+    // below, so ⌘N is New Window's. Once this Dew saves New Workspace's keys (`keysSavedSinceAnywhere`), a ⌘N recorded
+    // there is theirs. Classic's New Window always had ⌘N, so a ⌘N saved on New Workspace there was chosen.
+    let newWorkspace = CommandID.createWorkspace.rawValue
+    if mappingMode == .modern, !savedSinceAnywhere.contains(newWorkspace), let saved = remaps[newWorkspace] {
+      remaps[newWorkspace] = saved.filter { Shortcut($0.key, $0.modifiers) != commandN }
+    }
     for id in remappableOrder + extraRemappableOrder {
       guard let shortcuts = remaps[id.rawValue] else { continue }
       // Remaps aren't saved with dispatch flags, and one recorded in the other mapping holds that mapping's: a default
@@ -420,6 +447,16 @@ public final class ShortcutStore {
       if id == .undoLastAction, remaps[CommandID.reopenClosedPage.rawValue] == nil, let taken = mapping[.reopenClosedPage] {
         kept.removeAll { saved in taken.contains { $0 == saved } }
       }
+      // ⌥⌘N was Modern's New Window until Search from anywhere took it inside Dew too and New Window moved to ⌘N: a
+      // remap of New Window saved before lists it. While Search from anywhere keeps ⌥⌘N, that ⌥⌘N reads
+      // as ⌘N, unless the person put ⌘N on another command (then it's dropped). Not a clash they never made. Once this
+      // Dew saves New Window's keys (`keysSavedSinceAnywhere`), they read as saved: ⌥⌘N recorded now clashes.
+      if id == .newWindow, !savedSinceAnywhere.contains(id.rawValue),
+         remaps[CommandID.searchFromAnyApp.rawValue] == nil, mapping[.searchFromAnyApp]?.contains(optionN) == true,
+         let index = kept.firstIndex(of: optionN) {
+        let elsewhere = remaps.contains { $0.key != id.rawValue && $0.value.contains(commandN) }
+        if elsewhere || kept.contains(commandN) { kept.remove(at: index) } else { kept[index] = commandN }
+      }
       mapping.remove(id)
       mapping.set(kept.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
@@ -429,7 +466,10 @@ public final class ShortcutStore {
     // resolve (`conflictingShortcuts`).
     var added = Set<Shortcut>()
     let builtIn = defaultStandardMapping
-    for (raw, shortcuts) in remaps where !DefaultShortcuts.givingWayToRemaps.contains(CommandID(raw)) {
+    let givingWay = DefaultShortcuts.givingWayToRemaps(mappingMode)
+    // New Window gives way only for the ⌘N it took in Modern; the keys a person put on it still take the place of the
+    // other new defaults' (`b` for Save page), as before it gave way.
+    for (raw, shortcuts) in remaps where !givingWay.contains(CommandID(raw)) || CommandID(raw) == .newWindow {
       // Only commands this Dew has (or a person's own command): a remap synced from a newer Dew, or kept for a command
       // since removed, binds nothing here and so takes no key either.
       let id = CommandID(raw)
@@ -438,7 +478,7 @@ public final class ShortcutStore {
       for shortcut in shortcuts where !own.contains(shortcut) { added.insert(Shortcut(shortcut.key, shortcut.modifiers)) }
     }
     if !added.isEmpty {
-      for id in DefaultShortcuts.givingWayToRemaps where remaps[id.rawValue] == nil {
+      for id in givingWay where remaps[id.rawValue] == nil {
         guard let shortcuts = mapping[id] else { continue }
         let kept = shortcuts.filter { !added.contains($0) }
         if kept.count != shortcuts.count { mapping.set(kept, for: id) }
@@ -448,21 +488,10 @@ public final class ShortcutStore {
     standardMapping = DefaultShortcuts.yieldingLast(mapping, except: remappedIDs)
     layoutTable = KeyboardLayouts.table(forLayoutID: layoutID, custom: customLayoutTables)
 
-    // Peek-only shortcuts stay in `popupMapping`. System-wide hot keys (`searchFromAnyApp`) stay out of `appMapping`
-    // for any shortcut another in-app command uses (Modern's ⌥⌘N New Window); in Classic, free keys join
-    // `appMapping` while "Search from any app" is enabled so ⌥⌘N works inside Dew too (Arc's Little Arc).
-    let inAppKeys = Set(standardMapping.entries
-      .filter { !DefaultShortcuts.systemWide.contains($0.id) && !DefaultShortcuts.popupOnly.contains($0.id) }
-      .flatMap(\.shortcuts))
+    // Peek-only shortcuts stay in `popupMapping`. Search from anywhere is an ordinary command inside Dew, in both styles
+    // and whether or not other apps' keys are Dew's.
     var app = ShortcutMapping()
-    for entry in standardMapping.entries {
-      if DefaultShortcuts.popupOnly.contains(entry.id) { continue }
-      if DefaultShortcuts.systemWide.contains(entry.id) {
-        guard mappingMode == .classic, settings.settings.searchFromAnyApp else { continue }
-        let free = entry.shortcuts.filter { !inAppKeys.contains($0) }
-        if !free.isEmpty { app.set(free, for: entry.id) }
-        continue
-      }
+    for entry in standardMapping.entries where !DefaultShortcuts.popupOnly.contains(entry.id) {
       app.set(entry.shortcuts, for: entry.id)
     }
     if let table = layoutTable {

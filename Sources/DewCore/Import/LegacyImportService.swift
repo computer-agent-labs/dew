@@ -39,6 +39,11 @@ public struct LegacyImportService {
 
   public static func importedMarker(_ snapshot: LegacySnapshot) -> String? { snapshot.sourceStoreUUID }
 
+  /// Records that a login import read every SigmaOS login store it found (`AppStateKey.legacyLoginsMarker`).
+  public static func markLoginsRead(in database: AppDatabase) async {
+    try? await database.writer.write { db in try AppStateRecord(key: AppStateKey.legacyLoginsMarker, value: "1").upsert(db) }
+  }
+
   /// Applies the snapshot. `force` re-imports even when this source store was imported before.
   @discardableResult
   public func apply(_ snapshot: LegacySnapshot, force: Bool = false) throws -> Summary {

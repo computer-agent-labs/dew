@@ -224,7 +224,7 @@ enum TwinTabRowMenu {
     let targets = app.library.visibleWorkspaces.filter {
       $0 !== workspace && !$0.isSharedWithMe && !$0.isPlayground && app.actions.canMove(tab, to: $0)
     }
-    items.append(.menu("Move to…", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
+    items.append(.menu("Move to", systemImage: "arrow.left.arrow.right", enabled: !roots.contains(where: \.isPlaygroundPractice), targets.map { target in
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
     } + [.divider, .button("Create new workspace") {
       // Private pages go to a new private workspace; the others to one named for its pages, then by Dew Agent (no more throwaway quick workspaces).
@@ -282,7 +282,7 @@ enum TwinWorkspaceMenu {
       return [
         .button(workspace.titleWithIcon(), enabled: false) {},
         .divider,
-        .button("Organize…", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
+        .button("Organize", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
           AppExtras.appChat?.organize(workspace, in: app)
         },
         .button("Clear", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
@@ -304,7 +304,7 @@ enum TwinWorkspaceMenu {
       .divider,
       .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
       .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
-      .button("More Settings…") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
+      .button("More Settings") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
       // Something Clean up would close: not a locked or Locked-section page (`LockedSection.isClearTarget`).
       .button("Clean up", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
@@ -360,7 +360,7 @@ enum TwinFolderMenu {
     items += [
       .divider,
       .button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingFolderItemID = folder.id },
-      .button("Change Icon…", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = folder.id },
+      .button("Change Icon", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = folder.id },
       .button(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right") {
         app.actions.toggleCollapse(folder)
       },
@@ -379,7 +379,7 @@ enum TwinFolderMenu {
       .button("Copy All Links", systemImage: "link") { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) },
       .divider,
       .button("Remove Folder, Keep Pages", systemImage: "folder.badge.minus") { app.actions.removeFolder(folder) },
-      .button("Mark Folder as Done…", systemImage: "checkmark") { app.actions.requestMarkFolderAsDone(folder) },
+      .button("Mark Folder as Done", systemImage: "checkmark") { app.actions.requestMarkFolderAsDone(folder) },
     ]
     return items
   }
@@ -410,7 +410,7 @@ enum TwinDividerMenu {
     items += [
       .divider,
       .button("Rename", systemImage: "character.cursor.ibeam") { app.sidebar.renamingFolderItemID = divider.id },
-      .button("Change Icon…", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = divider.id },
+      .button("Change Icon", systemImage: "face.smiling") { app.sidebar.iconPickerItemID = divider.id },
       .button(divider.isCollapsed ? "Open Divider" : "Close Divider", systemImage: divider.isCollapsed ? "chevron.down" : "chevron.right") {
         app.actions.toggleCollapse(divider)
       },

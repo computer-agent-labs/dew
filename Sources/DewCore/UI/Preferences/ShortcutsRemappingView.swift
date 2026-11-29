@@ -138,11 +138,11 @@ struct ShortcutsRemappingView: View {
     }
   }
 
-  /// "Search from any app with ⌥⌘N" (its current keys).
+  /// "Search from anywhere with ⌥⌘N" (the keys other apps give up: `ShortcutStore.searchFromAnyAppKeys`).
   private var searchFromAnyAppTitle: String {
     _ = store.revision
-    let keys = store.shortcuts(for: .searchFromAnyApp).first.map { " with \(store.glyphs(for: $0))" } ?? ""
-    return "Search from any app\(keys)"
+    let keys = store.searchFromAnyAppKeys.map { " with \(store.glyphs(for: $0))" } ?? ""
+    return "Search from anywhere\(keys)"
   }
 
   private var preferences: some View {
@@ -157,8 +157,8 @@ struct ShortcutsRemappingView: View {
                        isOn: Binding(get: { settings.settings.enableSingleKeyShortcuts }, set: { settings.settings.enableSingleKeyShortcuts = $0 }))
           .uiAnchor("settings.single-key-shortcuts")
       }
-      // 2026-10-29: opt out here; its keys are remapped below ("Search from any app").
-      SettingsToggle(searchFromAnyAppTitle, subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
+      // 2026-10-29: opt out here; its keys are remapped below ("Search from anywhere").
+      SettingsToggle(searchFromAnyAppTitle, subtitle: "From other apps: the search shows over the app in front; what you pick opens in a mini-window.",
                      isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0 }))
         .uiAnchor("settings.search-from-any-app")
       SettingsToggle("One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
@@ -369,7 +369,7 @@ struct RecordingShortcutPopover: View {
             }
           }
         }
-        if let refused = env.keyboard.recordingRefused, let refusal = env.shortcuts.refusal(refused) {
+        if let refused = env.keyboard.recordingRefused, let refusal = env.shortcuts.refusal(refused, for: env.keyboard.recording?.id) {
           HStack(spacing: 4) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundColor(.alert)
             Text(refusal)

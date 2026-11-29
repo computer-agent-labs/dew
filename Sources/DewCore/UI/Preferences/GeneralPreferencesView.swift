@@ -101,7 +101,7 @@ struct GeneralPreferencesView: View {
           .uiAnchor("settings.url-in-title-bar")
         // "Your buttons": edited in the bars themselves (Settings closes).
         SettingsRow("Buttons", subtitle: "Add your own, hide some, or move them.") {
-          SettingsButton("Customize Buttons…", id: "editButtons") { env.context.customizeButtons() }
+          SettingsButton("Customize Buttons", id: "editButtons") { env.context.customizeButtons() }
         }
       }
       // The theme alert's Change Theme opens the page here, Theme first.

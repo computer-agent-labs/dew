@@ -134,7 +134,7 @@ struct TabRowMenuContent: View {
         }
       }
     } label: {
-      Label("Move to…", systemImage: "arrow.left.arrow.right")
+      Label("Move to", systemImage: "arrow.left.arrow.right")
     }
     // The tour's practice pages stay in the Playground.
     .disabled(roots.contains(where: \.isPlaygroundPractice))

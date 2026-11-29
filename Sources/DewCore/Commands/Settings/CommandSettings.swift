@@ -27,7 +27,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   /// day each), as hashes, so no address is kept.
   public var pageKeptShortcutToastDay: String?
   public var pageKeptShortcutToastKeys: [String] = []
-  /// Preferences › Shortcuts "Search from any app": its system-wide hot key (⌥⌘N by default) is registered.
+  /// Preferences › Shortcuts "Search from anywhere": its system-wide hot key (⌥⌘N by default) is registered.
   public var searchFromAnyApp = true
   /// Still what this profile started with: nothing was changed by hand here, and nothing came from the account's other
   /// Macs. Live sync sends none of it (a new profile's defaults never replace the keyboard the person set up on another
@@ -35,6 +35,11 @@ public struct CommandSettings: Codable, Equatable, Sendable {
   public var untouched = true
   /// Lazy Search's own Site Search keywords: keyword → search address with `[searchTerms]` or `%s` ("yt" then Tab).
   public var siteSearchShortcuts: [String: String] = [:]
+  /// The commands (New Window, New Workspace) whose keys this Mac saved since ⌥⌘N became Search from anywhere's inside
+  /// Dew and ⌘N New Window's in Modern: read as saved. Otherwise a saved New Window ⌥⌘N is Modern's earlier default
+  /// and reads as ⌘N, and a saved New Workspace ⌘N is Modern's earlier alias and reads as gone
+  /// (`ShortcutStore.rebuild`). This Mac's own.
+  public var keysSavedSinceAnywhere: Set<String> = []
 
   public init() {}
 
@@ -50,6 +55,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     out.pageKeptShortcutToastDay = d.pageKeptShortcutToastDay
     out.pageKeptShortcutToastKeys = d.pageKeptShortcutToastKeys
     out.untouched = d.untouched
+    out.keysSavedSinceAnywhere = d.keysSavedSinceAnywhere
     return out
   }
 
@@ -73,7 +79,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     case overrideModifier
     case blockAccidentalQuitProtection, preferredSearchEngine, allowBlurBehindModals, expertMode
     case remappedCommands, shortcutsDisabledToastDay, searchFromAnyApp, untouched, siteSearchShortcuts
-    case pageKeptShortcutToastDay, pageKeptShortcutToastKeys
+    case pageKeptShortcutToastDay, pageKeptShortcutToastKeys, keysSavedSinceAnywhere
   }
 
   public init(from decoder: any Decoder) throws {
@@ -101,6 +107,7 @@ public struct CommandSettings: Codable, Equatable, Sendable {
     // included), so it's untouched while what syncs is still a new profile's.
     untouched = (try? c.decodeIfPresent(Bool.self, forKey: .untouched)) ?? sameForAccount(as: d)
     siteSearchShortcuts = (try? c.decodeIfPresent([String: String].self, forKey: .siteSearchShortcuts)) ?? d.siteSearchShortcuts
+    keysSavedSinceAnywhere = (try? c.decodeIfPresent(Set<String>.self, forKey: .keysSavedSinceAnywhere)) ?? []
   }
 }
 
@@ -172,13 +179,14 @@ public final class CommandSettingsStore {
   }
   @ObservationIgnored public let persistence: any CommandSettingsPersistence
 
-  /// "Search from any app" is this copy's own (`startSearchFromAnyApp`): live sync neither sends it nor takes the
+  /// "Search from anywhere" is this copy's own (`startSearchFromAnyApp`): live sync neither sends it nor takes the
   /// account's (`LiveSyncRecords.commandRecords`, `LiveSyncApplier.applyCommands`).
   @ObservationIgnored public private(set) var searchFromAnyAppIsLocal = false
 
-  /// A dev copy's start (`QuickSearchHotKey.isEnabled`): "Search from any app" set to `on`, not counted as the person's
-  /// change (`untouched` kept), and kept out of sync from now on: the account's value would turn it back on in the
-  /// copy, and the copy's off would reach the account's other Macs.
+  /// A dev copy's start (`QuickSearchHotKey.isEnabled`; the switch starts off in a dev copy, for the person to turn on
+  /// in Settings): "Search from anywhere" set to `on`, not counted as the person's
+  /// change (`untouched` kept), and kept out of sync from now on: the account's value would turn it back on in the copy,
+  /// and the copy's off would reach the account's other Macs.
   public func startSearchFromAnyApp(on: Bool) {
     searchFromAnyAppIsLocal = true
     var next = stored

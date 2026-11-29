@@ -10,8 +10,22 @@ extension MainWindowController {
   /// the AppKit twin draws its own `KeyDim` inside `TwinRootView` and overrides this to `false`.
   static let usesExternalCommandLayer = true
 
-  /// No-op for SwiftUI (the AppKit twin pre-warms its Core Animation 9-slice shadow textures in `MainWindowController+Twin`).
-  static func warmLaunchShadowSlices() {}
+  /// Warms the SwiftUI card levitation shadow pre-cutout slices off-main before `CefInitialize` so Frame 0 hits warm
+  /// caches instead of baking slices synchronously on the main thread (keeps `LaunchPrefetch.swift` SwiftUI-free for the
+  /// AppKit twin, which warms its own slices in `MainWindowController+Twin`).
+  static func warmLaunchShadowSlices() {
+    let windowCornerRadius: CGFloat
+    if #available(macOS 26, *) { windowCornerRadius = 16 } else { windowCornerRadius = 10 }
+    let cardCornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: windowCornerRadius)
+    let cardCoverRadius = max(0, cardCornerRadius - ShellGeometry.cardOutlineInset)
+    let continuousCorners = WindowCorners.layerCurve == .continuous
+    // Default to 2x Retina to avoid DisplayServices / WindowServer Mach IPC (`NSScreen.main`) before `app.run()`.
+    let displayScale: CGFloat = 2
+    DispatchQueue.global(qos: .userInitiated).async {
+      CardLevitationShadow.warmUp(cornerRadius: cardCornerRadius, coverRadius: cardCoverRadius,
+                                  continuous: continuousCorners, scale: displayScale)
+    }
+  }
 
   /// The window's content: the whole shell (`RootView`) in its root host.
   static func makeRootView(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) -> NSView {

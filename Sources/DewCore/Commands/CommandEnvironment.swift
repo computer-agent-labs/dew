@@ -70,7 +70,7 @@ public final class CommandEnvironment {
   public weak var extensions: (any ExtensionCommandHandling)?
   /// Dew's backend (account, cloud sync, Dew Agent); nil in previews and tests without one.
   public var backend: DewBackend?
-  /// The tab Settings › Passwords & AutoFill opens on ("Show saved addresses", the suggestions' "Manage addresses…").
+  /// The tab Settings › Passwords & AutoFill opens on ("Show saved addresses", the suggestions' "Manage addresses").
   public var autofillSection: AutofillSection = .passwords
   /// Where Settings › General opens scrolled to, once (`SettingsScrollMark`): the theme alert's Change Theme ("settings.theme").
   public var settingsScrollTarget: String?
@@ -456,12 +456,12 @@ public final class CommandEnvironment {
     hints.report(.shortcutChance(command, classic: true))
   }
 
-  /// Modern-mode "About Shortcuts…" teaching alert for an unmapped classic shortcut.
+  /// Modern-mode "About Shortcuts" teaching alert for an unmapped classic shortcut.
   func runClassicTrap(_ classic: ClassicShortcut) {
     guard strictMappingState(focusSnapshot) == .app, currentShortcutMode == .preferDew else { return }
     guard let suggested = shortcuts.displayShortcut(for: classic.mappedCommand ?? classic.command) else { return }
     modals.present(.modalAlert(ModalContent(
-      title: "About Shortcuts…",
+      title: "About Shortcuts",
       icon: .shortcuts(shortcuts.keycaps(for: classic.shortcut), changedTo: suggested.strings),
       text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable Classic shortcuts!",
       buttons: [

@@ -539,7 +539,7 @@ extension UISuites {
         if let plus = E2EViewFrames.frame("applets.add", in: w) ?? E2EViewFrames.frame("applets.slot.0", in: w) {
           await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)   // "+" (first row only)
         } else {
-          env.run(.addApplet)                                                     // three or more: "Add applet…"
+          env.run(.addApplet)                                                     // three or more: "Add applet"
         }
         try await ctx.waitUntil("the picker opens", timeout: 3) { env.modals.modal == .appletPicker }
         do { try await ctx.waitUntil("the picker search field owns keyboard input", timeout: 3) {

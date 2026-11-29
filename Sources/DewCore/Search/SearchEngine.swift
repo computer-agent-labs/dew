@@ -157,6 +157,22 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     return .favicon(page: url, fallback: "magnifyingglass")
   }
 
+  /// The engine's logo bundled with the app (the sign-in preview's, sharp at 30 pt), for the engines Dew ships one for;
+  /// nil for the rest (Bing's bundled one is 16 pt, too small).
+  public var bundledLogoAsset: String? {
+    switch self {
+    case .google: return "signin-fav-google"
+    case .duckDuckGo: return "signin-fav-duckduckgo"
+    case .perplexity: return "signin-fav-perplexity"
+    case .chatGPT: return "signin-fav-chatgpt"
+    default: return nil
+    }
+  }
+
+  /// The engine's own icon at once (DuckDuckGo's, Google's), never a magnifying glass: its bundled logo, else its
+  /// favicon, which shows the magnifier until it has loaded.
+  public var logoIcon: IconSpec { bundledLogoAsset.map { .asset($0) } ?? icon }
+
   /// Substitute (percent-encoded, `+` → `%2B`) search terms into the template.
   public func searchURL(for text: String) -> URL? {
     let encoded = (text.addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) ?? text).replacingOccurrences(of: "+", with: "%2B")

@@ -632,6 +632,12 @@ final class ShelvesTests: XCTestCase {
     XCTAssertTrue(store.shortcuts(for: .saveSidePage).contains(Shortcut("b", .shift)), "keys they didn't take stay")
     store.resetToDefault(.toggleExtensionsManager)
     XCTAssertTrue(store.shortcuts(for: .savePage).contains(Shortcut("b")), "and come back with the reset")
+    // New Window gives way too in Modern (for the ⌘N it takes), and still takes Save page's place.
+    store.settings.settings.shortcutMappingMode = .modern
+    store.setShortcuts([Shortcut("b")], for: .newWindow)
+    XCTAssertFalse(store.shortcuts(for: .savePage).contains(Shortcut("b")), "their b on New Window wins")
+    XCTAssertTrue(store.conflictingShortcuts.isEmpty)
+    store.resetToDefault(.newWindow)
     store.settings.settings.remappedCommands["goneCommand"] = [Shortcut("b")]
     store.rebuild()
     XCTAssertTrue(store.shortcuts(for: .savePage).contains(Shortcut("b")), "a remap for a command this Dew doesn't have takes nothing")

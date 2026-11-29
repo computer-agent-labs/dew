@@ -3,6 +3,7 @@
 #endif
 import AppKit
 import DewCore
+import GRDB
 
 /// Bringing SigmaOS over, against the mock: a new account with SigmaOS on this Mac is offered its data once. Tests never
 /// read the installed SigmaOS: its container and its import are stood in for here.
@@ -19,6 +20,7 @@ extension DewAccountSuites {
       let oldInstalled = backend.sigmaOSInstalled
       let oldImported = backend.sigmaOSDataImported
       let oldImport = backend.importSigmaOSData
+      let oldAllow = backend.allowReadingSigmaOS
       // A test run doesn't offer it unless it asks (`DewBackend.offersSigmaOSData`).
       let oldOffers = backend.offersSigmaOSData
       backend.offersSigmaOSData = true
@@ -27,12 +29,14 @@ extension DewAccountSuites {
       backend.sigmaOSInstalled = { true }
       backend.sigmaOSDataImported = { dataImported }
       backend.importSigmaOSData = { dataImports += 1 }
+      backend.allowReadingSigmaOS = { true }
       app.defaults.removeObject(forKey: SigmaOSOffer.shownDefaultsKey)
       defer {
         backend.offersSigmaOSData = oldOffers
         backend.sigmaOSInstalled = oldInstalled
         backend.sigmaOSDataImported = oldImported
         backend.importSigmaOSData = oldImport
+        backend.allowReadingSigmaOS = oldAllow
         env.modals.dismiss()
         backend.account.logOut()
       }
@@ -75,6 +79,63 @@ extension DewAccountSuites {
       ctx.expect(E2EViewFrames.frame("account.importSigmaOS", in: w) == nil, "nothing left to bring over: the row goes")
       await ctx.sleep(0.3)
       ctx.capture(w, "account-sigmaos-brought-over")
+    }
+
+    s.test("SigmaOS's folder kept by macOS: Bring it over asks once to Authorize its Data folder, with no file to pick; closed, nothing more",
+           requires: ui) { ctx in
+      let backend = try E2EDew.backend(ctx)
+      _ = try await ctx.shell()
+      let app = try ctx.unwrap(E2EDew.app, "app")
+      // A fixture home with SigmaOS's container: a store that's a database but not SigmaOS's, with its sidecars.
+      let fm = FileManager.default
+      let home = fm.temporaryDirectory.appendingPathComponent("dew-e2e-sigmaos-\(UUID().uuidString)")
+      let data = home.appendingPathComponent("Library/Containers/\(LegacyStoreLocator.releaseBundleID)/Data")
+      let folder = data.appendingPathComponent("Library/Application Support/SigmaOS")
+      try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+      let store = folder.appendingPathComponent("Model.sqlite")
+      var configuration = Configuration()
+      configuration.journalMode = .wal
+      let queue = try DatabaseQueue(path: store.path, configuration: configuration)
+      try await queue.write { try $0.execute(sql: "CREATE TABLE Z_METADATA (Z_VERSION INTEGER)") }
+      let old = (LegacyImportFlow.home, LegacyImportFlow.canList, LegacyImportFlow.authorizeFolder)
+      let oldInstalled = backend.sigmaOSInstalled
+      defer {
+        (LegacyImportFlow.home, LegacyImportFlow.canList, LegacyImportFlow.authorizeFolder) = old
+        backend.sigmaOSInstalled = oldInstalled
+        try? queue.close()
+        try? fm.removeItem(at: home)
+        app.toasts.clearAll()
+      }
+      // macOS keeps the folder until it's authorized: here, a mark the scripted panel leaves in it.
+      var asked: [(folder: String, line: String)] = []
+      var choosesAuthorize = false
+      LegacyImportFlow.home = home
+      LegacyImportFlow.canList = { FileManager.default.fileExists(atPath: $0.appendingPathComponent(".authorized").path) }
+      LegacyImportFlow.authorizeFolder = { folder, prompt in
+        asked.append((folder.standardizedFileURL.path, prompt.line))
+        if choosesAuthorize { try? Data().write(to: folder.appendingPathComponent(".authorized")) }
+        return choosesAuthorize
+      }
+      backend.sigmaOSInstalled = { true }
+      backend.account.logOut()
+      app.toasts.clearAll()
+      @MainActor func failures() -> [Toast] { app.toasts.toasts.filter { $0.iconColorRole == .failure } }
+
+      await backend.bringOverSigmaOS()
+      ctx.expectEqual(asked.map(\.folder), [data.standardizedFileURL.path], "one panel, on the container's Data folder (not a file, not the container)")
+      ctx.expectEqual(asked.first?.line, "Click **Authorize** to import from SigmaOS", "the panel's guide line")
+      ctx.expect(!NSApp.windows.contains { $0 is NSOpenPanel && $0.isVisible }, "no file picker")
+      ctx.expect(failures().isEmpty, "closed: nothing read, no error")
+
+      choosesAuthorize = true
+      await backend.bringOverSigmaOS()
+      ctx.expectEqual(asked.count, 2, "asked again, once")
+      // Past macOS: the store and its sidecars copied and read (it isn't SigmaOS's, so the import says so).
+      ctx.expectEqual(failures().map(\.text), ["That file isn't SigmaOS's data."], "the store was read")
+
+      app.toasts.clearAll()
+      await backend.bringOverSigmaOS()
+      ctx.expectEqual(asked.count, 2, "Dew may read it now: no panel")
     }
   }
 }

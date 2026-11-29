@@ -51,10 +51,14 @@ struct ContentModalSwitch {
 }
 
 /// The standard alert/dialog template, skinny variant:
-/// 300 wide, padding 20, `VStack(spacing: 20)` of [icon · title · markdown text] → custom content → full-width
-/// action buttons; `palette.background` with the 18 pt panel overlay.
+/// 300 wide, padding 20, `VStack(spacing: 20)` of [icon · title · markdown text] → custom content → action buttons;
+/// `palette.background` with the 18 pt panel overlay. A card of its own width reads from the left as Arc's dialogs, the
+/// icon inline before the title, its buttons the modals' raised keys in one row against the right edge (2026-11-28;
+/// `ModalButtonRow`), widened up to 460 pt to hold that row and its title on one line
+/// (`ModalCardWidth`). One that fills its width (Dew Agent's Help card in the chat) stays centred, flat and stacked.
 struct ContentModalCard<Content: View>: View {
   @Environment(Palette.self) private var palette
+  @Environment(\.modalCardRoom) private var cardRoom
 
   var title: String?
   var icon: ContentModalIcon?
@@ -78,50 +82,78 @@ struct ContentModalCard<Content: View>: View {
   var footer: ContentModalSwitch?
   @ViewBuilder var content: () -> Content
 
+  /// Its own width (not filling what it's given): read from the left, raised keys in one row (`TwinPromptCard.leading`).
+  private var leading: Bool { width != nil }
+
   var body: some View {
-    VStack(spacing: 20) {
+    let card = VStack(spacing: 20) {
       VStack(spacing: contentSpacing ?? 20) {
         ContentModalPageContent(icon: icon, iconColor: iconColor, title: title, text: text, keyboardShortcuts: keyboardShortcuts,
                                 iconFlipped: iconFlipped, textBottomPadding: contentSpacing == nil ? 18 : 0,
-                                width: width == nil ? nil : 220, titleFits: titleFits)
-        content()
+                                width: nil, leading: leading, titleFits: titleFits)
+        content().modalCardIdealWidthZero(leading)
       }
-      if buttonsSideBySide, buttons.count == 2 {
-        // In a row while both fit whole at one width; stacked (main on top) in a narrow panel.
+      if leading, !buttons.isEmpty {
+        // One row against the right edge (`ModalButtonRow`); arranged as before when it doesn't fit even widened.
         ViewThatFits(in: .horizontal) {
-          ContentModalButtonRow(spacing: 8) {
-            ForEach(Array(buttons.sorted { Self.rowOrder($0) < Self.rowOrder($1) }.enumerated()), id: \.offset) { _, button in
-              ContentModalActionButton(button: button, minWidth: 0)
-            }
-          }
-          VStack(spacing: 8) {
-            ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in ContentModalActionButton(button: button, minWidth: 0) }
-          }
-          // The narrowest panel: the titles whole, without their key caps (the keys still work).
-          VStack(spacing: 8) {
+          ModalButtonRow(roles: buttons.map(\.role)) {
             ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-              ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false)
+              ContentModalActionButton(button: button, minWidth: 0, raised: true, inRow: true)
             }
           }
+          stackedButtons
         }
-      } else if !buttons.isEmpty {
-        VStack(spacing: 8) {
-          ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
-            ContentModalActionButton(button: button)
-              .padding(.bottom, buttons.count > 2 && index == buttons.count - 2 && button.role != .cancelAction ? 7 : 0)
-          }
-        }
+        // A lone button doesn't widen the card (`TwinPromptCard`: only a row of two or more).
+        .frame(minWidth: 0, idealWidth: buttons.count < 2 ? 0 : nil, maxWidth: .infinity)
+      } else {
+        stackedButtons
       }
-      if let footer { ContentModalSwitchRow(row: footer) }
+      if let footer { ContentModalSwitchRow(row: footer).modalCardIdealWidthZero(leading) }
     }
     .padding(.vertical, 20)
     .padding(.horizontal, 20)
-    .frame(width: width)
-    .frame(maxWidth: width == nil ? .infinity : nil)
+    Group {
+      if let width {
+        ModalCardWidth(base: width, room: cardRoom) { card }
+      } else {
+        card.frame(maxWidth: .infinity)
+      }
+    }
     .background {  // the Lazy Search glass from macOS 26, like the app's dialogs (2026-10-29)
       if LiquidGlass.isAvailable { PanelGlass(cornerRadius: 18, rimInset: 1) } else { palette.background }
     }
     .panelOverlay(showShadow: false, showOverlay: true, cornerRadius: 18)
+  }
+
+  /// The buttons as before the row: two side by side while they fit, else stacked full width.
+  @ViewBuilder private var stackedButtons: some View {
+    let raised = leading
+    if buttonsSideBySide, buttons.count == 2 {
+      // In a row while both fit whole at one width; stacked (main on top) in a narrow panel.
+      ViewThatFits(in: .horizontal) {
+        ContentModalButtonRow(spacing: 8) {
+          ForEach(Array(buttons.sorted { Self.rowOrder($0) < Self.rowOrder($1) }.enumerated()), id: \.offset) { _, button in
+            ContentModalActionButton(button: button, minWidth: 0, raised: raised)
+          }
+        }
+        VStack(spacing: 8) {
+          ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in ContentModalActionButton(button: button, minWidth: 0, raised: raised) }
+        }
+        // The narrowest panel: the titles whole, without their key caps (the keys still work).
+        VStack(spacing: 8) {
+          ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
+            ContentModalActionButton(button: button, minWidth: 0, showsShortcuts: false, raised: raised)
+          }
+        }
+      }
+    } else if !buttons.isEmpty {
+      VStack(spacing: 8) {
+        ForEach(Array(buttons.enumerated()), id: \.offset) { index, button in
+          ContentModalActionButton(button: button, raised: raised)
+            .padding(.bottom, buttons.count > 2 && index == buttons.count - 2 && button.role != .cancelAction ? 7 : 0)
+        }
+      }
+    }
   }
 }
 
@@ -161,7 +193,9 @@ extension ContentModalCard where Content == EmptyView {
 }
 
 /// `ModalViewPageContent` (skinny): icon 30 semibold in the accent (top 10, bottom 12), `.title.bold()` title,
-/// optional key caps, markdown body in secondary (vertical padding 18), 220 wide.
+/// optional key caps, markdown body in secondary (vertical padding 18), 220 wide. `leading` (a card of its own width):
+/// read from the left over the card's whole inside, the icon inline before the title, centred on its
+/// row, the title 40 pt in (`TwinPromptCard.inlineIcon`).
 struct ContentModalPageContent: View {
   @Environment(Palette.self) private var palette
   let icon: ContentModalIcon?
@@ -173,34 +207,66 @@ struct ContentModalPageContent: View {
   var textBottomPadding: CGFloat = 18
   /// nil: as wide as the card.
   var width: CGFloat? = 220
+  /// Read from the left, the icon inline before the title (`ContentModalCard.leading`).
+  var leading = false
   /// `ContentModalCard.titleFits`.
   var titleFits = false
+
+  /// The inline icon's 30 pt and the 10 pt after it, before the title.
+  private static let inlineIconRoom: CGFloat = 40
 
   private var keyCapStyle: ContentKeyCapView.Style {
     if keyboardShortcuts == ["command", ";"] { return .plain }
     return keyboardShortcuts.contains("shift") || keyboardShortcuts.contains("arrow.right") ? .secondary : .primary
   }
 
+  @ViewBuilder private var iconView: some View {
+    if let icon {
+      ContentIconPrime(icon: icon, color: iconColor ?? palette.accent, font: .system(size: 30, weight: .semibold), size: 30)
+        .scaleEffect(x: iconFlipped ? -1 : 1, y: 1)
+    }
+  }
+
+  @ViewBuilder private var titleText: some View {
+    if let title, !title.isEmpty {
+      Text(title)
+        .font(.title.bold())
+        .multilineTextAlignment(leading ? .leading : .center)
+        .lineLimit(titleFits ? 2 : nil)
+        .minimumScaleFactor(titleFits ? 0.6 : 1)
+        .fixedSize(horizontal: false, vertical: titleFits)
+        .e2eFrame("contentModal.title")
+    }
+  }
+
   var body: some View {
-    VStack(alignment: .center, spacing: 0) {
+    let alignment: HorizontalAlignment = leading ? .leading : .center
+    VStack(alignment: alignment, spacing: 0) {
       ZStack(alignment: .top) {
-        if let icon {
-          ContentIconPrime(icon: icon, color: iconColor ?? palette.accent, font: .system(size: 30, weight: .semibold), size: 30)
-            .scaleEffect(x: iconFlipped ? -1 : 1, y: 1)
+        if !leading, icon != nil {
+          iconView
             .padding(.top, 10)
         }
       }
       .padding(.bottom, 12)
 
-      VStack(alignment: .center, spacing: 8) {
-        if let title, !title.isEmpty {
-          Text(title)
-            .font(.title.bold())
-            .multilineTextAlignment(.center)
-            .lineLimit(titleFits ? 2 : nil)
-            .minimumScaleFactor(titleFits ? 0.6 : 1)
-            .fixedSize(horizontal: false, vertical: titleFits)
-            .e2eFrame("contentModal.title")
+      VStack(alignment: alignment, spacing: 8) {
+        if leading {
+          if icon != nil || !(title ?? "").isEmpty {
+            HStack(alignment: .center, spacing: 0) {
+              if icon != nil {
+                iconView
+                  .frame(width: 30, height: 30)
+                  .frame(width: Self.inlineIconRoom, alignment: .leading)
+              }
+              titleText
+            }
+            // The card widens to keep its title on one line (`ModalCardWidth`).
+            .frame(minWidth: 0, idealWidth: ModalTitleWidth.ideal(title, iconRoom: icon != nil ? Self.inlineIconRoom : 0), maxWidth: .infinity,
+                   alignment: .leading)
+          }
+        } else {
+          titleText
         }
         ContentKeyCapRow(keys: keyboardShortcuts, style: keyCapStyle)
       }
@@ -210,13 +276,14 @@ struct ContentModalPageContent: View {
           .foregroundStyle(.secondary)
           .font(.body.weight(.regular))
           .fixedSize(horizontal: false, vertical: true)
-          .multilineTextAlignment(.center)
+          .multilineTextAlignment(leading ? .leading : .center)
           .padding(.top, 18)
           .padding(.bottom, textBottomPadding)
+          .modalCardIdealWidthZero(leading, alignment: .leading)
       }
     }
     .frame(width: width)
-    .frame(maxWidth: width == nil ? .infinity : nil)
+    .frame(maxWidth: width == nil ? .infinity : nil, alignment: leading ? .leading : .center)
   }
 }
 
@@ -249,6 +316,12 @@ struct ContentModalActionButton: View {
   /// A split button's room each side of its words: less where two must fit side by side in the narrowest panel (Set Up's
   /// Open ⌄); the words stay centred in the wider button either way.
   var splitPadding: CGFloat = 15
+  /// A modal's button: the raised key (`ModalKeyButtonStyle`); off, `ActionButtonStyle`'s flat fill. A split button
+  /// stays flat either way, as in the AppKit app.
+  var raised = false
+  /// In a modal's row (`ModalButtonRow`): its own width, the title 15 pt in and its shortcut 5 pt after it, no mirror.
+  var inRow = false
+  @Environment(\.isEnabled) private var isEnabled
   @State private var hovering = false
   @State private var showingMore = false
   /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
@@ -256,17 +329,19 @@ struct ContentModalActionButton: View {
 
   @ViewBuilder
   private var shortcuts: some View {
-    if showsShortcuts, hovering || [.mainAction, .cancelAction].contains(button.role), !button.triggerShortcuts.isEmpty {
+    // Laid out even while hidden, so a button in a row keeps its hover-only shortcut's room (`TwinPromptCard.ActionButton`).
+    if showsShortcuts, !button.triggerShortcuts.isEmpty {
       // Plain glyphs in the label's quieter colour, no key cap.
       ButtonShortcutText(tokens: ShortcutModifiers.menuOrdered(button.triggerShortcuts))
+        .opacity((hovering && isEnabled) || [.mainAction, .cancelAction].contains(button.role) ? 1 : 0)
     }
   }
 
   var body: some View {
     if button.more.isEmpty {
-      Button(action: button.action) { label }
+      Button(action: button.action) { if inRow { rowLabel } else { label } }
         .frame(minWidth: minWidth, maxWidth: .infinity)
-        .buttonStyle(ActionButtonStyle(button.role))
+        .modalActionButtonStyle(button.role, raised: raised)
         .disabled(!button.isEnabled)
         .opacity(button.isEnabled ? 1 : 0.45)
         // Pointer action: none — the hover look
@@ -306,6 +381,23 @@ struct ContentModalActionButton: View {
         .padding(.leading, 5)
     }
     .frame(maxWidth: .infinity)
+  }
+
+  /// In a row (`inRow`): the icon and title from the leading edge, the shortcut 5 pt after them (`TwinPromptCard`'s
+  /// `inRow`).
+  private var rowLabel: some View {
+    HStack(spacing: 0) {
+      if let icon = button.icon {
+        ContentIconPrime(icon: .icon(icon), font: .system(size: 12), size: 15)
+          .frame(width: 20, height: 15)
+      }
+      Text(button.title)
+        .lineLimit(1)
+        .centeredOnLetters(button.title, size: 13, weight: .semibold)
+      shortcuts
+        .padding(.leading, 5)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
   /// A split button (2026-11-17): the answer and an arrow with the others in Dew's list, one rounded shape with

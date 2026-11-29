@@ -151,7 +151,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
       },
     ]
     if !profile.isPersonal {
-      items += [.divider, .button("Delete Profile…", role: .destructive) { [weak self] in self?.confirmDelete(profile) }]
+      items += [.divider, .button("Delete Profile", role: .destructive) { [weak self] in self?.confirmDelete(profile) }]
     }
     return items
   }
@@ -620,7 +620,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
         self.app.actions.setProfile(profile.id, for: self.workspace)
       }
     }
-    items += [.divider, .button("New Profile…") { [weak self] in
+    items += [.divider, .button("New Profile") { [weak self] in
       guard let self else { return }
       self.app.actions.createProfile(for: self.workspace)
     }]

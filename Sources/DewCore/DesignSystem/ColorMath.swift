@@ -29,7 +29,9 @@ public enum ColorMath {
   /// Target used when no appearance is known (light raspberry).
   public static let defaultColorfulTargetSaturation: Double = colorfulTargetSaturation(systemIsDark: false)
 
-  /// Raw Display-P3 components of `Brand/raspberry` (asset catalog), as the old maths saw them.
+  /// Raw Display-P3 components of the raspberry from before the brand's colours changed:
+  /// deliberately kept as they were so Magic's accent scores (`colorfulTargetSaturation`) don't move with the brand's
+  /// colours.
   static let raspberryLightRaw = RGBA(r: 1.000, g: 0.300, b: 0.439)
   static let raspberryDarkRaw = RGBA(r: 1.000, g: 0.470, b: 0.575)
 

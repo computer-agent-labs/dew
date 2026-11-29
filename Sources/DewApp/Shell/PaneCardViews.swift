@@ -121,6 +121,8 @@ final class PeekCardEdgesView: NSView {
   /// Bumped on every change of glow: a fade's end only takes the shadow away if no later change came.
   private var glowGeneration = 0
   private var hideGeneration = 0
+  private var fillBorderGeneration = 0
+  private var fillBorderDeferred = false
   private static let keys = ["dew.peek.cutBack", "dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
   /// The typing look's own springs (not the Peek's cut-back).
   private static let lookKeys = ["dew.peek.borderColor", "dew.peek.borderWidth", "dew.peek.shadowColor"]
@@ -146,7 +148,7 @@ final class PeekCardEdgesView: NSView {
 
   private func shapeFrame(for look: Look?, inset: CGFloat) -> CGRect {
     if let look, look.filled, look.fillBorderWidth > 0, look.fillBorderOutset > 0, inset == 0,
-       bounds.width > 0, bounds.height > 0 {
+       !fillBorderDeferred, bounds.width > 0, bounds.height > 0 {
       return bounds.insetBy(dx: -look.fillBorderOutset, dy: -look.fillBorderOutset)
     }
     return bounds.insetBy(dx: inset, dy: inset)
@@ -155,10 +157,16 @@ final class PeekCardEdgesView: NSView {
   override func layout() {
     super.layout()
     edgeReport?.mainCardEdge(convert(bounds, to: nil).maxX)
-    let frame = shapeFrame(for: look, inset: inset)
-    guard shape.frame != frame else { return }
+    let currentFrame = shapeFrame(for: look, inset: inset)
+    guard shape.frame != currentFrame else { return }
     // A resize while it moves: the new size at once.
     shape.removeAnimation(forKey: "dew.peek.cutBack")
+    if fillBorderDeferred {
+      fillBorderDeferred = false
+      fillBorderGeneration &+= 1
+      if let look, look.filled { Self.withoutActions { self.shape.borderWidth = look.fillBorderWidth } }
+    }
+    let frame = shapeFrame(for: look, inset: inset)
     Self.withoutActions { self.shape.frame = frame }
   }
 
@@ -177,14 +185,27 @@ final class PeekCardEdgesView: NSView {
 
   func show(_ new: Look, inset newInset: CGFloat, restingHidden newRestingHidden: Bool = false) {
     let animates = AnimationPolicy.app.enabled
+    let wasHidden = isHidden
     restingHidden = newRestingHidden
     // Animations turned off while something moves: where it ends, at once.
-    if !animates, shape.animationKeys()?.isEmpty == false {
+    if !animates, shape.animationKeys()?.isEmpty == false || fillBorderDeferred {
       for key in Self.keys { shape.removeAnimation(forKey: key) }
       glowGeneration &+= 1
+      if fillBorderDeferred {
+        fillBorderDeferred = false
+        fillBorderGeneration &+= 1
+        if let look, look.filled {
+          Self.withoutActions {
+            self.shape.borderWidth = look.fillBorderWidth
+            let frame = self.shapeFrame(for: look, inset: self.inset)
+            if self.shape.frame != frame { self.shape.frame = frame }
+          }
+        }
+      }
       if let look, !look.filled, look.glow.alpha == 0 { Self.withoutActions { self.shape.shadowOpacity = 0 } }
     }
     var startedAnimationDuration: CFTimeInterval = 0
+    var deferFillBorder = false
     if new != look {
       let old = look
       look = new
@@ -192,19 +213,26 @@ final class PeekCardEdgesView: NSView {
       CATransaction.setDisableActions(true)
       shape.cornerRadius = new.cornerRadius
       if new.filled {
+        fillBorderGeneration &+= 1
+        deferFillBorder = animates && old?.fillBorderWidth == 0 && new.fillBorderWidth > 0
+          && newInset == 0 && newInset != inset && bounds.width > 0
+        fillBorderDeferred = deferFillBorder
         shape.backgroundColor = new.color
         shape.borderColor = new.fillBorderColor
-        shape.borderWidth = new.fillBorderWidth
+        shape.borderWidth = deferFillBorder ? 0 : new.fillBorderWidth
         shape.shadowOpacity = 0
-        let frame = shapeFrame(for: new, inset: newInset)
-        if shape.frame != frame { shape.frame = frame }
+        if newInset == inset {
+          let frame = shapeFrame(for: new, inset: newInset)
+          if shape.frame != frame { shape.frame = frame }
+        }
       } else {
         // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
         // running from an earlier change ending where the new look is.
         var glowFades = false
         // The typing look itself: the width, or the glow coming or going (its colour follows the appearance, which eases).
         let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || ($0.glow.alpha > 0) != (new.glow.alpha > 0) } ?? false
-        let eases = animates && (!typingLookChanges || Self.personJustActed)
+        let staysHidden = wasHidden && restingHidden
+        let eases = animates && !staysHidden && (!typingLookChanges || Self.personJustActed)
         if !eases, shape.animationKeys()?.isEmpty == false {
           for key in Self.lookKeys { shape.removeAnimation(forKey: key) }
         }
@@ -260,6 +288,21 @@ final class PeekCardEdgesView: NSView {
         let anim = PeekSpring.animation("bounds", from: NSValue(rect: from), to: NSValue(rect: shape.bounds))
         shape.add(anim, forKey: "dew.peek.cutBack")
         startedAnimationDuration = max(startedAnimationDuration, anim.duration)
+      }
+      if deferFillBorder, let targetLook = look {
+        let generation = fillBorderGeneration
+        let duration = startedAnimationDuration
+        Task { @MainActor [weak self] in
+          if duration > 0 { try? await Task.sleep(for: .seconds(duration)) }
+          guard let self, self.fillBorderGeneration == generation, self.inset == 0,
+                let current = self.look, current.filled, current.fillBorderWidth == targetLook.fillBorderWidth else { return }
+          self.fillBorderDeferred = false
+          Self.withoutActions {
+            self.shape.borderWidth = current.fillBorderWidth
+            let frame = self.shapeFrame(for: current, inset: 0)
+            if self.shape.frame != frame { self.shape.frame = frame }
+          }
+        }
       }
     }
     if !new.filled {

@@ -122,7 +122,7 @@ enum TwinCredentialLists {
         }
       }
     }
-    options.append(TwinModalOption(title: "Add a card…", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
+    options.append(TwinModalOption(title: "Add a card", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
       Task { @MainActor in system.env?.modals.present(.addNewCreditCard, keyboardShortcut: false) }
     })
     return options

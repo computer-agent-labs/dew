@@ -59,7 +59,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     field.isBordered = false
     field.drawsBackground = false
     field.focusRingType = .none
-    field.placeholderString = "Workspace…"
+    field.placeholderString = "Workspace"
     field.font = .systemFont(ofSize: 13)
     field.delegate = self
     TwinAccessibility.setIdentifier("miniWindow.openIn.filter", on: field)

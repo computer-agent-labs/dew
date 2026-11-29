@@ -42,7 +42,7 @@ extension Commands {
 
       // "Your buttons": the top bar's, the title bar's and the sidebar row's buttons, edited in place.
       CommandDefinition(.editButtons, persistedID: false, row: { _ in
-        CommandRow(title: "Customize Buttons…", subtitle: "add, remove or move the buttons in the top bar, the title bar and the sidebar",
+        CommandRow(title: "Customize Buttons", subtitle: "add, remove or move the buttons in the top bar, the title bar and the sidebar",
                    icon: .symbol("slider.horizontal.below.rectangle"), category: .customization,
                    keywords: "edit customize toolbar top bar title bar sidebar button add remove reorder")
       }) { inv in
@@ -541,10 +541,15 @@ extension Commands {
   static var miniWindow: [CommandDefinition] {
     [
       CommandDefinition(.searchFromAnyApp, fixedRow: {
-        CommandRow(title: "Search from any app", subtitle: "while another app is in front; what you pick opens in a mini-window",
-                   icon: .symbol("magnifyingglass"), category: .miniWindow, keywords: "little arc quick search anywhere global hotkey mini window",
-                   priority: .low)
-      }) { inv in inv.context.showQuickSearch() },
+        CommandRow(title: "Search from anywhere", subtitle: "Lazy Search over any app; what you pick opens in a mini-window",
+                   icon: .symbol("magnifyingglass"), category: .miniWindow,
+                   keywords: "little arc quick search any app anywhere global hotkey mini window", priority: .low)
+      }) { inv in
+        // Its keys in a browser window: that window's Lazy Search, as Space opens it, and again closes it
+        // Over a mini-window, and from its command-bar row, the bar it shows over other apps.
+        guard inv.keyboardShortcut, inv.env.poppedOutActiveTab == nil else { return inv.context.showQuickSearch() }
+        if inv.modals.modal?.isLazySearch == true { inv.modals.dismissCancelled() } else { inv.env.presentLazySearch(keyboardShortcut: true) }
+      },
 
       CommandDefinition(.toggleMainPagePopOut, row: { env in
         CommandRow(title: "Toggle main page in mini-window", icon: .symbol("pip"), disabled: env.context.primaryTabID == nil, category: .miniWindow,

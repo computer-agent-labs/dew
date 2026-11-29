@@ -10,7 +10,7 @@ public struct HintID: RawRepresentable, Hashable, Sendable, Codable, Expressible
   // Set off by what the person just did:
   /// Site Search beside the matching row in Lazy Search (e.g. typing "youtube").
   public static let siteSearch: HintID = "site-search"
-  /// Lazy Search from any app (Footer Strip when returning to Dew, or inside a 2nd+ Mini Window).
+  /// Lazy Search from anywhere (Footer Strip when returning to Dew, or inside a 2nd+ Mini Window).
   public static let lazyAnywhere: HintID = "lazy-anywhere"
   /// The Workspaces sheet, for someone with three or more workspaces.
   public static let overview: HintID = "overview"
@@ -303,7 +303,7 @@ public enum HintCatalogue {
       trigger: .all([.count(.cameBackToDew, atLeast: 1, within: .seconds(60)), .flag(.globalSearchReady)]),
       mastery: [.searchedFromAnyApp], command: .searchFromAnyApp, byUse: 30 * 60,
       netNeeds: .flag(.globalSearchReady),
-      copy: HintCopy(icon: "magnifyingglass", title: "Search from any app",
+      copy: HintCopy(icon: "magnifyingglass", title: "Search from anywhere",
                      body: "Open pages or search from any app without switching windows. Press {keys}.")),
     // Four or more workspaces: archive finished projects.
     HintDefinition(

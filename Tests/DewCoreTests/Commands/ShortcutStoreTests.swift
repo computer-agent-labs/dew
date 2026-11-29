@@ -229,7 +229,7 @@ final class ShortcutStoreTests: XCTestCase {
     store.rebuild()
     XCTAssertEqual(store.appMapping[.reopenClosedPage]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
     XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious], "Modern reserves new page and recent pages")
-    XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.layerBehind, true, "Modern's ⌘N alias")
+    XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true, "Modern's ⇧⌘N alias")
   }
 
   // MARK: Remapping
@@ -384,16 +384,18 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertEqual(store.commands(sharing: Shortcut("d"), with: .doneMainPage), [])
   }
 
-  /// Preferences › Shortcuts names every other command on a clashing key; a system-wide one shares keys with none.
+  /// Preferences › Shortcuts names every other command on a clashing key, Search from anywhere's included.
   func testCommandsSharingAShortcut() {
     let (store, _) = makeStore()
     let closeWindow = Shortcut("w", [.command, .shift])
     store.setShortcuts([closeWindow], for: .deleteWorkspace)
     store.setShortcuts([closeWindow], for: .createWorkspace)
     XCTAssertEqual(Set(store.commands(sharing: closeWindow, with: .deleteWorkspace)), [.closeWindow, .createWorkspace])
-    let anyApp = Shortcut("n", [.command, .option])
-    XCTAssertEqual(store.commands(sharing: anyApp, with: .newWindow), [], "Search from any app works outside Dew only")
-    XCTAssertEqual(store.commands(sharing: anyApp, with: .searchFromAnyApp), [])
+    let anywhere = Shortcut("n", [.command, .option])
+    XCTAssertEqual(store.commands(sharing: anywhere, with: .searchFromAnyApp), [])
+    store.setShortcuts([anywhere], for: .newWindow)
+    XCTAssertEqual(store.commands(sharing: anywhere, with: .searchFromAnyApp), [.newWindow])
+    XCTAssertEqual(store.commands(sharing: anywhere, with: .newWindow), [.searchFromAnyApp])
   }
 
   /// The clash line names the other side whether it has a row or not: every command with one of Dew's default keys has
@@ -405,7 +407,7 @@ final class ShortcutStoreTests: XCTestCase {
       let env = CommandEnvironment(context: PreviewCommandContext.sample(), settingsPersistence: InMemorySettingsPersistence(settings))
       let names = env.shortcutNames(env.paletteCommands())
       let unnamed = env.shortcuts.standardMapping.entries
-        .filter { !$0.shortcuts.isEmpty && !DefaultShortcuts.systemWide.contains($0.id) && names[$0.id] == nil }.map(\.id.rawValue)
+        .filter { !$0.shortcuts.isEmpty && names[$0.id] == nil }.map(\.id.rawValue)
       XCTAssertEqual(unnamed, [], "\(mode)")
 
       let commandOne = Shortcut("1", .command)
@@ -415,47 +417,136 @@ final class ShortcutStoreTests: XCTestCase {
     }
   }
 
-  /// "Search from any app" is ⌥⌘N, remappable, and can be turned off. In Modern it works outside Dew (⌥⌘N is New Window
-  /// inside Dew); in Classic New Window is ⌘N so ⌥⌘N is Search from any app everywhere with zero clash.
-  func testSearchFromAnyAppIsASystemWideRemappableShortcut() {
+  /// Search from anywhere is ⌥⌘N, an ordinary command inside Dew in both styles (its keys, its clashes), and New Window
+  /// is ⌘N in both. Its switch only says whether other apps' ⌥⌘N is Dew's.
+  func testSearchFromAnywhereIsAnOrdinaryCommandInsideDew() {
+    let anywhere = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command)
     for mode in [ShortcutMappingMode.modern, .classic] {
       var settings = CommandSettings()
       settings.shortcutMappingMode = mode
       let (store, _) = makeStore(settings)
-      let keys = Shortcut("n", [.command, .option])
-      XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [keys], "\(mode)")
-      XCTAssertEqual(store.searchFromAnyAppShortcut, keys)
-      if mode == .modern {
-        XCTAssertNil(store.appMapping[.searchFromAnyApp], "not dispatched inside Dew (modern)")
-        XCTAssertEqual(store.appMapping[.newWindow]?.first, keys, "⌥⌘N is New Window inside Dew (modern)")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.newWindow), "modern")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.newWindow), "modern")
-      } else {
-        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "Classic: ⌥⌘N works inside Dew too")
-        XCTAssertEqual(store.appMapping[.newWindow], [Shortcut("n", .command)], "Classic: New Window is ⌘N")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "classic")
-        XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: true), .inApp(.searchFromAnyApp), "classic")
-      }
-      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "no conflict with New Window (\(mode))")
-      XCTAssertTrue(store.remappableIDs.contains(.searchFromAnyApp))
+      XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [anywhere], "\(mode)")
+      XCTAssertEqual(store.appMapping[.searchFromAnyApp], [anywhere], "inside Dew (\(mode))")
+      XCTAssertEqual(store.appMapping.entries.filter { $0.shortcuts.contains(commandN) }.map(\.id), [.newWindow], "⌘N (\(mode))")
+      XCTAssertNil(store.modernClassicAlias(for: commandN), "no New Workspace alias on ⌘N (\(mode))")
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(mode)")
+      XCTAssertEqual(store.searchFromAnyAppShortcut, anywhere)
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "another app in front (\(mode))")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: true), .nothing, "the bar is up (\(mode))")
 
-      store.update(Shortcut("s", [.command, .control]), replacing: keys, for: .searchFromAnyApp)
+      // A clash both ways: another command on its keys, and it on another command's.
+      store.setShortcuts([anywhere], for: .newWindow)
+      XCTAssertEqual(store.conflictingCommandIDs, [.newWindow, .searchFromAnyApp], "\(mode)")
+      store.resetToDefault(.newWindow)
+      let closeWindow = Shortcut("w", [.command, .shift])
+      store.update(closeWindow, replacing: anywhere, for: .searchFromAnyApp)
+      XCTAssertEqual(store.conflictingCommandIDs, [.closeWindow, .searchFromAnyApp], "\(mode)")
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.closeWindow), "the clash's winner inside Dew (\(mode))")
+      store.update(Shortcut("s", [.command, .control]), replacing: closeWindow, for: .searchFromAnyApp)
+      XCTAssertTrue(store.conflictingShortcuts.isEmpty, "\(mode)")
       XCTAssertEqual(store.searchFromAnyAppShortcut, Shortcut("s", [.command, .control]), "remapped")
-      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false),
-                     mode == .classic ? .inApp(.searchFromAnyApp) : .nothing, "\(mode)")
-      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .search, "\(mode)")
-      if mode == .classic {
-        // Adding a conflicting key alongside a free key keeps the free key active inside Dew.
-        store.setShortcuts([Shortcut("w", .command), keys], for: .searchFromAnyApp)
-        XCTAssertEqual(store.appMapping[.searchFromAnyApp], [keys], "free ⌥⌘N stays in appMapping even when ⌘W clashes")
-      }
+      XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: true, dewActive: false), .inApp(.searchFromAnyApp), "\(mode)")
+
       store.settings.settings.searchFromAnyApp = false
       XCTAssertNil(store.searchFromAnyAppShortcut, "turned off")
-      XCTAssertNil(store.appMapping[.searchFromAnyApp], "turned off: automatically removed from appMapping without manual rebuild")
+      XCTAssertEqual(store.searchFromAnyAppKeys, Shortcut("s", [.command, .control]), "the switch names its keys")
+      XCTAssertEqual(store.appMapping[.searchFromAnyApp], [Shortcut("s", [.command, .control])], "still a command inside Dew")
       XCTAssertEqual(store.searchFromAnyAppPress(dewInFront: false, dewActive: false), .nothing, "turned off (\(mode))")
     }
+  }
+
+  /// Search from anywhere's recorder takes only keys other apps can give up: a hot key takes its keys from every app
+  /// (measured on macOS 26 and 27, 2026-11-27), so it needs ⌘, ⌥ or ⌃, and none of macOS's keys or Dew's quit keys.
+  /// Keys saved before still work inside Dew, with a note; the hot key takes the first one other apps can give up.
+  func testSearchFromAnywhereTakesOnlyKeysOtherAppsCanGiveUp() throws {
+    let (store, _) = makeStore()
+    let anywhere = Shortcut("n", [.command, .option])
+    let refused: [(Shortcut, String)] = [
+      (Shortcut("j"), "Add ⌘, ⌥ or ⌃, so other apps keep their keys."),
+      (Shortcut(.space), "Add ⌘, ⌥ or ⌃, so other apps keep their keys."),
+      (Shortcut("k", .shift), "Add ⌘, ⌥ or ⌃, so other apps keep their keys."),
+      (Shortcut(ShortcutKey("\u{F708}"), .function), "F5 alone"),
+      (Shortcut(ShortcutKey("\u{F708}"), [.command, .function]), "⌘F5"),
+      (Shortcut(.escape, [.command, .option]), "⌥⌘Esc belongs to macOS"),
+      (Shortcut("d", [.command, .option]), "⌥⌘D belongs to macOS"),
+      (Shortcut("q", [.command, .option]), "⌥⌘Q quits Dew"),
+      (Shortcut("v", .command), "⌘V: pasting everywhere"),
+      (Shortcut("z", [.command, .shift]), "⇧⌘Z: redoing everywhere"),
+    ]
+    for (shortcut, why) in refused {
+      XCTAssertNotNil(store.refusal(shortcut, for: .searchFromAnyApp), why)
+      XCTAssertNotNil(ShortcutStore.systemWideProblem(shortcut, glyphs: ""), why)
+      store.update(shortcut, replacing: anywhere, for: .searchFromAnyApp)
+      XCTAssertEqual(store.shortcuts(for: .searchFromAnyApp), [anywhere], "not recorded: \(why)")
+    }
+    XCTAssertEqual(store.refusal(Shortcut("j"), for: .searchFromAnyApp), "Add ⌘, ⌥ or ⌃, so other apps keep their keys.")
+    XCTAssertNil(store.refusal(Shortcut("j"), for: .createWorkspace), "only Search from anywhere's keys")
+    for shortcut in [Shortcut("s", [.command, .control]), Shortcut("j", .command), Shortcut("l", .option), Shortcut("u", .control),
+                     Shortcut(.space, .option), Shortcut("k", [.command, .option, .shift])] {
+      XCTAssertNil(store.refusal(shortcut, for: .searchFromAnyApp), "\(shortcut)")
+    }
+
+    // Saved before the recorder refused it (another Mac, an older Dew): works inside Dew, says why not elsewhere.
+    store.setShortcuts([Shortcut("j"), anywhere], for: .searchFromAnyApp)
+    XCTAssertEqual(store.appMapping[.searchFromAnyApp], [Shortcut("j"), anywhere])
+    XCTAssertEqual(store.searchFromAnyAppShortcut, anywhere, "the hot key skips J")
+    XCTAssertEqual(store.offReason(Shortcut("j"), for: .searchFromAnyApp), "Inside Dew only. Add ⌘, ⌥ or ⌃, so other apps keep their keys.")
+    XCTAssertNil(store.offReason(anywhere, for: .searchFromAnyApp))
+    XCTAssertNil(store.offReason(Shortcut("j"), for: .createWorkspace))
+  }
+
+  /// Modern's New Window is ⌘N, where it was ⌥⌘N. Nothing saved is rewritten: a remap of New Window saved
+  /// before (it lists ⌥⌘N) reads ⌥⌘N as ⌘N while Search from anywhere keeps ⌥⌘N, or drops it when the person put ⌘N on
+  /// another command; and in Modern New Window gives ⌘N way to a key the person put on another command.
+  func testModernNewWindowSavedBeforeCommandNReadsTheNewWay() {
+    let anywhere = Shortcut("n", [.command, .option]), commandN = Shortcut("n", .command), other = Shortcut("x", [.command, .control])
+    func store(_ mode: ShortcutMappingMode, _ remaps: [CommandID: [Shortcut]]) -> ShortcutStore {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      settings.remappedCommands = Dictionary(uniqueKeysWithValues: remaps.map { ($0.key.rawValue, $0.value) })
+      return makeStore(settings).0
+    }
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      var s = store(mode, [.newWindow: [anywhere, other]])
+      XCTAssertEqual(s.standardMapping[.newWindow], [commandN, other], "\(mode)")
+      XCTAssertTrue(s.conflictingShortcuts.isEmpty, "\(mode)")
+
+      s = store(mode, [.newWindow: [anywhere, other], .lazySearch: [Shortcut(.space), commandN]])
+      XCTAssertEqual(s.standardMapping[.newWindow], [other], "⌘N is the person's elsewhere (\(mode))")
+
+      s = store(mode, [.newWindow: [anywhere], .searchFromAnyApp: [Shortcut("s", [.command, .control])]])
+      XCTAssertEqual(s.standardMapping[.newWindow], [anywhere], "Search from anywhere moved off ⌥⌘N: theirs (\(mode))")
+      XCTAssertTrue(s.conflictingShortcuts.isEmpty, "\(mode)")
+
+      // Saved by this Dew (the mark): as saved, so ⌥⌘N recorded for New Window now is a clash to resolve.
+      s = store(mode, [.newWindow: [anywhere, other]])
+      s.setShortcuts([anywhere], for: .newWindow)
+      XCTAssertTrue(s.settings.settings.keysSavedSinceAnywhere.contains(CommandID.newWindow.rawValue), "\(mode)")
+      XCTAssertEqual(s.standardMapping[.newWindow], [anywhere], "\(mode)")
+      XCTAssertEqual(s.conflictingCommandIDs, [.newWindow, .searchFromAnyApp], "\(mode)")
+      XCTAssertTrue(s.settings.settings.accountSettings.keysSavedSinceAnywhere.isEmpty, "this Mac's own, never synced")
+    }
+    // New Workspace remapped in Modern before (its list holds the old ⌘N alias): the alias reads as gone, so ⌘N is
+    // New Window's ("⌘N goes to New Window"), also when its saved ⌥⌘N reads as ⌘N.
+    var s = store(.modern, [.createWorkspace: [Shortcut("w"), commandN]])
+    XCTAssertEqual(s.standardMapping[.createWorkspace], [Shortcut("w")])
+    XCTAssertEqual(s.standardMapping[.newWindow], [commandN], "Modern: New Window's")
+    XCTAssertTrue(s.conflictingShortcuts.isEmpty)
+    let altE = Shortcut("e", [.control, .option])
+    s = store(.modern, [.createWorkspace: [altE, commandN], .newWindow: [anywhere]])
+    XCTAssertEqual(s.standardMapping[.newWindow], [commandN])
+    XCTAssertEqual(s.standardMapping[.createWorkspace], [altE])
+    XCTAssertTrue(s.conflictingShortcuts.isEmpty)
+    // ⌘N recorded on New Workspace now (this Dew saves its keys): theirs, and New Window gives way.
+    s.setShortcuts([altE, commandN], for: .createWorkspace)
+    XCTAssertEqual(s.standardMapping[.createWorkspace], [altE, commandN])
+    XCTAssertEqual(s.standardMapping[.newWindow], [], "Modern: gives way")
+    XCTAssertFalse(s.settings.settings.accountSettings.keysSavedSinceAnywhere.contains(CommandID.createWorkspace.rawValue))
+    // Classic's New Window always had ⌘N: the same save there is a clash to resolve, as before.
+    s = store(.classic, [.createWorkspace: [Shortcut("w"), commandN]])
+    XCTAssertEqual(s.standardMapping[.newWindow]?.first, commandN)
+    XCTAssertTrue(s.conflictingCommandIDs.isSuperset(of: [.newWindow, .createWorkspace]))
   }
 
   func testSingleKeyShortcutsDisabledSkipsThemForDisplay() {

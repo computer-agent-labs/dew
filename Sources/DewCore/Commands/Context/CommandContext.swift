@@ -203,7 +203,7 @@ public protocol CommandContext: AnyObject {
   func openInMiniWindow(_ url: URL)
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window (popped out), not copied.
   func openInMiniWindow(tabID: UUID)
-  /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row).
+  /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row, or its keys over a mini-window).
   func showQuickSearch()
 
   // MARK: - Applets (pages pinned above every shared-profile workspace's pages)
@@ -226,7 +226,7 @@ public protocol CommandContext: AnyObject {
   func addApplet(_ choice: AppletChoice)
   /// History, best first, for the picker's "Your most visited".
   var appletPickerHistory: [HistoryEntry] { get }
-  /// "Customize Buttons…": the top bar and the title bar turn editable in place ("Your buttons").
+  /// "Customize Buttons": the top bar and the title bar turn editable in place ("Your buttons").
   func customizeButtons()
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
@@ -388,7 +388,7 @@ public protocol CommandContext: AnyObject {
   func endWalkthrough()
   /// This build has notes of recent updates to show (a published build; default: none).
   var hasWhatsNew: Bool { get }
-  /// Shows them, as What's New… in the app menu does (default: nothing).
+  /// Shows them, as What's New in the app menu does (default: nothing).
   func showWhatsNew()
   /// "Hide tip": the hint on screen goes, as its "Got it!" would take it.
   func hideTip()

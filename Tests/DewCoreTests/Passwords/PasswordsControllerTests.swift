@@ -47,7 +47,7 @@ final class PasswordsControllerTests: XCTestCase {
     let suggestion = try XCTUnwrap(controller.suggestions[tab])
     XCTAssertTrue(suggestion.visible)
     XCTAssertEqual(suggestion.credentials.map(\.username), ["octo", "amy"])
-    XCTAssertEqual(suggestion.rowCount, 3, "logins + More Passwords…")
+    XCTAssertEqual(suggestion.rowCount, 3, "logins + More Passwords")
     XCTAssertEqual(suggestion.pageRect, CGRect(x: 100, y: 200, width: 240, height: 30))
     XCTAssertTrue(scripts.last!.contains(#""showing":true"#))
     XCTAssertTrue(scripts.last!.contains(#""targetOrigin":"https:\/\/github.com""#))

@@ -94,9 +94,9 @@ final class TwinReportSheet: NSView {
     editor.placeholder = problem ? "Pages go blank after my Mac wakes from sleep…" : "A way to…"
     editor.changed = { [weak self] in self?.textChanged() }
     send = makeSend(title: "Send")
-    signIn = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: "Sign in to send", role: .mainAction, testID: "report.signIn",
+    signIn = TwinPromptCard.ActionButton(app: app, raised: true, spec: TwinPromptCard.Button(title: "Sign in to send", role: .mainAction, testID: "report.signIn",
                                                                               shortcutEnabled: false) { [weak env] in env?.modals.present(.signIn) })
-    cancel = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
+    cancel = TwinPromptCard.ActionButton(app: app, raised: true, spec: TwinPromptCard.Button(title: "Cancel", role: .cancelAction, testID: "report.cancel") { [weak env] in
       env?.modals.dismiss()
     })
     TwinAccessibility.setIdentifier("report.tooMuch", on: tooMuchLabel)
@@ -205,7 +205,7 @@ final class TwinReportSheet: NSView {
   }
 
   private func makeSend(title: String) -> TwinPromptCard.ActionButton {
-    let button = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: title, role: .mainAction, keys: ["command", "return"], testID: "report.send") {
+    let button = TwinPromptCard.ActionButton(app: app, raised: true, spec: TwinPromptCard.Button(title: title, role: .mainAction, keys: ["command", "return"], testID: "report.send") {
       [weak self] in self?.sendReport()
     })
     // Whether Send waits for the log, for the suites (`.e2eFrame(waitingForLog ? … : …)`).
@@ -460,9 +460,15 @@ final class TwinReportSheet: NSView {
         label.frame = CGRect(x: -1, y: y, width: width, height: h)
         y += h + 16
       }
-      // Send and Cancel together on the left, 2 pt out.
+      // Send and Cancel in the modals' row (`TwinModalButtonRow`), 2 pt out; side by side from the left if it doesn't fit.
       let main: TwinPromptCard.ActionButton = s.shownSignedIn ? s.send : s.signIn
       let mw = main.naturalWidth
+      if let frames = TwinModalButtonRow.frames(widths: [mw, s.cancel.naturalWidth], roles: [main.role, s.cancel.role],
+                                                              x: -2, inner: width + 4, y: y, height: TwinPromptCard.ActionButton.height) {
+        main.frame = frames[0]
+        s.cancel.frame = frames[1]
+        return
+      }
       main.frame = CGRect(x: -2, y: y, width: mw, height: TwinPromptCard.ActionButton.height)
       s.cancel.frame = CGRect(x: -2 + mw + 8, y: y, width: s.cancel.naturalWidth, height: TwinPromptCard.ActionButton.height)
     }
@@ -1276,14 +1282,14 @@ final class TwinReports: NSView {
     }
     let env = self.env
     content.buttons = [
-      TwinPromptCard.ActionButton(app: app, spec: .init(title: "Report a problem", role: .secondaryAction, shortcutEnabled: false) {
+      TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Report a problem", role: .secondaryAction, shortcutEnabled: false) {
         env.modals.present(.report(ReportRequest(kind: .problem)))
       }),
-      TwinPromptCard.ActionButton(app: app, spec: .init(title: "Suggest an idea", role: .secondaryAction, shortcutEnabled: false) {
+      TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Suggest an idea", role: .secondaryAction, shortcutEnabled: false) {
         env.modals.present(.report(ReportRequest(kind: .idea)))
       }),
     ]
-    let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
+    let done = TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Done", role: .cancelAction) { env.modals.dismiss() })
     // A plain `ActionButtonStyle(.cancelAction)` button, not `ModalActionButtonView`: no "esc" after its title.
     done.showsKeys = false
     content.trailing = done
@@ -1338,6 +1344,13 @@ final class TwinReports: NSView {
         y += h
       }
       y += 14
+      // The modals' row (`TwinModalButtonRow`), by role (Done with the cancels).
+      let all = buttons + (trailing.map { [$0] } ?? [])
+      if let frames = TwinModalButtonRow.frames(widths: all.map(\.naturalWidth), roles: all.map(\.role), x: 0, inner: width,
+                                                              y: y, height: TwinPromptCard.ActionButton.height) {
+        for (button, frame) in zip(all, frames) { button.frame = frame }
+        return
+      }
       var x: CGFloat = 0
       for button in buttons {
         let w = button.naturalWidth
@@ -1648,7 +1661,7 @@ final class TwinReportThread: NSView {
         }
         field.placeholderString = report.status == .needsInfo ? "Answer the Dew team" : "Add to it"
         let answer = Answer(field: field)
-        let send = TwinPromptCard.ActionButton(app: app, spec: .init(title: sending ? "Sending…" : "Send", role: .mainAction, testID: "report.thread.send",
+        let send = TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: sending ? "Sending…" : "Send", role: .mainAction, testID: "report.thread.send",
                                                                     shortcutEnabled: false) { [weak owner] in owner?.sendReply() })
         answer.send = send
         sendButton = send
@@ -1661,9 +1674,9 @@ final class TwinReportThread: NSView {
         TwinAccessibility.setIdentifier("report.thread.error", on: label)
         parts.append(label)
       }
-      let back = TwinPromptCard.ActionButton(app: app, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
+      let back = TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: "‹ Your reports", role: .secondaryAction, testID: "report.thread.back",
                                                                   shortcutEnabled: false) { [weak owner] in owner?.goBack() })
-      let done = TwinPromptCard.ActionButton(app: app, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
+      let done = TwinPromptCard.ActionButton(app: app, raised: true, spec: .init(title: "Done", role: .cancelAction) { [weak owner] in owner?.done() })
       done.showsKeys = false  // a plain `ActionButtonStyle` button: no "esc" after its title
       backButton = back
       doneButton = done

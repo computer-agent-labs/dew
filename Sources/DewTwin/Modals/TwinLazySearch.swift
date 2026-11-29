@@ -51,7 +51,7 @@ final class TwinLazySearch: NSView {
   private let pickCount = TwinLabel(labelWithString: "")
   private let removePicked = TextButton(title: "Remove", suffix: "⌘⌫", style: .pick)
   private let cancelPicks = TextButton(title: "Cancel", style: .pick)
-  private let viewMore = TextButton(title: "View more…", style: .link)
+  private let viewMore = TextButton(title: "View more", style: .link)
   private let removeResults = TextButton(title: "", style: .removeResults)
   private var footerHeight: CGFloat = 0
   private let scroll = NSScrollView()

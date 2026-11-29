@@ -69,7 +69,7 @@ extension UIAnchors {
     Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
     Entry("preferences.shortcuts.clash.<command>", "Under a command's title in Settings › Shortcuts: the other command that has the same keys."),
     Entry("preferences.shortcuts.refused", "While recording keys in Settings › Shortcuts: why the keys just pressed can't be a shortcut (⌘Q and ⌥⌘Q quit Dew)."),
-    Entry("preferences.waypoints", "Set waypoints…, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
+    Entry("preferences.waypoints", "Set waypoints, in Settings › Pages & Links: opens the waypoints, where links from a site open."),
     Entry("preferences.search", "Settings' search field, in the title row: finds any setting by its name and jumps to it."),
     Entry("preferences.find.<row>", "A row in Settings with no setting of its own (Default browser, Site Search, App icon…), where Settings' search jumps."),
   ]
@@ -123,7 +123,7 @@ extension UIAnchors {
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
     "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Classic shortcut style"),
-    "search-from-any-app": SettingPlace("Search from any app", .shortcuts),
+    "search-from-any-app": SettingPlace("Search from anywhere", .shortcuts),
     "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
     "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),
     "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),

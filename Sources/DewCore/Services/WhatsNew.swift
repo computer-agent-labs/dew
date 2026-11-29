@@ -60,7 +60,7 @@ public struct WhatsNewHistory: Codable, Equatable, Sendable {
     releases.filter { $0.build > lastSeen && $0.build <= current && !$0.notes.isEmpty }.sorted { $0.build > $1.build }
   }
 
-  /// Every release with notes up to `current`, newest first (the What's New… menu item).
+  /// Every release with notes up to `current`, newest first (the What's New menu item).
   public func releases(upTo current: Int) -> [Release] {
     releases(after: Int.min, upTo: current)
   }
@@ -117,7 +117,7 @@ extension WhatsNewHistory {
                  fixesAfter: since, fixesThrough: currentBuild, afterUpdate: true)
   }
 
-  /// The card from What's New… in the menu: the newest release with notes, the ones before it under Earlier updates,
+  /// The card from What's New in the menu: the newest release with notes, the ones before it under Earlier updates,
   /// and the reports fixed in that release (after the release before it). Nil with no notes at all.
   public func menuCard(currentBuild: Int, currentVersion: String, earlierLimit: Int = 10) -> WhatsNewCard? {
     let noted = releases(upTo: currentBuild)

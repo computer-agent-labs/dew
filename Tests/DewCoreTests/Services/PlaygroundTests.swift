@@ -12,7 +12,8 @@ final class PlaygroundTests: XCTestCase {
     var undos: [(title: String, undo: @MainActor () -> Void)] = []
     var unloaded: [UUID] = []
     func present(toast: ActionToast) { toasts.append(toast.title) }
-    func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                      cleanup: (@MainActor () -> Void)?) {
       undos.append((title, undo))
     }
     func unload(_ tab: BrowserTab) { unloaded.append(tab.id) }
@@ -44,9 +45,9 @@ final class PlaygroundTests: XCTestCase {
   func testThePlaygroundSitsRightAfterHomeWithItsThreePages() {
     let rig = Rig()
     let work = Fixture.workspace("Work", in: rig.library)
-    Fixture.sharedWithMe(in: rig.library)
+    rig.library.ensureQuick()
     let playground = rig.actions.makePlayground(after: rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", Workspace.sharedWithMeTitle])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", "Playground", "Work", Workspace.quickTitle])
     XCTAssertTrue(playground.isPlayground)
     XCTAssertFalse(playground.isSpecial, "among the person's workspaces, not pinned after them")
     XCTAssertEqual(playground.icon, "🛝")
@@ -409,18 +410,6 @@ final class PlaygroundTests: XCTestCase {
     XCTAssertEqual(SetupCounts(library: rig.library).pages, 1)
   }
 
-  func testSharedWithMeArrivalAndUserSwitchSignals() {
-    let rig = Rig()
-    let shared = rig.actions.ensureSharedWithMe()
-    rig.actions.createTab(in: shared, url: URL(string: "https://example.com/shared")!)
-    XCTAssertTrue(rig.events.contains(.signal(.sharedPageArrived)))
-    rig.actions.goToWorkspace(shared, userInitiated: false)
-    XCTAssertFalse(rig.events.contains(.signal(.sharedWithMeOpened)), "non-user switch does not retire sharedWithMe tip")
-    rig.actions.goToWorkspace(rig.home, userInitiated: false)
-    rig.actions.goToWorkspace(shared, userInitiated: true)
-    XCTAssertTrue(rig.events.contains(.signal(.sharedWithMeOpened)), "user switch emits sharedWithMeOpened")
-  }
-
   // MARK: Never incognito, and never a page of the person's deleted
 
   func testThePlaygroundCannotBeMadeIncognitoOrPutOnAProfile() {
@@ -499,12 +488,12 @@ final class PlaygroundTests: XCTestCase {
   func testWithoutTheWorkspaceTheyCameFromTheFirstOfTheirOwnTakesThePages() {
     let rig = Rig()
     let playground = rig.actions.makePlayground(after: rig.home)
-    Fixture.sharedWithMe(in: rig.library)
+    rig.library.ensureQuick()
     let mine = Fixture.tab("https://example.com/mine", title: "Mine", in: playground)
     let gone = Workspace(title: "Deleted since")
     rig.actions.putAwayPlayground(home: gone)
     XCTAssertTrue(mine.workspace === rig.home)
-    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", Workspace.sharedWithMeTitle])
+    XCTAssertEqual(rig.library.workspaces.map(\.displayTitle), ["Home", Workspace.quickTitle])
   }
 
   /// (The next launch's own put-away, from a Playground restored with the tour over, is E2E `ui/tips: a Playground left

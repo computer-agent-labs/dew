@@ -898,7 +898,9 @@ public final class BrowserActions {
       self.noteReopened([tab] + restoreChildren.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
-    fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stackUndo, undo: undo, cleanup: nil)
+    // The pages it brings back (its subpages included), put back by their neighbours; the workspace it may restore.
+    fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stackUndo,
+                    scope: .pages([tab] + children, in: [workspace]), undo: undo, cleanup: nil)
     let restore = ClosedPageRestore(allowed: { [weak self, weak workspace] in
       guard let self, let workspace else { return false }
       let swept = self.practiceSweepGeneration != sweepGen
@@ -1313,7 +1315,9 @@ public final class BrowserActions {
   /// move left it.
   private func registerSideTripUndo(of tab: BrowserTab, ignoreChildren: Bool, stack: Bool) {
     let toSide = tab.displayInSideView
-    fx.registerUndo(title: toSide ? "Sent page to side" : "Sent side page to main", menuName: toSide ? "Send to Side" : "Send to Main", stack: stack, undo: { [weak self, weak tab] in
+    // It retraces the page's place among its siblings and folder: the workspace's list, and the page.
+    fx.registerUndo(title: toSide ? "Sent page to side" : "Sent side page to main", menuName: toSide ? "Send to Side" : "Send to Main", stack: stack,
+                    scope: .pages([tab]).union(.orderOf([tab.workspace])), undo: { [weak self, weak tab] in
       guard let self, let tab, tab.workspace != nil, !tab.liveState.pendingDeletion, tab.displayInSideView == toSide else { return }
       self.toggleTabInSideView(tab, ignoreChildren: ignoreChildren, roundTrip: true, undoing: true)
     }, cleanup: nil)
@@ -1546,7 +1550,9 @@ public final class BrowserActions {
         hints.signal(.externalPageMovedToWorkspace)
       }
     }
-    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, undo: { [weak self] in
+    // The page and its subpages, back by their neighbours in the source; both workspaces (it may restore the source).
+    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: stackUndo, scope: .pages([tab] + children, in: [source, target]),
+                    undo: { [weak self] in
       guard let self else { return }
       // Moved out of the tour's Playground, which was put away since: the page stays where it is, and the Playground
       // doesn't come back.
@@ -1968,7 +1974,8 @@ public final class BrowserActions {
        !library.isShownInOtherWindow(fallback) { switchWorkspace(to: fallback) }
     WorkspaceArchivalUseCase.archive(ws, in: library)
     unloadUnshownApplets()
-    fx.registerUndo(title: "Workspace archived", menuName: "Archive Workspace", stack: false, undo: { [weak self] in
+    // The whole workspace, its pages as they were.
+    fx.registerUndo(title: "Workspace archived", menuName: "Archive Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in
       guard let self, ws.archivedTimestamp != nil else { return }
       WorkspaceArchivalUseCase.restoreArchived(ws, in: self.library, originalIndex: originalIndex)
       WorkspaceArchivalUseCase.reattach(detached, to: ws)
@@ -2004,7 +2011,8 @@ public final class BrowserActions {
     forgetClosedPages(of: ws)
     unloadUnshownApplets()
     guard undoable, let originalIndex else { return }
-    fx.registerUndo(title: "Workspace deleted", menuName: "Delete Workspace", stack: false, undo: { [weak self] in
+    // The whole workspace, its pages as they were.
+    fx.registerUndo(title: "Workspace deleted", menuName: "Delete Workspace", stack: false, scope: .orderOf([ws]), undo: { [weak self] in
       guard let self else { return }
       if wasArchived { self.library.addToArchivedWorkspaces(ws) } else { self.restoreDeletedWorkspace(ws, at: originalIndex) }
       self.library.insertLinkRules(rules)

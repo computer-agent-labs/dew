@@ -864,6 +864,17 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(effects.unloaded.contains(b))
   }
 
+  /// Real steps name what they act on (`UndoScope`), so another Mac's delete drops only what it breaks: a guard against a
+  /// tag drifting from its closure.
+  func testUndoStepsNameWhatTheyActOn() {
+    let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); tab("c")
+    actions.removeTab(b)
+    XCTAssertEqual(effects.undoScopes.last, UndoScope(pages: [b.id, b1.id], workspaces: [ws.id]),
+                   "Mark as done: the page and its subpage it brings back, and their workspace")
+    actions.movePages([a], up: false)
+    XCTAssertEqual(effects.undoScopes.last, .orderOf([ws]), "a move in place: the workspace's whole list")
+  }
+
   /// The page the runtime loads ahead (`pageAfterClosing`) is the one marking the shown page as done really shows: the
   /// next page, else the one before; a subpage's family first; past the subpages going with it; past none that stay
   /// (locked); the page used last after a change the person didn't make.

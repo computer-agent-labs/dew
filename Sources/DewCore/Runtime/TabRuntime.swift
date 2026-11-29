@@ -1682,7 +1682,9 @@ public final class TabRuntime {
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
     if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
-    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, undo: { [weak self, weak source] in
+    // Peek again over its page (nothing if that page went).
+    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, menuName: "Close Peek", stack: false, scope: .pages([source]),
+                            undo: { [weak self, weak source] in
       guard let self, let source else { return }
       self.showInPeek(url, over: source, signIn: signIn)
     }, cleanup: nil)
@@ -2762,17 +2764,15 @@ public final class TabRuntime {
         schedulePageAfterClosing()
       }
       if let error = state.lastError, error.code != -3 {
-        let next = TabLiveState.LoadState.loaded(error)
-        if live.loadState != next { live.loadState = next }
+        live.setLoadState(.loaded(error))
       } else if state.isLoading {
-        let next = TabLiveState.LoadState.loading(state.progress)
-        if live.loadState != next { live.loadState = next }
+        live.setLoadState(.loading(state.progress))
         if !live.startedFirstLoad, state.progress > 0.1 || state.mainContentLoadedAt != nil {
           live.startedFirstLoad = true
           onFirstLoadStarted?(tab.id)
         }
       } else {
-        if live.loadState != .loaded(nil) { live.loadState = .loaded(nil) }
+        live.setLoadState(.loaded(nil))
         if !live.startedFirstLoad, let loadedURL = state.documentURL ?? state.url,
            !loadedURL.absoluteString.lowercased().hasPrefix("about:blank") {
           live.startedFirstLoad = true
@@ -2803,9 +2803,9 @@ public final class TabRuntime {
           self.host?.externalLinkDidRedirect(tab)
         }
       }
-      if wasLoading, case .loaded(nil) = live.loadState { live.openingFromExternalLink = false }
-      if !live.loadState.isLoading { live.miniWindowClickedURL = nil }
-    } else if urlChanged, !state.isLoading, !live.loadState.isLoading, !state.isDiscarded, live.startedFirstLoad,
+      if wasLoading, case .loaded(nil) = live.loadPhase, live.openingFromExternalLink { live.openingFromExternalLink = false }
+      if !live.isLoading, live.miniWindowClickedURL != nil { live.miniWindowClickedURL = nil }
+    } else if urlChanged, !state.isLoading, !live.isLoading, !state.isDiscarded, live.startedFirstLoad,
               state.lastError == nil, let url = state.url, Self.isSPARouteChange(from: previousURL, to: url) {
       // Single-page app route change (`history.pushState`, e.g. switching Slack channels): no load event fires, and
       // `state.title` still holds the previous route's title until JS updates `document.title` a moment later. Only
@@ -2824,8 +2824,9 @@ public final class TabRuntime {
       pendingHistoryTitle[tab.id] = nil
     }
     if changed.contains(.navigation) {
-      live.canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil
-      live.canGoForward = state.canGoForward
+      let canGoBack = state.canGoBack || crossEngineBack[tab.id] != nil
+      if live.canGoBack != canGoBack { live.canGoBack = canGoBack }
+      if live.canGoForward != state.canGoForward { live.canGoForward = state.canGoForward }
     }
     if changed.contains(.content) {
       if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
@@ -2851,13 +2852,13 @@ public final class TabRuntime {
       if live.isMuted != state.isMuted { live.isMuted = state.isMuted }
     }
     if changed.contains(.fullscreen) {
-      live.isFullscreen = state.isFullscreen
-      if !state.isFullscreen { live.fullscreenExitPending = false }
+      if live.isFullscreen != state.isFullscreen { live.isFullscreen = state.isFullscreen }
+      if !state.isFullscreen, live.fullscreenExitPending { live.fullscreenExitPending = false }
       // The engine's own window (WebKit's) shows the page: it's in a fullscreen window, which the shell then doesn't
       // open (`AppState.htmlFullscreenRequests`), until that window has given the page back.
       if state.isInOwnFullscreenWindow != live.inEngineFullscreenWindow {
         live.inEngineFullscreenWindow = state.isInOwnFullscreenWindow
-        live.inFullscreenWindow = state.isInOwnFullscreenWindow
+        if live.inFullscreenWindow != state.isInOwnFullscreenWindow { live.inFullscreenWindow = state.isInOwnFullscreenWindow }
       }
     }
     if changed.contains(.colors) {
@@ -3150,9 +3151,9 @@ public final class TabRuntime {
     let script = #"(document.querySelector("style.p-channel_sidebar__theme--custom_theme, style.p-channel_sidebar__theme--default_theme")?.innerText.match(/-webkit-text-stroke-color: .*;/g)?.[1] || "").split(" ")[1]?.split(";")[0] || null"#
     Task { [weak tab] in
       try? await Task.sleep(for: .seconds(1))
-      guard let tab, !tab.liveState.loadState.isLoading, let result = try? await browser.evaluateJavaScript(script),
+      guard let tab, !tab.liveState.isLoading, let result = try? await browser.evaluateJavaScript(script),
             let color = RGBA(hex: result) else { return }
-      tab.liveState.accentOverride = color
+      if tab.liveState.accentOverride != color { tab.liveState.accentOverride = color }
     }
   }
 
@@ -3255,7 +3256,7 @@ public final class TabRuntime {
         KeyColorExtraction.colors(of: input, precision: .low, adjustAccent: true).accent
       }.value
       guard let tab, tab.liveState.faviconImage === image else { return }   // a newer favicon arrived meanwhile
-      tab.liveState.faviconAccentColor = accent
+      if tab.liveState.faviconAccentColor != accent { tab.liveState.faviconAccentColor = accent }
     }
   }
 

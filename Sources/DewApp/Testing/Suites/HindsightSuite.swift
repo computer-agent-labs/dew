@@ -116,7 +116,7 @@ final class HindsightSuites: E2ESuiteProvider {
           _ = try await ctx.visibleControl("preferences.hindsight.keyUnreachable", in: w, "Can't reach its key row")
           _ = try await ctx.visibleControl("preferences.button.hindsight.retryKey", in: w, "Try again")
           _ = try await ctx.visibleControl("preferences.hindsight.locked", in: w, "Locked pages row")
-          ctx.expect(E2EViewFrames.frame("preferences.button.hindsight.deleteLocked", in: w) != nil, "Delete… on the Locked pages row")
+          ctx.expect(E2EViewFrames.frame("preferences.button.hindsight.deleteLocked", in: w) != nil, "Delete on the Locked pages row")
           await ctx.sleep(0.3)
           ctx.capture(w, "hindsight-settings-key-and-locked")
           env.modals.dismiss()

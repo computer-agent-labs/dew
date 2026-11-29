@@ -335,7 +335,7 @@ struct LocalProjectCard: View {
           close()
         }
       } else {
-        ProjectCardButton(title: "Choose Folder…", id: "localProject.chooseFolder") { chooseFolder() }
+        ProjectCardButton(title: "Choose Folder", id: "localProject.chooseFolder") { chooseFolder() }
       }
     }
     .padding(.top, 12)

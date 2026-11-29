@@ -49,6 +49,9 @@ import SwiftUI
   /// The host's view: the slide follows the main card's edge through it (`mainCardEdge`); tests read its translation as
   /// Core Animation shows it.
   @ObservationIgnored weak var hostView: SideCardHostView?
+  /// Told whenever the host's slide translation or visibility phase changes so `ShellCardShadows` moves or clears the
+  /// main card's side cutout in the same Core Animation transaction.
+  @ObservationIgnored var onSlideChange: (() -> Void)?
 
   /// The main card's right edge has moved (window coordinates, its fill's edge: `PeekCardEdgesView`): the side card
   /// follows it while it slides.
@@ -163,7 +166,7 @@ struct SideCardPlace: Equatable {
 }
 
 /// The side card's levitation shadow where it rests (`CardLevitationShadow`), cut out by the main card there too (it
-/// never falls on it); behind a Peek, of the cards shrunk under it (as `CardShadows`).
+/// never falls on it); behind a Peek, of the cards shrunk under it (as `ShellCardShadows`).
 struct SideCardShadow: Equatable {
   var side: CardLevitationShadow.Card
   var main: CardLevitationShadow.Card
@@ -404,12 +407,21 @@ final class SideCardHostView: NSView {
   /// Out of the window: a slide under way ends where it was going (its timeout can't, holding this view weakly).
   func dismantle() {
     generation &+= 1
-    if motion.phase == .leaving || motion.phase == .entering { motion.phase = motion.phase == .leaving ? .hidden : .shown }
+    if motion.phase == .leaving || motion.phase == .entering {
+      let shown = motion.phase == .entering
+      slideTranslation = shown ? 0 : away
+      motion.phase = shown ? .shown : .hidden
+      motion.onSlideChange?()
+    }
     if let app, app.sideCardSlidingOut { app.sideCardSliding(out: false, gone: true) }
   }
 
   /// Where the card is (tests).
   var phase: SideCardMotion.Phase { motion.phase }
+
+  /// Current horizontal slide translation written to `layer` (0 at rest; `away` hidden). Read by `ShellCardShadows`
+  /// during the same Core Animation commit, before `layer.presentation()` updates.
+  private(set) var slideTranslation: CGFloat = 0
 
   /// The card's translation now, as Core Animation shows it (0 at rest; the distance past the window's edge hidden).
   var shownTranslation: CGFloat {
@@ -443,7 +455,7 @@ final class SideCardHostView: NSView {
     let showing = motion.phase == .entering || motion.phase == .shown
     guard initial || shown != showing else {
       // Past the edge (hidden, a window or panel resized): keep it just past it.
-      if motion.phase == .hidden { Self.set(layer, away) }
+      if motion.phase == .hidden { setTranslation(layer, away) }
       return
     }
     generation &+= 1
@@ -452,6 +464,7 @@ final class SideCardHostView: NSView {
       motion.phase = shown ? .entering : .leaving
       app?.sideCardSliding(out: !shown)
       showShadow(false)
+      motion.onSlideChange?()
       // Should the main card's edge not move (nothing to follow), the slide ends where it was going.
       let generation = self.generation
       Task { @MainActor [weak self] in
@@ -471,14 +484,16 @@ final class SideCardHostView: NSView {
     let x = min(max(mainEdge + edgeGap - restCard.minX, 0), away)
     if phase == .entering, x < 0.5 { return finish(shown: true) }
     if phase == .leaving, x > away - 0.5 { return finish(shown: false) }
-    Self.set(layer, x)
+    setTranslation(layer, x)
+    motion.onSlideChange?()
   }
 
   private func finish(shown: Bool) {
     guard let layer else { return }
     let landing = shown && motion.phase == .entering
-    Self.set(layer, shown ? 0 : away)
+    setTranslation(layer, shown ? 0 : away)
     motion.phase = shown ? .shown : .hidden
+    motion.onSlideChange?()
     showShadow(shown, fading: landing)
     // Gone past the edge: its page is let go now (not from a layout pass: `follow` runs in the main card's).
     if !shown, app?.sideCardSlidingOut == true {
@@ -510,29 +525,12 @@ final class SideCardHostView: NSView {
   /// Longest a slide waits for the main card's edge, in designed seconds (the shell's spring is over by 0.2 s).
   static let followTimeout: Double = 0.6
 
-  private static func set(_ layer: CALayer, _ x: CGFloat) {
+  private func setTranslation(_ layer: CALayer, _ x: CGFloat) {
+    slideTranslation = x
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.setValue(x, forKeyPath: keyPath)
+    layer.setValue(x, forKeyPath: Self.keyPath)
     CATransaction.commit()
-  }
-}
-
-/// The main card's levitation shadow (`CardLevitationShadow`), cut out by the side card where it rests while the panel is
-/// open (the side card's own is drawn in its host, `SideCardShadow`), so it never falls on it. Behind a Peek, of the cards
-/// shrunk under it (`PaneCard`).
-struct CardShadows: View {
-  let geo: ShellGeometry
-  @Environment(AppState.self) private var app
-
-  var body: some View {
-    let peek = ModalLayer.peekShown(app)
-    let main = PaneCard.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)
-    let side = geo.sideCard
-      .map { peek && PaneToolbarTint.sideShowsPage(app) ? ShellGeometry.peekShrunk($0) : $0 }
-      .flatMap { SidePaneCard.shadowCard(app, card: $0, cornerRadius: geo.cornerRadius) }
-    CardLevitationShadow(cards: [main], cutouts: side.map { [$0] } ?? [], style: WindowCorners.style)
-      .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: peek)
   }
 }
 

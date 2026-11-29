@@ -21,6 +21,8 @@ final class TwinPromptCard: NSView {
     var testID: String?
     /// ⏎ / ⎋ (or its own keys) press it (`ModalButton.shortcutEnabled`).
     var shortcutEnabled = true
+    /// Off (`ModalButton.isEnabled`): dimmed, no click and no key; its owner's action still guards itself.
+    var isEnabled = true
     /// A symbol 5 pt before the title (12 pt semibold: a page's Reload).
     var symbol: String? = nil
     /// A command dialog button's icon (`ModalButton.icon`: `IconGlyph` at 12 pt in a 20 × 15 frame just before the title,
@@ -46,7 +48,7 @@ final class TwinPromptCard: NSView {
 
     /// `ContentModalButton.triggerShortcuts`.
     var triggerKeys: [String] {
-      guard shortcutEnabled else { return [] }
+      guard shortcutEnabled, isEnabled else { return [] }
       guard keys.isEmpty else { return keys }
       switch role {
       case .mainAction: return ["return"]
@@ -87,7 +89,10 @@ final class TwinPromptCard: NSView {
   private var drawnIcon: (frame: CGRect, prime: Bool, symbol: TwinSymbols.Rendered?, glyph: TwinIconGlyph.Drawn?)?
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
-  let cardWidth: CGFloat
+  private(set) var cardWidth: CGFloat
+  /// Its width before it widens (`width`), and widened to hold its row and title (`ModalCardWidth`).
+  private let baseWidth: CGFloat
+  private var widenedWidth: CGFloat
   /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
   /// what `fittingSize` measures at.
   private let fillsWidth: Bool
@@ -112,6 +117,8 @@ final class TwinPromptCard: NSView {
     self.emptyButtonRow = emptyButtonRow
     self.app = app
     cardWidth = width
+    baseWidth = width
+    widenedWidth = width
     self.fillsWidth = fillsWidth
     sideBySide = buttonsSideBySide && buttons.count == 2
     glass = TwinPanelGlass(app: app)
@@ -150,6 +157,18 @@ final class TwinPromptCard: NSView {
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
     self.text.attributedStringValue = Self.markdown(text ?? "", link: app.palette.accent)
+    if !fillsWidth {
+      // Read from the left (`leading`).
+      self.title.alignment = .left
+      self.text.alignment = .left
+      let left = NSMutableAttributedString(attributedString: self.text.attributedStringValue)
+      left.enumerateAttribute(.paragraphStyle, in: NSRange(location: 0, length: left.length)) { value, range, _ in
+        guard let style = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle else { return }
+        style.alignment = .left
+        left.addAttribute(.paragraphStyle, value: style, range: range)
+      }
+      self.text.attributedStringValue = left
+    }
     self.text.isHidden = (text ?? "").isEmpty
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     // A link in the text (`Text` with markdown: the tint, no underline) opens when clicked: the field takes clicks then.
@@ -159,10 +178,22 @@ final class TwinPromptCard: NSView {
     }
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec in
-      let button = ActionButton(app: app, spec: spec)
+      let button = ActionButton(app: app, raised: !fillsWidth, spec: spec)
       addSubview(button)
       return button
     }
+    // A skinny card widens to hold its buttons' row (`TwinModalButtonRow`).
+    if !fillsWidth, self.buttons.count >= 2 {
+      let row = TwinModalButtonRow.rowWidth(self.buttons.map(\.naturalWidth))
+      cardWidth = max(cardWidth, min(TwinModalButtonRow.widestCard, row + 40))
+    }
+    // Read from the left, it widens to keep its title on one line too, its icon before it.
+    if !fillsWidth, let title, !title.isEmpty {
+      let one = ceil(NSAttributedString(string: title, attributes: [.font: NSFont.boldSystemFont(ofSize: 22)]).size().width)
+      let needed = one + 40 + (iconSpec != nil ? Self.inlineIconRoom : 0) + 2
+      cardWidth = max(cardWidth, min(TwinModalButtonRow.widestCard, needed))
+    }
+    widenedWidth = cardWidth
     outline.fillColor = nil
     outline.lineWidth = 1
     outline.zPosition = 5
@@ -343,7 +374,15 @@ final class TwinPromptCard: NSView {
       .map(\.layout.height).max() ?? 24
   }
   /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
-  private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth ? inner : 220 }
+  private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth || leading ? inner : 220 }
+
+  /// A modal card (`TwinModalButtonRow`) reads from the left as Arc's dialogs do, its icon, title and text
+  /// against the leading edge over the full width.
+  private var leading: Bool { !fillsWidth }
+  /// Read from the left, the icon sits before the title on its row, not above it.
+  private var inlineIcon: Bool { leading && iconSpec != nil }
+  /// The icon's 30 pt and the 10 pt after it, before an inline title.
+  private static let inlineIconRoom: CGFloat = 40
 
   /// The height of the box the card sits in (`.frame(width:height:)`: the screen share prompt's and ask-for-name's 350 pt),
   /// nil for none. A card taller than its box gives its title one line, cut with an ellipsis, as SwiftUI compresses the
@@ -352,7 +391,7 @@ final class TwinPromptCard: NSView {
 
   private func measure(width: CGFloat) -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
     let inner = width - 40
-    title.preferredMaxLayoutWidth = textWidth(inner)
+    title.preferredMaxLayoutWidth = textWidth(inner) - (inlineIcon ? Self.inlineIconRoom : 0)
     text.preferredMaxLayoutWidth = textWidth(inner)
     let iconSize: CGSize? = iconSpec == nil ? nil : CGSize(width: 30, height: 30)
     // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
@@ -361,7 +400,8 @@ final class TwinPromptCard: NSView {
     // Stacked, the next-to-last of three or more takes 7 pt more under it unless it's a cancel (`ModalDialogView`'s
     // `.padding(.bottom, 7)`, as `layout()` places them): measured without it, Your new setup's card was 7 pt short.
     let lastGap: CGFloat = buttons.count > 2 && specs[buttons.count - 2].role != .cancelAction ? 7 : 0
-    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
+    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : rowFrames(inner: inner, y: 0) != nil || buttonRow(inner).row ? h
+      : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8 + lastGap
     return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
             contentHeight, buttonsHeight)
   }
@@ -425,6 +465,16 @@ final class TwinPromptCard: NSView {
     return widths
   }
 
+  /// A modal card's row (`TwinModalButtonRow`): each button's frame, or nil to arrange them as before (a card that fills
+  /// its width, or a row that doesn't fit; the buttons then go back to centring their titles).
+  private func rowFrames(inner: CGFloat, y: CGFloat) -> [CGRect]? {
+    guard leading, !buttons.isEmpty else { return nil }
+    let frames = TwinModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role), x: 20,
+                                  inner: inner, y: y, height: ActionButton.height)
+    if frames == nil { for button in buttons { button.inRow = false } }
+    return frames
+  }
+
   /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
   /// stacked, with key caps while the widest fits with them.
   private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
@@ -435,6 +485,22 @@ final class TwinPromptCard: NSView {
   }
 
   override var fittingSize: NSSize { NSSize(width: cardWidth, height: height(width: cardWidth)) }
+
+  /// Widened no further than `room` (what's around it less 20 pt each side: a 400 pt mini-window's page), never under
+  /// its own width (`ModalCardWidth.room`).
+  func fit(room: CGFloat) {
+    let width = max(baseWidth, min(widenedWidth, room))
+    guard width != cardWidth else { return }
+    cardWidth = width
+    needsLayout = true
+  }
+
+  /// `fit(room:)` for every card in `view`, itself or inside a wrapper (HTTP sign-in, Open another app, the extension
+  /// prompts), as SwiftUI's `modalCardRoom` reaches every card under it.
+  static func fitAll(in view: NSView, room: CGFloat) {
+    if let card = view as? TwinPromptCard { card.fit(room: room); return }
+    for sub in view.subviews { fitAll(in: sub, room: room) }
+  }
 
   /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
   func height(width: CGFloat) -> CGFloat {
@@ -454,8 +520,13 @@ final class TwinPromptCard: NSView {
   private func naturalHeight(width: CGFloat) -> CGFloat {
     let m = measure(width: width)
     var h: CGFloat = 20
-    h += (m.iconSize != nil ? 10 + 30 : 0) + 12
-    h += m.title
+    if inlineIcon {
+      // The icon and the title on one row (`leading`).
+      h += 12 + max(30, m.title)
+    } else {
+      h += (m.iconSize != nil ? 10 + 30 : 0) + 12
+      h += m.title
+    }
     // `VStack(spacing: 8) { title; ContentKeyCapRow }`: the row is there, empty, without keys, so 8 pt follow a title
     // (`ModalDialogView`: only with keys).
     if m.title > 0, keyRowAlways || !titleKeys.isEmpty { h += 8 }
@@ -480,7 +551,9 @@ final class TwinPromptCard: NSView {
     let m = measure(width: width)
     var y: CGFloat = 20
     if iconSpec != nil {
-      let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
+      // Inline (`inlineIcon`): centred on the title's row, 12 pt down as the title is.
+      let box = inlineIcon ? CGRect(x: 20, y: y + 12 + (max(30, m.title) - 30) / 2, width: 30, height: 30)
+        : CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
       if let drawn = drawnIcon, drawn.prime, let symbol = drawn.symbol {
         symbol.apply(to: icon)
@@ -492,15 +565,17 @@ final class TwinPromptCard: NSView {
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
-      y += 10 + 30
+      if !inlineIcon { y += 10 + 30 }
     }
     y += 12
     let tw = textWidth(inner)
     if !title.isHidden {
       let wraps = title.maximumNumberOfLines == 0
-      title.frame = Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
-                                          height: m.title, wrapsFillColumn: true)
-      y += m.title + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
+      title.frame = inlineIcon ? CGRect(x: 18 + Self.inlineIconRoom, y: y + (max(30, m.title) - m.title) / 2, width: tw - Self.inlineIconRoom + 4, height: m.title)
+        : leading ? CGRect(x: 18, y: y, width: tw + 4, height: m.title)
+        : Self.centredTextFrame(wraps ? title.attributedStringValue : nil, column: tw, centre: bounds.width / 2, y: y,
+                                height: m.title, wrapsFillColumn: true)
+      y += (inlineIcon ? max(30, m.title) : m.title) + (keyRowAlways || !titleKeys.isEmpty ? 8 : 0)
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
     titleCaps = []
@@ -508,13 +583,14 @@ final class TwinPromptCard: NSView {
       // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
       let drawn = TwinKeycap.row(titleKeys, style: titleKeyStyle, colors: colors, appearance: appearance, scale: scale)
       let w = drawn.reduce(0) { $0 + $1.layout.width }
-      _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
+      _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: leading ? 20 : (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
       for cap in titleCaps { cap.zPosition = 10 }
       y += keysHeight
     }
     if !text.isHidden {
       y += 18
-      text.frame = Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
+      text.frame = leading ? CGRect(x: 18, y: y, width: tw + 4, height: m.text)
+        : Self.centredTextFrame(text.attributedStringValue, column: tw, centre: bounds.width / 2, y: y, height: m.text)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
@@ -524,6 +600,10 @@ final class TwinPromptCard: NSView {
     }
     if !buttons.isEmpty {
       y += 20
+      if let frames = rowFrames(inner: inner, y: y) {
+        for (button, frame) in zip(buttons, frames) { button.frame = frame }
+        return
+      }
       let arrangement = buttonRow(inner)
       if sideBySide { for button in buttons { button.showsKeys = arrangement.caps } }
       if arrangement.row {
@@ -552,7 +632,11 @@ final class TwinPromptCard: NSView {
     /// The fill while `partsOpacity` fades it: a layer of its own at that opacity (SwiftUI's `.opacity` fades each layer;
     /// in the colour it came out a level off).
     private let dimFill = TwinStillLayer()
-    private var hovering = false
+    /// A modal's raised key under the words (`TwinModalKeyFace`): nil for the flat fill (outside modals).
+    private var face: TwinModalKeyFace?
+    /// The pointer is over it; it shows as hovered only while it's on (SwiftUI's `pointerInside && isEnabled`).
+    private var pointerInside = false
+    private var hovering: Bool { pointerInside && isEnabled }
     private var pressed = false
     /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
     /// `.animationWrapper(.interactiveSpring(), value: hovered)` and the press's `value: animatableIsPressed`.
@@ -566,13 +650,17 @@ final class TwinPromptCard: NSView {
     /// The palette's colours as last read (`layout()` reads this copy).
     private var palette: TwinPaletteColors
     private var paletteObservation: TwinObservation?
+    /// Its role (where a modal's row places it, `TwinModalButtonRow`).
+    var role: ActionButtonRole { spec.role }
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
-    /// Off (`.disabled`): the arrow instead of the pointing hand, and no action (`press`); how it looks then is its
-    /// owner's.
+    /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true {
       didSet {
         guard isEnabled != oldValue else { return }
+        // Turned off mid-press: the press ends (a `.disabled` SwiftUI button lets go).
+        if !isEnabled, pressed { setPressed(false) }
+        needsLayout = true
         TwinPointer.refresh(self)
         setAccessibilityEnabled(isEnabled)  // VoiceOver says it's dimmed, as today's `.disabled`
       }
@@ -594,7 +682,8 @@ final class TwinPromptCard: NSView {
       return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? capsWidth + 5 : 0)
     }
 
-    init(app: AppState, spec: Button) {
+    /// `raised`: a modal's button, the raised key (`TwinModalKeyFace`); else today's flat fill.
+    init(app: AppState, raised: Bool = false, spec: Button) {
       self.app = app
       self.spec = spec
       palette = TwinPaletteColors(app.palette)
@@ -615,6 +704,16 @@ final class TwinPromptCard: NSView {
       if let also = spec.alsoTagged { E2EViewFramesTwin.tag(self, also) }
       caps.wantsLayer = true
       addSubview(caps)
+      if raised {
+        let face = TwinModalKeyFace()
+        addSubview(face, positioned: .below, relativeTo: nil)
+        self.face = face
+      }
+      // A spec that's off (`Button.isEnabled`): dimmed as `.disabled` draws it, the arrow pointer, no click or key.
+      if !spec.isEnabled {
+        isEnabled = false
+        partsOpacity = 0.5  // `StandardButtonStyle.disabledOpacity`
+      }
       TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
       paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
         self?.palette = colors
@@ -630,6 +729,11 @@ final class TwinPromptCard: NSView {
     override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
 
     override var isFlipped: Bool { true }
+    /// With a raised key, unclipped, so its shadow and key's bottom show under the button (`TwinModalKeyFace`).
+    override var clipsToBounds: Bool {
+      get { face == nil ? super.clipsToBounds : false }
+      set { super.clipsToBounds = face == nil ? newValue : false }
+    }
 
     /// Its ideal size: as wide as `idealWidth`, as tall as today's (13 pt words, 12 pt above and below). A caller that
     /// sizes a row by its buttons (the agents' dialog, Dew Agent's ask card) read zero here and drew them 28 pt tall, the
@@ -642,6 +746,22 @@ final class TwinPromptCard: NSView {
 
     override func layout() {
       super.layout()
+      layoutContent()
+      guard let face else { return }
+      // The raised key: the role's fill on the face under the words.
+      if face.frame != bounds { face.frame = bounds }
+      // The clip AppKit may have put on the layer before the face came (its corner radius would cut the shadow too).
+      layer?.masksToBounds = false
+      let c = colors()
+      face.fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
+      face.neutral = TwinModalKeyFace.isNeutral(spec.role, hovered: hovering)
+      face.pressed = pressed
+      face.alphaValue = partsOpacity
+      layer?.backgroundColor = nil
+      dimFill.removeFromSuperlayer()
+    }
+
+    private func layoutContent() {
       let appearance = effectiveAppearance
       let c = colors()
       // `currentColor(pressed:hovered:)`.
@@ -654,7 +774,9 @@ final class TwinPromptCard: NSView {
       shownPressed = pressed
       let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
         : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
-      if partsOpacity < 1 {
+      if face != nil {
+        // The raised key's face draws the fill (in `layout()`).
+      } else if partsOpacity < 1 {
         if dimFill.superlayer == nil {
           dimFill.cornerRadius = 8
           dimFill.cornerCurve = .continuous
@@ -736,7 +858,9 @@ final class TwinPromptCard: NSView {
     /// hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc, space…) rounded medium, a symbol
     /// rounded bold; 2 pt either side; 15 pt in from the button's end. Returns their width.
     private func layoutCaps(ink: NSColor) -> CGFloat {
-      let keys = showsKeys && (hovering || [.mainAction, .cancelAction].contains(spec.role)) ? spec.triggerKeys : []
+      // Laid out even while hidden, so a button in a row keeps its hover-only keys' room (`ModalActionButtonView.hints`).
+      let keys = showsKeys ? spec.triggerKeys : []
+      let shown = hovering || [.mainAction, .cancelAction].contains(spec.role)
       let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
       if shownCaps?.keys != keys || shownCaps?.hovering != hovering || shownCaps?.color != color {
         shownCaps = (keys, hovering, color)
@@ -782,13 +906,15 @@ final class TwinPromptCard: NSView {
         caps.frame.size = CGSize(width: x, height: 17)
       }
       let width = caps.frame.width
-      caps.isHidden = width == 0
+      caps.isHidden = width == 0 || !shown
       caps.frame.origin = CGPoint(x: bounds.width - 15 - width, y: (bounds.height - 17) / 2)
       return width
     }
 
     private func setPressed(_ on: Bool) {
       pressed = on
+      // A face goes down onto its side instead of shrinking.
+      if face != nil { needsLayout = true; return }
       let scale: CGFloat = on ? 0.98 : 1
       let transform = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer!, size: bounds.size)
       TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform),
@@ -806,30 +932,29 @@ final class TwinPromptCard: NSView {
     }
 
     // Pointer action: none — the hover look
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    override func mouseEntered(with event: NSEvent) { pointerInside = true; needsLayout = true }
     // Pointer action: none — the hover look
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    override func mouseExited(with event: NSEvent) { pointerInside = false; needsLayout = true }
     // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) { if isEnabled { setPressed(true) } }
+    override func mouseDown(with event: NSEvent) {
+      // Off (its spec's, or its owner's `isEnabled`): no press, as a `.disabled` SwiftUI button.
+      guard isEnabled else { return }
+      setPressed(true)
+    }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
+      guard pressed else { return }
       setPressed(false)
       // A press whose button was hidden meanwhile (its card pushed behind "+N more") acts on nothing.
       guard window != nil, TwinAccessibility.isDrawn(self) else { return }
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { _ = press() }
+      if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
     }
 
-    /// VoiceOver's press (AXPress) runs its action, as a click does.
+    /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).
     override func accessibilityPerformPress() -> Bool {
-      guard window != nil, TwinAccessibility.isDrawn(self) else { return false }
-      return press()
-    }
-
-    /// Its action, never while it's off (dimmed, as today's `.disabled`): a click's and VoiceOver's press's one way in.
-    private func press() -> Bool {
-      guard isEnabled else { return false }
+      guard isEnabled, window != nil, TwinAccessibility.isDrawn(self) else { return false }
       spec.action()
       return true
     }

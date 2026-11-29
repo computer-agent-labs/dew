@@ -575,7 +575,7 @@ struct TopBarMainSegment: View {
 /// At the end of the main row, or of the side card's row while the right panel is open (`TopBarView`). A gap sets
 /// downloads and the side page's button off from what's before them, as the fixed cluster had it. When the row is short
 /// of room the last-placed fold into a "…" at the end (`ButtonFold`, chosen as the row is laid out: `TopBarView` gives
-/// the cluster what the page's row leaves). A right-click offers "Customize Buttons…"; while customizing (`ButtonEditing`)
+/// the cluster what the page's row leaves). A right-click offers "Customize Buttons"; while customizing (`ButtonEditing`)
 /// it's laid out as at rest, and a drop zone even when empty.
 struct TopBarRightButtons: View {
   @Environment(\.toolbarInk) private var ink
@@ -617,7 +617,7 @@ struct TopBarRightButtons: View {
     }
     .e2eFrame("topbar.buttons")
     // Pointer action: button-right-click
-    .contextMenu { Button("Customize Buttons…") { app.customizeButtons() } }
+    .contextMenu { Button("Customize Buttons") { app.customizeButtons() } }
   }
 
   /// `cluster(fold)`'s width as its layout gives it: a button (`TopBarButtonStyle`, the "…" too) or a space each, the
@@ -1006,7 +1006,7 @@ struct TitleBarPill: View {
     }
   }
 
-  /// Opens the main row pill's "Settings for <site>…" popover for the page whose id is the object (E2E runs only).
+  /// Opens the main row pill's "Settings for <site>" popover for the page whose id is the object (E2E runs only).
   static let showSiteSettings = Notification.Name("dew.titleBar.showSiteSettings")
 
   var body: some View {
@@ -1056,7 +1056,7 @@ struct TitleBarPill: View {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
       Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
       Divider()
-      Button("Settings for \(tab.url?.host() ?? "this website")…") { showingSitePreferences = true }
+      Button("Settings for \(tab.url?.host() ?? "this website")") { showingSitePreferences = true }
         .disabled(tab.url?.host() == nil || app.commandSystem?.sitePreferences == nil)
       Divider()
       Menu("Preferences") {
@@ -1068,7 +1068,7 @@ struct TitleBarPill: View {
       }
       if showsOwnButtons {
         Divider()
-        Button("Customize Buttons…") { app.customizeButtons() }
+        Button("Customize Buttons") { app.customizeButtons() }
       }
     }
     // Pointed at the whole top bar, opened from its menu: its buttons' clicks go through.
@@ -1083,7 +1083,7 @@ struct TitleBarPill: View {
           .e2eFrame("topbar.sitePreferences")
       }
     }
-    // "Settings for <site>…" without its menu, for E2E runs only: the main row's pill of the page the notification names.
+    // "Settings for <site>" without its menu, for E2E runs only: the main row's pill of the page the notification names.
     .onReceive(NotificationCenter.default.publisher(for: Self.showSiteSettings)) { note in
       if UIAnchors.underE2E, showsOwnButtons, note.object as? UUID == tab.id { showingSitePreferences = true }
     }

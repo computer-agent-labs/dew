@@ -28,7 +28,10 @@ extension AppState {
       guard let self else { return }
       // Closed on the other Mac: not marked done here, so their pop-ups are closed as a closed page's are.
       for tab in tabs { self.effects.closePopup(ofClosed: tab); self.effects.unload(tab) }
-      self.undoStack.removeAll { _ in true }
+      self.dropUndoSteps(removedPages: Set(tabs.map(\.id)), pageWorkspaces: Set(tabs.compactMap { $0.workspace?.id }), deletedWorkspaces: [])
+    }
+    live.willRemoveWorkspaces = { [weak self] workspaces in
+      self?.dropUndoSteps(removedPages: [], pageWorkspaces: [], deletedWorkspaces: Set(workspaces.map(\.id)))
     }
     live.didChangeWorkspaceProfiles = { [weak self] ids in
       guard let self else { return }
@@ -119,5 +122,25 @@ extension AppState {
     updateNotificationMuting()
     for window in allWindows { window.refreshDisplayedTabs(immediately: true) }
     if summary.historyChanged { Task { await historyIndex.reload(from: history) } }
+  }
+
+  /// Another Mac's changes take pages or workspaces away here: only the Undo steps they break go (`UndoStack.drop`). A
+  /// dropped step's toast goes too: its Undo would take back another step.
+  func dropUndoSteps(removedPages: Set<UUID>, pageWorkspaces: Set<UUID>, deletedWorkspaces: Set<UUID>) {
+    let topBefore = undoStack.actions.last?.id
+    let dropped = undoStack.drop(removedPages: removedPages, pageWorkspaces: pageWorkspaces, deletedWorkspaces: deletedWorkspaces)
+    guard !dropped.isEmpty else { return }
+    let top = undoStack.actions.last
+    let kept = top.map { "undo.\($0.title)" }
+    for app in allWindows {
+      if top?.id != topBefore {
+        // The step on top went: every Undo toast but the new top's goes, also one titled otherwise than its step
+        // ("Locked “Work”" for "Folder locked"), whose Undo would now take back the step under it.
+        for toast in app.toasts.toasts where toast.id.hasPrefix("undo.") && toast.id != kept { app.toasts.dismiss(id: toast.id) }
+      } else {
+        // Steps under the top went: their toasts (a step with the same title still on top keeps its toast).
+        for title in Set(dropped.map(\.title)) where "undo.\(title)" != kept { app.toasts.dismiss(id: "undo.\(title)") }
+      }
+    }
   }
 }

@@ -131,7 +131,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     field.focusRingType = .none
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
-    field.placeholderString = "Enter title…"
+    field.placeholderString = "Enter title"
     // Today's `SidebarTextField(…, kerning: 0.1)`: the name as kerned text the field keeps while typing.
     field.allowsEditingTextAttributes = true
     setField(newTitle)
@@ -330,10 +330,10 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
         self.app.actions.setProfile(profile.id, for: self.workspace)
       }
     }
-    items += [.divider, .button("New Profile…") { [weak self] in
+    items += [.divider, .button("New Profile") { [weak self] in
       guard let self else { return }
       self.app.actions.createProfile(for: self.workspace)
-    }, .button("Manage Profiles…") { [weak self] in
+    }, .button("Manage Profiles") { [weak self] in
       guard let self else { return }
       self.workspace.liveState.editingAttribute = nil
       self.app.commandSystem?.env.modals.present(.accountPreferences(.profiles))

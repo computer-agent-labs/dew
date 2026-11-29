@@ -184,7 +184,9 @@ extension BrowserActions {
     }
     FolderLayout.normalize(workspace)
     if let first = created.first { show(first, in: workspace) }
-    fx.registerUndo(title: "Shelf opened", menuName: "Open Shelf", stack: false, undo: { [weak self, weak workspace] in
+    // Only the pages it made (closed if still there) and its folder.
+    fx.registerUndo(title: "Shelf opened", menuName: "Open Shelf", stack: false, scope: .pages(created, in: [workspace]),
+                    undo: { [weak self, weak workspace] in
       guard let self, let workspace else { return }
       // Back to the page shown before, when it's still there (a fresh New Page left for the shelf went: `setPrimary`)…
       if let previous, previous.workspace === workspace, !previous.liveState.pendingDeletion { self.setPrimary(previous, in: workspace) }
@@ -240,7 +242,8 @@ extension BrowserActions {
     // Undo puts them back in the folders they were in too (`moveTab`'s brings them back to their workspace only): under
     // the moves, chained to them, so it runs once they're back, for the ones that went back.
     let before = roots.map { ($0, $0.membership) }
-    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: false, undo: {
+    // These pages' folder places (read here, before they leave their workspaces).
+    fx.registerUndo(title: "Page moved", menuName: "Move Page", stack: false, scope: .pages(roots, in: [workspace]), undo: {
       for (root, membership) in before where root.workspace !== workspace { root.setMembership(membership) }
     }, cleanup: nil)
     for root in roots { moveTab(root, to: workspace, stackUndo: true) }
@@ -352,7 +355,8 @@ extension BrowserActions {
     }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Folder moved", menuName: "Move Folder", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
+                    cleanup: nil)
     fx.present(toast: .init(title: asDivider ? "Now a divider in “\(target.displayName)”" : "Moved to “\(target.displayName)”",
                             icon: asDivider ? "minus" : "folder", primary: true, showsUndo: true))
   }
@@ -380,7 +384,8 @@ extension BrowserActions {
       applyLock(target.isLocked, to: page)
     }
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
+                    cleanup: nil)
   }
 
   /// A divider dragged out of its folder, or "Turn into Folder" on it (`gap` nil: right under its folder): one level of
@@ -412,7 +417,8 @@ extension BrowserActions {
       applyLock(folder.isLocked, to: page)
     }
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider moved", menuName: "Move Divider", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
+                    cleanup: nil)
     fx.present(toast: .init(title: "Now a folder", icon: "folder", primary: true, showsUndo: true))
     return folder
   }
@@ -460,7 +466,8 @@ extension BrowserActions {
     for page in workspace.tabs where page.folderID == folder.id { page.setMembership(nil) }
     workspace.removeFolder(folder)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Folder removed", menuName: "Remove Folder", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Folder removed", menuName: "Remove Folder", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
+                    cleanup: nil)
     fx.present(toast: .init(title: "Folder removed", icon: "folder", primary: true, showsUndo: true))
   }
 
@@ -471,7 +478,8 @@ extension BrowserActions {
     for page in pagesNaming(divider, in: folder) { page.setMembership(FolderMembership(folderID: folder.id)) }
     folder.removeDivider(divider)
     FolderLayout.normalize(workspace)
-    fx.registerUndo(title: "Divider removed", menuName: "Remove Divider", stack: false, undo: { snapshot.restore() }, cleanup: nil)
+    fx.registerUndo(title: "Divider removed", menuName: "Remove Divider", stack: false, scope: .orderOf([workspace]), undo: { snapshot.restore() },
+                    cleanup: nil)
     fx.present(toast: .init(title: "Divider removed", icon: "minus", primary: true, showsUndo: true))
   }
 
@@ -525,7 +533,9 @@ extension BrowserActions {
         workspace.insertFolder(folder)
         FolderLayout.normalize(workspace)
       }
-      fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stacked, undo: putBack, cleanup: nil)
+      // The folder back, the workspace's folders tidied (chained to the pages' closes).
+      fx.registerUndo(title: Self.markedAsDoneTitle, menuName: Self.markAsDoneMenuName, stack: stacked, scope: .orderOf([workspace]),
+                      undo: putBack, cleanup: nil)
       // One of its pages picked from Recent Pages comes back in its folder: the folder first, as in the Undo.
       closedPages(closed, comeBackAfter: putBack)
       stacked = true

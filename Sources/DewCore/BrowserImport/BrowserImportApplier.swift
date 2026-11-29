@@ -14,6 +14,9 @@ import GRDB
 ///   first new workspace, locked);
 /// - cookies → `cookieSink` (the engine's `setCookies`) with every attribute, in batches;
 /// - passwords → `passwordSink` (Dew Keychain).
+/// - each page's site icon, read from the browser's own icon store (`ImportedPageIcons`): its `faviconURL` (open
+///   pages, applets, the Favorites workspace, history items) and the icon's image in `iconStore`, so it shows before
+///   the page is visited and offline. Shelf pages have no icon of their own: they show their site's.
 /// Where one source profile's import lands (several profiles of a browser imported at once): Personal (the browser's
 /// last-used profile, or the only one), or a Dew profile named after the source profile —
 /// found by name on a re-import, else made — whose cookies, applets and workspaces are its own. History, bookmarks and
@@ -35,10 +38,14 @@ public struct BrowserImportApplier {
 
   public let library: BrowserLibrary
   public let database: AppDatabase
+  /// Dew's icon store (`FaviconLoader.diskCache`): the imported pages' icon images go in it (`storeIconImages`), so
+  /// their rows show them before the network. Nil: only the pages' icon URLs come in.
+  public let iconStore: FaviconStore?
 
-  public init(library: BrowserLibrary, database: AppDatabase) {
+  public init(library: BrowserLibrary, database: AppDatabase, iconStore: FaviconStore? = nil) {
     self.library = library
     self.database = database
+    self.iconStore = iconStore
   }
 
   /// Applies everything in `payload` into `target`. `cookieSink` receives `HTTPCookie`s for a Chromium profile (the
@@ -58,8 +65,13 @@ public struct BrowserImportApplier {
 
     let history = payload.history
     let bookmarks = payload.bookmarks
+    let icons = payload.pageIcons
+    // The pages' icon images first, off the main thread, so the rows made below find them on disk.
+    if let iconStore, !icons.images.isEmpty {
+      _ = await Task.detached(priority: .utility) { Self.storeIconImages(icons, in: iconStore) }.value
+    }
     if !history.isEmpty {
-      let counts = try await database.writer.write { db in try Self.writeHistory(history, in: db) }
+      let counts = try await database.writer.write { db in try Self.writeHistory(history, icons: icons, in: db) }
       summary.historyItems = counts.items
       summary.visits = counts.visits
     }
@@ -72,9 +84,9 @@ public struct BrowserImportApplier {
     }
 
     var created: [Workspace] = []
-    if let bookmarks, let favorites = favoritesWorkspace(bookmarks) { created.append(favorites) }
+    if let bookmarks, let favorites = favoritesWorkspace(bookmarks, icons: icons) { created.append(favorites) }
     var unnamedFolders: [UUID] = []
-    created += payload.session.map { makeWorkspace($0, unnamedFolders: &unnamedFolders) }
+    created += payload.session.map { makeWorkspace($0, icons: icons, unnamedFolders: &unnamedFolders) }
     // Another profile's: on that profile, and named so (a browser's windows; Arc's and Zen's spaces keep their names).
     if let profile, !profile.isPersonal {
       for workspace in created {
@@ -94,7 +106,7 @@ public struct BrowserImportApplier {
     let lockedPages = Set(library.workspacesArray.filter { $0.profileID == targetProfileID }.flatMap(\.tabs).filter(\.locked)
       .compactMap { ($0.lockedURL ?? $0.url).map(Self.pageKey) })
     let appletScope: AppletScope = profile.map { $0.isPersonal ? .shared : .profile($0.id) } ?? .shared
-    let overflow = addApplets(payload.applets, in: appletScope, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
+    let overflow = addApplets(payload.applets, in: appletScope, icons: icons, summary: &summary).filter { !lockedPages.contains(Self.pageKey($0.url)) }
     if !overflow.isEmpty {
       let favoritesTitle = profile.map { $0.isPersonal ? "Favorites" : "Favorites (\($0.name))" } ?? "Favorites"
       let folderTarget = created.first { !payload.session.isEmpty && $0.title != favoritesTitle } ?? {
@@ -103,7 +115,7 @@ public struct BrowserImportApplier {
         created.append(workspace)
         return workspace
       }()
-      addFavoritesFolder(overflow, to: folderTarget)
+      addFavoritesFolder(overflow, to: folderTarget, icons: icons)
     }
     var index = CreateWorkspaceUseCase.insertionIndex(in: library)
     for workspace in created {
@@ -172,7 +184,8 @@ public struct BrowserImportApplier {
 
   /// Arc favorites / Zen essentials into the applets of `scope` (pages already there are skipped); returns the ones
   /// that didn't fit.
-  func addApplets(_ sources: [ImportedSessionTab], in scope: AppletScope = .shared, summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
+  func addApplets(_ sources: [ImportedSessionTab], in scope: AppletScope = .shared, icons: ImportedPageIcons = ImportedPageIcons(),
+                  summary: inout BrowserImportSummary) -> [ImportedSessionTab] {
     var overflow: [ImportedSessionTab] = []
     var known = Set(library.applets(in: scope).compactMap { $0.url.map(Self.pageKey) })
     for source in sources where known.insert(Self.pageKey(source.url)).inserted {
@@ -182,6 +195,7 @@ public struct BrowserImportApplier {
       }
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
       tab.overriddenTitle = source.overriddenTitle
+      tab.faviconURL = icons.iconURL(for: source.url)
       library.insertApplet(tab, in: scope)
       summary.applets += 1
     }
@@ -189,12 +203,13 @@ public struct BrowserImportApplier {
   }
 
   /// Favorites past the applet places: locked pages in a "Favorites" folder at the top of `workspace`.
-  func addFavoritesFolder(_ sources: [ImportedSessionTab], to workspace: Workspace) {
+  func addFavoritesFolder(_ sources: [ImportedSessionTab], to workspace: Workspace, icons: ImportedPageIcons = ImportedPageIcons()) {
     let folder = PageFolder(name: "Favorites", icon: "star.fill")
     workspace.insertFolder(folder)
     for (offset, source) in sources.enumerated() {
       let tab = BrowserTab(url: source.url, title: source.title ?? "")
       tab.overriddenTitle = source.overriddenTitle
+      tab.faviconURL = icons.iconURL(for: source.url)
       tab.locked = true
       tab.lockedURL = source.url
       workspace.insertIntoTabs(tab, at: offset)
@@ -248,7 +263,9 @@ public struct BrowserImportApplier {
     return t.isFinite && t >= 631_152_000 && t <= now.timeIntervalSince1970 + 86_400
   }
 
-  nonisolated static func writeHistory(_ visits: [ImportedVisit], in db: Database) throws -> (items: Int, visits: Int) {
+  /// `icons`: a page's icon URL for its history item, when it has none yet.
+  nonisolated static func writeHistory(_ visits: [ImportedVisit], icons: ImportedPageIcons = ImportedPageIcons(),
+                                       in db: Database) throws -> (items: Int, visits: Int) {
     guard !visits.isEmpty else { return (0, 0) }
     let now = Date()
     let visits = visits.filter { isPlausibleVisitDate($0.date, now: now) }
@@ -271,6 +288,7 @@ public struct BrowserImportApplier {
         item = HistoryItemRecord(id: nil, url: visit.url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
         try item.insert(db)
       }
+      if item.faviconURL == nil { item.faviconURL = icons.iconURL(for: visit.url)?.absoluteString }
       if !visit.title.isEmpty, visit.date >= (item.lastVisitAt ?? .distantPast) { item.title = visit.title }
       item.visitCountScore += AddToHistoryUseCase.visitScore
       item.visitCount += 1
@@ -325,7 +343,7 @@ public struct BrowserImportApplier {
   }
 
   /// The bookmarks bar as a "Favorites" ⭐️ workspace when it holds 1–29 pages (old behaviour).
-  func favoritesWorkspace(_ bookmarks: ImportedBookmarks) -> Workspace? {
+  func favoritesWorkspace(_ bookmarks: ImportedBookmarks, icons: ImportedPageIcons = ImportedPageIcons()) -> Workspace? {
     let favorites = bookmarks.bar.flatMap { $0.flattened() }.filter { BrowserImporter.isImportableURL($0.bookmark.url) }
     guard !favorites.isEmpty, favorites.count < Self.favoritesWorkspaceLimit else { return nil }
     let workspace = Workspace(title: "Favorites", icon: "⭐️")
@@ -333,6 +351,7 @@ public struct BrowserImportApplier {
       guard let url = URL(string: favorite.bookmark.url) else { continue }
       let tab = BrowserTab(url: url, title: favorite.bookmark.title)
       tab.overriddenTitle = Self.overriddenTitle(forBookmark: favorite.bookmark.title)
+      tab.faviconURL = icons.iconURL(for: url)
       workspace.addToTabs(tab)
     }
     workspace.primaryTab = workspace.primaryTabs.first
@@ -348,13 +367,16 @@ public struct BrowserImportApplier {
     return makeWorkspace(source, unnamedFolders: &unnamed)
   }
 
-  /// As above; `unnamedFolders` gets the folders made from tab groups without a name of their own.
-  func makeWorkspace(_ source: ImportedSessionWorkspace, unnamedFolders: inout [UUID]) -> Workspace {
+  /// As above; `unnamedFolders` gets the folders made from tab groups without a name of their own, and each page the
+  /// icon `icons` has for it.
+  func makeWorkspace(_ source: ImportedSessionWorkspace, icons: ImportedPageIcons = ImportedPageIcons(),
+                     unnamedFolders: inout [UUID]) -> Workspace {
     let workspace = Workspace(title: source.title, icon: source.icon)
     var folders: [String: PageFolder] = [:]
     for tabSource in source.tabs {
       let tab = BrowserTab(url: tabSource.url, title: tabSource.title ?? "")
       tab.overriddenTitle = tabSource.overriddenTitle
+      tab.faviconURL = icons.iconURL(for: tabSource.url)
       tab.displayInSideView = tabSource.displayInSideView
       tab.locked = tabSource.locked
       if tabSource.locked { tab.lockedURL = tabSource.url }

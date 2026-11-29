@@ -58,7 +58,7 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
-  /// The Search from any app strip (⌥⌘N) at the window's bottom left (it never times out).
+  /// The Search from anywhere strip (⌥⌘N) at the window's bottom left (it never times out).
   private var searchTip: TwinSidebarTipCard?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -291,7 +291,7 @@ final class TwinMiniWindowRoot: NSView {
   /// The page's load error when Dew's card shows for it here (a WebKit page's, a blocked page's or a certificate
   /// warning's, `ErrorPageContent.showsInMiniWindow`; read by `readShown` and `update`).
   private var shownError: LoadError? {
-    guard let error = tab.liveState.loadState.error,
+    guard let error = tab.liveState.loadError,
           ErrorPageContent.showsInMiniWindow(code: error.code, engine: tab.liveState.pageEngine) else { return nil }
     return error
   }
@@ -331,7 +331,7 @@ final class TwinMiniWindowRoot: NSView {
   }
 
   /// The first link from another app: under the header's right end, pointing at its ways out. Else, on a later one, the
-  /// Search from any app strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
+  /// Search from anywhere strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
   /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state
@@ -574,6 +574,8 @@ final class TwinMiniWindowRoot: NSView {
       popups.frame = questionLayer.bounds
       popups.show(front: front.handle, sourceTabID: front.sourceID)
     } else if let question {
+      // A card widens no further than the page less 20 pt each side (`ModalCardWidth.room`).
+      TwinPromptCard.fitAll(in: question, room: page.width - 40)
       let size = question.fittingSize
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)

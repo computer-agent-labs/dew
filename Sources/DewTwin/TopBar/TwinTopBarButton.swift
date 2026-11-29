@@ -40,7 +40,7 @@ final class TwinTopBarButton: NSView {
   /// "Your buttons" while customizing: the glyph a little smaller (`ButtonEditing.glyphScale`), so its − and the glyph
   /// share the button's width. Composed with the hover's scale (on the content), set on the glyph.
   private(set) var editScale: CGFloat = 1
-  /// The right-click menu ("Your buttons": Remove Button, Customize Buttons…); nil: none.
+  /// The right-click menu ("Your buttons": Remove Button, Customize Buttons); nil: none.
   var contextMenu: (() -> NSMenu?)?
 
   func setEditScale(_ scale: CGFloat, animation: Animation?) {
