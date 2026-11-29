@@ -190,4 +190,25 @@ their exports and falls back without them, as each story says; 0025 has none.
   layout before confirming a fit. The `ui/page width fit*` spec checks the right edge, an inner scroller, Actual Size
   and another tab on the same origin, including a fresh navigation while the first page is fitted.
 
+0052 joined the 158 release engine (2026-11-28): engine
+`4C4C44AF-5555-3144-A10B-786ABCDCF10B` (`cef_binary_158.0.3+g8c29be2+chromium-158.0.8127.18_macosarm64_codecs_patched_official`),
+the same CEF and Chromium as above, built `--official` with every patch here applied in name order. It changes no
+feature default and touches neither os_crypt, the cookie store's code nor profile storage.
+
+- `0052-extensions-see-private-pages.patch`. Each private
+  page has an off-the-record profile of its own (CEF's unique OTR profile of the shared or a separate profile, 0010),
+  and Chrome's tabs and windows APIs only showed an extension its profile's primary OTR profile, so no extension saw a
+  private page: tabs.sendMessage and scripting to one failed, and a tab it opened from one had an id it couldn't
+  follow. With the patch, an extension allowed in incognito sees them as Chrome's sees every Incognito tab:
+  `ExtensionTabUtil::IsPrivatePageProfileOf` (a CEF-unique OTR profile whose original profile is the extension's)
+  counts in `GetTabById`, `GetControllerInProfileWithId`, `GetGroupById`, `GetSplitById`,
+  `GetAllActiveWebContentsForContext` and `windows_util::CanOperateOnWindow`, beside the primary OTR profile, and only
+  when the caller includes incognito. tabs.query and the "current window" already took any OTR child
+  (`IsSameOrParent`, `GetOriginalProfile`). DevTools', captive portal and guest OTR profiles stay out. Three files
+  (`extension_tab_util.{h,cc}`, `api/tabs/windows_util.cc`); no other patch touches them. One export,
+  `dew_extension_private_pages_v1()` (returns 1): with it the engine gives a private page's extension popup the
+  real page instead of the shim's stand-in, and the shim sends the popup's `tabs.create` without a window to the
+  page's window (Chrome's popup in an Incognito window opens its tabs there). Without the export the app keeps the
+  stand-in, as before. Chromium private pages get it from engine `4C4C44AF` on.
+
 Each patch is a unified diff relative to `chromium/src` (CEF's own files under `cef/`), applied with `git apply -p1`.
