@@ -657,7 +657,11 @@ extension UISuites {
     // onto another card's matching row: the card rises with the pointer, and the row's highlight comes in the same
     // update. The row is lit at once; the card's fill under its rows goes up over the frames after.
     s.test("workspace overview: a raise eases the card's own look, and a row highlighted with it is lit at once",
-           requires: shell) { ctx in
+           requires: shell.union([.captures])) { ctx in
+      // Recorded with ScreenCaptureKit's window stream: the frames the window server shows. A window image
+      // (`E2EScreenSampler`) has the window as of its last commit, so a raise the AppKit app hands to Core Animation in
+      // one commit showed there only at its two ends on the hosts, where people (and the stream) see it ease.
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }
@@ -680,19 +684,24 @@ extension UISuites {
       // The row lit, and the card's empty fill under its rows (clear of its edge, its outline and the list's fade).
       let rowPart = row.insetBy(dx: 12, dy: 6)
       let fillPart = NSRect(x: cardFrame.minX + 24, y: cardFrame.minY + 24, width: cardFrame.width - 48, height: 40)
-      let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: strip, keepsImages: true), "sampler")
-      try await ctx.firstCapture(sampler)
+      let stream = try await E2EWindowStream.start(w, maxFrames: 160)
+      // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+      ctx.onCleanup { _ = await stream.stop() }
+      try await ctx.waitUntil("the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
       let t0 = ProcessInfo.processInfo.systemUptime
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("the pointer's row is highlighted", timeout: 3) { WorkspaceOverviewState.shown?.highlightedPage == two }
       await ctx.sleep(0.6)
-      let samples = sampler.stop()
+      // The window's frames, in its own coordinates (the parts' window frames, bottom-left origin).
+      // Frames ScreenCaptureKit scaled down to fit (a child window past the window's bounds) map differently: left out.
+      let shots = await stream.stop().filter { $0.contentScale == 1 }.map { (time: $0.time, image: $0.image) }
+      let shotRect = NSRect(origin: .zero, size: w.frame.size)
       ctx.expectEqual(WorkspaceOverviewState.shown?.raisedCard?.uuidString, second.ws, "the pointer's card is raised")
 
       /// How far each capture from `t0` is between the part's look before and its settled look (0–1), and the change's
       /// size (0–255 in the most changed channel of the part's mean colour).
       func progress(_ part: NSRect) -> (full: Double, steps: [(time: Double, done: Double)]) {
-        let means = samples.compactMap { s in s.image.flatMap { E2EScreenSampler.mean(of: $0, part: part, of: strip, at: s.time) } }
+        let means = shots.compactMap { E2EScreenSampler.mean(of: $0.image, part: part, of: shotRect, at: $0.time) }
         guard let before = means.last(where: { $0.time < t0 }), let settled = means.last else { return (0, []) }
         let full = settled.distance(to: before)
         guard full > 0 else { return (0, []) }
@@ -706,18 +715,22 @@ extension UISuites {
       ctx.log(String(format: "row: %.0f levels, part way: %@; card fill: %.0f levels, part way: %@", lit.full,
                      litMid.joined(separator: ", "), fill.full, fillMid.joined(separator: ", ")))
       // Frames of the change, for a before/after strip.
-      var last: E2EScreenSampler.Sample?
+      var last: CGImage?
       var kept = 0
-      for sample in samples where sample.time >= t0 - 0.05 && kept < 14 {
-        guard let image = sample.image else { continue }
-        if let last, let a = E2EScreenSampler.mean(of: image, part: fillPart, of: strip, at: 0),
-           let lastImage = last.image, let b = E2EScreenSampler.mean(of: lastImage, part: fillPart, of: strip, at: 0),
-           let c = E2EScreenSampler.mean(of: image, part: rowPart, of: strip, at: 0),
-           let e = E2EScreenSampler.mean(of: lastImage, part: rowPart, of: strip, at: 0),
+      for shot in shots where shot.time >= t0 - 0.05 && kept < 14 {
+        let image = shot.image
+        if let last, let a = E2EScreenSampler.mean(of: image, part: fillPart, of: shotRect, at: 0),
+           let b = E2EScreenSampler.mean(of: last, part: fillPart, of: shotRect, at: 0),
+           let c = E2EScreenSampler.mean(of: image, part: rowPart, of: shotRect, at: 0),
+           let e = E2EScreenSampler.mean(of: last, part: rowPart, of: shotRect, at: 0),
            a.distance(to: b) < 0.5 && c.distance(to: e) < 0.5 { continue }
-        last = sample
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { continue }
-        ctx.attach(png, name: String(format: "raise-%02d-%+04.0fms.png", kept, (sample.time - t0) * 1000), allowedWhenPrivate: true)
+        last = image
+        // The strip, as the window image shows it (its pixels per point; y from the top).
+        let sx = CGFloat(image.width) / shotRect.width, sy = CGFloat(image.height) / shotRect.height
+        let crop = CGRect(x: strip.minX * sx, y: (shotRect.maxY - strip.maxY) * sy, width: strip.width * sx, height: strip.height * sy)
+        guard let png = NSBitmapImageRep(cgImage: image.cropping(to: crop.integral) ?? image).representation(using: .png, properties: [:])
+        else { continue }
+        ctx.attach(png, name: String(format: "raise-%02d-%+04.0fms.png", kept, (shot.time - t0) * 1000), allowedWhenPrivate: true)
         kept += 1
       }
       ctx.expect(lit.full >= 8, "the row's highlight shows", String(format: "%.0f levels", lit.full))
