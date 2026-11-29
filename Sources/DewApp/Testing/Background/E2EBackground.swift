@@ -110,7 +110,26 @@ enum E2EBackground {
     }
   }
   @MainActor private static let hidden = NSMapTable<NSWindow, HiddenWindow>.weakToStrongObjects()
-  nonisolated(unsafe) private static var move: ((Int) -> Void)?
+  nonisolated(unsafe) private static var move: (@MainActor (NSWindow) -> Void)?
+  /// Hidden desktops of other screens (`useDesktop(_:for:)`), by display: a window framed on one of them goes there.
+  nonisolated(unsafe) private static var displayDesktops: [CGDirectDisplayID: UInt64] = [:]
+
+  /// Windows framed on `display` go to `space`, that screen's own hidden desktop, instead of the test desktop on the main
+  /// display: a test Mac's 2x screen (`PixelScreen`, `--e2e-pixel-display` / `--e2e-pixel-space`). Moved to the test
+  /// desktop, a window takes the main display's scale; on its own screen's hidden desktop it keeps that screen's, and no
+  /// screen shows it either.
+  @MainActor static func useDesktop(_ space: UInt64, for display: CGDirectDisplayID) {
+    guard enabled, spaceID != nil, displayDesktops[display] != space else { return }
+    if displayDesktops.isEmpty { checkWindowsAsTheyMove() }
+    displayDesktops[display] = space
+    log("windows framed on display \(display) go to its hidden desktop \(space)")
+  }
+
+  /// The desktops `window` is on, as the window server has it (empty outside background mode's test desktop).
+  @MainActor static func desktops(of window: NSWindow) -> [UInt64] { spacesOf?(window.windowNumber) ?? [] }
+
+  /// Hidden by background mode until the window server has it on the desktop it belongs on (`restoreWhenOnTestDesktop`).
+  @MainActor static func isHeldHidden(_ window: NSWindow) -> Bool { hidden.object(forKey: window) != nil }
   nonisolated(unsafe) private static var activeSpace: (() -> UInt64)?
   nonisolated(unsafe) private static var moved = Set<Int>()
 
@@ -183,9 +202,10 @@ enum E2EBackground {
     spacesOf = { number in
       ((copySpaces(connection, 0x7, [NSNumber(value: number)] as CFArray)?.takeRetainedValue() as? [NSNumber]) ?? []).map(\.uint64Value)
     }
-    move = { number in
+    move = { window in
+      let number = window.windowNumber
       guard number > 0 else { return }
-      moveFn(connection, [NSNumber(value: number)] as CFArray, space)
+      moveFn(connection, [NSNumber(value: number)] as CFArray, targetDesktop(window) ?? space)
       moved.insert(number)
     }
     installWindowHooks()
@@ -193,23 +213,38 @@ enum E2EBackground {
     // ordered in by paths that bypass the hooks, and any window AppKit / the window server put back elsewhere.
     Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
       MainActor.assumeIsolated {
-        for w in NSApp.windows where w.isVisible && w.windowNumber > 0 {
-          if hidden.object(forKey: w) != nil { continue }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
-          if moved.contains(w.windowNumber) && w.alphaValue == 0 { continue }  // transparent and already moved
-          if onTestDesktop(w) { moved.insert(w.windowNumber); continue }
-          if w.alphaValue == 0 {
-            // Transparent windows (the engine's ghost / Chrome windows) are moved too: windows Chrome attaches to them
-            // (e.g. the extension install dialog) open on their parent's desktop.
-            move?(w.windowNumber)
-            continue
-          }
-          log("sweep: visible off the test desktop → hide+move \(describe(w))")
-          hide(w)
-          move?(w.windowNumber)
-          restoreWhenOnTestDesktop(w, attempt: 0)
-        }
+        for w in NSApp.windows { sweep(w) }
       }
     }
+  }
+
+  /// A window moved onto a screen with a hidden desktop of its own (`useDesktop(_:for:)`) lands on that screen's shown
+  /// desktop: checked at once, not at the next sweep. Only once there's such a screen, so other runs go on as before.
+  @MainActor private static func checkWindowsAsTheyMove() {
+    for name in [NSWindow.didMoveNotification, NSWindow.didChangeScreenNotification] {
+      NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+        nonisolated(unsafe) let window = note.object as? NSWindow   // posted on the main queue, read there
+        MainActor.assumeIsolated { window.map(sweep) }
+      }
+    }
+  }
+
+  /// One window of the sweep: a visible one off the desktop it belongs on is hidden, moved there, and shown once it's there.
+  @MainActor private static func sweep(_ w: NSWindow) {
+    guard w.isVisible, w.windowNumber > 0 else { return }
+    if hidden.object(forKey: w) != nil { return }  // already hidden, waiting to arrive (restoreWhenOnTestDesktop)
+    if moved.contains(w.windowNumber) && w.alphaValue == 0 { return }  // transparent and already moved
+    if onTestDesktop(w) { moved.insert(w.windowNumber); return }
+    if w.alphaValue == 0 {
+      // Transparent windows (the engine's ghost / Chrome windows) are moved too: windows Chrome attaches to them
+      // (e.g. the extension install dialog) open on their parent's desktop.
+      move?(w)
+      return
+    }
+    log("sweep: visible off the test desktop → hide+move \(describe(w))")
+    hide(w)
+    move?(w)
+    restoreWhenOnTestDesktop(w, attempt: 0)
   }
 
   @discardableResult
@@ -231,10 +266,18 @@ enum E2EBackground {
     moved.remove(window.windowNumber)
   }
 
-  private static func onTestDesktop(_ window: NSWindow) -> Bool {
-    guard let spacesOf, let spaceID else { return false }
+  /// The hidden desktop of the screen `window` is framed on (`useDesktop(_:for:)`); nil for the main display's test desktop.
+  @MainActor private static func targetDesktop(_ window: NSWindow) -> UInt64? {
+    guard !displayDesktops.isEmpty,
+          let number = window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return nil }
+    return displayDesktops[number.uint32Value]
+  }
+
+  /// On the desktop it belongs on: its screen's hidden desktop (`useDesktop(_:for:)`), else the test desktop.
+  @MainActor private static func onTestDesktop(_ window: NSWindow) -> Bool {
+    guard let spacesOf, let target = targetDesktop(window) ?? spaceID else { return false }
     let spaces = spacesOf(window.windowNumber)
-    return !spaces.isEmpty && spaces.allSatisfy { $0 == spaceID }
+    return !spaces.isEmpty && spaces.allSatisfy { $0 == target }
   }
 
   /// Setter hook: while `window` waits to arrive on the test desktop, remember the requested alpha instead.
@@ -284,7 +327,7 @@ enum E2EBackground {
     hide(window)
     orderIn()
     CATransaction.flush()
-    move(window.windowNumber)
+    move(window)
     log("show: after order-in+move \(describe(window))")
     restoreWhenOnTestDesktop(window, attempt: 0)
   }
@@ -320,7 +363,7 @@ enum E2EBackground {
       window.ignoresMouseEvents = saved.ignoresMouse
       return
     }
-    if attempt % 10 == 9 { move?(window.windowNumber) }
+    if attempt % 10 == 9 { move?(window) }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { [weak window] in
       MainActor.assumeIsolated {
         guard let window, window.isVisible else { return }  // ordered out meanwhile: the next order-in handles it

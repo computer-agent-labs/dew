@@ -334,6 +334,7 @@ final class SelfTestSuites: E2ESuiteProvider {
           try ctx.skip("only a background run with a test desktop keeps windows at 1x")
         }
         guard PixelScreen.wantsTwoX else { try ctx.skip("a 2x run's check (DEW_E2E_PIXEL_2X=1)") }
+        guard PixelScreen.hostDisplay == nil else { try ctx.skip("this host has a 2x screen of its own (the next test)") }
         let w = try await ctx.testWindow("retina", size: NSSize(width: 400, height: 300), foreground: false)
         let inner = E2EContext(runner: ctx.runner, suiteContext: ctx.suiteContext, test: "\(ctx.test) (its 2x test)")
         var moveBlocked: String?
@@ -350,6 +351,51 @@ final class SelfTestSuites: E2ESuiteProvider {
         let picture = inner.artifactDirectory.appendingPathComponent(E2EContext.slug(name) + ".png")
         ctx.expect(!FileManager.default.fileExists(atPath: picture.path), "its picture, taken at 1x, isn't kept",
                    picture.lastPathComponent)
+      }
+
+      // On a test Mac with a 2x screen of its own (`--e2e-pixel-display`, `--e2e-pixel-space`), a background 2x run's window
+      // goes to that screen's hidden desktop (`PixelScreen.hostScreen`, `E2EBackground.useDesktop`): at 2x, on no screen
+      // shown (so no pointer reaches it), and both captures read its content at 2x.
+      s.test("background: on the host's 2x screen a window stays at 2x on its hidden desktop, captured whole",
+             requires: [.captures]) { ctx in
+        guard E2EBackground.enabled, E2EBackground.spaceID != nil else {
+          try ctx.skip("only a background run with a test desktop keeps windows on a desktop no screen shows")
+        }
+        guard PixelScreen.wantsTwoX else { try ctx.skip("a 2x run's check (DEW_E2E_PIXEL_2X=1)") }
+        guard let space = PixelScreen.hostDisplay?.space else {
+          try ctx.skip("no 2x screen of the host's given (--e2e-pixel-display, --e2e-pixel-space)")
+        }
+        let w = try await ctx.testWindow("host 2x", size: NSSize(width: 400, height: 300), foreground: false)
+        let fill = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        fill.wantsLayer = true
+        fill.layer?.backgroundColor = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 1).cgColor
+        w.contentView?.addSubview(fill)
+        try await PixelScreen.moveToTwoX(w, ctx)
+        @MainActor func shown() -> Bool {
+          let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+          return list.contains { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == w.windowNumber }
+        }
+        try await ctx.waitUntil("the window on the host screen's hidden desktop", timeout: 5) {
+          E2EBackground.desktops(of: w) == [space] && w.backingScaleFactor == 2
+        }
+        await ctx.sleep(2)
+        ctx.log("two seconds later: \(PixelScreen.describe(w)), frame \(NSStringFromRect(w.frame)), desktops "
+                + "\(E2EBackground.desktops(of: w)), shown \(shown()), on the active desktop \(w.isOnActiveSpace)")
+        ctx.expect(w.backingScaleFactor == 2, "at 2x two seconds later", PixelScreen.describe(w))
+        ctx.expect(E2EBackground.desktops(of: w) == [space], "on the host screen's hidden desktop only",
+                   "\(E2EBackground.desktops(of: w)), its hidden desktop \(space)")
+        ctx.expect(!shown() && !w.isOnActiveSpace, "on no screen the window server shows (no pointer reaches it)")
+        let red = E2ECapture.Pixel(r: 255, g: 0, b: 0)
+        let server = try ctx.unwrap(PixelScreen.image(w, "selftest host 2x"), "window-server capture")
+        let serverPixel = E2ECapture.pixel(in: fill, at: NSPoint(x: 200, y: 150), image: server)
+        ctx.expect(server.width == Int(w.frame.width * 2) && serverPixel?.close(to: red) == true,
+                   "the window-server capture is 2x and shows its content",
+                   "\(server.width) px for \(Int(w.frame.width)) pt, middle \(serverPixel?.description ?? "nil")")
+        let drawn = try ctx.unwrap(InAppWindowCapture.image(of: w, rect: nil), "in-app capture")
+        let drawnPixel = E2ECapture.pixel(in: fill, at: NSPoint(x: 200, y: 150), image: drawn)
+        ctx.expect(drawn.width == Int(w.frame.width * 2) && drawnPixel?.close(to: red) == true,
+                   "the in-app capture is 2x and shows its content",
+                   "\(drawn.width) px for \(Int(w.frame.width)) pt, middle \(drawnPixel?.description ?? "nil")")
       }
 
       s.test("timing: frame timer, signposts, monotonic measure") { ctx in

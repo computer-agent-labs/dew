@@ -42,11 +42,22 @@ enum PixelScreen {
     return NSRect(x: full.minX, y: bottom, width: full.width, height: max(0, top - bottom))
   }
 
-  /// `area` of this window's screen (or the main one), or `fallback` with no screen. In a 2x run (`twoX`), the Retina
+  /// `area` of this window's screen (or the main one), or `fallback` with no screen. In a 2x run (`twoX`), the 2x
   /// screen's, so the window is placed there.
   static func area(of w: NSWindow?, fallback: NSRect) -> NSRect {
-    guard let screen = retina?.screen ?? w?.screen ?? NSScreen.main else { return fallback }
+    guard let screen = twoXScreen ?? w?.screen ?? NSScreen.main else { return fallback }
     return area(screen)
+  }
+
+  /// The 2x screen in use: the host's (`hostScreen`), else the one made for the run; nil before `twoX` gave one.
+  private static var twoXScreen: NSScreen? {
+    switch inUse {
+    case .host(let id):
+      return NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == id }
+    case .main: return NSScreen.screens.first
+    case .made: return retina?.screen
+    case nil: return nil
+    }
   }
 
   /// `DEW_E2E_PIXEL_2X=1` in the app's environment: the sweep's windows go on a Retina screen made for the run (a
@@ -71,9 +82,18 @@ enum PixelScreen {
       ctx.log("pixel 2x: no Retina screen in a hidden-display run")
       return nil
     }
-    // A background run keeps every window on its test desktop, a desktop no screen shows on the 1x main display, and moves
-    // one put on another screen back there about a second later: no Retina screen there, so its 2x tests end ENV (2x needs
-    // a foreground run until the hosts have a 2x screen with a hidden desktop of its own).
+    // A test Mac's own 2x screen (`hostScreen`): in a background run its windows go to its hidden desktop, in a foreground
+    // one they sit on its shown desktop (the run has the front anyway). No run there makes a screen of its own.
+    if let screen = hostScreen(ctx) { return screen }
+    // A Mac whose main screen is already 2x (a Retina Mac): that screen, with the test desktop on it in a background run.
+    if let main = NSScreen.screens.first, main.backingScaleFactor == 2 {
+      inUse = .main
+      ctx.log("pixel 2x: the main screen \(main.localizedName) is 2x already")
+      return main
+    }
+    // A background run keeps every window on its test desktop, a desktop no screen shows on the 1x main display, and a
+    // window put on another screen went back there about a second later: without a 2x screen of the host's, its 2x tests
+    // end ENV.
     if backgroundKeepsOneScale {
       ctx.log("pixel 2x: no Retina screen in a background run (its windows stay on the 1x test desktop)")
       return nil
@@ -85,6 +105,7 @@ enum PixelScreen {
       ctx.log("pixel 2x: macOS made no Retina display (CGVirtualDisplay); capturing on the window's own screen")
       return nil
     }
+    inUse = .made
     try? await ctx.waitUntil("the 2x screen", timeout: 5) { retina?.screen != nil }
     if let screen = retina?.screen { ctx.log("pixel 2x: \(NSStringFromRect(screen.frame)) at \(screen.backingScaleFactor)x") }
     return retina?.screen
@@ -98,7 +119,9 @@ enum PixelScreen {
     if let screen = await twoX(ctx) {
       let v = area(screen)
       w.setFrameOrigin(NSPoint(x: v.minX + 8, y: v.maxY - w.frame.height - 8))
-      try? await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.screen == screen && w.backingScaleFactor == 2 }
+      // On a host's 2x screen background mode hides the window while moving it to the screen's hidden desktop: shown again
+      // there, at 2x.
+      try? await ctx.waitUntil("the window on the 2x screen", timeout: 5) { w.screen == screen && problem(w) == nil }
     }
     ctx.log("pixel 2x: window \(NSStringFromRect(w.frame)) \(describe(w))")
     if let problem = problem(w) { try ctx.envBlocked(problem + " (after the move)") }
@@ -127,17 +150,68 @@ enum PixelScreen {
     String(format: "at %.1fx on %@", w.backingScaleFactor, w.screen?.localizedName ?? "no screen")
   }
 
-  /// A background run with a test desktop: it keeps every window there, on the 1x main display.
+  /// A background run with a test desktop: it keeps every window on a desktop no screen shows, the test desktop on the 1x
+  /// main display unless the host gave a 2x screen with a hidden desktop of its own (`hostScreen`).
   static var backgroundKeepsOneScale: Bool { E2EBackground.enabled && E2EBackground.spaceID != nil }
 
-  /// Why `w` isn't a 2x capture (not at backing scale 2), or nil when it is.
+  /// A test Mac's own 2x screen and its hidden desktop, as its runner passes them when it has one:
+  /// `--e2e-pixel-display=<display UUID>` to every run and `--e2e-pixel-space=<ManagedSpaceID>` to background ones
+  /// (scripts/run-e2e.sh makes them from `DEW_E2E_PIXEL_DISPLAY` / `DEW_E2E_PIXEL_SPACE` for --exec runs). Only a 2x run
+  /// uses them.
+  static let hostDisplay: (uuid: String, space: UInt64?)? = {
+    guard let uuid = TestLaunch.value("e2e-pixel-display") else { return nil }
+    return (uuid.uppercased(), TestLaunch.value("e2e-pixel-space").flatMap { UInt64($0) })
+  }()
+
+  /// The 2x screen in use: the host's (`hostScreen`), the main screen on a Retina Mac, or the one made for the run.
+  private enum InUse: Equatable { case host(CGDirectDisplayID), main, made }
+  private static var inUse: InUse?
+
+  /// In a 2x run on a host with a 2x screen of its own (`hostDisplay`), that screen, once it's there at backing scale 2.
+  /// In a background run its windows go to its hidden desktop (`E2EBackground.useDesktop`), at 2x and on no screen
+  /// shown, so a background run needs that desktop too; a foreground run uses the screen's shown desktop. Nil without
+  /// one, or when it isn't there or isn't 2x.
+  static func hostScreen(_ ctx: E2EContext) -> NSScreen? {
+    guard let host = hostDisplay else { return nil }
+    if backgroundKeepsOneScale, host.space == nil {
+      ctx.log("pixel 2x: the host's 2x screen came without its hidden desktop (--e2e-pixel-space): not used in background")
+      return nil
+    }
+    func uuid(_ screen: NSScreen) -> String? {
+      guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+            let id = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue() else { return nil }
+      return (CFUUIDCreateString(nil, id) as String).uppercased()
+    }
+    guard let screen = NSScreen.screens.first(where: { uuid($0) == host.uuid }),
+          let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+      ctx.log("pixel 2x: the host's 2x screen \(host.uuid) isn't there")
+      return nil
+    }
+    guard screen.backingScaleFactor == 2 else {
+      ctx.log("pixel 2x: the host's screen \(screen.localizedName) is at \(screen.backingScaleFactor)x, not 2x")
+      return nil
+    }
+    if backgroundKeepsOneScale, let space = host.space { E2EBackground.useDesktop(space, for: number.uint32Value) }
+    inUse = .host(number.uint32Value)
+    ctx.log("pixel 2x: the host's \(screen.localizedName) \(NSStringFromRect(screen.frame)) at 2.0x, "
+            + (backgroundKeepsOneScale ? "hidden desktop \(host.space.map(String.init) ?? "-")" : "its shown desktop (foreground)"))
+    return screen
+  }
+
+  /// Why `w` isn't a 2x capture, or nil when it is: not at backing scale 2, or held hidden by background mode while it
+  /// moves to its screen's hidden desktop (`E2EBackground.isHeldHidden`: a grab of it then comes out blank).
   static func problem(_ w: NSWindow) -> String? {
     if w.backingScaleFactor != 2 {
       let why = E2EHiddenDisplay.current != nil ? "no Retina screen in a hidden-display run"
+        : inUse != nil ? "the 2x screen didn't hold"
         : backgroundKeepsOneScale ? "the 2x screen can't hold in a background run (its windows stay on the 1x test desktop; 2x "
-          + "needs a foreground run)"
-        : retina == nil ? "macOS made no Retina screen" : "the 2x screen didn't hold"
+          + "needs a foreground run, or a host with a 2x screen of its own)"
+        : "macOS made no Retina screen"
       return "\(why): window \(describe(w))"
+    }
+    if E2EBackground.isHeldHidden(w) {
+      return "background mode holds the window hidden while it moves to its screen's hidden desktop (its grab would be "
+        + "blank): window \(describe(w))"
     }
     return nil
   }

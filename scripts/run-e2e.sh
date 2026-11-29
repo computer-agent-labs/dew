@@ -295,6 +295,11 @@ run_app() {
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
+  # A test Mac's own 2x screen (its runner sets these on a Mac that has one; a spec run gets the same arguments through
+  # --extra, which come first): the screen in every run, its hidden desktop in a background one. Only a 2x pixel run
+  # uses them (PixelScreen.hostScreen).
+  [[ -n "${DEW_E2E_PIXEL_DISPLAY:-}" ]] && args+=("--e2e-pixel-display=$DEW_E2E_PIXEL_DISPLAY")
+  [[ -n "${DEW_E2E_PIXEL_SPACE:-}" ]] && (( ${#BG_ARGS} )) && args+=("--e2e-pixel-space=$DEW_E2E_PIXEL_SPACE")
   # A launch that ends in the kill its test asks for: the app honours E2ERunner.requestKill only then.
   (( ${DEW_E2E_PHASE_KILL:-0} )) && args+=(--e2e-kill-expected)
   if [[ -n ${DEW_E2E_DISPLAY_EVIDENCE_DIR:-} ]]; then
