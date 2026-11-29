@@ -26,12 +26,14 @@ public struct ModalButton: Identifiable {
   public var style: Style
   /// ⏎/⎋ trigger this button (and it is the Esc target for click-out).
   public var shortcutEnabled: Bool
+  /// Off: shown dimmed, it takes no click and no key (Move links with nothing ticked).
+  public var isEnabled: Bool
   public var action: @MainActor () -> Void
 
   public init(title: String, icon: IconSpec? = nil, keyboardShortcuts: [String] = [], style: Style, shortcutEnabled: Bool = true,
-              action: @escaping @MainActor () -> Void) {
+              isEnabled: Bool = true, action: @escaping @MainActor () -> Void) {
     self.title = title; self.icon = icon; self.keyboardShortcuts = keyboardShortcuts; self.style = style
-    self.shortcutEnabled = shortcutEnabled; self.action = action
+    self.shortcutEnabled = shortcutEnabled; self.isEnabled = isEnabled; self.action = action
   }
 
   /// Runs the action, then `injected`.
@@ -45,7 +47,7 @@ public struct ModalButton: Identifiable {
   /// The keys that press this button, as keycap tokens (what its hint shows): its own `keyboardShortcuts`, else ⏎ for
   /// the main action and ⎋ for cancel. Other buttons have none: ⏎ never presses a danger or secondary button.
   public var triggerShortcuts: [String] {
-    guard shortcutEnabled else { return [] }
+    guard shortcutEnabled, isEnabled else { return [] }
     guard keyboardShortcuts.isEmpty else { return keyboardShortcuts }
     switch style {
     case .mainAction: return ["return"]

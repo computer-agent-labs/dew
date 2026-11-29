@@ -124,11 +124,11 @@ final class WalkthroughSuites: E2ESuiteProvider {
           ctx.log("no other page in this workspace to open")
         }
 
-        // 3. A second browser window (⌥⌘N, as a person opens one) with its own video full screen: two video windows.
+        // 3. A second browser window (⌘N, as a person opens one) with its own video full screen: two video windows.
         let before = Set(windows.open.map(ObjectIdentifier.init))
-        await E2EInput.press("n", modifiers: [.command, .option], in: w)
+        await E2EInput.press("n", modifiers: .command, in: w)
         var second: AppState?
-        try await ctx.waitUntil("⌥⌘N opens a second window", timeout: 8) {
+        try await ctx.waitUntil("⌘N opens a second window", timeout: 8) {
           second = windows.open.first { !before.contains(ObjectIdentifier($0)) && !$0.isClosed }
           return second?.window?.isKeyWindow == true
         }

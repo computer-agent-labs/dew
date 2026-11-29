@@ -826,7 +826,7 @@ final class TwinLocalProjectCard: NSView, NSPopoverDelegate {
         self?.close()
       }], top: 12)
     } else {
-      buttons([TwinProjectCardButton(title: "Choose Folder…", id: "localProject.chooseFolder") { [weak self] in self?.chooseFolder() }], top: 12)
+      buttons([TwinProjectCardButton(title: "Choose Folder", id: "localProject.chooseFolder") { [weak self] in self?.chooseFolder() }], top: 12)
     }
   }
 

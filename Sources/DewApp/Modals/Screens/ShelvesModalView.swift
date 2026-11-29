@@ -373,7 +373,7 @@ private struct ShelfCardView: View {
         }
         Divider()
         // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
-        Button("Export all bookmarks…") { env.run(.exportShelves) }
+        Button("Export all bookmarks") { env.run(.exportShelves) }
       } label: {
         Image(systemName: "ellipsis")
           .font(.system(size: 16, weight: .semibold, design: .rounded))

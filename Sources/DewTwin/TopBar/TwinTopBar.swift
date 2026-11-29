@@ -133,7 +133,7 @@ final class TwinTopBar: NSView {
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
     }
     for chrome in [leftChrome, mainChrome, rightChrome] {
-      // The right-click menu's "Customize Buttons…" ("Your buttons": the bar's empty space and the sidebar's row too).
+      // The right-click menu's "Customize Buttons" ("Your buttons": the bar's empty space and the sidebar's row too).
       chrome.customizeButtons = { [weak app] in app?.customizeButtons() }
       chrome.setAlwaysShowTopBar = { [weak app] on in
         guard let app else { return }
@@ -465,7 +465,7 @@ final class TwinTopBar: NSView {
   private static func tint(page: BrowserTab?, palette: Palette, memo: inout TintMemo?, build: () -> PaneToolbarTint) -> PaneToolbarTint {
     guard !palette.incognito, let page, !page.isNativePage else { return build() }
     let live = page.liveState
-    guard live.miniWindowID == nil, live.loadState.error == nil, let appearance = live.toolbarAppearance else { return build() }
+    guard live.miniWindowID == nil, live.loadError == nil, let appearance = live.toolbarAppearance else { return build() }
     if let memo, memo.appearance == appearance { return memo.tint }
     let tint = build()
     memo = TintMemo(appearance: appearance, tint: tint)

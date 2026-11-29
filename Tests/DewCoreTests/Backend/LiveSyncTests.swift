@@ -94,6 +94,63 @@ final class LiveSyncEngineTests: XCTestCase {
     XCTAssertFalse(other.hasPending)
   }
 
+  /// Closed here and brought back (Undo, Recent Pages) while the close was on its way up: the close's own row coming back
+  /// doesn't close the page again, whether it comes before or after the session store notes the page is back, and the
+  /// page goes up again as a whole record made after the delete (the server keeps the delete otherwise).
+  func testAPageBroughtBackWhileItsCloseIsOnItsWayUpStays() {
+    let p1 = page("P1")
+    let fields: LiveFields = ["title": .string("Page"), "order": .number(1)]
+    func closedAndSent() -> LiveSyncState {
+      var state = LiveSyncState()
+      _ = receive([row(p1, seq: 1, device: "mac-a", fields: fields, at: 10)], state: &state)
+      LiveSyncEngine.diff([p1: nil], state: &state, now: 20)
+      XCTAssertEqual(LiveSyncEngine.changes(state), [LiveChange(collection: "page", id: "P1", delete: 20)], "the close goes up")
+      XCTAssertEqual(LiveSyncEngine.markSent(LiveSyncEngine.changes(state), state: &state), [p1.string])
+      return state
+    }
+    // Back before the push sent the close: nothing goes up.
+    var unsent = LiveSyncState()
+    _ = receive([row(p1, seq: 1, device: "mac-a", fields: fields, at: 10)], state: &unsent)
+    LiveSyncEngine.diff([p1: nil], state: &unsent, now: 20)
+    LiveSyncEngine.diff([p1: fields], state: &unsent, now: 25)
+    XCTAssertFalse(unsent.hasPending, "a close undone before its push sends nothing")
+
+    let echo = LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-a", deleted: true, deletedAt: 20)
+
+    // Back before the push's answer: the answer's row of the close leaves it.
+    var noted = closedAndSent()
+    LiveSyncEngine.diff([p1: fields], state: &noted, now: 25)
+    XCTAssertTrue(LiveSyncEngine.receive([echo], state: &noted).isEmpty, "the close's own row doesn't close it again")
+    XCTAssertEqual(noted.pending[p1.string]?.create, true, "it goes up again, whole")
+    XCTAssertGreaterThan(noted.pending[p1.string]?.fields.values.map(\.time).min() ?? 0, 20, "made after the delete")
+
+    // Back once the answer came, before it was applied: the session store's flush before applying keeps it.
+    var taken = closedAndSent()
+    _ = LiveSyncEngine.receive([echo], state: &taken)
+    LiveSyncEngine.diff([p1: fields], state: &taken, now: 25)
+    XCTAssertTrue(LiveSyncEngine.unappliedPlan(taken).deletes.isEmpty, "the close's own row isn't applied")
+    XCTAssertEqual(taken.pending[p1.string]?.create, true, "it goes up again, whole")
+    XCTAssertGreaterThan(taken.pending[p1.string]?.fields.values.map(\.time).min() ?? 0, 20, "made after the delete")
+
+    // Only a close of a page this Mac closed too. A join's (this Mac has no row yet) still applies, with the page changed
+    // here meanwhile: nobody pressed Undo.
+    var joining = LiveSyncState()
+    _ = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 20)], state: &joining)
+    LiveSyncEngine.diff([p1: ["title": .string("Changed here"), "order": .number(1)]], state: &joining, now: 25)
+    XCTAssertEqual(LiveSyncEngine.unappliedPlan(joining).deletes, [p1], "a join: the other Mac's close applies")
+    XCTAssertNotEqual(joining.pending[p1.string]?.create, true, "and nothing goes back up")
+    // Closed on both Macs, this one's close not sent yet, and brought back here before the other's row was applied: it
+    // comes back on both.
+    var both = LiveSyncState()
+    _ = receive([row(p1, seq: 1, device: "mac-a", fields: fields, at: 10)], state: &both)
+    LiveSyncEngine.diff([p1: nil], state: &both, now: 20)
+    _ = LiveSyncEngine.receive([LiveRow(collection: "page", id: "P1", seq: 2, device: "mac-b", deleted: true, deletedAt: 22)], state: &both)
+    LiveSyncEngine.diff([p1: fields], state: &both, now: 25)
+    XCTAssertTrue(LiveSyncEngine.unappliedPlan(both).deletes.isEmpty, "closed on both: Undo here keeps it")
+    XCTAssertEqual(both.pending[p1.string]?.create, true, "and it goes back up for the other Mac")
+    XCTAssertGreaterThan(both.pending[p1.string]?.fields.values.map(\.time).min() ?? 0, 22, "made after the other Mac's close")
+  }
+
   func testAnOpenPagesFieldsAreHeldNotSentBack() {
     var state = LiveSyncState()
     let p1 = page("P1")

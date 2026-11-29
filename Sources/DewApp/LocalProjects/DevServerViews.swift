@@ -152,7 +152,7 @@ struct DevServerLogDrawer: View {
   /// Dew started it and the page isn't answering yet.
   private var starting: Bool {
     if case .notRunning? = app.localProjects.state(for: tab.url)?.state { return true }
-    return tab.liveState.loadState.error != nil
+    return tab.liveState.loadError != nil
   }
 
   var body: some View {

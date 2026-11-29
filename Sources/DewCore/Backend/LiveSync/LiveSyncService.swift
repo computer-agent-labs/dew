@@ -1054,6 +1054,11 @@ public final class LiveSyncService: LiveSyncTap {
       var budget = Self.pushBytes
       let chosen = Self.within(&budget, LiveSyncEngine.changes(ledger.state, includeCookies: includeCookies,
                                                                skipping: blockedAgentWrites(ledger.state)))
+      // Its deletes are on their way: one undone since goes up again as a record made after it (`LiveSyncEngine.diff`).
+      // (The agent checks after the wait below keep every delete, so these are the deletes that go.)
+      if chosen.contains(where: { $0.delete != nil }) {
+        ledger.mutate { state -> Set<String> in LiveSyncEngine.markSent(chosen, state: &state) }
+      }
       // What the changes were made from (a cookie check may note more while the visits are read).
       let sent = ledger.state.pending
       let fetched = try await pendingVisits(limit: 500 - chosen.count)

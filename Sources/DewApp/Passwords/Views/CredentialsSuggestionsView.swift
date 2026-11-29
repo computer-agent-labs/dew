@@ -33,7 +33,7 @@ struct CredentialsSuggestionsOverlay: View {
   }
 }
 
-/// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords…", and until
+/// Old `CredentialsListView`: accent glass panel (dark), the page's logins ("from host"), "More Passwords", and until
 /// passwords were imported "From Safari, Chrome…"; the highlighted row shows ⏎. Hovering highlights; clicking fills.
 struct CredentialsListView: View {
   let system: PasswordsSystem
@@ -65,7 +65,7 @@ struct CredentialsListView: View {
                   subtitle: "from \(credential.prettyHostWithLabel)")
                 .id(index)
             }
-            row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords…", subtitle: "from other websites")
+            row(index: suggestion.credentials.count, icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites")
               .id(suggestion.credentials.count)
           }
           .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { scrollHeight = $0 }

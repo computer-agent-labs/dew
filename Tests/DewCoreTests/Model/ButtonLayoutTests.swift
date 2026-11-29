@@ -239,7 +239,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(moved, .standard)
   }
 
-  // MARK: Moving in the bars (Customize Buttons…, ⌘-drag)
+  // MARK: Moving in the bars (Customize Buttons, ⌘-drag)
 
   func testABuiltInMovesBetweenBars() {
     var layout = ButtonLayout.standard

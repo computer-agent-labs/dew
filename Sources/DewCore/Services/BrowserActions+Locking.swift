@@ -143,7 +143,8 @@ extension BrowserActions {
       FolderLayout.normalize(workspace)
     }
     guard !snapshots.isEmpty else { return false }
-    fx.registerUndo(title: locked ? "Locked" : "Unlocked", menuName: locked ? "Lock" : "Unlock", stack: false,
+    // Each workspace's lock snapshot: its whole list.
+    fx.registerUndo(title: locked ? "Locked" : "Unlocked", menuName: locked ? "Lock" : "Unlock", stack: false, scope: .orderOf(workspaces),
                     undo: { for snapshot in snapshots { snapshot.restore(keepingAdditions: true) } }, cleanup: nil)
     return true
   }
@@ -243,7 +244,7 @@ extension BrowserActions {
     if !workspace.isPrivate { Analytics.capture(.pageLockChanged(locked: locked, pages: count, folder: true)) }
     moveAcrossHairline(folder, locked: locked, in: workspace)
     fx.registerUndo(title: locked ? "Folder locked" : "Folder unlocked", menuName: locked ? "Lock Folder" : "Unlock Folder", stack: false,
-                    undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)
+                    scope: .orderOf([workspace]), undo: { snapshot.restore(keepingAdditions: true) }, cleanup: nil)
     fx.present(toast: .init(title: "\(locked ? "Locked" : "Unlocked") “\(folder.displayName)”",
                             subtitle: count == 0 ? nil : "\(count) \(count == 1 ? "page" : "pages")",
                             icon: locked ? "lock.fill" : "lock.open.fill", sentiment: locked ? .positive : .neutral,

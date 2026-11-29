@@ -176,4 +176,59 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.map(\.title), ["done"])
     XCTAssertTrue(log.entries.isEmpty)
   }
+
+  /// Another Mac removed page P (of workspace A) and deleted workspace C: each scope kind drops only what that breaks.
+  func testAnotherMacsRemovalDropsOnlyTheStepsItBreaks() {
+    let p = UUID(), q = UUID(), a = UUID(), b = UUID(), c = UUID()
+    let rows: [(title: String, scope: UndoScope, dropped: Bool)] = [
+      ("none", .none, false),
+      ("unknown", .unknown, true),
+      ("pages: another page", UndoScope(pages: [q], workspaces: [b]), false),
+      ("pages: the removed page", UndoScope(pages: [p], workspaces: [a]), true),
+      ("workspaces: one still here", UndoScope(workspaces: [a]), false),
+      ("workspaces: the deleted one", UndoScope(workspaces: [c]), true),
+      ("orderOf: the removed page's workspace", UndoScope(workspaces: [a], orderOf: [a]), true),
+      ("orderOf: the deleted workspace", UndoScope(workspaces: [c], orderOf: [c]), true),
+      ("orderOf: another workspace", UndoScope(workspaces: [b], orderOf: [b]), false),
+    ]
+    let stack = UndoStack()
+    let log = ShellCallLog()
+    for row in rows {
+      stack.push(title: row.title, menuName: row.title, scope: row.scope, undo: { log.record("undo \(row.title)") },
+                 cleanup: { log.record("cleanup \(row.title)") })
+    }
+    let count = stack.changeCount
+    let cleanups = log.entries.count
+    let dropped = stack.drop(removedPages: [p], pageWorkspaces: [a], deletedWorkspaces: [c])
+    XCTAssertEqual(dropped.map(\.title), rows.filter(\.dropped).map(\.title))
+    XCTAssertEqual(stack.actions.map(\.title), rows.filter { !$0.dropped }.map(\.title))
+    XCTAssertEqual(stack.changeCount, count + 1, "a drop is a change")
+    XCTAssertEqual(stack.menuTitle, "Undo orderOf: another workspace", "Edit ▸ Undo names the new top")
+    // A drop runs no step's undo (the cleanups logged ran at push, as steps left the live window).
+    let cleanedBefore = log.entries
+    XCTAssertFalse(cleanedBefore.contains { $0.hasPrefix("undo") }, "nothing undone: \(cleanedBefore)")
+    XCTAssertEqual(log.entries.count, cleanups, "and no cleanup")
+
+    // Nothing removed: nothing goes, `unknown` included.
+    XCTAssertTrue(stack.drop(removedPages: [], pageWorkspaces: [], deletedWorkspaces: []).isEmpty)
+    XCTAssertEqual(stack.changeCount, count + 1)
+  }
+
+  /// A batch goes whole when one of its steps is broken, and a batch nothing breaks still undoes as one.
+  func testABatchIsDroppedWhole() {
+    let p = UUID(), q = UUID()
+    let stack = UndoStack()
+    let log = ShellCallLog()
+    func push(_ title: String, stackUndo: Bool, page: UUID) {
+      stack.push(title: title, stackUndo: stackUndo, scope: UndoScope(pages: [page]), undo: { log.record("undo \(title)") })
+    }
+    push("kept 0", stackUndo: false, page: q)
+    push("kept 1", stackUndo: true, page: q)
+    push("hit 0", stackUndo: false, page: q)
+    push("hit 1", stackUndo: true, page: p)
+    push("hit 2", stackUndo: true, page: q)
+    XCTAssertEqual(stack.drop(removedPages: [p], pageWorkspaces: [], deletedWorkspaces: []).map(\.title), ["hit 0", "hit 1", "hit 2"])
+    XCTAssertEqual(stack.undo(), "kept 1")
+    XCTAssertEqual(log.entries, ["undo kept 1", "undo kept 0"], "the batch left still undoes whole")
+  }
 }

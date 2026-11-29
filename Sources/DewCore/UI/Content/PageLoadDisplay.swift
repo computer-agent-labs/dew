@@ -11,7 +11,12 @@ public enum PageLoadDisplay {
   /// Loading, with its main content in and no new navigation on its way (the previous document's content doesn't count
   /// while the next page's navigation hasn't committed).
   public static func looksLoaded(loadState: TabLiveState.LoadState, mainContentLoadedAt: Date?, navigationPendingSince: Date?) -> Bool {
-    loadState.isLoading && mainContentLoadedAt != nil && navigationPendingSince == nil
+    looksLoaded(isLoading: loadState.isLoading, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
+  }
+
+  /// `looksLoaded(loadState:…)` from the load's phase alone (`TabLiveState.isLoading`).
+  public static func looksLoaded(isLoading: Bool, mainContentLoadedAt: Date?, navigationPendingSince: Date?) -> Bool {
+    isLoading && mainContentLoadedAt != nil && navigationPendingSince == nil
   }
 
   /// The pill's fill, 0…1 (`TabLiveState.LoadState.progress` until the page looks loaded).
@@ -21,7 +26,12 @@ public enum PageLoadDisplay {
 
   /// The top bar shows Stop (else Reload).
   public static func showsStop(loadState: TabLiveState.LoadState, mainContentLoadedAt: Date?, navigationPendingSince: Date?) -> Bool {
-    loadState.isLoading && !looksLoaded(loadState: loadState, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
+    showsStop(isLoading: loadState.isLoading, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
+  }
+
+  /// `showsStop(loadState:…)` from the load's phase alone: Stop and Reload don't depend on the progress.
+  public static func showsStop(isLoading: Bool, mainContentLoadedAt: Date?, navigationPendingSince: Date?) -> Bool {
+    isLoading && !looksLoaded(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
   }
 }
 

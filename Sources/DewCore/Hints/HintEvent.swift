@@ -192,7 +192,7 @@ public enum HintFlag: String, Codable, Sendable {
   case signedIn
   /// The current workspace is a regular user workspace (not Quick, Shared with me, Private, Agents, or Playground).
   case regularWorkspace
-  /// Global Lazy Search from any app is enabled and has a bound shortcut.
+  /// Global Lazy Search from anywhere is enabled and has a bound shortcut.
   case globalSearchReady
   /// The sidebar is currently hidden and Focus mode is off.
   case sidebarHiddenNow

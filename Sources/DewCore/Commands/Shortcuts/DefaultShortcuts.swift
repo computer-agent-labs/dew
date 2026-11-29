@@ -107,7 +107,6 @@ public enum DefaultShortcuts {
   public static let classicTrapIDs: Set<CommandID> = Set(classic.map(\.trapID))
 
   public static let classic: [ClassicShortcut] = [
-    .init(shortcut: Shortcut("n", .command), command: .createWorkspace, mappedCommand: nil, prompt: "New window?", availableInModernMapping: true),
     // ⇧⌘N: a new incognito workspace in both mappings.
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
@@ -238,10 +237,9 @@ public enum DefaultShortcuts {
       (.toggleSidePagePopOut, Shortcut("o", [.option, .shift])),
 
       (.windowFullscreen, Shortcut("f", [.command, .control])),
-      // ⌘N stays New Workspace and ⇧⌘N incognito (2026-10-23).
-      (.newWindow, Shortcut("n", [.command, .option])),
-      // The same keys while another app is in front (as Arc's Little Arc): a system-wide hot key,
-      // never matched inside Dew (`systemWide`).
+      // ⌘N is New Window, as in Classic. ⇧⌘N stays an incognito workspace.
+      (.newWindow, Shortcut("n", .command)),
+      // Lazy Search inside Dew, and the same keys from any other app: `QuickSearchHotKey`.
       (.searchFromAnyApp, Shortcut("n", [.command, .option])),
       (.closeWindow, Shortcut("w", [.command, .shift])),
 
@@ -379,7 +377,7 @@ public enum DefaultShortcuts {
       // Side page paired directly with ⌘T New page.
       (.newPageInSide, Shortcut("t", [.command, .option])),
 
-      // Windows (Chrome & Arc), Little-Arc Search (⌥⌘N, clash-free), Workspaces (⌃ family).
+      // Windows (as in Chrome), Search from anywhere (⌥⌘N), Workspaces (⌃ family).
       (.newWindow, Shortcut("n", .command)),
       (.newPrivateWindow, Shortcut("n", [.command, .shift])),
       (.searchFromAnyApp, Shortcut("n", [.command, .option])),
@@ -560,13 +558,12 @@ public enum DefaultShortcuts {
   public static let popupOnlyOrder: [CommandID] = [.closePeek, .keepPopupAsPage]
   public static let popupOnly: Set<CommandID> = Set(popupOnlyOrder)
 
-  /// Commands whose shortcut is a system-wide hot key, registered while Dew isn't the active app (`QuickSearchHotKey`):
-  /// excluded from conflict checks, and left out of `appMapping` whenever another command inside Dew uses the same keys
-  /// (Modern's ⌥⌘N New Window; in Classic ⌥⌘N is free inside Dew so Search from any app runs there too).
-  public static let systemWide: Set<CommandID> = [.searchFromAnyApp]
   /// Commands whose default keys came after people had remapped theirs: a key the person added to
-  /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict.
-  public static let givingWayToRemaps: [CommandID] = [.savePage, .saveSidePage, .showShelves]
+  /// another command takes the place of theirs (`ShortcutStore.rebuild`) instead of a conflict. Modern's New Window
+  /// took ⌘N, which only New Workspace's classic alias had held: a key someone put there keeps it.
+  public static func givingWayToRemaps(_ mode: ShortcutMappingMode) -> [CommandID] {
+    mode == .modern ? [.savePage, .saveSidePage, .showShelves, .newWindow] : [.savePage, .saveSidePage, .showShelves]
+  }
 
   /// Mini-window (pop-out) subset of the standard mapping, plus the browser-classic aliases of its page commands
   /// (⌘W done, ⌘[ / ⌘] back / forward act on the active page, the mini-window's).
@@ -575,8 +572,8 @@ public enum DefaultShortcuts {
     .savePage, .printPage, .goForward, .goBack, .forceReloadPage, .zoomIn, .zoomOut, .zoomTextIn, .zoomTextOut, .zoomReset, .fitPageWidth,
     .goBackToMainLockedUrl, .mutePages, .accountPreferences,
     .doneActivePage, .goBackInActive, .goForwardInActive,
-    // A new browser window (or private window) from a mini-window too.
-    .newWindow, .newPrivateWindow,
+    // A new browser window (or private window) from a mini-window too, and Search from anywhere's bar over it.
+    .newWindow, .newPrivateWindow, .searchFromAnyApp,
     // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list.
     .editMainPageLink, .editActivePageLink, .moveMainPage,
     // Picture in Picture of its page: an applet popped out plays its video there.

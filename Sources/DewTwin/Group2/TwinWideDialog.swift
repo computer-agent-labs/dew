@@ -75,7 +75,7 @@ final class TwinWideDialog: NSView {
     }
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec in
-      let button = TwinPromptCard.ActionButton(app: app, spec: spec)
+      let button = TwinPromptCard.ActionButton(app: app, raised: true, spec: spec)
       addSubview(button)
       return button
     }
@@ -199,17 +199,22 @@ final class TwinWideDialog: NSView {
     var buttons: CGFloat
   }
 
+  /// The icon sits before the title on its row.
+  private var inlineIcon: Bool { iconSpec != nil && !title.isHidden }
+  /// The icon's 40 pt box and the 12 pt after it, before an inline title.
+  private static let inlineIconRoom: CGFloat = 52
+
   private func measure() -> Measure {
-    title.preferredMaxLayoutWidth = inner
+    title.preferredMaxLayoutWidth = inner - (inlineIcon ? Self.inlineIconRoom : 0)
     text.preferredMaxLayoutWidth = inner
-    return Measure(icon: iconSpec == nil ? 0 : 10 + 40, title: title.isHidden ? 0 : ceil(title.intrinsicContentSize.height),
+    return Measure(icon: iconSpec == nil || inlineIcon ? 0 : 10 + 40, title: title.isHidden ? 0 : ceil(title.intrinsicContentSize.height),
                    text: (text.stringValue.isEmpty) ? 0 : ceil(text.intrinsicContentSize.height),
                    buttons: buttons.isEmpty ? 0 : TwinPromptCard.ActionButton.height)
   }
 
   /// Everything above the content, and below it.
   private func chrome(_ m: Measure) -> (above: CGFloat, below: CGFloat) {
-    var above: CGFloat = 35 + m.icon + 12 + m.title
+    var above: CGFloat = 35 + m.icon + 12 + (inlineIcon ? max(40, m.title) : m.title)
     if m.text > 0 { above += 18 + m.text + 18 }
     let below: CGFloat = (m.buttons > 0 ? 20 + m.buttons : 0) + 35
     return (above, below)
@@ -241,7 +246,8 @@ final class TwinWideDialog: NSView {
     var y: CGFloat = 35
     let x: CGFloat = 40
     if iconSpec != nil {
-      let box = CGRect(x: x - 2, y: y + 10, width: 40, height: 40)
+      let box = inlineIcon ? CGRect(x: x - 2, y: y + 12 + (max(40, m.title) - 40) / 2, width: 40, height: 40)
+        : CGRect(x: x - 2, y: y + 10, width: 40, height: 40)
       icon.setAffineTransform(.identity)
       if let drawn = drawnIcon, drawn.prime {
         icon.contents = drawn.image
@@ -258,12 +264,18 @@ final class TwinWideDialog: NSView {
       }
       // Mirrored about its own middle (`scaleEffect(x: -1)`).
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
-      y += 10 + 40
+      if !inlineIcon { y += 10 + 40 }
     }
     y += 12
     if !title.isHidden {
-      title.frame = CGRect(x: x - 2, y: y, width: inner + 4, height: m.title)
-      y += m.title
+      if inlineIcon {
+        let row = max(40, m.title)
+        title.frame = CGRect(x: x - 2 + Self.inlineIconRoom, y: y + (row - m.title) / 2, width: inner + 4 - Self.inlineIconRoom, height: m.title)
+        y += row
+      } else {
+        title.frame = CGRect(x: x - 2, y: y, width: inner + 4, height: m.title)
+        y += m.title
+      }
     }
     text.isHidden = m.text == 0
     if m.text > 0 {
@@ -279,6 +291,12 @@ final class TwinWideDialog: NSView {
     }
     if !buttons.isEmpty {
       y += 20
+      // One row against the right edge (`TwinModalButtonRow`).
+      if let frames = TwinModalButtonRow.frames(widths: buttons.map(\.naturalWidth), roles: specs.prefix(buttons.count).map(\.role),
+                                                              x: x, inner: inner, y: y, height: TwinPromptCard.ActionButton.height) {
+        for (button, frame) in zip(buttons, frames) { button.frame = frame }
+        return
+      }
       // In a row from the left (2 pt out), 8 apart; with more than two, a last cancel button goes to the right end.
       var bx = x - 2
       for (index, button) in buttons.enumerated() {

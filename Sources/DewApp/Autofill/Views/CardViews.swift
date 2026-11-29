@@ -76,7 +76,7 @@ struct CardTextField: View {
 }
 
 /// `.viewCardCredentials`: "Search cards" over the saved cards (brand •••• last four, nickname, expiry); a choice copies
-/// the number or fills the main / side page's card form, after Touch ID; "Add a card…" last.
+/// the number or fills the main / side page's card form, after Touch ID; "Add a card" last.
 struct ViewCardsModalView: View {
   let system: AutofillSystem
   let action: CredentialsAction
@@ -97,7 +97,7 @@ struct ViewCardsModalView: View {
         }
       }
     }
-    options.append(ModalOption(title: "Add a card…", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
+    options.append(ModalOption(title: "Add a card", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
       Task { @MainActor in system.env?.modals.present(.addNewCreditCard, keyboardShortcut: false) }
     })
     return options

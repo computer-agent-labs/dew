@@ -58,7 +58,7 @@ final class TwinSuggestionsOverlay: NSView {
       var rows = s.credentials.map { c in
         TwinSuggestionList.Row(icon: "key.fill", title: c.username.isEmpty ? "(no username)" : c.username, subtitle: "from \(c.prettyHostWithLabel)")
       }
-      rows.append(TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: "More Passwords…", subtitle: "from other websites"))
+      rows.append(TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: "More Passwords", subtitle: "from other websites"))
       let trailing = s.showsImportRow
         ? TwinSuggestionList.Row(icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: "Import passwords from other browsers") : nil
       return Model(rows: rows, trailing: trailing, selected: s.selectedIndex,
@@ -75,7 +75,7 @@ final class TwinSuggestionsOverlay: NSView {
       rows += s.cards.map { card in
         TwinSuggestionList.Row(icon: "creditcard.fill", title: card.displayName, subtitle: card.summary.isEmpty ? "Fill with Touch ID" : card.summary)
       }
-      let trailing = TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: s.kind == .card ? "Manage cards…" : "Manage addresses…",
+      let trailing = TwinSuggestionList.Row(icon: "ellipsis.circle.fill", title: s.kind == .card ? "Manage cards" : "Manage addresses",
                                             subtitle: "In Settings")
       return Model(rows: rows, trailing: trailing, selected: s.selectedIndex,
                    field: CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale))

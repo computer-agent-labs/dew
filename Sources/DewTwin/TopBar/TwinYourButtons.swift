@@ -277,7 +277,7 @@ enum TwinYourButtons {
   private static let outlineLeavingKey = "twinOutlineLeaving"
   private static let outlineGenerationKey = "twinOutlineGeneration"
 
-  /// A button's right-click (`EditableButton`'s `.contextMenu`): Remove Button (Remove Space), then Customize Buttons….
+  /// A button's right-click (`EditableButton`'s `.contextMenu`): Remove Button (Remove Space), then Customize Buttons.
   static func menu(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, app: AppState) -> NSMenu {
     TwinMenus.menu([
       .button(item.isSpace ? "Remove Space" : "Remove Button") { [weak app] in
@@ -285,7 +285,7 @@ enum TwinYourButtons {
         ButtonEditing.remove(item, from: place, app: app)
       },
       .divider,
-      .button("Customize Buttons…") { [weak app] in app?.customizeButtons() },
+      .button("Customize Buttons") { [weak app] in app?.customizeButtons() },
     ])
   }
 
@@ -579,11 +579,11 @@ final class TwinButtonCluster: NSView {
     return hit === self ? nil : hit
   }
 
-  /// Right-click on the top bar's buttons' empty part: "Customize Buttons…" (`TopBarRightButtons.contextMenu`).
+  /// Right-click on the top bar's buttons' empty part: "Customize Buttons" (`TopBarRightButtons.contextMenu`).
   // Pointer action: button-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     guard place == .topBar else { return nil }
-    return TwinMenus.menu([.button("Customize Buttons…") { [weak app] in app?.customizeButtons() }])
+    return TwinMenus.menu([.button("Customize Buttons") { [weak app] in app?.customizeButtons() }])
   }
 
   private func read() -> State {

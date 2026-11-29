@@ -91,8 +91,10 @@ public final class OnceAnswer<Value: Sendable> {
 public protocol ActionEffects: AnyObject {
   func present(toast: ActionToast)
   /// Registers an undoable action (⌘Z / z). `title` is its toast's ("Marked as done"); `menuName` what Edit ▸ Undo calls
-  /// it ("Mark as Done": "Undo Mark as Done"). `stack` chains it with the previous one (one undo = batch).
-  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?)
+  /// it ("Mark as Done": "Undo Mark as Done"). `stack` chains it with the previous one (one undo = batch). `scope`: what
+  /// it acts on, so another Mac's deletes drop only the steps they break (`UndoStack.drop`); `.unknown` when unsure.
+  func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?)
   func present(confirmation: ConfirmationRequest)
   func dismissModal()
   /// Drop the tab's engine browser (done / suspend / archive).
@@ -136,8 +138,16 @@ public protocol ActionEffects: AnyObject {
 }
 
 public extension ActionEffects {
+  /// A step whose reach isn't given: `.unknown`, dropped on any removal by another Mac.
+  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+    registerUndo(title: title, menuName: menuName, stack: stack, scope: .unknown, undo: undo, cleanup: cleanup)
+  }
+}
+
+public extension ActionEffects {
   func present(toast: ActionToast) {}
-  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
+  func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?) {}
   func present(confirmation: ConfirmationRequest) {}
   func dismissModal() {}
   func unload(_ tab: BrowserTab) {}
@@ -165,7 +175,8 @@ final class UndoMutedEffects: ActionEffects {
   let base: any ActionEffects
   init(_ base: any ActionEffects) { self.base = base }
   func present(toast: ActionToast) { base.present(toast: toast) }
-  func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {}
+  func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                    cleanup: (@MainActor () -> Void)?) {}
   func present(confirmation: ConfirmationRequest) { base.present(confirmation: confirmation) }
   func dismissModal() { base.dismissModal() }
   func unload(_ tab: BrowserTab) { base.unload(tab) }
@@ -205,6 +216,8 @@ public final class RecordingEffects: ActionEffects {
   public private(set) var toasts: [ActionToast] = []
   public private(set) var confirmations: [ConfirmationRequest] = []
   public private(set) var undoStack: [(title: String, stack: Bool, undo: @MainActor () -> Void)] = []
+  /// Each registered step's scope, by its place in `undoStack`.
+  public private(set) var undoScopes: [UndoScope] = []
   public private(set) var unloaded: [BrowserTab] = []
   public private(set) var profileChanges: [Workspace] = []
   public private(set) var deletedProfileData: [ProfileKind] = []
@@ -218,8 +231,10 @@ public final class RecordingEffects: ActionEffects {
   public var reopensPages = false
   public init() {}
   public func present(toast: ActionToast) { toasts.append(toast) }
-  public func registerUndo(title: String, menuName: String?, stack: Bool, undo: @escaping @MainActor () -> Void, cleanup: (@MainActor () -> Void)?) {
+  public func registerUndo(title: String, menuName: String?, stack: Bool, scope: UndoScope, undo: @escaping @MainActor () -> Void,
+                           cleanup: (@MainActor () -> Void)?) {
     undoStack.append((title, stack, undo))
+    undoScopes.append(scope)
     changeCount += 1
   }
   /// As `UndoStack.changeCount`: up with every step registered and every undo.
@@ -229,6 +244,7 @@ public final class RecordingEffects: ActionEffects {
   public func removeLastUndo() {
     guard var last = undoStack.popLast() else { return }
     while last.stack, let next = undoStack.popLast() { last = next }
+    undoScopes.removeLast(undoScopes.count - undoStack.count)
     changeCount += 1
   }
   public func present(confirmation: ConfirmationRequest) { confirmations.append(confirmation) }
@@ -262,6 +278,7 @@ public final class RecordingEffects: ActionEffects {
   public func performUndo() {
     if !undoStack.isEmpty { changeCount += 1 }
     while let last = undoStack.popLast() {
+      undoScopes.removeLast()
       last.undo()
       if !last.stack { break }
     }

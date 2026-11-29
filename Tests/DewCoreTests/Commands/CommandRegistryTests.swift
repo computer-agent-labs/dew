@@ -530,8 +530,8 @@ final class CommandRegistryTests: XCTestCase {
   func testClassicTrapShowsAboutShortcuts() {
     context.focusedArea = .app
     env.run(CommandID("shift command t"))
-    guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts…") }
-    XCTAssertEqual(content.title, "About Shortcuts…")
+    guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts") }
+    XCTAssertEqual(content.title, "About Shortcuts")
     XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "t"], changedTo: ["z"]))
     XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Classic shortcuts"])
     content.buttons[1].action()
@@ -540,16 +540,16 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
   }
 
-  /// More windows on one session (2026-10-23): ⌥⌘N / ⇧⌘W, rows in the command bar; ⌘N stays New Workspace.
+  /// More windows on one session: ⌘N / ⇧⌘W, rows in the command bar.
   func testNewAndCloseWindowRunOnTheContext() {
     env.run(.newWindow, keyboardShortcut: true)
     env.run(.closeWindow)
     XCTAssertEqual(context.log.suffix(2), ["openNewWindow", "closeWindow"])
     let rows = env.paletteCommands()
     XCTAssertEqual(rows.first { $0.id == .newWindow }?.row.title, "New window")
-    XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "option", "n"])
+    XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "n"])
     XCTAssertEqual(rows.first { $0.id == .closeWindow }?.row.title, "Close window")
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", [.command, .option])])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command)])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .closeWindow), [Shortcut("w", [.command, .shift])])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .createWorkspace).first, Shortcut("w"))
   }
@@ -562,8 +562,8 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!
-    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
-    XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
+    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no Save/Close on ⌘S / ⌘W")
+    XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", .command))
     XCTAssertNil(file.items[1].shortcut, "Modern keeps ⇧⌘N for New Private Workspace")
     XCTAssertEqual(file.items[2].shortcut, Shortcut("w", [.command, .shift]))
     env.setMappingMode(.classic)
@@ -573,9 +573,9 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(classicFile.items[2].shortcut, Shortcut("w", [.command, .shift]))
   }
 
-  /// The standard items' keys follow remaps too (sweep, 2026-11-18): Edit › Find… takes Find in page's keys, and Find
-  /// Next / Previous, Hide Dew / Hide Others, Undo and the paste items give way to a key the person gave a command. They kept ⌘F / ⌘G / ⌘H, which
-  /// won over the person's command while a page's field was typed in (the menu is asked first there).
+  /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide
+  /// Dew / Hide Others, Undo and the paste items give way to a key the person gave a command. Otherwise ⌘F / ⌘G / ⌘H
+  /// would win over the person's command while a page's field is typed in (the menu is asked first there).
   func testStandardMenuKeysFollowRemaps() {
     func item(_ id: String) -> MenuBarModel.Item? { env.menuBarModel().menus.flatMap(\.items).first { $0.id == id } }
     XCTAssertEqual(item("find")?.shortcut, Shortcut("f", .command))
@@ -590,7 +590,7 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("f", [.command, .shift])], for: .findText)
     env.shortcuts.setShortcuts([Shortcut("g", .command), Shortcut("h", .command), Shortcut("z", .command),
                                 Shortcut("v", [.command, .shift])], for: .printPage)
-    XCTAssertEqual(item("find")?.shortcut, Shortcut("f", [.command, .shift]), "Find… on Find in page's own keys")
+    XCTAssertEqual(item("find")?.shortcut, Shortcut("f", [.command, .shift]), "Find on Find in page's own keys")
     XCTAssertNil(item("hide")?.shortcut, "⌘H is Print's now")
     XCTAssertNil(item("pasteWithoutFormatting")?.shortcut, "⇧⌘V is Print's now")
     XCTAssertEqual(item("hideOthers")?.shortcut, Shortcut("h", [.command, .option]))

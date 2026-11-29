@@ -522,7 +522,7 @@ final class TwinTitlePill: NSView {
     // read only here, and only with the indicator on (`showsTypingIndicator` first): a pill that can't show it (a
     // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
     if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side {
-      let typing = app.showsTypingIndicator && live.isEditableFocused
+      let typing = app.showsTypingIndicator && live.displaysEditableFocused
       if app.splitScreenShowsSideTab || typing {
         s.focusSymbol = typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
       }
@@ -665,7 +665,7 @@ final class TwinTitlePill: NSView {
     let live = tab.liveState
     var focus = false
     if let ws = tab.workspace, ws.liveState.focusedOn != .app, ws.liveState.focusedOn != .secondary {
-      focus = app.splitScreenShowsSideTab || (live.isEditableFocused && app.showsTypingIndicator)
+      focus = app.splitScreenShowsSideTab || (app.showsTypingIndicator && live.displaysEditableFocused)
     }
     let isPrivate = app.runtime.isPrivate(tab)
     let summary = summaryButtonShown && !isPrivate && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
@@ -861,7 +861,7 @@ final class TwinTitlePill: NSView {
       },
       TwinToolTip(on: focusHost, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
-        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")]
+        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.displaysEditableFocused ? "Currently typing" : "Currently focused")]
       },
       // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
       // (crossing one on the way to a button flashed it).
@@ -1643,7 +1643,7 @@ final class TwinTitlePill: NSView {
       .button("Copy link" + (side ? " (side)" : "")) { [weak self] in self?.copyLinkNow() },
       .button("Edit link" + (side ? " (side)" : "")) { [weak app] in app?.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) },
       .divider,
-      .button("Settings for \(host ?? "this website")…", enabled: host != nil && app.commandSystem?.sitePreferences != nil) { [weak self] in
+      .button("Settings for \(host ?? "this website")", enabled: host != nil && app.commandSystem?.sitePreferences != nil) { [weak self] in
         self?.showSitePreferences()
       },
       .divider,
@@ -1655,7 +1655,7 @@ final class TwinTitlePill: NSView {
         },
         .button("Show website address", checked: app.preferences.showURLInTitleBar) { [weak app] in app?.preferences.showURLInTitleBar.toggle() },
       ]),
-    ] + (showsOwnButtons ? [.divider, .button("Customize Buttons…") { [weak app] in app?.customizeButtons() }] : []))
+    ] + (showsOwnButtons ? [.divider, .button("Customize Buttons") { [weak app] in app?.customizeButtons() }] : []))
   }
 
   /// `commands.sitePreferencesPopover(host:isSideTab:privateProfile:pageProfile:pageURL:tabID:)`: the site's settings with
@@ -2129,7 +2129,7 @@ final class TwinPillIconButton: NSView {
   var isEnabled = true { didSet { if isEnabled != oldValue { alphaValue = isEnabled ? 1 : 0.5 } } }
   /// "Your buttons" while customizing: the glyph at `ButtonEditing.glyphScale`.
   private(set) var editScale: CGFloat = 1
-  /// Its own right-click menu ("Your buttons": Remove Button, Customize Buttons…); nil: the pill's.
+  /// Its own right-click menu ("Your buttons": Remove Button, Customize Buttons); nil: the pill's.
   var contextMenu: (() -> NSMenu?)?
 
   func setEditScale(_ scale: CGFloat, animation: Animation?) {

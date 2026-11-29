@@ -9,7 +9,8 @@ extension AppServices {
     suggestions.add(AddressSuggestions(showsAddress: { [preferences] in preferences.showURLInTitleBar }) { [weak self] in
       guard let self, let app = windows.active else { return }
       app.setBoolPreference(.showUrlInTitleBar, true)
-      windows.registerUndo(title: "Website name in the top bar", menuName: "Show Website Name", stack: false, undo: { [weak app] in
+      // A preference only.
+      windows.registerUndo(title: "Website name in the top bar", menuName: "Show Website Name", stack: false, scope: .none, undo: { [weak app] in
         app?.setBoolPreference(.showUrlInTitleBar, false)
       }, cleanup: nil)
       windows.present(toast: ActionToast(title: "The top bar shows the website name", subtitle: "Hover it to see the full address.",
@@ -20,7 +21,8 @@ extension AppServices {
       let rule = library.saveLinkRule(LinkRule(text: host, workspaceID: workspaceID))
       // A rule saved, as from Settings or a link's mini-window: Tips' "Send it home" has nothing left to say.
       actions.hints.signal(.linkRuleSaved)
-      windows.registerUndo(title: "Always open in \(ws.displayTitle)", menuName: "Link Rule", stack: false, undo: { [weak library] in
+      // Only takes the rule it made away (whatever became of its workspace).
+      windows.registerUndo(title: "Always open in \(ws.displayTitle)", menuName: "Link Rule", stack: false, scope: .none, undo: { [weak library] in
         // Only while it's still the rule taken: one edited since is the person's.
         guard let library, library.linkRules.first(where: { $0.id == rule.id }) == rule else { return }
         library.removeLinkRule(id: rule.id)
@@ -38,7 +40,9 @@ extension AppServices {
       // What Undo puts back: the host's own zoom as it was (none, usually), not a pinned 100%.
       let before = editor.zoomFactorSetting
       editor.setZoomPercent(percent)
-      windows.registerUndo(title: "Zoom for \(host)", menuName: "Zoom", stack: false, undo: { [weak self] in self?.siteZoomEditor(host)?.setZoomFactor(before) },
+      // A site's setting only.
+      windows.registerUndo(title: "Zoom for \(host)", menuName: "Zoom", stack: false, scope: .none,
+                           undo: { [weak self] in self?.siteZoomEditor(host)?.setZoomFactor(before) },
                            cleanup: nil)
       windows.present(toast: ActionToast(title: "\(host) at \(percent)% on all your Macs", subtitle: "It's in the site's settings.",
                                          icon: "plus.magnifyingglass", sentiment: .positive, showsUndo: true))

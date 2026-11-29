@@ -5,7 +5,7 @@ import SwiftUI
 /// Settings › Passwords & AutoFill under its password-manager picker: a tab strip (Passwords, Addresses, Cards) over the
 /// saved passwords (`PasswordManagerView`, locked until Touch ID), the saved addresses (`AddressManagerView`, no lock) or
 /// the saved cards (`CardManagerView`, locked until Touch ID). It
-/// opens on `env.autofillSection` ("Show saved addresses" and the suggestions' "Manage addresses…" set it).
+/// opens on `env.autofillSection` ("Show saved addresses" and the suggestions' "Manage addresses" set it).
 struct AutofillManagerTabs: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }

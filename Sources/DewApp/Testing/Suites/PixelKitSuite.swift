@@ -198,7 +198,7 @@ final class PixelKitSuites: E2ESuiteProvider {
       }
 
       // The top bar's "…" list (Your buttons folded in a narrow window): a DewPopover of rows with their glyphs and a
-      // divider over Customize Buttons…; open, light and dark, and its fade in (the window every 30 ms from the click).
+      // divider over Customize Buttons; open, light and dark, and its fade in (the window every 30 ms from the click).
       s.test("kit overflow list", timeout: 300, requires: needs) { ctx in
         let k = try await PixelKit(ctx)
         let savedLayout = k.app.preferences.buttonLayout

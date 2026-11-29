@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import Observation
 
-// "Customize Buttons…" over the window (RootView's part of 02efd7b66, ButtonEditing+SwiftUI.swift's panel, shield and
+// "Customize Buttons" over the window (RootView's part of 02efd7b66, ButtonEditing+SwiftUI.swift's panel, shield and
 // drag preview, in AppKit): while customizing, the pages are dimmed and take no clicks, the panel hangs from the top bar
 // centred on the main card, and a dragged button follows the pointer with the accent's line where it would land.
 
@@ -264,7 +264,7 @@ final class TwinButtonEditorLayer: NSView {
 
 // MARK: - The panel
 
-/// "Customize Buttons…"'s panel (`ButtonEditorPanel`): what to drag in (Shown when needed, Hidden, a search for any
+/// "Customize Buttons"'s panel (`ButtonEditorPanel`): what to drag in (Shown when needed, Hidden, a search for any
 /// command with the command bar's list and filter, the Space), Reset to default and Done. Hanging from the top bar: square
 /// at the top, 14 pt continuous corners below, on the palette's background with a hairline (the primary at 10 %) and a soft
 /// shadow; 14 pt in, its parts 12 pt apart. 580 pt wide, or as wide as the window lets it be.

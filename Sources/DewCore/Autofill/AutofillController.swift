@@ -42,7 +42,7 @@ public final class AutofillController {
     public var frameOffset: CGPoint?
     public var addresses: [SavedAddress]
     public var cards: [SavedCard] = []
-    /// Highlighted row (entries, then "Manage addresses…" / "Manage cards…"); -1 none.
+    /// Highlighted row (entries, then "Manage addresses" / "Manage cards"); -1 none.
     public var selectedIndex: Int
     public var visible: Bool
     /// The field types of the focused field's form section (a fill is sent values for these only).

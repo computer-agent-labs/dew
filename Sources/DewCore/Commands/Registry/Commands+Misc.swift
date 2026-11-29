@@ -182,7 +182,7 @@ extension Commands {
         inv.env.hints.signal(.helpOpened)
       },
 
-      // Only in a build with notes to show, as the app menu's What's New… is.
+      // Only in a build with notes to show, as the app menu's What's New is.
       CommandDefinition(.showWhatsNew, row: { env in
         guard env.context.hasWhatsNew else { return nil }
         return CommandRow(title: "What's New", subtitle: "the notes of recent updates", icon: .symbol("sparkles"), category: .help,

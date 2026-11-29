@@ -50,9 +50,11 @@ final class TwinMoveLinkRulesModal: NSView {
     let profile = workspace.map { app.library.profile(of: $0).name } ?? "this profile"
     let app = self.app, env = self.env
     let buttons = [
+      // Always the main action: with nothing ticked it's off (dimmed, no ⏎), never a second cancel beside Not now.
       TwinPromptCard.Button(title: picked.isEmpty ? "Move" : "Move \(picked.count) \("link".pluralize(count: picked.count))",
-                            role: picked.isEmpty ? .cancelAction : .mainAction) {
-        if let workspace, !picked.isEmpty { app.actions.moveLinkRules(picked, to: workspace) }
+                            role: .mainAction, isEnabled: !picked.isEmpty) {
+        guard let workspace, !picked.isEmpty else { return }
+        app.actions.moveLinkRules(picked, to: workspace)
         env.modals.dismiss()
       },
       TwinPromptCard.Button(title: "Not now", role: .cancelAction) { env.modals.dismiss() },
@@ -82,9 +84,15 @@ final class TwinMoveLinkRulesModal: NSView {
     private let column = TwinSettingsPage.Flipped()
     private var rows: [(button: NSButton, indent: CGFloat, gap: CGFloat)] = []
     private var targets: [TwinLinkRulesView.Target] = []
+    /// With no rules to move: a line saying so, in the list's place.
+    private let empty = TwinLabel(labelWithString: "No links to move right now.")
 
     override init(frame: NSRect) {
       super.init(frame: frame)
+      empty.font = .systemFont(ofSize: 13)
+      empty.textColor = .secondaryLabelColor
+      empty.isHidden = true
+      addSubview(empty)
       scroll.drawsBackground = false
       scroll.hasVerticalScroller = false
       scroll.documentView = column
@@ -121,6 +129,8 @@ final class TwinMoveLinkRulesModal: NSView {
           }
         }
       }
+      empty.isHidden = !rows.isEmpty
+      scroll.isHidden = rows.isEmpty
       needsLayout = true
     }
 
@@ -140,13 +150,16 @@ final class TwinMoveLinkRulesModal: NSView {
 
     private var contentHeight: CGFloat { rows.reduce(0) { $0 + $1.gap + $1.button.intrinsicContentSize.height } }
 
-    /// `ScrollView { … }.frame(maxHeight: 280)`: a scroll view takes the height it's offered, so the list is 280 pt (or
-    /// what's left) however few rules it has, as today's (it was as tall as its rows: the card came out ~280 pt short
-    /// with none).
-    func height(for width: CGFloat, available: CGFloat) -> CGFloat { min(280, available) }
+    /// As tall as its rows, up to 280 pt (or what's left), then scrolling; with none, the one line saying so
+    /// (`MoveLinkRulesModalView`'s measured list: it used to take all 280 pt however few rules it had, 2026-11-27).
+    func height(for width: CGFloat, available: CGFloat) -> CGFloat {
+      rows.isEmpty ? ceil(empty.intrinsicContentSize.height) : min(280, available, ceil(contentHeight))
+    }
 
     override func layout() {
       super.layout()
+      let e = empty.intrinsicContentSize
+      empty.frame = CGRect(x: -2, y: 0, width: bounds.width + 4, height: e.height)
       scroll.frame = bounds
       var y: CGFloat = 0
       for row in rows {

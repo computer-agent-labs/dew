@@ -3595,27 +3595,54 @@ final class RowFieldsFrameGate: NSObject {
   private var waiting: (@MainActor () -> Void)?
   /// The reading queued for the end of this turn.
   private var queued: (@MainActor () -> Void)?
-  private var heldCount = 0
+  private var fallbackWork: DispatchWorkItem?
+  private var idleLinkWork: DispatchWorkItem?
   private var readingsThisFrame = 0
+  private var lastRunTime: CFTimeInterval = 0
 
   /// Asks for `read` to run: one asked for and not run yet takes this ask too.
   func request(on view: NSView?, _ read: @escaping @MainActor () -> Void) {
     guard waiting == nil, queued == nil else { return }
+    idleLinkWork?.cancel()
+    idleLinkWork = nil
     if let view { self.view = view }
     if !frameBegan, let link {
       waiting = read
       link.isPaused = false
-      heldCount &+= 1
-      let held = heldCount
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+      fallbackWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
         MainActor.assumeIsolated {
-          guard let self, self.heldCount == held, let read = self.waiting else { return }
+          guard let self, let read = self.waiting else { return }
+          self.fallbackWork = nil
           self.waiting = nil
           self.frameBegan = true
           self.readingsThisFrame = 0
           self.run(read)
         }
       }
+      fallbackWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
+      return
+    }
+    // Isolated update after >= 20 ms of quiet with no live display link: run at the end of this turn without spinning up
+    // a 30 Hz CADisplayLink and its 1 s idle teardown timer; a follow-up update inside 20 ms upgrades to the link.
+    if link == nil, CACurrentMediaTime() - lastRunTime < 0.020, makeLink() {
+      frameBegan = false
+      waiting = read
+      link?.isPaused = false
+      fallbackWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, let read = self.waiting else { return }
+          self.fallbackWork = nil
+          self.waiting = nil
+          self.frameBegan = true
+          self.readingsThisFrame = 0
+          self.run(read)
+        }
+      }
+      fallbackWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
       return
     }
     queued = read
@@ -3633,25 +3660,44 @@ final class RowFieldsFrameGate: NSObject {
 
   /// Nothing waits any more, and the link goes.
   func stop() {
+    fallbackWork?.cancel()
+    fallbackWork = nil
+    idleLinkWork?.cancel()
+    idleLinkWork = nil
     link?.invalidate()
     link = nil
     waiting = nil
     queued = nil
     frameBegan = true
-    heldCount &+= 1
+    lastRunTime = 0
   }
 
   private func run(_ read: @MainActor () -> Void) {
-    if makeLink() {
+    idleLinkWork?.cancel()
+    idleLinkWork = nil
+    let now = CACurrentMediaTime()
+    if link != nil, view?.window == nil {
+      link?.invalidate()
+      link = nil
+      frameBegan = true
+    }
+    if link != nil {
       frameBegan = false
       link?.isPaused = false
+    } else if now - lastRunTime < 0.020, makeLink() {
+      frameBegan = false
+      link?.isPaused = false
+    } else {
+      readingsThisFrame = 0
     }
+    lastRunTime = now
     readingsThisFrame += 1
     SidebarCellCounters.rowFieldFlushesMostInOneFrame = max(SidebarCellCounters.rowFieldFlushesMostInOneFrame, readingsThisFrame)
     read()
   }
 
-  /// On the display's frames, in every run loop mode (AppKit may be tracking the mouse). No window: none.
+  /// Coalesced at up to 30 Hz in every run loop mode (AppKit may be tracking the mouse) so multi-tab load bursts
+  /// update sidebar titles/favicons smoothly without waking the main thread at 120 Hz. No window: none.
   private func makeLink() -> Bool {
     if link != nil { return true }
     guard let view, view.window != nil else { return false }
@@ -3667,10 +3713,23 @@ final class RowFieldsFrameGate: NSObject {
     readingsThisFrame = 0
     if let read = waiting {
       waiting = nil
-      heldCount &+= 1
+      fallbackWork?.cancel()
+      fallbackWork = nil
       run(read)
     } else {
       link.isPaused = true
+      idleLinkWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.waiting == nil, self.queued == nil else { return }
+          self.idleLinkWork = nil
+          self.link?.invalidate()
+          self.link = nil
+          self.frameBegan = true
+        }
+      }
+      idleLinkWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
     }
   }
 }

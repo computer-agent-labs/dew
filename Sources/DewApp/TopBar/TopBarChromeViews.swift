@@ -37,7 +37,7 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
     let menu = TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
     if customizeButtons != nil {
       menu.addItem(.separator())
-      let item = NSMenuItem(title: "Customize Buttons…", action: #selector(customize), keyEquivalent: "")
+      let item = NSMenuItem(title: "Customize Buttons", action: #selector(customize), keyEquivalent: "")
       item.target = self
       menu.addItem(item)
     }

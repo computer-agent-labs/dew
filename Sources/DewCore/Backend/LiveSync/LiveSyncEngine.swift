@@ -27,6 +27,10 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
     public var create = false
     /// Deleted here at this time (no fields then).
     public var delete: Double?
+    /// That delete went up in a push (`markSent`): the server may have it, its row may be on its way back. Brought back
+    /// here since (Undo), the record goes up again whole, newer than the delete (`diff`). Not sent yet, the delete is
+    /// just dropped, and nothing goes.
+    public var deleteSent: Bool?
     /// A cookie set: the time of the server's set it was compared with (sent as the change's `base`, so a set read
     /// against an older one than the server has is refused, however late it goes up).
     public var base: Double?
@@ -84,6 +88,12 @@ public struct LiveSyncState: Codable, Sendable, Equatable {
   /// changes): a difference from it is this Mac's own edit, made while the row waited (in the session store's write
   /// delay, or during the sync), and is noted rather than overwritten.
   public var shown: [String: LiveFields] = [:]
+  /// `unapplied` deletes of records this Mac had closed too (its own close pending or sent when the row came: that close
+  /// coming back, or another Mac's of the same page). One brought back here before it's applied (Undo) stays, and goes up
+  /// again for every Mac (`diff`: when both Macs close the same page, ⌘Z brings it back on both). A close this Mac
+  /// didn't make (a join's rows) still applies, whatever changed here meanwhile. In memory
+  /// only: a quit between taking the row and applying it applies it.
+  public var ownClosesBack: Set<String>?
 
   public init() {}
 
@@ -128,6 +138,21 @@ public enum LiveSyncEngine {
         continue
       }
       if state.unapplied.contains(k) {
+        // A close of an item this Mac had closed too (`ownClosesBack`), waiting to be applied, and the item is here again
+        // since (Undo, Recent Pages): made again after the delete, it stays, and goes up whole, as a page made over a
+        // tombstone below.
+        if let fields = record, state.ownClosesBack?.contains(k) == true, let deletedAt = state.base[k]?.deletedAt {
+          var pending = LiveSyncState.Pending()
+          pending.create = true
+          for (field, value) in fields { note(field, value, in: &pending, now: max(now, deletedAt + 1)) }
+          state.pending[k] = pending
+          state.held[k] = nil
+          state.unapplied.remove(k)
+          state.shown[k] = nil
+          state.ownClosesBack?.remove(k)
+          changed.insert(k)
+          continue
+        }
         // Waiting to be applied: only what changed here since its row came is this Mac's (nothing, when unknown).
         guard let shown = state.shown[k] else { continue }
         let before = state.pending[k]
@@ -155,7 +180,10 @@ public enum LiveSyncEngine {
       guard let fields = record else {
         state.held[k] = nil
         if let base = state.base[k], !base.isDeleted {
-          state.pending[k] = LiveSyncState.Pending(delete: state.pending[k]?.delete ?? max(now, base.newest + 1))
+          var pending = LiveSyncState.Pending(delete: state.pending[k]?.delete ?? max(now, base.newest + 1))
+          // Still closed: a close that went up stays one that did.
+          if state.pending[k]?.delete != nil { pending.deleteSent = state.pending[k]?.deleteSent }
+          state.pending[k] = pending
         } else if state.pending[k]?.delete == nil {
           // Made and gone again before the server heard of it.
           state.pending[k] = nil
@@ -165,11 +193,16 @@ public enum LiveSyncEngine {
       }
       let base = state.base[k]
       var pending = state.pending[k] ?? LiveSyncState.Pending()
+      // Closed here, the close sent, and back since (Undo, Recent Pages): made again after that close, as over the
+      // tombstone the server has or is about to have. Its row coming back with the push's answer then leaves it
+      // (`receive`), and it goes up whole, newer than the delete. (Only patched back, the close's row closed it again.)
+      let closedHere = pending.deleteSent == true ? pending.delete : nil
       pending.delete = nil
-      if base == nil || base!.isDeleted {
+      pending.deleteSent = nil
+      if base == nil || base!.isDeleted || closedHere != nil {
         pending.create = true
         // Over a tombstone: later than the delete, or the server keeps it deleted.
-        let after = base.map { ($0.deletedAt ?? 0) + 1 } ?? 0
+        let after = max(base.map { ($0.deletedAt ?? 0) + 1 } ?? 0, closedHere.map { $0 + 1 } ?? 0)
         // The keyboard settings before they met the account's: the remaps wait, and the settings go up older than
         // anything the server has, so the account's values (another Mac's, not pulled yet) win, as in a join
         // (`LiveSyncRecords.firstTime(now:)`); never before what this Mac already sent, so an edit made while its first
@@ -349,6 +382,7 @@ public enum LiveSyncEngine {
           // Made again here after the delete: it comes back with the next push.
           continue
         }
+        if pending?.delete != nil { state.ownClosesBack = (state.ownClosesBack ?? []).union([k]) }
         state.pending[k] = nil
         state.held[k] = nil
         plan.upserts[row.key] = nil
@@ -356,6 +390,7 @@ public enum LiveSyncEngine {
         continue
       }
       plan.deletes.remove(row.key)
+      state.ownClosesBack?.remove(k)
       if let delete = pending?.delete {
         if delete >= (row.times.values.max() ?? 0) { continue }
         // Changed there after it was deleted here: it stays.
@@ -413,6 +448,18 @@ public enum LiveSyncEngine {
     return plan
   }
 
+  /// The deletes among `changes` are going up: marked sent (`Pending.deleteSent`).
+  public static func markSent(_ changes: [LiveChange], state: inout LiveSyncState) -> Set<String> {
+    var marked = Set<String>()
+    for change in changes where change.delete != nil {
+      let k = LiveRecordKey(change.collection, change.id).string
+      guard state.pending[k]?.delete != nil, state.pending[k]?.deleteSent != true else { continue }
+      state.pending[k]?.deleteSent = true
+      marked.insert(k)
+    }
+    return marked
+  }
+
   /// Changes a push sent that came back without a row (the server had something newer, or the record was gone already):
   /// unless they changed here since, they give way to the server's row as this Mac last saw it. Called once the pull
   /// that follows the push is done (a row may come on a later page).
@@ -444,6 +491,7 @@ public enum LiveSyncEngine {
     for key in planned where !result.failed.contains(key) {
       state.unapplied.remove(key.string)
       state.shown[key.string] = nil
+      state.ownClosesBack?.remove(key.string)
     }
     if let detached = result.detached { state.detached = detached }
     // Nothing left to apply (no row, or this Mac's own change wins): not waiting.

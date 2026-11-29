@@ -129,7 +129,7 @@ final class AppState {
   var toastAvoids: [UUID: ToastPlacement.Avoid] = [:]
   let modals: ModalPresenter
   let sidebar: SidebarUIState
-  /// "Customize Buttons…": the bars' buttons edited in place ("Your buttons").
+  /// "Customize Buttons": the bars' buttons edited in place ("Your buttons").
   let buttonEditing = ButtonEditing()
   @ObservationIgnored private(set) var effects: AppEffects!
   @ObservationIgnored private(set) var dragController: DragController!

@@ -1,6 +1,52 @@
 import Foundation
 import Observation
 
+/// What an Undo step acts on, so another Mac's deletes take away only the steps they would break
+/// (`UndoStack.drop`). Built safe by default: a step whose reach isn't certain from its closure is `unknown`, which any
+/// removal drops; `none` only for a step that provably touches no page or workspace (a button, a link rule, a setting).
+public struct UndoScope: Equatable, Sendable {
+  /// Pages the step puts back or changes (a close, a page moved to another workspace): dropped when one goes.
+  public var pages: Set<UUID>
+  /// Workspaces it acts on (a page's workspace, one archived or deleted): dropped when one is deleted.
+  public var workspaces: Set<UUID>
+  /// Workspaces whose whole page list it puts back as it was (a move in place, Lock, a folder's steps, Tidy): dropped when
+  /// any page of one goes, since restoring that list could bring a page another Mac deleted back.
+  public var orderOf: Set<UUID>
+  /// False: its reach isn't known, and any removal drops it.
+  public var isKnown: Bool
+
+  public init(pages: Set<UUID> = [], workspaces: Set<UUID> = [], orderOf: Set<UUID> = []) {
+    self.pages = pages; self.workspaces = workspaces; self.orderOf = orderOf; self.isKnown = true
+  }
+
+  public static let unknown: UndoScope = { var s = UndoScope(); s.isKnown = false; return s }()
+  public static let none = UndoScope()
+
+  /// These pages, and the workspaces they're in.
+  @MainActor public static func pages(_ pages: [BrowserTab], in workspaces: [Workspace?] = []) -> UndoScope {
+    UndoScope(pages: Set(pages.map(\.id)), workspaces: Set((workspaces + pages.map(\.workspace)).compactMap { $0?.id }))
+  }
+
+  /// These workspaces' page lists, put back whole.
+  @MainActor public static func orderOf(_ workspaces: [Workspace?]) -> UndoScope {
+    let ids = Set(workspaces.compactMap { $0?.id })
+    return UndoScope(workspaces: ids, orderOf: ids)
+  }
+
+  /// Both scopes' reach (`unknown` when either is).
+  public func union(_ other: UndoScope) -> UndoScope {
+    guard isKnown, other.isKnown else { return .unknown }
+    return UndoScope(pages: pages.union(other.pages), workspaces: workspaces.union(other.workspaces), orderOf: orderOf.union(other.orderOf))
+  }
+
+  /// Whether another Mac's removal breaks the step: `pages` removed (in `pageWorkspaces`), `workspaces` deleted.
+  public func isBroken(removedPages: Set<UUID>, pageWorkspaces: Set<UUID>, deletedWorkspaces: Set<UUID>) -> Bool {
+    guard isKnown else { return !removedPages.isEmpty || !deletedWorkspaces.isEmpty }
+    return !pages.isDisjoint(with: removedPages) || !workspaces.isDisjoint(with: deletedWorkspaces)
+      || !orderOf.isDisjoint(with: pageWorkspaces.union(deletedWorkspaces))
+  }
+}
+
 /// App-level undo stack for destructive sidebar actions (mark as done, archive/delete workspace,
 /// move to workspace).
 ///
@@ -32,6 +78,8 @@ public final class UndoStack {
     public let properties: [String: String]
     /// Undoing this action also undoes the one below it.
     public let stackUndo: Bool
+    /// What it acts on (`drop`).
+    public let scope: UndoScope
     public let undo: @MainActor () -> Void
     public let cleanup: @MainActor () -> Void
   }
@@ -64,10 +112,12 @@ public final class UndoStack {
     menuName: String? = nil,
     properties: [String: String] = [:],
     stackUndo: Bool = false,
+    scope: UndoScope = .unknown,
     undo: @escaping @MainActor () -> Void,
     cleanup: @escaping @MainActor () -> Void = {}
   ) {
-    let action = Action(id: UUID(), title: title, menuName: menuName, properties: properties, stackUndo: stackUndo, undo: undo, cleanup: cleanup)
+    let action = Action(id: UUID(), title: title, menuName: menuName, properties: properties, stackUndo: stackUndo, scope: scope,
+                        undo: undo, cleanup: cleanup)
     actions.append(action)
     changeCount += 1
 
@@ -121,6 +171,31 @@ public final class UndoStack {
     guard var action = actions.popLast() else { return }
     while action.stackUndo, let next = actions.popLast() { action = next }
     changeCount += 1
+  }
+
+  /// Another Mac's changes removed pages (`removedPages`, of `pageWorkspaces`) or deleted workspaces here: the steps they
+  /// break (`UndoScope.isBroken`) go, each with the whole batch it's in (one Undo never half undoes a batch), running
+  /// neither their undo nor their cleanup. Returns what went, oldest first; a change when anything did.
+  @discardableResult
+  public func drop(removedPages: Set<UUID>, pageWorkspaces: Set<UUID>, deletedWorkspaces: Set<UUID>) -> [Action] {
+    // Batches, oldest first: an action that doesn't stack starts one, and those stacked above it join it.
+    var batches: [[Action]] = []
+    for action in actions {
+      if action.stackUndo, !batches.isEmpty { batches[batches.count - 1].append(action) } else { batches.append([action]) }
+    }
+    var kept: [Action] = [], dropped: [Action] = []
+    for batch in batches {
+      if batch.contains(where: { $0.scope.isBroken(removedPages: removedPages, pageWorkspaces: pageWorkspaces,
+                                                     deletedWorkspaces: deletedWorkspaces) }) {
+        dropped += batch
+      } else {
+        kept += batch
+      }
+    }
+    guard !dropped.isEmpty else { return [] }
+    actions = kept
+    changeCount += 1
+    return dropped
   }
 
   /// Drops matching actions without running their undo or cleanup,

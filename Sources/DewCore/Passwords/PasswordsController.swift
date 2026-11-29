@@ -30,11 +30,11 @@ public final class PasswordsController {
     public var frameOffset: CGPoint?
     public var credentials: [SavedCredential]
     public var showsImportRow: Bool
-    /// Highlighted row (credentials, then "More Passwords…", then the import row); old default 0.
+    /// Highlighted row (credentials, then "More Passwords", then the import row); old default 0.
     public var selectedIndex: Int
     public var visible: Bool
 
-    /// Rows: credentials + "More Passwords…" (+ "From Safari, Chrome…").
+    /// Rows: credentials + "More Passwords" (+ "From Safari, Chrome…").
     public var rowCount: Int { credentials.count + 1 + (showsImportRow ? 1 : 0) }
 
     /// Field rect in the page's CSS px (frame offset applied); nil while a sub-frame's offset is unknown.
@@ -73,7 +73,7 @@ public final class PasswordsController {
   /// Bumped whenever saved logins change (views reload lists).
   public private(set) var revision = 0
   public var isActive: Bool
-  /// Old `UserInformation.importedPasswords`: until true, suggestions offer "From Safari, Chrome…".
+  /// Until true, suggestions offer "From Safari, Chrome…".
   public var importedPasswords: Bool
 
   @ObservationIgnored public let store: any PasswordStore

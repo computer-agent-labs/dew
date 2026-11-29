@@ -295,8 +295,14 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.waitUntil("the flipped box lights the key button", timeout: 5) { flip.passwords.controller.tabsWithLoginFields.contains(flip.tab) }
 
         // Shown by style, then only the feed changes: the hidden password box keeps the page-wide observer (K2).
+        // The field scripts load once the page is shown and loaded, not at the wake (the renderer's fields keeper): a
+        // page Dew has displayed can still be hidden to the engine for a moment, longer in background mode.
         let shown = try await ctx.nativeFormSignalPage(["case": "shown"])
-        await ctx.sleep(0.5)
+        let loaded = await ctx.poll(timeout: 5) {
+          (try? await ctx.js(shown.browser, "!document.hidden && window.__dewFields.stats().built === true"))?.truthy == true
+        }
+        let state = (try? await ctx.js(shown.browser, "({hidden: document.hidden, stats: window.__dewFields.stats()})").brief()) ?? "?"
+        try ctx.require(loaded, "the field scripts are in once the page is shown", state)
         ctx.expect(!shown.saw("fields"), "a hidden sign-in isn't one yet")
         let hidden = try await ctx.js(shown.browser, "window.__dewFields.stats()")
         ctx.expect(hidden["observing"].bool == true, "a password box not watched keeps the page-wide observer", hidden.brief())
@@ -1529,6 +1535,38 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
+        }
+
+        // The browser's site icons came with the pages (`ImportedPageIcons`): by page (Mail, the open tab), else by site
+        // (Tracker), shown from Dew's icon store before any visit. Captured in light and dark first, so a build without
+        // them gives the "before" pictures.
+        try await ctx.step("imported pages show their site icons") {
+          let favorites = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Favorites" }, "Favorites workspace")
+          let window = try ctx.unwrap(app.library.workspacesArray.first { $0.title == "Chrome window 1" }, "window workspace")
+          let pages = favorites.tabs + window.tabs
+          @MainActor func shown(_ tab: BrowserTab) -> NSImage? {
+            FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: false)
+          }
+          let before = NSApp.appearance
+          for dark in [false, true] {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            await ctx.sleep(0.8)
+            ctx.capture(w, "import-icons-\(dark ? "dark" : "light")")
+          }
+          NSApp.appearance = before
+          // A page that has loaded since (the workspace the import opened on) has its own icon from the visit: only the
+          // pages not visited yet are the import's to judge, and there are always some.
+          var judged = 0
+          for (page, icon) in FixtureChromeHome.pageIcons {
+            let tab = try ctx.unwrap(pages.first { $0.url?.absoluteString == page }, "imported page \(page)")
+            ctx.expect(FaviconLoader.shared.diskCache?.load(URL(string: icon)!) != nil, "\(page): its icon is in Dew's store")
+            guard tab.liveState.loadState == .notLoaded else { continue }
+            judged += 1
+            ctx.expectEqual(tab.faviconURL?.absoluteString, icon, "\(page): the browser's icon")
+            try await ctx.waitUntil("\(page): its row shows it", timeout: 5) { shown(tab) != nil }
+          }
+          ctx.expect(judged >= 2, "pages not visited yet judged", "\(judged)")
+          ctx.expect(pages.first { $0.url?.host == "open-tab-2.example.com" }?.faviconURL == nil, "no icon in the browser: none set")
         }
 
         // Bookmarks onto Shelves: the bar's loose pages a "Bar" shelf, its folder a shelf,

@@ -459,7 +459,7 @@ final class TwinSitePreferenceStoreObserver: SitePreferenceStore {
 /// A site's settings (`SitePreferencesView`, as Settings shows it): its icon and "Settings for …" (13 pt semibold) with
 /// Reset; Preferences (the ad blocker's popup, Zoom), Permissions, Compatibility ("Load page as"), each under an 11 pt semibold
 /// title at 40 %; rows at least 26 pt, 10 pt apart; 14 pt in, 12 above and below. In the site menu (`tabID`) the site's
-/// page tweaks follow, each with its switch, and "Hide something…"; with `showsWebsiteData`, Website data's clear for the
+/// page tweaks follow, each with its switch, and "Hide something"; with `showsWebsiteData`, Website data's clear for the
 /// page's site (asking first when it's broader than the page's host).
 @MainActor
 final class TwinSitePreferencesView: NSView {
@@ -468,7 +468,7 @@ final class TwinSitePreferencesView: NSView {
   private let app: AppState
   private let showsWebsiteData: Bool
   private let tabID: UUID?
-  /// `@Environment(\.dismiss)`: the site menu's popover closes ("Hide something…").
+  /// `@Environment(\.dismiss)`: the site menu's popover closes ("Hide something").
   var dismiss: (() -> Void)?
   /// The suggestion's card went (Not now, Never), or Website data's controls changed (its confirmation, what went wrong):
   /// its host takes the new `height(width:)` (the title's popover follows, as today's SwiftUI popover sizes to its content).
@@ -499,7 +499,7 @@ final class TwinSitePreferencesView: NSView {
     case tweak(emoji: NSTextField, name: NSTextField, note: NSTextField?, toggle: NSSwitch, id: UUID)
     /// A line of words across the row ("Tweaks are off in incognito").
     case text(NSTextField)
-    /// Words at the start (or none) and a button at the end ("Hide something…", Website data's action).
+    /// Words at the start (or none) and a button at the end ("Hide something", Website data's action).
     case trailing(NSTextField?, TwinStandardButton, NSTextField)
     /// Words wrapping across the row (Website data's confirmation and what went wrong: 11 pt, secondary).
     case wrapped(NSTextField)
@@ -663,7 +663,7 @@ final class TwinSitePreferencesView: NSView {
       items.append(.tweak(emoji: emoji, name: name, note: note, toggle: toggle, id: id))
     }
     let allOff = library.tweaksAllOff && !tweaks.isEmpty ? textLabel("All tweaks are off", color: .secondaryLabelColor) : nil
-    let (hide, label) = slimButton("Hide something…", color: app.palette.accent, id: "sitePreferences.hideSomething") { [weak self, env] in
+    let (hide, label) = slimButton("Hide something", color: app.palette.accent, id: "sitePreferences.hideSomething") { [weak self, env] in
       self?.dismiss?()
       env.context.startHidePick(tabID)
     }
@@ -693,7 +693,7 @@ final class TwinSitePreferencesView: NSView {
       items.append(.buttons([cancel, confirm]))
     } else {
       let asksFirst = site != editor.host
-      let actionTitle = asksFirst ? "Clear data for \(site)…" : "Clear site data"
+      let actionTitle = asksFirst ? "Clear data for \(site)" : "Clear site data"
       let title = clearingWebsiteData ? "Clearing…" : clearedWebsiteData ? "Cleared" : actionTitle
       let (button, label) = slimButton(title, color: app.palette.accent, id: "sitePreferences.clearData.action") { [weak self] in
         guard let self, !self.clearedWebsiteData, !self.clearingWebsiteData else { return }
@@ -798,7 +798,7 @@ final class TwinSitePreferencesView: NSView {
       let label = TwinLabel(labelWithString: "Ad blocker on this site")
       label.font = TwinSettings.titleFont
       addSubview(label)
-      let (button, buttonLabel) = slimButton("\(blocker.title)…", color: app.palette.accent, id: "sitePreferences.adBlocker") { [weak self, env] in
+      let (button, buttonLabel) = slimButton("\(blocker.title)", color: app.palette.accent, id: "sitePreferences.adBlocker") { [weak self, env] in
         self?.dismiss?()
         env.extensions?.toggleExtensionPopup(blocker.id)
       }

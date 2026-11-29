@@ -147,9 +147,9 @@ final class AppleBrowserSignInTests: XCTestCase {
     // The page's colours come from the catalog: zero for the paper, the brand's P3 strokes for the spark.
     XCTAssertTrue(AppleReturnPage.finishing.contains("--paper:#FFFCFA;"))
     XCTAssertTrue(AppleReturnPage.finishing.contains("--paper:#15171E;"))
-    XCTAssertTrue(AppleReturnPage.finishing.contains("background:#FF9638;background:color(display-p3 1.000 0.588 0.220);"),
+    XCTAssertTrue(AppleReturnPage.finishing.contains("background:#F75C00;background:color(display-p3 0.969 0.361 0.000);"),
                   "mandarin, with an sRGB fallback first")
-    XCTAssertTrue(AppleReturnPage.finishing.contains("background:color(display-p3 0.573 0.447 1.000);"), "fig")
+    XCTAssertTrue(AppleReturnPage.finishing.contains("background:color(display-p3 0.612 0.420 1.000);"), "fig")
   }
 
   func testTheReturnPageLogoIsThePickedIconLightOrDarkWithTheMac() {

@@ -84,7 +84,7 @@ public extension LiveSyncRecords {
     }
   }
 
-  /// `local`: "Search from any app" left out (a dev copy's own, `CommandSettingsStore.searchFromAnyAppIsLocal`): a field
+  /// `local`: "Search from anywhere" left out (a dev copy's own, `CommandSettingsStore.searchFromAnyAppIsLocal`): a field
   /// a record doesn't carry is never sent, and the account's value stays as it is.
   nonisolated static func commandSettingsRecord(_ s: CommandSettings, local: Bool = false) -> LiveFields {
     var record: LiveFields = [
