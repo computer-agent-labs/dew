@@ -232,6 +232,25 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expectEqual(v.events.last, "exited", "leaving the view, the last area is exited")
       }
 
+      // An area made `.inVisibleRect` follows what of its view shows. A view that doesn't clip to its bounds (the default)
+      // under ancestors that don't either has the whole window as its `visibleRect`; its area still covers only the view.
+      s.test("pointer (background mode): a visible-rect area is entered over its view only, not elsewhere in the window") { ctx in
+        guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
+        let w = try await ctx.testWindow("visible-rect area")
+        let v = E2EHoverProbeView(frame: NSRect(x: 40, y: 500, width: 300, height: 48), inVisibleRect: true)
+        v.clipsToBounds = false
+        w.contentView?.addSubview(v)
+        try await ctx.waitUntil("the window is on the test desktop", timeout: 3) { w.alphaValue > 0 }
+        let inside = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        await E2EInput.hover(to: NSPoint(x: inside.x, y: 200), in: w)
+        await E2EInput.move(to: NSPoint(x: 700, y: 300), in: w)
+        ctx.expectEqual(v.events, [], "nothing while the pointer is elsewhere in the window (visibleRect \(v.visibleRect), bounds \(v.bounds))")
+        await E2EInput.move(to: inside, in: w)
+        ctx.expectEqual(v.events, ["entered"], "entered over the view")
+        await E2EInput.move(to: NSPoint(x: inside.x, y: 200), in: w)
+        ctx.expectEqual(v.events, ["entered", "exited"], "exited as the pointer leaves it")
+      }
+
       s.test("capture: own window pixels without Screen Recording", requires: [.captures]) { ctx in
         let w = try await ctx.testWindow("capture")
         let colors: [(NSColor, String)] = [(.systemRed, "red"), (NSColor(srgbRed: 0, green: 0.8, blue: 0, alpha: 1), "green"), (NSColor(srgbRed: 0, green: 0, blue: 1, alpha: 1), "blue")]
@@ -599,7 +618,11 @@ final class E2EHoverProbeView: NSView {
   private(set) var events: [String] = []
   private var area: NSTrackingArea?
 
-  override init(frame: NSRect) {
+  /// With `inVisibleRect` the area is AppKit's visible-rect kind (rect zero, `.inVisibleRect`), as the top bar's are.
+  private let inVisibleRect: Bool
+
+  init(frame: NSRect, inVisibleRect: Bool = false) {
+    self.inVisibleRect = inVisibleRect
     super.init(frame: frame)
     rebuildArea()
   }
@@ -608,7 +631,9 @@ final class E2EHoverProbeView: NSView {
   /// A new area in place of the old one.
   func rebuildArea() {
     if let area { removeTrackingArea(area) }
-    let new = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+    let new = inVisibleRect
+      ? NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      : NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
     addTrackingArea(new)
     area = new
   }

@@ -252,6 +252,11 @@ enum E2EVirtualPointer {
   }
   private static var appKitAppClasses: [ObjectIdentifier: Bool] = [:]
 
+  /// What of `view` shows, in its own coordinates: an `.inVisibleRect` area covers that. AppKit's `visibleRect` isn't kept
+  /// within the bounds of a view that doesn't clip to them (`clipsToBounds`, off by default): under ancestors that don't
+  /// clip either it's the whole window, and every such area would be under the pointer anywhere in it.
+  private static func visibleBounds(_ view: NSView) -> NSRect { view.visibleRect.intersection(view.bounds) }
+
   private static func collect(_ view: NSView, at point: NSPoint, in window: NSWindow, key: NSWindow?,
                               into areas: inout [ObjectIdentifier: (NSTrackingArea, NSView)]) {
     guard !view.isHidden else { return }
@@ -259,7 +264,7 @@ enum E2EVirtualPointer {
     for area in view.trackingAreas where area.owner != nil {
       if area.options.contains(.activeWhenFirstResponder), window.firstResponder !== view { continue }
       if area.options.contains(.activeInKeyWindow), window !== key { continue }
-      let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+      let rect = area.options.contains(.inVisibleRect) ? visibleBounds(view) : area.rect
       if view.convert(rect, to: nil).contains(point) { areas[ObjectIdentifier(area)] = (area, view) }
     }
     for sub in view.subviews { collect(sub, at: point, in: window, key: key, into: &areas) }
@@ -272,7 +277,7 @@ enum E2EVirtualPointer {
   /// views) isn't asked again on every move, which would remake its areas under the pointer.
   private static func askForAreas(_ view: NSView, at point: NSPoint) {
     guard !askedAtPointer.contains(view), !view.trackingAreas.contains(where: { $0.owner === view }), makesItsAreas(type(of: view)),
-          view.convert(view.visibleRect, to: nil).contains(point) else { return }
+          view.convert(visibleBounds(view), to: nil).contains(point) else { return }
     askedAtPointer.add(view)
     view.updateTrackingAreas()
   }
