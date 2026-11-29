@@ -540,16 +540,16 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
   }
 
-  /// More windows on one session (2026-10-23): ⌥⌘N / ⇧⌘W, rows in the command bar; ⌘N stays New Workspace.
+  /// More windows on one session: ⌘N / ⇧⌘W, rows in the command bar.
   func testNewAndCloseWindowRunOnTheContext() {
     env.run(.newWindow, keyboardShortcut: true)
     env.run(.closeWindow)
     XCTAssertEqual(context.log.suffix(2), ["openNewWindow", "closeWindow"])
     let rows = env.paletteCommands()
     XCTAssertEqual(rows.first { $0.id == .newWindow }?.row.title, "New window")
-    XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "option", "n"])
+    XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "n"])
     XCTAssertEqual(rows.first { $0.id == .closeWindow }?.row.title, "Close window")
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", [.command, .option])])
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command)])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .closeWindow), [Shortcut("w", [.command, .shift])])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .createWorkspace).first, Shortcut("w"))
   }
@@ -562,8 +562,8 @@ final class CommandRegistryTests: XCTestCase {
     env.shortcuts.setShortcuts([Shortcut("j", .command)], for: .lazySearchCommands)
     XCTAssertEqual(commandsMenu().shortcut, Shortcut("j", .command))
     let file = env.menuBarModel().menus.first { $0.title == "File" }!
-    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no New/Save/Close on ⌘N / ⌘S / ⌘W")
-    XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", [.command, .option]))
+    XCTAssertEqual(file.items.map(\.title), ["New Window", "New Private Window", "Close Window", "", "Print"], "no Save/Close on ⌘S / ⌘W")
+    XCTAssertEqual(file.items.first?.shortcut, Shortcut("n", .command))
     XCTAssertNil(file.items[1].shortcut, "Modern keeps ⇧⌘N for New Private Workspace")
     XCTAssertEqual(file.items[2].shortcut, Shortcut("w", [.command, .shift]))
     env.setMappingMode(.classic)

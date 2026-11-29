@@ -4,10 +4,11 @@
 import AppKit
 import DewCore
 
-/// Closing a browser window frees its workspace's pages. ⌥⌘N and ⇧⌘W are real key presses; a window's workspace and the
-/// pages warmed in it are setup. On a private copy of a real profile (`scripts/run-e2e.sh --profile`) the windows show
-/// its four largest workspaces and warm its own pages; elsewhere they show fixture workspaces. Results hold counts,
-/// sizes and timings only.
+/// Closing a browser window frees its workspace's pages when no other window is on that workspace, and leaves no
+/// page process behind. ⌘N and ⇧⌘W
+/// are real key presses; a window's workspace and the pages warmed in it are setup. On a private copy of a real profile
+/// (`scripts/run-e2e.sh --profile`) the windows show its four largest workspaces and warm its own pages; elsewhere they
+/// show fixture workspaces. Results hold counts, sizes and timings only.
 extension UISuites {
   func addClosedWindowMemoryTests(_ s: E2ESuite) {
     s.test("windows: closing 3 of 4 windows frees their workspaces' pages after a few seconds, their renderers exit, and what's typed in or in a mini-window stays; a page playing sound stops with its window",
@@ -118,7 +119,7 @@ enum ClosedWindowMemory {
     workspace.tabs.filter { !$0.isNewPage && !$0.displayInSideView && !$0.liveState.pendingDeletion && $0.url != nil }
   }
 
-  /// Opens 4 windows (real ⌥⌘N) on 4 workspaces with warmed pages; windows 2–4 get a page playing sound
+  /// Opens 4 windows (real ⌘N) on 4 workspaces with warmed pages; windows 2–4 get a page playing sound
   /// (freed: it stops with its window) and protected pages (typed in, in a mini-window); closes windows 4, 3, 2 with real ⇧⌘W and samples at `settle` seconds. `expectFreed`: the
   /// closed windows' pages must be gone by 15 s (the change; false only measures).
   static func run(_ ctx: E2EContext, settle: [Double], expectFreed: Bool = true) async throws {
@@ -163,8 +164,8 @@ enum ClosedWindowMemory {
       } else {
         let front = try ctx.unwrap(states.last?.window, "front window")
         try await ctx.env.ensureForeground(front)
-        await E2EInput.press("n", modifiers: [.command, .option], in: front)
-        try await ctx.waitUntil("⌥⌘N opens window \(i + 1)", timeout: 6) { windows.open.count == i + 1 && windows.active !== states.last }
+        await E2EInput.press("n", modifiers: .command, in: front)
+        try await ctx.waitUntil("⌘N opens window \(i + 1)", timeout: 6) { windows.open.count == i + 1 && windows.active !== states.last }
         state = try ctx.unwrap(windows.active, "window \(i + 1)")
         states.append(state)
         if let env = app.commandSystem?.env, env.modals.modal != nil { env.modals.dismiss() }
@@ -515,7 +516,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
 
   override func suites() -> [E2ESuite] {
     [E2ESuite("walkthrough-closed-windows", explicitOnly: true) { s in
-      s.summary = "4 windows by ⌥⌘N and tile clicks, a YouTube video (stops with its window), a mini-window, 3 windows closed by ⇧⌘W, a freed page opened again."
+      s.summary = "4 windows by ⌘N and tile clicks, a YouTube video (stops with its window), a mini-window, 3 windows closed by ⇧⌘W, a freed page opened again."
       s.test("4 windows, a video, a mini-window, 3 closed, a freed page reopened", timeout: 400,
              requires: [.shellDriver, .foreground, .realEngine]) { ctx in
         try await Self.walk(ctx)
@@ -586,12 +587,12 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
     ctx.capture(w, "01 window 1")
 
     var secondPage: BrowserTab?
-    // 2.–4. ⌥⌘N three times; each new window goes to its workspace by a click on the tile.
+    // 2.–4. ⌘N three times; each new window goes to its workspace by a click on the tile.
     for i in 1..<4 {
       let front = try ctx.unwrap(states.last?.window, "front window")
       try await ctx.env.ensureForeground(front)
-      await E2EInput.press("n", modifiers: [.command, .option], in: front)
-      try await ctx.waitUntil("⌥⌘N opens window \(i + 1)", timeout: 6) { windows.open.count == i + 1 && windows.active !== states.last }
+      await E2EInput.press("n", modifiers: .command, in: front)
+      try await ctx.waitUntil("⌘N opens window \(i + 1)", timeout: 6) { windows.open.count == i + 1 && windows.active !== states.last }
       let state = try ctx.unwrap(windows.active, "window \(i + 1)")
       states.append(state)
       let window = try ctx.unwrap(state.window, "window \(i + 1)")

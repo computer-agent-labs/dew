@@ -178,7 +178,8 @@ extension BrowserActions {
     case "Separated": "Separate Pages"
     default: "Move Page"
     }
-    fx.registerUndo(title: title, menuName: menuName, stack: false, undo: { [weak self] in
+    // The workspace's whole page list (order, sections, parents, folders, panes) as it was.
+    fx.registerUndo(title: title, menuName: menuName, stack: false, scope: .orderOf([snapshot.workspace]), undo: { [weak self] in
       guard let self else { return }
       self.mutingUndo { snapshot.restore(using: self) }
     }, cleanup: nil)

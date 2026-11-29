@@ -203,7 +203,7 @@ public protocol CommandContext: AnyObject {
   func openInMiniWindow(_ url: URL)
   /// An open page picked in ⌥⌘N's bar: shown in a mini-window (popped out), not copied.
   func openInMiniWindow(tabID: UUID)
-  /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row).
+  /// ⌥⌘N's bar, floating alone (`searchFromAnyApp` run from inside Dew: its command-bar row, or its keys over a mini-window).
   func showQuickSearch()
 
   // MARK: - Applets (pages pinned above every shared-profile workspace's pages)

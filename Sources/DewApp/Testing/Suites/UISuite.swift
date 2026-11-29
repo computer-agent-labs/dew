@@ -750,8 +750,8 @@ final class UISuites: E2ESuiteProvider {
           let id = t.order[0]
           await d.e2eSelectWorkspace(id: stay.ws)
           try await ctx.env.ensureForeground(w)
-          await E2EInput.press("n", modifiers: [.command, .option], in: w)
-          try await ctx.waitUntil("\(round): ⌥⌘N opens a second window, the active one", timeout: 4) {
+          await E2EInput.press("n", modifiers: .command, in: w)
+          try await ctx.waitUntil("\(round): ⌘N opens a second window, the active one", timeout: 4) {
             windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
           }
           let second = try ctx.unwrap(windows.active, "second window's state")
@@ -793,8 +793,8 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.env.ensureForeground(w)
         try await ctx.waitUntil("the first window shows its page", timeout: 10) { ctx.isDisplayed(d, w, id1) }
         let b1 = try await ctx.readyBrowser(d, w, id1, fixtureReady: false)
-        await E2EInput.press("n", modifiers: [.command, .option], in: w)
-        try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+        await E2EInput.press("n", modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘N opens a second window, the active one", timeout: 4) {
           windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
         }
         let second = try ctx.unwrap(windows.active, "second window's state")

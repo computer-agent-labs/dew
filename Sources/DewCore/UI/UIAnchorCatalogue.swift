@@ -123,7 +123,7 @@ extension UIAnchors {
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
     "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Classic shortcut style"),
-    "search-from-any-app": SettingPlace("Search from any app", .shortcuts),
+    "search-from-any-app": SettingPlace("Search from anywhere", .shortcuts),
     "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
     "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),
     "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),

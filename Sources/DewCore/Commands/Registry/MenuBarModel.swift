@@ -124,8 +124,8 @@ public extension MenuBarModel {
 
 public extension CommandEnvironment {
   /// Current menu bar. Text-editing groups (Undo/Redo, Cut/Copy/Paste, Find, Spelling…) are `system` placeholders the
-  /// app expands with the standard AppKit items. File has New Window (⌥⌘N) and Close Window (⇧⌘W) but no New/Save/Close
-  /// on ⌘N / ⌘S / ⌘W (⌘W is done with the page, never closing a window; ⌘N a new workspace).
+  /// app expands with the standard AppKit items. File has New Window (⌘N) and Close Window (⇧⌘W) but no Save/Close on
+  /// ⌘S / ⌘W (⌘W is done with the page, never closing a window).
   func menuBarModel() -> MenuBarModel {
     func commandItem(_ id: CommandID, _ title: String, handledByPipeline: Bool = false) -> MenuBarModel.Item {
       MenuBarModel.Item(id: id.rawValue, title: title, kind: .command(id), shortcut: shortcuts.displayShortcut(for: id), handledByPipeline: handledByPipeline)
@@ -200,7 +200,7 @@ public extension CommandEnvironment {
   /// commands: then the item has none, so their command runs, also while a page's field is typed in (where the menu is
   /// asked first). Menu keys follow remaps.
   func standardMenuKey(_ key: Shortcut) -> Shortcut? {
-    let taken = shortcuts.standardMapping.entries.contains { !DefaultShortcuts.systemWide.contains($0.id) && $0.shortcuts.contains(key) }
+    let taken = shortcuts.standardMapping.entries.contains { $0.shortcuts.contains(key) }
     return taken ? nil : key
   }
 }

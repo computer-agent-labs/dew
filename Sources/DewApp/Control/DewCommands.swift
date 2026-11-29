@@ -1472,10 +1472,10 @@ extension DewCommands {
         throw Failure("\(id.rawValue)'s shortcut is fixed (Settings › Shortcuts can't change it either)")
       }
       let given = try keys(Array(rest.dropFirst()))
-      // Keys a command could never run on (⌘Q: `ShortcutStore.refusal`), as Settings › Shortcuts refuses them. Removing
-      // them (one saved before) still works.
-      if verb != "remove", let refusal = given.lazy.compactMap(env.shortcuts.refusal).first {
-        throw Failure("\(refusal) A command on those keys never runs (Settings › Shortcuts refuses them too).")
+      // Keys a command could never run on (⌘Q: `ShortcutStore.refusal`), or Search from anywhere can't take from other
+      // apps, as Settings › Shortcuts refuses them. Removing them (one saved before) still works.
+      if verb != "remove", let refusal = given.lazy.compactMap({ env.shortcuts.refusal($0, for: id) }).first {
+        throw Failure("\(refusal) Settings › Shortcuts refuses those keys too.")
       }
       var current = env.shortcuts.shortcuts(for: id)
       switch verb {

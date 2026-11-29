@@ -113,7 +113,7 @@ final class LiveCommandSettingsRecordsTests: XCTestCase {
     XCTAssertEqual(round, saved)
   }
 
-  /// A dev copy's "Search from any app" (it starts off) is its own: its start isn't the person's
+  /// A dev copy's "Search from anywhere" (it starts off) is its own: its start isn't the person's
   /// change, and live sync neither sends it nor takes the account's (which would turn the copy's hot key back on, or turn
   /// it off on the account's other Macs). Someone's own app still syncs it.
   func testADevCopysSearchFromAnyAppStaysOutOfSync() {

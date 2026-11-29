@@ -212,6 +212,18 @@ class SelectorTests(unittest.TestCase):
         self.write("Sources/DewApp/Sidebar/SidebarView.swift", "struct SidebarView { var x = 1 }\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
 
+    def test_an_appkit_app_change_runs_only_the_source_scans_and_its_build_files_nothing(self):
+        self.write("Sources/DewTwin/Shell/TwinShell.swift", "final class TwinShell { var x = 1 }\n")
+        self.write("Sources/DewTwinCore/TwinCore.swift", "enum TwinCore { static let y = 2 }\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", SCANS))
+        self.base = self.git("rev-parse", "HEAD").strip()
+        for path in ("twin.yml", "Config/Twin.xcconfig", "Config/twin-main-ledger.txt", "Config/twin-waiting.txt"):
+            self.write(path, "# more\n")
+        self.assertEqual(self.run_selector()[:2], ("SOME", set()))
+        self.base = self.git("rev-parse", "HEAD").strip()
+        self.write("Config/Dew.xcconfig", "// more\n")
+        self.assertEqual(self.run_selector()[0], "ALL", "today's app's own build settings still run everything")
+
     def test_an_app_resource_runs_nothing_and_a_help_page_runs_its_readers(self):
         self.write("Sources/DewApp/Resources/AppIcon.png", "png2\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))

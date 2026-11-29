@@ -58,7 +58,7 @@ final class TwinMiniWindowRoot: NSView {
   /// over the glass).
   private let outline = TwinStillLayer()
   private var tip: TwinMiniWindowTip?
-  /// The Search from any app strip (⌥⌘N) at the window's bottom left (it never times out).
+  /// The Search from anywhere strip (⌥⌘N) at the window's bottom left (it never times out).
   private var searchTip: TwinSidebarTipCard?
   /// ⌘F: over the top of the page, as in a pane.
   private var findBar: TwinFindBar?
@@ -331,7 +331,7 @@ final class TwinMiniWindowRoot: NSView {
   }
 
   /// The first link from another app: under the header's right end, pointing at its ways out. Else, on a later one, the
-  /// Search from any app strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
+  /// Search from anywhere strip (`SidebarTipCardView` at the bottom left). Both only while the window is on screen and
   /// nothing covers its page (`MiniWindowController.canShowOverlayTip`, the rule `HintSystem` arbitrates with).
   private func updateTip(question: Bool) {
     let state = self.state

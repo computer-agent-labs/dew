@@ -5,8 +5,8 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// More browser windows on one session: after the window showing workspace B is closed, back in the first window
-/// workspace B has all its work, every change made in the other window. ⌥⌘N, D and ⇧⌘W are
+/// More browser windows on one session: with the window showing workspace B closed, the first window's workspace B
+/// has all the changes made in the other window. ⌘N, D and ⇧⌘W are
 /// real key presses in the window they are meant for; switching a window's workspace is setup (the action a tile runs).
 extension UISuites {
   func addWindowsTests(_ s: E2ESuite) {
@@ -45,10 +45,10 @@ extension UISuites {
       await d.e2eSelectWorkspace(id: a.ws)
       _ = try await ctx.readyBrowser(d, w, a["a"])
 
-      // ⌥⌘N: a second window, in front and active.
+      // ⌘N: a second window, in front and active.
       try await ctx.env.ensureForeground(w)
-      await E2EInput.press("n", modifiers: [.command, .option], in: w)
-      try await ctx.waitUntil("⌥⌘N opens a second window, the active one", timeout: 4) {
+      await E2EInput.press("n", modifiers: .command, in: w)
+      try await ctx.waitUntil("⌘N opens a second window, the active one", timeout: 4) {
         windows.open.count == 2 && windows.active !== first && windows.active?.window?.isKeyWindow == true
       }
       let second = try ctx.unwrap(windows.active, "second window's state")

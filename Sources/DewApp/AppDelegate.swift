@@ -712,7 +712,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if !deferChromeForRestoredTab && !deferMainWindowForExternalLink {
         installCommandsOnce()
       }
-      // A dev copy starts with "Search from any app" off, on with `--search-from-any-app`; Settings › Shortcuts turns it
+      // A dev copy starts with "Search from anywhere" off, on with `--search-from-any-app`; Settings › Shortcuts turns it
       // on for the run. Each start, so a profile that saved it on starts off too.
       if options.isDevOrTestLaunch, QuickSearchHotKey.isEnabled { commands.env.settings.startSearchFromAnyApp(on: options.searchFromAnyApp) }
       if firstLaunch, QuickSearchHotKey.isEnabled {
@@ -2267,7 +2267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// ⌥⌘N from another app: Lazy Search floating over it (`QuickSearchPanel`). `personAsked`: the hot key's press (the
   /// command's run takes the keyboard only as `PanelKeyboard` says).
   func showQuickSearch(personAsked: Bool = false) {
-    // Run from the command bar inside Dew too ("Search from any app").
+    // Run from the command bar inside Dew too ("Search from anywhere").
     guard let app = appState, !app.requiresSignIn, let commands = commandSystem else { return }
     // (Its system-wide key never passes the command runner: Tips hear of it here.)
     app.actions.hints.signal(.searchedFromAnyApp)
