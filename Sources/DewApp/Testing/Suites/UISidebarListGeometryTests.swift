@@ -332,7 +332,8 @@ extension UISuites {
       let parent = try ctx.unwrap(t.order[safeIndex: 9], "the tenth page")
       // Through the first one's row pass (its rows sliding, animations on), where the page in front is drawn, read from its
       // row's layer as it's presented every few ms: it holds still (the list's follow scroll plays as a slide with the
-      // rows', `followInPass`). With `DEW_SIDEBAR_SWITCH_OFF=followslide` the list scrolls after the pass, as before.
+      // rows', `followInPass`). Scrolled after the pass instead (an earlier version of this change), the tenth page jumped
+      // 140 → 100 pt in one frame.
       let animations = app.preferences.enableAnimations
       app.preferences.enableAnimations = true
       @MainActor func drawnTop(_ page: BrowserTab? = nil) -> CGFloat? {

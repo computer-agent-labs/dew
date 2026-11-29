@@ -688,9 +688,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// here, so the slides start where each row was drawn, the scroll in them (`animateRowLayers(scrolledBy:)`). A page
   /// opened above the page in front then holds the page in front still and lifts the rows above it; scrolled after the
   /// slides were set, the rows the pass slid jumped up and slid back down. How far the list moved, 0 when it stays.
-  /// `DEW_SIDEBAR_SWITCH_OFF=followslide`: it scrolls after the pass, as before.
   private func followInPass(_ table: NSTableView) -> CGFloat {
-    guard !SidebarSwitchFixes.off.contains("followslide"), let (target, y) = followTarget(), target === table,
+    guard let (target, y) = followTarget(), target === table,
           let clip = table.enclosingScrollView?.contentView else { return 0 }
     SidebarCellCounters.frontFollows += 1
     let before = clip.bounds.minY
@@ -2036,8 +2035,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Draws `row`'s `layer` `dy` points from its place, then slides it there (the rows' 0.1 s ease-in-out).
   private func slide(_ row: SidebarRow, _ layer: CALayer, from dy: CGFloat) {
-    // A Tidy glide still under way gives way entirely, its dim and raise too (`animateRowLayers`).
+    // A Tidy glide still under way gives way entirely, its dim and raise and its scroll too (`animateRowLayers`).
     layer.removeAnimation(forKey: "dew.slide")
+    layer.removeAnimation(forKey: "dew.scroll")
     layer.removeAnimation(forKey: "dew.dim")
     layer.zPosition = 0
     guard abs(dy) > 0.5 else { return }
@@ -2233,10 +2233,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let glideTiming = CAMediaTimingFunction(controlPoints: 0.25, 0.85, 0.3, 1)
     var glideOrder = 0
     var raised: [CALayer] = []
+    // `scrolledBy`: the list scrolled in this pass (`followInPass`), every row in view starting where it was drawn: a row
+    // the pass didn't move slides that far too. In a plain pass the scroll is in each row's one slide; in Tidy's glide it
+    // is a slide of its own on every row (`dew.scroll`, the glide's length and curve, at once), so the glide's stagger,
+    // raise and dim go by each row's own move alone.
+    let scrolled = abs(scrolledBy) > 0.5
     for i in visible.location..<min(visible.location + visible.length, newRows.count) {
-      // `scrolledBy`: the list scrolled in this pass (`followInPass`), every row in view starting where it was drawn:
-      // a row the pass didn't move slides that far too.
-      let scrolled = abs(scrolledBy) > 0.5
       if let only, !only.contains(i), !scrolled { continue }
       let isNew = inserted.contains(i)
       guard let rowView = table.rowView(atRow: i, makeIfNecessary: isNew || scrolled) else { continue }
@@ -2244,13 +2246,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard let layer = rowView.layer else { continue }
       let origin = origins[newRows[i].id] ?? (scrolled && !isNew ? rowView.frame.minY : nil)
       if let oldY = origin {
-        let dy: CGFloat = (smoothLockDrop && i == actionsHeightRow && actionsOldBottom != nil)
+        let moved: CGFloat = (smoothLockDrop && i == actionsHeightRow && actionsOldBottom != nil)
           ? (actionsOldBottom! - rowView.frame.maxY)
-          : (oldY - rowView.frame.minY + scrolledBy)
-        // A glide still under way (an Undo right after Tidy) gives way entirely, its dim and raise too.
+          : (oldY - rowView.frame.minY)
+        let dy = glide ? moved : moved + scrolledBy
+        // A glide still under way (an Undo right after Tidy) gives way entirely, its dim and raise and its scroll too.
         layer.removeAnimation(forKey: "dew.slide")
         layer.removeAnimation(forKey: "dew.dim")
+        layer.removeAnimation(forKey: "dew.scroll")
         layer.zPosition = 0
+        if glide, scrolled {
+          let scroll = CABasicAnimation(keyPath: "position")
+          scroll.isAdditive = true
+          scroll.fromValue = NSValue(point: NSPoint(x: 0, y: scrolledBy))
+          scroll.toValue = NSValue(point: .zero)
+          scroll.duration = Motion.duration(Self.glideDuration)
+          scroll.timingFunction = glideTiming
+          layer.add(scroll, forKey: "dew.scroll")
+        }
         guard abs(dy) > 0.5 else { continue }
         let slide = CABasicAnimation(keyPath: "position")
         slide.isAdditive = true
@@ -2283,6 +2296,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         lastSlides[newRows[i].id] = dy
       } else if isNew {
         layer.removeAnimation(forKey: "dew.slide")
+        layer.removeAnimation(forKey: "dew.scroll")
         layer.removeAnimation(forKey: "dew.fade")
         if smoothLockDrop, case .lockDropArea = newRows[i].kind,
            let cell = table.view(atColumn: 0, row: i, makeIfNecessary: true) {
