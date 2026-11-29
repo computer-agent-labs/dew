@@ -573,14 +573,11 @@ final class NeedsYou {
     }
   }
 
-  /// The pages `tabIDs` left the screen (another page or workspace shown, the close light): in each page's own list
-  /// (`PageCards`), a running job's page's held kinds go back to the list unanswered, and its other page questions
-  /// are answered as a click beside them.
-  func pagesLeft(_ tabIDs: Set<UUID>) {
+  /// The pages `tabIDs` left the screen (another page or workspace shown, the close light): their own cards stay with
+  /// them (`PageCards`), but a running job's page's held kinds go back to the list unanswered.
+  func holdQuestions(ofPages tabIDs: Set<UUID>) {
     for tabID in tabIDs {
-      guard let list = PageCards.existingPresenter(for: tabID) else { continue }
-      holdQuestions(of: [tabID], from: list)
-      list.dismissQuestions(of: [tabID])
+      if let list = PageCards.existingPresenter(for: tabID) { holdQuestions(of: [tabID], from: list) }
     }
   }
 

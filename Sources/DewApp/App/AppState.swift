@@ -459,9 +459,9 @@ final class AppState {
     guard var hold = presentationHold, let ws = currentWorkspace else { return }
     let here = Set([ws.primaryTab, ws.secondaryTab].compactMap { $0?.id })
     let left = hold.landed.union([displayedPrimaryTab, displayedSecondaryTab].compactMap { $0?.id }).subtracting(here)
-    // A running job's page's held kind goes back to the needs-you list unanswered; its other questions
-    // are answered as at a pane leave (`NeedsYou.pagesLeft`).
-    services.needsYou.pagesLeft(left)
+    // A running job's page's held kind goes back to the needs-you list unanswered; the page's other cards
+    // stay with it (`PageCards`).
+    services.needsYou.holdQuestions(ofPages: left)
     hold.landed.formUnion(here)
     hold.cover = holdCover()
     if hold != presentationHold { presentationHold = hold }
@@ -571,11 +571,10 @@ final class AppState {
         if !left.isEmpty { self.releaseKeysFromPagesLeftBehind() }
         if hadPrimaryBrowser { self.attachPrimaryBrowserImmediately?(primary) }
       }
-      // A page's cards (its pop-up, its alerts) go and come back with it, wherever it shows (`PageCards`): nothing to
-      // move here, and its page's hover was set with them. A question a page asked (a site permission) doesn't stay for
-      // the page or workspace gone to from the sidebar; a running job's page's held kind goes back to the needs-you
-      // list unanswered instead.
-      if !left.isEmpty { self.services.needsYou.pagesLeft(left) }
+      // A page's cards (its pop-up, its questions, its alerts) go and come back with it, wherever it shows (`PageCards`):
+      // nothing to move here, and its page's hover was set with them. A running job's page's held kind goes back to the
+      // needs-you list unanswered.
+      if !left.isEmpty { self.services.needsYou.holdQuestions(ofPages: left) }
       // A held question whose page shows now moves into this window; a chat's ask whose chat shows now goes (`NeedsYou`).
       self.services.needsYou.panesChanged()
       if engineAfterCommit, Self.defersEngineUntilCommitted {

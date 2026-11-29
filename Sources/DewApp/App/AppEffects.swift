@@ -237,7 +237,7 @@ final class ModalPresenter {
   /// by a page with no pop-up of its up (a pop-up's questions are its opener's: they stay with the pop-up): it goes with
   /// the document that asked (`endPageQuestions()`), and a running job's page's goes back to the needs-you list when the
   /// page leaves the screen (`NeedsYou.holdQuestions(of:from:)`). Opening another app is one too: a card left
-  /// up after its page navigated, closed or left the screen would open the app the old page asked for.
+  /// up after its page navigated or closed would open the app the old page asked for.
   func isPageQuestion(_ modal: Modal) -> Bool {
     switch modal {
     case .permission, .mediaCapture, .externalProtocol, .deviceChooser, .fileAccess, .passkey: break
@@ -247,18 +247,9 @@ final class ModalPresenter {
     return !all.contains { if case .popup(_, let source) = $0 { return source == asker } else { return false } }
   }
 
-  /// The page questions (`isPageQuestion`) of these pages (they left the screen: another page or workspace was gone
-  /// to), answered as a click beside them is.
-  func dismissQuestions(of tabIDs: Set<UUID>) {
-    let gone = all.filter { modal in isPageQuestion(modal) && askers[modal.id].map(tabIDs.contains) == true }
-    guard !gone.isEmpty else { return }
-    all.removeAll { modal in gone.contains { $0.id == modal.id } }
-    prune()
-    gone.forEach(Self.answerDefault)
-  }
-
   /// The page's site questions (`isPageQuestion`) go with the document that asked (a reload, a link, its browser closed):
-  /// Chromium no longer waits on them, and a card left up answered nothing. Answered as a click beside them is.
+  /// Chromium no longer waits on them, and a card left up answered nothing. Answered as a click beside them is. A page
+  /// that only left the screen keeps them, unanswered, shown again with it (`PageCards`).
   func endPageQuestions() {
     let gone = all.filter(isPageQuestion)
     guard !gone.isEmpty else { return }

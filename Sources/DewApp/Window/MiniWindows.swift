@@ -745,9 +745,9 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
         ModalPresenter.answerDefault(modal)
       }
     }
-    // Back to its workspace unseen (the close light): its page questions are handled as at a pane leave: a
-    // running job's held kinds go back to the needs-you list, the rest are answered as a click beside them.
-    if promptsHandOff != nil, !handOffShowsPage, let id = tab?.id { app.services.needsYou.pagesLeft([id]) }
+    // Back to its workspace unseen (the close light): its page's cards wait with it (`PageCards`), but a running job's
+    // page's held kinds go back to the needs-you list, as at a pane leave.
+    if promptsHandOff != nil, !handOffShowsPage, let id = tab?.id { app.services.needsYou.holdQuestions(ofPages: [id]) }
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
