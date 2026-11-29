@@ -568,7 +568,8 @@ final class TwinPromptCard: NSView {
     private var paletteObservation: TwinObservation?
     /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
     var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
-    /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
+    /// Off (`.disabled`): the arrow instead of the pointing hand, and no action (`press`); how it looks then is its
+    /// owner's.
     var isEnabled = true {
       didSet {
         guard isEnabled != oldValue else { return }
@@ -811,18 +812,24 @@ final class TwinPromptCard: NSView {
     // The first click in a window that isn't key presses it, as on today's card (an NSHostingView's button).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // Pointer action: none — a button
-    override func mouseDown(with event: NSEvent) { setPressed(true) }
+    override func mouseDown(with event: NSEvent) { if isEnabled { setPressed(true) } }
     // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
       // A press whose button was hidden meanwhile (its card pushed behind "+N more") acts on nothing.
       guard window != nil, TwinAccessibility.isDrawn(self) else { return }
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { spec.action() }
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { _ = press() }
     }
 
-    /// VoiceOver's press (AXPress) runs its action, as a click does; not while it's off (`.disabled`).
+    /// VoiceOver's press (AXPress) runs its action, as a click does.
     override func accessibilityPerformPress() -> Bool {
-      guard isEnabled, window != nil, TwinAccessibility.isDrawn(self) else { return false }
+      guard window != nil, TwinAccessibility.isDrawn(self) else { return false }
+      return press()
+    }
+
+    /// Its action, never while it's off (dimmed, as today's `.disabled`): a click's and VoiceOver's press's one way in.
+    private func press() -> Bool {
+      guard isEnabled else { return false }
       spec.action()
       return true
     }
