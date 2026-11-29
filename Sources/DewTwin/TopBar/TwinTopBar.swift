@@ -870,7 +870,12 @@ final class TwinTopBar: NSView {
     let onRight = geometry.input.sidebarOnRight
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
     let inline = onRight && rightColumnWidth == nil
+    let homeBefore = buttonsHome
     moveSidebarButtons(to: !onRight ? .left : inline ? .inline : .sidebar)
+    // Back from the band beside the page (a right sidebar shown again): they slide to the column's head, so the segment
+    // they land in is there at once. Fading in from clear, it hid them on the way: the toggle and Lazy Search went from
+    // the band and came back in the sidebar a frame or two later.
+    let buttonsSlideHome = homeBefore == .inline && buttonsHome == .sidebar
     sidebarToggle.symbol = onRight ? "sidebar.right" : "sidebar.left"
     let showsLeft = geometry.showsTopBarLeftSegment && !(onRight && s.fullScreen)
     let covered = geometry.sidebarPanelShown && !onRight
@@ -956,7 +961,8 @@ final class TwinTopBar: NSView {
       _ = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: minX + Metrics.appMargin,
                                        maxX: bounds.width - Self.stoplightsInset, rowTop: rowTop, packed: false, put: put)
     }
-    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil, animation: motion)
+    sidebarFade.show(sidebarSegment, geometry.showsTopBarSidebarSegment && rightColumnWidth != nil,
+                     animation: buttonsSlideHome ? nil : motion)
     // The page's row and the right-hand buttons: wiped from the top as they come and go (`TopBarWipe`). Leaving, they keep
     // their last layout under the wipe.
     let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)

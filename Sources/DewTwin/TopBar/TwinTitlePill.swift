@@ -213,6 +213,9 @@ final class TwinTitlePill: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     titleGroup.wantsLayer = true
+    // What's in it shows only inside it: its width moves on the shell's curve, so the words are cut where it is on each
+    // frame, not drawn past it over the buttons after it (`layout`'s title).
+    titleGroup.layer?.masksToBounds = true
     title.font = NSFont.systemFont(ofSize: 13, weight: .medium)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
@@ -941,6 +944,10 @@ final class TwinTitlePill: NSView {
 
   /// A label's inset before and after its words (NSTextField's cell): SwiftUI's `Text` has none.
   static let textInset: CGFloat = 2
+  /// The title's ellipsis at 13 pt medium: less room than this shows no words.
+  static let ellipsisWidth = ceil(("…" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+  /// Until when (system uptime) a narrowing title keeps its wider label (`layout`).
+  private var titleHeldUntil: TimeInterval = 0
 
   /// Moved without a new size, its glyphs and favicon snap to the pixels again (`TwinPixelSnap`).
   override func setFrameOrigin(_ newOrigin: NSPoint) {
@@ -1201,7 +1208,7 @@ final class TwinTitlePill: NSView {
     }
     // The favicon and the words only: the workspace crumb stays (today's `if !titleInThreadHeader` round the two).
     if favicon.isHidden != s.titleInThreadHeader { favicon.isHidden = s.titleInThreadHeader }
-    if title.isHidden != s.titleInThreadHeader { title.isHidden = s.titleInThreadHeader }
+    // (The label's own: with its room, below.)
     // Carried off by its title, the favicon and the words leave the bar (today's `.opacity(… ? 0 : 1)` under
     // `.animationWrapper(.fastSnap, …)` on the favicon-and-title stack; the workspace crumb stays).
     if shownAddressDragged != s.addressDragged {
@@ -1277,8 +1284,29 @@ final class TwinTitlePill: NSView {
     let textHeight = measuredTitle?.height ?? 0
     // The label's frame takes its inset back on each side, so its words start 4 pt after the favicon, as today's.
     // A point more than the words need, so a width rounded under them never cuts the last letter off.
-    put(title, CGRect(x: shownCrumb + 19 - Self.textInset, y: (height - textHeight) / 2,
-                      width: max(0, groupWidth - shownCrumb - 19) + 2 * Self.textInset + 1, height: textHeight))
+    let wordsRoom = max(0, groupWidth - shownCrumb - 19)
+    var label = CGRect(x: shownCrumb + 19 - Self.textInset, y: (height - textHeight) / 2,
+                       width: wordsRoom + 2 * Self.textInset + 1, height: textHeight)
+    // Narrower on the shell's curve (a right sidebar hidden, its buttons coming onto this band): the words keep the
+    // width they had until the move is over, cut by the group's edge as it closes in, then truncate to the new one.
+    // Truncated at once, the title went to its favicon on the move's first frame.
+    let now = ProcessInfo.processInfo.systemUptime
+    if let motion = layoutMotion, title.frame.width > label.width {
+      titleHeldUntil = now + motion.duration
+      let token = titleHeldUntil
+      DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration + 0.02) { [weak self] in
+        guard let self, self.titleHeldUntil == token else { return }
+        self.needsLayout = true
+      }
+    } else if layoutMotion != nil {
+      titleHeldUntil = 0
+    }
+    if now < titleHeldUntil { label.size.width = max(label.width, title.frame.width) }
+    put(title, label)
+    // No room for even an ellipsis: no words (today's `Text` draws nothing there); the label drew a sliver of its
+    // truncation, a stroke after the favicon.
+    let squeezedOut = now >= titleHeldUntil && wordsRoom < Self.ellipsisWidth
+    if title.isHidden != (s.titleInThreadHeader || squeezedOut) { title.isHidden = s.titleInThreadHeader || squeezedOut }
     // The words as today's `Text` is drawn inside `pressShrink` at rest: its own layer, in the primary at the text's
     // opacity, scaled 0.9999 about the favicon-and-title stack's centre (measured: 0 px for three titles, light;
     // the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as before.
