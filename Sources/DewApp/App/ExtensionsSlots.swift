@@ -22,11 +22,23 @@ struct ExtensionsSideSlot: View {
 
   var body: some View {
     if let extensions = app.extensions {
-      // The popup docked, or just gone back to its icon while the panel slides shut (`ExtensionsSystem.leavingSide`).
-      if showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil) {
-        extensions.sidePopupView()
-      } else {
-        extensions.managerView()
+      // The popup docked, or just gone back to its icon while the panel slides shut (`ExtensionsSystem.leavingSide`), or
+      // going after its ‹ Back (`ExtensionsSystem.backClosing`): then the Extensions list shows over it, the same list
+      // the Extensions slot shows, and the popup stays as it was (the same view, its page in it) at opacity 0, taking no
+      // clicks and out of VoiceOver's tree, until a commit holds the list and its page closes (`SidePopupBackClose`).
+      let closing = showsPopup && extensions.backClosing != nil
+      let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil || closing)
+      ZStack {
+        if popup {
+          extensions.sidePopupView()
+            .opacity(closing ? 0 : 1)
+            .allowsHitTesting(!closing)
+            .accessibilityHidden(closing)
+        }
+        if !popup || closing {
+          extensions.managerView()
+            .onAppear { if closing { extensions.backListJoined() } }
+        }
       }
     } else {
       VStack(spacing: 8) {

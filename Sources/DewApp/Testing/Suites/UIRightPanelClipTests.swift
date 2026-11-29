@@ -13,6 +13,9 @@ private final class Log {
   var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
 }
 
+/// What the committed frames showed after a docked popup's ‹ Back (the Back rounds' run-loop observer).
+private final class BackCommittedFrames { var empty = 0, neither = 0; var neitherAt: String? }
+
 /// ⌘→ (`toggleRightPanel`, the split screen / right sidebar): the main card's top bar and page once slid under the
 /// right panel while it opened (the panel appeared at its end place and faded in over them, glass or a side page) and
 /// while it closed (it faded out in place as the main card grew under it). The panel slides beside the main card: its
@@ -562,6 +565,74 @@ extension UISuites {
       }
       ctx.expect(popupChanged.isEmpty, "⌘→ over a docked popup: the card slides out as the popup, its page in it",
                  popupChanged.joined(separator: "; "))
+      // The popup's own ‹ Back (`closePopup(returnToManager:)`, what the button runs): straight to the Extensions list in
+      // the open panel. At every pass the side card stays where it rests (main closed the panel and opened it again in
+      // one turn: it went leaving, then entering), the popup's box is never in the window without its page (main closed
+      // the page first: its header sat over an empty card for 2 to 4 frames), and the list is there the pass the box goes.
+      var backFlaws: [String] = []
+      let cappedBefore = SidePopupBackCloser.capped
+      for round in 1...3 {
+        extensions.togglePopup(probe.id)
+        try await ctx.waitUntil("the probe's popup open (Back, round \(round))", timeout: 10) { extensions.popup?.handle != nil }
+        extensions.movePopup(to: .side)
+        let page = try ctx.unwrap(extensions.popup?.handle?.view, "the popup's page")
+        let docked = await poll(8) {
+          extensions.sidePopupExtensionID == probe.id && sideHost.phase == .shown && page.window === w
+            && E2EViewFrames.frame("extension.side.page", in: w) != nil
+        }
+        guard docked else { backFlaws.append("round \(round): the popup didn't dock (\(sideHost.phase))"); break }
+        await ctx.sleep(0.4)
+        // What each frame shows: read right after each Core Animation commit (what reaches the screen), not between
+        // turns, where a view made in this turn's update but not yet laid out reads as missing.
+        let committed = BackCommittedFrames()
+        let afterCommit = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_100_000) { _, _ in
+          MainActor.assumeIsolated {
+            let box = E2EViewFrames.frame("extension.side.page", in: w) != nil
+            let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
+            if box, page.window !== w { committed.empty += 1 }
+            // The popup's box gone and the list not there yet: an empty card.
+            if !box, !list {
+              committed.neither += 1
+              if committed.neitherAt == nil {
+                committed.neitherAt = String(format: "kind %@, popup %@, the list's header %@, its page %@",
+                                             app.rightPanel.sideViewType.rawValue, extensions.popup == nil ? "gone" : "there",
+                                             E2EViewFrames.frame("extensions.add", in: w) == nil ? "absent" : "there",
+                                             page.window === w ? "in the window" : "out")
+              }
+            }
+          }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
+        extensions.closePopup(returnToManager: true)
+        var passes = 0, moved: String?
+        while passes < 250 {
+          if sideHost.phase != .shown, moved == nil { moved = "\(sideHost.phase)" }
+          let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
+          if E2EViewFrames.frame("extension.side.page", in: w) == nil, list, page.window !== w { break }
+          passes += 1
+          await ctx.sleep(0.004)
+        }
+        await ctx.sleep(0.05)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
+        if committed.neither > 0 {
+          backFlaws.append("round \(round): neither the popup's box nor the list in \(committed.neither) committed frames (\(committed.neitherAt ?? ""))")
+        }
+        if let moved { backFlaws.append("round \(round): the side card went \(moved)") }
+        if committed.empty > 0 { backFlaws.append("round \(round): the popup's box without its page in \(committed.empty) committed frames") }
+        if page.window != nil { backFlaws.append("round \(round): its page still in a window after \(passes) passes") }
+        if app.rightPanel.sideViewType != .extensions || !app.rightPanel.showing {
+          backFlaws.append("round \(round): the panel shows \(app.rightPanel.sideViewType.rawValue), \(app.rightPanel.showing ? "open" : "closed")")
+        }
+        app.toggleSplitScreen()
+        _ = await poll(1.5) { sideHost.phase == .hidden }
+        await ctx.sleep(0.3)
+      }
+      // Its page closed after a commit held the list, never by the 1 s cap (`SidePopupBackCloser`).
+      if SidePopupBackCloser.capped != cappedBefore {
+        backFlaws.append("the page closed by the 1 s cap \(SidePopupBackCloser.capped - cappedBefore) times, no commit held the list")
+      }
+      ctx.expect(backFlaws.isEmpty, "‹ Back from a docked popup: the Extensions list at once, in the open panel, never an empty card",
+                 backFlaws.joined(separator: "; "))
     }
     // ⌘← and focus mode over and over (the same hazard as ⌘→: the root, laid out inside the change, missed it). Each
     // round toggles, waits for the cards to settle, waits 35 to 160 ms, toggles back and checks the cards get back

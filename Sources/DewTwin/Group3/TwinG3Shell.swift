@@ -93,6 +93,8 @@ final class TwinExtensionsSideSlot: NSView {
   private let app: AppState
   private let showsPopup: Bool
   private var shown: NSView?
+  /// The Extensions list over the docked popup while it goes after its ‹ Back (`ExtensionsSystem.backClosing`).
+  private var backList: NSView?
   private var shownPopup: Bool?
   private var observation: TwinObservation?
 
@@ -103,6 +105,7 @@ final class TwinExtensionsSideSlot: NSView {
     observation = TwinObservation(read: { [weak self] in
       _ = self?.app.extensions?.sidePopupExtensionID
       _ = self?.app.extensions?.leavingSide?.extensionID
+      _ = self?.app.extensions?.backClosing != nil
     }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
@@ -121,19 +124,38 @@ final class TwinExtensionsSideSlot: NSView {
       }
       return
     }
-    let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil)
-    guard popup != shownPopup else { return }
-    shownPopup = popup
-    shown?.removeFromSuperview()
-    let view: NSView = popup ? TwinExtensionSidePopup(app: app, system: extensions) : TwinExtensionsManager(app: app, system: extensions)
-    addSubview(view)
-    shown = view
-    needsLayout = true
+    // Going after its ‹ Back (`ExtensionsSystem.backClosing`): the popup stays as it was (the same view, its page in it) at
+    // opacity 0, taking no clicks and out of VoiceOver's tree, under the Extensions list (the manager the Extensions slot
+    // shows), until a commit holds the list and its page closes (`SidePopupBackClose`).
+    let closing = showsPopup && extensions.backClosing != nil
+    let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil || closing)
+    if popup != shownPopup {
+      shownPopup = popup
+      shown?.removeFromSuperview()
+      let view: NSView = popup ? TwinExtensionSidePopup(app: app, system: extensions) : TwinExtensionsManager(app: app, system: extensions)
+      addSubview(view, positioned: .below, relativeTo: backList)
+      shown = view
+      needsLayout = true
+    }
+    (shown as? TwinExtensionSidePopup)?.retiring = closing
+    shown?.alphaValue = closing ? 0 : 1
+    if closing, backList == nil {
+      let list = TwinExtensionsManager(app: app, system: extensions)
+      addSubview(list)
+      list.frame = bounds
+      list.layoutSubtreeIfNeeded()
+      backList = list
+      extensions.backListJoined()
+    } else if !closing, let list = backList {
+      list.removeFromSuperview()
+      backList = nil
+    }
   }
 
   override func layout() {
     super.layout()
     shown?.frame = bounds
+    backList?.frame = bounds
   }
 
   final class EmptyState: NSView {

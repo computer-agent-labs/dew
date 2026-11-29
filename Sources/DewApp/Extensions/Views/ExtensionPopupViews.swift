@@ -360,8 +360,9 @@ struct ExtensionSidePopupView: View {
   var body: some View {
     // Docked, or sliding shut after the popup went back to its icon: then as it was, the same views (nothing comes in or
     // fades), its page host leaving the page in the popover and showing the mirror put under it
-    // (`ExtensionsSystem.leavingSide`).
-    let session = system.popup
+    // (`ExtensionsSystem.leavingSide`). After its ‹ Back, as it was until its page closes (`ExtensionsSystem.backClosing`):
+    // the slot keeps it, out of sight, under the Extensions list.
+    let session = system.popup ?? system.backClosing?.session
     let live = session?.placement == .side
     if let session, let handle = session.handle, live || system.leavingSide?.extensionID == session.extensionID {
       card(extensionID: session.extensionID, contentSize: live ? session.contentSize : system.leavingSide?.contentSize ?? session.contentSize,

@@ -810,16 +810,23 @@ final class TwinExtensionSidePopup: NSView {
 
   override var isFlipped: Bool { true }
 
-  /// The docked popup, or the one that has just gone back to its icon while the panel slides shut.
+  /// The docked popup, or the one that has just gone back to its icon while the panel slides shut, or the one going after
+  /// its ‹ Back (`ExtensionsSystem.backClosing`: as it was until its page closes).
   private var session: ExtensionsSystem.PopupSession? {
-    guard let session = system.popup, session.handle != nil,
+    guard let session = system.popup ?? system.backClosing?.session, session.handle != nil,
           session.placement == .side || system.leavingSide?.extensionID == session.extensionID else { return nil }
     return session
   }
 
-  /// No clicks while it slides shut.
-  override func hitTest(_ point: NSPoint) -> NSView? { live ? super.hitTest(point) : nil }
+  /// No clicks while it slides shut, or while it goes after its ‹ Back.
+  override func hitTest(_ point: NSPoint) -> NSView? { live && !retiring ? super.hitTest(point) : nil }
   private var live = true
+  /// Going after its ‹ Back (`ExtensionsSystem.backClosing`, `TwinExtensionsSideSlot`): out of sight under the Extensions
+  /// list, out of the pointer's and VoiceOver's reach.
+  var retiring = false
+  override func isAccessibilityElement() -> Bool { retiring ? false : super.isAccessibilityElement() }
+  override func accessibilityChildren() -> [Any]? { retiring ? [] : super.accessibilityChildren() }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { retiring ? nil : super.accessibilityHitTest(point) }
 
   private func sync() {
     let now = readShown()
