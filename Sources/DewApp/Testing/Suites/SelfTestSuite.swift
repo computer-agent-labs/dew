@@ -211,11 +211,13 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expectEqual(a.events, ["entered", "exited"], "nothing more for A")
       }
 
-      // Rows rebuild their areas under the pointer. A removed area gets nothing more (AppKit sends no exit to it), the new
-      // one is entered on the next move. (The pointer holds the areas it entered, so a new area can't get the address of
-      // one it still tracks and be taken for it: this Mac's allocator never gave a freed area's address back in 50,000
-      // tries, so that case can't be forced here.)
-      s.test("pointer (background mode): an area rebuilt under a still pointer is entered on the next move, the old one gets nothing") { ctx in
+      // Rows rebuild their areas under the pointer. A removed area gets nothing more (AppKit sends no exit to it). A
+      // replacement with the same owner and options carries the hover on, so a row doesn't light again or flicker
+      // (`E2EVirtualPointer.successor`); one with another owner is a new area, entered on the next move. (The pointer
+      // holds the areas it entered, so a new area can't get the address of one it still tracks and be taken for it:
+      // this Mac's allocator never gave a freed area's address back in 50,000 tries, so that case can't be forced
+      // here.)
+      s.test("pointer (background mode): an area rebuilt under a still pointer carries the hover on in the AppKit app, one with another owner is entered, the old one gets nothing") { ctx in
         guard E2EBackground.enabled else { try ctx.skip("checks background mode's own pointer (E2EVirtualPointer)") }
         let w = try await ctx.testWindow("rebuilt area")
         let v = E2EHoverProbeView(frame: NSRect(x: 40, y: 200, width: 300, height: 200))
@@ -227,9 +229,18 @@ final class SelfTestSuites: E2ESuiteProvider {
           v.rebuildArea()
           await E2EInput.move(to: NSPoint(x: p.x + CGFloat(i), y: p.y), in: w)
         }
-        ctx.expectEqual(v.events, Array(repeating: "entered", count: 6), "each area entered once, no exit to a removed one")
+        let carried = E2EMotionFrames.isTwin
+        ctx.expectEqual(v.events, Array(repeating: "entered", count: carried ? 1 : 6),
+                        carried ? "the same area again carries the hover on: entered once, no exit to a removed one"
+                                : "each area entered once, no exit to a removed one")
+        // A tracking area doesn't keep its owner: the test's cleanup holds it until the end.
+        let other = E2EHoverProbeOwner(name: "other", into: v)
+        ctx.onCleanup { withExtendedLifetime(other) {} }
+        v.rebuildArea(owner: other)
+        await E2EInput.move(to: NSPoint(x: p.x + 6, y: p.y), in: w)
+        ctx.expectEqual(v.events.last, "entered other", "a replacement with another owner is entered on the next move")
         await E2EInput.move(to: NSPoint(x: 700, y: p.y), in: w)
-        ctx.expectEqual(v.events.last, "exited", "leaving the view, the last area is exited")
+        ctx.expectEqual(v.events.last, "exited other", "leaving the view, the last area is exited")
       }
 
       // An area made `.inVisibleRect` follows what of its view shows. A view that doesn't clip to its bounds (the default)
@@ -628,18 +639,35 @@ final class E2EHoverProbeView: NSView {
   }
   required init?(coder: NSCoder) { fatalError() }
 
-  /// A new area in place of the old one.
-  func rebuildArea() {
+  /// A new area in place of the old one, owned by `owner` (the view itself by default).
+  func rebuildArea(owner: AnyObject? = nil) {
     if let area { removeTrackingArea(area) }
     let new = inVisibleRect
-      ? NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      : NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+      ? NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: owner ?? self)
+      : NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: owner ?? self)
     addTrackingArea(new)
     area = new
   }
 
   override func mouseEntered(with event: NSEvent) { events.append("entered") }
   override func mouseExited(with event: NSEvent) { events.append("exited") }
+  fileprivate func note(_ event: String) { events.append(event) }
+}
+
+/// Another owner for an `E2EHoverProbeView`'s area: what its area gets goes into the view's `events`, with its name.
+final class E2EHoverProbeOwner: NSResponder {
+  private let name: String
+  private weak var view: E2EHoverProbeView?
+
+  init(name: String, into view: E2EHoverProbeView) {
+    self.name = name
+    self.view = view
+    super.init()
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func mouseEntered(with event: NSEvent) { view?.note("entered \(name)") }
+  override func mouseExited(with event: NSEvent) { view?.note("exited \(name)") }
 }
 
 extension E2EContext {
