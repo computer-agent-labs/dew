@@ -504,6 +504,36 @@ class LintTests(unittest.TestCase):
         texts = {rel: "\n".join(lint.read_lines(os.path.join(sources, rel))) for rel in lint.swift_files(sources)}
         self.assertEqual(lint.clear_glass(texts), [])
 
+    # 16. Animation lengths through Motion.
+
+    def test_an_animation_length_that_skips_motion_fails(self):
+        for code in ("withAnimation(.easeOut(duration: 0.2)) {", ".animation(.spring(), value: x)", "anim.duration = 0.3",
+                     "context.duration = length", "KeyframeTrack { Keyframe(1, duration: 0.4) }",
+                     'let css = "transition: opacity 200ms ease"'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_an_animation_length_through_motion_or_saying_why_is_fine(self):
+        for text in ("withAppAnimation(.easeOut(duration: 0.2)) {\n", "withAnimation(Motion.scaled(.easeOut(duration: 0.2))) {\n",
+                     "anim.duration = Motion.duration(0.3)\n", "withAnimation(nil) {\n", "anim.duration = 0\n",
+                     "anim.duration = 0.3 // motion: a loop\n", "// motion: a loop, as designed\nanim.duration = 0.3\n",
+                     "// withAnimation(.easeOut(duration: 0.2))\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        # Test and dev-only code, and the logs, aren't what people see.
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewApp/DevTools/A.swift", "DewCore/Control/DewLogs.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "anim.duration = 0.3\n"), [])
+
+    def test_the_first_launch_intro_takes_nothing_from_motion(self):
+        rel = lint.MOTION_INTRO_FILES[0]
+        # Its own lengths need no mark; Motion and the policy's helpers fail.
+        self.assertEqual(self.findings(rel, "anim.duration = 0.3\n"), [])
+        for code in ("let t = Motion.duration(0.4)", "withAppAnimation(.easeOut) {", "animationWrapper(.easeOut) {",
+                     "AnimationPolicy.app(.easeOut)", "x.animationPolicy(.app)"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings(rel, f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
     def test_reading_too_little_fails(self):
         for i in range(3):
             self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n")
@@ -534,6 +564,15 @@ class LintTests(unittest.TestCase):
         # Another unmarked handler in the same file still fails.
         self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
         self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
+
+    def test_the_known_list_doesnt_silence_rules_15_and_16(self):
+        # Their own lists in lint.py are the only way out (the unit tests they replaced had none).
+        code = "withAnimation(.easeOut(duration: 0.2)) {"
+        self.write("scripts/lint-known.txt", f"DewApp/A.swift: {code}\n")
+        self.write("Sources/DewApp/A.swift", f"func f() {{\n  {code}\n}}\n")
+        new, old, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([(rel, line) for rel, line, _, _ in new], [("DewApp/A.swift", 2)])
+        self.assertEqual(old, [])
 
     def test_a_known_entry_covers_one_finding_only(self):
         # A copy of the known line in the same file is a new finding.

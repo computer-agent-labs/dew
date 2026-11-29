@@ -255,7 +255,7 @@ enum E2EFade {
 
 extension E2EContext {
   /// That a change animates rather than snapping, in both apps (a port that drops a motion fails here, as an unscaled
-  /// length fails MotionCoverageTests): `action` run under `window`'s held clocks (`captureMotion`, its frames written
+  /// length fails `make lint`): `action` run under `window`'s held clocks (`captureMotion`, its frames written
   /// to `artifacts/<name>/`), and the part of the window the view tagged `id` ends in (read after the last frame) compared
   /// between `probe` ms in and the last frame. Mid-fade or mid-move it differs; a change that snapped shows its end at
   /// `probe` already. `probe` sits early in the motion: at the default `Motion.factor` a 0.2 s fade has played 0.15 s.

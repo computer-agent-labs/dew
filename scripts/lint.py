@@ -89,13 +89,17 @@
    a `MaxGlassFrameUnderlay` under itself. Comments and strings aren't sites. Was MaxGlassClearGlassListTests and
    MaxGlassClearGlassListTwinTests, whose scanners this ports rule for rule. The lists are this checkout's, so checked
    for its own root only.
+16. Every animation length goes through `Motion` (`AnimationPolicy`, a `Motion` helper) or says why it plays as designed
+   (`// motion: <why>` on its line or the one above), and the first-launch intro's files take nothing from `Motion`. Was
+   the two source scans of MotionCoverageTests (its intro-timing test stays there).
 
 All read every `.swift` under Sources/. The run fails when it reads 100 files or fewer, or finds 50 marks or fewer (the
 tests' floors), so a wrong root can't pass by reading nothing.
 
 scripts/lint-known.txt lists findings main has on purpose until their own fix lands: they print as "known" and don't
 fail the run. An entry is the finding's path and its code line, so it follows the line if the file moves around it.
-One entry per finding: list a repeated line once per copy.
+One entry per finding: list a repeated line once per copy. Rules 15 and 16 can't be listed there: their own lists
+here are the only way out.
 
 Run: python3 scripts/lint.py [--root <checkout>]   (exit 0 clean, 1 findings, 2 usage)
 Tests: python3 -m unittest discover -s scripts/tests
@@ -568,7 +572,7 @@ def animated_panel_writes(rel, lines):
     return found
 
 
-# 14. Clear glass, site by site. Our glass is clear where it's marked `maxGlassOverDesktop` (`MaxGlassModifier`; the
+# 15. Clear glass, site by site. Our glass is clear where it's marked `maxGlassOverDesktop` (`MaxGlassModifier`; the
 # AppKit app's `overDesktop`, `TwinMaxGlassView`) in a window lying over the desktop picture: only its fill is drawn, and
 # whatever Dew draws under it reads through at 35 % (light) / 15 % (dark). That's right only where nothing but the frame
 # (or the desktop) can ever be under it. Over Dew's own rows or pages the surface lays the frame's own picture under
@@ -809,6 +813,57 @@ def clear_glass(texts, lists=None):
     return found
 
 
+# 16. Every animation 25 % shorter (`Motion`), kept that way: a line in Sources that gives an
+# animation a length of its own goes through `AnimationPolicy` or a `Motion` helper, or says why it plays as designed
+# (`// motion: <why>`, on its line or the one above: loops, the first-launch intro). And the first-launch intro takes
+# nothing from `Motion` (the intro plays exactly as designed): its files never mention
+# `Motion.` or animate through the policy. That the intro plays the same at every length stays in
+# MotionCoverageTests (it needs the compiled clock).
+MOTION_INTRO_FILES = (
+    "DewApp/Onboarding/GlassIntro.swift", "DewApp/Onboarding/GlassIntroShader.swift", "DewApp/Onboarding/SignInIntroShader.swift",
+    "DewApp/Onboarding/Intro/IntroStage.swift", "DewApp/Onboarding/Intro/SignInIntro.swift", "DewApp/Account/SignInCard.swift",
+    "DewCore/Onboarding/FirstLaunchIntro.swift", "DewCore/Onboarding/IntroTiming.swift",
+)
+# Test and dev-only code (E2E suites, UI scenarios' clips) isn't what people see; the logs' `duration` is a request's;
+# Safari's page after Sign in with Apple plays the intro's sunrise (as designed).
+MOTION_SKIPPED = ("DewApp/Testing/", "DewApp/DevTools/", "DewCore/Control/DewLogs.swift", "DewCore/Backend/AppleReturnPage.swift")
+MOTION_LENGTH = [re.compile(p) for p in (
+    r"\bwithAnimation\((?!nil\b)",                              # a raw withAnimation
+    r"\.animation\(\s*\.",                                      # .animation(.easeOut(…)…)
+    r"\b(duration|beginTime)\s*=\s*(0?\.[0-9]+|[1-9][0-9.]*)",  # CA / NSAnimationContext lengths (0 is no animation)
+    r"Keyframe\([^)]*duration:\s*[0-9.]",                       # keyframe tracks
+    r"\.(duration|beginTime)\s*=\s*(?!0\s*$)[A-Za-z(]",         # CA lengths from a named value
+    r"(transition|animation(-delay|-duration)?)\s*:[^;\"]*[0-9.]+m?s\b",  # CSS in a page Dew draws on
+)]
+MOTION_THROUGH = re.compile(r"Motion\.|AnimationPolicy|animationPolicy\(|policy\(|// motion:|/\* motion:")
+MOTION_INTRO_NEEDLES = ("Motion.", "animationWrapper(", "withAppAnimation(", "AnimationPolicy.app(", "animationPolicy(")
+MOTION_MIN_LENGTHS = 60  # more than this many length lines in the checkout, as MotionCoverageTests had it
+
+
+def motion(rel, lines):
+    """(length lines read, findings) for one file: an animation length that skips `Motion`, or the intro taking from it."""
+    if rel in MOTION_INTRO_FILES:
+        return 0, [(rel, i + 1, line.strip(WHITESPACES), f"the first-launch intro takes nothing from Motion, "
+                    f"but this line has `{needle}`, which plays at Motion's length")
+                   for i, line in enumerate(lines) for needle in MOTION_INTRO_NEEDLES if needle in line]
+    if rel.startswith(MOTION_SKIPPED):
+        return 0, []
+    scanned, found = 0, []
+    for i, line in enumerate(lines):
+        code = line.split("//")[0]
+        if not any(p.search(code) for p in MOTION_LENGTH):
+            continue
+        scanned += 1
+        above = lines[i - 1] if i > 0 else ""
+        if MOTION_THROUGH.search(line) or "// motion:" in above or "/* motion:" in above:
+            continue
+        found.append((rel, i + 1, line.strip(WHITESPACES), "an animation with its own length that skips the app's "
+                      "(Motion.factor): give it to `animationWrapper` / `withAppAnimation`, or wrap it in "
+                      "`Motion.scaled(_:)` / `Motion.duration(_:)` / `Motion.response(_:)`; for a loop or anything that "
+                      "must play as designed, add `// motion: <why>` above it"))
+    return scanned, found
+
+
 def load_known(root):
     """Counter of (path, code line) from scripts/lint-known.txt: `<path from Sources>: <code, trimmed>`; # starts a
     comment. Each entry covers one finding: a second identical line in the same file needs its own entry."""
@@ -828,15 +883,15 @@ def load_known(root):
 
 def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
     """(findings, known findings, unused known entries, problems, files, marks). Problems are floors not reached.
-    Rule 15's lists describe this script's own checkout, so they're checked there only (or with `glass_lists` given:
-    against those)."""
+    Rule 15's lists, and rule 16's intro files and floor, describe this script's own checkout, so they're checked
+    there only (or with `glass_lists` given: rule 15 against those)."""
     sources = os.path.join(root, "Sources")
     # Private/Sources (docs/public-repo.md) is the same app's code, laid out the same way: every rule reads it too.
     trees = [t for t in (sources, os.path.join(root, PRIVATE_SOURCES)) if os.path.isdir(t)]
     where = {rel: tree for tree in reversed(trees) for rel in swift_files(tree)}
     files = sorted(where)
     own = os.path.realpath(root) == os.path.realpath(REPO)
-    findings, marks, texts = [], 0, {}
+    findings, strict, marks, lengths, texts = [], [], 0, 0, {}
     for rel in files:
         lines = read_lines(os.path.join(where[rel], rel))
         texts[rel] = "\n".join(lines)
@@ -851,6 +906,9 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         findings += glass_cuts(rel, lines)
         findings += old_style_name(rel, lines)
         findings += label_dots(rel, lines)
+        n, found = motion(rel, lines)
+        lengths += n
+        strict += found
         n, found = pointer_actions(rel, lines)
         marks += n
         findings += found
@@ -858,8 +916,12 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
         for rel in text_files(tree):
             findings += old_style_name(rel, read_lines(os.path.join(tree, rel)))
     if own or glass_lists is not None:
-        findings += clear_glass(texts, glass_lists)
+        strict += clear_glass(texts, glass_lists)
     problems = []
+    if own:
+        problems += [f"{rel} is gone: take it off MOTION_INTRO_FILES (rule 16)" for rel in MOTION_INTRO_FILES if rel not in texts]
+        if lengths <= MOTION_MIN_LENGTHS:
+            problems.append(f"found {lengths} animation lengths under {sources}, expected more than {MOTION_MIN_LENGTHS}")
     if len(files) <= min_files:
         problems.append(f"read {len(files)} .swift files under {sources}, expected more than {min_files}: is that the checkout?")
     if marks <= min_marks:
@@ -874,6 +936,9 @@ def lint(root, min_files=MIN_FILES, min_marks=MIN_MARKS, glass_lists=None):
             old.append(f)
         else:
             new.append(f)
+    # Rules 15 and 16 aren't silenced by the known list: their own lists in this script are the only way out, as the
+    # unit tests they replaced had none.
+    new += strict
     unused = sorted((k[0], k[1], n, known[k]) for k, n in left.items() if n > 0)
     return new, old, unused, problems, len(files), marks
 
@@ -921,7 +986,8 @@ def main(argv=None):
                                                  "`PanelKeyboard` decides, test switches only through TestLaunch, no harness file deeper than "
                                                  "Release leaves out, the twin's ledger, every SF Symbol on the twin's outline tables' name list, "
                                                  "no type declared in a harness function body, harness files import the app guarded, the shortcut style "
-                                                 "never called Traditional, no label ending in an ellipsis, every clear-glass site listed).")
+                                                 "never called Traditional, no label ending in an ellipsis, every clear-glass site listed, "
+                                                 "every animation length through Motion).")
     parser.add_argument("--root", default=REPO, help="the checkout (default: this script's)")
     args = parser.parse_args(argv)
     new, old, unused, problems, nfiles, nmarks = lint(args.root)
