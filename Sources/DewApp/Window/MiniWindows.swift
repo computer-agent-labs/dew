@@ -675,7 +675,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// covered by a prompt, modal, or workspace picker.
   var canShowOverlayTip: Bool {
     guard let tab else { return false }
-    // Nor while a card shows over the page's top right: one of its page's own or a needs-you card it shows, as the window draws its tip.
+    // Nor while a card shows over the page's top right: an agent's question at its corner or a needs-you card it shows,
+    // as the window draws its tip. Its page's own cards are `isPrompting`.
     return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList && modals.corner.isEmpty
       && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
   }

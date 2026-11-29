@@ -432,6 +432,41 @@ extension UISuites {
                    "\(widths), its width \(before)")
       }
 
+      // The panel grows for the card as laid out, widened to keep its title on one line, up to 460 pt.
+      try await ctx.step("a site's question whose title needs more than 300 pt grows it to the card as laid out, up to 460 pt, the usual margin each side; answered, the person's width is back") {
+        let container = try ctx.unwrap(side.view.superview as? BrowserContainerView, "the side page's container")
+        let request = MockPermissionRequest.make(origin: URL(string: "https://appointments.northbay-dental-clinic.example.com"), kinds: [.geolocation])
+        let modal = ModalPresenter.Modal.permission(request, tabTitle: nil)
+        let list = PageCards.presenter(for: sideTab.id)
+        list.present(modal, for: sideTab.id)
+        ctx.onCleanup { list.remove(id: modal.id) }
+        try await ctx.waitUntil("the panel grows for the card", timeout: 4) { app.rightPanel.temporaryWidth != nil }
+        var last: CGRect?
+        try await ctx.waitUntil("its card stops moving", timeout: 5, poll: 0.05) {
+          let now = UIAnchors.frame("contentModal.card", in: w)
+          defer { last = now }
+          return now != nil && now == last
+        }
+        let card = try ctx.unwrap(last, "its card")
+        let paneFrame = container.convert(container.bounds, to: nil)
+        if E2EMotionFrames.isTwin {
+          // Up to 460 pt (`TwinModalButtonRow.widestCard`).
+          ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= 461, "widened past its own width, up to 460",
+                     "\(card.width)")
+          // Its title on one line, unless it needs more than the 460 pt card (this host does: wrapped in the widest card).
+          let title = try ctx.unwrap(UIAnchors.frame("contentModal.title", in: w), "its title")
+          ctx.expect(title.height < 40 || card.width >= 459, "its title on one line, or the card at its widest", "\(title.height) in \(card.width)")
+        } else {
+          ctx.expect(abs(card.width - Metrics.modalWidthSkinny) <= 1, "today's app: the card at its own width", "\(card.width)")
+        }
+        ctx.expect(paneFrame.insetBy(dx: -0.5, dy: -0.5).contains(card), "the card inside the grown pane", "card \(card), pane \(paneFrame)")
+        ctx.expect(abs(paneFrame.width - card.width - 2 * PopupCardMetrics.margin) <= 1.5, "the usual margin each side",
+                   "pane \(paneFrame.width), card \(card.width)")
+        ctx.capture(w, "grow-widened-side")
+        list.remove(id: modal.id)
+        try await ctx.waitUntil("answered, the person's width is back", timeout: 4) { atPersonsWidth() && app.rightPanel.temporaryWidth == nil }
+      }
+
       // A page that leaves its pane while its alert is up and is answered elsewhere comes back to
       // fit its pane: what its old pane kept for it is over.
       try await ctx.step("a side page's alert, popped out and answered in its mini-window, the page back as the side page in a wider panel: it fits its pane, unfilled") {

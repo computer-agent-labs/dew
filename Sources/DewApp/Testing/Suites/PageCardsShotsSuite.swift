@@ -188,6 +188,26 @@ final class PageCardsShotsSuites: E2ESuiteProvider {
         scene.app.effects.setSplitScreen(open: false)
       }
 
+      s.test("the narrowest side pane and a site's question whose title needs more than 300 pt", timeout: 120, requires: needs) { ctx in
+        let scene = try await Scene(ctx, "split-widened")
+        let main = try await scene.page(try ctx.fixture("/tab", ["n": "main"]))
+        let side = try await scene.page(try ctx.fixture("/tab", ["n": "side"]))
+        try await scene.show(main)
+        try await scene.split(side: side)
+        let width = scene.app.rightPanel.width
+        ctx.onCleanup { scene.app.rightPanel.width = width }
+        scene.app.rightPanel.width = RightPanelState.minWidth
+        try await Task.sleep(for: .milliseconds(900))
+        // Through the app's own routing, as a page's question comes.
+        let request = MockPermissionRequest.make(origin: URL(string: "https://appointments.northbay-dental-clinic.example.com"), kinds: [.geolocation])
+        scene.app.effects.present(permission: request, for: side)
+        try await ctx.waitUntil("the question shows", timeout: 6) { scene.cardIDs().contains { $0.hasPrefix("perm.") } }
+        try await Task.sleep(for: .milliseconds(900))
+        await scene.shot("29-split-narrowest-widened-question-side")
+        await scene.answerAll()
+        scene.app.effects.setSplitScreen(open: false)
+      }
+
       // A site's question, not an alert: Chromium leaves full screen for an alert.
       s.test("HTML full screen: its page's question", timeout: 120, requires: needs) { ctx in
         let scene = try await Scene(ctx, "full-screen")

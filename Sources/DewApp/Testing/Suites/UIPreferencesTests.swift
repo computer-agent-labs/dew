@@ -537,7 +537,7 @@ extension UISuites {
       request.pageURL = URL(string: "https://www.fancode.com/")
       let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
       app.modals.present(prompt)
-      // A centred card, or a corner card where the window has corner cards (a permission question moves there).
+      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
       try? await Task.sleep(for: .milliseconds(400))
       await shots("pair-storage-access-prompt", w)
@@ -769,7 +769,7 @@ extension UISuites {
                       "the prompt's row")
       let prompt = ModalPresenter.Modal.permission(request, tabTitle: "FanCode")
       app.modals.present(prompt)
-      // A centred card, or a corner card where the window has corner cards (a permission question moves there).
+      // A card centred over the window (presented with no page; a page's own shows over its page, `PageCards`).
       try await ctx.waitUntil("the prompt shows", timeout: 5) { app.modals.owns(prompt.id) }
       try? await Task.sleep(for: .milliseconds(400))
       await capture("tpc-storage-access-prompt", w)

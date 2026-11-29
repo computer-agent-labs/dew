@@ -45,7 +45,7 @@ extension UISuites {
         try await ctx.waitForJS(b, "window.__result.alertDone === true", timeout: 5)
       }
 
-      try await ctx.step("a link to another app asks \"Open <app>?\" at the mini-window's top right; Esc doesn't answer it, its X cancels; the tip hides meanwhile") {
+      try await ctx.step("a link to another app asks \"Open <app>?\" over the mini-window's page; the tip hides meanwhile; Esc cancels") {
         let mailto = "mailto:e2e@example.invalid"
         guard NSWorkspace.shared.urlForApplication(toOpen: URL(string: mailto)!) != nil else {
           ctx.log("no mailto: handler on this Mac: the open-app question isn't checked")
@@ -55,31 +55,17 @@ extension UISuites {
           (function () { var a = document.createElement('a'); a.href = \(ctx.jsString(mailto));
             document.body.appendChild(a); a.click(); return true; })()
           """, userGesture: true)
-        // A corner card at the page's top right, not over the page.
-        @MainActor func openApp() -> ModalPresenter.Modal? {
-          questions.corner.last { if case .externalProtocol = $0 { true } else { false } }
-        }
+        // Its page's own card, centred over the page (`PageCards`).
         try await ctx.waitUntil("\"Open <app>?\" shows in the mini-window", timeout: 5) {
-          openApp().flatMap { E2EViewFrames.frame("corner.card.\($0.id)", in: mini) } != nil
+          if case .externalProtocol? = questions.current { return true } else { return false }
         }
-        let modal = try ctx.unwrap(openApp(), "the open-app question")
-        ctx.expect(questions.current == nil, "nothing centred over the page")
         ctx.expect(app.modals.all.isEmpty, "nothing is asked in the main window")
         let controller = try ctx.unwrap(app.effects.miniWindows.controller(for: mini), "the mini-window's controller")
         ctx.expect(!controller.canShowOverlayTip, "its tip hides while the card shows")
-        await ctx.sleep(0.8)
-        let card = try ctx.unwrap(E2EViewFrames.frame("corner.card.\(modal.id)", in: mini), "its card")
-        let page = try ctx.unwrap(b.view.superview.map { $0.convert(b.view.frame, to: nil) }, "the page's frame")
-        ctx.expect(card.maxX <= page.maxX - 11 && card.maxY >= page.maxY - 60 && card.width <= NeedsYouPlacement.width + 1,
-                   "at the page's top right, no wider than 350", "\(card) in \(page)")
+        await ctx.sleep(0.4)
         ctx.capture(mini, "mini-window-open-app")
         await E2EInput.press(.escape, in: mini)
-        await ctx.sleep(0.4)
-        ctx.expect(questions.owns(modal.id), "Esc answers nothing")
-        await ctx.sleep(NSEvent.doubleClickInterval)
-        let close = try ctx.unwrap(E2EViewFrames.frame("corner.dismiss.\(modal.id)", in: mini), "its ✕")
-        await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: mini)
-        try await ctx.waitUntil("its ✕ cancels", timeout: 3) { questions.all.isEmpty }
+        try await ctx.waitUntil("Esc cancels", timeout: 3) { questions.current == nil }
       }
 
       var popupID = ""
@@ -369,41 +355,42 @@ extension UISuites {
       ctx.checkTree(d, "after Done")
     }
 
-    // The close light puts the page back in its workspace unseen; its corner card mustn't wait over
-    // whatever page the main window shows. Back with its page shown, it follows the page there.
-    s.test("mini-window: the close light answers its page's corner card as a click beside; back with its page shown, the card follows it",
+    // The close light puts the page back in its workspace unseen; its card waits with it, unanswered, never over
+    // whatever page the main window shows. Back with its page shown, it shows over the page there.
+    s.test("mini-window: the close light leaves its page's card with the page, unanswered; back with its page shown, the card shows over it",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, _) = try await ctx.shell()
       var asked: [ModalPresenter.Modal] = []
       ctx.onCleanup {
-        guard let app = (NSApp.delegate as? AppDelegate)?.appState else { return }
-        for modal in asked { app.modals.remove(id: modal.id) }
+        for modal in asked { for list in PageCards.allPresenters { list.remove(id: modal.id) } }
       }
-      @MainActor func chooser(in questions: ModalPresenter, for tab: BrowserTab) -> (StandInChooser, ModalPresenter.Modal) {
+      @MainActor func chooser(for tab: BrowserTab) -> (StandInChooser, ModalPresenter.Modal) {
         let chooser = StandInChooser()
         let modal = ModalPresenter.Modal.deviceChooser(chooser)
-        questions.present(modal, for: tab.id)
+        PageCards.presenter(for: tab.id).present(modal, for: tab.id)
         asked.append(modal)
         return (chooser, modal)
       }
 
       let (app, quiet, _) = try await ctx.externalMiniWindow(d, "/nav/a.html")
-      let quietQuestions = try ctx.unwrap(app.effects.miniWindows.modals(for: quiet.id), "the mini-window's questions")
-      let (quietChooser, quietModal) = chooser(in: quietQuestions, for: quiet)
-      ctx.expect(quietQuestions.isInCorner(quietModal), "a corner card in the mini-window")
+      let quietQuestions = PageCards.presenter(for: quiet.id)
+      let (quietChooser, quietModal) = chooser(for: quiet)
+      ctx.expect(quietQuestions.current?.id == quietModal.id && !quietQuestions.isInCorner(quietModal), "its page's card, centred over the page")
       app.effects.closeMiniWindow(quiet)
       try await ctx.waitUntil("the close light closes it", timeout: 5) { d.e2eMiniWindow(tabID: quiet.id.uuidString) == nil }
-      ctx.expect(!app.modals.owns(quietModal.id), "its card isn't at the main window's top right")
-      ctx.expectEqual(quietChooser.answers, ["dismiss"], "answered as a click beside it, as a page left behind is")
+      ctx.expect(!app.modals.owns(quietModal.id) && !app.cards.anyShownInWindow, "nothing over the main window")
+      ctx.expect(quietQuestions.owns(quietModal.id), "its card waits with its page")
+      ctx.expect(quietChooser.answers.isEmpty, "unanswered", "\(quietChooser.answers)")
 
       let (_, shown, _) = try await ctx.externalMiniWindow(d, "/nav/b.html")
-      let shownQuestions = try ctx.unwrap(app.effects.miniWindows.modals(for: shown.id), "the second mini-window's questions")
-      let (shownChooser, shownModal) = chooser(in: shownQuestions, for: shown)
+      let (shownChooser, shownModal) = chooser(for: shown)
       app.effects.returnFromMiniWindow(shown)
       try await ctx.waitUntil("its page back in the main window", timeout: 5) { d.e2eMiniWindow(tabID: shown.id.uuidString) == nil }
-      ctx.expect(app.modals.isInCorner(shownModal), "its card followed it to the main window's top right")
+      try await ctx.waitUntil("its page shows there", timeout: 5) { [app.displayedPrimaryTab, app.displayedSecondaryTab].contains { $0 === shown } }
+      ctx.expect(PageCards.existingPresenter(for: shown.id)?.current?.id == shownModal.id && app.cards.anyShownInWindow,
+                 "its card shows over it in the main window")
+      ctx.expect(!app.modals.owns(shownModal.id), "its page's own, not the window's")
       ctx.expect(shownChooser.answers.isEmpty, "unanswered", "\(shownChooser.answers)")
-      app.modals.remove(id: shownModal.id)
     }
   }
 }
