@@ -63,6 +63,7 @@ final class TabListNSTableView: NSTableView {
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabList.tableLayout", launchTally) }
+    SidebarCellCounters.tableLayouts += 1
     super.layout()
   }
 
@@ -235,6 +236,13 @@ final class TabListContainerView: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// E2E only: every list held at this height whatever its window gives it, as a list still coming up at launch is.
+  /// Nil as shipped.
+  static var heldHeightForTests: CGFloat?
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(Self.heldHeightForTests.map { NSSize(width: newSize.width, height: $0) } ?? newSize)
+  }
 
   /// `content` makes the copy's view for a section; it's made again each time a row pins, so the copy never starts out
   /// hovered.
@@ -471,6 +479,7 @@ final class TabListContainerView: NSView {
   /// `TabListController.finishSwitchScroll`).
   var onLayout: (() -> Void)?
   override func layout() {
+    SidebarCellCounters.listLayouts += 1
     super.layout()
     onLayout?()
   }
@@ -604,21 +613,119 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     didSet {
       for part in [oldValue?.main, oldValue?.side].compactMap({ $0 }) {
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: part.scroll.contentView)
+        NotificationCenter.default.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: part.scroll)
       }
       guard let container else { return }
-      container.onLayout = { [weak self] in self?.finishSwitchScroll() }
+      container.onLayout = { [weak self] in
+        self?.finishSwitchScroll()
+        self?.keepFrontInView()
+      }
       container.onResize = { [weak self] in
         self?.placeSideSection(animated: false)
         self?.updatePinnedRow()
         self?.scheduleHoverReconcile()
+        self?.keepFrontInView()
       }
       for part in [container.main, container.side] {
         let clip = part.scroll.contentView
         clip.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(self, selector: #selector(listScrolled), name: NSView.boundsDidChangeNotification, object: clip)
+        NotificationCenter.default.addObserver(self, selector: #selector(liveScrollStarted), name: NSScrollView.willStartLiveScrollNotification, object: part.scroll)
       }
+      watchPressesOnList()
     }
   }
+
+  // MARK: Following the page in front
+
+  /// Whether the list keeps the page in front in view as its height or rows change (`keepFrontInView`): from a hand-over
+  /// (`setWorkspace`) or the page in front changing (`scrollToActive`), until the person scrolls the list, presses on it
+  /// (a click, a drag's start, the scroller), or something else is scrolled to (`scrollRowToVisible`, a drag's edge
+  /// scroll). `DEW_SIDEBAR_SWITCH_OFF=front`: never, as before.
+  private(set) var followsFront = false
+  /// From a hand-over until the page in front changes: the list rests as near its top as the page in front allows, where a
+  /// launch at the list's full height puts it, so a list scrolled to its page while short comes back up once it has its
+  /// height. After a change of the page in front, the offset is only held within the offsets that show it.
+  private var restsAtTop = false
+  /// A scroll to the page in front sliding (`scrollRowToVisible(animated:)`): the list follows from where it ends.
+  private var frontScrollSliding = false
+
+  private func startFollowing(handOver: Bool) {
+    guard !SidebarSwitchFixes.off.contains("front") else { return }
+    if handOver { restsAtTop = true } else if !followsFront { restsAtTop = false }
+    followsFront = true
+  }
+
+  /// The person took the list over, or another row was scrolled to: it stays where it is from now on.
+  func stopFollowing() {
+    followsFront = false
+    restsAtTop = false
+  }
+
+  /// While following, the list's offset is held within the offsets that show the page in front, below its section's stuck
+  /// line and above the pinned New Page row (`scrollTarget(forRow:fromTop:)`): from a hand-over, as near its top as they
+  /// allow (`restsAtTop`); after a change of the page in front, where it is if within them, so a page in front that moves
+  /// in view (↑ / ↓, a click) never scrolls the list. A list too short for the row between the two shows the row's top
+  /// under the stuck line: for the first page under the Clear line, the list's top. So a list scrolled to its page while
+  /// short at launch (a window still coming up, as after an update's relaunch, would leave the page rows under the
+  /// Clear line and New Page until a scroll) is where a launch at full height puts it once it has its height, a
+  /// shorter window keeps the page in view, and rows coming in above it don't push it out. Called on every resize, layout
+  /// pass and row change: a scroll only when the offset is outside those offsets, nothing laid out.
+  private func keepFrontInView() {
+    guard let (table, y) = followTarget() else { return }
+    SidebarCellCounters.frontFollows += 1
+    table.scroll(NSPoint(x: 0, y: max(0, y)))
+  }
+
+  /// Where following takes the list now (`keepFrontInView`), nil when it stays.
+  private func followTarget() -> (table: NSTableView, y: CGFloat)? {
+    guard followsFront, !frontScrollSliding, !pendingSwitchScroll, lockDropReveal == .none, app.sidebar.tabDrag == nil,
+          container?.window != nil, let active = workspace?.activeTab, let i = rowIndex(ofTab: active.id) else { return nil }
+    return scrollTarget(forRow: i, fromTop: restsAtTop)
+  }
+
+  /// In a row pass whose rows slide, once `table` has its new rows and before their slides are set: following scrolls
+  /// here, so the slides start where each row was drawn, the scroll in them (`animateRowLayers(scrolledBy:)`). A page
+  /// opened above the page in front then holds the page in front still and lifts the rows above it; scrolled after the
+  /// slides were set, the rows the pass slid jumped up and slid back down. How far the list moved, 0 when it stays.
+  /// `DEW_SIDEBAR_SWITCH_OFF=followslide`: it scrolls after the pass, as before.
+  private func followInPass(_ table: NSTableView) -> CGFloat {
+    guard !SidebarSwitchFixes.off.contains("followslide"), let (target, y) = followTarget(), target === table,
+          let clip = table.enclosingScrollView?.contentView else { return 0 }
+    SidebarCellCounters.frontFollows += 1
+    let before = clip.bounds.minY
+    table.scroll(NSPoint(x: 0, y: max(0, y)))
+    return clip.bounds.minY - before
+  }
+
+  /// A trackpad scroll or the scroller's knob taken: the person's scroll.
+  @objc private func liveScrollStarted(_ note: Notification) { stopFollowing() }
+
+  /// A press on the list (a click on a row or a folder, a drag's start, the scroller) or a wheel's or trackpad's scroll up
+  /// or down over it ends following: a folder opened above the page in front doesn't scroll the list away from it. A
+  /// sideways swipe (a workspace switch) doesn't.
+  private func watchPressesOnList() {
+    Self.watched = Self.watched.filter { $0.controller != nil && $0.controller !== self } + [Weak(self)]
+    guard Self.pressMonitor == nil else { return }
+    let kinds: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]
+    Self.pressMonitor = NSEvent.addLocalMonitorForEvents(matching: kinds) { event in
+      nonisolated(unsafe) let event = event
+      MainActor.assumeIsolated {
+        guard event.type != .scrollWheel || abs(event.scrollingDeltaY) > abs(event.scrollingDeltaX) else { return }
+        for case let list? in TabListController.watched.map(\.controller) where list.followsFront {
+          guard let container = list.container, event.window === container.window,
+                container.bounds.contains(container.convert(event.locationInWindow, from: nil)) else { continue }
+          list.stopFollowing()
+        }
+      }
+      return event
+    }
+  }
+
+  /// The lists `watchPressesOnList`'s one monitor (for the app) looks at.
+  private static var watched: [Weak] = []
+  private static var pressMonitor: Any?
+
   private(set) var rows: [SidebarRow] = [] {
     didSet {
       tabRowIndex = nil
@@ -738,6 +845,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func setWorkspace(_ ws: Workspace) {
     guard ws !== workspace else { return }
     workspace = ws
+    startFollowing(handOver: true)
     generation += 1
     base = nil
     lockDropDwellTask?.cancel()
@@ -755,6 +863,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     stopScrollAnimations()
+    frontScrollSliding = false
+    frontSlide += 1
     clearFadeOutGhosts()
     container?.dropCopies()
     // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
@@ -814,7 +924,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // The kept views go to the rows in view where the list will be scrolled to, before it scrolls: a held table's
       // scroll would put every view it has out of view (its visible rect is empty while held) and into the reuse queue.
       let target = container?.window != nil && app.sidebar.tabDrag == nil
-        ? workspace?.activeTab.flatMap { rowIndex(ofTab: $0.id) }.flatMap(scrollTarget(forRow:)) : nil
+        ? workspace?.activeTab.flatMap { rowIndex(ofTab: $0.id) }.flatMap { scrollTarget(forRow: $0, fromTop: restsAtTop) } : nil
       for table in held {
         guard let clip = table.enclosingScrollView?.contentView else { continue }
         // Where the list will show: the active row's place, else where it is now, both within the new list's length
@@ -861,11 +971,19 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     _ = withObservationTracking {
       (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn)
     } onChange: { [weak self] in
+      // A hand-over's rest at the top ends as the page in front changes, before the row pass the change also makes
+      // (`keepFrontInView` re-derives the offset there, ahead of the scroll below).
+      if Thread.isMainThread {
+        MainActor.assumeIsolated {
+          guard let self, self.generation == gen else { return }
+          self.restsAtTop = false
+        }
+      }
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self, self.generation == gen else { return }
           // Animated only where it's seen: the list stays mounted while the sidebar is hidden (`SidebarContainer`).
-          self.scrollToActive(animated: self.app.layout.sidebarVisible)
+          self.scrollToActive(animated: self.app.layout.sidebarVisible, pageChanged: true)
           self.trackActiveTab()
         }
       }
@@ -873,6 +991,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   func stop() {
+    followsFront = false
     hoverCard.tearDown()
     clearFadeOutGhosts()
     generation += 1
@@ -1019,6 +1138,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // The drag's rows came in (the Side section's drop area, the lift) under the pointer: the drag tracks
     // it again, so what shows under a pointer held still from the pick-up is what a release does.
     if dragStarted { app.dragController.retrackAfterListMoved() }
+    // Rows came in above the page in front, or went: it stays in view while the list follows it (an animated pass
+    // scrolled there already, `followInPass`).
+    keepFrontInView()
   }
 
   // MARK: Closing the shown page
@@ -1587,7 +1709,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
           table.noteHeightOfRows(withIndexesChanged: changed)
         }
       }
-      if animate { animateRowLayers(newRows, from: origins, only: changed, inserted: [], in: table) }
+      if animate {
+        animateRowLayers(newRows, from: origins, only: changed, inserted: [], in: table, scrolledBy: followInPass(table))
+      }
     case .layout(let table, let removals, let insertions, let fadeIn, let fadeOut, let origins, let newRows):
       if animate, !fadeOut.isEmpty { startFadeOutGhosts(at: fadeOut, in: table) }
       // On lock-drop collapse, snapshot the outgoing drop pill before AppKit removes its row so it smoothly glides
@@ -1629,7 +1753,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
         animateRowLayers(newRows, from: origins, only: nil, inserted: insertions.union(fadeIn), in: table,
                          smoothLockDrop: smoothLockDrop, actionsHeightRow: actionsHeightRow,
-                         actionsOldBottom: actionsOldBottom)
+                         actionsOldBottom: actionsOldBottom, scrolledBy: smoothLockDrop ? 0 : followInPass(table))
       }
     }
   }
@@ -2007,6 +2131,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func scrollDragPart(_ id: Int, by dy: CGFloat) -> Bool {
     guard let container, let table = id == 0 ? table : sideTable else { return false }
     let scroll = id == 0 ? container.main.scroll : container.side.scroll
+    stopFollowing()
     return !scroll.isHidden && scrollPart(scroll, of: table, by: dy) != nil
   }
 
@@ -2096,7 +2221,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   private func animateRowLayers(_ newRows: [SidebarRow], from origins: [SidebarRow.RowID: CGFloat], only: IndexSet?,
                                 inserted: IndexSet, in table: NSTableView, smoothLockDrop: Bool = false,
-                                actionsHeightRow: Int? = nil, actionsOldBottom: CGFloat? = nil) {
+                                actionsHeightRow: Int? = nil, actionsOldBottom: CGFloat? = nil, scrolledBy: CGFloat = 0) {
     let visible = table.rows(in: table.visibleRect)
     guard visible.length > 0 else { return }
     let timing = smoothLockDrop ? CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
@@ -2109,15 +2234,19 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     var glideOrder = 0
     var raised: [CALayer] = []
     for i in visible.location..<min(visible.location + visible.length, newRows.count) {
-      if let only, !only.contains(i) { continue }
+      // `scrolledBy`: the list scrolled in this pass (`followInPass`), every row in view starting where it was drawn:
+      // a row the pass didn't move slides that far too.
+      let scrolled = abs(scrolledBy) > 0.5
+      if let only, !only.contains(i), !scrolled { continue }
       let isNew = inserted.contains(i)
-      guard let rowView = table.rowView(atRow: i, makeIfNecessary: isNew) else { continue }
+      guard let rowView = table.rowView(atRow: i, makeIfNecessary: isNew || scrolled) else { continue }
       if rowView.layer == nil { rowView.wantsLayer = true }
       guard let layer = rowView.layer else { continue }
-      if let oldY = origins[newRows[i].id] {
+      let origin = origins[newRows[i].id] ?? (scrolled && !isNew ? rowView.frame.minY : nil)
+      if let oldY = origin {
         let dy: CGFloat = (smoothLockDrop && i == actionsHeightRow && actionsOldBottom != nil)
           ? (actionsOldBottom! - rowView.frame.maxY)
-          : (oldY - rowView.frame.minY)
+          : (oldY - rowView.frame.minY + scrolledBy)
         // A glide still under way (an Undo right after Tidy) gives way entirely, its dim and raise too.
         layer.removeAnimation(forKey: "dew.slide")
         layer.removeAnimation(forKey: "dew.dim")
@@ -2209,43 +2338,76 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     scrollRowToVisible(i, animated: animated)
   }
 
-  func scrollToActive(animated: Bool = false) {
+  /// `pageChanged`: the page in front changed (`trackActiveTab`), which ends a hand-over's rest at the top (`restsAtTop`).
+  func scrollToActive(animated: Bool = false, pageChanged: Bool = false) {
     guard app.sidebar.tabDrag == nil, let active = workspace?.activeTab, let i = rowIndex(ofTab: active.id) else { return }
-    scrollRowToVisible(i, animated: animated)
+    startFollowing(handOver: false)
+    if pageChanged { restsAtTop = false }
+    scrollRowToVisible(i, animated: animated, front: true)
   }
 
   /// Scrolls row `i` of `rows` into view in its part, above the New Page row that pins under it
-  /// (`NSTableView.scrollRowToVisible` put a row on the bottom edge, where that row then covered it).
-  func scrollRowToVisible(_ i: Int, animated: Bool = false) {
-    guard let (table, y) = scrollTarget(forRow: i), let clip = table.enclosingScrollView?.contentView else { return }
+  /// (`NSTableView.scrollRowToVisible` put a row on the bottom edge, where that row then covered it). `front`: the page in
+  /// front, which the list goes on following (`keepFrontInView`); any other row ends following.
+  func scrollRowToVisible(_ i: Int, animated: Bool = false, front: Bool = false) {
+    if !front { stopFollowing() }
+    guard let (table, y) = scrollTarget(forRow: i, fromTop: front && restsAtTop), let clip = table.enclosingScrollView?.contentView else { return }
     guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
-    NSAnimationContext.runAnimationGroup { ctx in
+    frontSlide += 1
+    let slide = frontSlide
+    frontScrollSliding = front
+    NSAnimationContext.runAnimationGroup({ ctx in
       ctx.duration = Motion.duration(0.2)
       clip.animator().setBoundsOrigin(NSPoint(x: 0, y: max(0, y)))
-    }
+    }, completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.frontSlide == slide else { return }
+        self.frontScrollSliding = false
+        // The list's height or rows may have changed while it slid.
+        self.keepFrontInView()
+      }
+    })
   }
 
-  /// Where `scrollRowToVisible(_:)` scrolls row `i`'s part to (its clip view's top), nil when the row is in view.
-  private func scrollTarget(forRow i: Int) -> (table: NSTableView, y: CGFloat)? {
+  /// The last slide `scrollRowToVisible(animated:)` started: only its end ends `frontScrollSliding`.
+  private var frontSlide = 0
+
+  /// Where `scrollRowToVisible(_:)` scrolls row `i`'s part to (its clip view's top), nil when the row is in view (when the
+  /// list is there already). `fromTop`: the smallest offset that shows it, as if the list were at its top.
+  private func scrollTarget(forRow i: Int, fromTop: Bool = false) -> (table: NSTableView, y: CGFloat)? {
     guard let container, let (table, row) = place(ofRow: i), row < table.numberOfRows,
           let clip = table.enclosingScrollView?.contentView else { return nil }
     let part = table === sideTable ? container.side : container.main
     let rect = table.rect(ofRow: row)
     var visible = clip.documentVisibleRect
+    if fromTop { visible.origin.y = 0 }
     // The last `scrollShift` points lie under the part's bottom edge while "Drop here to lock" pushes the list down.
     visible.size.height = min(visible.height, max(0, clip.bounds.height - part.scrollShift))
     // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
     let labelRoom = stuckRoom(over: row, in: table)
-    guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return nil }
-    var y = rect.minY < visible.minY + labelRoom
-      ? rect.minY - labelRoom : rect.maxY - (part.frame.height - part.scrollShift - pinnedRowHeight(under: i))
-    // The first page under a section's anchored unit, with no locked page above its line (only its label): the list
-    // goes to its top, the label in view too.
-    if rect.minY < visible.minY + labelRoom, let anchor = anchors(in: table).first,
-       y <= table.rect(ofRow: anchor.row).minY + 0.5,
-       (0..<anchor.row).allSatisfy({ i in if case .header? = self.row(i, in: table)?.kind { return true } else { return false } }) {
+    // The offsets that show the row: its top right under the label, its bottom right above the pinned row.
+    let top = rect.minY - labelRoom
+    let bottom = rect.maxY - (part.frame.height - part.scrollShift - pinnedRowHeight(under: i))
+    var y: CGFloat
+    if visible.contains(rect), rect.minY >= visible.minY + labelRoom - 0.5 {
+      guard fromTop else { return nil }
       y = 0
+    } else if rect.minY < visible.minY + labelRoom || (bottom > top && !SidebarSwitchFixes.off.contains("front")) {
+      // Above, or the part too short for the row between the label and the pinned row (a list still coming up, 46 pt
+      // tall): its top under the label. Its bottom there would leave the list scrolled down once it has its height.
+      y = top
+      // The first page under a section's anchored unit, with no locked page above its line (only its label): the list
+      // goes to its top, the label in view too.
+      if let anchor = anchors(in: table).first, y <= table.rect(ofRow: anchor.row).minY + 0.5,
+         (0..<anchor.row).allSatisfy({ i in if case .header? = self.row(i, in: table)?.kind { return true } else { return false } }) {
+        y = 0
+      }
+    } else {
+      y = bottom
     }
+    // Where the list can go: nil when it's there already.
+    let reachable = clip.constrainBoundsRect(NSRect(x: clip.bounds.minX, y: max(0, y), width: clip.bounds.width, height: clip.bounds.height)).minY
+    guard abs(reachable - clip.bounds.minY) > 0.5 else { return nil }
     return (table, y)
   }
 
@@ -3781,6 +3943,11 @@ final class RowFieldsFrameGate: NSObject {
   static var classicSwitchRowsChanged = 0
   /// A workspace switch's rows given to the row views the tables had, in place (`giveRowsInPlace`).
   static var switchRowsGivenInPlace = 0
+  /// Scrolls that kept the page in front in view as the list's height or rows changed (`TabListController.keepFrontInView`).
+  static var frontFollows = 0
+  /// The list's and its tables' layout passes (what following must not add to, `keepFrontInView`).
+  static var listLayouts = 0
+  static var tableLayouts = 0
   /// Row hosting views that joined a window (each one, with an assistive app on, renders its row for its accessibility
   /// focus there and then).
   static var rowHostsJoinedWindow = 0

@@ -1037,6 +1037,7 @@ final class UISuites: E2ESuiteProvider {
       addSidebarClassicSwitchTests(s)
       // MARK: A workspace switch gives the rows in view their new rows in place (UISidebarSwitchRowsTests.swift)
       addSidebarSwitchRowsTests(s)
+      addSidebarListGeometryTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
       // MARK: A page row's pill is a tap button: same look, same clicks (UISidebarRowLookTests.swift)
