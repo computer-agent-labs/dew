@@ -80,6 +80,60 @@ final class TwinSidebar: NSView {
     return false
   }
 
+  /// Sliding out: past the edge it's going to, and the slide's turn (a later one, or showing again, makes its end a
+  /// no-op).
+  private var slidingOut: (to: CGRect, generation: Int)?
+  private var slideOutGeneration = 0
+  private static let slideKeyPath = "sublayerTransform.translation.x"
+
+  /// Moves the sidebar to `target`. Sliding out, its frame stays where it shows and what's in it is translated past the
+  /// edge on the render server (`sublayerTransform`, as today's side card slides); the frame goes there once the slide
+  /// is over. Set past the edge at once, as the other motions here are, every label in it drew blank for the whole
+  /// slide (a view outside the window draws nothing: its `visibleRect` is empty) while the images kept theirs: closing
+  /// left only icons (with the sidebar on the left too). Shown again mid-slide, it comes back from where it shows on
+  /// the new motion.
+  private func move(to target: CGRect, shown: Bool, animation: Animation?) {
+    guard let layer else { return TwinLayerMotion.set(self, frame: target, animation: animation) }
+    if !shown, wasShown || slidingOut != nil {
+      if let out = slidingOut, out.to == target { return }
+      if let animation, AnimationPolicy.app.enabled, target.size == frame.size, target.minY == frame.minY {
+        slideOutGeneration &+= 1
+        let generation = slideOutGeneration
+        slidingOut = (target, generation)
+        TwinLayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
+        let motion = animation.caAnimation(keyPath: Self.slideKeyPath)
+        let seconds = motion.duration / Double(motion.speed == 0 ? 1 : motion.speed)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in
+          guard let self, self.slidingOut?.generation == generation else { return }
+          self.endSlideOut()
+        }
+        return
+      }
+    }
+    if slidingOut != nil {
+      slidingOut = nil
+      TwinLayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: shown ? animation : nil)
+    }
+    TwinLayerMotion.set(self, frame: target, animation: animation)
+  }
+
+  /// The slide out is over (or cut short): the frame past the edge, no translation, in one transaction (nothing moves on
+  /// screen).
+  private func endSlideOut() {
+    guard let out = slidingOut, let layer else { return }
+    slidingOut = nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    TwinLayerMotion.set(layer, Self.slideKeyPath, to: 0, animation: nil)
+    TwinLayerMotion.set(self, frame: out.to, animation: nil)
+    CATransaction.commit()
+  }
+
+  /// Sliding out it takes no clicks: its frame still stands where it showed.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    slidingOut == nil ? super.hitTest(point) : nil
+  }
+
   private func setParked(_ parked: Bool) {
     parkWork?.cancel()
     parkWork = nil
@@ -463,9 +517,10 @@ final class TwinSidebar: NSView {
     let hiddenX = onRight ? geometry.input.windowSize.width + Self.shadowReach : -(frame.maxX + Self.shadowReach)
     let x = shown ? frame.minX : hiddenX
     if placementChanged && !wasShown {
+      endSlideOut()
       TwinLayerMotion.set(self, frame: CGRect(x: hiddenX, y: frame.minY, width: frame.width, height: frame.height), animation: nil)
     }
-    TwinLayerMotion.set(self, frame: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), animation: slide)
+    move(to: CGRect(x: x, y: frame.minY, width: frame.width, height: frame.height), shown: shown, animation: slide)
     columnRect = CGRect(x: column.minX - frame.minX, y: column.minY - frame.minY, width: column.width, height: column.height)
     // Moved without a new size (hidden past the window's edge, shown again, or docked to floating at one width): no
     // layout comes, so the sidebar's frame is reported here, as today's app's global frame follows its offset.
