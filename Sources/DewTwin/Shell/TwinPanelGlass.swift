@@ -166,7 +166,10 @@ final class TwinPanelGlass: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     if #available(macOS 26.0, *), let glass = glass as? TwinGlassView {
-      glassClip.frame = bounds.insetBy(dx: rimInset, dy: rimInset)
+      // A panel narrower or shorter than its rim (laid out at zero before it's sized) insets to the null rect, whose
+      // infinite origin AppKit lays the clip at (2^44, 2^44): an empty clip at its corner instead.
+      let clip = bounds.insetBy(dx: rimInset, dy: rimInset)
+      glassClip.frame = clip.isNull ? CGRect(x: rimInset, y: rimInset, width: 0, height: 0) : clip
       glassClip.layer?.cornerRadius = rimInset > 0 ? max(0, cornerRadius - rimInset) : 0
       glassClip.layer?.masksToBounds = rimInset > 0
       glass.frame = CGRect(x: -rimInset, y: -rimInset, width: bounds.width, height: bounds.height)
@@ -195,6 +198,13 @@ final class TwinPanelGlass: NSView {
     let outer = bounds.insetBy(dx: rimInset, dy: rimInset)
     let radius = max(0, cornerRadius - rimInset)
     let bands = Self.rimBands(scale: window?.backingScaleFactor ?? 2)
+    // Narrower or shorter than its rim, as before it's sized: `outer` is the null rect, whose paths aren't finite, so no
+    // rim until it has room (the bands clamp at zero once `outer` is a real rect).
+    guard !outer.isNull else {
+      darkRim.path = nil
+      lightRimMask.path = nil
+      return
+    }
     darkRim.frame = bounds
     darkRim.path = Self.band(outer, from: .zero, to: bands.darkInner, radius: radius)
     darkRim.fillColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.14).cgColor
