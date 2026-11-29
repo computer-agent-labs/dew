@@ -159,6 +159,8 @@ extension UISuites {
 
       // The Settings sheet's dim, beside the sheet.
       let px = try await PixelSettings(ctx)
+      // The window's size and Settings back for the next spec even when this one fails before `finish()` (first, so last).
+      ctx.onCleanup { px.finish() }
       if await px.open(.agentAccess, waitFor: "preferences.sheet.dim"), let dim = UIAnchors.frame("preferences.sheet.dim", in: w) {
         await ctx.sleep(0.6)
         try await tap("settings dim", at: NSPoint(x: dim.minX + 12, y: dim.midY)) { UIAnchors.frame("preferences.sheet.dim", in: w) == nil }
