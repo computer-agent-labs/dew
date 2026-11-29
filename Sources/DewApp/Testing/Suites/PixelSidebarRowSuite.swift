@@ -19,6 +19,9 @@ final class PixelSidebarRowSuites: E2ESuiteProvider {
       s.summary = "Pixel sweep, sidebar in row mode: title, row, tiles, drip frames, page rows, Workspace Settings, icon picker, switch frames, ⌘ held, Workspaces sheet."
       let needs: Set<E2ERequirement> = [.shellDriver, .captures, .fixtures, .foreground]
       s.test("title: rest, hover, unread, long name; ink", timeout: 300, requires: needs) { ctx in try await PixelSidebarRow.title(ctx) }
+      s.test("spacing: pinned pages, locked pages and pages around the title", timeout: 300, requires: needs) { ctx in
+        try await PixelSidebarRow.spacing(ctx)
+      }
       s.test("row: rest, tile hover, unread, drop target, keyboard focus, pressed; ink", timeout: 300, requires: needs) { ctx in
         try await PixelSidebarRow.row(ctx)
       }
@@ -212,6 +215,49 @@ enum PixelSidebarRow {
   }
 
   // MARK: Title
+
+  /// The column as people have it: six pinned pages, two locked pages above the hairline and four under it. The title
+  /// is as far from the applets as from the first locked page (12 pt each, `TabColumnView.appletsToTitle` /
+  /// `titleToFirstPage`), and its name starts where the pages' names do (`WorkspaceRowTitleView.nameGap`).
+  static func spacing(_ ctx: E2EContext) async throws {
+    let rig = try await rig(ctx, pageCount: 6)
+    let app = rig.app
+    var pinned: [BrowserTab] = []
+    for name in ["Mail", "Calendar", "Docs", "Music", "Maps", "Notes"] {
+      if let tab = app.actions.addApplet(url: try ctx.fixture("/tab", ["n": name]), title: name, open: false) { pinned.append(tab) }
+    }
+    ctx.onCleanup { for tab in pinned where tab.isApplet { app.actions.unpinApplet(tab) } }
+    try ctx.require(pinned.count == 6, "six pinned pages", "\(pinned.count)")
+    // Two pages locked: they go above the hairline (`toggleLock` moves them), the other four stay under it.
+    let locked = Array(rig.pages[1...2])
+    for page in locked { app.actions.toggleLock(page, notify: false) }
+    try await ctx.waitUntil("two locked pages", timeout: 3) { locked.allSatisfy(\.locked) }
+    await ctx.sleep(1.0)
+    for scheme in schemes {
+      await setScheme(rig, scheme)
+      shoot(rig, "spacing", "rest", scheme.rawValue)
+    }
+    await setScheme(rig, .light)
+    // Window coordinates (y up). Rows are 40 pt with the 36 pt pill in the middle.
+    let title = try ctx.unwrap(frame(rig, "sidebar.workspaceTitle"), "the title")
+    var lockedPills: [NSRect] = []
+    for page in locked {
+      lockedPills.append(try ctx.unwrap(await ctx.rowFrame(rig.d, page.id.uuidString), "a locked row").insetBy(dx: 0, dy: 2))
+    }
+    let firstLocked = try ctx.unwrap(lockedPills.max { $0.maxY < $1.maxY }, "the first locked row")
+    ctx.log("spacing: title \(title) first locked \(firstLocked) applets \(String(describing: frame(rig, "applets")))")
+    ctx.expect(abs(title.minY - firstLocked.maxY - 12) < 1, "12 pt from the title to the first locked page",
+               "\(title.minY - firstLocked.maxY)")
+    if let applets = frame(rig, "applets") {
+      ctx.expect(abs(applets.minY - title.maxY - 12) < 1, "12 pt from the applets to the title", "\(applets.minY - title.maxY)")
+    }
+    if let name = frame(rig, "workspaceRow.titleText") {
+      // A page's name: its pill's 5 pt, the 25 pt icon column, 5 pt.
+      let pageName = Metrics.tabPadding + Metrics.leftIconWidth + Metrics.tabPadding
+      ctx.expect(abs(name.minX - title.minX - pageName) < 1, "the name starts where the pages' names do",
+                 "\(name.minX - title.minX) vs \(pageName)")
+    }
+  }
 
   static func title(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx)

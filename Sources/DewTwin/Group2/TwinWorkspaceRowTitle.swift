@@ -68,8 +68,9 @@ final class TwinWorkspaceRowTitle: NSView {
 
   /// The circle the icon lifts on: 6 pt round an 18 pt glyph, 3 pt inside the 36 pt title.
   static let bubble: CGFloat = 30
-  /// From the icon's column (a page row's favicon column) to the name: the circle's overhang, then 5 pt clear.
-  static let nameGap: CGFloat = 8
+  /// From the icon's column (a page row's favicon column) to the name: a page row's 5 pt, so the name starts where the
+  /// pages' names do (today's `WorkspaceRowTitleView.nameGap`; 2026-11-29). It was 8.
+  static let nameGap: CGFloat = 5
   static let moreWidth: CGFloat = Metrics.leftIconWidth
 
   init(app: AppState) {
@@ -448,7 +449,7 @@ final class TwinWorkspaceRowTitle: NSView {
     }
     // The name: 15 pt semibold, kerned 0.1, primary at 90 % (quick workspaces' italic at 70 % went with them; Quick is one
     // inbox).
-    // Its room: today's `HStack(spacing: nameGap) { icon; [hat]; Text; Spacer(minLength: 0) }` puts the 8 pt gap before
+    // Its room: today's `HStack(spacing: nameGap) { icon; [hat]; Text; Spacer(minLength: 0) }` puts the 5 pt gap before
     // the Spacer too, so the name has the button's room less that gap (the twin's name was 6 pt wider).
     let room = max(0, switcherFrame.maxX - x - Self.nameGap)
     // Cut as SwiftUI cuts (`TwinTailCut`), shown as it is: AppKit's own tail cut keeps more of the words.
