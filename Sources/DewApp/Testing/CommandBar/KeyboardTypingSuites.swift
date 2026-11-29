@@ -1424,8 +1424,8 @@ extension CommandTrackSuites {
         let windows = try ctx.unwrap(app.services.windows, "windows")
         let first = windows.active
         try await ctx.env.ensureForeground(w)
-        // The rounds above leave the Classic style on, where New Window is ⌘N and ⌥⌘N is Little Arc's search (Classic
-        // v1); Modern keeps ⌥⌘N. The style's own key, whichever it is.
+        // New Window's own key in the style the rounds above leave on (⌘N in both styles since ⌥⌘N became Search from
+        // anywhere's inside Dew), or a key it was given.
         let newWindow = try ctx.unwrap(system.env.shortcuts.shortcuts(for: .newWindow).first, "New Window's key")
         await LagInput.press(newWindow, in: w)
         try await ctx.waitUntil("New Window's key (\(newWindow)) opens a second window, the active one", timeout: 4) {

@@ -73,7 +73,7 @@ public extension CommandEnvironment {
   var editUndoMenuKey: Shortcut? {
     let key = Shortcut("z", .command)
     let taken = shortcuts.standardMapping.entries.contains { entry in
-      entry.id != .undoLastAction && !DefaultShortcuts.systemWide.contains(entry.id) && entry.shortcuts.contains(key)
+      entry.id != .undoLastAction && entry.shortcuts.contains(key)
     }
     return taken ? nil : key
   }

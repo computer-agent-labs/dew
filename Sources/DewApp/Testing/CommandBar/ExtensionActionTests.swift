@@ -8,7 +8,7 @@ import DewEngine
 /// The bug this guards: Video Speed Controller's toolbar icon never changed when it was turned off from its popup, and
 /// Bitwarden never showed its locked icon or its login count. Chrome kept what `chrome.action.setIcon` / `setBadgeText`
 /// asked for, but Dew drew each pinned button from the manifest and had no badge. Chromium patch 0013 reads Chrome's action
-/// state and reports its changes; the workspace title row's buttons draw the shown page's icon and badge.
+/// state and reports its changes; the pinned buttons in the main page's title pill draw the shown page's icon and badge.
 extension CommandTrackSuites {
   static func addExtensionActionTests(_ s: E2ESuite, requires web: Set<E2ERequirement>) {
     s.test("extensions: setIcon and badges show on the pinned button, per page and by default, a page's own cleared when it navigates",
@@ -27,10 +27,8 @@ extension CommandTrackSuites {
       try ctx.require(model.isActive(probe.id, in: workspace), "probe active in this workspace at the start",
                       "scope \(model.scope(of: probe.id, in: workspace))")
       model.setPinned(probe.id, in: workspace, pinned: true)
-      if !app.layout.showLeftPanel { app.layout.showLeftPanel = true }
       let buttonID = "extension.pinned.\(workspace.uuidString).\(probe.id)"
       let badgeID = "extension.badge.\(workspace.uuidString).\(probe.id)"
-      try await ctx.waitUntil("the probe's pinned button in the title row", timeout: 5) { E2EViewFrames.frame(buttonID, in: w) != nil }
 
       /// Asks the probe's service worker (through its content script on `handle`) for setIcon / setBadge*.
       @MainActor func setAction(_ handle: any BrowserHandle, scope: String, icon: String? = nil, badge: String? = nil,
@@ -91,37 +89,33 @@ extension CommandTrackSuites {
                                 _ condition: @escaping @MainActor () -> Bool) async throws {
         do { try await ctx.waitUntil(what, timeout: timeout, condition) } catch { diagnose(page); throw error }
       }
-      /// The title row around the button, cropped from the window (a before / after pair for review).
+      /// The title pill around the button, cropped from the window (a before / after pair for review).
       @MainActor func captureButton(_ name: String) async {
         await ctx.sleep(0.4)
         guard let image = ctx.capture(w, name + "-window"), let button = E2EViewFrames.frame(buttonID, in: w) else { return }
-        // Window coordinates have their origin at the bottom left; the image's is at the top left.
-        let scale = CGFloat(image.width) / w.frame.width
-        let crop = CGRect(x: (button.minX - 150) * scale, y: (w.frame.height - button.maxY - 14) * scale,
-                          width: (button.width + 170) * scale, height: (button.height + 28) * scale)
-          .intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        if let cropped = image.cropping(to: crop), let png = E2ECapture.pngData(cropped) {
+        if let cropped = E2ERegion.crop(image, w, button.insetBy(dx: -30, dy: -6)), let png = E2ECapture.pngData(cropped) {
           ctx.attach(png, name: E2EContext.slug(name) + ".png")
         }
       }
 
       /// The badge hangs over the icon's bottom-right corner as Chrome's: its middle on the icon's bottom edge, its right
-      /// end 5 pt past the icon's, as wide as its text up to the button's 29 pt (its left end at most 1 pt past the button's
-      /// left edge: wider text shrinks), inside the button's bottom and right edges. The frames are the
-      /// views' whole bounds, so this checks layout, not what a parent clips. Window coordinates: the icon (17 pt, 6 pt
-      /// in) ends 6 pt above the button's bottom and 6 pt left of its right.
+      /// end 5 pt past the icon's (1.5 pt past the pill's 24 pt button), as wide as its text up to the button's width (its
+      /// left end then 1.5 pt inside the button's left edge: wider text shrinks), inside the button's bottom edge. The
+      /// frames are the views' whole bounds, so this checks layout, not what a parent clips (the pill spec's badge test
+      /// reads the pixels). Window coordinates: the 17 pt icon is centred in its button.
       @MainActor func expectOnCorner(_ text: String) {
         guard let badge = E2EViewFrames.frame(badgeID, in: w), let button = E2EViewFrames.frame(buttonID, in: w) else {
           ctx.expect(false, "badge \"\(text)\" and its button on screen")
           return
         }
         let frames = "badge \(badge), button \(button)"
-        ctx.expect(abs(badge.midY - (button.minY + 6)) <= 1, "badge \"\(text)\" centred on the icon's bottom edge", frames)
-        ctx.expect(abs(badge.maxX - (button.maxX - 1)) <= 0.5, "badge \"\(text)\" ends 5 pt past the icon's right edge", frames)
+        ctx.expect(abs(badge.midY - (button.midY - 8.5)) <= 1, "badge \"\(text)\" centred on the icon's bottom edge", frames)
+        ctx.expect(abs(badge.maxX - (button.midX + 8.5 + 5)) <= 0.5, "badge \"\(text)\" ends 5 pt past the icon's right edge", frames)
         ctx.expect(badge.height >= 10.5 && badge.minY >= button.minY - 0.5, "badge \"\(text)\" inside the button's bottom edge", frames)
         let textWidth = (text as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .semibold)]).width
-        ctx.expect(badge.width >= min(28.5, max(12, textWidth + 4)), "badge \"\(text)\" as wide as its text, up to the cap", frames)
-        ctx.expect(badge.minX >= button.minX - 1, "badge \"\(text)\" ends at the button's left edge, not over the next icon", frames)
+        ctx.expect(badge.width >= min(button.width - 0.5, max(12, textWidth + 4)), "badge \"\(text)\" as wide as its text, up to the cap", frames)
+        ctx.expect(badge.width <= button.width + 0.5 && badge.minX >= button.minX - 0.5,
+                   "badge \"\(text)\" no wider than its button, not over the next icon", frames)
       }
 
       // Default state the probe goes back to (another test's page would see a leftover badge). Not needed once it was
@@ -138,6 +132,8 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("first page displayed", timeout: 10) { ctx.isDisplayed(d, w, first) }
       let firstPage = try ctx.unwrap(d.e2eBrowser(tabID: first), "first page's browser")
       _ = try await ctx.waitForJS(firstPage, "window.__result && window.__result.csRan && window.__result.csResponse && true", timeout: 15)
+      // The pinned icons are in the title pill, which a workspace shows only with a page: after the first one.
+      try await ctx.waitUntil("the probe's pinned button in the title pill", timeout: 5) { E2EViewFrames.frame(buttonID, in: w) != nil }
 
       try await ctx.step("before: the manifest's icon, no badge") {
         _ = try await setAction(firstPage, scope: "global", icon: "manifest", badge: "")

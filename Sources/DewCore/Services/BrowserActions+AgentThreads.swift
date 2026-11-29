@@ -257,7 +257,8 @@ extension BrowserActions {
     guard announce else { return }
     let title = threads.count == 1 ? "Chat archived" : "\(threads.count) chats archived"
     let subtitle: String? = automatically ? "Untouched for 7 days" : threads.count == 1 ? threads[0].displayTitle : nil
-    fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
+    // Unknown: unarchiving threads reaches their pages and folders in Agents.
+    fx.registerUndo(title: title, menuName: threads.count == 1 ? "Archive Chat" : "Archive Chats", stack: false, scope: .unknown, undo: { [weak self] in self?.unarchiveAgentThreads(archiving) }, cleanup: nil)
     fx.present(toast: .init(title: title, subtitle: subtitle, icon: "archivebox.fill", showsUndo: true))
   }
 

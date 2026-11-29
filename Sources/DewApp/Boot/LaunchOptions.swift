@@ -55,7 +55,7 @@ struct LaunchOptions: Sendable {
   /// Offer to bring over SigmaOS data in a dev copy or test run (`--sigmaos-offer`, scripts/dev-app.sh --sigmaos-offer),
   /// which otherwise never does (`offersSigmaOSData`).
   var sigmaOSOffer = false
-  /// Start a dev copy with "Search from any app" on (`--search-from-any-app`, scripts/dev-app.sh --search-from-any-app):
+  /// Start a dev copy with "Search from anywhere" on (`--search-from-any-app`, scripts/dev-app.sh --search-from-any-app):
   /// otherwise each start turns it off (`CommandSettingsStore.startSearchFromAnyApp`).
   var searchFromAnyApp = false
   /// Send usage analytics from a dev copy (`--analytics`, with `DEW_POSTHOG_KEY` naming a test project): otherwise only

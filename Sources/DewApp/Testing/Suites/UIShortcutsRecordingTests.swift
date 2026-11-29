@@ -498,6 +498,98 @@ extension UISuites {
       ctx.expect(env.keyboard.recordingRefused == nil, "the note goes with the recording")
     }
 
+    // Search from anywhere (⌥⌘N) is an ordinary command inside Dew. Another command given its keys
+    // shows the clash on both rows, and its recorder refuses keys other apps couldn't keep (a hot key takes its keys from
+    // every app: J could no longer be typed anywhere), saying so in the popover.
+    s.test("shortcuts: Search from anywhere's keys clash like any command's, and its recorder refuses keys other apps need",
+           requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let store = env.shortcuts
+      let saved = env.settings.settings
+      let appearance = NSApp.appearance
+      ctx.onCleanup {
+        env.keyboard.recording = nil
+        env.modals.dismiss()
+        env.settings.settings = saved
+        store.rebuild()
+        NSApp.appearance = appearance
+      }
+      NSApp.appearance = NSAppearance(named: .aqua)
+      let anywhere = Shortcut("n", [.command, .option])
+      ctx.expectEqual(store.shortcuts(for: .searchFromAnyApp), [anywhere], "⌥⌘N")
+      ctx.expectEqual(store.shortcuts(for: .newWindow), [Shortcut("n", .command)], "New Window is ⌘N")
+
+      // ⌥⌘N pressed in the browser window, in both styles: its own Lazy Search, not the bar over other apps; pressed
+      // again with Lazy Search's field taking the keys, it closes. (A mini-window has no key window in a background run:
+      // its floating bar is KeyEventPipelineTests'.)
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      for mode in [ShortcutMappingMode.modern, .classic] {
+        env.setMappingMode(mode)
+        env.modals.dismiss()
+        try await ctx.waitUntil("nothing open (\(mode))", timeout: 3) { env.modals.modal == nil }
+        await E2EInput.press("n", modifiers: [.command, .option], in: w)
+        try await ctx.waitUntil("⌥⌘N: the window's Lazy Search (\(mode))", timeout: 3) { system.currentLazySearchModel != nil }
+        ctx.expect(env.modals.modal?.isLazySearch == true && env.modals.modal?.isQuickSearch != true && !delegate.quickSearch.isShown,
+                   "the window's own, not the floating bar (\(mode))")
+        try await ctx.waitUntil("its field has the keys (\(mode))", timeout: 3) { w.firstResponder is NSTextView }
+        await E2EInput.press("n", modifiers: [.command, .option], in: w)
+        try await ctx.waitUntil("⌥⌘N again closes it (\(mode))", timeout: 3) { env.modals.modal == nil }
+      }
+      env.setMappingMode(saved.shortcutMappingMode)
+      store.setShortcuts([anywhere], for: .deleteWorkspace)
+      ctx.expectEqual(store.commands(sharing: anywhere, with: .deleteWorkspace), [.searchFromAnyApp], "⌥⌘N is Search from anywhere's too")
+
+      env.modals.present(.accountPreferences(.shortcuts))
+      try await ctx.waitUntil("the Shortcuts list", timeout: 5) { UIAnchors.frame("preferences.shortcuts.list", in: w) != nil }
+      let list = try ctx.unwrap(UIAnchors.frame("preferences.shortcuts.list", in: w), "the list")
+      @MainActor func inSight(_ id: CommandID) -> NSRect? {
+        UIAnchors.frame("preferences.shortcuts.row.\(id.rawValue)", in: w).flatMap { list.insetBy(dx: -1, dy: 1).contains($0) ? $0 : nil }
+      }
+      @MainActor func scroll(to id: CommandID, _ name: String) async throws {
+        // Down the list, then back up if it's above where the list is.
+        for dy in [-(list.height / 3), list.height / 3] {
+          for _ in 0..<40 where inSight(id) == nil {
+            await E2EInput.smoothScroll(dy: dy, at: NSPoint(x: list.midX, y: list.midY), in: w, duration: 0.15)
+            await ctx.sleep(0.1)
+          }
+        }
+        try await ctx.waitUntil("\(name)'s row in sight", timeout: 2) { inSight(id) != nil }
+      }
+      try await scroll(to: .deleteWorkspace, "Delete workspace")
+      await ctx.sleep(0.4)
+      ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.deleteWorkspace.rawValue)", in: w) != nil,
+                 "Delete workspace's row names Search from anywhere")
+      _ = ctx.capture(w, "shortcuts-anywhere-clash")
+      try await scroll(to: .searchFromAnyApp, "Search from anywhere")
+      await ctx.sleep(0.4)
+      ctx.expect(UIAnchors.frame("preferences.shortcuts.clash.\(CommandID.searchFromAnyApp.rawValue)", in: w) != nil,
+                 "Search from anywhere's row names Delete workspace")
+      store.resetToDefault(.deleteWorkspace)
+
+      // Recording Search from anywhere's keys: J pressed (what the pipeline does with a refused key: noted, recording on).
+      @MainActor func popover() -> NSWindow? { NSApp.windows.first { $0 !== w && $0.isVisible && $0.className.contains("Popover") } }
+      env.keyboard.recording = (.searchFromAnyApp, anywhere)
+      try await ctx.waitUntil("the Recording shortcut popover", timeout: 3) { popover() != nil }
+      env.keyboard.recordingRefused = Shortcut("j")
+      try await ctx.waitUntil("the popover says why J can't be its key", timeout: 3) {
+        popover().flatMap { UIAnchors.frame("preferences.shortcuts.refused", in: $0) } != nil
+      }
+      await ctx.sleep(0.4)
+      if let popover = popover() { _ = ctx.capture(popover, "shortcuts-anywhere-refused-popover") }
+      ctx.expectEqual(store.refusal(Shortcut("j"), for: .searchFromAnyApp), "Add ⌘, ⌥ or ⌃, so other apps keep their keys.", "the reason")
+      for refused in [Shortcut("j"), Shortcut(.space), Shortcut("k", .shift), Shortcut(.escape, [.command, .option])] {
+        store.update(refused, replacing: anywhere, for: .searchFromAnyApp)
+      }
+      ctx.expectEqual(store.shortcuts(for: .searchFromAnyApp), [anywhere], "none of them saved")
+      env.keyboard.recording = nil
+      try await ctx.waitUntil("the popover closes with the recording", timeout: 3) { popover() == nil }
+      store.update(Shortcut("l", .option), replacing: anywhere, for: .searchFromAnyApp)
+      ctx.expectEqual(store.searchFromAnyAppShortcut.map { [$0] } ?? [], store.settings.settings.searchFromAnyApp ? [Shortcut("l", .option)] : [],
+                      "⌥L is fine: it has ⌥")
+    }
+
     // On Classic with single keys off, New incognito workspace's ⇧W showed as two square caps
     // beside ⌃W and ⇧⌘N, more prominent than its neighbours, and nothing said it was off. It's the same chip, dimmed,
     // and says why on hover. Foreground: a tooltip shows only while Dew is the active app (`DewToolTipAnchor`).

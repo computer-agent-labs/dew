@@ -45,7 +45,8 @@ extension BrowserActions {
     let before = library.moveLinkRules(ids: ids, to: ws.id)
     guard !before.isEmpty else { return }
     let title = "Links moved"
-    fx.registerUndo(title: title, menuName: "Move Links", stack: false, undo: { [weak self] in self?.library.restoreLinkRuleWorkspaces(before) }, cleanup: nil)
+    // Unknown: it points rules back at workspaces, which may be gone.
+    fx.registerUndo(title: title, menuName: "Move Links", stack: false, scope: .unknown, undo: { [weak self] in self?.library.restoreLinkRuleWorkspaces(before) }, cleanup: nil)
     let count = before.count
     fx.present(toast: .init(title: title, subtitle: "\(count) \("link".pluralize(count: count)) now open in \(ws.titleWithIcon())",
                             icon: "arrow.triangle.branch", showsUndo: true))
