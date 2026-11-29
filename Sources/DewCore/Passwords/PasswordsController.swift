@@ -415,13 +415,6 @@ public final class PasswordsController {
     return (.filled(password: pass, submitted: submitted), submitted ? nil : button)
   }
 
-  /// Whether the tab has a login field that can take `credential` (the credentials modal's "Fill main page").
-  public func canFill(tabID: UUID, credential: SavedCredential) -> Bool {
-    guard let target = fillTarget(tabID), let pageHost = SiteMatching.host(of: mainFrameURL(tabID)),
-          let frameHost = SiteMatching.host(of: URL(string: target.frameOrigin)) else { return false }
-    return SiteMatching.samePasswordSite(pageHost, frameHost) && SiteMatching.samePasswordSite(credential.host, frameHost)
-  }
-
   // MARK: Save prompt
 
   /// "Save" / "Update" in the prompt (username / password may have been edited there).

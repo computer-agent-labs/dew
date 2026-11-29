@@ -134,12 +134,6 @@ public enum SearchEngine: RawRepresentable, CaseIterable, Codable, Sendable, Has
     }
   }
 
-  /// Chrome prepopulated engine id (settings override).
-  public var prepopulatedId: Int? {
-    if case .duckDuckGo = self { return 92 }
-    return nil
-  }
-
   /// Row data: favicon of the search URL, name ("{Site} (custom)"), and the template as subtitle for custom engines.
   public var displayTitle: String {
     if case .custom = self { return name == "Custom" ? name : "\(name) (custom)" }

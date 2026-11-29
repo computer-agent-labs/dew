@@ -47,8 +47,6 @@ final class SearchEngineTests: XCTestCase {
     for engine in [SearchEngine.youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa] {
       XCTAssertFalse(engine.usableAsDefault)
     }
-    XCTAssertEqual(SearchEngine.duckDuckGo.prepopulatedId, 92)
-    XCTAssertNil(SearchEngine.google.prepopulatedId)
   }
 
   /// Settings › General's menu shows the engine in use: a custom one picked in "Change search engine" is one of its

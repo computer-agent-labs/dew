@@ -38,21 +38,6 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual([ShelfAging.fresh, .aging, .faded].map(\.opacity), [1, 0.6, 0.35])
   }
 
-  func testClearFadedTakesOnlyTheFadedOnesAndUndoPutsThemBack() {
-    let library = BrowserLibrary()
-    library.saveToUnsorted(url: url("https://old.com"), title: "Old", at: t0 - 40 * day)
-    library.saveToUnsorted(url: url("https://mid.com"), title: "Mid", at: t0 - 10 * day)
-    library.saveToUnsorted(url: url("https://new.com"), title: "New", at: t0)
-    let removed = library.clearFadedUnsorted(now: t0)
-    XCTAssertEqual(removed.map(\.title), ["Old"])
-    XCTAssertEqual(library.unsortedPages.map(\.title), ["New", "Mid"])
-    library.restoreRemovedShelfItems(removed)
-    XCTAssertEqual(library.unsortedPages.map(\.title), ["New", "Mid", "Old"])
-    library.clearUnsorted()
-    XCTAssertTrue(library.unsortedPages.isEmpty)
-    XCTAssertNotNil(library.unsortedShelf, "Unsorted itself stays")
-  }
-
   // MARK: Shelves and the picker
 
   /// A shelf "Docs" with a loose page, "API" › "Webhooks" › "Retries", and an empty folder.

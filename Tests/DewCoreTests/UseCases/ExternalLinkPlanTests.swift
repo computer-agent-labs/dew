@@ -67,7 +67,7 @@ final class ExternalLinkPlanTests: XCTestCase {
     rule("github.com", to: work)
     let p = plan("https://github.com/dewbrowser/app")
     XCTAssertTrue(p.targetWorkspace === work)
-    XCTAssertTrue(p.hasSiteRule)
+    XCTAssertNotNil(p.rule)
     XCTAssertFalse(p.closePopOut, "always previews by default")
   }
 
@@ -113,13 +113,11 @@ final class ExternalLinkPlanTests: XCTestCase {
   /// An archived workspace's rules are paused: its links act as if they had none, until it comes back.
   func testArchivingPausesAWorkspacesRules() {
     let design = Fixture.workspace("Design", in: library)
-    let figma = rule("figma.com", to: design)
+    _ = rule("figma.com", to: design)
     WorkspaceArchivalUseCase.archive(design, in: library)
-    XCTAssertTrue(library.isLinkRulePaused(figma))
     XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === shared)
     XCTAssertNil(plan("https://figma.com/file/x").rule)
     WorkspaceArchivalUseCase.unarchive(design, in: library)
-    XCTAssertFalse(library.isLinkRulePaused(figma))
     XCTAssertTrue(plan("https://figma.com/file/x").targetWorkspace === design)
   }
 

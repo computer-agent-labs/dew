@@ -9,13 +9,6 @@ public enum ExtensionScope: Equatable, Hashable, Sendable {
   case disabled
 }
 
-/// What the launcher (E) does.
-public enum ExtensionLauncherAction: Equatable, Sendable {
-  case openManager
-  case togglePopup(String)
-  case showLauncher
-}
-
 /// Title-row cluster layout (its compact rule).
 public struct ExtensionTitleRowLayout: Equatable, Sendable {
   /// ⋮ overflow menu instead of the gear.
@@ -610,15 +603,6 @@ public final class ExtensionsModel {
   /// Installed extensions active neither globally nor in `workspace`.
   public func disabled(in workspace: UUID?) -> [ExtensionInfo] {
     installed.filter { !isActive($0.id, in: workspace) }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-  }
-
-  public func launcherAction(in workspace: UUID?) -> ExtensionLauncherAction {
-    let active = activeExtensions(in: workspace)
-    switch active.count {
-    case 0: return .openManager
-    case 1: return .togglePopup(active[0].id)
-    default: return .showLauncher
-    }
   }
 
   public func isDefault(_ id: String) -> Bool {

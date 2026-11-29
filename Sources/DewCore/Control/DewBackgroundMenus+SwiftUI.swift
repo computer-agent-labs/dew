@@ -7,16 +7,10 @@ import SwiftUI
 private struct MenuControlProbe: NSViewRepresentable {
   let items: [DewMenuItem]?
   let itemsProvider: (@MainActor () -> [DewMenuItem])?
-  var onProbeView: (@MainActor (NSView) -> Void)? = nil
-  func makeNSView(context: Context) -> MenuControlProbeView {
-    let view = MenuControlProbeView()
-    onProbeView?(view)
-    return view
-  }
+  func makeNSView(context: Context) -> MenuControlProbeView { MenuControlProbeView() }
   func updateNSView(_ view: MenuControlProbeView, context: Context) {
     view.items = items
     view.itemsProvider = itemsProvider
-    onProbeView?(view)
   }
 }
 
@@ -38,38 +32,5 @@ extension View {
   /// so closed menus never build icons or query live engine state during SwiftUI body updates.
   public func opensMenu(_ items: @escaping @MainActor () -> [DewMenuItem]) -> some View {
     background(MenuControlProbe(items: nil, itemsProvider: items).allowsHitTesting(false))
-  }
-
-  fileprivate func opensMenu(_ items: @escaping @MainActor () -> [DewMenuItem],
-                             onProbeView: @escaping @MainActor (NSView) -> Void) -> some View {
-    background(MenuControlProbe(items: nil, itemsProvider: items, onProbeView: onProbeView).allowsHitTesting(false))
-  }
-}
-
-/// A SwiftUI button that builds and pops up a fresh native `NSMenu` from `items()` on every click, and exposes the same
-/// lazy closure to `DewBackgroundMenus` via `.opensMenu(_:)`. Unlike SwiftUI's `Menu`, it performs zero work while
-/// closed and never serves cached items on subsequent opens.
-public struct DewLazyMenuButton<Label: View>: View {
-  @MainActor
-  private final class AnchorBox { weak var view: NSView? }
-
-  private let items: @MainActor () -> [DewMenuItem]
-  private let label: () -> Label
-  @State private var anchor = AnchorBox()
-
-  public init(items: @escaping @MainActor () -> [DewMenuItem], @ViewBuilder label: @escaping () -> Label) {
-    self.items = items
-    self.label = label
-  }
-
-  public var body: some View {
-    Button {
-      guard let view = anchor.view, view.window != nil else { return }
-      let y = view.isFlipped ? view.bounds.maxY + 2 : view.bounds.minY - 2
-      DewMenuItem.nsMenu(items()).popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: view)
-    } label: {
-      label()
-    }
-    .opensMenu(items) { anchor.view = $0 }
   }
 }

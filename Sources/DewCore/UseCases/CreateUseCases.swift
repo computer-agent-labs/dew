@@ -319,8 +319,6 @@ public enum OpenInWorkspaceUseCase {
     public let targetWorkspace: Workspace?
     /// The rule the link follows (nil: none, it goes to the preferred workspace).
     public var rule: LinkRule? = nil
-    /// The link has a rule: only such a link moves when it redirects, or when the mini-window goes to another site.
-    public var hasSiteRule: Bool { rule != nil }
   }
 
   public static func externalLinkPlan(for url: URL?, in library: BrowserLibrary?) -> Plan {

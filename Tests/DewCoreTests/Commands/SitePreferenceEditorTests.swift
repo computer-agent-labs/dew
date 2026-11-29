@@ -81,13 +81,13 @@ final class SitePreferenceEditorTests: XCTestCase {
 
   func testResetOfASiteAndOfTheDefault() {
     let site = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
-    site.setPopOut(false)
+    site.setZoomPercent(150)
     site.setUserAgent("Chrome")
-    XCTAssertFalse(site.popOutOn)
+    XCTAssertEqual(site.zoomPercent, 150)
     XCTAssertEqual(site.userAgent, "Chrome")
     site.reset()
     XCTAssertTrue(store.sitePreferences.isEmpty)
-    XCTAssertTrue(site.popOutOn)
+    XCTAssertEqual(site.zoomPercent, 100)
     XCTAssertNil(site.userAgent)
 
     let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
@@ -108,9 +108,7 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(PagePreference.Permission.denyWithSound.contentSettingValue, .block)
     let editor = SitePreferenceEditor(host: "a.com", store: store, engine: engine)
     editor.setOpenIn(.workspace(workspaceId: "W"))
-    editor.setPopOut(false)
     XCTAssertEqual(editor.openIn, .workspace(workspaceId: "W"))
-    XCTAssertFalse(editor.popOutOn)
     XCTAssertNil(engine.contentSettings["ads|https://a.com"], "unchanged settings aren't rewritten")
   }
 
@@ -125,7 +123,6 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(editor.permission(.camera), .always, "the prompt's answer is shown")
     XCTAssertTrue(editor.canReset, "and can be reset although the site has no row")
     editor.setZoomPercent(150)
-    editor.setPopOut(false)
     editor.setUserAgent("Chrome")
     editor.setPermission(.microphone, .deny)
     XCTAssertEqual(engine.contentSettings[camera], .allow)
@@ -134,7 +131,6 @@ final class SitePreferenceEditorTests: XCTestCase {
 
     // The row goes when it matches the default again: that removal decides nothing about the camera.
     editor.setZoomPercent(100)
-    editor.setPopOut(true)
     editor.setUserAgent(nil)
     editor.setPermission(.microphone, .ask)
     XCTAssertTrue(store.sitePreferences.isEmpty)

@@ -524,11 +524,6 @@ public final class BrowserLibrary {
     workspaces.contains { $0.id == rule.workspaceID }
   }
 
-  /// Its workspace is archived: the rule waits until the workspace comes back.
-  public func isLinkRulePaused(_ rule: LinkRule) -> Bool {
-    archivedWorkspaces.contains { $0.id == rule.workspaceID }
-  }
-
   /// Adds a rule, or puts it in the place of the one with the same match and text (a site has one rule; a new one
   /// replaces a paused one too). Returns the rule as saved.
   @discardableResult

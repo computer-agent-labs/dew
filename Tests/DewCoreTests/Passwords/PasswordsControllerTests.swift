@@ -108,8 +108,6 @@ final class PasswordsControllerTests: XCTestCase {
 
     focus(controller, origin: "https://first.wordpress.com")
     XCTAssertEqual(controller.suggestions[tab]?.credentials, [first])
-    XCTAssertTrue(controller.canFill(tabID: tab, credential: first))
-    XCTAssertFalse(controller.canFill(tabID: tab, credential: second))
     let scriptCount = scripts.count
     XCTAssertThrowsError(try controller.fill(tabID: tab, credential: second)) {
       XCTAssertEqual($0 as? PasswordsController.FillError, .notSameSite)
@@ -159,7 +157,6 @@ final class PasswordsControllerTests: XCTestCase {
     send(controller, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#)
     send(controller, #"{"type":"fields","token":"subframe0002","hasPassword":true}"#, origin: "https://login.github.com", main: false)
     let octo = SavedCredential(host: "github.com", username: "octo")
-    XCTAssertTrue(controller.canFill(tabID: tab, credential: octo))
     try controller.fill(tabID: tab, credential: octo)
     let script = try XCTUnwrap(scripts.last)
     XCTAssertTrue(script.contains(#""action":"fill""#))
@@ -170,7 +167,6 @@ final class PasswordsControllerTests: XCTestCase {
     let other = makeController()
     send(other, #"{"type":"fields","token":"\#(token)","hasPassword":true}"#, origin: "https://evil.example", main: false)
     XCTAssertTrue(other.tabsWithLoginFields.contains(tab))
-    XCTAssertFalse(other.canFill(tabID: tab, credential: octo))
     XCTAssertThrowsError(try other.fill(tabID: tab, credential: octo)) {
       XCTAssertEqual($0 as? PasswordsController.FillError, .noLoginField)
     }
