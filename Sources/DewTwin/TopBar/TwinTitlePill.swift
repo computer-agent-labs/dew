@@ -103,7 +103,43 @@ final class TwinTitlePill: NSView {
   private var shownLoading = false
   private var toolTips: [TwinToolTip] = []
   /// What it shows, as last read (`readShown`).
-  private var shown = Shown() { didSet { if shown != oldValue { minimumMayHaveChanged() } } }
+  private var shown = Shown() {
+    didSet {
+      guard shown != oldValue else { return }
+      shownVersion &+= 1
+      minimumMayHaveChanged()
+      if shown.title != oldValue.title { onTitleWidthChange?() }
+    }
+  }
+  /// The top bar lays the row out again when the title changes, while its width can decide whether a right sidebar's row
+  /// folds (`TwinTopBar.sidebarRowFolds`); nil otherwise, so a title change costs nothing more.
+  var onTitleWidthChange: (() -> Void)?
+  /// The title's words' width at 13 pt medium, measured once per title: what it asks for when a right sidebar's row may
+  /// fold (`SidebarRowFold`), never measured again in a layout or a slide.
+  /// Counts each change of what it shows: what a right sidebar's row fold is worked out from, unchanged while this is
+  /// (`TwinTopBar.sidebarRowFolds`).
+  private(set) var shownVersion = 0
+  /// The room its title's words have in a pill `width` wide, as `layout` gives it at rest: the width less its left-hand
+  /// controls, its right-hand buttons as it picks them there and their 5 pt at the end, the 10 pt between, and the favicon
+  /// with its 4 pt. Worked out only (for `SidebarRowFold`).
+  func wordsRoom(width: CGFloat) -> CGFloat {
+    // As its last layout kept off the left and right (its buttons don't change with its width beside a side card), else
+    // worked out from what it shows.
+    if let laidMins { return width - laidMins.left - laidMins.right - 10 - 19 }
+    let s = shown
+    let sum = rightButtons(chosenFold(s, width: width), s, hovering: false).reduce(0) { $0 + self.width(of: $1, s) }
+    return width - leftControlsWidth(s) - (5 + sum) - 10 - 19
+  }
+  /// What its last layout kept off the left and right of the title (`layout`'s `leftMin` and `rightMin`).
+  private(set) var laidMins: (left: CGFloat, right: CGFloat)?
+  var titleWordsWidth: CGFloat {
+    let text = shown.title
+    if let cached = titleWidthCache, cached.text == text { return cached.width }
+    let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+    titleWidthCache = (text, width)
+    return width
+  }
+  private var titleWidthCache: (text: String, width: CGFloat)?
   /// The side row's `.transition(.opacity)` (the top bar shows and hides the side page's pill with it).
   let rowFade = TwinOpacityTransition()
   /// "Your buttons"' views beyond the pill's own: the top bar's built-ins moved here, the person's own commands, the spaces
@@ -1265,6 +1301,11 @@ final class TwinTitlePill: NSView {
     // drawn (5 pt zone and all): `left + 5` let a short title start 14 pt sooner than today's and keep more of its words
     // ("Github –…" for today's "Github…", kit overflow at 760 pt).
     let leftMin = leftControlsWidth(s), rightMin = bounds.width - right + 5 - 5
+    if laidMins?.left != leftMin || laidMins?.right != rightMin {
+      laidMins = (leftMin, rightMin)
+      // A right sidebar's row fold is worked out from these (`wordsRoom`): the bar lays the row out again.
+      onMinimumWidthChange?()
+    }
     let room = max(0, bounds.width - leftMin - rightMin - 10)
     let groupWidth = min(natural, room)
     // Short of room, the breadcrumb and the title share it (neither under half while both need more): halves of what the

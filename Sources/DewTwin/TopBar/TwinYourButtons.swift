@@ -823,6 +823,14 @@ final class TwinButtonCluster: NSView {
     return (items, more ? sizes[sizes.count - 1] : 0, total)
   }
 
+  /// Its buttons all out, as wide as it lays them out with room for all (`widths` with no limit: each button its whole
+  /// 35 pt and the gaps; its ideal widths came out 11 pt narrower than the row it lays out): worked out only (nothing
+  /// laid out, no popover closed).
+  var wholeWidth: CGFloat {
+    guard let all = ButtonFold.variants(state.items).first else { return 0 }
+    return place == .topBar ? width(all, fullWidth, overflowWidth: Metrics.topBarButtonMaxWidth) : widths(all, proposal: .infinity).total
+  }
+
   /// Picks the first variant that fits `room` (else the last: all of them in the "…"), and returns the width it takes
   /// there. The sidebar's row (`TopBarLeftSegment.row`, still `ViewThatFits`) measures its variants' ideal widths and
   /// takes the picked one's shared out as today's `HStack` does (`widths`): its buttons up to their whole 35 pt, less when
@@ -955,14 +963,21 @@ final class TwinButtonCluster: NSView {
     // Folded into the "…", a built-in's guide anchor is on the "…".
     let anchors = ButtonLayout.anchorIDs(showsMore ? fold.folded : [])
     if anchors != taggedAnchors {
-      for probe in overflowAnchorHosts { probe.removeFromSuperview() }
-      overflowAnchorHosts = anchors.map { id in
-        let host = TwinAnchorHost()
-        host.frame = overflow.bounds
-        host.autoresizingMask = [.width, .height]
-        overflow.addSubview(host)
-        E2EViewFramesTwin.anchor(host, id)
-        return host
+      // Each id's host is made once and kept, hidden while its button is out (a hidden view isn't found by its anchor):
+      // a row folding and unfolding with each toggle of a right sidebar made and dropped them every time.
+      let wanted = Set(anchors)
+      for (id, host) in overflowAnchorHosts where !wanted.contains(id) && !host.isHidden { host.isHidden = true }
+      for id in anchors {
+        if let host = overflowAnchorHosts[id] {
+          if host.isHidden { host.isHidden = false }
+        } else {
+          let host = TwinAnchorHost()
+          host.frame = overflow.bounds
+          host.autoresizingMask = [.width, .height]
+          overflow.addSubview(host)
+          E2EViewFramesTwin.anchor(host, id)
+          overflowAnchorHosts[id] = host
+        }
       }
       taggedAnchors = anchors
     }
@@ -980,7 +995,7 @@ final class TwinButtonCluster: NSView {
   }
 
   private var taggedAnchors: [String] = []
-  private var overflowAnchorHosts: [NSView] = []
+  private var overflowAnchorHosts: [String: NSView] = [:]
 
   /// Buttons on their way out (`.opacity` removal under the layout's curve): each fades where it was, then goes (a made
   /// one) or hides (a home one), unless it came back first. `rest`: its opacity before the fade.

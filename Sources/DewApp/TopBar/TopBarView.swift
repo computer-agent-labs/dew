@@ -172,6 +172,90 @@ struct TopBarView: View {
   }
 }
 
+/// A page title's words' width at the bar's 13 pt medium, measured once per title (the last one kept): what the side page's
+/// title asks for when a right sidebar's row may fold (`SidebarRowFold`), so a layout or a slide never measures it again.
+@MainActor enum TitleWordsWidth {
+  private static var last: (text: String, width: CGFloat)?
+
+  static func of(_ text: String) -> CGFloat {
+    if let last, last.text == text { return last.width }
+    let width = ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+    last = (text, width)
+    return width
+  }
+}
+
+/// What the side page's title asks for (`SidebarRowFold.need`) and the room the row last had for it: a plain reference,
+/// not watched by SwiftUI, so writing it re-renders nothing.
+@MainActor final class SideTitleNeed {
+  /// The side row's room for the pill with the row whole, and the row's widths.
+  struct Fit: Equatable {
+    var pill: CGFloat
+    var rowWidth: CGFloat
+    var foldedWidth: CGFloat
+    var buttons: Int
+
+    /// The title's words get the pill less its own `parts`.
+    func folds(need: CGFloat, parts: CGFloat) -> Bool {
+      SidebarRowFold.folds(wordsWithRowWhole: pill - parts, titleWidth: need, rowWidth: rowWidth, foldedWidth: foldedWidth,
+                           buttons: buttons)
+    }
+  }
+
+  var need = SidebarRowFold.titleWords
+  /// The side pill's own parts: `TitleBarPill.minimumWidth` without the title's least or a breadcrumb (the side pill
+  /// shows none), and the favicon with its 4 pt.
+  var parts: CGFloat = 0
+  var fit: Fit?
+
+  /// A new need or new parts, the row re-rendered (`refolds`) only when that changes its fold.
+  func take(need value: CGFloat? = nil, parts newParts: CGFloat? = nil, refolds: Binding<Int>) {
+    let newNeed = value ?? need, newParts = newParts ?? parts
+    guard newNeed != need || newParts != parts else { return }
+    let changes = fit.map { $0.folds(need: newNeed, parts: newParts) != $0.folds(need: need, parts: parts) } ?? true
+    need = newNeed
+    parts = newParts
+    if changes { refolds.wrappedValue &+= 1 }
+  }
+}
+
+/// Reads the side page's title and keeps what it asks for (measured once per title) in `need`: nothing drawn, so a title
+/// change re-renders this alone (not the side pill's parts, `SidePillPartsProbe`), and the row (`refolds`) only when the
+/// new need changes the row's fold.
+private struct SideTitleNeedProbe: View {
+  let need: SideTitleNeed
+  @Binding var refolds: Int
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    let tab = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
+    let now = SidebarRowFold.need(titleWidth: TitleWordsWidth.of(tab?.drawnTitle ?? ""))
+    Color.clear
+      .onAppear { need.take(need: now, refolds: $refolds) }
+      .onChange(of: now) { _, value in need.take(need: value, refolds: $refolds) }
+  }
+}
+
+/// Reads what the side pill shows besides its title (its controls and buttons: `TitleBarPill.minimumWidth`) and keeps its
+/// own parts in `need`, as `SideTitleNeedProbe` does the title's.
+private struct SidePillPartsProbe: View {
+  let need: SideTitleNeed
+  @Binding var refolds: Int
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    let tab = app.splitScreenShowsSideTab ? app.currentWorkspace?.secondaryTab : nil
+    let parts = tab.map { tab in
+      let crumb = app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true && tab.workspace != nil
+      return TitleBarPill.minimumWidth(tab: tab, side: true, app: app) - ButtonFit.titleMinimum
+        - (crumb ? ButtonFit.breadcrumbMinimum : 0) + 19
+    } ?? 0
+    Color.clear
+      .onAppear { need.take(parts: parts, refolds: $refolds) }
+      .onChange(of: parts) { _, value in need.take(parts: value, refolds: $refolds) }
+  }
+}
+
 /// Applies the main card's toolbar band tint to `TopBarLeftSegment` only when it sits on the main card's band
 /// (sidebar hidden); while docked over the sidebar it reads neither `displayedPrimaryTab` nor `palette`.
 private struct TopBarLeftBandModifier: ViewModifier {
@@ -197,6 +281,11 @@ private struct TopBarMainSegments: View {
   var sidebarPanelShown = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  /// What the side page's pill asks for besides the bar's own layout (its title's need, its own parts), kept by
+  /// `SideTitleNeedProbe` where SwiftUI doesn't watch it; `titleFolds` re-renders the bar only when a change of those
+  /// flips the sidebar's row fold.
+  @State private var sideTitleNeed = SideTitleNeed()
+  @State private var titleFolds = 0
 
   var body: some View {
     let mainTint = PaneToolbarTint.main(app, palette: palette)
@@ -250,7 +339,14 @@ private struct TopBarMainSegments: View {
         // A right sidebar not docked and shown: its buttons end the cluster (under its floating panel, only their room).
         if onRight, !rightColumnDocked {
           let covered = sidebarPanelShown
-          TopBarLeftSegment(width: nil, rowTop: 0, editable: !covered, parts: .inlineSidebarButtons)
+          TopBarLeftSegment(width: nil, rowTop: 0, editable: !covered, rowFolds: sidebarRowFolds(sideWidth: sideWidth),
+                            parts: .inlineSidebarButtons)
+            .background {
+              if sideWidth != nil {
+                SideTitleNeedProbe(need: sideTitleNeed, refolds: $titleFolds)
+                SidePillPartsProbe(need: sideTitleNeed, refolds: $titleFolds)
+              }
+            }
             .padding(.leading, 10 - TopBarView.buttonsSpacing)
             .opacity(covered ? 0 : 1)
             .allowsHitTesting(!covered)
@@ -270,6 +366,26 @@ private struct TopBarMainSegments: View {
       .opacity(peek ? 0 : 1)
       .allowsHitTesting(!peek)
     }
+  }
+
+  /// A right sidebar hidden in split screen: whether its row folds into its "…" for the side page's title
+  /// (`SidebarRowFold`), worked out with the bar's layout, from what shows. The title's words with the row whole: the
+  /// side row's room (from the handle's column and the card's inset to 15 pt before the window's edge) less the
+  /// right-hand buttons all out (so folding can't change what it's worked out from), the row whole and the toggle with
+  /// their spacing, and the side pill's own parts (`SideTitleNeed.parts`). The pill's parts and its title's need come
+  /// from `sideTitleNeed`, which SwiftUI doesn't watch: this reads neither the title nor the side page's controls.
+  private func sidebarRowFolds(sideWidth: CGFloat?) -> Bool {
+    guard let sideWidth, app.splitScreenShowsSideTab else { return false }
+    let items = BarButtons.shown(.sidebar, app: app)
+    let button = Metrics.topBarButtonMaxWidth
+    let rowWidth = CGFloat(items.count) * button + CGFloat(max(0, items.count - 1)) * 5
+    let cluster = ButtonFold.variants(BarButtons.shown(.topBar, app: app)).first.map(TopBarRightButtons.width) ?? 0
+    let room = sideWidth - ShellGeometry.handleColumn - TopBarView.cardInset - 15
+    let pill = room - cluster - TopBarView.buttonsSpacing - 10 - rowWidth - 10 - button
+    let fit = SideTitleNeed.Fit(pill: pill, rowWidth: rowWidth, foldedWidth: button, buttons: items.count)
+    sideTitleNeed.fit = fit
+    _ = titleFolds
+    return fit.folds(need: sideTitleNeed.need, parts: sideTitleNeed.parts)
   }
 
   /// The URL row's (`topbar.dragStrip`) and the right-hand buttons' (`topbar.dragStrip.right`) window chrome.
@@ -303,6 +419,9 @@ struct TopBarLeftSegment: View {
   /// Customizable ("Your buttons"): not the strip's segment while the floating panel covers it (the panel's is), nor the
   /// panel's while it's hidden (still mounted off screen): the two would register the same drop area.
   var editable = true
+  /// At the right-hand cluster's end (`.inlineSidebarButtons`): the row folds into its "…" for the side page's title
+  /// (`TopBarMainSegments.sidebarRowFolds`), the toggle still out. A plain value, so this re-renders only when it flips.
+  var rowFolds = false
   /// What it holds: everything (the sidebar on the left), or, with the sidebar on the right, the stoplights alone at the
   /// strip's left end and the sidebar's buttons at its right end (`TopBarView`, the floating panel's header).
   var parts: Parts = .all
@@ -408,8 +527,10 @@ struct TopBarLeftSegment: View {
           // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
           // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
           // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
-          // At the right-hand cluster's end (a right sidebar not docked) it takes only its buttons' room, next to them.
-          AtMostWidthLayout(width: sidebarVisible || parts == .inlineSidebarButtons ? nil : bandRoom) {
+          // At the right-hand cluster's end (a right sidebar not docked) it takes only its buttons' room, next to them, or
+          // folds into its "…" for the side page's title (`rowFolds`, `SidebarRowFold`).
+          AtMostWidthLayout(width: sidebarVisible ? nil : parts == .inlineSidebarButtons ? (rowFolds ? Metrics.topBarButtonMaxWidth : nil)
+                              : bandRoom) {
             row(items, editing: editing)
           }
           // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.

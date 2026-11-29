@@ -413,6 +413,77 @@ final class TwinTopBar: NSView {
   /// Full screen as last laid out: a change moves the bar's insides on fastSnap.
   private var laidFullScreen = false
 
+  /// A right sidebar hidden in split screen: whether its row folds into its "…" for the side page's title
+  /// (`SidebarRowFold`, today's `TopBarMainSegments.sidebarRowFolds`). The title's words with the row whole: from the
+  /// side row's start (the handle's column and the card's inset past the main card) to the toggle at `end`, less the toggle,
+  /// the row whole and the right-hand buttons all out with their gaps, and the pill's own parts (its minimum and the
+  /// 5 pt its title keeps off them). The right-hand buttons are counted all out either way, so folding can't change
+  /// what it's worked out from. Worked out in the bar's layout (a change, not each frame of its motion).
+  private func sidebarRowFolds(_ geometry: ShellGeometry, end: CGFloat) -> Bool {
+    guard geometry.sideCard != nil, !geometry.input.rightPanelOverlay, let sidePill, sidePill.tab != nil else { return false }
+    // Worked out again only when what it's worked out from changes (the bar lays out on many passes of a slide).
+    // A few answers kept: a toggle goes back and forth between two layouts, and a held shortcut between them many times.
+    let key = SidebarRowFoldKey(end: end, start: geometry.mainCard.maxX - geometry.topBar.minX, rowItems: sidebarRow.state.items,
+                                clusterItems: rightCluster.state.items, pill: ObjectIdentifier(sidePill), pillShown: sidePill.shownVersion,
+                                pillLeft: sidePill.laidMins?.left ?? -1, pillRight: sidePill.laidMins?.right ?? -1)
+    if let known = sidebarRowFoldAnswers[key] {
+      lastSidebarRowFit = known.fit
+      watchTitle(known.dependsOnTitle, of: sidePill)
+      return known.folds
+    }
+    let buttons = key.rowItems.count
+    let button = Metrics.topBarButtonMaxWidth
+    let rowWidth = sidebarRow.wholeWidth
+    let cluster = rightCluster.wholeWidth
+    let start = key.start + ShellGeometry.handleColumn + Self.cardInset
+    // The pill's frame as the row lays it out with the row whole; laid out at least its minimum wide and cut at the
+    // frame, what's past the frame is no room for words.
+    let pill = end - Self.buttonSize(sidebarToggle).width - 10 - rowWidth - 10 - cluster - 30 - start
+    let pillMinimum = sidePill.minimumWidth
+    let laid = max(pill, pillMinimum)
+    let words = sidePill.wordsRoom(width: laid) - (laid - pill)
+    // The title is read (and measured, once per title) only where its width can change the answer; there a new title
+    // lays the bar out again.
+    let depends = SidebarRowFold.dependsOnTitle(wordsWithRowWhole: words, rowWidth: rowWidth, foldedWidth: button, buttons: buttons)
+    let folds = depends && SidebarRowFold.folds(wordsWithRowWhole: words, titleWidth: sidePill.titleWordsWidth, rowWidth: rowWidth,
+                                                 foldedWidth: button, buttons: buttons)
+    if sidebarRowFoldAnswers.count >= 8 { sidebarRowFoldAnswers.removeAll(keepingCapacity: true) }
+    lastSidebarRowFit = (words, rowWidth, button, buttons, folds)
+    sidebarRowFoldAnswers[key] = (depends, folds, lastSidebarRowFit)
+    watchTitle(depends, of: sidePill)
+    return folds
+  }
+
+  /// A new side title lays the bar out again only while its width can fold the row, and only when it changes the row's
+  /// fold at the room the row last had (`lastSidebarRowFit`); set or taken off only on a change.
+  private func watchTitle(_ watching: Bool, of pill: TwinTitlePill) {
+    if watching, pill.onTitleWidthChange == nil {
+      pill.onTitleWidthChange = { [weak self, weak pill] in
+        guard let self, let pill, let fit = self.lastSidebarRowFit else { return }
+        let folds = SidebarRowFold.folds(wordsWithRowWhole: fit.words, titleWidth: pill.titleWordsWidth, rowWidth: fit.rowWidth,
+                                         foldedWidth: fit.foldedWidth, buttons: fit.buttons)
+        if folds != fit.folds { self.needsLayout = true }
+      }
+    }
+    if !watching, pill.onTitleWidthChange != nil { pill.onTitleWidthChange = nil }
+  }
+  /// The room `sidebarRowFolds` last worked out from, and its answer.
+  private var lastSidebarRowFit: SidebarRowFit?
+  private typealias SidebarRowFit = (words: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat, buttons: Int, folds: Bool)
+
+  /// What `sidebarRowFolds` worked out, by what it worked it out from.
+  private var sidebarRowFoldAnswers: [SidebarRowFoldKey: (dependsOnTitle: Bool, folds: Bool, fit: SidebarRowFit?)] = [:]
+  private struct SidebarRowFoldKey: Hashable {
+    var end: CGFloat
+    var start: CGFloat
+    var rowItems: [ButtonLayout.Item]
+    var clusterItems: [ButtonLayout.Item]
+    var pill: ObjectIdentifier
+    var pillShown: Int
+    var pillLeft: CGFloat
+    var pillRight: CGFloat
+  }
+
   /// The sidebar's buttons' new ink and look, fading over on `motion` (`TwinTopBarButton.changeMotion`). The curve
   /// stays on them until the move is over: a new look reaches a button after this layout (AppKit tells it its appearance
   /// changed then), and with the curve already gone the toggle and Lazy Search, whose ink is the band's look alone,
@@ -770,18 +841,19 @@ final class TwinTopBar: NSView {
   /// its floating panel the row starts at `minX` (`HStack(spacing: 10) { row; Spacer(minLength: 0); toggle }`); `packed`
   /// (the end of the right-hand cluster) it sits right before the toggle, 10 pt apart, as wide as its buttons. Returns
   /// where the buttons start.
+  /// `foldTo`: packed, the room its buttons fold into (`SidebarRowFold`: its "…" alone); nil, all of them out.
   static func placeSidebarRowMirrored(toggle: TwinTopBarButton, row: TwinButtonCluster, probe: NSView, minX: CGFloat, maxX: CGFloat,
-                                      rowTop: CGFloat, packed: Bool, put: (NSView, CGRect) -> Void) -> CGFloat {
+                                      rowTop: CGFloat, packed: Bool, foldTo: CGFloat? = nil, put: (NSView, CGRect) -> Void) -> CGFloat {
     let rowHeight = Metrics.topBarRowHeight
     let toggleSize = buttonSize(toggle)
     let toggleX = maxX - toggleSize.width
     put(toggle, CGRect(x: toggleX, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
     var start = toggleX
     let showsRow = !row.state.items.isEmpty || row.state.editing
-    row.showsOverflow = !packed
+    row.showsOverflow = !packed || foldTo != nil
     row.isHidden = !showsRow
     if showsRow {
-      let room = packed ? .infinity : toggleX - leftRowGap - minX
+      let room = packed ? foldTo ?? .infinity : toggleX - leftRowGap - minX
       let rowWidth = row.fit(room: max(0, room))
       let rowX = packed ? toggleX - 10 - rowWidth : minX
       put(row, CGRect(x: rowX, y: rowTop, width: rowWidth, height: rowHeight))
@@ -882,6 +954,8 @@ final class TwinTopBar: NSView {
     let rightColumnWidth = geometry.topBarSidebarSegmentWidth
     let inline = onRight && rightColumnWidth == nil
     let homeBefore = buttonsHome
+    // Set (once) by `sidebarRowFolds` while the side title's width can fold the row; taken off otherwise.
+    if !(onRight && inline && geometry.sideCard != nil), sidePill?.onTitleWidthChange != nil { sidePill?.onTitleWidthChange = nil }
     moveSidebarButtons(to: !onRight ? .left : inline ? .inline : .sidebar)
     // Back from the band beside the page (a right sidebar shown again): they slide to the column's head, so the segment
     // they land in is there at once. Fading in from clear, it hid them on the way: the toggle and Lazy Search went from
@@ -1030,7 +1104,8 @@ final class TwinTopBar: NSView {
       sidebarRow.layoutMotion = layoutMotion
       if showsMain {
         let start = Self.placeSidebarRowMirrored(toggle: sidebarToggle, row: sidebarRow, probe: sidebarProbe, minX: 0, maxX: end,
-                                                 rowTop: rowTop, packed: true, put: put)
+                                                 rowTop: rowTop, packed: true, foldTo: sidebarRowFolds(geometry, end: end) ? Metrics.topBarButtonMaxWidth : nil,
+                                                 put: put)
         end = start - 10
       } else {
         sidebarRow.isHidden = true

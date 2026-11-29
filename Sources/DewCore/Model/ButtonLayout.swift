@@ -458,3 +458,32 @@ public enum ButtonFit {
   /// The workspace's name before the title, when the sidebar floats: its icon and the slash (its name shrinks first).
   public static let breadcrumbMinimum: CGFloat = 40
 }
+
+/// A right sidebar hidden in split screen puts its buttons at the end of the side card's row, before its toggle, where
+/// the side page's title may have little room left. Decided from what fits, as the row is laid out: the title needs its
+/// own words' width, at most `titleWords`. With the row whole the title has that: everything shows. Else, folded into
+/// its "…" (never the toggle, how the sidebar comes back) the row frees enough: it folds. Else the row stays whole and
+/// the title shows its icon alone.
+public enum SidebarRowFold {
+  /// The most the title asks for: about eleven characters at the bar's 13 pt medium ("Morning - W…" is 87 pt,
+  /// "Morning…" 62). A shorter title asks for its own width ("Home": 36).
+  public static let titleWords: CGFloat = 80
+
+  /// What the title's words need: its own width, at most `titleWords`.
+  public static func need(titleWidth: CGFloat) -> CGFloat { min(max(0, titleWidth), titleWords) }
+
+  /// Whether the row folds, given the room the title's words have with the row whole (`wordsWithRowWhole`, negative when
+  /// short of even its icon), the title's own width, the row's width whole and folded, and how many buttons it has.
+  public static func folds(wordsWithRowWhole: CGFloat, titleWidth: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat,
+                           buttons: Int) -> Bool {
+    let need = need(titleWidth: titleWidth)
+    guard need > 0, buttons > 1, foldedWidth < rowWidth else { return false }
+    return wordsWithRowWhole < need && wordsWithRowWhole + (rowWidth - foldedWidth) >= need
+  }
+
+  /// Whether the title's width can change the answer at this room: only between the row whole leaving it nothing more to
+  /// want and folding being no help at all (so a page's title is read, and measured, only then).
+  public static func dependsOnTitle(wordsWithRowWhole: CGFloat, rowWidth: CGFloat, foldedWidth: CGFloat, buttons: Int) -> Bool {
+    buttons > 1 && foldedWidth < rowWidth && wordsWithRowWhole < titleWords && wordsWithRowWhole + (rowWidth - foldedWidth) > 0
+  }
+}
