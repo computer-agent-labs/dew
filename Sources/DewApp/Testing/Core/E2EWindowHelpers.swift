@@ -55,7 +55,7 @@ enum E2EWindowHelpers {
     // A popover's own popovers too (the model menu's permission picker, a child of its window), back to front.
     func descendants(_ w: NSWindow) -> [NSWindow] { (w.childWindows ?? []).flatMap { [$0] + descendants($0) } }
     let popovers = descendants(window)
-      .filter { $0.isVisible && $0.alphaValue > 0.05 && (isPopoverPart($0) || (includingToolTips && String(describing: type(of: $0)).hasSuffix("ToolTipWindow"))) }
+      .filter { $0.isVisible && $0.alphaValue > 0.05 && (isPopoverPart($0) || (includingToolTips && $0 is ToolTipWindow)) }
       .sorted { $0.orderedIndex > $1.orderedIndex }
     guard !popovers.isEmpty, !(E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures),
           let base = E2ECapture.windowImage(window) else { return ctx.capture(window, name) }

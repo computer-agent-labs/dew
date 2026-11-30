@@ -7,11 +7,11 @@ import DewCore
 
 /// Pixel captures of the modals area's surfaces no other pixel suite captures:
 /// toasts, page pop-ups, page questions and prompt cards, the mini-window and its first-link tip, the find bar,
-/// Peek, Quick Search, Shelves' sheets, the ⌘T bar's dev states, What's new, and the command modals pixel-modals doesn't
-/// present (custom search engine, default ad blocker and password manager, extension prompts, profiles, sign-in, the
-/// other spinners), plus History with pages picked. Light and dark each, on the mock engine with the stand-in desktop
-/// under the glass, in background mode. Today's app and the AppKit twin run this same file; the captures are the result
-/// (`pixel/gaps/<surface>/<look>`, and each other window the state shows as `…-window<N>`, left to right), diffed
+/// Peek, Quick Search, Shelves' sheets, the ⌘T bar's dev states, What's new, and the command modals pixel-modals
+/// doesn't present (custom search engine, default ad blocker and password manager, extension prompts, profiles,
+/// sign-in, the other spinners), plus History with pages picked. Light and dark each, on the mock engine with the
+/// stand-in desktop under the glass, in background mode. The captures are the result (`pixel/gaps/<surface>/<look>`,
+/// and each other window the state shows as `…-window<N>`, left to right), diffed against the reference captures
 /// pixel by pixel. Run by name only: `scripts/run-e2e.sh pixel-gaps --mock`.
 final class PixelGapsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {

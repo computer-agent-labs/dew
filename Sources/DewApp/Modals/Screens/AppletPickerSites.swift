@@ -1,11 +1,7 @@
 import Foundation
 import DewCore
 
-// The applet picker's ranked sites (moved out of AppletPickerModalView.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
-
-/// The user's sites for the picker, ranked once per history state: SwiftUI re-creates the view (and runs its `init`) on
-/// every update of the modal layer, and ranking scans every history item.
+/// The user's sites for the picker, ranked once per history state (ranking scans every history item).
 @MainActor
 enum AppletPickerSites {
   private static var cache: (key: Key, value: [AppletChoice])?

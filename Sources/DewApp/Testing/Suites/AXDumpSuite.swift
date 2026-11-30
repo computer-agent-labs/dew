@@ -5,44 +5,42 @@ import AppKit
 import ApplicationServices
 import DewCore
 
-/// Accessibility dumps (explicit only: `--e2e=axdump`, for the AppKit twin's parity check): in today's
-/// app and the twin alike, builds a few standard states and writes the window's whole accessibility tree for each to the
-/// run's artifacts, with a summary. Nothing is checked: the tree is the result, for diffing the two apps' runs.
+/// Accessibility dumps (explicit only: `--e2e=axdump`): builds a few
+/// standard states and writes the window's whole accessibility tree for each to the run's artifacts, with a summary.
+/// Nothing is checked: the tree is the result, for diffing two runs.
 ///
 /// The states, on made-up pages (the fixture server's `/tab?n=N`, titled "Tab N") in workspaces of the suite's own, the
-/// window 1440 × 900 pt (or the screen's visible size, if smaller), the pointer parked over the page:
-/// 1. `docked-5`: five pages (one a sub-page) and a folder "Reading" holding two of them, the sidebar docked, page 1 shown;
-/// 2. `slid-away`: the same, the sidebar slid away (⌘←'s hidden, floating);
-/// 3. `command-bar`: the same docked, Lazy Search (⌘T) open and empty;
-/// 4. `settings`: the same docked, Settings › General open;
-/// 5. `docked-40`: forty pages and a folder holding pages 3 and 4, the sidebar docked, page 1 shown.
+/// window 1440 × 900 pt (or the screen's visible size, if smaller), the pointer parked over the page: 1. `docked-5`:
+/// five pages (one a sub-page) and a folder "Reading" holding two of them, the sidebar docked, page 1 shown; 2.
+/// `slid-away`: the same, the sidebar slid away (⌘←'s hidden, floating); 3. `command-bar`: the same docked, Lazy Search
+/// (⌘T) open and empty; 4. `settings`: the same docked, Settings › General open; 5. `docked-40`: forty pages and a
+/// folder holding pages 3 and 4, the sidebar docked, page 1 shown.
 ///
-/// Each state is walked three times:
-/// - `ax-<state>.json` / `.txt` (only when the app is already trusted for Accessibility, `AXIsProcessTrusted()`: the
-///   suite never raises the permission prompt): through the accessibility API (`AXUIElement` on this very app, every window it lists),
-///   as VoiceOver reads it. That's also what turns SwiftUI's elements on: SwiftUI builds them for an assistive client.
-/// - `ns-<state>.json` / `.txt`: through the NSAccessibility protocol from each visible window (its attribute values, the
-///   unignored children AppKit hands an assistive client), without the accessibility server in between.
-/// - `md-<state>.json` / `.txt`: through the modern NSAccessibility getters (`accessibilityRole()`, `accessibilityLabel()`,
-///   `accessibilityChildren()`…), as the accessibility server reads a view that sets or overrides them. The legacy
-///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (aa15a7e10, untrusted) its buttons
-///   came out AXUnknown with no label or id, today's `TopBarChromeNSView` group too. A view that isn't an element stands for
-///   its own children; an action is listed where the object has its legacy name or overrides the modern performer. Without
-///   trust (no `ax-*`), this is the walk to diff; with it, `ax-*` stays the one VoiceOver reads.
-/// A node: role, subrole, title, label (AXDescription), help, identifier, value, enabled, frame (window points, top-left
-/// origin, from the main window's top-left), actions (but the ones every element has: AXScrollToVisible, AXShowDefaultUI,
-/// AXShowAlternateUI), children. A web area's children are left out (the page's own tree: the same engine in both apps).
-/// Text is normalised so two runs diff: the fixture server's address is `{fixtures}`, a page's id `{pageN}`, the folder's
-/// `{folder:Reading}`, the suite's workspaces `{ws:five}` / `{ws:forty}`, any other id `{uuidK}` in order of first sight.
+/// Each state is walked three times: - `ax-<state>.json` / `.txt` (only when the app is already trusted for
+/// Accessibility, `AXIsProcessTrusted()`: the suite never raises the permission prompt): through the accessibility API
+/// (`AXUIElement` on this very app, every window it lists), as VoiceOver reads it. - `ns-<state>.json` / `.txt`:
+/// through the NSAccessibility protocol from each visible window (its attribute values, the unignored children AppKit
+/// hands an assistive client), without the accessibility server in between. - `md-<state>.json` / `.txt`: through the
+/// modern NSAccessibility getters (`accessibilityRole()`, `accessibilityLabel()`, `accessibilityChildren()`…), as the
+/// accessibility server reads a view that sets or overrides them. The legacy attribute API (`ns-*`) doesn't see those
+/// on an AppKit view: run untrusted, its buttons come out AXUnknown with no label or id.
+/// A view that isn't an element stands for its own children; an action is listed where the object has its legacy name
+/// or overrides the modern performer. Without trust (no `ax-*`), this is the walk to diff; with it, `ax-*` stays the
+/// one VoiceOver reads. A node: role, subrole, title, label (AXDescription), help, identifier, value, enabled, frame
+/// (window points, top-left origin, from the main window's top-left), actions (but the ones every element has:
+/// AXScrollToVisible, AXShowDefaultUI, AXShowAlternateUI), children. A web area's children are left out (the page's own
+/// tree, the engine's). Text is normalised so two runs diff: the fixture server's address is `{fixtures}`, a page's id
+/// `{pageN}`, the folder's `{folder:Reading}`, the suite's workspaces `{ws:five}` / `{ws:forty}`, any other id
+/// `{uuidK}` in order of first sight.
 ///
-/// Today's sidebar column builds no elements until SwiftUI re-runs it after accessibility comes on (see
-/// `LiveColumnHost`): each docked state slides the sidebar away and back after the first walk, as VoiceOver's user would
-/// reach it, before the dump. `summary.json` / `summary.txt`: per state and walk, the node count and depth, roles,
-/// identifiers (ids collapsed to `*`), static texts, controls with no name, and elements outside the window or of no size.
+/// Each docked state slides the sidebar away and back after the first walk, as VoiceOver's user would reach it, before
+/// the dump (a column built before accessibility came on has no elements). `summary.json` /
+/// `summary.txt`: per state and walk, the node count and depth, roles, identifiers (ids collapsed to `*`), static
+/// texts, controls with no name, and elements outside the window or of no size.
 final class AXDumpSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("axdump", explicitOnly: true) { s in
-      s.summary = "The window's accessibility tree in five states, written to the artifacts (no checks): today's app vs the twin"
+      s.summary = "The window's accessibility tree in five states, written to the artifacts (no checks): today's app vs the app"
       s.test("accessibility tree: docked, slid away, command bar, Settings, long list", timeout: 300,
              requires: [.shellDriver, .fixtures]) { ctx in
         try await AXDumpRun(ctx).run()

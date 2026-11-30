@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -22,8 +23,7 @@ extension UISuites {
                      : "own layer: the modals are drawn in their layer beside the root")
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = content.superview ?? content
-      // Where the layer is: today's beside the root under the command layer (UIModalLayerHostTests+SwiftUI.swift), the
-      // twin's in its root (Sources/DewTwin/Testing/UIModalLayerHostTests+Twin.swift).
+      // Where the layer is: in the root (`expectModalLayerPlaced`, below).
       try Self.expectModalLayerPlaced(ctx, content: content, frameView: frameView, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Modal layer", tree: [("page", [])])
@@ -215,5 +215,57 @@ extension UISuites {
       return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UIModalLayerHostTests' placement and find bar checks: the Peek's find bar (`FindBar`) is a view inside the modal
+// layer (`ModalLayerHostingView`) that slides in on its own layer in Core Animation (`Peek.updateFind`), so the layer
+// needn't lay out for it (0 layer layouts is right here). The checks: the slide lays out no root (0
+// root layouts), and the bar is drawn in the modal layer, slid in: shown, at the top of its clip (y 0), and on screen
+// where its frame is (the slide over).
+extension UISuites {
+  /// The app's modal layer (`ModalLayerHostingView`, an AppKit view whose layout never lays out the root): in its root,
+  /// not beside it in the frame view (a frame-view layer), and under the command layer (`ModalLayer`) when one is
+  /// up; none of its own with `DEW_PEEK_IN_ROOT=1` (`inRoot`).
+  @MainActor
+  static func expectModalLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, inRoot: Bool) throws {
+    let layer = ModalLayerHostingView.find(in: content)
+    ctx.expect((layer != nil) == !inRoot, inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own view in the root")
+    ctx.expect(!frameView.subviews.contains { $0 !== content && ModalLayerHostingView.find(in: $0) != nil },
+               "no modal layer beside the root")
+    if let layer, let parent = layer.superview,
+       let command = parent.subviews.first(where: { $0 is ModalLayer }),
+       let l = parent.subviews.firstIndex(of: layer), let c = parent.subviews.firstIndex(of: command) {
+      ctx.expect(l < c, "the modal layer is under the command layer", "\(l) vs \(c)")
+    }
+  }
+
+  @MainActor
+  static func expectFindBarInModalLayer(_ ctx: E2EContext, window: NSWindow, layerLayouts: Int, rootLayouts: Int) {
+    ctx.expect(rootLayouts == 0, "the Peek's find bar doesn't lay out the root",
+               "\(rootLayouts) root layouts, \(layerLayouts) layer layouts")
+    func findBar(in view: NSView) -> FindBar? {
+      if let found = view as? FindBar { return found }
+      for subview in view.subviews {
+        if let found = findBar(in: subview) { return found }
+      }
+      return nil
+    }
+    let layer = window.contentView.flatMap { ModalLayerHostingView.find(in: $0) }
+    let bar = layer.flatMap { findBar(in: $0) }
+    let shown = bar.map { !$0.isHiddenOrHasHiddenAncestor } ?? false
+    ctx.expect(shown, "the find bar is drawn in the modal layer",
+               "\(layer == nil ? "no modal layer" : bar == nil ? "no find bar in it" : "bar hidden"), \(layerLayouts) layer layouts")
+    guard let bar else { return }
+    // On screen where its frame is: the slide's additive motion is over (its presentation at its model position).
+    let behind = bar.layer.map { abs(($0.presentation() ?? $0).position.y - $0.position.y) } ?? .nan
+    ctx.expect(bar.frame.minY == 0 && behind < 0.5, "the find bar slid in to the top of its clip",
+               "frame y \(bar.frame.minY), drawn \(behind) pt from it")
   }
 }

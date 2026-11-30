@@ -302,9 +302,9 @@ extension UISuites {
   }
 
   /// The open row held at five points of its pour and part way closing, against the row at rest, light and dark: inside
-  /// the moving shape the row must be the rest look's tint (it once showed the bare desktop picture there, a flash
-  /// on every open and close: the moving material lay under the frame underlay). With the picture view hidden
-  /// (as a welcome card hides it in the twin) the row at rest and the frame beside it are logged.
+  /// the moving shape the row must be the rest look's tint (one version showed the bare desktop picture there, a flash
+  /// on every open and close: the moving material lay under the frame underlay). With the picture view hidden (as a
+  /// welcome card hides it in the app) the row at rest and the frame beside it are logged.
   func addGlassPourTests(_ s: E2ESuite) {
     s.test("glass legibility, pour: the row pouring out and back is the rest look's tint, not the bare desktop picture (light and dark)",
            timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
@@ -318,7 +318,7 @@ extension UISuites {
       /// row's moving shape (`path`, the row's own coordinates; nil: anywhere in the rect).
       @MainActor func shape(at t: Double) -> CGPath? {
         view.dripSourceForTests.map { source in
-          WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+          WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
                                 rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path
         }
       }
@@ -434,7 +434,7 @@ extension UISuites {
         ctx.expect(gap(closing, restAgain) >= 0 && gap(closing, restAgain) <= tolerance, "closing, \(scheme.title): the moving row is the rest look's tint", cline)
         try await Self.closeRow(rig)
 
-        // The picture view hidden (as the twin's welcome card leaves it): the frame is the window's colour, and the
+        // The picture view hidden (as the app's welcome card leaves it): the frame is the window's colour, and the
         // row at rest must be too, not the desktop. Frame patch: the strip between the window's left edge and the row.
         @MainActor func walls(_ v: NSView) -> [MaxGlassWallpaperView] {
           if let wall = v as? MaxGlassWallpaperView { return [wall] }
@@ -537,7 +537,7 @@ extension UISuites {
         let wh = w.contentView?.bounds.height ?? w.frame.height
         let rest = NSRect(x: f.minX, y: wh - f.maxY, width: f.width, height: f.height)
         guard let t, let source = view.dripSourceForTests else { return rest }
-        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
                                         rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path.boundingBoxOfPath
         return view.convert(box, to: nil)
       }

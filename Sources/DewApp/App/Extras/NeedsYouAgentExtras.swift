@@ -24,6 +24,8 @@ protocol NeedsYouAgentExtras {
   /// What an agent's card's answers are drawn from (the live ask behind it), so the column makes it again when that
   /// changes (`NeedsYouColumn.signature`).
   func cardSignature(_ entry: NeedsYou.Entry, needsYou: NeedsYou) -> [String]
+  /// The answers under an agent's card (`NeedsYouBelow`), nil for any other.
+  func cardContent(app: AppState, entry: NeedsYou.Entry, host: NeedsYou.Host) -> (any CornerPart)?
   /// Why an outside agent's prompt's answer didn't go, read live, for `entry`'s card; nil for any other card.
   func promptProblem(_ entry: NeedsYou.Entry, needsYou: NeedsYou) -> (@MainActor @Sendable () -> String?)?
   /// The chat in Agents holding `question`'s row, which answers it as its banner does.

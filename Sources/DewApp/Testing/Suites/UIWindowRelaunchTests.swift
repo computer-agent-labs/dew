@@ -105,7 +105,7 @@ extension UISuites {
       try await ctx.waitUntil("the second window is at B", timeout: 3) { w2.frame == b }
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the first window is the active one", timeout: 3) { windows.active === app }
-      // Each window's sidebar resized as the divider leaves it (`TwinSidebarDivider.mouseUp` / `ShellChrome`), the first
+      // Each window's sidebar resized as the divider leaves it (`SidebarDivider.mouseUp` / `ShellChrome`), the first
       // one's then collapsed: both widths come back at every launch, not the default width,
       // and the collapsed one opens at its own width again.
       app.layout.leftPanelWidth = Self.relaunchSidebarA

@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -1462,7 +1463,7 @@ extension UISuites {
         app.preferences.colorScheme = scheme
         app.updatePalette()
         await ctx.sleep(0.6)
-        NotificationCenter.default.post(name: TitleBarPill.showSiteSettings, object: tabID)
+        NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tabID)
         let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "topbar.sitePreferences", timeout: 3)
         await ctx.sleep(0.3)
         let dark = popover.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -1679,5 +1680,20 @@ extension ButtonLayout {
     var layout = ButtonLayout.standard
     layout.place(.builtIn(.dewAgent), in: .topBar, before: .builtIn(.downloads), from: .sidebar)
     return layout
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// The top bar's slow hold for captures (`AnimationTransaction`, ungated).
+
+extension UISuites {
+  /// The top bar held as a guide holds it (or let go) on a slow linear curve (2.5 s), so a capture catches it mid-reveal.
+  @MainActor static func holdTopBarSlowly(_ hold: Bool, app: AppState) {
+    AnimationTransaction.with(.linear(duration: 2.5)) { app.layout.guideHoldsTopBar = hold }
   }
 }

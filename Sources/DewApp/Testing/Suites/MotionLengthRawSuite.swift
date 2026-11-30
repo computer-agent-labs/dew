@@ -31,7 +31,7 @@ enum MotionLengthRawChecks {
     MotionMeasure.takeMotion(ctx)
     let animations = app.preferences.enableAnimations
     let content = try ctx.unwrap(w.contentView, "content view")
-    // The probe (MotionLengthRawSuite+SwiftUI.swift today, MotionLengthSuite+Twin.swift in the AppKit twin).
+    // The probe (`MotionRawProbeRig`, MotionLengthSuite.swift).
     let probe = MotionRawProbeRig(in: content)
     ctx.onCleanup {
       probe.remove()

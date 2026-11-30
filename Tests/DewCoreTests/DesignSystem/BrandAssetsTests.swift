@@ -53,7 +53,7 @@ final class BrandAssetsTests: XCTestCase {
       XCTAssertNotNil(DewImage.nsImage(named: symbol.rawValue), symbol.rawValue)
     }
     // A custom symbol is a real symbol: it sizes with the point size asked for, as an SF Symbol does (the All workspaces
-    // tile's still box, as `TwinSymbols` sizes it).
+    // tile's still box, as `SymbolImages` sizes it).
     let box = DewImage.nsImage(named: DewSymbol.clutterBox.rawValue)
     let heights = [CGFloat(16), 64].compactMap { box?.withSymbolConfiguration(.init(pointSize: $0, weight: .regular))?.size.height }
     XCTAssertEqual(heights.count, 2, "clutter.box takes a symbol configuration")

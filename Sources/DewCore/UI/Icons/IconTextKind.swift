@@ -1,7 +1,5 @@
 import Foundation
 
-// Moved from IconGlyph.swift (no behaviour change): SwiftUI-free, so the AppKit twin (docs/app-ui.md) shares it.
-
 public extension IconSpec {
   /// URL of the remote image this icon shows, if any.
   var imageURL: URL? {

@@ -1,8 +1,5 @@
 import AppKit
 
-// The app icon picker's choices (moved out of AppIconPickerRow.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
-
 /// Settings › General › Look's App icon choices, from the app (`AppIconController`): the Dew icon set's default and its
 /// alternates, each a picture for Light mode and one for Dark mode.
 public struct AppIconChoices {

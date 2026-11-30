@@ -196,7 +196,7 @@ public enum SidebarRowsBuilder {
     }
     func expanded(_ list: [BrowserTab]) -> [BrowserTab] { list.filter { $0.parent?.collapseChildren != true } }
     let primary = workspace.primaryTabs
-    // A side page attached to a main page shows in that page's row, beside it (`TabRowView`, as Arc's split tabs), not
+    // A side page attached to a main page shows in that page's row, beside it (`TabRow`), not
     // in the Side section.
     let secondary = workspace.secondaryTabs
     base.primary = expanded(primary)

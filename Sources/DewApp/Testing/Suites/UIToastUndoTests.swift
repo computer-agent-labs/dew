@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -38,9 +39,9 @@ extension UISuites {
       }
     }
 
-    // VoiceOver and the UI tests find a toast by `content.toastStack`: today's stack hands that id to
-    // each element in it (a container's id goes to the elements inside). The AppKit twin had it on a view that isn't an
-    // element, so an assistive app found none while the toast showed (0 elements, 3 expected).
+    // VoiceOver and timing tools find a toast by `content.toastStack`: the stack hands that id to
+    // each element in it (a container's id goes to the elements inside). On a view that isn't an element, an assistive
+    // app found none while the toast showed (0 elements, 3 expected).
     // Foreground: the accessibility tree lists only windows on a shown desktop.
     s.test("toast: an assistive app finds the Mark as done toast by content.toastStack (its icon and title and Undo) and none once it goes",
            requires: [.shellDriver, .fixtures, .foreground]) { ctx in
@@ -67,7 +68,7 @@ extension UISuites {
       ctx.expectEqual(found.map(\.role).sorted(), ["AXButton", "AXImage", "AXStaticText"], "its icon, title and Undo, nothing else")
       ctx.expect(found.contains { $0.role == "AXStaticText" && $0.text.contains("Marked as done") }, "the title is a text")
       ctx.expect(found.contains { $0.role == "AXButton" && $0.text.contains("Undo") }, "Undo is a button")
-      // VoiceOver's press on Undo (AXPress) undoes, as a click does (the twin's pill had no press).
+      // VoiceOver's press on Undo (AXPress) undoes, as a click does.
       let undo = try ctx.unwrap(Self.axToastUndo(), "the Undo element")
       ctx.expectEqual(AXUIElementPerformAction(undo, kAXPressAction as CFString), .success, "Undo takes AXPress")
       try await ctx.waitUntil("AXPress on Undo brings the page back", timeout: 3) {
@@ -172,7 +173,7 @@ extension UISuites {
     // The card comes up as today's: from just below the window on the 0.55-damped spring, settling at the same time after
     // it starts (measured: the AppKit card changed ~33 ms sooner but was still ~32–43 ms later),
     // and goes back down to just below it. Where its slide starts and ends as set (`toastSlide`: today's spring's from and
-    // to, the twin's clip frames), its offset from where it rests every ~4 ms from `removeTab` (`toastCardOffset`: what's
+    // to, the app's clip frames), its offset from where it rests every ~4 ms from `removeTab` (`toastCardOffset`: what's
     // drawn, the layers' presentation, against the card's frame), and the stack's shadows cast while it moves
     // (`toastShadowsCast`), on the glass frame (macOS 26 on: the cards cast their own) and the solid one (full screen: the
     // stack casts three). The main window's toast layer's: with `DEW_TOASTS_IN_ROOT=1` the root's stack moves by its own
@@ -355,7 +356,7 @@ extension UISuites {
         app.toasts.update(id: toast.id) { $0.sticky = true }
         held = true
       }
-      // The slide up (it ends where it rests); the twin's last one stays set, its slide out until this one is.
+      // The slide up (it ends where it rests); the app's last one stays set, its slide out until this one is.
       if let set = toastSlide(in: w), set.end == 0, set.start > 0 { slide = set.start }
       if let offset = toastCardOffset(in: w, id: id) {
         samples.append((since(), offset))
@@ -435,5 +436,59 @@ extension UISuites {
     }
     walk(AXUIElementCreateApplication(getpid()), 0)
     return found
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UIToastUndoTests' toast life checks: the stack (`Toasts`, in the root's toast layer) keeps a card as a view until its
+// slide down ends, the last one riding the stack's own slide.
+extension UISuites {
+  /// A toast card is drawn in `window`'s stack: a card view is in it (up, or sliding down).
+  @MainActor
+  static func toastCardDrawn(in window: NSWindow, app: AppState) -> Bool {
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else {
+      return !app.toasts.visibleToasts.isEmpty
+    }
+    func hasCard(_ view: NSView) -> Bool { view is Toasts.Card || view.subviews.contains(where: hasCard) }
+    return hasCard(host.stack)
+  }
+
+  /// How far the card `toast.<id>` is drawn from where it rests, in points: the stack's clip sliding up (its layer's
+  /// presentation position against its model's; the card that comes with the stack rides it); nil before it's made.
+  @MainActor
+  static func toastCardOffset(in window: NSWindow, id: String) -> CGFloat? {
+    guard E2EViewFrames.frame("toast.\(id)", in: window) != nil, let content = window.contentView,
+          let host = ToastHostingView.find(in: content.superview ?? content) else { return nil }
+    func card(_ view: NSView) -> Toasts.Card? { (view as? Toasts.Card) ?? view.subviews.lazy.compactMap(card).first }
+    guard let clip = card(host.stack)?.superview?.layer else { return nil }
+    return abs((clip.presentation() ?? clip).position.y - clip.position.y)
+  }
+
+  /// The stack's slide up or down with it as set (`Toasts.e2eStackSlide`: the clip's frames), in points below where
+  /// it rests: where it starts and ends; nil with no toast layer.
+  @MainActor
+  static func toastSlide(in window: NSWindow) -> (start: CGFloat, end: CGFloat)? {
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return nil }
+    return host.stack.e2eStackSlide
+  }
+
+  /// The stack's shadows are cast now: on the solid frame (`solid`) each of its three shadow views is shown with its shadow
+  /// opacity on, casting from what's drawn (a nil path) or from a path or a shown part with something in it, never an
+  /// empty path with no part. On glass they're off by design (the cards cast their own).
+  @MainActor
+  static func toastShadowsCast(in window: NSWindow, solid: Bool) -> Bool {
+    guard solid else { return true }
+    guard let content = window.contentView, let host = ToastHostingView.find(in: content.superview ?? content) else { return false }
+    let shadows = host.stack.e2eShadows
+    return shadows.count == 3 && shadows.allSatisfy { view, parts in
+      guard let layer = view.layer, !view.isHiddenOrHasHiddenAncestor, layer.shadowOpacity > 0 else { return false }
+      guard let path = layer.shadowPath else { return true }   // from what's drawn
+      return !path.isEmpty || parts.contains { !$0.isHidden && $0.shadowOpacity > 0 && !($0.shadowPath?.isEmpty ?? true) }
+    }
   }
 }

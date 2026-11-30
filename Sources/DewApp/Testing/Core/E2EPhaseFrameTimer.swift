@@ -7,7 +7,7 @@ import QuartzCore
 import DewCore
 import DewEngine
 
-// Shared with suites the AppKit twin compiles (docs/app-ui.md), apart from UIDragPerfSuite.swift, which waits in the twin.
+// Shared with suites the app compiles (docs/app-ui.md), apart from UIDragPerfSuite.swift, which waits in the app.
 
 /// CADisplayLink frame intervals tagged with the phase current when the frame completed; also snapshots the
 /// sidebar perf counters (row / root hosting-view layouts and their main-thread time) per phase.

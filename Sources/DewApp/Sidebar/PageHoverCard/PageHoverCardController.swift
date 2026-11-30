@@ -32,7 +32,7 @@ final class PageHoverCardController {
   private var closeTask: Task<Void, Never>?
   private var lifeTask: Task<Void, Never>?
   private var window: PageHoverCardWindow?
-  /// The card's view in its window (`makeCardContent`: SwiftUI's in today's app, AppKit's in the twin).
+  /// The card's view in its window (`makeCardContent`).
   private var content: NSView?
   let model = PageHoverCardModel()
   private let pictures = PageHoverPictureCache()
@@ -383,7 +383,7 @@ final class PageHoverCardController {
 // MARK: - Window
 
 /// The card's own window: borderless, see-through, never key, clicks go through to what's under it, no window shadow
-/// (the card draws its emboss's), like the tooltips' (`DewToolTipWindow`). Its own class: the tooltip tests look for
+/// (the card draws its emboss's), like the tooltips' (`ToolTipWindow`). Its own class: the tooltip tests look for
 /// tooltips by theirs.
 final class PageHoverCardWindow: NSPanel {
   /// The page whose card it shows, where it is and whether it has a picture (read by the E2E tests).

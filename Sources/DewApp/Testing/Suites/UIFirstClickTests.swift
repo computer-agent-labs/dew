@@ -102,13 +102,12 @@ extension UISuites {
       try await ctx.expectFirstClickFocuses(br, w, "#text", "quit notice, click right after it went away")
     }
 
-    // Dew Agent's panel header (`.buttonStyle(.basic)` buttons; the AppKit app's `TwinBasicButton` and `TwinDewAgentBackButton`):
     // Dew Agent's panel buttons run on a click while Dew's window isn't key (Private/).
     s.addTests(at: "firstClick.dewAgent")
 
-    // The sidebar's New Page row (today's a SwiftUI `Button`; the AppKit app's `TwinCreatePageRow`, its words a `TwinLabel`):
-    // a click on its words while Dew's window isn't key adds the page. A stock label answers yes to the first click and
-    // hands the press to its row, so a label kit that answered for its container instead would turn these words dead.
+    // The sidebar's New Page row (`CreatePageRow`, its words a `Label`): a click on its words while Dew's window isn't
+    // key adds the page. A stock label answers yes to the first click and hands the press to its row, so a label kit
+    // that answered for its container instead would turn these words dead.
     s.test("first click: the sidebar's New Page words add a page on a click while Dew's window isn't key",
            timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()

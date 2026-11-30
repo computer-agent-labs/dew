@@ -1,8 +1,7 @@
 import AppKit
 import DewCore
 
-// The sidebar rows' metrics and the list's empty-space menu (moved out of FolderRowViews.swift and
-// TabListRowsViews.swift): SwiftUI-free, so the AppKit twin (docs/app-ui.md) shares it.
+// The sidebar rows' metrics and the list's empty-space menu.
 
 /// Folder rows (`PageFolder`): the pages only on an indented, tinted card, their favicons aligned with the folder
 /// icon. Everything sits on two icon lines: a folder's caret where every page's icon

@@ -4,19 +4,20 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, area "settings": Settings' every page and the states of its
-/// controls, the sign-in screens and the account rows, as window stills named `pixel/settings/<surface>/<state>/<look>`.
-/// Today's app and the AppKit twin run this same suite at one commit; a diff tool compares the
-/// stills exactly. It checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff
-/// counts it missing), never a failure, so one stuck surface doesn't lose the rest.
+/// Pixel sweep, area "settings": Settings' every page and the states of its
+/// controls, the sign-in screens and the account rows, as window stills named
+/// `pixel/settings/<surface>/<state>/<look>`. A pixel diff compares two runs' stills exactly. It
+/// checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff counts it
+/// missing), never a failure, so one stuck surface doesn't lose the rest.
 ///
-/// Every still: the window's content 1200 × 680 (a small screen has no room for 760), the pointer parked in the window's bottom-right corner, then 0.9 s for
-/// motion to end. A page's list is set to fixed offsets through its scroll view's clip view (0, then +360 pt steps), the
-/// same in both apps, so a still shows the same rows unless the rows themselves differ.
+/// Every still: the window's content 1200 × 680 (a test Mac's screen has no room for 760), the pointer parked in the
+/// window's bottom-right corner, then 0.9 s for motion to end. A page's list is set to fixed offsets through its scroll
+/// view's clip view (0, then +360 pt steps), the same every run, so a still shows the same rows unless the rows
+/// themselves differ.
 final class PixelSettingsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-settings", explicitOnly: true) { s in
-      s.summary = "Pixel sweep: Settings, sign-in and account stills for today's app vs the AppKit twin"
+      s.summary = "Pixel sweep: Settings, sign-in and account stills for today's app vs the app"
       let shell: Set<E2ERequirement> = [.shellDriver, .captures]
 
       s.test("settings: every tab, scrolled, light and dark; themes; tab and close hover", timeout: 420, requires: shell) { ctx in
@@ -234,8 +235,8 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           await ctx.sleep(0.4)
         }
 
-        // The member card's mascot comes from the user id and its stamp from the first sign-in: pinned, so today and the
-        // twin draw the same card (the mock's random id gave each run its own mascot). 1 Oct 2026, 12:00 UTC.
+        // The member card's mascot comes from the user id and its stamp from the first sign-in: pinned, so every run
+        // draws the same card (the mock's random id gave each run its own mascot). 1 Oct 2026, 12:00 UTC.
         try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester",
                                 pinned: ("0E2E0000-0000-4000-8000-000000000142", 1_790_856_000_000))
         for look in PixelSettings.looks {
@@ -536,6 +537,11 @@ final class PixelSettingsSuites: E2ESuiteProvider {
 final class PixelSettings {
   struct Look { let name: String; let scheme: ColorSchemeSetting }
   struct Tab { let slug: String; let category: PreferencesCategory; let list: String?; let steps: Int }
+
+  /// A sheet of Settings shot whole over its page: its slug, its id, its page's list (the scroll), how it's made.
+  typealias Sheet = (slug: String, id: String, list: String?, make: () -> SettingsSheet?)
+  /// Settings › AI's sheets, from the AI settings' tests' provider (`PixelSettingsAIParts`); none in a build without AI.
+  static var aiSheets: (@MainActor (PixelSettings, DewBackend) async -> [Sheet])?
 
   static let looks = [Look(name: "light", scheme: .light), Look(name: "dark", scheme: .dark)]
   static let scrollStep: CGFloat = 360

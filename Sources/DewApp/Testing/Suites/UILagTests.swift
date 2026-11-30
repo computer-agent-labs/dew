@@ -65,7 +65,7 @@ extension UISuites {
         await ctx.sleep(0.15)
         let (downs, ups) = (seen.downs, seen.ups)
         let hit = w.contentView?.hitTest(point).map { String(describing: type(of: $0)) } ?? "nil"
-        let tooltips = NSApp.windows.filter { $0.isVisible && $0 is DewToolTipWindow }.count
+        let tooltips = NSApp.windows.filter { $0.isVisible && $0 is ToolTipWindow }.count
         let start = E2EInput.now
         await E2EInput.click(at: point, in: w)
         let switched = await ctx.poll(timeout: 2, interval: 0.005) { d.e2eCurrentWorkspaceID() == target }

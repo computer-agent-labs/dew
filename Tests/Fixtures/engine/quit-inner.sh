@@ -3,7 +3,7 @@
 set -u
 ROOT="${0:A:h:h:h:h}"
 OUT="$1"; RUNS="$2"; URLS="$3"
-APP="${QUIT_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"   # QUIT_APP: another build (the AppKit twin)
+APP="${QUIT_APP:-$ROOT/build/DerivedData/Build/Products/Debug/Dew.app}"   # QUIT_APP: another build (the app)
 ENVARGS=(); for kv in ${=QUIT_ENV:-}; do ENVARGS+=(--env "$kv"); done   # QUIT_ENV="K=V K2=V2": the app's environment
 source "$ROOT/scripts/e2e-background.sh"
 for i in $(seq 1 $RUNS); do

@@ -165,12 +165,12 @@ extension UISuites {
         await HIDInput.move(to: NSPoint(x: window.frame.width / 2, y: window.frame.height / 2), in: window)
         await ctx.sleep(0.3)
         await HIDInput.move(to: NSPoint(x: target.midX, y: target.midY), in: window)
-        let shown = await ctx.poll(timeout: 3) { window.childWindows?.contains { $0.isVisible && $0 is DewToolTipWindow } == true }
+        let shown = await ctx.poll(timeout: 3) { window.childWindows?.contains { $0.isVisible && $0 is ToolTipWindow } == true }
         ctx.expect(shown, "\(label): its tooltip shows")
         // The header as it is (faded in: the bubble under it too).
         await ctx.sleep(0.3)
         var area = NSRect(x: window.frame.minX, y: window.frame.maxY - 90, width: window.frame.width, height: 90)
-        if let tip = window.childWindows?.first(where: { $0.isVisible && $0 is DewToolTipWindow }) { area = area.union(tip.frame).insetBy(dx: 0, dy: -10) }
+        if let tip = window.childWindows?.first(where: { $0.isVisible && $0 is ToolTipWindow }) { area = area.union(tip.frame).insetBy(dx: 0, dy: -10) }
         if let image = E2ECapture.screenImage(in: area), let png = E2ECapture.pngData(image) {
           ctx.attach(png, name: "header-\(shown ? "tooltip" : "no-tooltip")-\(label.replacingOccurrences(of: " ", with: "-")).png", allowedWhenPrivate: true)
         }
@@ -268,7 +268,7 @@ extension UISuites {
 
 /// A visible popover (list) or tooltip attached to `window`.
 @MainActor private func popover(of window: NSWindow) -> NSWindow? {
-  window.childWindows?.first { $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
+  window.childWindows?.first { $0.isVisible && ($0 is ToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
 }
 
 /// The window server still showing window `number` (on this desktop).

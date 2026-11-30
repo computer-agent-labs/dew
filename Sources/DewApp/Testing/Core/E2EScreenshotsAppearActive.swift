@@ -5,28 +5,23 @@ import AppKit
 import ObjectiveC
 import os
 
-// Its SwiftUI half (`e2eAppearsActive()`) is E2EScreenshotsAppearActive+SwiftUI.swift: kept apart so the AppKit twin
-// (docs/app-ui.md) compiles the switch, whose AppKit answers its views read as they are.
-
-/// `--e2e-screenshots-appear-active` (run-e2e.sh `--screenshots-appear-active`): a screenshot run in background mode draws
-/// Dew as it looks in front. In background mode Dew is never the active app, so AppKit and SwiftUI draw the inactive look
-/// (grey switches and accents, grey window buttons, the inactive window material, the inactive window's dim), and window
-/// captures there didn't match the foreground's. With this switch, for the whole run:
-/// - AppKit's "draw active" answers say yes for Dew's visible windows (`_hasActiveAppearance`,
-///   `_hasActiveAppearanceIgnoringKeyFocus`; a visual effect view's `_shouldUseActiveAppearance`), and the key window's
-///   own look only for the window that would be key (`_hasKeyAppearance`, `_hasActiveControls`, and its controls told
-///   to draw active, `_setForceActiveControls:`: the switches' accent), as in front;
-/// - `NSApplication.isActive` is true (Dew's own inactive dim, SwiftUI's state);
-/// - the window that would be key in front answers `isKeyWindow`: the one the run last made key (`makeKey`,
-///   `makeKeyAndOrderFront:`), else the frontmost of Dew's visible windows that can be key;
-/// - SwiftUI's `controlActiveState` is `.key` under the root and the command modals' layer (`e2eAppearsActive()`);
-/// - before each test and each capture, windows are told their key state changed (`_sendForcedWindowChangedKeyState`)
-///   and drawn, so what drew before redraws. No notifications are posted: Dew's own observers of key and main changes
-///   never hear of it.
+/// `--e2e-screenshots-appear-active` (run-e2e.sh `--screenshots-appear-active`): a screenshot run in background mode
+/// draws Dew as it looks in front. In background mode Dew is never the active app, so AppKit draws the inactive look
+/// (grey switches and accents, grey window buttons, the inactive window material, the inactive window's dim), and
+/// window captures there didn't match the foreground's. With this switch, for the whole run: - AppKit's "draw active"
+/// answers say yes for Dew's visible windows (`_hasActiveAppearance`, `_hasActiveAppearanceIgnoringKeyFocus`; a visual
+/// effect view's `_shouldUseActiveAppearance`), and the key window's own look only for the window that would be key
+/// (`_hasKeyAppearance`, `_hasActiveControls`, and its controls told to draw active, `_setForceActiveControls:`: the
+/// switches' accent), as in front; - `NSApplication.isActive` is true (Dew's own inactive dim reads it); - the window
+/// that would be key in front answers `isKeyWindow`: the one the run last made key (`makeKey`,
+/// `makeKeyAndOrderFront:`), else the frontmost of Dew's visible windows that can be key; - before each test and each
+/// capture, windows are told their key state changed (`_sendForcedWindowChangedKeyState`) and drawn, so what drew
+/// before redraws. No notifications are posted: Dew's own observers of key and main changes never hear of it.
 /// Everything that reads `isActive` or `isKeyWindow` behaves as in front, not only the look (see the PR's list: the
-/// guide player plays, web pages see focus). macOS's routing is unchanged (another app stays in front); inside Dew, keys
-/// may follow the faked key window. Only in an E2E run (`--e2e=`) that passes the switch; nothing is replaced otherwise,
-/// so tests that check activity aren't affected. For runs whose captures are for people, never for focus tests.
+/// guide player plays, web pages see focus). macOS's routing is unchanged (another app stays in front); inside Dew,
+/// keys may follow the faked key window. Only in an E2E run (`--e2e=`) that passes the switch; nothing is replaced
+/// otherwise, so tests that check activity aren't affected. For runs whose captures are for people, never for focus
+/// tests.
 @MainActor
 enum E2EScreenshotsAppearActive {
   nonisolated static let switchName = "--e2e-screenshots-appear-active"

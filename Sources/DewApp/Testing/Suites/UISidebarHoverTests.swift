@@ -324,7 +324,7 @@ extension UISuites {
     }
 
     // Speed: hovering Clean up (Clear) strikes through the pages it would close, and only those
-    // rows read the hover (`TabRowView.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
+    // rows read the hover (`TabRow.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
     // out. Counts the row views laid out per hover change (`SidebarCellCounters.distinct`). With
     // `DEW_CLEANUP_HOVER_ALL_ROWS=1` every row reads it as before: the counts are logged, not checked.
     s.test("sidebar: hovering Clean up redraws only the rows it would clear", requires: [.shellDriver, .fixtures]) { ctx in
@@ -354,7 +354,7 @@ extension UISuites {
         app.sidebar.hoveringCleanUp = false
         SidebarCellCounters.distinct = nil
       }
-      let oldArm = TabRowView.cleanUpHoverAllRows
+      let oldArm = TabRow.cleanUpHoverAllRows
       var laidOut: [Double] = []
       for round in 0..<3 {
         for on in [true, false] {
@@ -649,8 +649,8 @@ extension UISuites {
         _ = await ctx.poll(timeout: 0.2) { (list.debugLockDropAnimationSample().dropHeight ?? 0) > 0 }
         return list.debugLockDropAnimationSample()
       }
-      @MainActor func tipWindow() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func tipWindow() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("no lockDrop row at rest", timeout: 2) {

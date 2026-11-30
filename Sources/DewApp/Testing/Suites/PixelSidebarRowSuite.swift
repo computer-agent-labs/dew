@@ -4,14 +4,14 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, area sidebar-row.
-/// The sidebar in row mode ("Classic sidebar" off: the workspaces drop in a row under the title), the workspace title, the
-/// row and its tiles, the drip that pours it out (held frame by frame), the page rows, Workspace Settings and its icon
-/// picker, a workspace switch (swipe frames, a tile's pick), ⌘ held, and the Workspaces sheet (captured only).
-/// The same spec runs in today's app and in the AppKit twin; each capture is the window's own pixels, cropped to the
-/// surface, written to `artifacts/pixel/sidebar-row/<surface>/<state>/<appearance>.png` so the two runs pair one to
-/// one. The whole window goes beside it under `artifacts/pixel-context/…` (not counted).
-/// Everything is made with fixed names, icons and pages so both runs draw the same thing. Explicit only:
+/// Pixel sweep, area sidebar-row. The sidebar in row mode ("Classic sidebar" off: the
+/// workspaces drop in a row under the title), the workspace title, the row and its tiles, the drip that pours it out
+/// (held frame by frame), the page rows, Workspace Settings and its icon picker, a workspace switch (swipe frames, a
+/// tile's pick), ⌘ held, and the Workspaces sheet (captured only). Each capture is the window's own pixels, cropped to
+/// the surface, written to
+/// `artifacts/pixel/sidebar-row/<surface>/<state>/<appearance>.png` so the two runs pair one to one
+/// in a pixel diff. The whole window goes beside it under `artifacts/pixel-context/…` (not
+/// counted). Everything is made with fixed names, icons and pages so both runs draw the same thing. Explicit only:
 /// `pixel-sidebar-row` (one suite name per area: the registry keeps only the first suite of a name).
 final class PixelSidebarRowSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
@@ -220,7 +220,7 @@ enum PixelSidebarRow {
   /// the hairline and four under it; then none locked, the hairline right under the title. The title's icon is as far
   /// from the pinned pages as from the first locked page's icon or the hairline (`TabColumnView.appletsToTitle` 23,
   /// `titleToFirstPage` 10, `titleToActions` 10: 33 pt as you see them), and its name starts where the pages' names do
-  /// (`WorkspaceRowTitleView.nameGap`).
+  /// (`WorkspaceRowTitle.nameGap`).
   static func spacing(_ ctx: E2EContext) async throws {
     let rig = try await rig(ctx, pageCount: 6)
     let app = rig.app
@@ -325,8 +325,7 @@ enum PixelSidebarRow {
       await setScheme(rig, scheme)
       let look = scheme.rawValue
       logTitleGlyph(rig)
-      // Every drawn layer in the icon's slot, in window points: where each app puts the workspace's glyph (the twin's sat
-      // a pixel left at 1x and 2x).
+      // Every drawn layer in the icon's slot, in window points: where the app puts the workspace's glyph.
       if let icon = frame(rig, "workspaceRow.icon") {
         for line in PixelSymbols.layers(in: rig.w, rect: icon) { ctx.log("\(look): title icon layer \(line)") }
       }
@@ -359,8 +358,8 @@ enum PixelSidebarRow {
     }
   }
 
-  /// Diagnosis (the twin's title glyph sat half a pixel high): the title's view under its icon and any raised sublayer
-  /// with a picture (the twin's glyph layer, zPosition 5), in window points. Today's title is SwiftUI (none listed).
+  /// Diagnosis (the app's title glyph sat half a pixel high): the title's view under its icon and any raised sublayer
+  /// with a picture (the app's glyph layer, zPosition 5), in window points.
   static func logTitleGlyph(_ rig: Rig) {
     guard let t = frame(rig, "sidebar.workspaceTitle"), let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }
     var view = root.hitTest(root.convert(NSPoint(x: t.minX + 24, y: t.midY), from: nil))
@@ -808,7 +807,7 @@ enum PixelSidebarRow {
     }
   }
 
-  /// Diagnosis (the twin's incoming preview drew no text): every text field in the swipe's previews, how it
+  /// Diagnosis (the app's incoming preview once drew no text): every text field in the swipe's previews, how it
   /// stands.
   static func logPreviewText(_ rig: Rig) {
     guard let root = rig.w.contentView?.superview ?? rig.w.contentView else { return }

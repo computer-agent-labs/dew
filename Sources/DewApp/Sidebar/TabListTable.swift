@@ -6,12 +6,11 @@ import DewCore
 final class TabListNSTableView: NSTableView {
   override var acceptsFirstResponder: Bool { false }
 
-  /// The table, its rows and its cells out of the accessibility tree, with nothing of theirs handed up: the AppKit twin sets
-  /// it, as today's sidebar shows no page list. Off here, so today's tree is unchanged.
+  /// On, the table, its rows and its cells leave the accessibility tree, with nothing of theirs handed up. Off by
+  /// default: the tree shows the list.
   var flattensAccessibility = false
   override func isAccessibilityElement() -> Bool { flattensAccessibility ? false : super.isAccessibilityElement() }
-  /// Flattened: no children, as today's tree shows no page list; not AppKit's column elements
-  /// either, which an ignored table would hand up.
+  /// Flattened: no children, not even AppKit's column elements, which an ignored table would hand up.
   override func accessibilityChildren() -> [Any]? {
     guard flattensAccessibility else { return super.accessibilityChildren() }
     return []
@@ -55,14 +54,14 @@ final class TabListNSTableView: NSTableView {
 
   // Launch tally (`DEW_LAUNCH_MARKS=1`): the table's tiling and its layout pass (where its rows and cells are made).
   override func tile() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.tile", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.tile", launchTally) }
     super.tile()
   }
 
   override func layout() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.tableLayout", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.tableLayout", launchTally) }
     SidebarCellCounters.tableLayouts += 1
     super.layout()
   }
@@ -73,7 +72,7 @@ final class TabListNSTableView: NSTableView {
   /// (`TabListController.trackPointer`).
   var holdsContent = false
   /// A dragged page's edge scroll reads the rows' height, not the frame (`TabListController.scrollRoomHeight`): the
-  /// AppKit twin sets it. Off here, so today's app scrolls as main's.
+  /// sidebar sets it.
   var scrollsByRows = false
   /// Through a switch's own row changes and height notes only (`TabListController.giveRowsInPlace`, and the Side drop
   /// area's height while held, `placeSideSection`), the rows of the views it keeps are in view, so those updates leave
@@ -134,7 +133,7 @@ final class TabListContainerView: NSView {
     layer.add(slide, forKey: key)
   }
 
-  /// Flipped clip host for `pinnedDrop` so the solid drop box emerges strictly below `pinnedTitle` (works in both Dew and DewTwin).
+  /// Flipped clip host for `pinnedDrop` so the solid drop box emerges strictly below `pinnedTitle` (works in both Dew and DewApp).
   fileprivate final class LockDropClipView: NSView {
     override var isFlipped: Bool { true }
   }
@@ -469,8 +468,8 @@ final class TabListContainerView: NSView {
   /// ones, a pin that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
   /// without applets after one with them) stopped at its old bottom edge with the New Page row under it.
   override func resizeSubviews(withOldSize oldSize: NSSize) {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.containerResize", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.containerResize", launchTally) }
     place()
     onResize?()
   }
@@ -1058,8 +1057,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   private func rebuild(animated: Bool) {
     guard let workspace else { return }
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.rebuild", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.rebuild", launchTally) }
     let t0 = CACurrentMediaTime()
     SidebarCellCounters.rowPasses += 1
     defer {
@@ -1257,10 +1256,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     if update == .reload || update == .keep, !SidebarSwitchFixes.reusesCells {
       rows = newRows
-      let launchTally = TwinLaunchTally.begin()
+      let launchTally = LaunchTally.begin()
       table.reloadData()
       sideTable.reloadData()
-      TwinLaunchTally.end("tabList.reload", launchTally)
+      LaunchTally.end("tabList.reload", launchTally)
       return false
     }
     if update == .reload, !SidebarDragFixes.switchRowsReattach {
@@ -1275,8 +1274,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
       rows = newRows
       // The launch's first fill comes this way with cells reused (the default): its tally as `reloadData`'s above.
-      let launchTally = TwinLaunchTally.begin()
-      defer { TwinLaunchTally.end("tabList.reload", launchTally) }
+      let launchTally = LaunchTally.begin()
+      defer { LaunchTally.end("tabList.reload", launchTally) }
       for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
         let before = part.numberOfRows
         NSAnimationContext.runAnimationGroup { ctx in
@@ -1338,7 +1337,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// hairline, the New Page buttons, the Side section's line, a label) come or go, at once. A row of those both have
   /// stays where it has the same pages before it. The rows that stayed and aren't pages are configured again and asked
   /// their height (a label or the hairline as the list's first row is shorter); the page rows follow the switch
-  /// themselves (`TabRowView.showsLock`), their cards through `refreshCards`. False, nothing changed: the pages' rows
+  /// themselves (`TabRow.showsLock`), their cards through `refreshCards`. False, nothing changed: the pages' rows
   /// differ, or the rows both have come in another order.
   private func keepRowsAcrossSwitch(from old: [SidebarRow], oldStart: Int, to newRows: [SidebarRow]) -> Bool {
     guard let table, let sideTable else { return false }
@@ -1853,8 +1852,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// list (`SideSectionPlacement`). Runs after every row change and when the list's size changes.
   func placeSideSection(animated: Bool, smoothLockDrop: Bool = false) {
     guard let container, let table, let sideTable else { return }
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.placeSide", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.placeSide", launchTally) }
     guard sideStart < rows.count else {
       container.setSideTop(nil, animated: false)
       sideDropAreaHeight = nil
@@ -1919,9 +1918,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// How far a dragged page can scroll a part (`dragScrollParts`, `scrollPart`): its table's frame, as main has it; the
-  /// AppKit twin's table, whose re-tile during its rows' fade keeps the fading rows' room (Main 38 pt taller than its
+  /// app's table, whose re-tile during its rows' fade keeps the fading rows' room (Main 38 pt taller than its
   /// rows, so the bottom zone took a page held still on the Side section's New Page button), reads its rows instead
-  /// (`TabListNSTableView.scrollsByRows`, set only by the twin).
+  /// (`TabListNSTableView.scrollsByRows`, set only by the app).
   private static func scrollRoomHeight(of table: NSTableView) -> CGFloat {
     (table as? TabListNSTableView)?.scrollsByRows == true ? contentHeight(of: table) : table.frame.height
   }
@@ -2734,7 +2733,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       var rowRect = table.rect(ofRow: index)
       rowRect.origin.y += listRow.card?.paddingTop ?? 0
       rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
-      // A main page's row with a side page attached: its right half is the side page's (`TabRowView.pairedSide`).
+      // A main page's row with a side page attached: its right half is the side page's (`TabRow.pairedSide`).
       let paired = tab.workspace.map { !$0.isAgents && $0.attachedSide(of: tab) != nil } ?? false
       let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: tab.isSubTab,
                                            folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
@@ -2782,9 +2781,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       for sibling in frameView.subviews[(contentIndex + 1)...] where !sibling.isHidden {
         if sibling.hitTest(inFrame) != nil { return false }
       }
-      // The AppKit app draws its modal layers inside its root (`TwinRootView.shellModals`, its `TwinModalLayer` for
-      // Settings, Lazy Search and ⌘K), not beside `content`: a modal over the list there covers it too. Today's sit among
-      // the siblings above, so they're never inside `content` here.
+      // Modal layers are drawn inside the root (`RootView.shellModals`, its `ModalLayer` for Settings, Lazy Search and
+      // ⌘K), not beside `content`: a modal over the list there covers it too.
       let inRoot = [app.cards.windowTop != nil ? app.shellModalLayer : nil, app.isCommandModalShowing ? app.commandLayerView : nil]
       for case let layer? in inRoot where layer.window === window && layer.isDescendant(of: content) && !layer.isHiddenOrHasHiddenAncestor {
         if let layerSuperview = layer.superview, layer.hitTest(layerSuperview.convert(point, from: nil)) != nil { return false }
@@ -3298,8 +3296,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func numberOfRows(in tableView: NSTableView) -> Int { tableView === sideTable ? rows.count - sideStart : sideStart }
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.heightOfRow", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.heightOfRow", launchTally) }
     guard let r = self.row(row, in: tableView) else { return 40 }
     return rowHeight(r, in: tableView, at: row)
   }
@@ -3307,8 +3305,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
   func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.rowView", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.rowView", launchTally) }
     let id = NSUserInterfaceItemIdentifier("rowView")
     let view = (tableView.makeView(withIdentifier: id, owner: nil) as? UnclippedRowView) ?? UnclippedRowView(identifier: id)
     if (tableView as? TabListNSTableView)?.flattensAccessibility == true { view.setAccessibilityElement(false) }
@@ -3336,8 +3334,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.viewFor", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.viewFor", launchTally) }
     guard let r = self.row(row, in: tableView) else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCellView) ?? HostingCellView(identifier: id)
@@ -3509,8 +3507,8 @@ enum SidebarDragFixes {
   /// `DEW_ROW_UPDATES_EACH=1` (or an earlier one): a page row draws its page's title, address, favicon and load start or
   /// stop as each comes, as before, instead of once per display frame at most (`SidebarRowFeed`).
   static let rowUpdatesEach = classicSwitchReloads || on("DEW_ROW_UPDATES_EACH")
-  /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill is a `ButtonStyle` button, with SwiftUI's press
-  /// tracking the row never shows, as before, instead of a button that triggers on a tap (`TabRowView.pillButton`).
+  /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill counts as press-tracking
+  /// (`TabRow.pillPressTracking`), as before, instead of a button that triggers on a tap (`TabRow.pillButton`).
   static let rowLayoutOld = rowUpdatesEach || on("DEW_ROW_LAYOUT_OLD")
   /// `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier one): a closed page's browser closes in the close itself, as before, not
   /// after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`).
@@ -3525,7 +3523,7 @@ enum SidebarDragFixes {
   static let switchRowsReattach = rowLayoutOld || on("DEW_SWITCH_ROWS_REATTACH")
 }
 
-/// The window's current workspace as a list cell's page rows read it (`TabRowView`'s pill: its page's workspace current
+/// The window's current workspace as a list cell's page rows read it (`TabRow`'s pill: its page's workspace current
 /// or not). Read from the window, every page row the list holds drew again on each switch: the ones in view, which are
 /// given the new workspace's rows anyway, and the cells waiting for reuse, which show nothing and still held the
 /// workspaces shown before (measured: 11 to 13 such rows after each ⌘↓, drawn again after the switch's first
@@ -4071,14 +4069,14 @@ private final class UnclippedRowView: NSTableRowView {
 
   // Launch tally (`DEW_LAUNCH_MARKS=1`): the row view joining the window, and its layout.
   override func viewDidMoveToWindow() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.rowViewMoveToWindow", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.rowViewMoveToWindow", launchTally) }
     super.viewDidMoveToWindow()
   }
 
   override func layout() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("tabList.rowViewLayout", launchTally) }
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("tabList.rowViewLayout", launchTally) }
     super.layout()
   }
 }

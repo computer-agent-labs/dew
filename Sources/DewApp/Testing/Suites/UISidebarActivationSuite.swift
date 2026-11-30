@@ -12,10 +12,10 @@ final class UISidebarActivationSuites: E2ESuiteProvider {
     [E2ESuite("ui-sidebar-activation", explicitOnly: true) { s in
       s.summary = "The sidebar as Dew comes to the front: a window opening under a resting pointer; a press that brings the window forward, on a page row, a folder row and a paired side half."
       // A window opening under a pointer that's just sitting there: what lights before the pointer moves (logged, not
-      // checked), and that its first move lights Clear. Today's app lights Clear there at once (AppKit hands the
-      // area its enter as the window comes up); at launch the AppKit app holds hover until the first move
-      // (`TwinModalHoverGate`), which this can't reach (the runner parks the pointer before each test, Dew already open).
-      // The pointer is warped (no event) onto where the second window's Clear will be, then the window opens.
+      // checked), and that its first move lights Clear. AppKit hands the area its enter as the window comes up; at
+      // launch the app holds hover until the first move (`ModalHoverGate`), which this can't reach (the runner parks
+      // the pointer before each test, Dew already open). The pointer is warped (no event) onto where the second
+      // window's Clear will be, then the window opens.
       s.test("sidebar: a window that opens under a resting pointer, before and after its first move (logged)",
              timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()

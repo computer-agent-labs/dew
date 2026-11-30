@@ -9,47 +9,69 @@ final class AskDewTranscript {
 }
 
 /// Ask Dew in a build without Dew Agent (`ShellExtras.askDewPanel` nil): the right panel's ‹ Back and title, the person's
-/// messages and a field. Return puts what's written in the person's bubble; nothing is asked and no answer or error
-/// comes. Built from AppKit's own controls: the chat's field box, header and bubbles come with the AppKit app's UI kit.
+/// messages and the chat's field. Return puts what's written in the person's bubble; nothing is asked and no answer or
+/// error comes. Laid out as Dew Agent's panel (`DewAgentChatPanel`), from its canonical parts: the right panel's header
+/// (`SidePanelHeader`), the person's bubbles 15 pt from the sides (`DewAgentPersonBubble`, design rule A2) and the
+/// chat's field in its box (`ChatFieldBox`, design rules A1, A4).
 @MainActor
 final class AskDewPanel: NSView {
   private let app: AppState
   private let transcript: AskDewTranscript
-  private let back = NSButton(title: "‹ Back", target: nil, action: nil)
-  private let title = NSTextField(labelWithString: "Ask Dew")
+  private let back = DewAgentBackButton()
+  private let title = Label(labelWithString: "Ask Dew")
   private let scroll = NSScrollView()
   private let list = Column()
-  private let field = NSTextField()
-  private var bubbles: [Bubble] = []
+  private let composer: ChatFieldBox
+  private var bubbles: [DewAgentPersonBubble] = []
+  private var sendTip: ToolTip?
+  private var accentObservation: StateObservation?
+  private var shownObservation: StateObservation?
 
-  /// Over the first bubble; between them, a pause in the conversation.
+  /// Over the first bubble; between them, a pause in the conversation (`DewAgentChatMetrics.exchangeSpacing`).
   static let listTop: CGFloat = 10
-  private static let sideInset: CGFloat = 15
-  private static let spacing: CGFloat = 12
 
   init(app: AppState) {
     self.app = app
     transcript = app.extras.get { AskDewTranscript() }
+    composer = ChatFieldBox(app: app)
     super.init(frame: .zero)
     wantsLayer = true
-    back.isBordered = false
-    back.target = self
-    back.action = #selector(goBack)
+    back.action = { [weak app] in app?.rightPanel.sideViewType = .home }
     back.setAccessibilityIdentifier("askDew.back")
-    title.font = .boldSystemFont(ofSize: 17)
+    ViewAnchors.tag(back, "askDew.back")
+    // Design exception T1: the right panel's title, 17 pt bold, shared with Downloads and Extensions; the three move to
+    // the ladder together
+    title.font = SidePanelHeader.titleFont
     title.textColor = .labelColor
     title.lineBreakMode = .byTruncatingTail
-    title.alignment = .center
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = true
     scroll.autohidesScrollers = true
     scroll.borderType = .noBorder
     scroll.documentView = list
-    field.placeholderString = "Ask Dew anything"
-    field.bezelStyle = .roundedBezel
-    field.target = self
-    field.action = #selector(submit)
-    for view in [scroll, back, title, field] as [NSView] { addSubview(view) }
+    composer.placeholderWords = "Ask Dew anything"
+    composer.field.onSubmit = { [weak self] in self?.submit() }
+    composer.field.onEdit = { [weak self] _ in
+      self?.composer.measure()
+      self?.refreshField()
+    }
+    composer.send.action = { [weak self] in self?.submit() }
+    // A click elsewhere in the window ends typing, as Esc does; the box's own clicks keep it.
+    composer.field.clickRegion = composer
+    sendTip = ToolTip(on: composer.send, app: app, text: { "Send" }, side: .above)
+    composer.onHeightChange = { [weak self] in self?.needsLayout = true }
+    accentObservation = StateObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      self?.refreshField()
+    })
+    refreshField()
+    // Opened again (Ask Dew's key or button, the side views' row): the field takes the keyboard.
+    shownObservation = StateObservation(value: { [weak app] in
+      app.map { $0.rightPanel.showing && $0.rightPanel.sideViewType == .assistant } ?? false
+    }, changed: { [weak self] _ in
+      guard let self, self.app.rightPanel.showing, self.app.rightPanel.sideViewType == .assistant else { return }
+      DispatchQueue.main.async { [weak self] in self?.composer.focusField() }
+    })
+    for view in [scroll, back, title, composer] as [NSView] { addSubview(view) }
     for words in transcript.messages { bubbles.append(makeBubble(words)) }
   }
 
@@ -60,30 +82,32 @@ final class AskDewPanel: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    // Opened: the field takes the keyboard.
-    if window != nil { DispatchQueue.main.async { [weak self] in self?.focusField() } }
+    // Opened: the field takes the keyboard, as Dew Agent's does.
+    if window != nil { DispatchQueue.main.async { [weak self] in self?.composer.focusField() } }
   }
 
-  private func focusField() {
-    guard let window else { return }
-    window.makeFirstResponder(field)
+  /// Send's look and the placeholder follow what's written: Send in the accent once there's something to send.
+  private func refreshField() {
+    composer.placeholder.isHidden = !composer.field.string.isEmpty
+    composer.styleSend(color: composer.trimmed.isEmpty ? .secondaryLabelColor : app.palette.accent)
+    composer.needsLayout = true
   }
 
-  @objc private func goBack() {
-    app.rightPanel.sideViewType = .home
-  }
-
-  /// Return: what's written goes into the person's bubble, and the field is empty again.
-  @objc private func submit() {
-    let words = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+  /// Return or Send: what's written goes into the person's bubble, and the field is empty again.
+  private func submit() {
+    let words = composer.trimmed
     guard !words.isEmpty else { return }
-    field.stringValue = ""
+    composer.field.string = ""
+    composer.measure()
+    refreshField()
     add(words)
   }
 
   /// Words in the field as if typed, and with `send` sent (UI scenarios).
   func typeForSnapshot(_ words: String, send: Bool) {
-    field.stringValue = words
+    composer.field.string = words
+    composer.measure()
+    refreshField()
     if send { submit() }
   }
 
@@ -96,72 +120,44 @@ final class AskDewPanel: NSView {
     list.scroll(NSPoint(x: 0, y: max(0, list.frame.height - scroll.contentView.bounds.height)))
   }
 
-  private func makeBubble(_ words: String) -> Bubble {
-    let bubble = Bubble(text: words)
-    bubble.setAccessibilityIdentifier("askDew.message.\(bubbles.count)")
+  private func makeBubble(_ words: String) -> DewAgentPersonBubble {
+    let bubble = DewAgentPersonBubble(app: app, text: words, attachments: [], copyID: "askDew.message.\(bubbles.count).copy")
     list.addSubview(bubble)
     return bubble
   }
 
   override func layout() {
     super.layout()
+    let scale = window?.backingScaleFactor ?? 2
+    // The right panel's header (`SidePanelHeader.headerRows`), as Downloads': 1 pt in, Back 15 pt in, the title centred.
     let inner = bounds.insetBy(dx: 1, dy: 1)
     let bs = back.fittingSize
-    back.frame = CGRect(x: inner.minX + 15, y: inner.minY + 15, width: bs.width, height: bs.height)
-    let th = ceil(title.intrinsicContentSize.height)
-    let tx = inner.minX + 15 + bs.width + 8
-    title.frame = CGRect(x: tx, y: inner.minY + 15, width: max(0, inner.maxX - tx - 15 - bs.width - 8), height: th)
-    let headHeight = 15 + max(th, bs.height) + 12
-    // The field at the bottom, the list between it and the header.
-    let fh = ceil(field.intrinsicContentSize.height)
-    field.frame = CGRect(x: Self.sideInset, y: bounds.maxY - fh - Self.sideInset, width: max(0, bounds.width - 2 * Self.sideInset),
-                         height: fh)
-    let listTop = inner.minY + headHeight
-    scroll.frame = CGRect(x: 0, y: listTop, width: bounds.width, height: max(0, field.frame.minY - Self.sideInset - listTop))
-    let rowWidth = max(0, bounds.width - 2 * Self.sideInset)
+    let font = SidePanelHeader.titleFont
+    let line = ceil((font.ascender - font.descender + font.leading) * scale) / scale
+    let ts = title.intrinsicContentSize
+    let titleLine = max(ceil(ts.height), line)
+    let head = SidePanelHeader.headerRows(titleTop: 15, titleLine: titleLine, back: bs.height, icons: SidePanelHeader.listIconsHeight)
+    back.frame = CGRect(x: inner.minX + 15, y: (inner.minY + head.buttonsTop + 3).rounded(), width: bs.width, height: bs.height)
+    let available = max(0, inner.width - 2 * (15 + bs.width + 8))
+    let textWidth = min(ceil(ts.width) - 4, available)
+    let tx = (inner.minX + (inner.width - textWidth) / 2).rounded(.down)
+    title.frame = CGRect(x: tx - 2, y: inner.minY + head.titleTop, width: textWidth + 4, height: titleLine)
+    // The composer at the bottom, the list between it and the header.
+    let ch = composer.height(width: bounds.width)
+    composer.frame = CGRect(x: 0, y: bounds.maxY - ch, width: bounds.width, height: ch)
+    let listTop = inner.minY + head.height
+    scroll.frame = CGRect(x: 0, y: listTop, width: bounds.width, height: max(0, composer.frame.minY - listTop))
+    let rowWidth = max(0, bounds.width - 2 * DewAgentChatMetrics.sideInset)
     var y = Self.listTop
     for bubble in bubbles {
-      let size = bubble.size(width: rowWidth)
-      bubble.frame = CGRect(x: Self.sideInset + rowWidth - size.width, y: y, width: size.width, height: size.height)
-      y += size.height + Self.spacing
+      let h = bubble.height(width: rowWidth)
+      bubble.frame = CGRect(x: DewAgentChatMetrics.sideInset, y: y, width: rowWidth, height: h)
+      bubble.needsLayout = true
+      y += h + DewAgentChatMetrics.exchangeSpacing
     }
     list.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(y, scroll.contentSize.height))
   }
 
   /// The list's document view, top down.
   private final class Column: NSView { override var isFlipped: Bool { true } }
-
-  /// The person's message: their words on a soft fill, on the right.
-  private final class Bubble: NSView {
-    private let label: NSTextField
-    private static let padding = NSSize(width: 12, height: 8)
-
-    init(text: String) {
-      label = NSTextField(wrappingLabelWithString: text)
-      super.init(frame: .zero)
-      wantsLayer = true
-      layer?.cornerRadius = 12
-      layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.12).cgColor
-      label.isSelectable = true
-      addSubview(label)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    /// Hugs its words, at most `width` wide.
-    func size(width: CGFloat) -> NSSize {
-      let inner = max(0, width * 0.8 - 2 * Self.padding.width)
-      label.preferredMaxLayoutWidth = inner
-      let fit = label.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude))
-      return NSSize(width: min(width, ceil(fit.width) + 2 * Self.padding.width), height: ceil(fit.height) + 2 * Self.padding.height)
-    }
-
-    override func layout() {
-      super.layout()
-      label.frame = bounds.insetBy(dx: Self.padding.width, dy: Self.padding.height)
-    }
-  }
 }

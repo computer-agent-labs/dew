@@ -3,7 +3,7 @@ import AppKit
 /// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
 /// real posted events.
 ///
-/// The app's views tag themselves (`E2EViewFramesTwin.tag` / `anchor`): an id guides may point at (in the catalogue) in
+/// The app's views tag themselves (`ViewAnchors.tag` / `anchor`): an id guides may point at (in the catalogue) in
 /// every build, any other for E2E tests only, under `--e2e`. Either installs a background `NSView` that takes no clicks
 /// and doesn't affect layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
@@ -52,7 +52,7 @@ public enum UIAnchors {
   /// test always finds the real control.
   public static let previewIdentifier = "e2e.preview"
 
-  /// Records `view` under `id` (a SwiftUI probe, or an AppKit view of the AppKit twin, docs/app-ui.md).
+  /// Records `view` under `id` (a view of the app, docs/app-ui.md).
   public static func register(_ view: NSView, id: String) {
     var ancestor = view.superview
     while let a = ancestor {

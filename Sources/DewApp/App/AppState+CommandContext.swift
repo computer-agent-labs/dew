@@ -381,7 +381,7 @@ extension AppState: CommandContext {
   func startFind(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     if tab.liveState.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { tab.liveState.findQuery = s }
-    FindBarView.setShown(true, for: tab.liveState)
+    FindBar.setShown(true, for: tab.liveState)
     tab.liveState.findFocusRequests += 1
   }
 
@@ -1222,7 +1222,7 @@ extension AppState: CommandContext {
   func startFindInPeek() {
     guard let peek = shownPeek, let find = runtime.peekFind(for: peek) else { return }
     if find.findQuery.isEmpty, let s = NSPasteboard(name: .find).string(forType: .string) { find.findQuery = s }
-    FindBarView.setShown(true, for: find)
+    FindBar.setShown(true, for: find)
     find.findFocusRequests += 1
   }
 

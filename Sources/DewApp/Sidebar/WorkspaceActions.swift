@@ -1,0 +1,432 @@
+import AppKit
+import DewCore
+
+/// The workspace's actions row under its title (Rows/WorkspaceActionsRow.swift, in AppKit): 22 pt, a hairline (0.5 pt,
+/// primary at 14 %) from 7 pt in to 8 pt before the buttons, then Tidy's broom (a 15 pt glyph in a 26 pt box, primary at
+/// 65 %, 90 % hovered over a primary 8 % chip) and Clear (12 pt medium, primary at 65 %, raspberry hovered over a
+/// raspberry 12 % chip), 4 pt apart, 7 pt corners; disabled at 45 %. Hovers ease over 0.15 s. Hovering Clear previews
+/// what it closes (`hoveringCleanUp`).
+///
+/// While Tidy works the hairline is an oscilloscope's trace and the broom sweeps (`TidyWave`, `TidyBroom`).
+@MainActor
+final class WorkspaceActions: NSView {
+  private let app: AppState
+  private let hairline = StillLayer()
+  /// Tidy at work: the hairline's trace and the broom's sweep.
+  private let wave = TidyWave()
+  private var waveWorkspaceID: UUID?
+  private let broom = ChipButton(kind: .broom)
+  private let clear = ChipButton(kind: .clear)
+  private var observation: StateObservation?
+  private var toolTips: [ToolTip] = []
+  /// The workspace whose line it is (a list's own, a swipe's neighbour); nil: the current one.
+  var workspace: Workspace? {
+    didSet {
+      guard workspace !== oldValue else { return }
+      observe()
+      needsLayout = true
+    }
+  }
+  /// The lock the line starts with while pages are above it (`LockLineMark`), and the drag's hint in its place
+  /// (`LockDropHint`).
+  private let lockMark: LockLineMark
+  private let dropHint = LockDropHint()
+
+  init(app: AppState) {
+    self.app = app
+    lockMark = LockLineMark(app: app, coverable: true)
+    super.init(frame: .zero)
+    ToolTipLane.mark(self)  // `WorkspaceActionsRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+    wantsLayer = true
+    hairline.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.addSublayer(hairline)
+    layer?.addSublayer(wave.layer)
+    addSubview(broom)
+    addSubview(clear)
+    addSubview(lockMark)
+    addSubview(dropHint)
+    broom.action = { [weak self] in
+      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
+      self.app.tidyWorkspace(ws.id)
+    }
+    clear.action = { [weak self] in
+      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
+      self.app.actions.confirmClearWorkspace(ws)
+    }
+    clear.onHover = { [weak app] on in
+      guard let app, app.sidebar.hoveringCleanUp != on else { return }
+      app.sidebar.hoveringCleanUp = on
+    }
+    ViewAnchors.tag(clear, "sidebar.cleanUp")
+    clear.setAccessibilityIdentifier("sidebar.cleanUp")
+    // The broom's own frame and id (`.e2eFrame("sidebar.tidy")`, `.accessibilityIdentifier("sidebar.tidy")`).
+    ViewAnchors.tag(broom, "sidebar.tidy")
+    broom.setAccessibilityIdentifier("sidebar.tidy")
+    // Tips point at the broom and at Clear (`.hintAnchor(.tidyBroom)`, `.hintAnchor(.clearButton)`).
+    HintAnchors.tag(broom, .tidyBroom)
+    HintAnchors.tag(clear, .clearButton)
+    ViewAnchors.tag(self, "sidebar.workspaceActions")
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    // `.onHover { … && !app.sidebar.isDragging && !underRow }`: no hover while a page is dragged or under the panel.
+    for button in [broom, clear] {
+      button.canHover = { [weak app] in app.map { !$0.sidebar.isDragging && !$0.workspaceRow.coversActionsRow } ?? false }
+    }
+    toolTips = [
+      ToolTip(on: broom, app: app, side: .trailing) { [weak self] in
+        guard let self, !self.app.workspaceRow.coversActionsRow else { return [] }
+        let ws = self.workspace ?? self.app.currentWorkspace
+        let busy = ws.map { AppExtras.sidebar?.isTidying($0, app: self.app) == true } ?? false
+        // Quick's broom is Organize.
+        if ws?.isQuick == true { return [DewToolTip(busy ? "Organizing…" : "Organize: find these pages a home")] }
+        return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
+      },
+      ToolTip(on: clear, app: app, side: .trailing) { [weak app] in
+        guard let app, !app.workspaceRow.coversActionsRow else { return [] }
+        return [DewToolTip("Close the unlocked pages under this line")]
+      },
+    ]
+    observe()
+  }
+
+  /// Watches what the line shows, for its workspace now, and keeps it: `layout()` reads only `shown`.
+  private func observe() {
+    observation?.cancel()
+    observation = nil
+    shown = readShown()
+    syncLabels()
+    // The observation on the next turn: the list's line gets its workspace inside the table's layout (`ObserveLater`).
+    observeLater.start { [weak self] in
+      guard let self else { return }
+      self.observation = StateObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = self.readShown()
+        self.syncLabels()
+        self.needsLayout = true
+      })
+      let now = self.readShown()
+      if now != self.shown {
+        self.shown = now
+        self.syncLabels()
+        self.needsLayout = true
+      }
+    }
+  }
+
+  private let observeLater = ObserveLater()
+
+  /// What the line shows (WorkspaceActionsRow's inputs), worked out as it uses them.
+  private struct Shown: Equatable {
+    var workspace: UUID?
+    /// The Locked section setting (Classic sidebar off), and with it.
+    var lockedSectionSetting = false
+    var lockedSection = false
+    /// No hover: a drag, the row's panel over the line, or the sidebar away.
+    var endsHover = false
+    /// A page dragged from under the line: "Drop above to lock" in its place, lit while it's the target.
+    var dropHint = false
+    var dropHintTargeted = false
+    var clearEnabled = false
+    var showsBroom = false
+    var tidying = false
+    var canTidy = false
+    /// Quick: the broom is Organize (its words to accessibility).
+    var organizes = false
+    /// Pages above the line: it starts with the lock.
+    var pagesAbove = false
+    var accent = NSColor.clear
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    shown.accent = app.palette.accent
+    shown.lockedSectionSetting = app.preferences.lockedSectionEnabled
+    shown.lockedSection = shown.lockedSectionSetting
+    shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
+    guard let ws = workspace ?? app.currentWorkspace else { return shown }
+    shown.workspace = ws.id
+    // (Not in Quick: nothing is locked there.)
+    if let drag = app.sidebar.tabDrag, shown.lockedSection, !ws.isQuick, !SidebarRowsBuilder.startsAboveHairline(drag) {
+      shown.dropHint = true
+      shown.dropHintTargeted = drag.hoveredTarget == .lockedSection
+    }
+    // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
+    shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
+    // Quick's broom is Organize (2026-11-16); Shared with me has none.
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
+      shown.showsBroom = true
+      shown.tidying = tidy.tidying
+      shown.organizes = ws.isQuick
+      shown.canTidy = tidy.canTidy
+    }
+    shown.pagesAbove = shown.lockedSection && LockedSection.isShown(in: ws)
+    return shown
+  }
+
+  /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Locked section).
+  private func syncLabels() {
+    setAccessibilityLabel(shown.lockedSectionSetting ? "Locked pages are above this line" : "")
+    clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
+                                                          : "Closes this workspace's unlocked pages.")
+    broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
+    broom.setAccessibilityHelp(shown.organizes
+      ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
+      : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    let launchTally = LaunchTally.begin()
+    defer { LaunchTally.end("workspaceActions.layout", launchTally) }
+    super.layout()
+    let shown = self.shown
+    guard let wsID = shown.workspace else { return }
+    let height = bounds.height
+    let leading = Metrics.tabContentInset - 7
+    let trailing = bounds.width - (Metrics.tabContentInset - 10)
+    // A drag starting, the panel covering the line, or the sidebar sliding away (`onChange(of: sidebarShown)`; it stays
+    // unhidden past the window's edge): no exit comes for a still pointer.
+    if shown.endsHover {
+      clear.endHover()
+      broom.endHover()
+    }
+    // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
+    if shown.dropHint {
+      // Each drag makes the hint anew: it starts from its resting look.
+      if dropHint.isHidden { dropHint.reset() }
+      dropHint.isHidden = false
+      dropHint.frame = bounds
+      dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent)
+      for view in [broom, clear, lockMark] as [NSView] { view.isHidden = true }
+      // The hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again if
+      // Tidy still works; a plain line if it finished meanwhile, with no ring-down).
+      wave.layer.isHidden = true
+      wave.stop()
+      waveWorkspaceID = nil
+      broom.sweeping = false
+      hairline.isHidden = true
+      return
+    }
+    dropHint.isHidden = true
+    clear.isHidden = false
+    clear.isEnabled = shown.clearEnabled
+    let clearWidth = clear.intrinsicContentSize.width
+    clear.frame = CGRect(x: trailing - clearWidth, y: 0, width: clearWidth, height: height)
+    var buttonsStart = clear.frame.minX
+    broom.isHidden = !shown.showsBroom
+    if shown.showsBroom {
+      broom.sweeping = shown.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
+      broom.isEnabled = shown.tidying || shown.canTidy
+      broom.frame = CGRect(x: clear.frame.minX - 4 - 26, y: 0, width: 26, height: height)
+      buttonsStart = broom.frame.minX
+    }
+    // Tidy and Clear's width (`onGeometryChange` on their `HStack`): the list keeps them out of the hover that reveals
+    // "Drop here to lock" (`TabListController.lockDropAreaHoverTarget`). Not observed (`@ObservationIgnored`).
+    let buttonsWidth = clear.frame.maxX - buttonsStart
+    if abs(app.sidebar.actionsButtonsWidth - buttonsWidth) > 0.5 { app.sidebar.actionsButtonsWidth = buttonsWidth }
+    // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
+    let above = shown.pagesAbove
+    lockMark.isHidden = !above
+    var lineStart = leading + 7
+    if above {
+      lockMark.frame = CGRect(x: leading + 7, y: 0, width: Metrics.faviconSize, height: height)
+      lineStart = lockMark.frame.maxX + 6
+    }
+    let lineEnd = buttonsStart - 8
+    let lineFrame = CGRect(x: lineStart, y: 0, width: max(0, lineEnd - lineStart), height: height)
+    let tooNarrow = lineEnd - lineStart < 24
+    // The hairline, or Tidy's trace in its place.
+    let busy = shown.tidying
+    hairline.isHidden = true
+    wave.layer.isHidden = tooNarrow
+    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance, in: self)
+    if waveWorkspaceID != wsID {
+      waveWorkspaceID = wsID
+      wave.stop()
+      if busy { wave.start() }
+    } else if busy, !wave.isRunning {
+      wave.start()
+    } else if !busy, wave.isRunning {
+      wave.settle()
+    }
+  }
+
+  /// The broom or Clear: a chip that fills while hovered.
+  final class ChipButton: NSView, HoversUnderModal {
+    /// The first click into a window that isn't key (or with Dew behind) presses it.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    enum Kind { case broom, clear }
+    let kind: Kind
+    var action: (() -> Void)?
+    var onHover: ((Bool) -> Void)?
+    /// Whether the pointer may light it now.
+    var canHover: (() -> Bool)?
+    var isEnabled = true {
+      didSet {
+        // The broom's 45 % goes on its chip and its picture's own layer (`layout`), on each leaf layer: on the view
+        // it'd dim them as one group, a second rounding (seen in a capture).
+        alphaValue = isEnabled || kind == .broom ? 1 : 0.45
+        if !isEnabled { setHover(false) }
+        if isEnabled != oldValue { Pointer.refresh(self); needsLayout = true }
+      }
+    }
+    private let chip = StillLayer()
+    private let glyph = StillLayer()
+    /// The broom's picture from the build-time table, under `glyph` (which carries the ink's alpha): `BroomRaster`.
+    private let glyphRaster = StillLayer()
+    private let label = Label(labelWithString: "Clear")
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+    /// The broom at work: its sweep, not the still glyph, and no hover.
+    var sweeping = false { didSet { if sweeping != oldValue { if sweeping { setHover(false) }; needsLayout = true; Pointer.refresh(self) } } }
+    private let sweep = TidyBroom()
+
+    init(kind: Kind) {
+      self.kind = kind
+      super.init(frame: .zero)
+      wantsLayer = true
+      chip.cornerRadius = 7
+      chip.cornerCurve = .continuous
+      layer?.addSublayer(chip)
+      if kind == .clear {
+        label.font = .systemFont(ofSize: 12, weight: .medium)
+        // The button's name ("Clear"), no text of its own.
+        label.setAccessibilityElement(false)
+        addSubview(label)
+      } else {
+        glyph.actions = ["contents": NSNull()]
+        layer?.addSublayer(glyph)
+        layer?.addSublayer(sweep.layer)
+      }
+      setAccessibilityRole(.button)
+      setAccessibilityElement(true)
+      setAccessibilityLabel(kind == .clear ? "Clear" : "Tidy")
+      Pointer.button(self) { [weak self] in self.map { $0.isEnabled && !$0.sweeping } ?? false }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    /// Dimmed, it says so to accessibility too (an assistive app read Tidy as enabled with nothing to tidy).
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
+    /// Pressed, it takes no more pointer events while Tidy runs.
+    override func hitTest(_ point: NSPoint) -> NSView? { sweeping ? nil : super.hitTest(point) }
+    override var intrinsicContentSize: NSSize {
+      // The text 7 pt in either side (`.padding(.horizontal, 7)`); a label's natural width carries 2 pt either side.
+      kind == .clear ? NSSize(width: ceil(label.intrinsicContentSize.width) - 4 + 14, height: 22) : NSSize(width: 26, height: 22)
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      chip.frame = bounds
+      if kind == .clear {
+        let size = label.intrinsicContentSize
+        label.frame = CGRect(x: 7 - 2, y: (bounds.height - size.height) / 2, width: ceil(size.width), height: size.height)
+        label.textColor = hovering ? .mildDanger : NSColor.labelColor.opacity(0.65)
+        chip.backgroundColor = NSColor.mildDanger.opacity(hovering ? 0.12 : 0).cgColor(in: appearance)
+      } else {
+        chip.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+        // On whole pixels (at 5.5, 3.5 pt the broom was blurred).
+        let box = Pixel.centred(CGSize(width: 15, height: 15), on: CGPoint(x: bounds.midX, y: bounds.midY), scale: window?.backingScaleFactor ?? 2)
+        glyph.isHidden = sweeping
+        if sweeping {
+          sweep.show(frame: box) { [weak self] image in self?.tinted(image, NSColor.labelColor.opacity(0.9), size: 15) }
+          sweep.start()
+        } else {
+          sweep.stop()
+          chip.opacity = isEnabled ? 1 : 0.45
+          let ink = NSColor.labelColor.opacity(hovering ? 0.9 : 0.65)
+          glyph.frame = box
+          // Disabled, the broom draws at half its ink on top of the button's 45 % (measured, 1x: the
+          // reference capture's broom had 1,337 levels of ink, 2,654 at full); Clear's words don't. Both on the
+          // picture's own layer (0.225, measured).
+          let opacity: Float = isEnabled ? 1 : 0.5 * 0.45
+          // SwiftUI's own raster of the SVG, from the build-time table (AppKit's raster isn't SwiftUI's).
+          if BroomRaster.apply(DewSymbol.tidyBroom.rawValue, points: 15, scale: window?.backingScaleFactor ?? 2, ink: ink,
+                                   appearance: appearance, opacity: opacity, to: glyph, inner: glyphRaster) {
+          } else if let image = DewImage.nsImage(named: DewSymbol.tidyBroom.rawValue) {
+            BroomRaster.leave(glyph, inner: glyphRaster)
+            glyph.contents = tinted(image, ink, size: 15)
+            glyph.opacity = opacity
+          }
+        }
+      }
+    }
+
+    private func tinted(_ image: NSImage, _ color: NSColor, size: CGFloat) -> CGImage? {
+      let scale = window?.backingScaleFactor ?? 2
+      guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size * scale), pixelsHigh: Int(size * scale),
+                                       bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                       bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+      rep.size = NSSize(width: size, height: size)
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      effectiveAppearance.performAsCurrentDrawingAppearance {
+        Tint.draw(image, in: NSRect(x: 0, y: 0, width: size, height: size), color: color)
+      }
+      NSGraphicsContext.restoreGraphicsState()
+      return rep.cgImage
+    }
+
+    /// The hover ends without an exit (the button hidden under a still pointer).
+    func endHover() { setHover(false) }
+
+    private func setHover(_ on: Bool) {
+      guard on != hovering else { return }
+      hovering = on
+      onHover?(on)
+      // The 0.15 s ease: the chip's and the ink's change fade over.
+      let fade = CATransition()
+      fade.duration = AnimationPolicy.app.enabled ? Motion.duration(0.15) : 0
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      layer?.add(fade, forKey: "dew.hover")
+      needsLayout = true
+    }
+
+    override func updateTrackingAreas() {
+      let launchTally = LaunchTally.begin()
+      defer { LaunchTally.end("workspaceActions.trackingAreas", launchTally) }
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: clear-hover
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    // Pointer action: clear-hover
+    override func mouseEntered(with event: NSEvent) { if isEnabled, !sweeping, canHover?() ?? true { setHover(true) } }
+    // Pointer action: clear-hover
+    override func mouseExited(with event: NSEvent) { setHover(false) }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { setHover(false) }
+    }
+    /// Hidden (itself, the line, or the sidebar): no exit comes.
+    override func viewDidHide() {
+      super.viewDidHide()
+      setHover(false)
+    }
+    // Pointer action: none — a button
+    override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
+    override func mouseUp(with event: NSEvent) {
+      guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      action?()
+    }
+    /// VoiceOver's press: the click's action (without it, an axdump shows Tidy and Clear with no action for VoiceOver).
+    override func accessibilityPerformPress() -> Bool {
+      guard isEnabled, let action else { return false }
+      action()
+      return true
+    }
+  }
+}

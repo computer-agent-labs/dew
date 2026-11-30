@@ -6,13 +6,13 @@ import DewCore
 
 /// The window shell's tagged frames, per state (explicit only: `ax-shell`): every `uiAnchor` / `e2eFrame` id's frame in
 /// the window, in the sidebar's column and row modes, split screen, focus mode and with the sidebar hidden or floating,
-/// written as `ax-shell-<state>-anchors.txt`. The same spec runs in today's app and the AppKit twin and the two runs diff
+/// written as `ax-shell-<state>-anchors.txt`. The same spec runs in the app and the two runs diff
 /// line for line (ids that carry a page's or workspace's UUID differ by it). Nothing is checked. The accessibility tree of
 /// the same states is `axdump`'s.
 final class AXShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("ax-shell", explicitOnly: true) { s in
-      s.summary = "The shell's tagged frames per state (no checks): today's app vs the twin, diffed as text"
+      s.summary = "The shell's tagged frames per state (no checks): today's app vs the app, diffed as text"
       s.test("ax-shell: column, folder, split, focus mode, sidebar hidden and floating, row mode", timeout: 240,
              requires: [.shellDriver, .fixtures]) { ctx in
         try await AXShellRun.run(ctx)

@@ -177,7 +177,7 @@ enum UIScenarios {
         HintScenarios.writeSnapshot(name: name, window: window, dir: dir)
         // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
         let popovers = NSApp.windows.filter {
-          $0 !== window && $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
+          $0 !== window && $0.isVisible && ($0 is ToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
         }
         for (i, popover) in popovers.enumerated() {
           WindowSnapshot.write(window: popover, to: dir.appendingPathComponent("\(name)-popover\(i).png"))
@@ -309,7 +309,7 @@ enum UIScenarios {
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
-      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced, prefsadvancedend,
+      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced, prefsadvancedend, askdew, askdewtyped, askdewsent,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
@@ -1076,11 +1076,23 @@ enum UIScenarios {
         // Settings › Advanced scrolled to its end: in a build without AI, History (Hindsight).
         app.commandSystem?.env.modals.present(.accountPreferences(.advanced))
         try? await Task.sleep(for: .milliseconds(500))
-        for page in NSApp.windows.compactMap({ MotionMeasure.find(TwinSettingsPage.self, in: $0.contentView) }) {
+        for page in NSApp.windows.compactMap({ MotionMeasure.find(SettingsPage.self, in: $0.contentView) }) {
           guard let scroll = MotionMeasure.find(NSScrollView.self, in: page), let doc = scroll.documentView else { continue }
           doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - scroll.contentView.bounds.height)))
         }
         try? await Task.sleep(for: .milliseconds(300))
+      case .askdew, .askdewtyped, .askdewsent:
+        // Ask Dew's panel, in the Light theme: in a build without Dew Agent the panel with only its field (`AskDewPanel`),
+        // empty, with a question typed, and after it was sent (the person's bubble; nothing is asked).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        app.rightPanel.sideViewType = .assistant
+        app.rightPanel.showing = true
+        try? await Task.sleep(for: .milliseconds(400))
+        if self != .askdew, let panel = MotionMeasure.find(AskDewPanel.self, in: window.contentView) {
+          panel.typeForSnapshot("What time does the shop on this page open on Sundays?", send: self == .askdewsent)
+        }
+        try? await Task.sleep(for: .milliseconds(400))
       case .prefssitesearch, .prefssitesearchdark:
         // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
         // one that replaces a built-in keyword.
@@ -1753,7 +1765,7 @@ enum UIScenarios {
       case .slideframes:
         // The slides `shell-perf/core` presses, each captured on every frame it can, there and back
         // (`slideframes-<slide>-<way>-f<NN>.png`, times in `slideframes.txt`): the motion proof's frames,
-        // the same in today's app and the AppKit twin.
+        // the same in the app.
         var log = ""
         let slides: [(String, () -> Void)] = [
           ("split", { app.toggleSplitScreen() }),
@@ -2357,6 +2369,12 @@ enum UIScenarios {
       case .privatecommand, .syncprefs, .autosyncprefs, .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata,
            .prefsprofiles, .prefspasswords, .prefsadvanced, .prefsadvancedend:
         app.commandSystem?.env.modals.dismiss()
+      case .askdew, .askdewtyped, .askdewsent:
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        app.extras.get { AskDewTranscript() }.messages = []
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .prefslook, .prefslookdark:
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
@@ -3176,9 +3194,9 @@ struct UIClipFrame: @unchecked Sendable {
 /// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
 enum InAppWindowCapture {
   /// Asked with the window's root layer just before a still's `render(in:)` (never a clip's frames, so a clip keeps one
-  /// look): nil draws the presented tree as always; otherwise the
-  /// layer to draw instead and what undoes its changes after. The AppKit twin sets it (`TwinInAppGlassCapture`) so its glass
-  /// draws as SwiftUI's does here; nil in today's app, whose capture doesn't change.
+  /// look): nil draws the presented tree as always; otherwise the layer to draw instead and what undoes its changes
+  /// after. `InAppGlassCapture` sets it, so the glass draws as its tint over what's behind (`render(in:)` draws Apple's
+  /// glass flat grey).
   @MainActor static var beforeRender: ((CALayer, NSWindow) -> (draw: CALayer, undo: () -> Void)?)?
 
   nonisolated static var isOn: Bool {

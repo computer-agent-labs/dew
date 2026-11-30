@@ -411,7 +411,7 @@ extension UISuites {
       let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "keep button")
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
-      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is DewToolTipWindow } }
+      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is ToolTipWindow } }
       do {
         try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
       } catch {
@@ -424,7 +424,7 @@ extension UISuites {
       ctx.metric("peek.tooltip_ms", delay)
       ctx.log("tooltip after \(Int(delay)) ms")
       ctx.expect(delay < 700, "the tooltip shows on time (0.3 s, not later)", "\(Int(delay)) ms")
-      let bubble = try ctx.unwrap((tip() as? DewToolTipWindow)?.layout?.bubble, "tooltip")
+      let bubble = try ctx.unwrap((tip() as? ToolTipWindow)?.layout?.bubble, "tooltip")
       let keepOnScreen = w.convertToScreen(keep)
       ctx.expect(bubble.maxX <= keepOnScreen.minX - DewToolTipMetrics.gap + 1 && abs(bubble.midY - keepOnScreen.midY) < 1,
                  "on the button's left, level with it", "bubble \(bubble) button \(keepOnScreen)")

@@ -33,7 +33,7 @@ enum BarButtons {
   static func counting(_ app: AppState) -> ButtonLayout.Counting { { runs($0, app: app) } }
 
   /// A place's buttons that show now (by their rule), spaces only between two of them. Back and forward and reload are
-  /// the title pill's to place (`TitleBarPill`); they're left out here.
+  /// the title pill's to place (`TitlePill`); they're left out here.
   static func shown(_ place: ButtonLayout.Place, app: AppState) -> [ButtonLayout.Item] {
     ButtonLayout.spacedOut(app.preferences.buttonLayout.items(place).filter { item in
       switch item {

@@ -18,7 +18,7 @@ protocol ShellExtras: AnyObject {
   /// One overlay for `tab`: `kind` is a single one of its `PageOverlayKinds`.
   func pageOverlay(_ kind: PageOverlayKinds, app: AppState, tab: BrowserTab) -> (any PageOverlay)?
   /// Dew Agent's question while its chat is closed, beside its marker on the page or the card's edge.
-  func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: TwinAgentLook) -> (any AgentQuestionNoticeView)?
+  func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: AgentLook) -> (any AgentQuestionNoticeView)?
   /// The hub's middle: a setup started there over a chat with words draws its own chat (that chat's id) for now.
   func hubLiveChat(_ app: AppState) -> UUID?
   /// The Agents hub's page for `tab` (an agent thread's chat, Agents at work, `dew://agents`), or `liveChat`'s chat over
@@ -89,7 +89,7 @@ protocol PageReportOverlay: NSView {
 /// again (another thread, a setup's live chat come or gone, the wall or a redirect).
 struct AgentPageMaker {
   let identity: String
-  let make: @MainActor () -> any TwinDewPageView
+  let make: @MainActor () -> any DewPageView
 }
 
 /// Dew Agent's question while its chat is closed (`ShellExtras.agentNotice`): "✋ Dew Agent needs you | <the question>",
@@ -98,7 +98,7 @@ struct AgentPageMaker {
 protocol AgentQuestionNoticeView: NSView {
   var question: AgentPresence.Question { get }
   /// The palette's look, from its overlay's observation.
-  var look: TwinAgentLook { get set }
+  var look: AgentLook { get set }
   /// Hugs its words, cut at `maxWidth`.
   func fittingSize(maxWidth: CGFloat) -> NSSize
 }

@@ -3,8 +3,8 @@
 #endif
 import Foundation
 
-// A JSON attachment, shared with suites the AppKit twin compiles (docs/app-ui.md: DewAgentReadComparisonSuite,
-// HindsightSuite), apart from RealWorldSuite.swift and HeavySitesPerfSuite.swift, which wait in the twin.
+// A JSON attachment, shared with suites the app compiles (docs/app-ui.md: DewAgentReadComparisonSuite,
+// HindsightSuite), apart from RealWorldSuite.swift and HeavySitesPerfSuite.swift, which wait in the app.
 
 extension E2EContext {
   func attachJSON(_ object: Any, name: String, allowedWhenPrivate: Bool = false) {

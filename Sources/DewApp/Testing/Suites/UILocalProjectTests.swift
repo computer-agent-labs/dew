@@ -161,8 +161,8 @@ extension UISuites {
       ctx.capture(w, "local-project-refused-switch-off")
     }
 
-    // Both apps: today's card toggles the QR under `withAppAnimation`, so the twin's must fade it too (a rebuild that
-    // snaps fails `expectMotion`). The closing is captured for comparison only (nothing below the QR moves).
+    // The card toggles the QR under `withAppAnimation`, so it fades in and out (a rebuild that snaps fails
+    // `expectMotion`). The closing is captured for comparison only (nothing below the QR moves).
     s.test("local projects: Open on your phone fades the card's QR in and out",
            timeout: 90, requires: [.shellDriver, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

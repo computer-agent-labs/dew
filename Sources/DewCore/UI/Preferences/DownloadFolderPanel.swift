@@ -1,8 +1,5 @@
 import AppKit
 
-// The download folder chooser (moved out of AdvancedPreferencesView.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
-
 /// A folder chooser that opens on the current download folder.
 public enum DownloadFolderPanel {
   @MainActor

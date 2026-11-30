@@ -1,8 +1,7 @@
 import AppKit
 import DewCore
 
-// The notes' Core Animation view (moved out of NowPlayingNotes.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
+// The notes' Core Animation view.
 
 final class NowPlayingNotesView: NSView {
   /// The view's box: wide and tall enough for every note's whole way.

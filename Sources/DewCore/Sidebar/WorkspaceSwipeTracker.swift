@@ -29,9 +29,9 @@ public struct WorkspaceSwipeTracker: Equatable, Sendable {
   /// A lift this fast (workspaces per second) is a flick.
   public static let flickSpeed: CGFloat = 2
   /// The settling spring's designed response: `slowSmooth`'s (design rule M1, "Big reveal"); the app plays it at
-  /// `Motion.response(settleResponse)`. The token lives on each app's own `Animation` (`Animation.slowSmoothResponse` in
-  /// today's `Tokens+SwiftUI.swift` and in `DewTwinCore/TwinAnimation.swift`), which this shared code can read in
-  /// neither build: the same number, until it moves to a plain type (`Motion`), when this reads it.
+  /// `Motion.response(settleResponse)`. The token is `Animation.slowSmoothResponse`
+  /// (`DewCore/DesignSystem/Animation.swift`): the same number here until it moves to a plain type (`Motion`), when
+  /// this reads it.
   public static let settleResponse: TimeInterval = 0.4
   /// Speed is read from the last 80 ms of finger motion; fingers still for 60 ms before lifting lift with none.
   public static let velocityWindow: TimeInterval = 0.08

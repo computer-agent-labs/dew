@@ -1,3 +1,4 @@
+
 #if DEW_E2E
 import AppKit
 import DewCore
@@ -36,6 +37,8 @@ protocol HarnessHooks: AnyObject {
   var selfTestAccountFolder: String { get }
   /// The window as drawn, for what draws a window under its own glass in a snapshot run (`WindowSnapshot`).
   func windowImage(_ window: NSWindow) -> CGImage?
+  /// The in-app glass capture for snapshots (`InAppGlassCapture`).
+  func installInAppGlassCapture()
   /// Where the UI scenarios write their snapshots (`UIScenarios.snapshotDir`).
   var snapshotDirectory: URL { get }
 }

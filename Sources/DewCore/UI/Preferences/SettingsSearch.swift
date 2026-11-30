@@ -173,7 +173,7 @@ public enum SettingsSearch {
   ]
 
   /// The `preferences.find.<id>` part for a row titled `title` (the rows with no setting key, so no `settings.<key>`
-  /// anchor): rows tag themselves by their title (`E2EViewFramesTwin.settingAnchor(forRowTitle:)`).
+  /// anchor): rows tag themselves by their title (`ViewAnchors.settingAnchor(forRowTitle:)`).
   public static func rowAnchor(forTitle title: String) -> String? {
     rowAnchors[title]
   }

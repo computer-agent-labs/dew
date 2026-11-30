@@ -2,8 +2,7 @@ import Foundation
 import Observation
 
 /// Version history's state for Settings: the list as the server
-/// answers it (`VersionHistory.entries`), the restore going on, and what failed. The SwiftUI sheet (`VersionHistoryView.swift`) and the AppKit
-/// twin's (`TwinVersionHistory`) both draw it.
+/// answers it (`VersionHistory.entries`), the restore going on, and what failed. Settings' version history (`VersionHistorySettings`) draws it.
 @MainActor @Observable
 public final class VersionHistoryModel {
   public enum State: Equatable {

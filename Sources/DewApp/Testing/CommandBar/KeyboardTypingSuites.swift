@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -22,8 +23,7 @@ extension CommandTrackSuites {
   /// What the app recorded of a command bar opening's first Core Animation commit (each renderer's
   /// `commandBarFirstCommit(session:)`: KeyboardTypingSuites+Twin / +SwiftUI).
   enum CommandBarFirstCommit: Equatable {
-    /// Not recorded in this run (why): today's app (one SwiftUI transaction; the screen check "⌘T's first frame has the
-    /// New Page" covers it), or the twin with its trace off (a perf run's `--e2e-frames=off`).
+    /// Not recorded in this run (why): the trace is off (a perf run's `--e2e-frames=off`).
     case unavailable(String)
     /// Recorded, but that opening's first commit hasn't come yet.
     case pending
@@ -1139,18 +1139,18 @@ extension CommandTrackSuites {
       }
 
       // ⌘T reusing the kept New Page less than 0.1 s after a page switch (a held j, then ⌘T): `goToTab`'s next-turn
-      // request becomes the 100 ms wait (`refreshDisplayedTabs`), as for any switch that close to the last. Today's shows
-      // the page j went to under the bar until that wait ends, then the New Page, with the bar and what was typed in it
-      // kept. The twin settles a reused New Page in the bar's first commit only when its refresh is due next turn
-      // (`AppState.twinFreshNewPageBehind`, 504a3aa45): it must wait here too. The reuse step above covers
-      // ⌘T after the quiet interval. The first-commit check isn't made here: this bar's first commit has j's page under
-      // it on purpose (the twin's record says the page is behind), so only its record is logged, whichever case of
-      // `CommandBarFirstCommit` it is (the strict check of the steps above isn't applied).
+      // request becomes the 100 ms wait (`refreshDisplayedTabs`), as for any switch that close to the last. The page j
+      // went to shows under the bar until that wait ends, then the New Page, with the bar and what was typed in it
+      // kept: a reused New Page is settled in the bar's first commit only when its refresh is due next turn
+      // (`AppState.freshNewPageBehind`). The reuse step above covers ⌘T after the quiet
+      // interval. The first-commit check isn't made here: this bar's first commit has j's page under it on purpose (the
+      // app's record says the page is behind), so only its record is logged, whichever case of `CommandBarFirstCommit`
+      // it is (the strict check of the steps above isn't applied).
       //
       // Conclusive only when the bar is seen open (and the page shown read) under 95 ms after `asked`, which is taken
-      // before j's switch: ⌘T's request then came under 0.1 s after j's (the 100 ms path, whatever ⌘T's handler did), and
-      // that wait, started after `asked`, can't have ended. Slower attempts (and any whose preconditions didn't hold) are
-      // noted and tried again, up to 6; none fast enough logs "not checked".
+      // before j's switch: ⌘T's request then came under 0.1 s after j's (the 100 ms path, whatever ⌘T's handler did),
+      // and that wait, started after `asked`, can't have ended. Slower attempts (and any whose preconditions didn't
+      // hold) are noted and tried again, up to 6; none fast enough logs "not checked".
       try await ctx.step("⌘T reusing the kept New Page under 0.1 s after a page switch: the page switched to stays under the bar until the 100 ms refresh, then the New Page, the bar and its text kept") {
         system.env.setMappingMode(.modern)
         let home = try ctx.unwrap(app.currentWorkspace, "the test's workspace")
@@ -1605,4 +1605,43 @@ extension CommandTrackSuites {
             E2EInput.keyEvent(.keyUp, key: key, modifiers: modifiers, in: w),
             command ? E2EInput.flagsChanged([], keyCode: UInt16(kVK_Command), in: w) : nil].compactMap { $0 }
   }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// KeyboardTypingSuites' ⌘T first-commit check: the first Core Animation commit after ⌘T opened the command bar
+// (`CommandBarCommits.firstCommit`, kept under E2E) held the bar, shown and laid out, and the main card already showing
+// the New Page it opened with, with no pass of the root or the sidebar's rows left for a later commit. Before that, the
+// key's handler laid out only the bar, and the page came a commit later (two screen updates ~100-160 ms apart, where
+// one is the aim).
+//
+// Keys queued behind ⌘T can all be handled before that commit, and each marks the bar for layout too, so a commit with
+// typed keys and the bar left for layout can't say whose layout is pending: that round is reported unattributable (not
+// checked, logged), never passed. A bar left unlaid with no key typed before the commit fails.
+//
+// The New Page is the window's own: New Page's backdrop in a regular window, the incognito New Page (no backdrop, no
+// wallpaper) in an incognito one, so the check holds in whichever workspace the test runs.
+extension CommandTrackSuites {
+  /// The opening `session`'s first commit as recorded; `.unavailable` when the app records none in this run (a perf
+  /// run's `--e2e-frames=off`, without `DEW_COUNTS=1`: no observer is installed there).
+  @MainActor
+  static func commandBarFirstCommit(session: UUID) -> CommandBarFirstCommit {
+    guard CommandBarCommits.records else {
+      return .unavailable("the app's first-commit trace is off in this run (--e2e-frames=off)")
+    }
+    guard let first = CommandBarCommits.firstCommit, first.session == session else { return .pending }
+    if first.isWhole && first.showsItsNewPage { return .recorded(problem: nil) }
+    if first.typedOverBar && first.showsItsNewPage { return .unattributable(first.summary) }
+    return .recorded(problem: first.summary)
+  }
+}
+
+// CommandBarCloseSuites: the rows only ever lay out the rows whose page changed, with or without
+// DEW_COMMAND_CLOSE_OLD=1, so the old arm's "every row in view" check doesn't apply.
+extension CommandTrackSuites {
+  static var closeOldArmLaysOutEveryRow: Bool { false }
 }

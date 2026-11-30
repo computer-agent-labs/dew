@@ -1,8 +1,7 @@
 import AppKit
 import Observation
 
-// The tooltip's model (DewToolTip.swift has its views): what a tooltip says, where its control is, and one control's
-// tooltip state. SwiftUI-free so the AppKit twin (docs/app-ui.md) shares them.
+// The tooltip's model: what a tooltip says, where its control is, and one control's tooltip state.
 
 /// One tooltip row: a title, an SF Symbol before it, and its shortcut as key caps.
 public struct DewToolTip: Identifiable, Equatable, Sendable {

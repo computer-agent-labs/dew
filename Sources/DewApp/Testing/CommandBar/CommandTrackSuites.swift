@@ -1577,7 +1577,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
               defer { AnimationPolicy.app = animationsWere }
               try await click("extension.side.backToIcon") { extensions.movePopup(to: .anchored) }
               if round == 3 {
-                // Within the click's run-loop turn: the AppKit app's views follow it later in that turn (TwinObservation);
+                // Within the click's run-loop turn: the AppKit app's views follow it later in that turn (StateObservation);
                 // when the harness clicks by calling the action, the check runs before that turn ends.
                 try await ctx.waitUntil("animations off: nothing slides or is mirrored, the side view goes at once", timeout: 0.1) {
                   sideHost.phase != .leaving && !mirrorShown(in: w) && app.rightPanel.sideViewType == .home

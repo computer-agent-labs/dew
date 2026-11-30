@@ -169,7 +169,7 @@ extension CommandTrackSuites {
       if Self.closeOldArmLaysOutEveryRow {
         ctx.expect(old >= new + 6, "every row in view laid out before (DEW_COMMAND_CLOSE_OLD=1)", "old \(old), new \(new)")
       } else {
-        // The twin's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
+        // The app's rows read their own page's facts (value-compared), so even the old arm lays out only the changed
         // rows: nothing to compare against there (KeyboardTypingSuites+Twin).
         ctx.log("old arm not compared in this renderer (its rows never laid out every row): old \(old), new \(new)")
       }

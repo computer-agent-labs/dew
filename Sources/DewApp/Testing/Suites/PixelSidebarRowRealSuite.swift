@@ -29,7 +29,7 @@ enum PixelSidebarRowReal {
   typealias P = PixelSidebarRow
 
   static func tooltipWindow(_ rig: P.Rig) -> NSWindow? {
-    NSApp.windows.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0 }
+    NSApp.windows.first { $0 is ToolTipWindow && $0.isVisible && $0.alphaValue > 0 }
   }
 
   /// The tooltip's own window, with the main window's sidebar beside it for context.

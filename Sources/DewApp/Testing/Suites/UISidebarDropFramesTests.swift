@@ -178,7 +178,7 @@ extension UISuites {
       await tg.release()
       try await ctx.waitUntil("the tile drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
       ctx.expectEqual(app.library.workspaces.map(\.id), order, "the workspaces' order is unchanged")
-      // Let go on its own tile, the drag is the press: no click there, so no switch to the picked workspace (the twin's
+      // Let go on its own tile, the drag is the press: no click there, so no switch to the picked workspace (the app's
       // release went to it).
       await ctx.sleep(0.2)
       ctx.expectEqual(app.currentWorkspace?.id, shownBefore, "the open workspace is unchanged after the tile is put back")

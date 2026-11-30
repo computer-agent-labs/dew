@@ -118,7 +118,7 @@ public enum Metrics {
 ///   `animationPolicy(_:)`), so an animation written the house way gets it with nothing more;
 /// - Core Animation and AppKit motions take `Motion.duration(_:)` / `Motion.response(_:)`;
 /// - the few SwiftUI animations that skip the policy on purpose take `Motion.scaled(_:)`.
-/// This part is Foundation only (the AppKit twin compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
+/// This part is Foundation only (the app compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
 /// are in `Animation.swift`, the system's Reduce Motion in `Motion+ReduceMotion.swift`.
 /// Loops (pulses, shimmers, spinners, glows) keep their period, and waits before a motion (hover rests, dismiss times)
 /// keep theirs: neither is a move. The first-launch intro (`FirstLaunchIntro`, `GlassIntro`, `SignInIntro`) takes none of

@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Where an agent's parts on a page go and how big their text is (`AgentPageOverlay`, `AgentPointOverlay`): no views, so
-/// the AppKit twin places its own the same way.
+/// the app places its own the same way.
 
 enum AgentEdgeLabel {
   /// The dense label's height: half of it over the frame's margin above the card (less where the margin is narrower).
@@ -30,7 +30,7 @@ enum AgentEdgeLabel {
                 titleGap: AgentPresence.shared.titleGaps[tabID])
   }
 
-  /// `room(for:card:band:)` from the page's pause and title gap as read already (the AppKit twin reads them in its
+  /// `room(for:card:band:)` from the page's pause and title gap as read already (the app reads them in its
   /// observations, not in a layout pass).
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat, paused: Bool,
                               titleGap: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat>? {
@@ -77,7 +77,7 @@ enum AgentQuestionPlace {
     AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending })
   }
 
-  /// `frame(_:tab:banner:contentFrame:)` from the pointing as read already (`pointing(on:)`; the AppKit twin reads it in
+  /// `frame(_:tab:banner:contentFrame:)` from the pointing as read already (`pointing(on:)`; the app reads it in
   /// its observation, not in a layout pass).
   static func frame(pointing entry: AgentPresence.PointingBook.Entry?, banner: CGSize, contentFrame: CGRect) -> CGRect? {
     guard banner.width > 0, contentFrame.width > 0, let entry, let rect = entry.item.rect else { return nil }

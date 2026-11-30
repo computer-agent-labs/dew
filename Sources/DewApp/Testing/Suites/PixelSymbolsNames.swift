@@ -3,7 +3,7 @@
 #endif
 import Foundation
 
-/// The SF Symbol names the twin's outline tables cover (macOS 26): the
+/// The SF Symbol names the app's outline tables cover (macOS 26): the
 /// pixel-symbols suite's dump lays every one out at every weight and size (PixelSymbolsSuite.swift).
 enum PixelSymbolsNames {
   static let all: [String] = """

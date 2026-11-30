@@ -48,7 +48,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
   }
 
-  /// A string literal in the app's code (Sources/DewTwin, Sources/DewApp), comments left out: its fixed part and whether
+  /// A string literal in the app's code (Sources/DewApp, Sources/DewApp), comments left out: its fixed part and whether
   /// an interpolation follows it (`"tabRow.lock.\(id)"`).
   struct Literal: Hashable {
     let fixed: String
@@ -58,7 +58,7 @@ final class UIAnchorCatalogueTests: XCTestCase {
   static let appLiterals: Set<Literal> = {
     let regex = try! NSRegularExpression(pattern: #""((?:[^"\\]|\\.)*)""#)
     var out = Set<Literal>()
-    for file in sourceFiles where file.url.path.contains("/Sources/DewTwin/") || file.url.path.contains("/Sources/DewApp/") {
+    for file in sourceFiles where file.url.path.contains("/Sources/DewApp/") || file.url.path.contains("/Sources/DewApp/") {
       for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
         let line = String(line)
         for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {
@@ -73,9 +73,9 @@ final class UIAnchorCatalogueTests: XCTestCase {
   }()
 
   /// A guide can only point at what's there: every shell entry of the catalogue is still written in the app's code, as
-  /// the id a view is tagged with (`E2EViewFramesTwin.tag` / `anchor`), a pattern's fixed part before its interpolation,
+  /// the id a view is tagged with (`ViewAnchors.tag` / `anchor`), a pattern's fixed part before its interpolation,
   /// or a resolver's prefix (`UIAnchors.resolvers`); a pattern built from a name has the name written too. An entry whose control was renamed or removed fails here. Settings'
-  /// anchors come from their rows' titles (`E2EViewFramesTwin.settingAnchor(forRowTitle:)`, `settingPlaces`, above).
+  /// anchors come from their rows' titles (`ViewAnchors.settingAnchor(forRowTitle:)`, `settingPlaces`, above).
   func testEveryShellEntryIsStillInTheAppsCode() {
     XCTAssertGreaterThan(Self.appLiterals.count, 1000, "the app's sources were read")
     let resolvers = UIAnchors.resolvedPrefixes.filter { prefix in
@@ -93,12 +93,12 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
   }
 
-  /// Every id the app's code tags a view with in every build (`E2EViewFramesTwin.anchor(_:"…")`, today's `.uiAnchor`) is
-  /// described for guides: an undescribed one is cost with no use (a control only tests click takes `tag`).
+  /// Every id the app's code tags a view with in every build (`ViewAnchors.anchor(_:"…")`) is described for
+  /// guides: an undescribed one is cost with no use (a control only tests click takes `tag`).
   func testEveryAnchorTheAppPlacesIsDescribed() {
-    let regex = try! NSRegularExpression(pattern: #"E2EViewFramesTwin\.anchor\([^,]+,\s*"((?:[^"\\]|\\.)*)""#)
+    let regex = try! NSRegularExpression(pattern: #"ViewAnchors\.anchor\([^,]+,\s*"((?:[^"\\]|\\.)*)""#)
     var found = 0
-    for file in Self.sourceFiles where file.url.path.contains("/Sources/DewTwin/") || file.url.path.contains("/Sources/DewApp/") {
+    for file in Self.sourceFiles where file.url.path.contains("/Sources/DewApp/") || file.url.path.contains("/Sources/DewApp/") {
       for line in file.text.split(separator: "\n") where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
         let line = String(line)
         for match in regex.matches(in: line, range: NSRange(line.startIndex..., in: line)) {

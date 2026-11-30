@@ -5,8 +5,8 @@ import AppKit
 import DewCore
 
 /// A page's pop-up (a sized `window.open`) comes as its card, in place at once, under its action bar (done · pop out ·
-/// send to side), which slides up 40 pt and fades in over 0.5 s (`PopupActionBar`). In both apps, dark and light: the
-/// AppKit twin's card moved in from the window's top left (its frame animated from zero) while the bar slid in.
+/// send to side), which slides up 40 pt and fades in over 0.5 s (`PopupActionBar`). Dark and light: the card never
+/// moves in from the window's top left (its frame animated from zero) while the bar slides in.
 extension UISuites {
   func addPopupCardTests(_ s: E2ESuite) {
     s.test("popup: its card shows in place at once, and its action bar slides up and fades in above its right edge",

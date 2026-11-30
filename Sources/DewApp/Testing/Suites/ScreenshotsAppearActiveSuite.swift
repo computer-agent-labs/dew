@@ -1,11 +1,9 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
 import AppKit
 import DewCore
-
-// Its SwiftUI half (the controlActiveState probe) is ScreenshotsAppearActiveSuite+SwiftUI.swift, the twin's
-// ScreenshotsAppearActiveSuite+Twin.swift: kept apart so the AppKit twin (docs/app-ui.md) compiles the suite.
 
 /// `--e2e-screenshots-appear-active` (`E2EScreenshotsAppearActive`): the same captures in front and in background mode,
 /// to compare (explicit: `screenshots-appear-active/front*` in a foreground run, `…/background*` in background mode,
@@ -42,8 +40,8 @@ final class ScreenshotsAppearActiveSuites: E2ESuiteProvider {
   }
 }
 
-/// What a window's views are handed as "in front" (`SelfTestSuites.activeStateProbe(in:)`): SwiftUI's
-/// `controlActiveState` in today's app; `isKey` nil where no SwiftUI view reads one (the AppKit twin).
+/// What a window's views are handed as "in front" (`SelfTestSuites.activeStateProbe(in:)`): `isKey` nil, as no view in
+/// the app reads a key state of its own.
 @MainActor
 struct ActiveStateProbe {
   let isKey: () -> Bool?
@@ -97,5 +95,21 @@ extension SelfTestSuites {
         if let isKey = probe.isKey() { ctx.expect(!isKey, "without the switch: SwiftUI's controlActiveState isn't .key", probe.described()) }
       }
     }
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// No view in the app reads a key state of its own: they read AppKit's answers (NSApp.isActive, the window's key state),
+// which the self-test checks as it is.
+
+extension SelfTestSuites {
+  /// Nothing to probe: `isKey` nil, so the self-test's key-state lines are left out.
+  @MainActor static func activeStateProbe(in content: NSView) -> ActiveStateProbe {
+    ActiveStateProbe(isKey: { nil }, described: { "none in the app" }, remove: {})
   }
 }

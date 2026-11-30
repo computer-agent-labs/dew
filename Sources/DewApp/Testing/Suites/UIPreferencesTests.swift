@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -15,10 +16,9 @@ extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
 
-    // Both apps: today's card animates its mode (`.animationWrapper(.fastSnap, value: editing)`), so the twin's rebuild
-    // fades its rows too (`expectMotion`). Cancel is captured for comparison.
-    // In front: today's Settings plays its own appearance only in an active window (in background mode it stays clear,
-    // as the pixel kit's Settings captures found), and its rows take a tap only in a key one.
+    // A saved login's card crossfades its rows on a change of mode, on the fast snap (`expectMotion`). Cancel is
+    // captured for comparison.
+    // In front, in an active, key window: in background mode the pixel kit's Settings captures came out clear.
     s.test("settings: a saved login's card fades its rows in on Edit and out on Cancel", timeout: 90,
            requires: [.shellDriver, .foreground]) { ctx in
       let (_, w) = try await ctx.shell()
@@ -820,5 +820,19 @@ extension E2EContext {
     let close = try await visibleControl("preferences.sheet.close", in: w, "the sheet's ✕")
     await E2EInput.click(at: NSPoint(x: close.midX, y: close.midY), in: w)
     try await waitUntil("the \(sheet) sheet closed", timeout: 3) { E2EViewFrames.frame("preferences.sheet.\(sheet)", in: w) == nil }
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+extension UISuites {
+  /// The Dew logo in the app's windows (`SetupLogo`, as `DewLogoImage`), 32 pt across.
+  @MainActor
+  static func renderedDewLogo() -> NSImage? {
+    SetupLogo.image().map { NSImage(cgImage: $0, size: NSSize(width: 32, height: 32)) }
   }
 }

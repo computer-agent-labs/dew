@@ -3,8 +3,7 @@ import DewCore
 import Observation
 import WebKit
 
-// The sign-in's providers, kept alive while it shows (SignInModalView.swift draws the sign-in): kept apart so the AppKit
-// twin (docs/app-ui.md) shares them.
+// The sign-in's providers, kept alive while it shows (SignInModalView.swift draws the sign-in): kept apart so the app (docs/app-ui.md) shares them.
 
 /// Keeps the Apple window / Google session alive while the modal shows.
 @MainActor

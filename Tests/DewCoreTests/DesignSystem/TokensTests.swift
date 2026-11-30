@@ -6,7 +6,7 @@ final class TokensTests: XCTestCase {
   func testBrandFontRegistersFromFrameworkBundle() {
     XCTAssertTrue(DewFont.registerBundledFonts())
     XCTAssertTrue(DewFont.registerBundledFonts(), "idempotent")
-    // The brand font's named instances, which the AppKit app asks for by name (`TwinSignInFonts.display`).
+    // The brand font's named instances, which the AppKit app asks for by name (`SignInFonts.display`).
     for name in ["BrandDisplay-Light", "BrandDisplay-Regular", "BrandDisplay-Medium", "BrandDisplay-Semibold", "BrandDisplay-Bold", "BrandDisplay-Heavy"] {
       XCTAssertEqual(NSFont(name: name, size: 12)?.fontName, name)
     }

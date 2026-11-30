@@ -1,11 +1,8 @@
 import AppKit
 import DewCore
 
-// The workspace swipe's state (moved out of WorkspaceSwipe.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
-
-/// The swipe's model is deliberately not Observable. A trackpad packet changes only a native layer transform;
-/// it must never invalidate the SwiftUI tree containing NSTableView.
+/// The swipe's model is deliberately not Observable. A trackpad packet changes only a native layer transform; it must
+/// never set off an update of the views round the column's NSTableView.
 @MainActor
 final class WorkspaceSwipeState {
   var offset: CGFloat = 0 { didSet { view?.move(to: offset) } }

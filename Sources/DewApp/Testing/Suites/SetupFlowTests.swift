@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -1364,6 +1365,22 @@ private final class SetupSlowStore: WebStoreInstalling {
     return .unreachable
   }
   func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// What the setup flow's suite (Testing/Suites/SetupFlowTests.swift) names, under the app's own: the sign-in's toast
+// rule (`postsSignedInToast`) and the preview's spec (`previewSpec`).
+
+typealias SignInModalView = SignInModal
+
+extension OnboardingSystem {
+  /// The app on the right, as the page shows it: the app's (`appPreviewSpec`).
+  var previewSpec: SetupPreviewSpec { appPreviewSpec }
 }
 
 /// Connect agents' page in setup's tests: the agents it shows as found (fixed, for its captures) and whether it has

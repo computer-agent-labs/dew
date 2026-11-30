@@ -73,7 +73,7 @@ enum TopBarMenus {
 /// under the pointer (a floating top bar revealed by the top-edge hover).
 class TopBarTrackingNSView: NSView {
   /// Final, as nothing overrides it: a non-whole-module build mangled its type without the main actor here and with it in
-  /// a subclass's metadata, which then named a getter that doesn't exist (the twin's Debug link failed on it).
+  /// a subclass's metadata, which then named a getter that doesn't exist (the app's Debug link failed on it).
   final var onHover: (@MainActor (Bool) -> Void)?
   /// The pointing hand over it, as a cursor rect. Not in hidden-desktop test runs, which never own the pointer.
   final var pointer = false {

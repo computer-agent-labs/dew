@@ -5,12 +5,12 @@ import AppKit
 import DewCore
 import DewEngine
 
-/// Pixel captures, the top bar's area: every state of the top bar and the title pill, driven
-/// through the app's own commands and posted pointer moves and captured the same way in today's app and the AppKit twin
-/// (this file has no SwiftUI, so the twin runs it too). Each capture is named `pixel/topbar/<surface>/<state>/<appearance>`
-/// and is the top bar's strip (the window's top 55 pt: the bar and 6 pt of the page card) unless it says otherwise, so the
-/// sidebar's rows and the page below don't count here. Window 1200 × 760, fixed workspace and page names, no times shown.
-/// Compares nothing itself: a diff script does, on the two runs' artifacts.
+/// Pixel sweep, the top bar's area: every state of the top bar and the title pill, driven
+/// through the app's own commands and posted pointer moves and captured the same way every run. Each capture is named
+/// `pixel/topbar/<surface>/<state>/<appearance>` and is the top bar's strip (the window's top 55 pt: the bar and 6 pt
+/// of the page card) unless it says otherwise, so the sidebar's rows and the page below don't count here. Window 1200 ×
+/// 760, fixed workspace and page names, no times shown. Compares nothing itself: a pixel diff
+/// does, on the two runs' artifacts.
 final class PixelTopBarSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-topbar", explicitOnly: true) { s in
@@ -160,10 +160,10 @@ enum PixelTopBar {
     ctx.log("captured \(name) (window)\(settled ? "" : " (still changing)")")
   }
 
-  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real pointer
-  /// left on the button: the button is back at rest, as a person's move off it leaves it. Today's hover follows the
-  /// events (SwiftUI's, in its hosting view); the twin's went by the hardware pointer and stayed lit (the
-  /// ◎ in "Your buttons"' own-new-page and editor captures was its hovered look, 237 / 241 px). Both apps run it.
+  /// Focus mode's button hovered (the real pointer warped onto it), then a move to the page posted with the real
+  /// pointer left on the button: the button is back at rest, as a person's move off it leaves it. The hover follows the
+  /// events: it once went by the hardware pointer and stayed lit (the ◎ in "Your buttons"' own-new-page
+  /// and editor captures was its hovered look, 237 / 241 px).
   static func addHoverGuard(_ s: E2ESuite) {
     s.test("topbar: a hovered button lets go on a move off it, the real pointer still on it", timeout: 90, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
@@ -222,8 +222,8 @@ enum PixelTopBar {
     s.test("topbar: the bar at rest, the left segment's buttons hovered, a stoplight hovered, the window not key", timeout: 120, requires: requires) { ctx in
       let sc = try await scene(ctx, try ctx.fixture("/nav/a.html"))
       await shoot(ctx, sc, "bar", "rest")
-      // Each button's frame and the drawn layers in it, to the thousandth (the twin's glyphs sat a device pixel off
-      // today's at 2x, not at 1x).
+      // Each button's frame and the drawn layers in it, to the thousandth (the glyphs sat a device pixel off the
+      // reference capture at 2x, not at 1x).
       for id in ["topbar.sidebarToggle", "topbar.dewAgent", "topbar.lazySearch", "topbar.focusMode", "topbar.splitScreen"] {
         ctx.log("bar layout \(Int(sc.w.backingScaleFactor))x \(PixelSymbols.frameLine(id, in: sc.w))")
         if let r = E2EViewFrames.frame(id, in: sc.w) {

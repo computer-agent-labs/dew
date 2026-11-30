@@ -6,8 +6,8 @@ import DewCore
 
 /// What the shell is told while a page runs (explicit only): a shown page whose iframe loads another document every 50 ms
 /// beside an animation, as Speedometer's runner does, for 16 s. Each subframe load flips the page's load phase
-/// (loading ↔ loaded) with its pill full and Reload shown both ways. With `DEW_TWIN_COUNTS=1` the twin prints what its
-/// views did meanwhile (`twin.counts … | unchanged … | writes …`); the spec itself records how often the phase flipped and
+/// (loading ↔ loaded) with its pill full and Reload shown both ways. With `DEW_COUNTS=1` the app prints what its
+/// views did meanwhile (`dew.counts … | unchanged … | writes …`); the spec itself records how often the phase flipped and
 /// how often the values the shell shows from it changed. Fails only on harness problems.
 final class PageWritesPerfSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {

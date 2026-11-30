@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-// The slow page's hourglass (SlowPageOverlay.swift shows it): kept apart so the AppKit twin (docs/app-ui.md) shares
+// The slow page's hourglass (SlowPageOverlay.swift shows it): kept apart so the app (docs/app-ui.md) shares
 // it.
 
 final class SlowPageIconView: NSView {

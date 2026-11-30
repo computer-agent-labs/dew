@@ -1,6 +1,6 @@
 import AppKit
 
-// Moved from ContentSupport.swift (no behaviour change): SwiftUI-free, so the AppKit twin (docs/app-ui.md) shares it.
+// Moved from ContentSupport.swift (no behaviour change).
 
 extension NSEvent {
   /// Return / keypad Enter.

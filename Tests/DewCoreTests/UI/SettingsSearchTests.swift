@@ -152,11 +152,11 @@ final class SettingsSearchTests: XCTestCase {
 final class SettingsSearchSourceTests: XCTestCase {
   static var root: URL { UIAnchorCatalogueTests.repositoryRoot }
 
-  /// The row titles written as literals: `TwinSettings.Row(title: "…"` under Sources/DewTwin, each with its file.
+  /// The row titles written as literals: `Settings.Row(title: "…"` under Sources/DewApp, each with its file.
   static func titles() -> [(title: String, file: String)] {
-    let twin = try! NSRegularExpression(pattern: #"TwinSettings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
+    let twin = try! NSRegularExpression(pattern: #"Settings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
     var out: [(String, String)] = []
-    for (folder, regex) in [("Sources/DewTwin", twin)] {
+    for (folder, regex) in [("Sources/DewApp", twin)] {
       let dir = root.appendingPathComponent(folder)
       let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
       for file in files where file.pathExtension == "swift" {
@@ -189,7 +189,7 @@ final class SettingsSearchSourceTests: XCTestCase {
   /// Each searched label and subtitle is written in the Settings sources (so the list shows what the screen does).
   func testEverySearchedWordIsOnScreen() {
     let text = UIAnchorCatalogueTests.sourceFiles.filter {
-      $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewTwin/") || $0.url.path.contains("/DewAgent/AIControls.swift")
+      $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewApp/") || $0.url.path.contains("/DewAgent/AIControls.swift")
         // Preview in the mini-window first: one title for its two rows (`LinkPreviewMode.settingTitle`).
         || $0.url.path.hasSuffix("/Model/LinkRule.swift")
         // Let auto mode allow sign-ins: one subtitle for the Settings row and the sign-in card's offer

@@ -649,8 +649,8 @@ extension UISuites {
       }
       captureRow("shortcuts-off-key-row")
 
-      @MainActor func shown() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func shown() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       // Onto the row first: its hover brings in the remove buttons, which move the keys left.
       await E2EInput.hover(to: NSPoint(x: row.minX + 40, y: row.midY), in: w)

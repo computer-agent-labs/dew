@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 import QuartzCore
 
-// The page cards' AppKit and Core Animation views (the cards themselves are TwinPageCard): the engine page's clip
+// The page cards' AppKit and Core Animation views (the cards themselves are PageCard): the engine page's clip
 // container, Peek's edges and cut-back mask, the toolbar band's fill, the page-top probe and the presentation cover.
 
 /// A layer cut back behind a Peek: a rounded mask `inset` in on every side of its area (the layer's bounds, or the pane
@@ -465,7 +465,7 @@ final class TypingHaloView: NSView {
 /// browser being shown: other pages are removed from the container (never hidden via `isHidden` — the engine owns
 /// visibility through `setVisible`, and a view outside any window lets Chromium throttle it).
 final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHiding {
-  /// Optional hook for AppKit-twin panes (`TwinPageCard`) to dismiss their pre-paint cover synchronously on first load.
+  /// Optional hook for AppKit-twin panes (`PageCard`) to dismiss their pre-paint cover synchronously on first load.
   var onHidePreFirstLoadCover: (@MainActor (UUID) -> Void)?
 
   /// The page's size in the layout `show` was given: where its container's motion (a spring, its last frames a fraction
@@ -756,7 +756,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // Against the pane's right edge, which a right panel growing or giving back doesn't move: the page stays where it
       // is on screen, and the fill opens on its left. A page that moves is redrawn by its engine at each new position,
       // and its edge beside the fill showed a line while it did. The AppKit app moves the pane with Core Animation: its
-      // autoresizing children move on the same curve (`TwinLayerMotion`), so the page is held to the right there too.
+      // autoresizing children move on the same curve (`LayerMotion`), so the page is held to the right there too.
       frame.origin.x = bounds.width - keptRightGap - size.width
     } else if heldSize != nil {
       frame.origin = wholePixelOrigin(frame.origin, overhang: CGSize(width: size.width - exact.width, height: size.height - exact.height))

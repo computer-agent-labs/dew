@@ -20,7 +20,7 @@ import QuartzCore
 /// What it can't step (each runs in real time, so its frames depend on how long captures take):
 /// - A layer animation whose `beginTime` is an absolute `CACurrentMediaTime()` (it starts late by the real time since
 ///   the hold). None of Dew's own: since developer mode's Slow motion, every delayed move starts on its layer's clock
-///   (`Animation.caAnimation(keyPath:in:)` takes the layer; TwinTabRow's sweep, the hint connector, the
+///   (`Animation.caAnimation(keyPath:in:)` takes the layer; TabRow's sweep, the hint connector, the
 ///   overview's glide and the preview spray convert their start), so they step with the rest.
 /// - Timers and `asyncAfter` delays, display links read against `CACurrentMediaTime()` (unless the surface has a hold
 ///   hook for `also`), child windows and popovers (their own root layers), the page's own content (the engine's
@@ -134,7 +134,7 @@ enum E2EMotionFrames {
 }
 
 /// What `expectMotion` also reads, where every fade is a layer's: the part it checks arriving (the tagged view's own
-/// opacity as shown) or leaving (a still fading where it was: `TwinLayerMotion`'s `twin.fading` layers, a view's removal
+/// opacity as shown) or leaving (a still fading where it was: `LayerMotion`'s `dew.fading` layers, a view's removal
 /// or a card's rebuilt rows). Mid-fade it's neither clear nor full; a port that snaps, or moves it without its fade,
 /// isn't.
 enum E2EFade {
@@ -158,7 +158,7 @@ enum E2EFade {
       guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return nil }
       var found: Double?
       func walk(_ layer: CALayer) {
-        if layer.name == "twin.fading" {
+        if layer.name == "dew.fading" {
           var r = layer.convert(layer.bounds, to: root)
           if root.contentsAreFlipped() { r.origin.y = root.bounds.height - r.maxY }
           let same = abs(r.minX - rect.minX) <= 2 && abs(r.maxX - rect.maxX) <= 2 && abs(r.minY - rect.minY) <= 2 && abs(r.maxY - rect.maxY) <= 2

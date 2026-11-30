@@ -1,9 +1,9 @@
 import AppKit
 import DewCore
 
-extension TwinAgentCursorOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
-extension TwinAgentPointOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
-extension TwinAgentPageOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
+extension AgentCursorOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
+extension AgentPointOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
+extension AgentPageOverlay: PageOverlay { var overlayTab: BrowserTab { tab } }
 
 /// What agents driving Dew through `dew` show on a page (`AgentPresence`): their pointer, what they point out, and the
 /// marker with a question's banner.
@@ -25,14 +25,14 @@ enum AgentOverlays {
 /// Agents' glows round the page cards and their labels on the cards' edges, each over the whole window.
 @MainActor
 final class AgentEdges {
-  private let glowsView: TwinAgentEdgeGlows
-  private let labelsView: TwinAgentEdgeLabels
+  private let glowsView: AgentEdgeGlows
+  private let labelsView: AgentEdgeLabels
   var glows: NSView { glowsView }
   var labels: NSView { labelsView }
 
   init(app: AppState) {
-    glowsView = TwinAgentEdgeGlows(app: app)
-    labelsView = TwinAgentEdgeLabels(app: app)
+    glowsView = AgentEdgeGlows(app: app)
+    labelsView = AgentEdgeLabels(app: app)
   }
 
   func placeGlows(main: CGRect, side: CGRect?, cornerRadius: CGFloat, motion: Animation?) {

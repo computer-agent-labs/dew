@@ -250,7 +250,7 @@ extension UISuites {
         ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
                    "\(new.filter(\.oneFrame).count) of \(new.count)")
         // The old arm comes in one commit too: the views update in the update cycle's flush, just before the run loop
-        // waits (TwinUpdateCycle), after the click's next-turn refresh and row pass, so the bar's card never goes out
+        // waits (UpdateCycle), after the click's next-turn refresh and row pass, so the bar's card never goes out
         // alone. Logged, not checked. Only clicks the probe read count.
         let probedOld = old.filter(\.probed)
         ctx.log("\(tag): DEW_NEWPAGE_OLD=1: \(probedOld.filter(\.oneFrame).count) of \(probedOld.count) probed in one commit too (the update cycle runs after the next turn's refresh; \(old.count) old clicks)")

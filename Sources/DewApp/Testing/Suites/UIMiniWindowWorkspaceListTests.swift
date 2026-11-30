@@ -166,7 +166,7 @@ extension UISuites {
       let chevron = try ctx.unwrap(E2EViewFrames.frame("miniWindow.openIn.list.\(id)", in: mini), "⌄")
       let at = NSPoint(x: chevron.midX, y: chevron.midY)
       @MainActor func tipShown() -> Bool {
-        mini.childWindows?.contains { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } == true
+        mini.childWindows?.contains { $0 is ToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } == true
       }
       ctx.onCleanup { list.close() }
 

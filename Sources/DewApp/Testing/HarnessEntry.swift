@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -51,4 +52,14 @@ final class HarnessEntry: NSObject, HarnessHooks {
   func windowImage(_ window: NSWindow) -> CGImage? { WindowSnapshot.image(of: window) }
 
   var snapshotDirectory: URL { UIScenarios.snapshotDir }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+
+/// The in-app glass capture (Harness/HarnessHooks.swift), on the harness's entry class.
+extension HarnessEntry {
+  func installInAppGlassCapture() { InAppGlassCapture.install() }
 }

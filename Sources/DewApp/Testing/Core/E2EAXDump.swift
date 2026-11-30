@@ -10,7 +10,7 @@ import QuartzCore
 /// value, help, disabled, actions, then its frame in window points from the top-left). It's the `axdump` suite's walk
 /// through the modern NSAccessibility getters (`AXDumpWalker.mdNode`), in-process: an `AXUIElement` walk from the main
 /// thread can't be answered, since the main thread is what answers it (`prime()` asks once from another thread). The same
-/// spec in today's app and the AppKit twin gives two files per still, which a diff compares, frames
+/// spec in the app gives two files per still that a diff of two runs compares, frames
 /// apart from the rest.
 @MainActor
 enum E2EAXDump {

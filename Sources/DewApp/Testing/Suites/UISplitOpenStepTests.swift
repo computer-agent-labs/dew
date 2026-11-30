@@ -14,18 +14,18 @@ import DewCore
   var base: CGRect?
 }
 
-/// ⌘→ split open: the side card was made twice per open. At the open's width step the
-/// side page wasn't shown yet, so SwiftUI built the side card as the side views' Home (its buttons and rows on glass)
-/// and, a turn later (100 ms before it), took it out again for the page's card. Now the page goes into the card
-/// at the width step itself (`AppState.showSidePageAtOpenStep`), before SwiftUI draws it: the pass that opens the card
+/// ⌘→ split open: the old open (`DEW_SPLIT_OLD=1`) made the side card twice. At the open's width step the
+/// side page wasn't shown yet, so the side card was built as the side views' Home (its buttons and rows on glass) and,
+/// a turn later, taken out again for the page's card. Now the page goes into the card at the
+/// width step itself (`AppState.showSidePageAtOpenStep`), before the card is drawn: the pass that opens the card
 /// already holds the side page. Checked with no accessibility client and then with one reading the whole AX tree before
-/// every press (SwiftUI does more for each view joining the window then). `DEW_SPLIT_OLD=1` keeps the old open: the
-/// check is turned around there (the page comes after the step), so both arms run the same test.
+/// every press (more is done for each view joining the window then). `DEW_SPLIT_OLD=1` keeps the old open: the check is
+/// turned around there (the page comes after the step), so both arms run the same test.
 extension UISuites {
   func addSplitOpenStepTests(_ s: E2ESuite) {
-    // Both apps: today's Main / Side title tints on the interactive spring as the focus moves between the split's pages
-    // (`.colorMultiply` under `animationWrapper(.interactiveSpring(), value: isFocused)`); the twin's fades its old tint
-    // out over the new (`expectMotion`, the label's still). In front: the focus moves with the app active, as a person's.
+    // The Main / Side title tints on the interactive spring as the focus moves between the split's pages: its old tint
+    // fades out over the new (`expectMotion`, the label's still). In front: the focus moves with the app active, as a
+    // person's.
     s.test("split: the Main and Side titles in the sidebar tint to the focused page on a spring",
            timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

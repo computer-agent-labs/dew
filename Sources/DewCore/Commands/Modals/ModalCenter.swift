@@ -190,7 +190,7 @@ public final class ModalCenter {
 
 /// Modal widths and top offsets.
 public enum ModalLayout {
-  /// The sign-in modal (`SignInModalView`, `TwinSignInModal`): the signed-out card's 310 pt column, 35 pt either side, at
+  /// The sign-in modal (`SignInModalView`, `SignInModal`): the signed-out card's 310 pt column, 35 pt either side, at
   /// a fixed height, centred in the window.
   public static let signInSize = CGSize(width: 380, height: 480)
 

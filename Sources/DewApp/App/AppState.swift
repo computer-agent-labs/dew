@@ -2,7 +2,7 @@ import AppKit
 import Observation
 import DewCore
 
-/// Size reporting for a browser pane container (`BrowserContainerView`, or its AppKit twin equivalent).
+/// Size reporting for a browser pane container (`BrowserContainerView`, or its app equivalent).
 @MainActor
 protocol BrowserPaneSizing: AnyObject {
   var currentPageSize: CGSize { get }
@@ -181,11 +181,11 @@ final class AppState {
   enum OverlayLayer { case toast, command, modal, raccoon, corner }
   /// Installs a specific deferred window overlay layer synchronously on first use.
   @ObservationIgnored var ensureOverlayLayer: (@MainActor (OverlayLayer) -> Void)?
-  /// The live browser panes' containers (`TwinPageCard` sets them): a page's pre-first-load cover, and where a page's
+  /// The live browser panes' containers (`PageCard` sets them): a page's pre-first-load cover, and where a page's
   /// browser view goes.
   @ObservationIgnored weak var mainBrowserContainer: NSView?
   @ObservationIgnored weak var sideBrowserContainer: NSView?
-  /// Synchronous flush for AppKit-backed shell views (`TwinUpdateCycle.shared.flush()`) after an engine-driven tab switch.
+  /// Synchronous flush for AppKit-backed shell views (`UpdateCycle.shared.flush()`) after an engine-driven tab switch.
   @ObservationIgnored var flushShellUpdates: (@MainActor () -> Void)?
   /// Attaches an already-created primary tab's browser view synchronously into the main pane container before
   /// `syncEngineVisibility()` runs, so a tab switch shows its page without a frame's delay.
@@ -893,8 +893,8 @@ final class AppState {
   @ObservationIgnored private weak var keyboardBeforeShellModal: NSResponder?
   /// That field's selection then (a field taking the keyboard back selects all of its text).
   @ObservationIgnored private var selectionBeforeShellModal: NSRange?
-  /// Where `modals` draw when not in the root (today's `MainWindowController.modalLayer`, the AppKit app's
-  /// `TwinRootView.shellModals`): a field left in it as a card fades out isn't one that took the keyboard.
+  /// Where `modals` draw when not in the root (`RootView.shellModals`): a field left in it as a card fades out isn't
+  /// one that took the keyboard.
   @ObservationIgnored weak var shellModalLayer: NSView?
 
   /// The first shell modal came up: what has the keyboard is remembered. The last one went: on the next turn (its views
@@ -937,7 +937,7 @@ final class AppState {
         return
       }
       // A card's field can still hold the keyboard as the card goes (the AppKit app leaves a removed field's editor as
-      // first responder, `TwinModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
+      // first responder, `ModalLayer.releaseKeyboard`): it lets go, or the pass below would see a field typing and
       // leave the keyboard on nothing.
       if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView,
          field.window !== window || (layer.map { field.isDescendant(of: $0) } ?? false) || PageCardsLayerView.containing(field) != nil {
@@ -1195,7 +1195,7 @@ final class SidebarUIState {
   @ObservationIgnored var frameInWindow: CGRect?
   var renamingTabID: UUID?
   /// The page carried off by its title in the top bar (`DragController.beginAddressDrag`), until the drag ends: its title
-  /// has left the bar (`TitleBarPill`).
+  /// has left the bar (`TitlePill`).
   var addressDragTabID: UUID?
   /// The folder or divider whose name is being edited (`FolderRowView`, `DividerRowView`).
   var renamingFolderItemID: UUID?

@@ -28,12 +28,10 @@ public struct ExtensionTitleRowLayout: Equatable, Sendable {
   }
 }
 
-/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link (
-/// "the pin extensions should be between link and reload, if you add a 4 pined extension, the first pined icon space
-/// becomes a puzzle which if you click will give a drop down ... showing the pinned extensions that are not visible in
-/// the bar"). Three places at most, so pinning one more never moves the others: up to three pinned, each its icon; four or
-/// more, the first two pinned keep theirs and the leftmost place is a puzzle holding the rest. No views, so the AppKit
-/// twin can lay its pill out the same way.
+/// The workspace's pinned extensions in the main page's title pill, between reload and Copy link. Three places at most,
+/// so pinning one more never moves the others: up to three pinned, each its icon; four or more, the first two pinned
+/// keep theirs and the leftmost place is a puzzle whose menu holds the rest. No views, so the app can lay its pill out
+/// the same way.
 public struct ExtensionPillLayout: Equatable, Sendable {
   /// Shown as icons, right to left from Copy link: the first pinned is nearest it.
   public var inline: [String]

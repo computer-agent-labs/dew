@@ -459,7 +459,7 @@ extension UISuites {
         }
         let card = try ctx.unwrap(last, "its card")
         let paneFrame = container.convert(container.bounds, to: nil)
-        // Up to 460 pt (`TwinModalButtonRow.widestCard`).
+        // Up to 460 pt (`ModalButtonRow.widestCard`).
         ctx.expect(card.width > Metrics.modalWidthSkinny + 1 && card.width <= 461, "widened past its own width, up to 460",
                    "\(card.width)")
         // Its title on one line, unless it needs more than the 460 pt card (this host does: wrapped in the widest card).

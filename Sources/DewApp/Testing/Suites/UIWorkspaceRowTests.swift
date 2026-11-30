@@ -1141,7 +1141,7 @@ extension UISuites {
 
       /// Every tooltip on screen now, by its title.
       @MainActor func tips() -> [String] {
-        NSApp.windows.compactMap { $0 as? DewToolTipWindow }.filter { $0.isVisible && $0.alphaValue > 0.5 }.flatMap { $0.rows.map(\.title) }
+        NSApp.windows.compactMap { $0 as? ToolTipWindow }.filter { $0.isVisible && $0.alphaValue > 0.5 }.flatMap { $0.rows.map(\.title) }
       }
       /// The tooltip the tile under the pointer shows (none: the pointer is on no tile).
       @MainActor func expected() -> [String] {

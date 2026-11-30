@@ -773,16 +773,16 @@ extension UISuites {
       try await ctx.waitUntil("\(name): the fig light's button is back", timeout: 5) {
         window.standardWindowButton(.zoomButton) !== window.titleBarZoomButton
       }
-      let shown = twinGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
+      let shown = trafficLightGlyphsShown(of: try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button"))
       ctx.expect(shown.count == 3 && !shown.contains(true), "\(name): out of full screen with the pointer away, the lights' glyphs are off",
                  "glyphs \(shown)")
     }
 
     /// Whether each of the AppKit app's stoplights shows its glyph, in the group holding the fig light's `button` (its
-    /// `TwinTrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
+    /// `TrafficLights`, read by reflection: the state is the light's own), not another group of the window (the
     /// floating panel's header stays in it, transparent).
-    @MainActor func twinGlyphsShown(of button: NSView) -> [Bool] {
-      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TwinTrafficLights" })
+    @MainActor func trafficLightGlyphsShown(of button: NSView) -> [Bool] {
+      guard let group = sequence(first: button, next: \.superview).first(where: { String(describing: type(of: $0)) == "TrafficLights" })
       else { return [] }
       return group.subviews.compactMap { light in Mirror(reflecting: light).children.first { $0.label == "shown" }?.value as? Bool }
     }

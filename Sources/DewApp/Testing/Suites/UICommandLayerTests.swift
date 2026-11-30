@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -32,8 +33,7 @@ extension UISuites {
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = try ctx.unwrap(content.superview, "the window's frame view")
-      // Where the layer is: today's beside the root (UICommandLayerTests+SwiftUI.swift), the twin's in its root
-      // (Sources/DewTwin/Testing/UICommandLayerTests+Twin.swift).
+      // Where the layer is: in the root (`expectCommandLayerPlaced`, below).
       Self.expectCommandLayerPlaced(ctx, content: content, frameView: frameView, system: system, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Command layer", tree: [("page", [])])
@@ -334,7 +334,7 @@ extension UISuites {
       let away = NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.45)
 
       @MainActor func tooltip() -> String? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }?.rows.first?.title
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }?.rows.first?.title
       }
       /// The real pointer to `p` in small steps, as a person's; then Back's hover, its tooltip (given `wait` to show) and
       /// the pointer's look.
@@ -411,5 +411,38 @@ extension UISuites {
       return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UICommandLayerTests' placement check: the command modals and the not-key dim stay in the root (`ModalLayer`,
+// `RootView.KeyDim`), AppKit views whose layout never lays out the root, so the point (typing in the bar lays out
+// the layer, not the root) holds with no layer beside the root; the rest of the test (root and layer layouts per key, a
+// click beside, VoiceOver, the captures) runs as the own-layer arm. `DEW_COMMAND_LAYER_IN_ROOT=1` changes nothing here.
+extension UISuites {
+  /// The app's command layer: in the root, not beside it in the frame view; under the toasts' layer; and the bar's
+  /// layout-at-once going to it in either arm.
+  @MainActor
+  static func expectCommandLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, system: CommandSystem, inRoot: Bool) {
+    func find(in view: NSView) -> ModalLayer? {
+      if let layer = view as? ModalLayer { return layer }
+      for subview in view.subviews {
+        if let found = find(in: subview) { return found }
+      }
+      return nil
+    }
+    let layer = find(in: content)
+    ctx.expect(layer != nil, "the command modals have their own layer in the app's root")
+    ctx.expect(!frameView.subviews.contains { $0 !== content && find(in: $0) != nil }, "no command layer beside the root")
+    if let layer, let parent = layer.superview, let toasts = ToastHostingView.find(in: content), toasts.superview === parent,
+       let l = parent.subviews.firstIndex(of: layer), let t = parent.subviews.firstIndex(of: toasts) {
+      ctx.expect(l < t, "the command layer is under the toasts' layer")
+    }
+    ctx.expect(system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer")
   }
 }

@@ -1,9 +1,6 @@
 import AppKit
 import DewCore
 
-// A menu item running a closure (moved out of FolderRowViews.swift): SwiftUI-free, so the AppKit twin
-// (docs/app-ui.md) shares it.
-
 /// An `NSMenuItem` running a closure: its target, kept alive by the item (a menu item's target is weak).
 @MainActor
 final class ClosureMenuAction: NSObject {

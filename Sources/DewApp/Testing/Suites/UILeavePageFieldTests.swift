@@ -87,11 +87,10 @@ extension UISuites {
         let last = list.convert(list.rect(ofRow: list.numberOfRows - 1), to: nil)
         return NSPoint(x: last.midX, y: last.minY - 80)
       }
-      /// A spot on the sidebar's own space, past its controls: `EmptyChromeClickNSView` (today's app) or `TwinSidebar`
-      /// itself (the AppKit app).
+      /// A spot on the sidebar's own space, past its controls: `Sidebar` itself (or an `EmptyChromeClickNSView`).
       @MainActor func sidebarMarginSpot() throws -> NSPoint {
         let frame = try ctx.unwrap(w.contentView?.superview, "the window's frame")
-        let names: Set<String> = ["EmptyChromeClickNSView", "TwinSidebar"]
+        let names: Set<String> = ["EmptyChromeClickNSView", "Sidebar"]
         for y in stride(from: w.frame.height - 70, to: CGFloat(40), by: -6) {
           for x in stride(from: CGFloat(2), to: CGFloat(320), by: 2) {
             let point = NSPoint(x: x, y: y)

@@ -154,8 +154,8 @@ final class ModalPresenter {
     }
   }
 
-  /// The window draws a corner layer (each app sets it, `MainWindowController.makeRootView`: today's in SwiftUI, the AppKit
-  /// app's `TwinNeedsYouLayer`): without one every question stays centred.
+  /// The window draws a corner layer (`NeedsYouLayer`, set up by `MainWindowController.makeRootView`): without one
+  /// every question stays centred.
   static var hasCorner = false
 
   /// `modal` shows in the corner: Dew's own questions about agents (asked for no page), where the window draws one.

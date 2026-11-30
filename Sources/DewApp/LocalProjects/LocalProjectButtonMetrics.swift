@@ -1,8 +1,7 @@
 import AppKit
 import DewCore
 
-/// The title pill's project button's measures, shared by today's `LocalProjectChip` and
-/// the AppKit app's `TwinLocalProjectChip`: its font, insets and room, so both pills fold their buttons alike.
+/// The title pill's project button's measures, for `LocalProjectChip`: its font, insets and room.
 @MainActor
 enum LocalProjectButtonMetrics {
   static let font = NSFont.systemFont(ofSize: 12, weight: .medium)
@@ -46,8 +45,8 @@ enum LocalProjectButtonMetrics {
   static func markSize(_ mark: LocalProjectButton.Mark) -> CGFloat { mark == .branch ? 11 : 10 }
 }
 
-/// The project button's label: its mark and state (`LocalProjectButton`: never the project's name), and the server
-/// Dew runs for it (slice 2). Shared by today's `LocalProjectChip` and the AppKit app's `TwinLocalProjectChip`.
+/// The project button's label: its mark and state (`LocalProjectButton`: never the project's name), and the server Dew
+/// runs for it, for `LocalProjectChip`.
 struct LocalProjectChipLabel: Equatable {
   enum ServerMark: Equatable { case running, failed }
 
@@ -93,8 +92,7 @@ struct LocalProjectChipLabel: Equatable {
   }
 }
 
-/// What the project's card lists besides its buttons, shared by today's `LocalProjectCard` and the AppKit app's
-/// `TwinLocalProjectCard`.
+/// What the project's card (`LocalProjectCard`) lists besides its buttons.
 enum LocalProjectCardContent {
   struct Link: Equatable {
     var title: String

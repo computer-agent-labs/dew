@@ -6,15 +6,15 @@ import DewCore
 
 /// Pixel sweep, area "kit": extensions, passwords and autofill,
 /// downloads, applets and the shared kit (popovers, tooltips, key caps, buttons, Settings controls, glass edges, the
-/// palette in every theme), each state captured as `pixel/kit/<surface>/<state>/<appearance>[-<theme>]` so today's app
-/// and the AppKit twin (which runs this same file) can be compared pixel for pixel. The states come from the app's own dev
-/// scenarios (`UIScenarios`, shared by both apps) or the same model calls in both, on the mock engine with the stand-in
-/// desktop under the glass. The captures are the result: nothing here reads them, and a missing control only logs.
-/// Run: `scripts/run-e2e.sh pixel-kit --mock` (explicit only: `all` leaves it out).
+/// palette in every theme), each state captured as `pixel/kit/<surface>/<state>/<appearance>[-<theme>]` so two runs can
+/// be compared pixel for pixel. The states come from the app's own dev scenarios (`UIScenarios`) or the same model
+/// calls, on the mock engine with the stand-in desktop under the glass. The captures are the result: nothing here reads
+/// them, and a missing control only logs. Run: `scripts/run-e2e.sh pixel-kit --mock` (explicit only: `all` leaves it
+/// out).
 final class PixelKitSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-kit", explicitOnly: true) { s in
-      s.summary = "Pixel sweep captures of the kit area (extensions, passwords, downloads, applets, popovers, tooltips, key caps, themes), for today vs the twin."
+      s.summary = "Pixel sweep captures of the kit area (extensions, passwords, downloads, applets, popovers, tooltips, key caps, themes), for today vs the app."
       let needs: Set<E2ERequirement> = [.shellDriver, .captures, .foreground]
 
       s.test("kit extensions", timeout: 600, requires: needs) { ctx in
@@ -183,8 +183,8 @@ final class PixelKitSuites: E2ESuiteProvider {
             await ctx.sleep(0.4)
           }
         }
-        // The popover's fade in and out, as numbers: a window's own capture leaves its alpha out (today fades the window,
-        // the twin its content layer), so the curve is read instead (`PixelKit.fadeCurve`).
+        // The popover's fade in and out, as numbers: a window's own capture leaves the window's alpha out, so the curve
+        // is read instead (`PixelKit.fadeCurve`).
         k.app.colorScheme = .light
         await ctx.sleep(0.6)
         stand.kind = .siteSettings
@@ -250,7 +250,7 @@ final class PixelKitSuites: E2ESuiteProvider {
         let k = try await PixelKit(ctx)
         // A tooltip: the top bar's sidebar button under the pointer (posted to the window), its bubble after the wait, on
         // glass and on the solid frame. At the window's top left: Notification Center's banners cover its top right.
-        @MainActor func tip() -> NSWindow? { k.w.childWindows?.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } }
+        @MainActor func tip() -> NSWindow? { k.w.childWindows?.first { $0 is ToolTipWindow && $0.isVisible && $0.alphaValue > 0.9 } }
         for look in PixelKit.looks {
           for solid in [false, true] {
             k.app.forcesSolidFrame = solid
@@ -309,12 +309,12 @@ final class PixelKit {
     app.showsStandInDesktop = true
     app.toasts.clearAll()
     // The sweep's one window size (1200×760 content, here no taller than the screen leaves: a 1280×800 screen
-    // with its menu bar and Dock leaves 698), at the same place on screen in both apps, set whole so neither app's
-    // window constrains it its own way (the twin's first window came out 2 pt shorter).
+    // with its menu bar and Dock leaves 698), at the same place on screen in every run, set whole so the window doesn't
+    // constrain it its own way (the app's first window came out 2 pt shorter).
     let frameBefore = w.frame
     _ = await PixelScreen.twoX(ctx)
     let visible = PixelScreen.area(of: w, fallback: NSRect(x: 0, y: 0, width: 1280, height: 760))
-    // 680: under what either app's first window leaves (the visible height read 698 in today's, 696 in the twin's).
+    // 680: under what the app's first window leaves on a test Mac (its visible height read 696 there).
     let height = min(680, visible.height)
     w.setFrame(NSRect(x: visible.minX + 20, y: visible.maxY - height, width: 1200, height: height), display: true)
     ctx.log("pixel/kit window \(NSStringFromRect(w.frame)) on visible \(NSStringFromRect(visible))")
@@ -333,7 +333,7 @@ final class PixelKit {
 
   /// The windows over the main one a state shows: popovers (ours or AppKit's) and tooltip bubbles, left to right.
   static func overlays(except w: NSWindow) -> [NSWindow] {
-    NSApp.windows.filter { $0 !== w && $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
+    NSApp.windows.filter { $0 !== w && $0.isVisible && ($0 is ToolTipWindow || String(describing: type(of: $0)).contains("Popover")) }
       .sorted { ($0.frame.minX, $0.frame.minY) < ($1.frame.minX, $1.frame.minY) }
   }
 
@@ -357,8 +357,8 @@ final class PixelKit {
     save(w, "pixel-aux/kit/" + name)
   }
 
-  /// A popover's fade as numbers, at `pixel-aux/kit/<name>.txt`: every ~5 ms for 300 ms, the time and the opacity it shows
-  /// with (its window's alpha times its content layer's presented opacity: today fades the window, the twin the layer).
+  /// A popover's fade as numbers, at `pixel-aux/kit/<name>.txt`: every ~5 ms for 300 ms, the time and the opacity it
+  /// shows with (its window's alpha times its content layer's presented opacity).
   func fadeCurve(_ name: String) async {
     let start = CACurrentMediaTime()
     var lines: [String] = []

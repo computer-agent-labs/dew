@@ -49,7 +49,7 @@ final class ContrastTests: XCTestCase {
     XCTAssertTrue(ToolbarInk(backgrounds: [white, RGBA(hex: "808080")!], isDark: false).strong)
   }
 
-  /// The band's accent choice (the AppKit app's `TwinInk.accent`): the accent stays where it reaches 3:1 over every
+  /// The band's accent choice (the AppKit app's `Ink.accent`): the accent stays where it reaches 3:1 over every
   /// point of the band, else the glyph takes the band's ink.
   func testToolbarInkKeepsTheAccentOrFallsBackToInk() {
     // An accent of the band's own colour doesn't read on it: the band's ink instead.

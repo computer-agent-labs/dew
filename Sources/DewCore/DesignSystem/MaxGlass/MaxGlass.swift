@@ -76,7 +76,7 @@ public enum MaxGlass {
   public static let mode: Mode = .own
   #endif
   public static let filter: Filter = value("--dew-glass-filter=").flatMap(Filter.init(rawValue:)) ?? .own
-  /// The backdrop the twin starts with (`MaxGlassBackdrop.shared` holds the one showing now).
+  /// The backdrop the app starts with (`MaxGlassBackdrop.shared` holds the one showing now).
   public static let initialBackdrop: Backdrop = value("--dew-glass-backdrop=").flatMap(Backdrop.init(rawValue:)) ?? .wallpaper
 
   /// The backdrop's sample scale: Apple's 0.5 unless a launch argument picks another.
@@ -258,7 +258,7 @@ public enum MaxGlass {
   #endif
 }
 
-/// The backdrop showing now, switchable while the twin runs (⌃⌥⌘G, `next()`): every main window follows it at once
+/// The backdrop showing now, switchable while the app runs (⌃⌥⌘G, `next()`): every main window follows it at once
 /// (`MaxGlassWallpaperView`), and the app's frame turns plain for `.plain`.
 @MainActor @Observable
 public final class MaxGlassBackdrop {
@@ -327,7 +327,7 @@ public enum MaxGlassToast {
 }
 #endif
 
-/// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
+/// The colour constants showing now, switchable while the app runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
 /// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
 /// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
 /// lands, and the laid-out desktop is reused; c3 ↔ c2 reuses the non-key picture, `Key.drawn`). Nothing runs per frame.

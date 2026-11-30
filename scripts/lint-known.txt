@@ -13,4 +13,4 @@ DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { previous.rightPanel.hide
 DewApp/AppDelegate.swift: withAppAnimation(.fastSnap) { active.rightPanel.showExtensionSidePanel(id) }
 DewApp/DewAgent/Chat/DewAgentChatController+Agent.swift: withAppAnimation(.fastSnap) {
 # Rule 12 in the split handle: a drag let go under the minimum (its spring).
-DewTwin/Shell/TwinSplitHandle.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
+DewApp/Shell/SplitHandle.swift: withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {

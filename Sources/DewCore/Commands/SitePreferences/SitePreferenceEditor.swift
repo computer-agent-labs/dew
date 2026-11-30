@@ -307,7 +307,7 @@ public final class SitePreferenceEditor {
   /// Editing a private page's settings (`PrivateSitePreferenceStore`).
   public var isPrivate: Bool { store is PrivateSitePreferenceStore }
   /// The page's site key for clearing. Use its actual origin so host exceptions such as www.ck keep their full name.
-  var websiteDataSite: String? {
+  public var websiteDataSite: String? {
     (SiteMatching.host(of: pageOrigin) ?? host).map(SiteMatching.registrableSite(of:))
   }
   /// Whose cookies and storage the site menu's "Clear" clears: the page's own profile. None on a private page (its data

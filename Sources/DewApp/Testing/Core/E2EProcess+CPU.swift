@@ -5,8 +5,8 @@ import AppKit
 import Darwin
 import DewCore
 
-// A process tree's CPU share between two snapshots, shared with suites the AppKit twin compiles (docs/app-ui.md),
-// apart from RealWorldSuite.swift, which waits in the twin.
+// A process tree's CPU share between two snapshots, shared with suites the app compiles (docs/app-ui.md),
+// apart from RealWorldSuite.swift, which waits in the app.
 
 extension E2EProcess {
   /// CPU % (of one core) between two snapshots: total, per process class, and the five busiest processes.

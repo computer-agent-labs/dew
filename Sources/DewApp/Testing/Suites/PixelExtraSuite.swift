@@ -4,16 +4,16 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, the surfaces first left out of the runs that a test Mac can take.
-/// The same spec runs in today's
-/// app and the AppKit twin, and every capture is diffed exactly. Each test drives its surface through the app's own model
-/// and in-window input, as the area suites do, and captures each state light and dark. It checks nothing about the look:
-/// a capture that didn't come is a "missing" row in the diff.
+/// Pixel sweep, the rows first left to a physical Mac that a virtual test Mac can take.
+/// Every capture is diffed exactly against another run's. Each test drives its surface through the app's own model and
+/// in-window input, as the
+/// area suites do, and captures each state light and dark. It checks nothing about the look: a capture that didn't come
+/// is a "missing" row in the diff.
 ///
 /// Names: `pixel/extra/<surface>/<state>/<look>`, except the rows that belong to an area's own list, which keep that
 /// area's names: the folder and applet result rows (`pixel/modals/results/…`), the Magic theme rows
-/// (`pixel/sidebar-column/<surface>/<state>/magic-night`). The first-launch intro isn't here: automation's switches turn
-/// it off, so it's captured by both apps' own `--intro-frames` launch switch.
+/// (`pixel/sidebar-column/<surface>/<state>/magic-night`). The first-launch intro isn't here: automation's switches
+/// turn it off, so it's captured by the app's own `--intro-frames` launch switch.
 final class PixelExtraSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-extra", explicitOnly: true) { s in
@@ -295,9 +295,9 @@ enum PixelExtra {
         PixelMotion.hideCaret(in: quick)
         ctx.log("⌥⌘N's panel \(type(of: quick)) \(quick.frame), options \(p.bar.model?.flatOptions.count ?? -1)")
         ctx.capture(quick, "pixel/modals/results/applet/\(p.look)")
-        // And as the screen shows it (a run in front with --screen-capture): its glass as the window server composites it
-        // over what's behind, which a capture of the window alone doesn't hold in today's app (its panel is translucent
-        // there, the twin's draws its glass in; parity check, 27 Nov). The panel's place is logged above, to compare.
+        // And as the screen shows it (a run in front with --screen-capture): its glass as the window server composites
+        // it over what's behind, as the reference capture has it (its panel translucent, which a capture of the window
+        // alone doesn't hold). The panel's place is logged above, to compare.
         if let image = E2ECapture.screenImage(in: quick.frame), let png = E2ECapture.pngData(image) {
           ctx.attach(png, name: E2EContext.slug("pixel/modals/results/applet-screen/\(p.look)") + ".png", allowedWhenPrivate: true)
         } else {

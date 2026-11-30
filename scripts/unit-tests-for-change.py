@@ -22,8 +22,8 @@ then reverts, and that revert must still run the file's tests.
 
 What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
 - DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared,
-  Sources/DewTwinCore and the iOS app's PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
-  (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, Sources/DewTwin, DewCLI or Helper into a
+  Sources/DewCore and the iOS app's PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
+  (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, Sources/DewApp, DewCLI or Helper into a
   test.
 - READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
   Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help.
@@ -36,7 +36,7 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
   top-level type, function or constant it declares (in BASE or HEAD) or a DewCore type it extends, one step out the
   same two for each DewCore file that uses what it declares (Bar.swift uses Foo: BarTests*, and the tests that name
   what Bar declares), the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search; a
-  Sources/DewTwinCore file's folder maps the same way, Sources/DewTwinCore/MaxGlass -> Tests/DewCoreTests/MaxGlass), and
+  Sources/DewCore file's folder maps the same way, Sources/DewCore/DesignSystem/MaxGlass -> Tests/DewCoreTests/MaxGlass), and
   the source scans;
 - a test file: the classes it declares (not its file name), plus the test files that name what it declares;
 - Sources/DewEngine: all of DewEngineTests (and the source scans for .swift);
@@ -45,19 +45,19 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
 It runs everything (ALL) when it can't tell:
 - the base (or head) can't be resolved, the diff or the class discovery fails, or --xcodebuild is asked for a HEAD
   the checkout doesn't have out;
-- a file inside a unit target's sources (DewCore, DewShared, DewTwinCore, the iOS app's PublicSuffixList,
+- a file inside a unit target's sources (DewCore, DewShared, DewCore, the iOS app's PublicSuffixList,
   Tests/DewCoreTests, Tests/DewEngineTests) is new, deleted or renamed, or no test maps to it;
 - test support: Fixtures*, *TestSupport*, Fake*, *Fixture* (other than a FooTests.swift), a test file with no test
   class, a base test class others subclass (ShellTestCase), a file that extends a type for other tests, any file in a
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
 - the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
-- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, DewTwinCore's top
+- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, DewCore's top
   level, and any DewCore file
   whose top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
 - a selected class no test declares (a reader renamed);
 - any path no rule knows.
-Files outside the unit targets (Sources/DewApp, Sources/DewTwin, DewCLI, Helper, docs, E2E, scripts, the server, the
+Files outside the unit targets (Sources/DewApp, Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the server, the
 iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
@@ -136,7 +136,7 @@ def reads_repo(text):
 # reads runs nothing (decide()).
 NOTHING_COMPILES = (
     "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
-    "Sources/DewApp/", "Sources/DewTwin/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
+    "Sources/DewApp/", "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
 )
 NOTHING_COMPILES_FILES = ("README.md", ".gitignore")
 
@@ -302,7 +302,7 @@ def in_unit_target(p):
 
 
 def is_dewcore_source(p):
-    return p.startswith(("Sources/DewCore/", "Sources/DewShared/", "Sources/DewTwinCore/")) or p in IOS_IN_DEWCORE
+    return p.startswith(("Sources/DewCore/", "Sources/DewShared/", "Sources/DewCore/DesignSystem/")) or p in IOS_IN_DEWCORE
 
 
 def top_level_names(text):
@@ -380,10 +380,10 @@ def decide(repo, status, path, seen=frozenset()):
     if is_dewcore_source(path):
         if path.startswith("Sources/DewShared/"):
             return "ALL", set(), "shared: DewShared (compiled into DewCore and the dew tool)"
-        core = next((r for r in ("Sources/DewCore/", "Sources/DewTwinCore/") if path.startswith(r)), "")
+        core = next((r for r in ("Sources/DewCore/", "Sources/DewCore/DesignSystem/") if path.startswith(r)), "")
         rel = path[len(core):]
         if not core or "/" not in rel:
-            return "ALL", set(), "shared: DewCore's or DewTwinCore's top level, or iOS app code compiled into DewCore"
+            return "ALL", set(), "shared: DewCore's or DewCore's top level, or iOS app code compiled into DewCore"
         if core == "Sources/DewCore/" and rel.startswith(SHARED_DEWCORE):
             return "ALL", set(), f"shared: DewCore/{next(s for s in SHARED_DEWCORE if rel.startswith(s))}"
         folder = rel.split("/")[0]

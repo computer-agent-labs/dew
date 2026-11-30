@@ -1,12 +1,12 @@
 import AppKit
 
-/// A menu item's role (`TwinMenus` draws a destructive one in the danger colour).
+/// A menu item's role (`Menus` draws a destructive one in the danger colour).
 public enum DewMenuRole: Sendable {
   case destructive, cancel
 }
 
 /// One item of a menu that `dew ui` lists and picks from without opening it (`DewBackgroundMenus`): the menu is drawn
-/// from these (the AppKit app's `TwinMenus`) and the same list goes to `NSView.opensMenu(_:)`, so what `dew` lists is
+/// from these (the AppKit app's `Menus`) and the same list goes to `NSView.opensMenu(_:)`, so what `dew` lists is
 /// what the menu shows.
 public struct DewMenuItem {
   public enum Kind {

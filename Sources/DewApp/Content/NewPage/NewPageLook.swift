@@ -1,8 +1,7 @@
 import DewCore
 import Foundation
 
-/// The new page's backdrop look for the theme (`NewPageBackgroundView.look`): SwiftUI-free, so the AppKit twin
-/// (docs/app-ui.md) shares it.
+/// The new page's backdrop look for the theme (`NewPageBackgroundView.look`).
 enum NewPageLook {
   @MainActor static func look(_ palette: Palette, on date: Date? = nil) -> NewPageBackdrop.Look {
     let dark = switch palette.setting {

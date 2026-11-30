@@ -6,14 +6,14 @@ import DewCore
 import IOSurface
 import MachO
 
-/// Pixel captures, area "shell" (19 Nov 2026): the same spec runs in today's app and
-/// the AppKit twin, and every capture is diffed exactly. Each test drives one surface through the app's own actions and
-/// captures each state as `pixel/shell/<surface>/<state>/<appearance>` (light, dark, and Magic where the frame follows
-/// the page). It checks nothing about the looks itself; a capture that didn't come is a "missing" row in the diff.
+/// Pixel sweep, area "shell": every capture is diffed exactly
+/// against another run's. Each test drives one surface through the app's own actions and captures each state as
+/// `pixel/shell/<surface>/<state>/<appearance>` (light, dark, and Magic where the frame follows the page). It checks
+/// nothing about the looks itself; a capture that didn't come is a "missing" row in the diff.
 ///
-/// Fixed so both apps draw the same: the window's frame (1200×760 at one place on the screen), the workspace's title (no
-/// random suffix), solid-colour fixture pages (`/tab?n=`), carets hidden in pages, and the pointer parked on the page's
-/// middle for every state that isn't a hover.
+/// Fixed so every run draws the same: the window's frame (1200×760 at one place on the screen), the workspace's title
+/// (no random suffix), solid-colour fixture pages (`/tab?n=`), carets hidden in pages, and the pointer parked on the
+/// page's middle for every state that isn't a hover.
 final class PixelShellSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel", explicitOnly: true) { s in
@@ -247,7 +247,7 @@ enum PixelShell {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let rig = Rig(ctx: ctx, d: d, w: w, app: app, savedScheme: app.colorScheme)
     try await PixelScreen.moveToTwoX(w, ctx)
-    // The symbols' route in this launch (an A/A pass drew the twin's glyphs one way in one launch, another in the next).
+    // The symbols' route in this launch (an A/A pass drew the app's glyphs one way in one launch, another in the next).
     ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     ctx.onCleanup { app.colorScheme = rig.savedScheme }
     await dismissCommandBar(rig)
@@ -335,7 +335,7 @@ enum PixelShell {
   static func hookRenderBox() {
     guard !renderBoxHooked else { return }
     renderBoxHooked = true
-    // Only where RenderBox is already loaded (under DEW_TWIN_RENDER=renderbox): the default never loads it, and the suite
+    // Only where RenderBox is already loaded (under DEW_RENDER=renderbox): the default never loads it, and the suite
     // mustn't either ("twin: no RenderBox by default").
     guard dlopen("/System/Library/PrivateFrameworks/RenderBox.framework/RenderBox", RTLD_NOW | RTLD_NOLOAD) != nil else { return }
     guard let fill = NSClassFromString("RBFill"), let list = NSClassFromString("RBDisplayList") else { return }
@@ -418,7 +418,7 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     walk(root)
-    if target == nil, twinRoute != "renderbox" {
+    if target == nil, renderRoute != "renderbox" {
       attachPublicBackdrop(ctx, root, frame, what)
       return
     }
@@ -460,9 +460,9 @@ enum PixelShell {
     }
   }
 
-  /// Guard: the New Page / empty workspace backdrop must be drawn by RenderBox in both apps (today's Canvas through
-  /// SwiftUI's RBDrawingLayer, the twin's `TwinSwiftUIGradient`, an RBLayer too). A macOS that drops a RenderBox class or
-  /// method sends the twin to its Core Graphics fallback (1-2 levels off everywhere): this fails the test and says so.
+  /// Guard: the New Page / empty workspace backdrop must be drawn by RenderBox (the app's `SwiftUIGradient`, an
+  /// RBLayer). A macOS that drops a RenderBox class or method sends the app to its Core Graphics fallback (1-2 levels
+  /// off everywhere): this fails the test and says so.
   @discardableResult
   static func expectRenderBoxBackdrop(_ ctx: E2EContext, _ window: NSWindow, _ what: String) -> Bool {
     guard let frame = E2EViewFrames.frame("content.newPageBackground", in: window) else {
@@ -478,9 +478,9 @@ enum PixelShell {
       return ctx.expect(shown != nil, "the New Page backdrop (\(what)) shows the look's dithered picture (\(art.image.width)x\(art.image.height))",
                         "no visible layer with the picture's bitmap covers \(frame); layers with contents there: \(layersWithContents(window, frame))")
     }
-    // The public route (the default; `DEW_TWIN_RENDER`) draws with its own Metal shader into a surface: a plain
+    // The public route (the default; `DEW_RENDER`) draws with its own Metal shader into a surface: a plain
     // layer with contents at the backdrop's frame, no RBLayer.
-    if twinRoute != "renderbox", !hasRenderBoxBackdrop(window, frame) {
+    if renderRoute != "renderbox", !hasRenderBoxBackdrop(window, frame) {
       var shown: String?
       func find(_ l: CALayer) {
         guard shown == nil else { return }
@@ -509,26 +509,25 @@ enum PixelShell {
       for s in l.sublayers ?? [] { walk(s) }
     }
     if let root { walk(root) }
-    // `DEW_TWIN_GRADIENT_PUBLIC=1` asks the twin for its public Core Graphics path: no RBLayer is
+    // `DEW_GRADIENT_PUBLIC=1` asks the app for its public Core Graphics path: no RBLayer is
     // then expected there. Without it, a missing RBLayer is the silent fallback this guard exists to catch.
-    let publicAsked = ProcessInfo.processInfo.environment["DEW_TWIN_GRADIENT_PUBLIC"] == "1"
-    let path = found.map { "RenderBox (\($0))" } ?? (publicAsked ? "public (DEW_TWIN_GRADIENT_PUBLIC=1)" : "fallback (NOT RenderBox)")
+    let publicAsked = ProcessInfo.processInfo.environment["DEW_GRADIENT_PUBLIC"] == "1"
+    let path = found.map { "RenderBox (\($0))" } ?? (publicAsked ? "public (DEW_GRADIENT_PUBLIC=1)" : "fallback (NOT RenderBox)")
     ctx.log("backdrop path \(what): \(path) frame \(frame); app reports \(E2EBackdropPath.current)")
     return ctx.expect(found != nil || publicAsked, "the New Page backdrop (\(what)) is drawn by RenderBox or the asked-for public path",
-                      "no RBLayer at the backdrop's frame \(frame) and DEW_TWIN_GRADIENT_PUBLIC unset: the twin fell back to Core Graphics (a RenderBox class or method missing?)")
+                      "no RBLayer at the backdrop's frame \(frame) and DEW_GRADIENT_PUBLIC unset: the app fell back to Core Graphics (a RenderBox class or method missing?)")
   }
 
-  /// The picture today's look draws in the New Page backdrop (`NewPageBackdrop.Look.picture`: every daily look, and the
-  /// Custom presets with art), or nil while it draws the gradient (a Custom preset without art, or a picture that didn't
-  /// load). Main 9c5c3cd4e / 5cf3d3a35: today's app shows it as a SwiftUI `Image` (aspect fill, clipped, no smoothing),
-  /// the twin as `TwinNewPage`'s picture layer reaching up to the window's top (2da493121). Neither is an RBLayer or the
-  /// twin's gradient surface at the backdrop's exact frame, which is what the gradient guard looks for.
+  /// The picture the current look draws in the New Page backdrop (`NewPageBackdrop.Look.picture`: every daily look, and
+  /// the Custom presets with art), or nil while it draws the gradient (a Custom preset without art, or a picture that
+  /// didn't load). `NewPage`'s picture layer shows it, reaching up to the window's top. It isn't an RBLayer or the
+  /// app's gradient surface at the backdrop's exact frame, which is what the gradient guard looks for.
   static var backdropPictureArt: BackdropArt? {
     (NSApp.delegate as? AppDelegate)?.appState.map { NewPageLook.look($0.palette) }?.picture
   }
 
   /// The visible layer drawing `art` over the backdrop at `frame`: its contents are the picture's own bitmap (the same
-  /// pixel size), and its box covers the backdrop's (aspect fill spills past one pair of edges; the twin's reaches up
+  /// pixel size), and its box covers the backdrop's (aspect fill spills past one pair of edges; the app's reaches up
   /// under the band). Nil: the picture isn't what's on screen there.
   static func backdropPictureLayer(_ window: NSWindow, _ frame: CGRect, _ art: BackdropArt) -> CALayer? {
     guard let root = window.contentView?.superview?.layer ?? window.contentView?.layer else { return nil }
@@ -542,9 +541,9 @@ enum PixelShell {
       }
       return within(frame) || within(flipped)
     }
-    // The twin hands its layer the picture's own CGImage (`contentsGravity` aspect fill over the card's box). SwiftUI's
-    // `Image` hands Core Animation an image of its own (not a CGImage), in a box that is the picture aspect-filled over
-    // the backdrop: the picture's proportions, as wide as the backdrop or about as tall (it reaches under the band).
+    // The app hands its layer the picture's own CGImage (`contentsGravity` aspect fill over the card's box). Contents
+    // that aren't a CGImage count when their box is the picture aspect-filled over the backdrop: the picture's
+    // proportions, as wide as the backdrop or about as tall (it reaches under the band).
     let artAspect = CGFloat(art.image.width) / CGFloat(art.image.height)
     func isPicture(_ contents: Any, _ box: CGRect) -> Bool {
       if CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
@@ -568,8 +567,8 @@ enum PixelShell {
     return find(root)
   }
 
-  /// The picture layer's own pixels: its CGImage as it is (the twin), else the layer drawn alone at its box's size
-  /// (SwiftUI's image layer), before anything is composited over it.
+  /// The picture layer's own pixels: its CGImage as it is, else the layer drawn alone at its box's size, before
+  /// anything is composited over it.
   static func pictureLayerPNG(_ layer: CALayer, scale: CGFloat) -> Data? {
     if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID {
       return E2ECapture.pngData(unsafeBitCast(contents as CFTypeRef, to: CGImage.self))
@@ -608,9 +607,9 @@ enum PixelShell {
     return lines.isEmpty ? "none" : lines.joined(separator: "; ")
   }
 
-  /// The twin's public gradient route's own bytes (its layer's IOSurface, sRGB), attached under the same name as
-  /// today's RenderBox pixels (`rb-backdrop-<what>.png`) so the two shaders' output can be diffed apart from Core
-  /// Animation's compositing.
+  /// The app's public gradient route's own bytes (its layer's IOSurface, sRGB), attached under the RenderBox
+  /// pixels' name (`rb-backdrop-<what>.png`) so the two shaders' output can be diffed apart from Core Animation's
+  /// compositing.
   static func attachPublicBackdrop(_ ctx: E2EContext, _ root: CALayer, _ frame: CGRect, _ what: String) {
     var found: CALayer?
     func walk(_ l: CALayer) {
@@ -637,11 +636,11 @@ enum PixelShell {
     ctx.attach(png, name: "rb-backdrop-\(E2EContext.slug(what)).png")
   }
 
-  /// The render route as its flag asks (`DEW_TWIN_RENDER`, older `DEW_TWIN_GRADIENT`; `public` by default, as
-  /// `TwinRenderPath`).
-  static var twinRoute: String {
+  /// The render route as its flag asks (`DEW_RENDER`, older `DEW_GRADIENT`; `public` by default, as
+  /// `RenderPath`).
+  static var renderRoute: String {
     let vars = ProcessInfo.processInfo.environment
-    return vars["DEW_TWIN_RENDER"] ?? vars["DEW_TWIN_GRADIENT"] ?? "public"
+    return vars["DEW_RENDER"] ?? vars["DEW_GRADIENT"] ?? "public"
   }
 
   /// Whether an RBLayer sits at `frame` in `window`.
@@ -847,13 +846,12 @@ enum PixelShell {
       await dismissCommandBar(r)
     }
 
-    // The twin draws with public API only unless a run asks for RenderBox
-    // (`DEW_TWIN_RENDER=renderbox`, `TwinRenderPath`). After a New Page (its gradient) and the page cards (their shadow
-    // slices) have drawn, the twin hasn't touched RenderBox: its two ways in mark the process (`DEW_TWIN_RENDERBOX_TOUCHED`)
-    // and the gradient's runtime RBLayer class doesn't exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads
-    // it into every AppKit process (a 10-line AppKit app included).
-    // The setup preview's New Page backdrop is the other way to the gradient, so setup is opened to its
-    // Look step (the preview drawn) before the check, too.
+    // The app draws with public API only unless a run asks for RenderBox (`DEW_RENDER=renderbox`, `RenderPath`). After
+    // a New Page (its gradient) and the page cards (their shadow slices) have drawn, the app hasn't touched RenderBox:
+    // its two ways in mark the process (`DEW_RENDERBOX_TOUCHED`) and the gradient's runtime RBLayer class doesn't
+    // exist. Whether RenderBox is loaded is only logged: macOS 26.6.2 loads it into every AppKit process (a 10-line
+    // AppKit app included). The setup preview's New Page backdrop is the other way to the gradient, so setup is opened
+    // to its Look step (the preview drawn) before the check, too.
     s.test("twin: no RenderBox by default", timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
@@ -876,9 +874,9 @@ enum PixelShell {
       ctx.log("render: setup page \(system.model.page.rawValue), preview \(E2EViewFrames.frame("setup.preview", in: r.w).map { "\($0)" } ?? "-")")
       let images = (0..<_dyld_image_count()).map { String(cString: _dyld_get_image_name($0)) }
       let loaded = images.contains { $0.contains("/RenderBox.framework/") }
-      let touched = ProcessInfo.processInfo.environment["DEW_TWIN_RENDERBOX_TOUCHED"] ?? getenv("DEW_TWIN_RENDERBOX_TOUCHED").map { String(cString: $0) }
-      let gradientLayerClass = NSClassFromString("TwinSwiftUIGradientLayer") != nil
-      let asked = twinRoute
+      let touched = ProcessInfo.processInfo.environment["DEW_RENDERBOX_TOUCHED"] ?? getenv("DEW_RENDERBOX_TOUCHED").map { String(cString: $0) }
+      let gradientLayerClass = NSClassFromString("SwiftUIGradientLayer") != nil
+      let asked = renderRoute
       ctx.log("render: route \(asked), RenderBox \(loaded ? "loaded (by macOS)" : "not loaded"), "
               + "twin touched it: \(touched ?? "no"), runtime RBLayer class \(gradientLayerClass ? "made" : "not made")")
       if asked == "renderbox" {
@@ -895,10 +893,10 @@ enum PixelShell {
       await dismissCommandBar(r)
     }
 
-    // What a New Page gradient redraw costs, the same steps in both apps: the window at its largest (the screen's
-    // visible frame), the card redrawn at 40 sizes 1 pt apart (each `setFrame(display:)` and its commit timed), then the
-    // corner dragged live (the display link's frames: how many, how many held past 1.5 refreshes, the longest). The twin
-    // also logs each redraw itself (`DEW_TWIN_GRADIENT_TIMING=1`: `twin.gradient draw …` on stderr).
+    // What a New Page gradient redraw costs: the window at its largest (the screen's visible frame), the card
+    // redrawn at 40 sizes 1 pt apart (each `setFrame(display:)` and its commit timed), then the corner dragged live
+    // (the display link's frames: how many, how many held past 1.5 refreshes, the longest). The app also logs each
+    // redraw itself (`DEW_GRADIENT_TIMING=1`: `dew.gradient draw …` on stderr).
     s.test("shell: gradient redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let env = try ctx.unwrap(r.app.commandSystem?.env, "command environment")
@@ -945,9 +943,9 @@ enum PixelShell {
       await dismissCommandBar(r)
     }
 
-    // The page card's levitation shadow during resizes, the same steps in both apps (the twin's slices come from
-    // RenderBox under DEW_TWIN_RENDER=renderbox, its own Gaussian under cg): 40 resizes 1 pt apart at the largest card,
-    // setFrame + commit timed, then a live corner drag's frames.
+    // The page card's levitation shadow during resizes (the app's slices come from RenderBox under
+    // DEW_RENDER=renderbox, its own Gaussian under cg): 40 resizes 1 pt apart at the largest card, setFrame + commit
+    // timed, then a live corner drag's frames.
     s.test("shell: card shadow redraw timing", timeout: 150, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let r = try await rig(ctx)
       let (_, tabs) = try await workspace(r, "Pixel shadow timing", [try tabPage(r, 4)])
@@ -1053,8 +1051,8 @@ enum PixelShell {
       } else { ctx.log("no Done frame") }
       live.isFinding = false
       await ctx.sleep(0.4)
-      // No count kept from the last search (the twin kept "1 of 3" past a close by `isFinding` and never searched
-      // the new query; a behaviour row in the report, not a look).
+      // No count kept from the last search (the app once kept "1 of 3" past a close by `isFinding` and never searched
+      // the new query: a behaviour, not a look).
       live.findResult = nil
       live.findQuery = "qzxjv"
       live.isFinding = true
