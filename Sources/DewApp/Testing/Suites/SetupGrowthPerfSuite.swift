@@ -150,7 +150,7 @@ enum SetupGrowth {
       timer.start(on: content, capacity: 600)
       let film = n == 0 && E2EVideoRecorder.isRequested
         ? E2EVideoRecorder(window: w, rect: NSRect(x: browserFrame.minX - card.minX, y: browserFrame.minY - card.minY,
-                                                   width: browserFrame.width, height: browserFrame.height), fps: 60, seconds: 3)
+                                                   width: browserFrame.width, height: browserFrame.height), fps: 60, seconds: 5)
         : nil
       var sampler: Process?
       let samplePath = ctx.artifactDirectory.appendingPathComponent("growth-sample-\(path.name).txt")
@@ -209,6 +209,8 @@ enum SetupGrowth {
                      t.counters.rowLayouts, t.counters.rowLayoutMs, t.counters.pageResizes, t.counters.tableRebuilds,
                      t.counters.tableRebuildMs, t.idle * 100))
       if let film {
+        // What follows the growth too (the pages setup opens after it, the sidebar following them).
+        await ctx.sleep(1.5)
         let frames = try await film.finish(to: ctx.artifactDirectory.appendingPathComponent("growth-video-\(path.name)"))
         ctx.log("FILM growth-\(path.name): \(frames) frames")
       }

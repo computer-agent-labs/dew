@@ -504,9 +504,19 @@ extension DewAccountSuites {
       ctx.expect(setup.keepInDock, "Keep in Dock is ticked")
       await ctx.sleep(0.45)
       ctx.capture(w, "setup-welcome")
+      // Through the growth to the browser, small-window mode stays as the browser's frame has it: the card's width on the
+      // first steps (under the threshold) hid the sidebar and showed it again mid-growth.
+      var smallOnTheWay = false
+      let growth = E2EFrameTimer()
+      growth.onTick = { _ in if app.layout.isSmallWindow { smallOnTheWay = true } }
+      if let content = w.contentView { growth.start(on: content) }
       try await Self.click("setup.primary", "Let's go", in: w, ctx)
       try await ctx.waitUntil("set up: the card gives way to the browser at its frame", timeout: 5) {
         app.onboarding == nil && !controller.showsSignInCard && w.frame == frame && w.styleMask.contains(.resizable)
+      }
+      growth.stop()
+      if frame.width >= LayoutState.smallWindowWidthThreshold {
+        ctx.expect(!smallOnTheWay, "the sidebar stays through the growth (no small-window mode from a frame on the way)")
       }
       ctx.expectEqual(finished, 1, "setup finishes once")
       ctx.expect(setup.store.load().completed, "setup is remembered as done")

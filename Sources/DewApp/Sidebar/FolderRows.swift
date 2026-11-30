@@ -2,6 +2,28 @@ import AppKit
 import CoreImage
 import DewCore
 
+/// The carve's blur context (`CardSlice.bakeCarve`). Its first use makes Core Image's Metal context and its blur: about
+/// 30 ms on the main thread in a Release build, which fell in the first sidebar layout after setup, in the window's
+/// growth to the browser.
+/// `warm()` makes them once off the main thread while setup shows.
+enum CarveBlurContext {
+  nonisolated(unsafe) static let shared: CIContext = {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+  }()
+
+  /// A small blur drawn once with it.
+  private static let warmed: Bool = {
+    let extent = CGRect(x: 0, y: 0, width: 8, height: 8)
+    let image = CIImage(color: .black).cropped(to: extent).applyingGaussianBlur(sigma: 3).cropped(to: extent)
+    return shared.createCGImage(image, from: extent) != nil
+  }()
+
+  static func warm() {
+    DispatchQueue.global(qos: .utility).async { _ = warmed }
+  }
+}
+
 /// A folder's row (Rows/FolderRowViews.swift's `FolderRowView`, in AppKit): in a 40 pt row, a 36 pt pill that takes half
 /// a page's hover tint while hovered (embossed); the caret (▸ squashed to half width, turned down while open, primary
 /// 60 % bold at 85 %) in the pages' icon column, the folder's icon (open or closed outline in the accent, or its emoji or
@@ -796,10 +818,7 @@ final class CardSlice: NSView {
     return out.makeImage()
   }
 
-  private static let carveBlurContext: CIContext = {
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
-  }()
+  private static var carveBlurContext: CIContext { CarveBlurContext.shared }
 
   /// A rect with continuous corners only at the top or the bottom, as `UnevenRoundedRectangle(style: .continuous)`: each
   /// corner as `Shapes.continuous` draws it (it reaches 1.52866 × its radius along each edge), a radius too big for

@@ -482,9 +482,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     guard let window else { return }
     guard animated else {
       window.setFrame(frame, display: true)
+      Task { @MainActor [weak self] in self?.runAfterGrowth() }
       return
     }
     movingTo = frame
+    // The page keeps the size it ends at through the growth: resized on each of its steps, it held the window's frames
+    // until it had drawn again at every size (not through the first-launch intro's, which stays as it is:
+    // design rule P4). The content view's size there: a full-size content view covers the whole frame, title bar
+    // included, which `contentRect(forFrameRect:)` takes off.
+    if app.signInIntro == nil, let main = window as? MainWindow {
+      main.growthContentSize = window.styleMask.contains(.fullSizeContentView) ? frame.size : window.contentRect(forFrameRect: frame).size
+      main.growthStartSize = window.contentView?.bounds.size
+    }
     NSAnimationContext.runAnimationGroup { context in
       // motion: as designed — the sign-in card giving way to the browser, the first-launch intro's
       context.duration = 0.5
@@ -493,7 +502,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     } completionHandler: { [weak self] in
       Task { @MainActor [weak self] in
         guard let self else { return }
-        if self.movingTo == frame { self.movingTo = nil }
+        if self.movingTo == frame {
+          self.movingTo = nil
+          // A frame that ended a fraction off the one it grew to is fitted by the page's settle pass.
+          (self.window as? MainWindow)?.growthContentSize = nil
+          (self.window as? MainWindow)?.growthStartSize = nil
+          self.runAfterGrowth()
+        }
         // Signed out again while it was moving: the animation ran on past the card's frame.
         self.fitSignInCard()
         // Small-window mode from where the window ended, not from a frame on the way: the card shown and gone again
@@ -504,6 +519,37 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
       }
     }
+  }
+
+  // MARK: After the card gives way
+
+  /// What waits for the window to stand at its frame once the welcome card has given way (`afterCardGivesWay`).
+  private var afterGrowth: [@MainActor () -> Void] = []
+  private var afterGrowthDeadline: Task<Void, Never>?
+
+  /// Runs `body` once the window stands at its frame after the card gave way (the growth's end, or the next turn when
+  /// nothing moves): setup's Dew Agent, its tour and the pages it opens come after the growth, not in its frames. Never held
+  /// for good: a card that stays (signed out again) or a growth that doesn't end lets it go after 2 s.
+  func afterCardGivesWay(_ body: @escaping @MainActor () -> Void) {
+    afterGrowth.append(body)
+    guard signInCard != nil || movingTo != nil else {
+      Task { @MainActor [weak self] in self?.runAfterGrowth() }
+      return
+    }
+    guard afterGrowthDeadline == nil else { return }
+    afterGrowthDeadline = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled else { return }
+      self?.runAfterGrowth()
+    }
+  }
+
+  private func runAfterGrowth() {
+    afterGrowthDeadline?.cancel()
+    afterGrowthDeadline = nil
+    let bodies = afterGrowth
+    afterGrowth = []
+    for body in bodies { body() }
   }
 
   /// A window of `contentSize` in the middle of the window's screen.
@@ -559,6 +605,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       window.backgroundColor = .clear
     }
     signInCard = SignInCard(frame: movingTo ?? window.frame, fullScreen: fullScreen)
+    // A growth cut short by the card: the page fits the card's frame, not the one the window was growing to.
+    window.growthContentSize = nil
+    window.growthStartSize = nil
     // Not resizable and not full-screen capable: the zoom light shows greyed out (`.fullScreenNone` would hide it).
     window.styleMask.remove(.resizable)
     window.collectionBehavior.remove(.fullScreenPrimary)
@@ -601,6 +650,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if card.fullScreen {
       window.setFrame(card.frame, display: true)
       window.toggleFullScreen(nil)
+      Task { @MainActor [weak self] in self?.runAfterGrowth() }
     } else {
       place(card.frame, animated: window.isVisible)
     }
@@ -665,7 +715,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
     // and saved it hidden, so the window the person signed in to had no sidebar.
-    if signInCard == nil { app.layout.updateWindowWidth(window.frame.width) }
+    // Nor a frame on the way while the window grows to its own (`growthContentSize`): the growth's end decided it
+    // (`hideSignInCard`), and the card's width passed under the threshold on its first steps, which hid the sidebar and
+    // showed it again mid-growth.
+    if signInCard == nil, (window as? MainWindow)?.growthContentSize == nil { app.layout.updateWindowWidth(window.frame.width) }
     if app.rightPanel.showing { fitRightPanelToWindow() }
     saveFrame(deferDuringLiveResize: true)
   }

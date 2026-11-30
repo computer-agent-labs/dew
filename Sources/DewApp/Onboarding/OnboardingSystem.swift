@@ -219,9 +219,12 @@ final class OnboardingSystem {
       app.backend?.account.finishedSetup()
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
-      app.offerSigmaOSDataIfNeeded()
-      // The other browser's extensions from folders: their page, once ("Open the page once").
+      // The other browser's extensions from folders: their page, once ("Open the page once"). At once, so the window
+      // grows showing the page it lands on: opened after the growth, it took the growing page's place and the sidebar
+      // jumped to its row, for no less frame time.
       app.commandSystem?.extensions?.openUnpackedExtensionsPageAfterSetup()
+      // What else comes after setup waits for the window to stand at its frame: in the card's 0.5 s growth it took frames.
+      app.afterWelcomeCardGoes { [weak app] in app?.offerSigmaOSDataIfNeeded() }
     }
   }
 
@@ -294,6 +297,8 @@ final class OnboardingSystem {
 
   /// The page changed: what it needs.
   func pageDidAppear() {
+    // Ready before the browser first shows its folders, off the main thread (`CarveBlurContext`).
+    CarveBlurContext.warm()
     cachedLaunchState = nil
     LaunchPrefetch.clearOnboardingState()
     if !model.completed {
@@ -342,15 +347,22 @@ final class OnboardingSystem {
     let broughtSpaces = currentImportBroughtSpaces ?? false
     onFinished()
     let cohort: TourCohort = broughtSpaces ? .imported : .fresh
-    guard setsUp, let app, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
-      app?.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: false)
+    let walks = startsWalkthroughOnCompletion
+    guard let app else { return }
+    guard setsUp, let setUpWithDew = AppExtras.onboarding?.setUpWithDew(app) else {
+      // The tour once the window has grown to the browser (its card and rings in the growth's frames took them).
+      app.afterWelcomeCardGoes { [weak app] in app?.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: false) }
       return
     }
     // The tour first, with Set Up with Dew running out of sight meanwhile, so its result is ready: its plan waits for
-    // the tour's Sort with Dew step (`HintSystem`). With no tour
-    // to show it (Tips off), it opens in Dew Agent's panel at once, as the command's does.
-    let tours = app.hints?.setupFinished(cohort: cohort, tour: startsWalkthroughOnCompletion, dewAgentSetup: true) ?? false
-    setUpWithDew(app, tours)
+    // the tour's Sort with Dew step (`HintSystem`). With no tour to show it (Tips off), it opens in Dew Agent's panel at
+    // once, as the command's does. Both once the window has grown to the browser: the tour's card and Dew Agent's panel,
+    // built in the growth, took its frames.
+    app.afterWelcomeCardGoes { [weak app] in
+      guard let app else { return }
+      let tours = app.hints?.setupFinished(cohort: cohort, tour: walks, dewAgentSetup: true) ?? false
+      setUpWithDew(app, tours)
+    }
   }
 
   /// Launched with the walkthrough still waiting for a setup from the last run (it quit first): the walkthrough now.

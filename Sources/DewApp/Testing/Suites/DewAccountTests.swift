@@ -733,6 +733,56 @@ final class DewAccountSuites: E2ESuiteProvider {
         ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar is docked again, as before the card")
       }
 
+      // A window narrower than the card (and taller): the card gives way with the window shrinking on one side and growing
+      // on the other, and the page shown is resized at most once a side, never on each step of the move.
+      s.test("welcome: the card giving way to a window narrower than it resizes its page at most once a side",
+             requires: ui) { ctx in
+        try await E2EDew.resetMock(ctx)
+        let backend = try E2EDew.backend(ctx)
+        let (_, w) = try await ctx.shell()
+        let app = try ctx.unwrap(E2EDew.app, "app")
+        let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+        let ws = try ctx.unwrap(app.currentWorkspace, "the workspace")
+        let page = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture("/nav/a.html"), switchToTab: true,
+                                                        displayInSideView: false), "a page")
+        let oldGate = app.enforcesAccountGate
+        let oldOnboarding = app.onboarding
+        let frame = w.frame
+        let perf = ShellPerfCounters.enabled
+        defer {
+          ShellPerfCounters.enabled = perf
+          app.enforcesAccountGate = oldGate
+          app.onboarding = oldOnboarding
+          backend.account.logOut()
+          w.setFrame(frame, display: true)
+          app.layout.updateWindowWidth(frame.width)
+        }
+        ctx.onCleanup {
+          app.closeTab(page.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+          await Self.waitForWindowToSettle(w, ctx)
+        }
+        let narrow = NSRect(x: frame.minX, y: frame.minY, width: 800, height: 700)
+        w.setFrame(narrow, display: true)
+        await Self.waitForWindowToSettle(w, ctx)
+        await ctx.sleep(1)
+        ShellPerfCounters.enabled = true
+        backend.account.logOut()
+        app.onboarding = nil
+        app.enforcesAccountGate = true
+        try await Self.waitForCard(w, controller, ctx)
+        await ctx.sleep(0.5)
+        let before = ShellPerfCounters.pageResizes
+        app.enforcesAccountGate = false
+        try await ctx.waitUntil("the card goes", timeout: 5) { !controller.showsSignInCard }
+        await Self.waitForWindowToSettle(w, ctx)
+        // The settle pass (0.4 s after the last step) fits what the move left a fraction off.
+        await ctx.sleep(0.8)
+        ctx.expectEqual(w.frame.size, narrow.size, "back at the narrow frame")
+        let resizes = ShellPerfCounters.pageResizes - before
+        ctx.log("page resizes through the move: \(resizes)")
+        ctx.expect(resizes <= 2, "the page resized at most once a side, not on each step", "\(resizes) resizes")
+      }
+
       // The order a sign-out can take: the card's task before the browser is taken out, its fig light still there.
       s.test("welcome: the stoplights change on the title bar while a fig light is in the window", requires: ui) { ctx in
         let (_, w) = try await ctx.shell()

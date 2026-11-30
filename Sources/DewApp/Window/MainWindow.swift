@@ -19,6 +19,13 @@ final class MainWindow: StaysClosedWindow {
     NSSize(width: max(size.width, minimum.width), height: max(size.height, minimum.height))
   }
 
+  /// While the window grows to its frame on the card's 0.5 s (`MainWindowController.place(_:animated:)`), the content size
+  /// it ends at: a page takes its size there at once and only its clip moves (`BrowserContainerView`).
+  var growthContentSize: CGSize?
+  /// The content size the growth starts from: until the window has taken its first step the page keeps its size, so its
+  /// one resize comes inside a step, where the window waits for it to draw (before one, it showed blank for a frame).
+  var growthStartSize: CGSize?
+
   // MARK: Cursor rects through a shell motion
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't

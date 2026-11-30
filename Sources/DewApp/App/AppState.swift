@@ -106,6 +106,15 @@ final class AppState {
   var requiresSignIn: Bool { services.requiresSignIn }
   /// The window is the card: signed out (the sign-in), or setting up after sign-in (`onboarding`).
   var showsWelcomeCard: Bool { requiresSignIn || onboarding != nil }
+  /// Runs `body` once the window stands at its frame after the welcome card gave way to the browser
+  /// (`MainWindowController.afterCardGivesWay`), else on the next turn.
+  func afterWelcomeCardGoes(_ body: @escaping @MainActor () -> Void) {
+    if let controller = services.windows?.controller(of: self) {
+      controller.afterCardGivesWay(body)
+    } else {
+      Task { @MainActor in body() }
+    }
+  }
   /// Hook for the command bar: open "Lazy Search", optionally editing a tab's URL.
   var openCommandBar: (@MainActor (_ request: CommandBarRequest) -> Void)? {
     get { services.openCommandBar }
