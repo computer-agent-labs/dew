@@ -40,8 +40,11 @@ enum NewWorkspaceClickCancel {
 
   /// A press in a browser window while its new workspace's settings are open and would cancel it: cancelled now.
   private static func cancelsHere(_ event: NSEvent) -> Bool {
-    guard !onSettingsToggle(event), let app = (event.window?.windowController as? MainWindowController)?.app,
-          app.layout.showingLeftPanelPopover,
+    // Not while a dialog runs app-modal (the editor's Custom tab's file chooser): the window behind it takes no click,
+    // though this monitor sees the press before AppKit drops it.
+    guard NSApp.modalWindow == nil, !onSettingsToggle(event),
+          let app = (event.window?.windowController as? MainWindowController)?.app,
+          app.layout.showingSidebarSettingsPopover,
           let workspace = app.currentWorkspace, WorkspaceSettings.cancelsOnClickOutside(workspace) else { return false }
     return WorkspaceSettings.closedByClickOutside(workspace, app: app)
   }

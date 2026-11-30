@@ -148,6 +148,9 @@ final class EdgeRevealController {
   private func hide() {
     hideTask?.cancel()
     hideTask = nil
+    // A popover of the sidebar holds it out (one opened after this hide was set off: a row's Change Icon from its
+    // menu). It stays the edge's: the next move once the popover has closed hides it.
+    guard !layout.showingLeftPanelPopover else { return }
     // A lease holds it: the edge's reveal just ends (the lease's release decides).
     guard leases.isEmpty else { revealedByHover = false; return }
     guard revealedByHover, layout.leftPanelFloatingEnabled else { revealedByHover = false; return }
@@ -243,6 +246,11 @@ final class EdgeRevealController {
     // screen with the layout saying hidden (about half the E2E runs).
     Task { @MainActor [weak self] in
       guard let self, self.leases.isEmpty, !self.revealedByHover, self.layout.leftPanelFloatingEnabled else { return }
+      // A popover of the sidebar opened meanwhile: the edge's rules take it over, as above.
+      if self.layout.showingLeftPanelPopover {
+        self.revealedByHover = true
+        return
+      }
       self.settleGeneration += 1
       self.isSettling = false
       withAppAnimation(.fastSnap) { self.layout.showLeftPanel = false }

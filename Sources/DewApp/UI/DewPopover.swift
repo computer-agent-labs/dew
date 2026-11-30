@@ -280,6 +280,8 @@ final class DewPopover: NSObject {
 
   /// From `show` until it has closed (through its closing fade).
   private(set) var isShown = false
+  /// Closing: through its closing fade (still `isShown`).
+  var isClosing: Bool { closing }
   /// Its window while it shows.
   var window: NSWindow? { isShown ? panel : nil }
   /// What it points at, in the view it was shown from (`NSPopover`'s).
@@ -306,6 +308,10 @@ final class DewPopover: NSObject {
   private var anchorWatch: DewPopoverAnchorWatch?
 
   override init() { super.init() }
+
+  /// Its last close came from what it points at leaving the window (a row the list replaced), not from the person: its
+  /// delegate can leave what asked for it to a replacement shown in the same turn. Cleared as it shows again.
+  private(set) var closedForAnchorLoss = false
 
   /// Whether it took the keyboard as it showed (`PanelKeyboard`): false while it shows without it.
   private(set) var tookKeyboard = false
@@ -347,6 +353,7 @@ final class DewPopover: NSObject {
     positioningRect = rect
     preferredSide = side
     watchAnchor(view)
+    closedForAnchorLoss = false
     isShown = true
     tookKeyboard = keyboard == .take
     heldWhileShown = self
@@ -498,6 +505,7 @@ final class DewPopover: NSObject {
   fileprivate func anchorWatchLeftWindow(_ watch: DewPopoverAnchorWatch) {
     guard watch === anchorWatch, isShown, !closing else { return }
     guard watch.superview == nil else {
+      closedForAnchorLoss = true
       close()
       return
     }
@@ -505,6 +513,7 @@ final class DewPopover: NSObject {
       MainActor.assumeIsolated {
         guard let self, self.anchorWatch === watch, self.isShown, !self.closing, watch.superview == nil else { return }
         guard let view = self.positioningView, view.window != nil else {
+          self.closedForAnchorLoss = true
           self.close()
           return
         }
@@ -563,6 +572,7 @@ final class DewPopover: NSObject {
 
   private func makePanel() -> DewPopoverWindow {
     let panel = DewPopoverWindow()
+    panel.owner = self
     let frameView = DewPopoverFrameView(frame: .zero)
     panel.contentView = frameView
     panel.onCancel = { [weak self] in
@@ -625,11 +635,18 @@ final class DewPopover: NSObject {
     guard behavior == .transient else { return }
     // Pointer action: none — a click in another app closes a transient popover
     if let global = NSEvent.addGlobalMonitorForEvents(matching: downs, handler: { [weak self] _ in
-      MainActor.assumeIsolated { self?.close() }
+      MainActor.assumeIsolated {
+        guard let self, !self.underModalOpenedFromIt else { return }
+        self.close()
+      }
     }) { monitors.append(global) }
     observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil,
                                                             queue: nil) { [weak self] _ in
-      MainActor.assumeIsolated { self?.close() }
+      MainActor.assumeIsolated {
+        // Its own dialog (`runModal`) may be another process's window: Dew going behind it isn't leaving.
+        guard let self, !self.underModalOpenedFromIt else { return }
+        self.close()
+      }
     })
   }
 
@@ -646,7 +663,7 @@ final class DewPopover: NSObject {
   /// still (its fade), it closes the same.
   @discardableResult
   func mouseDown(_ event: NSEvent) -> Bool {
-    guard isShown, !closing, let panel else { return false }
+    guard isShown, !closing, let panel, !underModalOpenedFromIt else { return false }
     var window = event.window
     while let w = window, w !== panel { window = w.parent }
     if window == nil {
@@ -658,6 +675,25 @@ final class DewPopover: NSObject {
     if event.window === panel, frameView?.bubbleContains(event.locationInWindow) == false { close() }
     return false
   }
+
+  /// How many app-modal dialogs it runs now (`runModal`).
+  private var ownModals = 0
+
+  /// A dialog it opens itself, run app-modal (`body` runs it: the workspace editor's Custom tab's file chooser,
+  /// `IconCustomDrop`): presses in it aren't clicks outside. They closed the editor behind the chooser (and cancelled a
+  /// new workspace being set up), and a picked image had nothing left to go to. The chooser's panel may be drawn by
+  /// another process (its clicks then reach the global monitor), so neither monitor closes it meanwhile. Only its own
+  /// dialogs: another window's dialog leaves its rules as they are.
+  func runModal<T>(_ body: () -> T) -> T {
+    ownModals += 1
+    defer { ownModals -= 1 }
+    return body()
+  }
+
+  /// The popover whose window `view` is in (nil: not in one).
+  static func owning(_ view: NSView) -> DewPopover? { (view.window as? DewPopoverWindow)?.owner }
+
+  private var underModalOpenedFromIt: Bool { ownModals > 0 }
 
   /// A left press (not a control-click, the context menu's) on the visible part of `positioningRect`, in its view's window.
   private func isOnAnchor(_ event: NSEvent) -> Bool {
@@ -714,6 +750,8 @@ final class DewPopoverAnchorWatch: NSView {
 /// one, and Esc asks it to close.
 final class DewPopoverWindow: NSPanel {
   var onCancel: (() -> Void)?
+  /// The popover it's the window of (`DewPopover.owning`).
+  weak var owner: DewPopover?
 
   init() {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
