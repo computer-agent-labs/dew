@@ -101,7 +101,7 @@ final class TwinSidebar: NSView {
         let generation = slideOutGeneration
         slidingOut = (target, generation)
         TwinLayerMotion.set(layer, Self.slideKeyPath, to: target.minX - frame.minX, animation: animation)
-        let motion = animation.caAnimation(keyPath: Self.slideKeyPath)
+        let motion = animation.caAnimation(keyPath: Self.slideKeyPath, in: layer)
         let seconds = motion.duration / Double(motion.speed == 0 ? 1 : motion.speed)
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.05) { [weak self] in
           guard let self, self.slidingOut?.generation == generation else { return }
