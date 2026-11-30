@@ -482,7 +482,6 @@ struct TopBarLeftSegment: View {
   /// one "…" for both groups, just before Lazy Search (`TopBarMainSegments.sideRowSplit`), the toggle always out. A plain
   /// value, so this re-renders only when it changes.
   var rowFold: SideRowFold?
-  private var rowSplit: SideRowSplit? { rowFold?.split(app) }
   /// What it holds: everything (the sidebar on the left), or, with the sidebar on the right, the stoplights alone at the
   /// strip's left end and the sidebar's buttons at its right end (`TopBarView`, the floating panel's header).
   var parts: Parts = .all
@@ -578,10 +577,12 @@ struct TopBarLeftSegment: View {
     let editing = isEditing
     let items = BarButtons.shown(.sidebar, app: app)
     let mirrored = parts.isMirrored
+    // Worked out once per update (`SideRowFold.split`).
+    let split = rowFold?.split(app)
     HStack(spacing: 10) {
       if !mirrored { toggle }
       // Left out when empty: it would still take the spacing before it.
-      if !items.isEmpty || editing || rowFold.map({ $0.split(app).hasOverflow }) == true {
+      if !items.isEmpty || editing || split?.hasOverflow == true {
         // The spacer and the row as one: one gap after the toggle, not one either side of a spacer with nothing to
         // take (the narrowest sidebar's row is Ask Dew and Lazy Search, whole, in what's left). Mirrored (the sidebar
         // on the right), the spacer follows the row, the toggle last.
@@ -591,9 +592,9 @@ struct TopBarLeftSegment: View {
           // page's row's room. Only as wide as its buttons there: a `.frame(maxWidth:)` took all of
           // that room, and the page's back button sat where the hidden sidebar would end, alone mid-bar (2026-11-26).
           // At the right-hand cluster's end (a right sidebar not docked) it takes only its buttons' room, next to them, or
-          // shows what the side page's pill leaves it, with the right-hand buttons' "…" (`rowSplit`, `SidebarRowFold`).
+          // shows what the side page's pill leaves it, with the right-hand buttons' "…" (`rowFold`, `SidebarRowFold`).
           AtMostWidthLayout(width: sidebarVisible || parts == .inlineSidebarButtons ? nil : bandRoom) {
-            row(items, editing: editing)
+            row(items, editing: editing, split: split)
           }
           // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
           .layoutPriority(1)
@@ -645,10 +646,9 @@ struct TopBarLeftSegment: View {
 
   /// The row's buttons as wide as the room lets them be: the first variant that fits (`ButtonFold`), its "…" listing the
   /// rest. Narrower than the narrowest sidebar, the ones with no room hide instead, with no "…". Beside the side page
-  /// (`rowSplit`) the one fold decided with the right-hand buttons, its "…" just before Lazy Search (the same views, so
+  /// (`split`) the one fold decided with the right-hand buttons, its "…" just before Lazy Search (the same views, so
   /// coming to it or leaving it glides).
-  private func row(_ items: [ButtonLayout.Item], editing: Bool) -> some View {
-    let split = rowSplit
+  private func row(_ items: [ButtonLayout.Item], editing: Bool, split: SideRowSplit?) -> some View {
     let folds = split != nil || (width ?? .infinity) >= Metrics.sidebarMinWidth
     let variants = split.map { [ButtonFold(shown: $0.row, folded: $0.folded)] } ?? ButtonFold.variants(items, dewAgentWords: true)
     return ViewThatFits(in: .horizontal) {
@@ -661,7 +661,7 @@ struct TopBarLeftSegment: View {
                 .editableButton(item, in: .sidebar, app: app, id: "sidebar.\(item.id)", enabled: editable)
                 .environment(\.dewAgentButtonCompact, fold.compactDewAgent)
             } else {
-              overflowButton(fold.folded)
+              overflowButton(fold.folded, projectTab: split?.project == .folded ? app.currentWorkspace?.secondaryTab : nil)
             }
           }
         }
@@ -682,8 +682,8 @@ struct TopBarLeftSegment: View {
     return entries
   }
 
-  /// The row's "…", listing `folded`.
-  private func overflowButton(_ folded: [ButtonLayout.Item]) -> some View {
+  /// The row's "…", listing `folded` (and `projectTab`'s project, folded there beside the side page).
+  private func overflowButton(_ folded: [ButtonLayout.Item], projectTab: BrowserTab? = nil) -> some View {
     Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
       .buttonStyle(TopBarButtonStyle())
       .dewToolTip([DewToolTip("More buttons")])
@@ -697,11 +697,6 @@ struct TopBarLeftSegment: View {
           .inWindowAppearance()
       }
       .localProjectCard(tab: projectTab, isPresented: $showingProjectCard)
-  }
-
-  /// The side page whose project button folded into the row's "…" beside it, nil otherwise.
-  private var projectTab: BrowserTab? {
-    rowSplit?.project == .folded ? app.currentWorkspace?.secondaryTab : nil
   }
 
   /// One of the row's buttons: Lazy Search as it always was here, Ask Dew on its raised key (its default place since
@@ -1452,7 +1447,9 @@ struct TitleBarPill: View {
           let step = steps[widths.firstIndex { $0 <= proxy.size.width } ?? steps.count - 1]
           let fold = variants[step.variant]
           pill(fold, project: step.project ?? .whole)
-            .id(fold.id * 4 + (step.project?.rawValue ?? 0))
+            // Keyed on the buttons' fold alone: the project button's step changes in place (a new pill for it closed an open
+            // project card or site popover and lost the hover as a resize crossed a step).
+            .id(fold.id)
             .transition(.identity)
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }

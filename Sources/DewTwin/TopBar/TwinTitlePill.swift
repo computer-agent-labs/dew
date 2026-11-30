@@ -43,6 +43,9 @@ final class TwinTitlePill: NSView {
   /// The title's words' own width (`measuredTitle`'s without the label's insets), rounded up to the pixel as today's `Text`.
   private var measuredWords: CGFloat = 0
   private let titleGroup = NSView()
+  /// Where its words are, for E2E tests (`topbar.titleWords.<id>`, today's `Text`'s frame): a plain view over them, so the
+  /// label itself carries no probe that follows each new title's width.
+  private let wordsProbe = TwinAnchorHost()
   /// `DEW_TWIN_RENDER=public`: the title's words as SwiftUI draws them under `pressShrink`'s rest scale (
   /// `TwinRestScaledWords`), over the label, which keeps their size, their name and the words when they don't fit.
   private let restTitle = TwinRestScaledWords.enabled ? TwinRestScaledWords() : nil
@@ -283,6 +286,7 @@ final class TwinTitlePill: NSView {
     titleGroup.addSubview(breadcrumb)
     titleGroup.addSubview(favicon)
     titleGroup.addSubview(title)
+    titleGroup.addSubview(wordsProbe)
     if let restTitle { titleGroup.layer?.addSublayer(restTitle.layer) }
     hoverFill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(hoverFill)
@@ -918,7 +922,7 @@ final class TwinTitlePill: NSView {
       (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
       (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
       // Its words alone (today's `Text`'s frame), not the breadcrumb and favicon before them.
-      (title, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").titleWords.\(id)"]),
+      (wordsProbe, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").titleWords.\(id)"]),
       // The title's room ("Your buttons": it keeps `ButtonFit.titleMinimum` before buttons fold).
       (titleArea, ["\(prefix).titleArea"]),
     ]
@@ -1415,6 +1419,11 @@ final class TwinTitlePill: NSView {
     // truncation, a stroke after the favicon.
     let squeezedOut = now >= titleHeldUntil && wordsRoom < Self.ellipsisWidth
     if title.isHidden != (s.titleInThreadHeader || squeezedOut) { title.isHidden = s.titleInThreadHeader || squeezedOut }
+    if UIAnchors.underE2E {
+      let words = CGRect(x: shownCrumb + 19, y: label.minY, width: min(textWidth, wordsRoom), height: label.height)
+      if wordsProbe.frame != words { wordsProbe.frame = words }
+      if wordsProbe.isHidden != title.isHidden { wordsProbe.isHidden = title.isHidden }
+    }
     // The words as today's `Text` is drawn inside `pressShrink` at rest: its own layer, in the primary at the text's
     // opacity, scaled 0.9999 about the favicon-and-title stack's centre (measured: 0 px for three titles, light;
     // the group's 80 % stays the group's). Only a plain title shown whole, not held: else the label as before.

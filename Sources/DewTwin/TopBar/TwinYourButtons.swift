@@ -855,7 +855,9 @@ final class TwinButtonCluster: NSView {
   func wholeWidth(shown: [ButtonLayout.Item], overflow: Bool) -> CGFloat {
     let fold = ButtonFold(shown: shown, folded: [])
     let gap: CGFloat = place == .topBar ? 8 : 5
-    let buttons = place == .topBar ? width(fold, fullWidth, overflowWidth: 0, more: false) : widths(fold, proposal: .infinity, more: false).total
+    // With room for all, each its whole width (what `widths` with no limit comes to, without asking each button its
+    // ideal width: this is worked out for every way the side card's row can fold).
+    let buttons = width(fold, fullWidth, overflowWidth: 0, more: false)
     return buttons + (overflow ? Metrics.topBarButtonMaxWidth + (shown.isEmpty ? 0 : gap) : 0)
   }
 
