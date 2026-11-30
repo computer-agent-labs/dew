@@ -36,7 +36,7 @@ extension UISuites {
             let screen = try ctx.unwrap(window.screen ?? NSScreen.main, "screen")
             var frame = window.frame
             frame.size.width = max(frame.width, LayoutState.smallWindowWidthThreshold + 50)
-            frame.origin.x = min(frame.origin.x, screen.visibleFrame.maxX - frame.width)
+            frame.origin.x = max(screen.visibleFrame.minX, min(frame.origin.x, screen.visibleFrame.maxX - frame.width))
             window.setFrame(frame, display: true)
             if app.layout.leftPanelFloatingEnabled {
               await E2EInput.press(.leftArrow, modifiers: .command, in: window)

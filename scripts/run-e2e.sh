@@ -8,6 +8,8 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 #                   window-relaunch = four launches on one profile: a seed leaves two windows at known frames, then
 #                   three relaunches check they come back unmoved, the active one key, the shell laid out for its window
+#                   sidebar-relaunch = three launches on one profile: drag the sidebar to 255 pt and close the window,
+#                   collapse it and ⌘Q, then reopen it: the width comes back each time
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
