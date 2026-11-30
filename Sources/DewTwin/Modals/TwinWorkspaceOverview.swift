@@ -2190,7 +2190,7 @@ extension TwinWorkspaceOverview {
     required init?(coder: NSCoder) { fatalError() }
 
     override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
-      let changed = self.row?.isSubpage != row.isSubpage || self.row?.folderID != row.folderID || self.row?.isContext != row.isContext
+      let changed = self.row?.isSubpage != row.isSubpage || self.row?.folderID != row.folderID
         || self.row?.isSearchMatch != row.isSearchMatch
       self.row = row
       self.workspace = workspace
@@ -2248,7 +2248,7 @@ extension TwinWorkspaceOverview {
       // The title.
       title.attributedStringValue = NSAttributedString(string: looks.title, attributes: [
         .font: NSFont.systemFont(ofSize: 13),
-        .foregroundColor: row?.isContext == true ? NSColor.secondaryLabelColor : NSColor.labelColor.opacity(0.82),
+        .foregroundColor: NSColor.labelColor.opacity(0.82),
       ])
       let tx = x0 + size + 8
       TwinWorkspaceOverview.place(title, x: tx, midY: midY, maxWidth: max(0, right - 8 - tx))

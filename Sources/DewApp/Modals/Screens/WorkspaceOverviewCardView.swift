@@ -363,7 +363,7 @@ struct WorkspaceOverviewPageRow: View {
     Button { state.open(tab, matchesSearch: row.isSearchMatch) } label: {
      HStack(spacing: 8) {
       WorkspaceOverviewFavicon(tab: tab)
-      WorkspaceOverviewRowTitle(state: state, tab: tab, isContext: row.isContext)
+      WorkspaceOverviewRowTitle(state: state, tab: tab)
       Spacer(minLength: 0)
       if poppedOut {
         Image(systemName: "pip").font(.system(size: 11)).foregroundColor(.secondary)
@@ -529,14 +529,13 @@ private struct WorkspaceOverviewRowProbe: ViewModifier {
 private struct WorkspaceOverviewRowTitle: View {
   let state: WorkspaceOverviewState
   let tab: BrowserTab
-  let isContext: Bool
 
   var body: some View {
     let shown = WorkspaceOverview.title(of: tab)
     let title = Text(shown)
       .lineLimit(1)
       .truncationMode(.tail)
-      .foregroundColor(isContext ? .secondary : Color.primary.opacity(0.82))
+      .foregroundColor(Color.primary.opacity(0.82))
     if let id = tab.workspace?.id, state.drawFlag(id).pointed {
       title.dewToolTipReveal(tab.title ?? tab.urlString, shown: shown, font: .system(size: 13))
     } else {

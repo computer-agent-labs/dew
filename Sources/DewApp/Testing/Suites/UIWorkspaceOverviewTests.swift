@@ -375,12 +375,12 @@ extension UISuites {
         env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)beta"])
       }
 
-      // A subpage found: its page is over it to place it, but the subpage itself opens.
+      // A subpage found, its page not a match: the page isn't shown, and the subpage opens.
       await d.e2eSelectWorkspace(id: second.ws)
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)ki", in: w)
       let subpage = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
-      _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "its page, over it")
+      ctx.expect(E2EViewFrames.frame(page(first["\(tag)alpha"]), in: w) == nil, "its page, no match, isn't shown")
       await E2EInput.click(at: NSPoint(x: subpage.midX, y: subpage.midY), in: w)
       try await ctx.waitUntil("a click opens the matched subpage", timeout: 5) {
         env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)kid"])
@@ -570,6 +570,43 @@ extension UISuites {
       for event in CommandTrackSuites.keyEvents(.escape, in: w) { E2EInput.dispatch(event) }
       try await expectTheDimStaysGone(ctx, env, system, "Esc")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "nothing was gone to")
+    }
+
+    s.test("workspace overview: a search leaves out a page that doesn't match; its matching subpages show on their own, as top-level rows",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let scheme = app.colorScheme
+      ctx.onCleanup {
+        env.modals.dismiss()
+        app.colorScheme = scheme
+      }
+      // A page that doesn't match over two subpages that do, and a page that matches on its own (listed in the sidebar
+      // the other way up: the parent first).
+      let trip = try await ctx.workspace(d, "Weekend", tree: [("ctxpack", []), ("ctxparent", ["ctxa", "ctxb"])])
+      for (name, title) in [("ctxparent", "Weekend plans"), ("ctxa", "Trip notes: Lisbon"), ("ctxb", "Trip notes: Porto"),
+                            ("ctxpack", "Trip notes: packing list")] {
+        app.renameTab(try ctx.unwrap(UUID(uuidString: trip[name]), name), title: title)
+      }
+      let other = try await ctx.workspace(d, "Elsewhere", tree: [("ctxother", [])])
+      await d.e2eSelectWorkspace(id: other.ws)
+      app.colorScheme = .light
+      try await openOverview(ctx, env, w)
+      await E2EInput.type("trip notes", in: w)
+      for name in ["ctxa", "ctxb", "ctxpack"] { _ = try await shown(ctx, page(trip[name]), in: w, "match \(name)") }
+      ctx.expect(E2EViewFrames.frame(page(trip["ctxparent"]), in: w) == nil, "the page that doesn't match isn't shown")
+      let found = try ctx.unwrap(WorkspaceOverviewState.shown?.searchCards?.first { $0.id.uuidString == trip.ws }, "the card")
+      ctx.expect(found.rows.allSatisfy { !$0.isSubpage }, "its subpages are top-level rows",
+                 found.rows.map { "\($0.page.map { WorkspaceOverview.title(of: $0) } ?? $0.id) \($0.isSubpage ? "subpage" : "top")" }.joined(separator: ", "))
+      let porto = try ctx.unwrap(UUID(uuidString: trip["ctxb"]), "Porto")
+      await E2EInput.press(.downArrow, in: w)
+      ctx.expectEqual(WorkspaceOverviewState.shown?.highlightedPage, porto, "↓ goes from the first match to the next")
+      if let card = E2EViewFrames.frame(card(trip.ws), in: w) { ctx.log("card \(card)") }
+      _ = ctx.capture(w, "workspace-overview-search-subpages-light")
+      app.colorScheme = .dark
+      await ctx.sleep(0.6)
+      _ = ctx.capture(w, "workspace-overview-search-subpages-dark")
     }
 
     // A search narrows the matching cards, down to one, and they show in their places at once, not sliding there.

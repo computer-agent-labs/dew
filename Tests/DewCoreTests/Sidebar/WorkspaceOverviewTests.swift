@@ -33,13 +33,13 @@ final class WorkspaceOverviewTests: XCTestCase {
     WorkspaceOverview.card(for: workspace, current: library.currentWorkspace, query: query)
   }
 
-  /// A card's rows: "a" a page, "·a" a subpage, ">a" in a folder, "a?" kept only to place a match; "[F 2]" a folder and
-  /// its pages, "-D" a divider, "#side" a label.
+  /// A card's rows: "a" a page, "·a" a subpage, ">a" in a folder; "[F 2]" a folder and its pages, "-D" a divider,
+  /// "#side" a label.
   private func shown(_ card: WorkspaceOverview.Card?) -> [String] {
     (card?.rows ?? []).map { row in
       switch row.kind {
       case .page(let tab):
-        return (row.folderID != nil ? ">" : "") + (row.isSubpage ? "·" : "") + (tab.title ?? "") + (row.isContext ? "?" : "")
+        return (row.folderID != nil ? ">" : "") + (row.isSubpage ? "·" : "") + (tab.title ?? "")
       case .folder(let folder, let pages): return "[\(folder.name) \(pages)]"
       case .divider(let divider): return "-\(divider.name)"
       case .label(let section): return "#\(section.rawValue)"
@@ -133,8 +133,9 @@ final class WorkspaceOverviewTests: XCTestCase {
     c.setMembership(FolderMembership(folderID: folder.id, dividerID: folder.dividers[0].id))
     tab("Roadmap", in: work)
 
-    XCTAssertEqual(shown(card(home, query: "cafe")), ["Alpha?", "·Café menu"], "accents and case don't count; its page places it")
-    XCTAssertEqual(card(home, query: "cafe")?.matchingPages, [menu], "the context parent is not a search match")
+    XCTAssertEqual(shown(card(home, query: "cafe")), ["Café menu"],
+                   "accents and case don't count; its page, no match, isn't shown, and it stands on its own at the top level")
+    XCTAssertEqual(card(home, query: "cafe")?.matchingPages, [menu])
     XCTAssertEqual(shown(card(home, query: "alpha")), ["Alpha"], "a page without its subpages that don't match")
     XCTAssertEqual(shown(card(home, query: "gamma")), ["[F 2]", "-D", ">Gamma"], "under its folder and divider")
     XCTAssertEqual(shown(card(home, query: "beta")), ["[F 2]", ">Beta"])
@@ -147,6 +148,16 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(card(work, query: "work")?.matchingPages, [notes], "an actual page match still opens within a workspace-name match")
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "nothing here").count, 0)
     XCTAssertEqual(WorkspaceOverview.cards(in: library, current: home, query: "   ").count, 2, "blank is no search")
+
+    // Subpages nest one level: a matching subpage stays under its page when that matches too, and stands on its own
+    // otherwise, every one of them, looking like a top-level page.
+    let board = tab("Menu board", in: work); tab("Menu card", in: work, parent: board)
+    let plans = tab("Plans", in: work); tab("Menu Lisbon", in: work, parent: plans); tab("Menu Porto", in: work, parent: plans)
+    XCTAssertEqual(shown(card(work, query: "menu")), ["Menu board", "·Menu card", "Menu Lisbon", "Menu Porto"],
+                   "a matching page keeps its matching subpage under it; a page that doesn't match isn't shown")
+    XCTAssertEqual(shown(card(work, query: "plans")), ["Plans"], "a page that matches, without its subpages that don't")
+    XCTAssertEqual(shown(card(work)), ["Roadmap", "Work notes", "Menu board", "·Menu card", "Plans", "·Menu Lisbon", "·Menu Porto"],
+                   "with nothing typed, every page as the sidebar lists it")
   }
 
   // MARK: Where a page may go
