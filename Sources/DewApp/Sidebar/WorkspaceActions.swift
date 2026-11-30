@@ -158,7 +158,7 @@ final class WorkspaceActions: NSView {
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
     shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
     // Quick's broom is Organize (2026-11-16); Shared with me has none.
-    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app), !ws.isSharedWithMe {
       shown.showsBroom = true
       shown.tidying = tidy.tidying
       shown.organizes = ws.isQuick
@@ -327,6 +327,12 @@ final class WorkspaceActions: NSView {
     override var intrinsicContentSize: NSSize {
       // The text 7 pt in either side (`.padding(.horizontal, 7)`); a label's natural width carries 2 pt either side.
       kind == .clear ? NSSize(width: ceil(label.intrinsicContentSize.width) - 4 + 14, height: 22) : NSSize(width: 26, height: 22)
+    }
+
+    /// Dark ↔ light while hovered: the chip and Clear's words take that appearance's rule again.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
     }
 
     override func layout() {
