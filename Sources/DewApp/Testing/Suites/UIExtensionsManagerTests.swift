@@ -93,7 +93,7 @@ extension UISuites {
         let rows = Dictionary(grouping: tiles) { Int($0.minY.rounded()) }.values.map(\.count)
         ctx.log("zone \(zone), tiles \(tiles.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }), rows \(rows)")
         ctx.expectEqual(rows.max(), 3, "three tiles a row (zone \(Int(zone.width)) wide)")
-        ctx.expect(tiles.allSatisfy { $0.width >= ExtensionsManagerView.tileMinWidth - 1 && $0.width <= ExtensionsManagerView.tileMaxWidth + 1 },
+        ctx.expect(tiles.allSatisfy { $0.width >= ExtensionsManager.tileMinWidth - 1 && $0.width <= ExtensionsManager.tileMaxWidth + 1 },
                    "each tile about a third of the panel", "\(tiles.map(\.width))")
         for id in loaded {
           let tile = try ctx.unwrap(E2EViewFrames.frame("extension.tile.\(id)", in: w), "tile \(id)")
@@ -140,8 +140,8 @@ extension UISuites {
           let zone = try ctx.unwrap(E2EViewFrames.frame("extension.section.global", in: w), "Active everywhere")
           let (a, b) = try ctx.unwrap(tiles(), "the default tiles at \(label)")
           let first = try ctx.unwrap(row.first, "a grid tile")
-          let columns = ExtensionsManagerView.tileColumns(width: zone.width - 2)
-          let secondMinX = first.minX + first.width + ExtensionsManagerView.tileSpacing
+          let columns = ExtensionsManager.tileColumns(width: zone.width - 2)
+          let secondMinX = first.minX + first.width + ExtensionsManager.tileSpacing
           ctx.log("\(label): \(columns.count) columns; passwords \(a), ad blocker \(b), grid row \(row)")
           ctx.expect(abs(first.width - columns.width) < 0.5, "the grid's tiles its columns' width at \(label)", "\(first.width) vs \(columns.width)")
           ctx.expect(abs(a.minY - b.minY) < 2, "side by side at \(label)", "\(a) \(b)")

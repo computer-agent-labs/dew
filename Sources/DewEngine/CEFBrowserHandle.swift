@@ -140,9 +140,16 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     s.isCapturingCamera = core.isCapturingCamera
     s.isCapturingMicrophone = core.isCapturingMicrophone
     s.isCapturingScreen = core.isCapturingScreen
+    if core.screenShareID != 0, let kind = Self.screenShareKind(core.screenShareKind) {
+      s.screenShare = ScreenShareState(id: core.screenShareID, kind: kind,
+                                       sharedPage: kind == .page ? BrowserID(core.screenShareBrowser) : nil,
+                                       canSwitch: core.screenShareCanSwitch)
+    }
     s.contentMIMEType = core.contentMIMEType
     let auto = core.autoSize
     s.preferredContentSize = auto.width > 0 && auto.height > 0 ? auto : nil
+    s.runsWithoutDewSite = core.runsWithoutDewSite
+    s.runsWithoutDew = core.runsWithoutDewSite != nil
     return s
   }
 
@@ -150,6 +157,15 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   var addresses: BrowserAddresses {
     BrowserAddresses(url: EnginePages.appURL(BrowserTab.isInternal(core.url) ? core.documentURL : core.url), document: core.documentURL,
                      pending: core.pendingNavigationURL)
+  }
+
+  static func screenShareKind(_ raw: Int) -> ScreenShareKind? {
+    switch raw {
+    case 1: .page
+    case 2: .window
+    case 3: .screen
+    default: nil
+    }
   }
 
   private var topEdge: PageTopEdge? {
@@ -209,6 +225,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     }
   }
   func reload(ignoringCache: Bool) { core.reloadIgnoringCache(ignoringCache) }
+  func watchAsLoginPopup(openedFrom openerURL: URL) { core.watchAsLoginPopup(openedFrom: openerURL) }
   func retryFailedLoad() { core.retryFailedLoad() }
   func stopLoading() { core.stopLoading() }
 
@@ -281,6 +298,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func evaluateJavaScript(_ script: String, userGesture: Bool) async throws -> String? {
+    if refusesAppScripts { throw EngineError.javaScript(DeveloperMode.refusedWithoutDew) }
     let (json, error): (String?, String?) = await withCheckedContinuation { c in
       core.evaluateJavaScript(script, userGesture: userGesture) { j, e in c.resume(returning: (j, e)) }
     }
@@ -290,7 +308,49 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
 
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int {
-    core.executeJavaScript(script, inFramesMatching: { match($0) })
+    if refusesAppScripts { return 0 }
+    return core.executeJavaScript(script, inFramesMatching: { match($0) })
+  }
+
+  // MARK: Developer mode: no app scripts in a page without Dew
+
+  /// The page runs without Dew and the call isn't developer mode's own (`DeveloperMode.bypassesNoDewGate`): the app's
+  /// script calls are refused (page tweaks, Hindsight's read, an agent's snapshot, the notification filter…), as the
+  /// renderer helper leaves out Dew's page scripts.
+  private var refusesAppScripts: Bool { (core.runsWithoutDewSite != nil || noDewPressedOn) && !DeveloperMode.bypassesNoDewGate }
+  /// The last press of "Run this page without Dew" was on: refused from the press, before its new-document scripts
+  /// are out and the site is set, so nothing registered meanwhile stays in.
+  private var noDewPressedOn = false
+  /// Presses run one at a time, the last one deciding (`noDewPress` counts them).
+  private var noDewToggle: Task<Void, Never>?
+  private var noDewPress = 0
+  /// A press is still being carried out (its scripts going out or back, its site not set yet).
+  private var noDewSettling = false
+  /// Protocol methods that run script in the page (or make a world for it).
+  static let scriptMethods: Set<String> = ["Runtime.evaluate", "Runtime.callFunctionOn", "Runtime.compileScript", "Runtime.runScript",
+                                           "Page.createIsolatedWorld", "Page.addScriptToEvaluateOnNewDocument"]
+  /// Scripts the app registered for the page's new documents (`Page.addScriptToEvaluateOnNewDocument`), by the identifier
+  /// it was given: their parameters, and the engine's identifier of now (nil while the page runs without Dew, when
+  /// they're taken out; put back with a new one after, and the app's removals are translated).
+  private var newDocumentScripts: [String: (params: [String: any Sendable], current: String?)] = [:]
+
+  /// Takes the app's new-document scripts out for the visit, or puts them back.
+  private func setNewDocumentScriptsSuspended(_ suspended: Bool) async {
+    for (original, entry) in newDocumentScripts {
+      if suspended, let current = entry.current {
+        _ = try? await rawDevToolsMethod("Page.removeScriptToEvaluateOnNewDocument", params: ["identifier": current])
+        newDocumentScripts[original]?.current = nil
+      } else if !suspended, entry.current == nil,
+                let json = try? await rawDevToolsMethod("Page.addScriptToEvaluateOnNewDocument", params: entry.params),
+                let id = ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any])?["identifier"] as? String {
+        if newDocumentScripts[original] != nil {
+          newDocumentScripts[original]?.current = id
+        } else {
+          // The app removed it while it was being put back: the new one goes too.
+          _ = try? await rawDevToolsMethod("Page.removeScriptToEvaluateOnNewDocument", params: ["identifier": id])
+        }
+      }
+    }
   }
 
   func sampleLanguageText() async -> String? {
@@ -307,6 +367,26 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
+    if refusesAppScripts, Self.scriptMethods.contains(method) { throw EngineError.failed("\(method): \(DeveloperMode.refusedWithoutDew)") }
+    switch method {
+    case "Page.addScriptToEvaluateOnNewDocument":
+      let json = try await rawDevToolsMethod(method, params: params)
+      if let id = ((try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any])?["identifier"] as? String {
+        newDocumentScripts[id] = (params, id)
+      }
+      return json
+    case "Page.removeScriptToEvaluateOnNewDocument":
+      guard let id = params["identifier"] as? String, let entry = newDocumentScripts.removeValue(forKey: id) else { break }
+      // Taken out for a visit without Dew: nothing to remove; put back under another identifier: that one.
+      guard let current = entry.current else { return "{}" }
+      return try await rawDevToolsMethod(method, params: ["identifier": current])
+    default:
+      break
+    }
+    return try await rawDevToolsMethod(method, params: params)
+  }
+
+  private func rawDevToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String {
     let paramsJSON = params.isEmpty ? nil
       : (try? JSONSerialization.data(withJSONObject: params)).flatMap { String(data: $0, encoding: .utf8) }
     let (json, error): (String?, String?) = await withCheckedContinuation { c in
@@ -359,15 +439,48 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func showDevTools() { core.showDevTools() }
+
+  /// Developer mode: on for the page's site of now (the app's registrable domain), off with nil; the page reloads.
+  var runsWithoutDewPressed: Bool { core.runsWithoutDewSite != nil || noDewPressedOn }
+
+  func setRunsWithoutDew(_ on: Bool) {
+    CEFBrowserEngine.installSiteOfHost()
+    var site: String?
+    if on {
+      guard let host = (core.documentURL ?? core.url)?.host(), !host.isEmpty else { return }
+      site = DeveloperMode.site(of: host)
+    }
+    noDewPress += 1
+    let press = noDewPress
+    noDewPressedOn = on
+    let previous = noDewToggle
+    // One press at a time, after the one before; a later press makes this one do nothing (on then off quickly ends off).
+    noDewSettling = true
+    noDewToggle = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self, self.noDewPress == press else { return }
+      defer { if self.noDewPress == press { self.noDewSettling = false } }  // a later press settles itself
+      // On: the app's new-document scripts out first, so the reload's documents start without them. Off: back first,
+      // while the page still refuses the app's other calls.
+      await self.setNewDocumentScriptsSuspended(on)
+      guard self.noDewPress == press else { return }
+      self.core.setRunsWithoutDewSite(site)
+    }
+  }
+
   func printPage() { core.printPage() }
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
   func exitPictureInPicture() { core.exitPictureInPicture() }
+  func stopScreenShare() { core.stopScreenShare() }
+  func shareInstead(_ page: BrowserID) { core.shareInsteadBrowser(page.rawValue) }
   func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }
 
   func captureSnapshot() async -> NSImage? {
     await withCheckedContinuation { c in core.captureSnapshot { c.resume(returning: $0) } }
   }
+
+  var unparentedOpener: (any BrowserHandle)? { core.unparentedOpener.flatMap { engine?.handle(for: $0) } }
 
   var lastPicture: PagePicture? {
     guard let data = core.lastPictureData, let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -432,6 +545,21 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func browser(_ browser: DewBrowser, didChangeState fields: DewStateFields) {
+    // The visit without Dew ended by going to another site (no press under way): the app's calls are let through again
+    // and its new-document scripts come back.
+    if fields.contains(.developer), core.runsWithoutDewSite == nil, !noDewSettling {
+      noDewPressedOn = false
+      if newDocumentScripts.values.contains(where: { $0.current == nil }) {
+        // In line with the presses: one that comes meanwhile runs after it (and takes them out again for its visit).
+        let press = noDewPress
+        let previous = noDewToggle
+        noDewToggle = Task { @MainActor [weak self] in
+          await previous?.value
+          guard let self, self.noDewPress == press, self.core.runsWithoutDewSite == nil else { return }
+          await self.setNewDocumentScriptsSuspended(false)
+        }
+      }
+    }
     // A failed main-frame load puts an error page in the document's place (CEF reports no commit for it).
     if fields.contains(.loading), core.loadFailureCount != seenLoadFailures {
       seenLoadFailures = core.loadFailureCount
@@ -516,7 +644,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, requestsPermission request: DewPermissionRequest) {
     // No delegate (a spare handle, an old one after an engine swap): Dew's own no, uncounted (`dismissUnseen`).
     guard let delegate else { request.dismissUnseen(); return }
-    delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request))
+    delegate.browser(self, requestsPermission: CEFPermissionRequest(core: request, pageURL: browser.url))
   }
 
   @objc(browser:requestsDeviceChooser:)
@@ -529,6 +657,16 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func browser(_ browser: DewBrowser, requestsPasskey request: DewPasskeyRequest) {
     guard let delegate else { request.performAction(0, index: 0); return }
     delegate.browser(self, requestsPasskey: CEFPasskeyRequest(core: request))
+  }
+
+  @objc(browser:storageAccessRefusedForSite:onSite:reason:)
+  func browser(_ browser: DewBrowser, storageAccessRefusedForSite site: String, onSite topLevelSite: String, reason: Int) {
+    delegate?.browser(self, storageAccessRefusedFor: site, on: topLevelSite, reason: StorageAccessRefusal(rawValue: reason) ?? .other)
+  }
+
+  @objc(browser:storageAccessGrantedToSite:onSite:)
+  func browser(_ browser: DewBrowser, storageAccessGrantedToSite site: String, onSite topLevelSite: String) {
+    delegate?.browser(self, storageAccessGrantedTo: site, on: topLevelSite)
   }
 
   @objc(browser:asksSiteQuestion:)
@@ -547,6 +685,14 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
     case .fileChooser: delegate.browser(self, requestsFileChooser: CEFFileChooserRequest(core: request))
     case .externalProtocol: delegate.browser(self, requestsExternalProtocol: CEFExternalProtocolRequest(core: request))
     case .mediaCapture:
+      // getUserMedia's "desktop" source (`chromeMediaSource: 'desktop'`, an extension's desktopCapture id) with the screen
+      // share picker on (patch 0053): every screen capture goes through what macOS's picker gives, which such a request
+      // never opens, so its capture can't start. Refused now, before any card or System Settings guide.
+      if request.displayHints == nil, !request.mediaKinds.isDisjoint(with: [.screenVideo, .screenAudio]),
+         DewEngineCore.screenSharePickerSupported() {
+        request.respondMediaAllowed([], remember: false)
+        return
+      }
       let capture = CEFMediaCaptureRequest(core: request)
       // Hidden preloaded / loaded-ahead pages must never silently activate a previously preapproved camera or mic.
       if delegate.browserSuppressesPreapprovedMedia(self) {

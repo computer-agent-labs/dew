@@ -33,6 +33,9 @@ final class NeedsYou {
     /// A T3 Code thread waiting for the person, in a Dew Agent chat that watches it: answered in T3 Code, so
     /// Open T3 only.
     case t3Box
+    /// A site's question asked while its page showed nowhere (`PageCards.unseenQuestions`): the page named, what it asks,
+    /// and Go to it only; its own card over the page answers it.
+    case waitingPage
   }
 
   /// One card.
@@ -160,7 +163,7 @@ final class NeedsYou {
   /// Each window's card frames, in its window's top-left coordinates (`dew ui` input landing there is refused).
   @ObservationIgnored var cardFrames: [Host: [CGRect]] = [:]
 
-  /// Cards from outside the app's own asks: only the look renderer's stand-ins (E2E, `ui/needs-you look`), set by
+  /// Cards from outside the app's own asks: only the look renderer's stand-ins (E2E, the `needs-you-look` suite), set by
   /// `Testing` and cleared after it. Nil in use: no stand-in lives here.
   var testingSource: (any NeedsYouCardSource)?
 
@@ -207,9 +210,10 @@ final class NeedsYou {
   // MARK: Which window
 
   /// The key browser window (a main window or a mini-window), else the frontmost on-screen main window, while Dew is
-  /// active; never one showing the sign-in card or setup.
+  /// active (`PanelKeyboard.appIsActive`: a background test run counts as in front); never one showing the sign-in card
+  /// or setup.
   func pickHost() -> Host? {
-    guard NSApp != nil, NSApp.isActive, !NSApp.isHidden, let services, let windows = services.windows else { return nil }
+    guard NSApp != nil, PanelKeyboard.appIsActive, !NSApp.isHidden, let services, let windows = services.windows else { return nil }
     func eligible(_ app: AppState) -> Bool {
       !app.isClosed && !app.requiresSignIn && app.onboarding == nil && Self.isOnScreen(app, in: windows)
     }
@@ -252,7 +256,7 @@ final class NeedsYou {
     case .window:
       guard let app = window(of: host) else { return true }
       if app.requiresSignIn || app.onboarding != nil || app.showsWelcomeCard { return true }
-      if app.modals.current != nil { return true }
+      if app.cards.anyShownInWindow { return true }
       if let commands = app.commandSystem, CommandModalLayer.showsContent(commands.env.modals) { return true }
       return false
     case .miniWindow(let tabID):
@@ -314,7 +318,47 @@ final class NeedsYou {
     asks += AppExtras.needsYouAgents?.liveAsks(self, app: app, services: services, seen: seen) ?? []
     // An agent's question on a page (`dew ask-human`, Dew Agent's notice).
     asks += pageAsks(app: app, services: services, seen: seen)
+    // A site's question asked while its page showed nowhere, as main's corner
+    // card named its page: the page and what it asks. Go to it shows the page, whose own card answers it.
+    for (tabID, modal) in PageCards.unseenQuestions() {
+      guard let tab = services.library.tab(withID: tabID) else { continue }
+      // A private page's is shown only in its own window (one showing its private workspace), as its question stayed
+      // there on main: never its title, address or asking site in another window's corner. Elsewhere it just waits on
+      // its page's card.
+      if tab.isPrivatePage, host.flatMap(window(of:))?.currentWorkspace !== tab.workspace { continue }
+      let id = Self.waitingPageID(modal.id)
+      // The page as its sidebar row draws it (`drawnRowTitle`: drawn here only, never sent off the Mac).
+      asks.append((Entry(id: id, kind: .waitingPage, created: seen(id), agent: tab.drawnRowTitle,
+                         need: "\(Self.asker(modal, tab: tab)) wants \(Self.wants(modal))", site: tab.url, tabID: tabID),
+                   Reach(isOnScreen: { false }, goTo: { [weak self] in self?.showPage(tab) })))
+    }
     return asks
+  }
+
+  static func waitingPageID(_ modalID: String) -> String { "waiting.\(modalID)" }
+
+  /// What a site's question asks, after "wants" ("your location", "to open Mail").
+  private static func wants(_ modal: ModalPresenter.Modal) -> String {
+    if case .externalProtocol(let request) = modal {
+      return "to open \(PromptCopy.appName(at: NSWorkspace.shared.urlForApplication(toOpen: request.url)) ?? "another app")"
+    }
+    return modal.promptWants ?? "to ask you something"
+  }
+
+  /// A waiting page question's Go to it: its page in front, where its own card answers it (its mini-window, else a
+  /// window's pane, its workspace shown).
+  private func showPage(_ tab: BrowserTab) {
+    guard let services else { return }
+    if let mini = services.miniWindows.window(for: tab.id) {
+      if mini.isMiniaturized { mini.deminiaturize(nil) }
+      mini.makeKeyAndOrderFront(nil)
+    } else {
+      services.windows?.showActiveWindow()
+      services.actions.goToTab(tab)
+      services.windows?.active?.refreshDisplayedTabs()
+    }
+    NSApp.activate()
+    refreshSoon()
   }
 
   /// The outside agent's Dew ask a card answers in place, while it's still open in its chat.
@@ -476,11 +520,11 @@ final class NeedsYou {
     }
   }
 
-  /// Every presenter a page question can be in now: the held one, each window's, each mini-window's.
+  /// Every presenter a page question can be in now: the held one, each window's, each mini-window's, each page's own.
   private var presenters: [ModalPresenter] {
     guard let services else { return [held] }
     let windows = services.windows?.open.filter { !$0.isClosed }.map(\.modals) ?? []
-    return [held] + windows + services.miniWindows.tabs.compactMap { services.miniWindows.modals(for: $0.id) }
+    return [held] + windows + services.miniWindows.tabs.compactMap { services.miniWindows.modals(for: $0.id) } + PageCards.allPresenters
   }
 
   /// The questions a held question's page asked, in whichever presenter they are now (`automatic`: Dew's own ending).
@@ -543,20 +587,21 @@ final class NeedsYou {
   /// A held question is a card in `held` only (Go to it works by its id: a notification's click).
   func goToHeld(id modalID: String) { goToHeld(modalID) }
 
-  /// The window a page shows in, on screen, and its questions: its mini-window, else a window's pane.
+  /// The page's own cards (`PageCards`) when it shows on screen: in its mini-window, else in a window's pane.
   private func shownPresenter(of tab: BrowserTab) -> ModalPresenter? {
     guard let services else { return nil }
     if let mini = services.miniWindows.window(for: tab.id) {
-      return Self.isOnScreen(mini) ? services.miniWindows.modals(for: tab.id) : nil
+      return Self.isOnScreen(mini) ? PageCards.presenter(for: tab.id) : nil
     }
     guard let windows = services.windows else { return nil }
-    return windows.open.first { window in
+    let shown = windows.open.contains { window in
       !window.isClosed && !window.requiresSignIn && (window.displayedPrimaryTab === tab || window.displayedSecondaryTab === tab)
         && Self.isOnScreen(window, in: windows)
-    }?.modals
+    }
+    return shown ? PageCards.presenter(for: tab.id) : nil
   }
 
-  /// Held questions whose page is on screen now go into that window as its page's card, at its top right.
+  /// Held questions whose page is on screen now become that page's card, over the page (`PageCards`).
   private func reveal() {
     for modal in held.all {
       guard let info = heldInfo[modal.id], let tab = heldTab(info), let presenter = shownPresenter(of: tab) else { continue }
@@ -574,6 +619,14 @@ final class NeedsYou {
       guard let tabID = presenter.asker(of: modal), tabIDs.contains(tabID), let tab = services.library.tab(withID: tabID),
             let job = jobs.runningJobID(of: tab, services: services) else { continue }
       moveToHeld(modal, tab: tab, job: job, from: presenter)
+    }
+  }
+
+  /// The pages `tabIDs` left the screen (another page or workspace shown, the close light): their own cards stay with
+  /// them (`PageCards`), but a running job's page's held kinds go back to the list unanswered.
+  func holdQuestions(ofPages tabIDs: Set<UUID>) {
+    for tabID in tabIDs {
+      if let list = PageCards.existingPresenter(for: tabID) { holdQuestions(of: [tabID], from: list) }
     }
   }
 

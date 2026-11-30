@@ -51,7 +51,14 @@ public protocol PasswordStore: Sendable {
   func password(host: String, username: String) throws -> String?
   /// Adds or replaces the login for (host, username).
   func save(host: String, username: String, password: String, label: String) throws
+  /// Deletes the login, and its one-time code with it.
   func delete(host: String, username: String) throws
+  /// The login's authenticator seed (`OneTimeCodeSeed`), read only when Dew fills or shows a code; nil when it has none.
+  func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed?
+  /// Keeps `seed` beside the login (nil takes it away). Saving or replacing the login's password leaves it as it is.
+  func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws
+  /// The logins that have a one-time code, by `SavedCredential.id` (no seed is read).
+  func loginsWithOneTimeCodes() throws -> Set<String>
   /// Whether a save can land now. False while logins are each account's own and no account owns the open data (signed
   /// out): Dew doesn't ask "Save password?" for a save that would fail.
   var canSave: Bool { get }
@@ -59,6 +66,29 @@ public protocol PasswordStore: Sendable {
 
 public extension PasswordStore {
   var canSave: Bool { true }
+
+  /// Stores without one-time codes (the iOS app's own wrappers) keep none.
+  func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? { nil }
+  func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {}
+  func loginsWithOneTimeCodes() throws -> Set<String> { [] }
+
+  /// Sync passwords with iCloud: every login is saved again, which re-adds
+  /// it with the store's current synchronizable flag (turn sync on first), its one-time code too. Returns how many were
+  /// moved.
+  @discardableResult
+  func resaveAll() throws -> Int {
+    var moved = 0
+    let withCodes = (try? loginsWithOneTimeCodes()) ?? []
+    for credential in try credentials() {
+      guard let password = try password(host: credential.host, username: credential.username) else { continue }
+      try save(host: credential.host, username: credential.username, password: password, label: credential.label)
+      if withCodes.contains(credential.id), let seed = try? oneTimeCode(host: credential.host, username: credential.username) {
+        try saveOneTimeCode(seed, host: credential.host, username: credential.username)
+      }
+      moved += 1
+    }
+    return moved
+  }
 
   /// Old `saveToKeychain` semantics with validation: host normalised, username / password required.
   func upsert(host rawHost: String, username: String, password: String, label: String = "") throws {
@@ -69,13 +99,16 @@ public extension PasswordStore {
   }
 
   /// Edits a login, moving it when the host or username changed. The new item
-  /// is saved before the old one goes, so a save the Keychain refuses loses nothing.
+  /// is saved before the old one goes, so a save the Keychain refuses loses nothing. Its one-time code moves with it.
   func replace(_ original: SavedCredential?, host: String, username: String, password: String, label: String) throws {
     guard let normalized = SiteMatching.normalizedHost(host) else { throw PasswordStoreError.invalidHost }
     guard !username.isEmpty else { throw PasswordStoreError.missingUsername }
     guard !password.isEmpty else { throw PasswordStoreError.missingPassword }
     try save(host: normalized, username: username, password: password, label: label)
     if let original, original.host != normalized || original.username != username {
+      if let seed = try oneTimeCode(host: original.host, username: original.username) {
+        try saveOneTimeCode(seed, host: normalized, username: username)
+      }
       try delete(host: original.host, username: original.username)
     }
   }
@@ -85,6 +118,7 @@ public extension PasswordStore {
 public final class InMemoryPasswordStore: PasswordStore, @unchecked Sendable {
   private let lock = NSLock()
   private var items: [String: (credential: SavedCredential, password: String)] = [:]
+  private var codes: [String: OneTimeCodeSeed] = [:]
 
   public init(_ seed: [(SavedCredential, String)] = []) {
     for (credential, password) in seed { items[credential.id] = (credential, password) }
@@ -104,6 +138,23 @@ public final class InMemoryPasswordStore: PasswordStore, @unchecked Sendable {
   }
 
   public func delete(host: String, username: String) throws {
-    _ = lock.withLock { items.removeValue(forKey: SavedCredential(host: host, username: username).id) }
+    let id = SavedCredential(host: host, username: username).id
+    lock.withLock {
+      items.removeValue(forKey: id)
+      codes.removeValue(forKey: id)
+    }
+  }
+
+  public func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? {
+    lock.withLock { codes[SavedCredential(host: host, username: username).id] }
+  }
+
+  public func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {
+    let id = SavedCredential(host: host, username: username).id
+    lock.withLock { codes[id] = seed }
+  }
+
+  public func loginsWithOneTimeCodes() throws -> Set<String> {
+    lock.withLock { Set(codes.keys) }
   }
 }

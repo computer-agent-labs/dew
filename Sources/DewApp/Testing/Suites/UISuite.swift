@@ -369,6 +369,27 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.loadFixture(b, "/popup/links.html")
         let href = try await ctx.js(b, "document.getElementById('broken-host').getAttribute('href')").string ?? ""
         ctx.expect(href.hasSuffix("%5C/popup/child.html?via=broken"), "the page wrote the broken address", href)
+        // Verify capture-time repair runs BEFORE the page's own click handler so handlers calling preventDefault() and
+        // reading a.href (SPA routers, window.open) also see the repaired address, then restore the broken href and
+        // verify default navigation opens the site.
+        _ = try await ctx.js(b, """
+          (function () {
+            var a = document.getElementById('broken-host');
+            var orig = a.getAttribute('href');
+            window.__dewPreventedHref = null;
+            a.addEventListener('click', function onFirst(e) {
+              e.preventDefault();
+              window.__dewPreventedHref = a.href;
+              a.removeEventListener('click', onFirst);
+              a.setAttribute('href', orig);
+            });
+            a.click();
+            return true;
+          })()
+          """)
+        let handlerHref = try await ctx.js(b, "window.__dewPreventedHref || ''").string ?? ""
+        ctx.expect(!handlerHref.contains("%5C") && handlerHref.hasSuffix("/popup/child.html?via=broken"),
+                   "page click handler calling preventDefault() sees repaired a.href", handlerHref)
         // The click as the page should get it: the window in front and the page's own mousedown recorded, so a click
         // that never reached the page (one run in 27 on a test Mac: no navigation, the fixture page still on
         // screen) is told apart from a link that doesn't open. Only a click the page never saw is tried again, once,
@@ -1027,6 +1048,9 @@ final class UISuites: E2ESuiteProvider {
       addDevServerTests(s)
       addLocalPageErrorTests(s)
 
+      // MARK: The title pill's hover follows a quick pointer (UITitlePillHoverTests.swift)
+      addTitlePillHoverTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
@@ -1037,6 +1061,7 @@ final class UISuites: E2ESuiteProvider {
       addSidebarClassicSwitchTests(s)
       // MARK: A workspace switch gives the rows in view their new rows in place (UISidebarSwitchRowsTests.swift)
       addSidebarSwitchRowsTests(s)
+      addSidebarListGeometryTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
       // MARK: A page row's pill is a tap button: same look, same clicks (UISidebarRowLookTests.swift)
@@ -1092,6 +1117,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: AppleScript, as launchers drive it (UIAppleScriptTests.swift)
       addAppleScriptTests(s)
 
+      // Developer mode's switch, menu, command-bar section and tools (UIDeveloperModeTests.swift)
+      addDeveloperModeTests(s)
+
       // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
 
@@ -1108,6 +1136,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: "Open subpage?" in a mini-window (UIMiniWindowSubpageTests.swift)
       addMiniWindowSubpageTests(s)
+
+      // MARK: A click on a modal's card keeps it; only a click beside it is a click out (UIModalClickInsideTests.swift)
+      addModalClickInsideTests(s)
 
       // MARK: Mini-window: "Open in" for links from other apps; every way out returns the page (UIMiniWindowReturnTests.swift)
       addMiniWindowReturnTests(s)
@@ -1127,6 +1158,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Mini-window: what its page asks shows there, not in the main window (UIMiniWindowPromptTests.swift)
       addMiniWindowPromptTests(s)
+      addPageCardsTests(s)
 
       // MARK: Mini-window: extensions see its page as the active tab (UIMiniWindowExtensionTests.swift)
       addMiniWindowExtensionTests(s)
@@ -1134,16 +1166,14 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A site's device chooser is Dew's own (UISiteDeviceTests.swift, patch 0018)
       addSiteDeviceTests(s)
       addSiteDeviceMoveTests(s)
-      addCornerCardTests(s)
+      addPageQuestionCardTests(s)
+      s.addTests(at: "needsYou")
 
       // MARK: A site's passkey with a phone or a security key is Dew's own card (UIPasskeyTests.swift, patch 0029)
       addPasskeyTests(s)
 
       // MARK: Mini-window: closed with a header tooltip up, nothing is left behind (UIMiniWindowLeftoverTests.swift)
       addMiniWindowLeftoverTests(s)
-
-      // MARK: Mini-window: the "Open in" ⌄ list opens and closes smoothly (UIMiniWindowDropdownPerfTests.swift)
-      addMiniWindowDropdownPerfTests(s)
 
       // MARK: Mini-window: the ⌄ list starts fresh each time and ⌄ again closes it (UIMiniWindowWorkspaceListTests.swift)
       addMiniWindowWorkspaceListTests(s)
@@ -1189,6 +1219,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page's sign-in and prompt() cards take the keys from the page (UIPromptFocusTests.swift)
       addPromptFocusTests(s)
       addKeyboardHomeTests(s)
+      addLeavePageFieldTests(s)
+      addScreenSharePickerTests(s)
 
       // MARK: The error card goes when Chromium's own retry loads the page (UIErrorCardTests.swift)
       addErrorCardTests(s)
@@ -1294,8 +1326,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
       addPaletteEqualUpdatesTests(s)
 
-      // MARK: The twin's labels keep their size, and showing a page wakes only two rows (UIRowWakeTests+Twin.swift; none
-      // in today's app, UIRowWakeTests+SwiftUI.swift)
+      // MARK: Labels keep their size, and showing a page wakes only two rows (UIRowWakeTests.swift)
       addRowWakeTests(s)
 
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
@@ -1310,10 +1341,15 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
 
+      // MARK: The sidebar on the right, the left one's mirror image (UIRightSidebarTests.swift)
+      addRightSidebarTests(s)
+
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)
       // MARK: A pop-up popped out from a Side page is a Side subpage (UISidePopupPopOutTests.swift)
       addSidePopupPopOutTests(s)
+      // MARK: A pop-up's card shows in place; its action bar slides in (UIPopupCardTests.swift)
+      addPopupCardTests(s)
 
       // MARK: A workspace switch hides the page left behind after the window's commit (UISwitchTurnTests.swift)
       addSwitchTurnTests(s)
@@ -1339,6 +1375,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+      // MARK: FedCM: Chromium's bubble, the IdP's pop-up card, Sign-in prompts (UIFedCMTests.swift)
+      addFedCMTests(s)
 
       // MARK: Settings › General › Theme's pictures as stills (UISettingsLookPictureTests.swift)
       addSettingsLookPictureTests(s)
@@ -1356,7 +1394,7 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The Workspaces sheet: every workspace's pages; go to one, drag one to another workspace (UIWorkspaceOverviewTests.swift)
       addWorkspaceOverviewTests(s)
       // MARK: Dew's own workspaces' glyphs, rest and hovered (UISpecialWorkspaceIconsTests.swift)
-      addSpecialWorkspaceIconTests(s)
+      addAgentsTitleGlyphTest(s)
       // MARK: Extensions reach every profile's workspaces (UIExtensionProfileTests.swift)
       addExtensionProfileTests(s)
       // MARK: Installing: the Web Store prompt left unanswered, unpacked folders (UIExtensionInstallTests.swift)

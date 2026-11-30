@@ -6,11 +6,13 @@ Dew tells the Dew team which features are used, so we know what to build and wha
 
 ## Turning it off
 
-Settings › General › **Share usage stats**. It is on by default. Off, nothing more is queued. What was already
-collected when you turn it off on this Mac is sent, followed by one last event (`analytics_turned_off`), so the
-turn-off is linked to your earlier events; a quit before it goes sends it at the next launch. The switch goes with your
-account: with sync on, it follows you to your other Macs, where what waits is dropped instead, and so is what waits on
-a Mac whose switch was turned off while Dew was closed.
+Settings › General › **Share usage stats**, or its tick on Setup's default browser step, where **See what's shared**
+shows the same switch over a short list of what goes and what never does (`AnalyticsDisclosure`, which a test keeps in
+step with the events below). It is on by default. Off, nothing more is queued. What was already collected when you
+turn it off on this Mac is sent, followed by one last event (`analytics_turned_off`), so the turn-off is linked to your
+earlier events; a quit before it goes sends it at the next launch. The switch goes with your account: with sync on, it
+follows you to your other Macs, where what waits is dropped instead, and so is what waits on a Mac whose switch was
+turned off while Dew was closed.
 
 ## Never sent
 
@@ -18,8 +20,9 @@ a Mac whose switch was turned off while Dew was closed.
 - What you type: searches, Lazy Search text, what you ask Dew and what it answers.
 - Names you gave things: workspaces, folders, pages, your own commands (they are counted as "custom").
 - Which extensions you have (only how many), and where a password or a card was saved or filled (only that one was).
-- Anything from a private workspace, apart from the app's own life (a launch, a day of use). What counts is the
-  workspace in front and, for a download, also the page it came from.
+- What you do in a private workspace. What still goes while one is in front: the app's own life (a launch, an update,
+  a day of use), setup, signing in and out, imports, reports, Settings switches, a new workspace, an agent's day and
+  turning this off. What counts is the workspace in front and, for a download, also the page it came from.
 
 ## Who sends
 
@@ -35,6 +38,8 @@ copy, to try events out.
 - Signed in: your Dew account's id, with the account's email and name, so the team knows whose usage it is.
 - Signed out: a random id made on this Mac. At sign-in its events join your account (PostHog's `$identify`). After a
   sign-out the Mac gets a new one, so the next person isn't taken for you.
+- Either way, kept on the person with the day's snapshot: the Dew version and build, the macOS version and the Mac's
+  model (like `Mac15,3`).
 
 ## On every event
 

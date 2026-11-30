@@ -1,0 +1,897 @@
+diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components/autofill/content/renderer/autofill_agent.cc
+index ef5e2b0..f7a360e 100644
+--- a/components/autofill/content/renderer/autofill_agent.cc
++++ b/components/autofill/content/renderer/autofill_agent.cc
+@@ -414,9 +414,18 @@ AutofillAgent::Config CreateConfig(bool uses_platform_autofill) {
+ // turns narrow on; v1's switch turns on broad, as it always has.
+ namespace {
+ 
+-// 0 off, 1 broad (v1: any form, <input> or <select>), 2 narrow coalesced (v2/v3),
+-// 3 narrow coalesced + skip Chrome's own AutofillAgent extraction (v3 when Dew owns autofill).
++extern "C" bool dew_blink_current_element_is_form_v1();
++extern "C" bool dew_blink_queue_current_form_change_v1();
++extern "C" bool dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
++                                                       uint64_t token_lo);
++extern "C" bool dew_blink_frame_has_candidate_v1(uint64_t token_hi,
++                                                 uint64_t token_lo);
++
++// 0 off, 1 broad (v1: any form, <input> or <select>), 2 narrow coalesced Blink (v4),
++// 3 narrow coalesced Blink + skip Chrome's own AutofillAgent extraction (v4 when Dew owns autofill).
+ std::atomic<int> g_dew_form_signal_mode{0};
++using DewFormWakeCallback = void (*)(uint64_t token_hi, uint64_t token_lo);
++std::atomic<DewFormWakeCallback> g_dew_form_wake_cb{nullptr};
+ 
+ constexpr uint8_t kDewWakePending = 1;
+ constexpr uint8_t kDewFrameLatched = 2;
+@@ -505,6 +514,11 @@ void RunDewFormSignal(const blink::LocalFrameToken& token,
+   if (!frame || frame->IsProvisional()) {
+     return;
+   }
++  if (auto cb = g_dew_form_wake_cb.load(std::memory_order_acquire)) {
++    cb(token.value().GetHighForSerialization(),
++       token.value().GetLowForSerialization());
++    return;
++  }
+   frame->ExecuteScript(blink::WebScriptSource(WebString::FromAscii(
+       "(function(){var f=window.__dewFields;"
+       "if(f&&typeof f.engineWake==='function')f.engineWake();})();")));
+@@ -584,23 +598,7 @@ bool IsDewFormSignalControlType(blink::mojom::FormControlType type) {
+          type == kSelectMultiple;
+ }
+ 
+-// v2: an `autocomplete` value that names something: not empty, `on` or `off`.
+-bool DewHasAutocompleteToken(const WebFormControlElement& control) {
+-  static const base::NoDestructor<WebString> kAutocomplete(
+-      WebString::FromAscii("autocomplete"));
+-  const WebString value = control.GetAttribute(*kAutocomplete);
+-  if (value.IsEmpty()) {
+-    return false;
+-  }
+-  const std::string utf8 = value.Utf8();
+-  const std::string token =
+-      base::ToLowerASCII(base::TrimWhitespaceASCII(utf8, base::TRIM_ALL));
+-  return !token.empty() && token != "on" && token != "off";
+-}
+-
+-// v2, by type alone: 1 a field Dew's scripts fill (a select, a textarea, or an
+-// <input> that isn't hidden, a button, a box, a picker or a file), 0 never one,
+-// -1 a search box (a field only with an autocomplete token).
++// v4, by type alone: 1 a field Dew's scripts fill, 0 never one, -1 search box.
+ int DewFieldType(blink::mojom::FormControlType type) {
+   using enum blink::mojom::FormControlType;
+   switch (type) {
+@@ -622,94 +620,6 @@ int DewFieldType(blink::mojom::FormControlType type) {
+   }
+ }
+ 
+-bool DewMayBeField(const WebFormControlElement& control) {
+-  const int field = DewFieldType(control.FormControlTypeForAutofill());
+-  return field > 0 || (field < 0 && DewHasAutocompleteToken(control));
+-}
+-
+-bool DewFormHasField(const WebFormElement& form) {
+-  for (const WebFormControlElement& control : form.GetFormControlElements()) {
+-    if (DewMayBeField(control)) {
+-      return true;
+-    }
+-  }
+-  return false;
+-}
+-
+-// v2, per hook call in a frame not latched yet: G1 a password box added or
+-// re-associated; G2 a field re-associated (it joined a form), or a form added
+-// or re-associated holding a field; G3 a form-less field added with an
+-// autocomplete token. Removals and hides never. Decided on the type Blink
+-// passes first: a checkbox, a button or a hidden box never makes the
+-// WebElement.
+-[[maybe_unused]] bool IsDewFormSignalCandidate(
+-    WebFormRelatedChangeType change,
+-    std::optional<blink::mojom::FormControlType> type,
+-    base::FunctionRef<WebElement()> get_element) {
+-  if (change != WebFormRelatedChangeType::kAdd &&
+-      change != WebFormRelatedChangeType::kReassociate) {
+-    return false;
+-  }
+-  if (!type) {
+-    auto form = get_element().DynamicTo<WebFormElement>();
+-    return form && DewFormHasField(form);
+-  }
+-  if (*type == blink::mojom::FormControlType::kInputPassword) {
+-    return true;
+-  }
+-  const int field = DewFieldType(*type);
+-  if (!field) {
+-    return false;
+-  }
+-  if (field > 0 && change == WebFormRelatedChangeType::kReassociate) {
+-    return true;
+-  }
+-  auto control = get_element().DynamicTo<WebFormControlElement>();
+-  if (!control) {
+-    return false;
+-  }
+-  if (field < 0) {
+-    // A search box is a field only with a token, which also makes it G3.
+-    return DewHasAutocompleteToken(control);
+-  }
+-  // Blink sends kAdd only for a control with no form owner; one with an owner
+-  // counts as G2 all the same.
+-  return !control.Form().IsNull() || DewHasAutocompleteToken(control);
+-}
+-
+-// v2 at DOMContentLoaded, the same test over the whole document: a password
+-// box, a field in a form, or a form-less field with a token.
+-bool DewDocumentHasCandidate(const WebDocument& document) {
+-  if (document.IsNull()) {
+-    return false;
+-  }
+-  for (const WebElement& element : document.QuerySelectorAll(
+-           WebString::FromAscii("input,select,textarea"))) {
+-    auto control = element.DynamicTo<WebFormControlElement>();
+-    if (!control) {
+-      continue;
+-    }
+-    const int field = DewFieldType(control.FormControlTypeForAutofill());
+-    if (!field) {
+-      continue;
+-    }
+-    if (control.FormControlTypeForAutofill() ==
+-        blink::mojom::FormControlType::kInputPassword) {
+-      return true;
+-    }
+-    if (field < 0) {
+-      if (DewHasAutocompleteToken(control)) {
+-        return true;
+-      }
+-      continue;
+-    }
+-    if (!control.Form().IsNull() || DewHasAutocompleteToken(control)) {
+-      return true;
+-    }
+-  }
+-  return false;
+-}
+-
+ void ClearDewCandidateCheckPending(const blink::LocalFrameToken& token) {
+   DewFormSignalClearBits(token, kDewCheckPending);
+ }
+@@ -742,7 +652,9 @@ void RunDewCandidateCheck(const blink::LocalFrameToken& token,
+   if (!frame || frame->IsProvisional()) {
+     return;
+   }
+-  if (!DewDocumentHasCandidate(frame->GetDocument())) {
++  if (!dew_blink_drain_dirty_has_candidate_v1(
++          token.value().GetHighForSerialization(),
++          token.value().GetLowForSerialization())) {
+     return;
+   }
+   ++g_dew_form_signal_stats.candidates;
+@@ -758,6 +670,11 @@ void RunDewCandidateCheck(const blink::LocalFrameToken& token,
+     return;
+   }
+   ++g_dew_form_signal_stats.wakes;
++  if (auto cb = g_dew_form_wake_cb.load(std::memory_order_acquire)) {
++    cb(token.value().GetHighForSerialization(),
++       token.value().GetLowForSerialization());
++    return;
++  }
+   frame->ExecuteScript(blink::WebScriptSource(WebString::FromAscii(
+       "(function(){var f=window.__dewFields;"
+       "if(f&&typeof f.engineWake==='function')f.engineWake();})();")));
+@@ -825,6 +742,26 @@ dew_native_form_signal_v3(int mode) {
+   return 3;
+ }
+ 
++// Dew (patch 0051, 0026 v4): fast coalesced Blink candidate classifier
++// without QuerySelectorAll or single-field non-candidate <form> false latches.
++extern "C" __attribute__((visibility("default"))) int
++dew_native_form_signal_v4(int mode) {
++  g_dew_form_signal_mode.store(
++      mode == 1 || mode == 2 || mode == 3 ? mode : 0,
++      std::memory_order_relaxed);
++  return 4;
++}
++
++// Dew (patch 0051): optional C++ wake callback invoked from RunDewFormSignal
++// and RunDewCandidateCheck so Dew's renderer helper can lazily arm zero-JS
++// subframes without ExecuteScript.
++extern "C" __attribute__((visibility("default"))) int
++dew_set_form_wake_callback_v1(void (*cb)(uint64_t token_hi,
++                                         uint64_t token_lo)) {
++  g_dew_form_wake_cb.store(cb, std::memory_order_release);
++  return 1;
++}
++
+ // Dew (patch 0026 v2): this renderer's counters since it started:
+ // out[0] hook calls while on, out[1] candidates (narrow, frames not latched),
+ // out[2] wakes posted (DOMContentLoaded's included), out[3] latches (one per
+@@ -1092,14 +1029,16 @@ void AutofillAgent::DidDispatchDOMContentLoadedEvent() {
+   const int dew_mode = g_dew_form_signal_mode.load(std::memory_order_relaxed);
+   if (dew_mode >= 2 && !DewFormSignalLatched(unsafe_render_frame())) {
+     if (unsafe_render_frame() && unsafe_render_frame()->GetWebFrame()) {
+-      DewFormSignalClearBits(
+-          unsafe_render_frame()->GetWebFrame()->GetLocalFrameToken(),
+-          kDewCheckPending);
+-    }
+-    if (DewDocumentHasCandidate(GetDocument())) {
+-      ++g_dew_form_signal_stats.candidates;
+-      DewFormSignalLatch(unsafe_render_frame(), this);
+-      PostDewFormSignal(unsafe_render_frame(), this);
++      const blink::LocalFrameToken token =
++          unsafe_render_frame()->GetWebFrame()->GetLocalFrameToken();
++      DewFormSignalClearBits(token, kDewCheckPending);
++      if (dew_blink_frame_has_candidate_v1(
++              token.value().GetHighForSerialization(),
++              token.value().GetLowForSerialization())) {
++        ++g_dew_form_signal_stats.candidates;
++        DewFormSignalLatch(unsafe_render_frame(), this);
++        PostDewFormSignal(unsafe_render_frame(), this);
++      }
+     }
+   } else if (dew_mode != 0) {
+     PostDewFormSignal(unsafe_render_frame(), this);
+@@ -2600,33 +2539,24 @@ void AutofillAgent::DidChangeFormRelatedElementDynamically(
+       if (form_related_change == blink::WebFormRelatedChangeType::kAdd ||
+           form_related_change ==
+               blink::WebFormRelatedChangeType::kReassociate) {
+-        if (!form_control_type) {
+-          if (!(bits & kDewCheckPending)) {
+-            PostDewCandidateCheck(unsafe_render_frame(), this);
+-          }
+-        } else if (*form_control_type ==
+-                   blink::mojom::FormControlType::kInputPassword) {
++        if (form_control_type &&
++            *form_control_type ==
++                blink::mojom::FormControlType::kInputPassword) {
+           ++g_dew_form_signal_stats.candidates;
+           DewFormSignalLatch(unsafe_render_frame(), this);
+           PostDewFormSignal(unsafe_render_frame(), this);
+-        } else {
+-          const int field = DewFieldType(*form_control_type);
+-          if (field > 0 &&
+-              form_related_change ==
+-                  blink::WebFormRelatedChangeType::kReassociate) {
+-            ++g_dew_form_signal_stats.candidates;
+-            DewFormSignalLatch(unsafe_render_frame(), this);
+-            PostDewFormSignal(unsafe_render_frame(), this);
+-          } else if (field != 0 && !(bits & kDewCheckPending)) {
+-            PostDewCandidateCheck(unsafe_render_frame(), this);
+-          }
++        } else if ((!form_control_type ||
++                    DewFieldType(*form_control_type) != 0) &&
++                   dew_blink_queue_current_form_change_v1() &&
++                   !(bits & kDewCheckPending)) {
++          PostDewCandidateCheck(unsafe_render_frame(), this);
+         }
+       }
+     } else if (!(bits & kDewWakePending) &&
+                form_related_change != blink::WebFormRelatedChangeType::kHide &&
+                (form_control_type
+                     ? IsDewFormSignalControlType(*form_control_type)
+-                    : !!get_element().DynamicTo<WebFormElement>())) {
++                    : dew_blink_current_element_is_form_v1())) {
+       PostDewFormSignal(unsafe_render_frame(), this);
+     }
+     if (dew_mode == 3) {
+diff --git a/third_party/blink/renderer/core/page/chrome_client_impl.cc b/third_party/blink/renderer/core/page/chrome_client_impl.cc
+index 2abf94e..8c316b2 100644
+--- a/third_party/blink/renderer/core/page/chrome_client_impl.cc
++++ b/third_party/blink/renderer/core/page/chrome_client_impl.cc
+@@ -35,7 +35,13 @@
+ #include <optional>
+ #include <utility>
+ 
++#include <array>
++#include <string_view>
++
++#include "base/auto_reset.h"
+ #include "base/check.h"
++#include "base/containers/span.h"
++#include "base/unguessable_token.h"
+ #include "base/debug/alias.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+@@ -67,6 +73,9 @@
+ #include "third_party/blink/renderer/bindings/core/v8/script_controller.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/dom/element.h"
++#include "third_party/blink/renderer/core/dom/element_traversal.h"
++#include "third_party/blink/renderer/core/dom/node_traversal.h"
++#include "third_party/blink/renderer/core/dom/text.h"
+ #include "third_party/blink/renderer/core/dom/node.h"
+ #include "third_party/blink/renderer/core/events/web_input_event_conversion.h"
+ #include "third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h"
+@@ -96,9 +105,15 @@
+ #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_form_element.h"
+ #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
++#include "third_party/blink/renderer/core/html/forms/html_label_element.h"
++#include "third_party/blink/renderer/core/html/forms/listed_element.h"
+ #include "third_party/blink/renderer/core/html/forms/internal_popup_menu.h"
+ #include "third_party/blink/renderer/core/html/html_embed_element.h"
+ #include "third_party/blink/renderer/core/html/html_object_element.h"
++#include "third_party/blink/renderer/core/html_names.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_map.h"
++#include "third_party/blink/renderer/platform/heap/collection_support/heap_hash_set.h"
++#include "third_party/blink/renderer/platform/heap/persistent.h"
+ #include "third_party/blink/renderer/core/inspector/dev_tools_emulator.h"
+ #include "third_party/blink/renderer/core/layout/hit_test_result.h"
+ #include "third_party/blink/renderer/core/layout/layout_embedded_content.h"
+@@ -130,8 +145,373 @@
+ 
+ namespace blink {
+ 
++bool DewFormElementIsCandidate(const HTMLFormElement& form);
++
+ namespace {
+ 
++// Dew (patch 0051): fast zero-JS Blink candidate classification for the native
++// form signal (v4), replacing QuerySelectorAll("input,select,textarea") and
++// coalescing dynamic form/control checks per JS turn so:
++//   - growing non-candidate forms (e.g. search-only) never trigger O(N^2)
++//     ListedElements() cache rebuilds,
++//   - post-insertion attribute mutations (e.g. form.append(i); i.name='email')
++//     are seen at end-of-turn, and
++//   - non-candidate single-field <form> elements (e.g. TodoMVC) never false-latch.
++HTMLElement* g_dew_current_dynamic_element = nullptr;
++
++using DewDirtyElementSet = GCedHeapHashSet<WeakMember<HTMLElement>>;
++using DewDirtyElementsMap =
++    GCedHeapHashMap<WeakMember<Document>, Member<DewDirtyElementSet>>;
++
++DewDirtyElementsMap& DewDirtyElementsByDocument() {
++  DEFINE_STATIC_LOCAL(Persistent<DewDirtyElementsMap>, map,
++                      (MakeGarbageCollected<DewDirtyElementsMap>()));
++  return *map;
++}
++
++int DewFormControlFieldKind(mojom::blink::FormControlType type) {
++  using enum mojom::blink::FormControlType;
++  switch (type) {
++    case kSelectOne:
++    case kSelectMultiple:
++    case kTextArea:
++    case kInputEmail:
++    case kInputMonth:
++    case kInputNumber:
++    case kInputPassword:
++    case kInputTelephone:
++    case kInputText:
++    case kInputUrl:
++      return 1;
++    case kInputSearch:
++      return -1;
++    default:
++      return 0;
++  }
++}
++
++bool DewIsASCIIWhitespace(UChar ch) {
++  return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\f' ||
++         ch == '\v';
++}
++
++bool DewIsASCIILower(UChar ch) {
++  return ch >= 'a' && ch <= 'z';
++}
++
++bool DewIsASCIIUpper(UChar ch) {
++  return ch >= 'A' && ch <= 'Z';
++}
++
++bool DewIsASCIIAlpha(UChar ch) {
++  return DewIsASCIILower(ch) || DewIsASCIIUpper(ch);
++}
++
++UChar DewToASCIILower(UChar ch) {
++  return DewIsASCIIUpper(ch) ? static_cast<UChar>(ch + ('a' - 'A')) : ch;
++}
++
++bool DewHasAutocompleteToken(const HTMLFormControlElement& control) {
++  const AtomicString& raw =
++      control.FastGetAttribute(html_names::kAutocompleteAttr);
++  if (raw.empty()) {
++    return false;
++  }
++  StringView view(raw);
++  wtf_size_t start = 0;
++  wtf_size_t end = view.length();
++  while (start < end && DewIsASCIIWhitespace(view[start])) {
++    ++start;
++  }
++  while (end > start && DewIsASCIIWhitespace(view[end - 1])) {
++    --end;
++  }
++  const wtf_size_t len = end - start;
++  if (len == 0) {
++    return false;
++  }
++  if (len == 2 && DewToASCIILower(view[start]) == 'o' &&
++      DewToASCIILower(view[start + 1]) == 'n') {
++    return false;
++  }
++  if (len == 3 && DewToASCIILower(view[start]) == 'o' &&
++      DewToASCIILower(view[start + 1]) == 'f' &&
++      DewToASCIILower(view[start + 2]) == 'f') {
++    return false;
++  }
++  return true;
++}
++
++bool DewContainsASCIIInsensitive(StringView hay, std::string_view needle) {
++  const wtf_size_t hlen = hay.length();
++  const wtf_size_t nlen = static_cast<wtf_size_t>(needle.size());
++  if (nlen == 0 || nlen > hlen) {
++    return false;
++  }
++  for (wtf_size_t i = 0; i + nlen <= hlen; ++i) {
++    wtf_size_t j = 0;
++    while (j < nlen &&
++           DewToASCIILower(hay[i + j]) ==
++               static_cast<UChar>(static_cast<unsigned char>(needle[j]))) {
++      ++j;
++    }
++    if (j == nlen) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Mirrors helper_app.mm HINT_SHORT_RE: matches TitleCase/ALLCAPS tokens not
++// flanked by [a-z], or lowercase tokens not flanked by [a-zA-Z].
++bool DewContainsBoundedShortHint(StringView hay, std::string_view lower_tok) {
++  const wtf_size_t hlen = hay.length();
++  const wtf_size_t nlen = static_cast<wtf_size_t>(lower_tok.size());
++  if (nlen == 0 || nlen > hlen) {
++    return false;
++  }
++  for (wtf_size_t i = 0; i + nlen <= hlen; ++i) {
++    bool all_lower = true;
++    bool all_upper = true;
++    bool title_case = true;
++    bool matched = true;
++    for (wtf_size_t j = 0; j < nlen; ++j) {
++      const UChar hc = hay[i + j];
++      const UChar nc =
++          static_cast<UChar>(static_cast<unsigned char>(lower_tok[j]));
++      if (DewToASCIILower(hc) != nc) {
++        matched = false;
++        break;
++      }
++      if (!DewIsASCIILower(hc)) {
++        all_lower = false;
++      }
++      if (!DewIsASCIIUpper(hc)) {
++        all_upper = false;
++      }
++      if (j == 0 ? !DewIsASCIIUpper(hc) : !DewIsASCIILower(hc)) {
++        title_case = false;
++      }
++    }
++    if (!matched) {
++      continue;
++    }
++    const bool left_ok_alpha = (i == 0) || !DewIsASCIIAlpha(hay[i - 1]);
++    const bool right_ok_alpha =
++        (i + nlen == hlen) || !DewIsASCIIAlpha(hay[i + nlen]);
++    if (all_lower && left_ok_alpha && right_ok_alpha) {
++      return true;
++    }
++    const bool left_ok_lower = (i == 0) || !DewIsASCIILower(hay[i - 1]);
++    const bool right_ok_lower =
++        (i + nlen == hlen) || !DewIsASCIILower(hay[i + nlen]);
++    if ((title_case || all_upper) && left_ok_lower && right_ok_lower) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool DewMatchesFieldHintView(StringView view) {
++  if (view.empty()) {
++    return false;
++  }
++  static constexpr std::array<std::string_view, 57> kLongHints = {
++      "user",         "login",        "signin",     "sign-in",
++      "sign_in",      "sign in",      "account",    "handle",
++      "member",       "otp",          "auth",       "email",
++      "e-mail",       "pass",         "card",       "cc-",
++      "cvv",          "cvc",          "cvn",        "security",
++      "company",      "addr",         "street",     "suite",
++      "locality",     "region",       "postal",     "postcode",
++      "zipcode",      "phone",        "telephone",  "telefon",
++      "country",      "billing",      "shipping",   "billto",
++      "shipto",       "firstname",    "lastname",   "fullname",
++      "givenname",    "familyname",   "surname",    "vorname",
++      "nachname",     "fname",        "lname",      "uname",
++      "expiry",       "expir",        "expdate",    "expmonth",
++      "expyear",      "organization", "organisation", "identif",
++      "mailbox",
++  };
++  for (std::string_view hint : kLongHints) {
++    if (DewContainsASCIIInsensitive(view, hint)) {
++      return true;
++    }
++  }
++  static constexpr std::array<std::string_view, 13> kShortHints = {
++      "exp",  "org",  "city", "apt",  "mail", "state", "ident",
++      "tel",  "zip",  "post", "name", "bill", "ship",
++  };
++  for (std::string_view hint : kShortHints) {
++    if (DewContainsBoundedShortHint(view, hint)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool DewMatchesFieldHint(const AtomicString& value) {
++  return !value.empty() && DewMatchesFieldHintView(StringView(value));
++}
++
++bool DewMatchesFormHint(const AtomicString& value) {
++  if (value.empty()) {
++    return false;
++  }
++  StringView view(value);
++  static constexpr std::array<std::string_view, 11> kFormHints = {
++      "login",   "signin",  "sign-in",  "sign_in", "auth",     "account",
++      "card",    "pay",     "checkout", "billing", "shipping",
++  };
++  for (std::string_view hint : kFormHints) {
++    if (DewContainsASCIIInsensitive(view, hint)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Bounded stack-buffer walk over <label> descendant Text nodes (at most 128
++// UChars and 64 visited nodes, zero heap allocations; stops immediately on
++// oversized labels or deeply nested non-text subtrees).
++bool DewLabelMatchesFieldHint(const HTMLLabelElement& label) {
++  constexpr wtf_size_t kMaxLabelChars = 128;
++  constexpr wtf_size_t kMaxVisitedNodes = 64;
++  std::array<UChar, kMaxLabelChars> buf;
++  wtf_size_t len = 0;
++  wtf_size_t visited = 0;
++  for (const Node& node : NodeTraversal::DescendantsOf(label)) {
++    if (++visited > kMaxVisitedNodes) {
++      return false;
++    }
++    const auto* text = DynamicTo<Text>(&node);
++    if (!text) {
++      continue;
++    }
++    const String& data = text->data();
++    const wtf_size_t chunk = data.length();
++    if (chunk == 0) {
++      continue;
++    }
++    if (len + chunk > kMaxLabelChars) {
++      return false;
++    }
++    if (data.Is8Bit()) {
++      const auto span = data.Span8();
++      for (wtf_size_t i = 0; i < chunk; ++i) {
++        buf[len++] = span[i];
++      }
++    } else {
++      const auto span = data.Span16();
++      for (wtf_size_t i = 0; i < chunk; ++i) {
++        buf[len++] = span[i];
++      }
++    }
++  }
++  return len > 0 && DewMatchesFieldHintView(StringView(base::span(buf).first(len)));
++}
++
++bool DewControlHasFieldHint(const HTMLFormControlElement& control) {
++  if (DewMatchesFieldHint(control.FastGetAttribute(html_names::kNameAttr)) ||
++      DewMatchesFieldHint(control.FastGetAttribute(html_names::kIdAttr)) ||
++      DewMatchesFieldHint(
++          control.FastGetAttribute(html_names::kPlaceholderAttr)) ||
++      DewMatchesFieldHint(
++          control.FastGetAttribute(html_names::kAriaLabelAttr))) {
++    return true;
++  }
++  // Check enclosing <label> text without triggering live NodeList cache
++  // invalidation (as .labels would).
++  const Element* parent = control.ParentOrShadowHostElement();
++  for (int depth = 0; parent && depth < 4;
++       ++depth, parent = parent->ParentOrShadowHostElement()) {
++    if (IsA<HTMLFormElement>(parent)) {
++      break;
++    }
++    if (const auto* label = DynamicTo<HTMLLabelElement>(parent)) {
++      if (DewLabelMatchesFieldHint(*label)) {
++        return true;
++      }
++      break;
++    }
++  }
++  // Check separate <label for="<id>"> inside the owning <form> or its
++  // immediate container (hard-capped at 48 elements per scope, zero live
++  // NodeList allocation) so single-field split-card iframes with separate
++  // labels (e.g. expiry date) wake cleanly.
++  const AtomicString& id = control.FastGetAttribute(html_names::kIdAttr);
++  if (!id.empty()) {
++    constexpr wtf_size_t kMaxLabelSearchElements = 48;
++    auto scan_for_label = [&](const Element& root) -> bool {
++      wtf_size_t seen = 0;
++      for (const Element& el : ElementTraversal::DescendantsOf(root)) {
++        if (++seen > kMaxLabelSearchElements) {
++          return false;
++        }
++        if (const auto* label = DynamicTo<HTMLLabelElement>(&el)) {
++          if (label->FastGetAttribute(html_names::kForAttr) == id &&
++              DewLabelMatchesFieldHint(*label)) {
++            return true;
++          }
++        }
++      }
++      return false;
++    };
++    if (const HTMLFormElement* form = control.formOwner()) {
++      if (scan_for_label(*form)) {
++        return true;
++      }
++      if (const Element* container = form->ParentOrShadowHostElement();
++          container && scan_for_label(*container)) {
++        return true;
++      }
++    } else if (const Element* container = control.ParentOrShadowHostElement();
++               container && scan_for_label(*container)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// Form-less controls match ONLY G1 (password) or G3 (explicit autocomplete
++// token), preserving both 0026 v2 loss contracts in CommandTrackSuites.swift.
++bool DewFormlessControlIsCandidate(const HTMLFormControlElement& control) {
++  const auto type = control.FormControlTypeForAutofill();
++  if (type == mojom::blink::FormControlType::kInputPassword) {
++    return true;
++  }
++  const int field = DewFormControlFieldKind(type);
++  return field != 0 && DewHasAutocompleteToken(control);
++}
++
++bool DewControlIsFocusCandidate(const HTMLFormControlElement& control) {
++  const auto type = control.FormControlTypeForAutofill();
++  if (type == mojom::blink::FormControlType::kInputPassword) {
++    return true;
++  }
++  const int field = DewFormControlFieldKind(type);
++  if (field == 0) {
++    return false;
++  }
++  if (DewHasAutocompleteToken(control)) {
++    return true;
++  }
++  if (field < 0) {
++    return false;
++  }
++  if (type == mojom::blink::FormControlType::kInputEmail ||
++      type == mojom::blink::FormControlType::kInputTelephone) {
++    return true;
++  }
++  if (DewControlHasFieldHint(control)) {
++    return true;
++  }
++  if (const HTMLFormElement* form = control.formOwner()) {
++    return DewFormElementIsCandidate(*form);
++  }
++  return false;
++}
++
+ const char* UIElementTypeToString(ChromeClient::UIElementType ui_element_type) {
+   switch (ui_element_type) {
+     case ChromeClient::UIElementType::kAlertDialog:
+@@ -1300,6 +1680,8 @@ void ChromeClientImpl::DidChangeFormRelatedElementDynamically(
+   // This is called for every form-related element that is inserted into or
+   // removed from the document, so the WebElement (a Persistent) is only made
+   // if the client asks for it.
++  base::AutoReset<HTMLElement*> dew_reset(&g_dew_current_dynamic_element,
++                                          element);
+   fill_client->DidChangeFormRelatedElementDynamically(
+       form_related_change, form_control_type,
+       [element] { return WebElement(element); });
+@@ -1618,4 +2000,194 @@ void ChromeClientImpl::OnLargestContentfulPaint(
+   web_view_->OnLargestContentfulPaint(presentation_time);
+ }
+ 
++bool DewFormElementIsCandidate(const HTMLFormElement& form) {
++  int fillable_count = 0;
++  const HTMLFormControlElement* single_control = nullptr;
++  for (ListedElement* listed : form.ListedElements()) {
++    if (!listed) {
++      continue;
++    }
++    const auto* control =
++        DynamicTo<HTMLFormControlElement>(&listed->ToHTMLElement());
++    if (!control) {
++      continue;
++    }
++    const auto type = control->FormControlTypeForAutofill();
++    if (type == mojom::blink::FormControlType::kInputPassword ||
++        type == mojom::blink::FormControlType::kInputEmail ||
++        type == mojom::blink::FormControlType::kInputTelephone) {
++      return true;
++    }
++    const int field = DewFormControlFieldKind(type);
++    if (field != 0 && DewHasAutocompleteToken(*control)) {
++      return true;
++    }
++    if (field > 0) {
++      if (++fillable_count >= 2) {
++        return true;
++      }
++      single_control = control;
++    }
++  }
++  if (fillable_count == 1 && single_control) {
++    if (DewControlHasFieldHint(*single_control)) {
++      return true;
++    }
++    if (DewMatchesFormHint(form.FastGetAttribute(html_names::kIdAttr)) ||
++        DewMatchesFormHint(form.FastGetAttribute(html_names::kNameAttr)) ||
++        DewMatchesFormHint(form.FastGetAttribute(html_names::kActionAttr))) {
++      return true;
++    }
++  }
++  return false;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_current_element_is_form_v1() {
++  return g_dew_current_dynamic_element &&
++         IsA<HTMLFormElement>(g_dew_current_dynamic_element);
++}
++
++// Coalesce dynamic form / fillable-control mutations per Document into a
++// deduplicated dirty set so RunDewCandidateCheck inspects each touched form
++// or form-less control once at end-of-turn (after post-insertion attributes
++// settle, without O(N^2) ListedElements() rebuilds or full-document walks).
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_queue_current_form_change_v1() {
++  if (!g_dew_current_dynamic_element) {
++    return false;
++  }
++  HTMLElement* target = nullptr;
++  if (auto* control =
++          DynamicTo<HTMLFormControlElement>(g_dew_current_dynamic_element)) {
++    // Queue search inputs directly (not their owning <form>) so a search-only
++    // form that grows across separate JS turns never rescans ListedElements().
++    if (control->FormControlTypeForAutofill() ==
++        mojom::blink::FormControlType::kInputSearch) {
++      target = control;
++    } else {
++      target = control->formOwner()
++                   ? static_cast<HTMLElement*>(control->formOwner())
++                   : static_cast<HTMLElement*>(control);
++    }
++  } else if (auto* form =
++                 DynamicTo<HTMLFormElement>(g_dew_current_dynamic_element)) {
++    target = form;
++  }
++  if (!target) {
++    return false;
++  }
++  Document& doc = target->GetDocument();
++  auto& map = DewDirtyElementsByDocument();
++  auto it = map.find(&doc);
++  DewDirtyElementSet* set = nullptr;
++  if (it == map.end()) {
++    set = MakeGarbageCollected<DewDirtyElementSet>();
++    map.Set(&doc, set);
++  } else {
++    set = it->value.Get();
++  }
++  set->insert(target);
++  return true;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_drain_dirty_has_candidate_v1(uint64_t token_hi,
++                                       uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return false;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  if (!doc) {
++    return false;
++  }
++  auto& map = DewDirtyElementsByDocument();
++  auto it = map.find(doc);
++  if (it == map.end()) {
++    return false;
++  }
++  DewDirtyElementSet* set = it->value.Get();
++  map.erase(it);
++  if (!set) {
++    return false;
++  }
++  for (const WeakMember<HTMLElement>& entry : *set) {
++    HTMLElement* el = entry.Get();
++    if (!el || !el->isConnected() || &el->GetDocument() != doc) {
++      continue;
++    }
++    if (const auto* form = DynamicTo<HTMLFormElement>(el)) {
++      if (DewFormElementIsCandidate(*form)) {
++        return true;
++      }
++    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(el)) {
++      if (control->FormControlTypeForAutofill() ==
++          mojom::blink::FormControlType::kInputSearch) {
++        if (DewHasAutocompleteToken(*control)) {
++          return true;
++        }
++        continue;
++      }
++      if (const HTMLFormElement* owner = control->formOwner()) {
++        if (DewFormElementIsCandidate(*owner)) {
++          return true;
++        }
++      } else if (DewFormlessControlIsCandidate(*control)) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_frame_has_candidate_v1(uint64_t token_hi, uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return false;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  if (!doc) {
++    return false;
++  }
++  DewDirtyElementsByDocument().erase(doc);
++  for (Element& el : ElementTraversal::DescendantsOf(*doc)) {
++    if (const auto* form = DynamicTo<HTMLFormElement>(&el)) {
++      if (DewFormElementIsCandidate(*form)) {
++        return true;
++      }
++    } else if (const auto* control = DynamicTo<HTMLFormControlElement>(&el)) {
++      if (!control->formOwner() && DewFormlessControlIsCandidate(*control)) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++extern "C" __attribute__((visibility("default"))) bool
++dew_blink_focused_control_is_candidate_v1(uint64_t token_hi,
++                                          uint64_t token_lo) {
++  const auto unguessable =
++      base::UnguessableToken::Deserialize(token_hi, token_lo);
++  if (!unguessable) {
++    return false;
++  }
++  LocalFrame* frame =
++      LocalFrame::FromFrameToken(LocalFrameToken(*unguessable));
++  Document* doc = frame ? frame->GetDocument() : nullptr;
++  Element* focused = doc ? doc->FocusedElement() : nullptr;
++  if (const auto* control = DynamicTo<HTMLFormControlElement>(focused)) {
++    return DewControlIsFocusCandidate(*control);
++  }
++  return false;
++}
++
+ }  // namespace blink

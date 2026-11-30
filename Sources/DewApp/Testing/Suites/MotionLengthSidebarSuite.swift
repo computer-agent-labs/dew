@@ -11,16 +11,16 @@ import DewCore
 final class MotionLengthSidebarSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("motion-length-sidebar", explicitOnly: true) { s in
-      s.summary = "Sidebar and Workspaces sheet animations at × 0.75 of today's, same ends; Reduce Motion and animations off as today."
+      s.summary = "Sidebar and Workspaces sheet animations at × 0.75 of the unscaled lengths, same ends; Reduce Motion and animations off unscaled."
       let needs: Set<E2ERequirement> = [.shellDriver, .foreground, .fixtures]
       s.test("rows: a reordered row slides at × 0.75, to the same place", timeout: 300, requires: needs) { ctx in
         try await MotionLengthSidebarChecks.rowSlide(ctx)
       }
-      s.test("workspace row: the drop-down opens in 400 ms and closes in 300 ms, today's with Reduce Motion, none with animations off", timeout: 600,
+      s.test("workspace row: the drop-down opens in 400 ms and closes in 300 ms, unscaled with Reduce Motion, none with animations off", timeout: 600,
              requires: needs) { ctx in
         try await MotionLengthSidebarChecks.drip(ctx)
       }
-      s.test("Workspaces sheet: the opening fan plays at × 0.75, today's with Reduce Motion", timeout: 300, requires: needs) { ctx in
+      s.test("Workspaces sheet: the opening fan plays at × 0.75, unscaled with Reduce Motion", timeout: 300, requires: needs) { ctx in
         try await MotionLengthSidebarChecks.fan(ctx)
       }
     }]
@@ -65,7 +65,7 @@ enum MotionLengthSidebarChecks {
       }
     }
     ctx.log("scheduled slides: \(scheduled.mapValues { $0.map { String(format: "%.3f", $0) } })")
-    ctx.expect(scheduled[1]?.isEmpty == false && scheduled[1]!.allSatisfy { abs($0 - 0.1) < 1e-6 }, "today's slide is 0.1 s",
+    ctx.expect(scheduled[1]?.isEmpty == false && scheduled[1]!.allSatisfy { abs($0 - 0.1) < 1e-6 }, "the unscaled slide is 0.1 s",
                "\(scheduled[1] ?? [])")
     ctx.expect(scheduled[0.75]?.isEmpty == false && scheduled[0.75]!.allSatisfy { abs($0 - 0.075) < 1e-6 }, "at × 0.75 it is 0.075 s",
                "\(scheduled[0.75] ?? [])")
@@ -232,11 +232,11 @@ enum MotionLengthSidebarChecks {
     try ctx.require(!today.isEmpty, "the fan ran (other cards in view)")
     // The slides as designed (`WorkspaceOverview.fan`): 0.24 s for the nearest ring, longer further out, at most 0.32.
     ctx.expect(today.allSatisfy { $0.duration > WorkspaceOverview.fanDuration - 1e-6 && $0.duration < WorkspaceOverview.fanLongestDuration + 1e-6 },
-               "today's slides are 0.24 to 0.32 s")
+               "the unscaled slides are 0.24 to 0.32 s")
     ctx.expect(shorter.count == today.count && zip(shorter, today).allSatisfy { abs($0.duration - $1.duration * 0.75) < 1e-6
       && abs($0.delay - $1.delay * 0.75) < 2e-3 }, "at × 0.75: each slide and its ring's delay × 0.75")
     ctx.expect(reduced.count == today.count && zip(reduced, today).allSatisfy { abs($0.duration - $1.duration) < 1e-6 },
-               "with Reduce Motion: today's slides")
+               "with Reduce Motion: the unscaled slides")
     let cardsToday = runs["today"]?.cards ?? [:], cardsShorter = runs["x075"]?.cards ?? [:]
     ctx.expect(!cardsToday.isEmpty && cardsToday.allSatisfy { id, frame in
       cardsShorter[id].map { abs($0.minX - frame.minX) < 0.5 && abs($0.minY - frame.minY) < 0.5 } ?? false

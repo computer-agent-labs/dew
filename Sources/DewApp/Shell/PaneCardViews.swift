@@ -2,9 +2,8 @@ import AppKit
 import DewCore
 import QuartzCore
 
-// The page cards' AppKit and Core Animation views (the cards themselves are SwiftUI, PaneCards.swift): the engine page's
-// clip container, Peek's edges and cut-back mask, the toolbar band's fill, the page-top probe and the presentation
-// cover. Apart from PaneCards.swift so the AppKit twin shares them.
+// The page cards' AppKit and Core Animation views (the cards themselves are PageCard): the engine page's clip
+// container, Peek's edges and cut-back mask, the toolbar band's fill, the page-top probe and the presentation cover.
 
 /// A layer cut back behind a Peek: a rounded mask `inset` in on every side of its area (the layer's bounds, or the pane
 /// the layer is the top of), closing in and opening out on the Peek's spring in Core Animation, so the render server
@@ -466,8 +465,12 @@ final class TypingHaloView: NSView {
 /// browser being shown: other pages are removed from the container (never hidden via `isHidden` — the engine owns
 /// visibility through `setVisible`, and a view outside any window lets Chromium throttle it).
 final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHiding {
-  /// Optional hook for AppKit-twin panes (`TwinPageCard`) to dismiss their pre-paint cover synchronously on first load.
+  /// Optional hook for AppKit panes (`PageCard`) to dismiss their pre-paint cover synchronously on first load.
   var onHidePreFirstLoadCover: (@MainActor (UUID) -> Void)?
+
+  /// The page's size in the layout `show` was given: where its container's motion (a spring, its last frames a fraction
+  /// of a point off) ends.
+  var layoutPageSize: CGSize { pageSize(in: targetSize ?? bounds.size) }
 
   var currentPageSize: CGSize {
     CGSize(width: max(0, bounds.width - pageInsets.left - pageInsets.right),
@@ -509,6 +512,13 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
   /// The last `show` came with an animation: a direct change (a divider step) needs no hold.
   private var holdsThroughAnimation = false
   private var settleTimer: Timer?
+  /// A page blocked on its alert, confirm or prompt keeps its size (`keepPageSize`): that page, its size, and whether
+  /// it's still blocked (let go, it keeps the size until its pane has moved back).
+  private weak var keptPage: NSView?
+  private var keptSize: CGSize?
+  /// How far its right edge was from the pane's when it was kept: it stays that far while kept.
+  private var keptRightGap: CGFloat = 0
+  private var keepsKeptSize = false
   static let liveResizeInterval: TimeInterval = 0.1
   /// How far ahead of the window the page grows during a live resize (points).
   static let liveResizeSlack: CGFloat = 120
@@ -532,6 +542,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     guard let browserView else {
       liveTop = nil
       attachedMidMotion = false
+      dropKeptSize()
       return
     }
     let wasHere = browserView.superview === self
@@ -546,6 +557,7 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
       heldSize = nil
       attachedFresh = true
+      dropKeptSize()
     }
     browserView.autoresizingMask = []
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
@@ -620,6 +632,39 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
            height: max(0, container.height - pageInsets.top - pageInsets.bottom))
   }
 
+  /// A page blocked on its alert, confirm or prompt (`PageCards`) can't lay out until it's answered, and then lays out
+  /// first at whatever size it was given meanwhile: grown with its pane for the card, it showed the give-back at the wide
+  /// width, then its own. So it keeps its size while the card is up and, let go
+  /// (`fill` nil), until its pane has moved back; past it the pane shows `fill`, the colour the page's view shows where
+  /// the page hasn't drawn, as a page grown before it has drawn shows.
+  func keepPageSize(of page: NSView, fill: CGColor?) {
+    if let fill {
+      if keptPage !== page || keptSize == nil {
+        keptPage = page
+        keptSize = page.frame.size
+        keptRightGap = bounds.width - page.frame.maxX
+      }
+      keepsKeptSize = true
+      layer?.backgroundColor = fill
+      // Placed now, held to the right, before the pane moves (the AppKit app moves it with Core Animation, and only the
+      // children it autoresizes go with it).
+      placePage()
+    } else if keptPage === page, keepsKeptSize {
+      keepsKeptSize = false
+      // Placed again: a pane that already fits it lets it go now; one moving back, once it's there.
+      placePage()
+    }
+  }
+
+  /// The page here changed (another page, none, or it came back from elsewhere): what was kept for it here is over (it
+  /// may have been answered elsewhere, or gone); a page still blocked fits its pane.
+  private func dropKeptSize() {
+    keptPage = nil
+    keptSize = nil
+    keepsKeptSize = false
+    layer?.backgroundColor = nil
+  }
+
   /// Frames the page from the container's current bounds (flipped: y from the top).
   /// - Parameter pending: a page `show` frames before adding it; else the page here.
   private func placePage(settled: Bool = false, page pending: NSView? = nil) {
@@ -669,8 +714,29 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       // here would resize it as the motion starts.
       size = attachedMidMotion ? CGSize(width: width.rounded(.up), height: height.rounded(.up)) : CGSize(width: width, height: height)
     }
+    // A page kept at its size (`keepPageSize`). Blocked, it never grows (a pane shrinking past it, the person's own resize,
+    // takes it down with it). Let go, it's kept until the size it would have now is its own (a give-back ended, past its spring's wobble; the
+    // AppKit app's shrink hold keeps that size wide until its pane is back) or the pane has stood still (the settle pass).
+    var keeps = false
+    var keptNow = false
+    if let kept = keptSize, keptPage === page {
+      if keepsKeptSize {
+        size = CGSize(width: min(size.width, kept.width), height: min(size.height, kept.height))
+        keptSize = size
+        keeps = true
+        keptNow = true
+      } else if !settled, abs(size.width - kept.width) > 0.01 || abs(size.height - kept.height) > 0.01 {
+        size = kept
+        keptNow = true
+      }
+    }
+    if !keptNow, keptSize != nil {
+      keptSize = nil
+      keptPage = nil
+      layer?.backgroundColor = nil
+    }
     // Sized to the end while the card is a fraction of a point off it: fitted exactly once the card stands still.
-    if size == exact, liveTop == nil {
+    if size == exact || keeps, liveTop == nil {
       heldSize = nil
       settleTimer?.invalidate()
       settleTimer = nil
@@ -685,7 +751,17 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
       RunLoop.main.add(timer, forMode: .common)   // live resize runs the event-tracking mode
       settleTimer = timer
     }
-    let frame = CGRect(origin: CGPoint(x: pageInsets.left, y: liveTop ?? pageInsets.top), size: size)
+    var frame = CGRect(origin: CGPoint(x: pageInsets.left, y: liveTop ?? pageInsets.top), size: size)
+    if keptNow {
+      // Against the pane's right edge, which a right panel growing or giving back doesn't move: the page stays where it
+      // is on screen, and the fill opens on its left. A page that moves is redrawn by its engine at each new position,
+      // and its edge beside the fill showed a line while it did. The AppKit app moves the pane with Core Animation: its
+      // autoresizing children move on the same curve (`LayerMotion`), so the page is held to the right there too.
+      frame.origin.x = bounds.width - keptRightGap - size.width
+    } else if heldSize != nil {
+      frame.origin = wholePixelOrigin(frame.origin, overhang: CGSize(width: size.width - exact.width, height: size.height - exact.height))
+    }
+    page.autoresizingMask = keptNow ? [.minXMargin] : []
     if page.frame != frame {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
       if ShellPerfCounters.enabled {
@@ -698,8 +774,25 @@ final class BrowserContainerView: NSView, BrowserPaneSizing, PreFirstLoadCoverHi
     }
   }
 
+  /// The page's corner on a whole device pixel of the window while the container moves (its frames land between
+  /// pixels): the engine's picture was sampled between pixels, and where a page that can't draw yet (an `alert()`)
+  /// still shows its old, narrower picture beside the background the engine fills the rest with, that picture's last
+  /// column blended with what's behind the page: a darker line down the page all through the grow on a Retina screen in
+  /// dark mode (a recording, 25 Nov). Moved up and left, never down or right, and only along a side where the
+  /// held page overhangs its container (right, bottom), and never by more than it overhangs there (near a spring's end
+  /// that can be under a pixel), so no strip opens. A move, not a resize: no layout.
+  private func wholePixelOrigin(_ origin: CGPoint, overhang: CGSize) -> CGPoint {
+    guard let window, window.backingScaleFactor > 0 else { return origin }
+    let scale = window.backingScaleFactor
+    let corner = convert(origin, to: nil)   // the window's coordinates are not flipped: the page's top is its max y
+    let dx = overhang.width > 0 ? max((corner.x * scale).rounded(.down) / scale - corner.x, -overhang.width) : 0
+    let dy = overhang.height > 0 ? min((corner.y * scale).rounded(.up) / scale - corner.y, overhang.height) : 0
+    return CGPoint(x: origin.x + dx, y: origin.y + (isFlipped ? -dy : dy))
+  }
+
   func hideAll() {
     for sub in subviews { sub.removeFromSuperview() }
+    dropKeptSize()
     // No page to move: a page attached later starts from the probe, not from this one's motion.
     liveTop = nil
     attachedMidMotion = false

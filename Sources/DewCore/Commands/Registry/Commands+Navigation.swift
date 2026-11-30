@@ -485,8 +485,11 @@ extension Commands {
       }) { inv in inv.context.toggleSplitScreen() },
 
       CommandDefinition(.toggleLeftPanel, global: true, row: { env in
-        CommandRow(title: "\(env.context.chrome.leftPanelShowing ? "Close" : "Open") left panel", icon: .symbol("sidebar.left"), shiftOption: true,
-                   category: .splitScreen, keywords: "hide left panel", priority: .critical)
+        // "left panel" where it's on the left, as it always said; "sidebar" elsewhere.
+        let onLeft = env.context.sidebarPlacement == .left
+        return CommandRow(title: "\(env.context.chrome.leftPanelShowing ? "Close" : "Open") \(onLeft ? "left panel" : "sidebar")",
+                          icon: .symbol(onLeft ? "sidebar.left" : "sidebar.right"), shiftOption: true,
+                          category: .splitScreen, keywords: "hide left panel sidebar", priority: .critical)
       }) { inv in
         let chrome = inv.context.chrome
         guard chrome.walkthroughComplete else { return }
@@ -502,6 +505,19 @@ extension Commands {
           if !nextShowing && !chrome.focusMode { inv.env.hints.signal(.sidebarHidden) }
         }
       },
+
+      // Settings › General "Sidebar position" from the command bar (every window's).
+      CommandDefinition(.sidebarToLeft, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .left else { return nil }
+        return CommandRow(title: "Move sidebar to the left", icon: .symbol("sidebar.left"), category: .splitScreen,
+                          keywords: "sidebar position side left panel layout")
+      }) { inv in inv.context.sidebarPlacement = .left },
+
+      CommandDefinition(.sidebarToRight, persistedID: false, row: { env in
+        guard env.context.sidebarPlacement != .right else { return nil }
+        return CommandRow(title: "Move sidebar to the right", icon: .symbol("sidebar.right"), category: .splitScreen,
+                          keywords: "sidebar position side right panel layout")
+      }) { inv in inv.context.sidebarPlacement = .right },
 
       CommandDefinition(.sendToSideView, row: { env in
         CommandRow(title: "Send page to side", icon: .symbol("rectangle.righthalf.inset.fill.arrow.right"), disabled: env.context.primaryTabID == nil,

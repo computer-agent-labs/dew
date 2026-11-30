@@ -421,6 +421,44 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertEqual(panel.width, 810, "never wider than the user chose")
   }
 
+  /// A side page's card wider than its pane grows the panel for now (`temporaryWidth`): never saved, within the window's
+  /// share, the person's width back when it ends or the panel closes; a drag while grown is theirs and stands.
+  func testATemporaryWidthGrowsWithoutSavingAndGivesThePersonsWidthBack() {
+    let panel = makePanel(windowWidth: 1600, sideViewType: .sideWebView)  // max = 720
+    panel.width = 220
+    panel.setTemporaryWidth(340)
+    XCTAssertEqual(panel.width, 340, "grown for the card")
+    XCTAssertEqual(panel.savedWidth, 220, "the person's width is kept")
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 220, "the grown width is never saved")
+    panel.setTemporaryWidth(900)
+    XCTAssertEqual(panel.width, 720, "never past the window's share")
+    windowWidth = 1200
+    panel.fitToWindow()
+    XCTAssertEqual(panel.width, 540, "a resize keeps it grown, within the new share")
+    panel.setTemporaryWidth(200)
+    XCTAssertEqual(panel.width, 220, "a width under the person's grows nothing")
+    panel.setTemporaryWidth(nil)
+    XCTAssertEqual(panel.width, 220, "back to the person's width")
+
+    // Closed while grown: it opens next at the person's width.
+    panel.setTemporaryWidth(340)
+    panel.showing = false
+    panel.showing = true
+    scheduler.advance(by: RightPanelState.openStepDelay)
+    XCTAssertEqual(panel.width, 220)
+    XCTAssertNil(panel.temporaryWidth)
+
+    // The divider dragged while grown: their width stands and is saved; the grow is dropped.
+    var dropped = 0
+    panel.temporaryWidthDropped = { dropped += 1 }
+    panel.setTemporaryWidth(340)
+    panel.width = 300
+    XCTAssertEqual(dropped, 1)
+    panel.setTemporaryWidth(nil)
+    XCTAssertEqual(panel.width, 300, "the drag's width stays when the card closes")
+    XCTAssertEqual(testDefaults.double(forKey: "rightPanelWidth"), 300)
+  }
+
   func testFittingNeverClosesThePanel() {
     let panel = makePanel(windowWidth: 1000, sideViewType: .downloadManager)  // max = 220
     panel.width = 220

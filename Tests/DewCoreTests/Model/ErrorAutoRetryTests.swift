@@ -280,7 +280,7 @@ final class ErrorAutoRetryRuntimeTests: XCTestCase {
 
   func testTheCardStaysThroughTheTriesAndGoesWhenTheServerIsBack() throws {
     var commits = 0
-    runtime.onDocumentLoadStarted = { _ in commits += 1 }
+    runtime.onDocumentLoadStarted = { _, _ in commits += 1 }
     let tab = try failingTab()
     let mock = try XCTUnwrap(runtime.browser(for: tab) as? MockBrowserHandle)
     XCTAssertEqual(tab.liveState.loadState.error?.code, -102, "the card")

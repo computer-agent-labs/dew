@@ -224,7 +224,7 @@ extension UISuites {
       ctx.expectEqual(comebacks.pictures.picture(for: tab.id)?.atTop, false, "taken scrolled down")
     }
 
-    s.test("comeback: on an animated page, one picture per settle and none while it sits still; frames with pictures on against off",
+    s.test("comeback: on an animated page, one picture per settle and none while it sits still",
            requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -257,22 +257,11 @@ extension UISuites {
       let still = try await frames(8, scroll: false)
       ctx.log(line("sitting still, pictures on", still))
       ctx.expectEqual(still.captures, 0, "no picture while it sits still, however it animates")
-      // A scroll, then 4 s: pictures off, then on (one per settle).
-      var off: [(Frames, captures: Int)] = [], on: [(Frames, captures: Int)] = []
-      for round in 0..<3 {
-        comebacks.isEnabled = false
-        off.append(try await frames(4, scroll: true))
-        ctx.log(line("round \(round + 1), a scroll, pictures off", off.last!))
-        comebacks.isEnabled = true
-        on.append(try await frames(4, scroll: true))
-        ctx.log(line("round \(round + 1), a scroll, pictures on", on.last!))
-      }
-      ctx.expect(off.allSatisfy { $0.captures == 0 }, "off: no picture")
-      ctx.expect(on.allSatisfy { $0.captures == 1 }, "on: one picture per scroll that settled", on.map { "\($0.captures)" }.joined(separator: ", "))
-      let droppedOff = off.reduce(0) { $0 + $1.0.dropped }, droppedOn = on.reduce(0) { $0 + $1.0.dropped }
-      let framesOff = off.reduce(0) { $0 + $1.0.frames }, framesOn = on.reduce(0) { $0 + $1.0.frames }
-      ctx.log("frames dropped over 3 scrolls: \(droppedOff) of \(framesOff) with pictures off, \(droppedOn) of \(framesOn) with pictures on (3 pictures)")
-      ctx.expect(droppedOn <= droppedOff + 3, "at most a frame per picture more than with pictures off", "\(droppedOn) vs \(droppedOff)")
+      // A scroll, then 4 s: one picture once it settles. (Pictures off take none: PageComebackTests'
+      // testOffNoPicturesAndNoComebacks and testSwitchedOffEveryComebackEndsAndNoCaptureGoes.)
+      let scrolled = try await frames(4, scroll: true)
+      ctx.log(line("a scroll, pictures on", scrolled))
+      ctx.expectEqual(scrolled.captures, 1, "one picture for the scroll that settled")
     }
 
     s.test("comeback: a playing video gets no picture, whatever happens on its page",

@@ -117,11 +117,7 @@ final class MiniWindowRegistry {
     }
     controller.state.alreadyOpen = alreadyOpen
     controllers[tab.id] = controller
-    // What the page was asking in the main window comes along (a page returned with an unanswered question, then
-    // popped out again).
-    for modal in app.modals.take(for: tab.id) { controller.modals.present(modal, for: tab.id) }
-    // Its pop-up left unseen when its mini-window closed with the close light comes back with it.
-    if let popup = app.effects.unseenPopup(of: tab) { controller.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
+    // What the page asks (its pop-up, its questions) comes with it: its own cards show over it here (`PageCards`).
     // The first link from another app shows `MiniWindowExternalTip` (once: `Tips`). Track external opens separately so
     // an intro suppressed while Dew was inactive does not also block the Search from anywhere strip on subsequent links.
     let session = app.hints?.currentSessionID
@@ -230,12 +226,12 @@ final class MiniWindowRegistry {
     for id in Array(controllers.keys) { close(tabID: id) }
   }
 
+  /// The page's own cards go with it wherever it shows next (`PageCards`); this window's own (a Peek) go as
+  /// `settleWindowCards` says.
   /// - Parameters:
-  ///   - main: the page goes back to the main window: the questions it was asking here show there (else they are
-  ///     answered no and its pop-up closes).
+  ///   - main: the page goes back to that window: a Peek up here goes there when it shows the page (else it closes).
   ///   - showingPage: the main window shows the page. False (the close light, "Open subpage?"): the page stays in its
-  ///     workspace unseen, and so does its pop-up, rather than covering whatever page that window shows; it shows again
-  ///     with the page (`AppEffects.unseenPopup(of:)`).
+  ///     workspace unseen.
   func close(tabID: UUID, handingPromptsTo main: ModalPresenter? = nil, showingPage: Bool = true) {
     guard let controller = controllers[tabID] else { return }
     controller.promptsHandOff = main
@@ -503,11 +499,12 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   let id: UUID
   weak var tab: BrowserTab?
   let prompt = MiniWindowPrompt()
-  /// The page's own questions (`AppEffects.modals(for:)`), shown over it like `prompt`.
+  /// The window's own cards (a Peek of its page's, `AppEffects.peekModals(for:)`), shown over it like `prompt`. The page's
+  /// own cards are its (`PageCards`).
   let modals = ModalPresenter()
-  /// Where the page's unanswered questions go when the window closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
+  /// Where the window's own cards go when it closes (`MiniWindowRegistry.close(tabID:handingPromptsTo:)`).
   var promptsHandOff: ModalPresenter?
-  /// `promptsHandOff`'s window shows the page: its pop-up goes there too (else it stays with the page, unseen).
+  /// `promptsHandOff`'s window shows the page: a Peek goes there (else it closes).
   var handOffShowsPage = true
   let state: MiniWindowState
   /// A link's "Keep in" ⌄ list, kept built for the window's life (nil for a page popped out from the sidebar).
@@ -668,7 +665,7 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
 
   /// "Open subpage?", a question of the page, or a command modal that shows here (`ModalCenter.showingInMiniWindowTabID`).
   var isPrompting: Bool {
-    guard prompt.request == nil, modals.current == nil else { return true }
+    guard prompt.request == nil, modals.current == nil, !PageCards.hasCard(tab?.id) else { return true }
     guard let tab, let commands = app.commandSystem else { return false }
     return CommandModalLayer.showsContent(commands.env.modals, miniWindowTabID: tab.id)
   }
@@ -678,7 +675,8 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   /// covered by a prompt, modal, or workspace picker.
   var canShowOverlayTip: Bool {
     guard let tab else { return false }
-    // Nor while a card shows over the page's top right: one of its page's own or a needs-you card it shows, as the window draws its tip.
+    // Nor while a card shows over the page's top right: an agent's question at its corner or a needs-you card it shows,
+    // as the window draws its tip. Its page's own cards are `isPrompting`.
     return tab.liveState.miniWindowOnScreen && !tab.liveState.isFullscreen && !isPrompting && !state.showWorkspaceList && modals.corner.isEmpty
       && app.services.needsYou.cards(for: .miniWindow(tab.id)).isEmpty
   }
@@ -723,39 +721,34 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
     workspaceList?.dispose()
     keyKeeper.cancel()
     prompt.answer(false)
-    settlePagePrompts()
+    settleWindowCards()
     if let tab {
       app.commandSystem?.env.modals.miniWindowDidClose(tabID: tab.id, pageReturns: promptsHandOff != nil)
-      app.runtime.browser(for: tab)?.setIgnoresMouseMoves(false)
+      // Its page hovers again, unless a card of its own is still up over it (it shows with the page, `PageCards`).
+      app.runtime.browser(for: tab)?.setIgnoresMouseMoves(PageCards.hasCard(tab.id))
     }
     onClose(app)
   }
 
-  /// The page's unanswered questions follow it back to the main window; when it closes instead (Done, signing out,
-  /// quitting) they are answered no and its pop-up closes. A "Close pop-up?" asked here is dropped (its buttons act on
-  /// this window's questions); the pop-up itself follows the page: to the main window when it shows the page there,
-  /// else it stays open with the page, unseen, and shows again when the page does (`AppEffects.unseenPopup(of:)`).
-  private func settlePagePrompts() {
-    // Closing instead: a running job's page's held kind goes back to the needs-you list unanswered.
-    if promptsHandOff == nil { app.services.needsYou.windowClosing(modals) }
+  /// This window's own cards as it closes (the page's own go with the page, `PageCards`): a Peek follows the page to the
+  /// main window when that shows it, else it closes; a "Close pop-up?" asked here is dropped (its buttons act on this
+  /// window's cards); anything else follows the page back, or is answered no when it closes instead (Done, signing out,
+  /// quitting).
+  private func settleWindowCards() {
     for modal in modals.take() {
-      if let promptsHandOff {
-        if case .confirmation = modal { continue }
-        if modal.isPopup, !handOffShowsPage { continue }
+      if case .confirmation = modal, promptsHandOff != nil { continue }
+      if case .popup(let handle, _) = modal {
+        // Closed quietly, as Done closes a pop-up (no "Peek closed" toast or Undo: its page isn't shown).
+        if let promptsHandOff, handOffShowsPage { promptsHandOff.present(modal, for: tab?.id) } else { app.runtime.closePopup(handle) }
+      } else if let promptsHandOff {
         promptsHandOff.present(modal, for: tab?.id)
-      } else if case .popup(let handle, _) = modal {
-        app.runtime.closePopup(handle)
       } else {
         ModalPresenter.answerDefault(modal)
       }
     }
-    // Back to its workspace unseen (the close light): its page questions don't wait at the top right of a window that
-    // shows another page. They are handled as at a pane leave: a running job's held kinds go back to the
-    // needs-you list, the rest are answered as a click beside them.
-    if let promptsHandOff, !handOffShowsPage, let id = tab?.id {
-      app.services.needsYou.holdQuestions(of: [id], from: promptsHandOff)
-      promptsHandOff.dismissQuestions(of: [id])
-    }
+    // Back to its workspace unseen (the close light): its page's cards wait with it (`PageCards`), but a running job's
+    // page's held kinds go back to the needs-you list, as at a pane leave.
+    if promptsHandOff != nil, !handOffShowsPage, let id = tab?.id { app.services.needsYou.holdQuestions(ofPages: [id]) }
   }
 
   func windowDidBecomeKey(_ notification: Notification) {
@@ -1138,8 +1131,14 @@ final class MiniWindow: StaysClosedWindow {
 
   // Pointer action: none — keys, and the title bar's double-click kept to the strip
   override func sendEvent(_ event: NSEvent) {
+    switch PageCardsLayerView.filter(event, in: self) {
+    case .drop: return
+    case .resend(let first): return sendEvent(first)
+    case .pass: break
+    }
     if event.type == .leftMouseDown { titleBarDoubleClick.prepare() }
     ExitKeyKeeper.noteInput(event, in: self)
+    PageCardsLayerView.linkFieldsBeforeTab(event, in: self)
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }
   }

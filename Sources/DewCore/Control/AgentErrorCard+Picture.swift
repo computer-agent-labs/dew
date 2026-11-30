@@ -1,7 +1,7 @@
 import AppKit
 
 extension AgentErrorCard.Readout {
-  /// The page area's colours the card is drawn in (`ErrorPageView`'s / `TwinErrorPage`'s): the palette's background
+  /// The page area's colours the card is drawn in (`ErrorPageView`'s / `ErrorPage`'s): the palette's background
   /// and the main button's accent.
   public struct Colours {
     public var background: NSColor

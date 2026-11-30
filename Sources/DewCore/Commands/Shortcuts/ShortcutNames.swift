@@ -1,7 +1,6 @@
 import Foundation
 
-// Preferences › Shortcuts' names for a clash (ShortcutsRemappingView.swift): apart from the page's SwiftUI, so the AppKit
-// twin's page (TwinShortcutsPreferences.swift) names them the same.
+// Preferences › Shortcuts' names for a clash, for its page (ShortcutsPreferences.swift).
 
 extension CommandEnvironment {
   /// Every command's name for a clash on Preferences › Shortcuts: its row's title, or for a command with keys and no

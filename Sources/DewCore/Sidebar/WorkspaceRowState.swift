@@ -93,18 +93,6 @@ public struct WorkspaceRowState: Equatable, Sendable {
     hoverBlockedUntilExit = false
   }
 
-  /// The pointer left the title's name and icon: a dismissed hover can open the row again on the next rest there (the
-  /// hover itself, if any, ends only when the pointer leaves the title, gap and row: `pointerLeft`).
-  public mutating func rearmHover() {
-    hoverBlockedUntilExit = false
-  }
-
-  /// A press on the title's name (it edits): no hover from this rest, nor until the pointer has left the title.
-  public mutating func blockHover() {
-    reasons.remove(.hover)
-    hoverBlockedUntilExit = true
-  }
-
   /// ⌘ let go (or another modifier joined it): the hold ends, and the next hold can open the row again.
   public mutating func commandReleased() {
     reasons.remove(.command)

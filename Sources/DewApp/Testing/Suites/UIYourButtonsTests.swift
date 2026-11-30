@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -47,8 +48,8 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
 
-      // Default: today's buttons.
-      try await ctx.waitUntil("today's top-bar buttons", timeout: 3) {
+      // Default: Dew's own buttons.
+      try await ctx.waitUntil("the standard top-bar buttons", timeout: 3) {
         shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && shown("topbar.button.link")
       }
       ctx.capture(w, "buttons-default")
@@ -265,7 +266,7 @@ extension UISuites {
       try await click("buttonEditor.reset", "Reset to default")
       try await ctx.waitUntil("Dew's buttons again", timeout: 3) { layout().isStandard }
       try await click("buttonEditor.done", "Done")
-      try await ctx.waitUntil("today's buttons are back", timeout: 3) {
+      try await ctx.waitUntil("the standard buttons are back", timeout: 3) {
         !app.buttonEditing.isEditing && shown("topbar.focusMode") && shown("topbar.splitScreen") && shown("topbar.button.link")
       }
 
@@ -507,7 +508,7 @@ extension UISuites {
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
       let layout = { app.preferences.buttonLayout }
-      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: the frame of one
       /// that just moved can be a step behind.
       @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
         // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
@@ -524,9 +525,10 @@ extension UISuites {
         let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
         return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
       }
-      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
-      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
-      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one.
+      /// Both points are on screen, and `drawn` (the target's control as drawn, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop
+      /// there.
       @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
                            in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
         let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
@@ -756,7 +758,7 @@ extension UISuites {
       @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
       @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
       let layout = { app.preferences.buttonLayout }
-      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: the frame of one
       /// that just moved can be a step behind.
       @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
         // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
@@ -773,9 +775,10 @@ extension UISuites {
         let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
         return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
       }
-      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
-      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
-      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one.
+      /// Both points are on screen, and `drawn` (the target's control as drawn, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop
+      /// there.
       @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
                            in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
         let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
@@ -884,7 +887,7 @@ extension UISuites {
       try await ctx.clickSettledRow(d, w, ids["a"])
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")), "tab")
       try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
-      try await ctx.waitUntil("today's buttons, no downloads", timeout: 3) {
+      try await ctx.waitUntil("the standard buttons, no downloads", timeout: 3) {
         shown("topbar.focusMode") && shown("topbar.dewAgent") && shown("topbar.splitScreen") && !shown("topbar.downloads")
       }
       await ctx.sleep(0.4)
@@ -1138,7 +1141,7 @@ extension UISuites {
       let restoreSidebar = LagLayout.dock(app)
       ctx.onCleanup { restoreSidebar() }
       await ctx.sleep(0.5)
-      /// The pill's "…" (its default buttons fold only Copy link): shown while it has folded.
+      /// The pill's "…": shown while it has folded.
       @MainActor func folded() -> Bool { E2EViewFrames.frame("topbar.overflow.titleBar", in: w) != nil }
       /// The window by its corner to 600 × 380 pt and set back to its size: whether the pill folded while narrow, and
       /// unfolded with the docked sidebar back once wide.
@@ -1151,7 +1154,10 @@ extension UISuites {
         await ctx.sleep(0.8)
         return (narrow, !folded(), app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled)
       }
-      // Each phase folds the pill while narrow and unfolds it as the sidebar comes back: it tests a fold.
+      // The side panel and split screen phases fold the pill while narrow and unfold it as the sidebar comes back: they
+      // test a fold. One page alone doesn't fold at the window's least width: with the sidebar hidden the pill follows
+      // the band's buttons and keeps room to spare, also with four of the person's own buttons in each bar.
+      // It still narrows and widens, and is checked for views laid out at absurd places.
       let outcome = Outcomes()
       let phases: [(String, @MainActor () async throws -> Void)] = [
         ("one page", { outcome.by["one page"] = await narrowAndBack() }),
@@ -1178,8 +1184,12 @@ extension UISuites {
         let o = outcome.by[name]
         ctx.log("\(name): folded while narrow \(o?.folded == true), unfolded once wide \(o?.unfolded == true), sidebar docked \(o?.docked == true)")
         ctx.expect(o?.docked == true, "\(name): the sidebar came back docked")
-        ctx.expect(o?.folded == true && o?.unfolded == true, "\(name): the pill folded while narrow and unfolded as the sidebar came back",
-                   "folded \(o?.folded == true), unfolded \(o?.unfolded == true)")
+        if name == "one page" {
+          ctx.expect(o?.unfolded == true, "\(name): the pill shows all its buttons once wide", "unfolded \(o?.unfolded == true)")
+        } else {
+          ctx.expect(o?.folded == true && o?.unfolded == true, "\(name): the pill folded while narrow and unfolded as the sidebar came back",
+                     "folded \(o?.folded == true), unfolded \(o?.unfolded == true)")
+        }
       }
 
       // Its hover still fades: reload comes into the pill on the pill's hover animation, with frames between. Slowed down
@@ -1193,30 +1203,36 @@ extension UISuites {
       for attempt in 1...3 where fade == nil {
         await E2EInput.hover(to: away, in: w)
         await ctx.sleep(1)
-        let link = try ctx.unwrap(UIAnchors.frame("topbar.button.link", in: w), "copy link")
         let title = try ctx.unwrap(UIAnchors.frame("topbar.title.\(tabID.uuidString)", in: w), "the title")
-        let reload = NSRect(x: link.minX - 28, y: link.minY, width: 26, height: link.height)
-        let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
+        // The window as it is, then every 30 ms from the hover on, read once reload is in at its own place: buttons can
+        // sit between it and Copy link (pinned extensions, a page's situational ones, the person's own).
+        let before = try ctx.unwrap(ctx.capture(w, "hover \(attempt) before"), "a capture")
         await E2EInput.hover(to: NSPoint(x: title.midX, y: title.midY), in: w)
-        var samples: [Double] = []
+        var frames: [CGImage] = []
         for _ in 0..<12 {
           await ctx.sleep(0.03)
-          if let image = E2ECapture.windowImage(w) { samples.append(WindowLayoutScan.luma(image, reload, in: w)) }
+          if let image = E2ECapture.windowImage(w) { frames.append(image) }
         }
         await ctx.sleep(1.2)
-        guard E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) != nil else {
+        guard let reload = E2EViewFrames.frame("topbar.button.arrow.clockwise", in: w) else {
           ctx.log("hover \(attempt): reload didn't come (the pointer's hover didn't reach the pill)")
           continue
         }
-        let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after").map { WindowLayoutScan.luma($0, reload, in: w) }, "a capture")
-        fade = (before, after, samples.map { abs(after - before) < 0.01 ? 0 : ($0 - before) / (after - before) })
+        let after = try ctx.unwrap(ctx.capture(w, "hover \(attempt) after"), "a capture")
+        let (from, to) = (WindowLayoutScan.luma(before, reload, in: w), WindowLayoutScan.luma(after, reload, in: w))
+        fade = (from, to, frames.map { abs(to - from) < 0.01 ? 0 : (WindowLayoutScan.luma($0, reload, in: w) - from) / (to - from) })
       }
       let hover = try ctx.unwrap(fade, "reload in the pill once the title is hovered")
       ctx.log(String(format: "hover: reload's place luma %.2f → %.2f, every 30 ms: ", hover.before, hover.after)
               + hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
       ctx.expect(abs(hover.after - hover.before) > 1, "hovered, reload shows in the pill", String(format: "%.2f → %.2f", hover.before, hover.after))
-      ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
-                 hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+      // The fade's frames are read only with Dew in front. In background runs the window's captures update only now and
+      // then: the AppKit app's fade passed and failed there run to run on the same code (0.03 ×9 → 0.94 in some runs,
+      // 0.50 0.62 0.72 ×5 → 0.95 in others), and faded with frames between in front.
+      if !E2EBackground.enabled {
+        ctx.expect(hover.fractions.contains { $0 > 0.1 && $0 < 0.9 }, "it fades in, with frames between, not in one step",
+                   hover.fractions.map { String(format: "%.2f", $0) }.joined(separator: " "))
+      }
     }
 
     // At no width may what folds flip back and forth (a risk over an 8 pt band, with a download's group).
@@ -1449,7 +1465,7 @@ extension UISuites {
         app.preferences.colorScheme = scheme
         app.updatePalette()
         await ctx.sleep(0.6)
-        NotificationCenter.default.post(name: TitleBarPill.showSiteSettings, object: tabID)
+        NotificationCenter.default.post(name: TitlePill.showSiteSettings, object: tabID)
         let (popover, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, "topbar.sitePreferences", timeout: 3)
         await ctx.sleep(0.3)
         let dark = popover.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -1666,5 +1682,20 @@ extension ButtonLayout {
     var layout = ButtonLayout.standard
     layout.place(.builtIn(.dewAgent), in: .topBar, before: .builtIn(.downloads), from: .sidebar)
     return layout
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// The top bar's slow hold for captures (`AnimationTransaction`, ungated).
+
+extension UISuites {
+  /// The top bar held as a guide holds it (or let go) on a slow linear curve (2.5 s), so a capture catches it mid-reveal.
+  @MainActor static func holdTopBarSlowly(_ hold: Bool, app: AppState) {
+    AnimationTransaction.with(.linear(duration: 2.5)) { app.layout.guideHoldsTopBar = hold }
   }
 }

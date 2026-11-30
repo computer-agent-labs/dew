@@ -4,9 +4,13 @@ import AppKit
 /// mapping, so rebuilding after a remap (`ShortcutStore.revision`) keeps menus in sync.
 public struct MenuBarModel: Sendable, Equatable {
   public struct Item: Sendable, Equatable, Identifiable {
-    public enum Kind: Sendable, Equatable {
+    public indirect enum Kind: Sendable, Equatable {
       /// Run a Dew command.
       case command(CommandID)
+      /// A submenu of these items, under this item's title.
+      case submenu([Item])
+      /// A line of text that does nothing (greyed), such as the Developer menu's note of its speeds.
+      case note
       /// Standard AppKit action sent to the first responder (`undo:`, `copy:`, `performFindPanelAction:`…).
       case standardAction(String)
       /// Standard system item the app builds itself (About, Hide, Quit, text-editing groups…).
@@ -22,9 +26,12 @@ public struct MenuBarModel: Sendable, Equatable {
     /// Other items keep real key equivalents: they fire only when the pipeline passed the key (e.g. ⌘K while a native
     /// text field has focus).
     public var handledByPipeline: Bool
+    /// Shows a checkmark (the choice in use, in a submenu of choices).
+    public var isChecked: Bool
 
-    public init(id: String, title: String, kind: Kind, shortcut: Shortcut? = nil, handledByPipeline: Bool = false) {
+    public init(id: String, title: String, kind: Kind, shortcut: Shortcut? = nil, handledByPipeline: Bool = false, isChecked: Bool = false) {
       self.id = id; self.title = title; self.kind = kind; self.shortcut = shortcut; self.handledByPipeline = handledByPipeline
+      self.isChecked = isChecked
     }
 
     public static func separator(_ id: String) -> Item { Item(id: id, title: "", kind: .separator) }
@@ -66,14 +73,14 @@ public extension MenuBarModel.Item {
   var takesTitleAndShortcut: Bool {
     switch kind {
     case .command, .standardAction: return true
-    case .system, .separator: return false
+    case .system, .separator, .submenu, .note: return false
     }
   }
 
-  /// The same place in the menu: same id, kind and pipeline flag; a system item also the same title and key (the app
-  /// builds it from those, so a new title or key needs a new build).
+  /// The same place in the menu: same id, kind, pipeline flag and checkmark; a system item, a submenu or a note also the
+  /// same title and key (the app builds it from those, so a new title or key needs a new build).
   func sameSlot(as other: MenuBarModel.Item) -> Bool {
-    guard id == other.id, kind == other.kind, handledByPipeline == other.handledByPipeline else { return false }
+    guard id == other.id, kind == other.kind, handledByPipeline == other.handledByPipeline, isChecked == other.isChecked else { return false }
     return takesTitleAndShortcut || (title == other.title && shortcut == other.shortcut)
   }
 
@@ -83,6 +90,11 @@ public extension MenuBarModel.Item {
   @MainActor
   func apply(to item: NSMenuItem) {
     if item.title != title { item.title = title }
+    // A command's checkmark (a standard item's is AppKit's own, set as its menu opens).
+    if case .command = kind {
+      let state: NSControl.StateValue = isChecked ? .on : .off
+      if item.state != state { item.state = state }
+    }
     var key = ""
     var mask: NSEvent.ModifierFlags = .command
     var localizes = true
@@ -130,6 +142,30 @@ public extension CommandEnvironment {
     func commandItem(_ id: CommandID, _ title: String, handledByPipeline: Bool = false) -> MenuBarModel.Item {
       MenuBarModel.Item(id: id.rawValue, title: title, kind: .command(id), shortcut: shortcuts.displayShortcut(for: id), handledByPipeline: handledByPipeline)
     }
+    // Developer mode's menu (`DeveloperMode`), before Window: only while it's on. Its first item's title follows the page
+    // in front when the menu opens (`MenuBarBuilder.validateMenuItem`), not on every page switch.
+    // Animation speed and Slow motion (`DeveloperSpeed`): a submenu of speeds each, the one in use checked, and a note at
+    // the top while either isn't Normal. The menu is built again only when one changes (a person's choice).
+    let speeds: [MenuBarModel.Item] = DeveloperSpeed.Control.allCases.map { control in
+      let current = context.developerSpeed(control)
+      return MenuBarModel.Item(id: "developer.\(control.rawValue)", title: control.title, kind: .submenu(DeveloperSpeed.allCases.map { speed in
+        var item = commandItem(control.commandID(speed), speed.title)
+        item.isChecked = speed == current
+        return item
+      }))
+    }
+    let note = DeveloperSpeed.note(animationSpeed: context.developerSpeed(.animationSpeed), slowMotion: context.developerSpeed(.slowMotion))
+    let noteItems: [MenuBarModel.Item] = note.map { [MenuBarModel.Item(id: "developer.speedNote", title: $0, kind: .note), .separator("developer.sep0")] } ?? []
+    let developer: [MenuBarModel.Menu] = !context.developerMode ? [] : [
+      .init(title: "Developer", items: noteItems + [
+        commandItem(.developerRunWithoutDew, DeveloperAction.runWithoutDew.title(runsWithoutDew: false)),
+        .separator("developer.sep1"),
+        commandItem(.developerExtensions, DeveloperAction.extensions.title(runsWithoutDew: false)),
+        .separator("developer.sep2"),
+        commandItem(.developerCopyPageReport, DeveloperAction.copyPageReport.title(runsWithoutDew: false)),
+        .separator("developer.sep3"),
+      ] + speeds),
+    ]
     return MenuBarModel(menus: [
       .init(title: "Dew", items: [
         .init(id: "about", title: "About Dew", kind: .system("about")),
@@ -183,6 +219,7 @@ public extension CommandEnvironment {
       .init(title: "Commands", items: [
         commandItem(.lazySearchCommands, "Command Line"),
       ]),
+    ] + developer + [
       .init(title: "Window", items: [
         .init(id: "window", title: "Window", kind: .system("window")),
       ]),

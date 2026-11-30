@@ -150,6 +150,31 @@ public final class RoutingEngine: BrowserEngine {
     webKit?.setThirdPartyCookiesAllowed(allowed)
   }
 
+  // Third-party cookies per site live in Chromium only (patch 0054); WebKit-routed sites keep WebKit's own rules.
+  public var supportsThirdPartyCookiesPerSite: Bool { primary.supportsThirdPartyCookiesPerSite }
+  // FedCM is Chromium's (WebKit-routed sites have none).
+  public var supportsSignInPrompts: Bool { primary.supportsSignInPrompts }
+
+  @discardableResult
+  public func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool {
+    primary.setThirdPartyCookies(allowed, onSite: site, profile: profile)
+  }
+
+  public func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool {
+    primary.areThirdPartyCookiesAllowed(onSite: site, profile: profile)
+  }
+
+  public func thirdPartyCookieSites(profile: ProfileKind) -> [String] { primary.thirdPartyCookieSites(profile: profile) }
+
+  public func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] {
+    primary.storageAccessGrants(onSite: site, profile: profile)
+  }
+
+  @discardableResult
+  public func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool {
+    primary.revokeStorageAccess(for: embeddedSite, onSite: site, profile: profile)
+  }
+
   public func setColorScheme(_ scheme: BrowserColorScheme) {
     colorScheme = scheme
     primary.setColorScheme(scheme)

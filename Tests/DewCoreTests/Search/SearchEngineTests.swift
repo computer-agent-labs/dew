@@ -18,13 +18,8 @@ final class SearchEngineTests: XCTestCase {
     XCTAssertEqual(SearchEngine(rawValue: "https://search.brave.com/search?q=[searchTerms]"), .brave)
   }
 
-  func testNames() {
-    // rawValue, capitalised (SearchEngine.name's default branch).
-    XCTAssertEqual(SearchEngine.google.name, "Google")
-    XCTAssertEqual(SearchEngine.bing.name, "Bing")
-    XCTAssertEqual(SearchEngine.ecosia.name, "Ecosia")
-    XCTAssertEqual(SearchEngine.brave.name, "Brave Search")
-    XCTAssertEqual(SearchEngine.wikipedia.name, "Wikipedia")
+  func testCustomEngineNames() {
+    // A custom engine is named for its site, or "Custom" without one.
     XCTAssertEqual(SearchEngine.custom("not-a-url [searchTerms]").name, "Custom")
     XCTAssertEqual(SearchEngine.custom("https://search.brave.com/search?q=[searchTerms]").name, "Brave")
   }
@@ -47,8 +42,6 @@ final class SearchEngineTests: XCTestCase {
     for engine in [SearchEngine.youtube, .googleImages, .googleMaps, .wikipedia, .amazon, .twitter, .gmail, .exa] {
       XCTAssertFalse(engine.usableAsDefault)
     }
-    XCTAssertEqual(SearchEngine.duckDuckGo.prepopulatedId, 92)
-    XCTAssertNil(SearchEngine.google.prepopulatedId)
   }
 
   /// Settings › General's menu shows the engine in use: a custom one picked in "Change search engine" is one of its

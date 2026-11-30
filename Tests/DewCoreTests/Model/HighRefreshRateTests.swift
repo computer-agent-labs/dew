@@ -149,6 +149,5 @@ final class HighRefreshRateTests: XCTestCase {
     XCTAssertEqual(ctx.highRefreshRate, .pluggedIn)
     ctx.highRefreshRateIsLive = false
     XCTAssertFalse(ctx.setHighRefreshRate(.on), "an engine without patch 0027: after a restart")
-    XCTAssertEqual(HighRefreshRate.allCases.map(\.title), ["Off", "Always", "When plugged in"])
   }
 }

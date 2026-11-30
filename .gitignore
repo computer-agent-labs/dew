@@ -10,7 +10,6 @@ artifacts/tmp/
 # Runs on another Mac copy their artifacts back here
 artifacts/host-*/
 Dew.xcodeproj/
-DewTwin.xcodeproj/
 experiments/**/node_modules/
 # Local code-signing identity for dev builds (scripts/embed-cef.sh)
 Config/signing.local

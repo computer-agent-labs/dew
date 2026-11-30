@@ -6,18 +6,18 @@ import DewCore
 
 /// Pixel sweep, area sidebar-column: the sidebar with the workspace
 /// column (Classic sidebar on, the default), driven to each state through the app's own model and synthetic input, and
-/// captured light and dark. Both apps run this suite (the twin runs today's suites), so the captures pair one to one:
+/// captured light and dark. Captures pair one to one between runs:
 /// `artifacts/pixel/sidebar-column/<surface>/<state>/<appearance>.png`, the window's own pixels (no Screen Recording)
 /// cropped to the sidebar (+12 pt for the selected pill's shadow and the resize capsule). It checks nothing about the
-/// look itself: a diff script compares the two apps' captures afterwards. A state the app can't be
+/// look itself: a pixel diff compares two runs' captures afterwards. A state the app can't be
 /// driven to is logged and left out (missing on that side), never faked.
 ///
-/// The window is 1200×760 content (a 1280×800 Mac fits it), the workspace's title fixed, the clock untouched (nothing in
-/// these states shows a time).
+/// The window is 1200×760 content (a 1280×800 screen fits it), the workspace's title fixed, the clock untouched (nothing
+/// in these states shows a time).
 final class PixelSidebarColumnSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-sidebar-column", explicitOnly: true) { s in
-      s.summary = "Pixel sweep: the sidebar in column mode, every state light and dark, for the twin's exact diff"
+      s.summary = "Pixel sweep: the sidebar in column mode, every state light and dark, for the app's exact diff"
       let needs: Set<E2ERequirement> = [.shellDriver, .fixtures, .captures]
 
       s.test("sidebar-column: whole sidebar, workspace column, title, actions row", timeout: 300, requires: needs) { ctx in
@@ -33,6 +33,13 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
           await px.snap("workspace-column", "numbers")
         }
         await px.snap("workspace-column", "rest")
+        // Every drawn layer in the picked tile, in window points: where the app puts the tile's glyph.
+        if let tile = px.d.e2eWorkspaceTileFrame(workspaceID: t.ws) {
+          // The walk's rect is y down from the window's top; the tile's frame is the window's own (y up).
+          let down = NSRect(x: tile.minX, y: px.w.frame.height - tile.maxY, width: tile.width, height: tile.height)
+          px.ctx.log("tile \(down)")
+          for line in PixelSymbols.layers(in: px.w, rect: down) { px.ctx.log("tile layer \(line)") }
+        }
         // A tile as a page's drop target.
         await px.with({ px.ws.liveState.isTabDropTarget = true }, undo: { px.ws.liveState.isTabDropTarget = false }) {
           await px.snap("workspace-column", "drop-target")
@@ -52,7 +59,8 @@ final class PixelSidebarColumnSuites: E2ESuiteProvider {
         if let title = E2EViewFrames.frame("sidebar.workspaceTitle", in: px.w) {
           await px.hover(NSPoint(x: title.minX + 30, y: title.midY))
           await px.snap("title", "hover")
-          // Where the title and its ⋯ are, to the hundredth (the twin's ⋯ drew ~6 pt left of today's).
+          // Where the title and its ⋯ are, to the hundredth (the app's ⋯ once drew ~6 pt left of the reference
+          // capture's).
           ctx.log("pixel frames title/hover: title \(title) settings \(E2EViewFrames.frame("workspaceRow.settings", in: px.w).map { "\($0)" } ?? "none")")
           if let down = E2EInput.mouseEvent(.leftMouseDown, at: NSPoint(x: title.minX + 30, y: title.midY), in: px.w) {
             E2EInput.dispatch(down)
@@ -412,6 +420,9 @@ final class PixelSidebar {
     w = shell.1
     app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     scheme = app.colorScheme
+    // The symbols' route in this launch (the app's outline table and its size): an A/A pass found the app's glyphs
+    // drawn one way in one launch and another in the next.
+    ctx.log("symbols route: \(PixelSymbols.note); \(PixelSymbols.routeProbe(scale: w.backingScaleFactor))")
     let frame = w.frame, safe = app.preferences.classicSidebar, shown = app.layout.showLeftPanel
     let floating = app.layout.leftPanelFloatingEnabled
     ctx.onCleanup { [app, w] in
@@ -423,16 +434,17 @@ final class PixelSidebar {
     // Column mode, the sidebar docked and shown.
     if !safe { app.setBoolPreference(.classicSidebar, true) }
     app.setLeftPanel(showing: true, floating: false)
+    try await PixelScreen.moveToTwoX(w, ctx)
     w.setContentSize(NSSize(width: 1200, height: 760))
     if let screen = w.screen ?? NSScreen.main {
       let v = PixelScreen.area(screen)
       w.setFrameOrigin(NSPoint(x: v.minX + (v.width - w.frame.width) / 2, y: v.minY + (v.height - w.frame.height) / 2))
     }
     app.colorScheme = .light
-    // Again once laid out: the twin's first resize of a run left its content 2 pt short.
+    // Again once laid out: the app's first resize of a run left its content 2 pt short.
     await ctx.sleep(0.3)
     w.setContentSize(NSSize(width: 1200, height: 760))
-    // The window's new size laid out: the sidebar's frame the same three looks in a row (the twin's first test once
+    // The window's new size laid out: the sidebar's frame the same three looks in a row (the app's first test once
     // captured it 2 pt short).
     var last: NSRect?, same = 0
     for _ in 0..<40 where same < 3 || (w.contentView?.bounds.size ?? .zero) != NSSize(width: 1200, height: 760) {
@@ -523,6 +535,7 @@ final class PixelSidebar {
     let name = "pixel/sidebar-column/\(surface)/\(state)/\(appearance)"
     guard !E2EPrivacy.enabled else { ctx.log("\(name): not kept (private run)"); return }
     guard let image = E2ESettledCapture.image(w, name: name).image else { ctx.log("\(name): no image"); return }
+    guard ctx.environmentBlock == nil else { ctx.log("\(name): not kept (ENV)"); return }
     let scale = CGFloat(image.width) / w.frame.width
     let sidebar = E2EViewFrames.frame("sidebar", in: w) ?? NSRect(x: 0, y: 0, width: 260, height: w.frame.height)
     // Window coordinates (bottom-left) to the image's (top-left): the sidebar's whole height, 1 pt past its edge (the page

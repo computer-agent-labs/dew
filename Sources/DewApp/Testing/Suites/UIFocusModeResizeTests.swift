@@ -57,8 +57,12 @@ extension UISuites {
     // on a run). That is the toast's motion, not the shell's (ui/toast* test it), so "nothing changes once the shell has
     // stopped" leaves out the cells under the toast's travel: its cards' frames as they moved, the clip's margin, their
     // shadows and the overshoot around them, down to the window's bottom edge. Every other cell stays strict.
+    // Recorded with ScreenCaptureKit's window stream: the frames the window server shows. A window image
+    // (`E2EScreenSampler`) has the window as of its last commit, and the AppKit app moves the shell on Core Animation from
+    // one layout, so window images saw it jump at the press and the screen's "last change" came far too early.
     s.test("focus mode: the shell stops moving with its last frame on F presses", timeout: 120,
-           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -88,7 +92,10 @@ extension UISuites {
         let wasOn = app.focus.focusMode
         let content = try ctx.unwrap(w.contentView, "content view")
         let region = content.convert(content.bounds, to: nil)
-        let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: region, grid: grid), "screen sampler")
+        let stream = try await E2EWindowStream.start(w, maxFrames: 400)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("press \(i): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
         let turns = Turns()
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { _, _ in
           MainActor.assumeIsolated {
@@ -106,7 +113,11 @@ extension UISuites {
         if let key { LagInput.pressNow(key, in: w) } else { env.run(.focusMode) }
         await ctx.sleep(2.3)
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-        let samples = sampler.stop()
+        // The content's cells in each frame the window server showed (it sends one only when the window changes); frames
+        // ScreenCaptureKit scaled down to fit map differently and are left out.
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let samples = await stream.stop().filter { $0.contentScale == 1 }
+          .compactMap { E2EScreenSampler.sample(of: $0.image, part: region, of: shotRect, at: $0.time, grid: grid) }
         ctx.expect(app.focus.focusMode != wasOn, "press \(i): focus mode toggled")
 
         // The toast's travel: its cards' frames, outset by the clip's margin and the 20 pt shadow beside and above them
@@ -135,8 +146,11 @@ extension UISuites {
         let f = { (v: Double?) in v.map { String(format: "%.0f", $0) } ?? "—" }
         let after = changes.filter { $0 > 450 }.prefix(12).map { String(format: "%.0f", $0) }.joined(separator: " ")
         ctx.log("press \(i) (\(wasOn ? "off" : "on")): screen last changed \(f(changes.last)) ms (\(changes.count) of \(samples.count) captures changed; after 450 ms: \(after.isEmpty ? "none" : after)), outside the toast \(f(shellChanges.last)) ms (\(toastMask.count) of \(grid * grid) cells under the toast), last root layout \(f(lastLayout)) ms, shell moving until \(f(movingEnd)) ms, cursor rects back \(f(cursorBack)) ms, \(all.count) turns")
-        ctx.expect(samples.count > 20, "press \(i): the screen was sampled", "\(samples.count) captures")
         ctx.expect(movingEnd != nil, "press \(i): the shell moved and stopped within 2.3 s")
+        // The stream sends a frame when the window changes: several while the shell moves, or "nothing changes once it has
+        // stopped" would hold on a recording of only its two ends.
+        let during = movingEnd.map { end in samples.filter { $0.time > t0 && ($0.time - t0) * 1000 < end }.count } ?? 0
+        ctx.expect(during >= 5, "press \(i): the screen was recorded while the shell moved", "\(during) frames before it stopped")
         if let end = movingEnd, let last = changes.last { afterScreen.append(end - last) }
         if let end = movingEnd, let last = shellChanges.last, last > end + 50 { late.append(last - end) }
       }

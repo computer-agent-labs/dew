@@ -13,6 +13,9 @@ private final class Log {
   var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
 }
 
+/// What the run loop's commits held after a docked popup's ‹ Back (the Back rounds' observer).
+private final class BackRunLoopCommits { var boxWithoutPage = 0, noBoxNoList = 0; var noBoxNoListAt: String? }
+
 /// ⌘→ (`toggleRightPanel`, the split screen / right sidebar): the main card's top bar and page once slid under the
 /// right panel while it opened (the panel appeared at its end place and faded in over them, glass or a side page) and
 /// while it closed (it faded out in place as the main card grew under it). The panel slides beside the main card: its
@@ -292,6 +295,42 @@ extension UISuites {
         await ctx.sleep(0.3)
       }
     }
+    // The side card's page is kept while it slides out (`AppState.sideCardSliding`). A slide-out turned back (⌘→ closing,
+    // then opening again before it's gone) ends with the card shown and no "gone": a side page that left its workspace
+    // meanwhile is let go then, not kept in the side pane until something else refreshes it. Driven through the flag
+    // itself, as the side card's host sets it, so the card's own motion can't stand in for it.
+    s.test("right panel: a slide-out turned back lets go of a side page that left its workspace while the card slid",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen(); await ctx.sleep(1.0) }
+      ctx.onCleanup { if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() } }
+      let t = try await ctx.workspace(d, "Turned back", tree: [("m", []), ("s", [])],
+                                      urls: [try ctx.fixture("/theme/red.html"), try ctx.fixture("/theme/blue.html")])
+      try await ctx.clickRow(d, w, t["m"])
+      try await ctx.waitUntil("main page displayed", timeout: 10) { ctx.isDisplayed(d, w, t["m"]) }
+      let workspace = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      let side = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["s"] }, "side page")
+      app.actions.toggleTabInSideView(side)
+      if !app.rightPanel.showing { app.effects.setSplitScreen(open: true) }
+      try await ctx.waitUntil("the side page shows", timeout: 10) { app.displayedSecondaryTab === side }
+      await ctx.sleep(0.8)   // the card landed, its slide over
+      try ctx.require(!app.sideCardSlidingOut, "no slide under way")
+
+      // The card starts sliding out; the side page leaves the workspace meanwhile: kept while the card slides.
+      app.sideCardSliding(out: true)
+      ctx.onCleanup { if app.sideCardSlidingOut { app.sideCardSliding(out: false) } }
+      workspace.secondaryTab = nil
+      app.refreshDisplayedTabs(immediately: true)
+      ctx.expect(app.displayedSecondaryTab === side, "kept while the card slides out")
+      await ctx.sleep(0.5)   // the refreshes the change asks for, while it still slides
+      ctx.expect(app.displayedSecondaryTab === side, "still kept, still sliding")
+
+      // Turned back: the card is shown again, never gone past the edge.
+      app.sideCardSliding(out: false)
+      try await ctx.waitUntil("the side page let go", timeout: 2) { app.displayedSecondaryTab == nil }
+    }
+
     // ⌘→ over and over: a close pressed soon after the side card has landed slides it out, and the next open
     // brings it back. Each round: open, wait for the main card at its open place and the side card landed, wait 35 to
     // 160 ms, close, and check the main card gets back to its closed place and the side card past the window's edge.
@@ -416,15 +455,21 @@ extension UISuites {
       }
       // The cheat sheet's own key (C: `toggleSideView`) and Ask Dew's own open and close, the same way.
       await rhythm("C") { _ in app.toggleSideView(.cheatSheet) }
-      // (Ask Dew where the build has it: `E2EDew.showAskDew`.)
+      // (Ask Dew in a build with Dew Agent: `E2EDew.showAskDew`.)
       if let askDew = E2EDew.showAskDew {
         await rhythm("Ask Dew") { opening in askDew(app, opening) }
+        // The Tips tour's close of Dew Agent (`HintSystem.closeDewAgentPanel`, what its "Start browsing" runs), the same way,
+        // with Ask Dew in the side card. In an animated transaction, on macOS 26, main lost 7 of 30 closes called this way.
+        let hints = try ctx.unwrap(app.hints, "the hint system")
+        await rhythm("Tips close") { opening in
+          if opening { askDew(app, true) } else { hints.closeDewAgentPanel(in: app) }
+        }
       }
       app.rightPanel.sideViewType = .home
       if app.rightPanel.isShowingOrOpening { app.toggleSplitScreen() }
       _ = await poll(1.5) { sideHost.phase == .hidden }
       ctx.log("every half second: \(lost.count) of \(presses) presses left the window as it was")
-      ctx.expect(lost.isEmpty, "⌘→, C and Ask Dew every half second, with each kind of side view: every press moves the window",
+      ctx.expect(lost.isEmpty, "⌘→, C, Ask Dew and the Tips close every half second, with each kind of side view: every press moves the window",
                  lost.joined(separator: "; "))
       guard lost.isEmpty else { return }
       // The card rests at the panel's open width: a divider drag (which sets the width, `ShellChrome`) moves it with the
@@ -526,6 +571,80 @@ extension UISuites {
       }
       ctx.expect(popupChanged.isEmpty, "⌘→ over a docked popup: the card slides out as the popup, its page in it",
                  popupChanged.joined(separator: "; "))
+      // The popup's own ‹ Back (`closePopup(returnToManager:)`, what the button runs): straight to the Extensions list in
+      // the open panel. At every pass the side card stays where it rests (main closed the panel and opened it again in
+      // one turn: it went leaving, then entering). Right after each of the run loop's commits, the popup's box or the list
+      // is there (the AppKit app's new side view committed at 0 pt had neither; so would a list that never comes), and the
+      // box never without its page. These see only the run loop's commits, not Chromium's: main passes them, and that no
+      // empty card reaches the screen is shown by screen captures, not here.
+      var backFlaws: [String] = []
+      let cappedBefore = SidePopupBackCloser.capped
+      for round in 1...3 {
+        extensions.togglePopup(probe.id)
+        try await ctx.waitUntil("the probe's popup open (Back, round \(round))", timeout: 10) { extensions.popup?.handle != nil }
+        extensions.movePopup(to: .side)
+        let page = try ctx.unwrap(extensions.popup?.handle?.view, "the popup's page")
+        let docked = await poll(8) {
+          extensions.sidePopupExtensionID == probe.id && sideHost.phase == .shown && page.window === w
+            && E2EViewFrames.frame("extension.side.page", in: w) != nil
+        }
+        guard docked else { backFlaws.append("round \(round): the popup didn't dock (\(sideHost.phase))"); break }
+        await ctx.sleep(0.4)
+        // Read right after each of the run loop's Core Animation commits, not between turns, where a view made in this
+        // turn's update but not yet laid out reads as missing.
+        let committed = BackRunLoopCommits()
+        let afterCommit = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_100_000) { _, _ in
+          MainActor.assumeIsolated {
+            let box = E2EViewFrames.frame("extension.side.page", in: w) != nil
+            let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
+            if box, page.window !== w { committed.boxWithoutPage += 1 }
+            // The popup's box gone and the list not there yet (a slot at 0 pt, or no list).
+            if !box, !list {
+              committed.noBoxNoList += 1
+              if committed.noBoxNoListAt == nil {
+                committed.noBoxNoListAt = String(format: "kind %@, popup %@, the list's header %@, its page %@",
+                                             app.rightPanel.sideViewType.rawValue, extensions.popup == nil ? "gone" : "there",
+                                             E2EViewFrames.frame("extensions.add", in: w) == nil ? "absent" : "there",
+                                             page.window === w ? "in the window" : "out")
+              }
+            }
+          }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
+        extensions.closePopup(returnToManager: true)
+        var passes = 0, moved: String?
+        while passes < 250 {
+          if sideHost.phase != .shown, moved == nil { moved = "\(sideHost.phase)" }
+          let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
+          if E2EViewFrames.frame("extension.side.page", in: w) == nil, list, page.window !== w { break }
+          passes += 1
+          await ctx.sleep(0.004)
+        }
+        await ctx.sleep(0.05)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
+        if committed.noBoxNoList > 0 {
+          backFlaws.append("round \(round): neither the popup's box nor the list in \(committed.noBoxNoList) run-loop commits "
+                           + "(\(committed.noBoxNoListAt ?? ""))")
+        }
+        if let moved { backFlaws.append("round \(round): the side card went \(moved)") }
+        if committed.boxWithoutPage > 0 {
+          backFlaws.append("round \(round): the popup's box without its page in \(committed.boxWithoutPage) run-loop commits")
+        }
+        if page.window != nil { backFlaws.append("round \(round): its page still in a window after \(passes) passes") }
+        if app.rightPanel.sideViewType != .extensions || !app.rightPanel.showing {
+          backFlaws.append("round \(round): the panel shows \(app.rightPanel.sideViewType.rawValue), \(app.rightPanel.showing ? "open" : "closed")")
+        }
+        app.toggleSplitScreen()
+        _ = await poll(1.5) { sideHost.phase == .hidden }
+        await ctx.sleep(0.3)
+      }
+      // Its page closed once a frame with the list was shown, never by the 1 s cap (`SidePopupBackCloser`).
+      if SidePopupBackCloser.capped != cappedBefore {
+        backFlaws.append("the page closed by the 1 s cap \(SidePopupBackCloser.capped - cappedBefore) times, no frame with the list shown")
+      }
+      ctx.expect(backFlaws.isEmpty,
+                 "‹ Back from a docked popup: the Extensions list in the open panel, the card staying, the box or the list in every run-loop commit",
+                 backFlaws.joined(separator: "; "))
     }
     // ⌘← and focus mode over and over (the same hazard as ⌘→: the root, laid out inside the change, missed it). Each
     // round toggles, waits for the cards to settle, waits 35 to 160 ms, toggles back and checks the cards get back
@@ -628,7 +747,7 @@ extension UISuites {
       let scheme = app.colorScheme
       app.colorScheme = .light
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.windowTop, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func closePeek() {
@@ -750,7 +869,7 @@ extension UISuites {
 /// with the glass side view, recorded (a screen recording without `--in-process-gpu`; window captures with it). Per toggle:
 /// the time from the ⌘→ to the first frame that moves (the main card's red edge), the frames over the slide that came late
 /// (more than 1.5 display frames after the last) and the longest gap, the main thread's CPU from the ⌘→ to the slide's end
-/// (its time per frame of the slide too), the root's SwiftUI layouts, and the pages' Chromium resizes. Logged as medians and
+/// (its time per frame of the slide too), the root's layouts, and the pages' Chromium resizes. Logged as medians and
 /// worst cases for before / after comparisons; checks only that frames were recorded. Its own suite, run only when named
 /// (`uiperf-right-panel`): about two minutes, for comparisons, not in every `ui` run.
 final class UIRightPanelPerfSuites: E2ESuiteProvider {
@@ -831,13 +950,14 @@ extension UISuites {
         let sampler = recording ? nil : try ctx.unwrap(E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true), "screen sampler")
         await ctx.sleep(0.2)
         ShellPerfCounters.reset()
+        let layoutsAtKey = SidebarCellCounters.rootLayouts
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         let key = ProcessInfo.processInfo.systemUptime
         let cpuAtKey = RightPanelFrames.mainThreadCPU()
         app.toggleSplitScreen()  // what ⌘→ runs (`toggleRightPanel`)
         await ctx.sleep(1.0)
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-        let layouts = ShellPerfCounters.rootContents, resizes = ShellPerfCounters.pageResizes
+        let layouts = SidebarCellCounters.rootLayouts - layoutsAtKey, resizes = ShellPerfCounters.pageResizes
         let frames: [(time: TimeInterval, image: CGImage?, contentScale: CGFloat)] = if let stream {
           await stream.stop().map { ($0.time, $0.image, $0.contentScale) }
         } else {

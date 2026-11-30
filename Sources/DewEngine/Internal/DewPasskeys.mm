@@ -26,10 +26,11 @@ const PasskeyExports& Exports() {
     if (!handle) {
       return e;
     }
-    e.setHandler = (void (*)(bool (*)(int, int), void (*)(int), void (*)(int, bool)))dlsym(handle, "dew_webauthn_set_handler");
-    e.state = (int (*)(int, char*, size_t))dlsym(handle, "dew_webauthn_state");
-    e.action = (bool (*)(int, int, int))dlsym(handle, "dew_webauthn_action");
-    e.pin = (bool (*)(int, const char*))dlsym(handle, "dew_webauthn_pin");
+    e.setHandler = (void (*)(bool (*)(int, int), void (*)(int), void (*)(int, bool)))
+        dew::EngineExport(handle, "webauthn_set_handler");
+    e.state = (int (*)(int, char*, size_t))dew::EngineExport(handle, "webauthn_state");
+    e.action = (bool (*)(int, int, int))dew::EngineExport(handle, "webauthn_action");
+    e.pin = (bool (*)(int, const char*))dew::EngineExport(handle, "webauthn_pin");
     if (!e.setHandler || !e.state || !e.action || !e.pin) {
       e = PasskeyExports();
     }

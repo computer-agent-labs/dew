@@ -15,8 +15,7 @@ import Observation
 /// The drag is the window's own (AppKit's mouse events on a surface over each button, not drag and drop): a drop off the
 /// bars is always seen, so it removes the button. Where it lands comes from the bars' and buttons' frames, which they register here as laid out.
 ///
-/// The editor's state and its edits; its views (the buttons' −s, the panel, the outline) are in ButtonEditing+SwiftUI.swift,
-/// so the AppKit twin shares this.
+/// The editor's state and its edits; its views (the buttons' −s, the panel, the outline) are in ButtonEditor.swift.
 @MainActor
 @Observable
 final class ButtonEditing {
@@ -370,7 +369,7 @@ final class ButtonEditing {
   /// Returns the event to pass it on, nil when it ended customizing.
   func handle(_ event: NSEvent) -> NSEvent? {
     guard isEditing, let owner, let window = owner.window, event.window === window else { return event }
-    guard owner.modals.current == nil, owner.commandSystem?.env.modals.modal == nil else { return event }
+    guard !owner.cards.anyShownInWindow, owner.commandSystem?.env.modals.modal == nil else { return event }
     let field = window.firstResponder as? NSTextView
     if field?.hasMarkedText() == true { return event }
     switch event.keyCode {

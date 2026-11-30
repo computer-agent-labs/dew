@@ -38,6 +38,9 @@ public final class CommandEnvironment {
     public var quitHold: TimeInterval = 1
     public var escapeUnfocusDelay: TimeInterval = 0.01
     public var escapeUnfocusGoogleDocsDelay: TimeInterval = 0.1
+    /// Two Esc presses a page gets this close together (event timestamps) are a double Esc: the firm leave of its field
+    /// (design rule M12).
+    public var doubleEscapeWindow: TimeInterval = 0.5
     public var blockedShortcutDoublePress: TimeInterval = 0.5
     public var modifierLongPress: TimeInterval = KeyboardModeState.longPressInterval
     public var modifierDoubleTap: TimeInterval = KeyboardModeState.doubleTapInterval
@@ -562,19 +565,126 @@ extension CommandEnvironment: ModalCenterDelegate {
   }
 }
 
-/// JavaScript run in pages for keyboard focus management (the hidden `#dew-focus-handler` sink).
+/// JavaScript run in pages for keyboard focus (design rule M12): leaving a page's field under Modern.
 public enum PageFocusScripts {
-  /// Move focus to the hidden focus sink (or blur) — Esc leaves a page text field so single keys work again.
-  public static let unfocus = """
-  (function() {
-    const focusHandler = document.getElementById('dew-focus-handler')
-    if (focusHandler) {
-      focusHandler.focus()
-    } else {
-      document.activeElement.blur()
-    }
-  })()
-  """
+  /// Leaves the focused field of the frame it runs in: blurs the deepest focused element (through open shadow roots; a
+  /// frame element too, so a field in a child frame loses the focus from its parent's side). `hold`, the firm leave (a
+  /// double Esc, a click on empty chrome): the page can't put the focus back into a field by script either (its
+  /// `focus()` and `select()` on an editable element do nothing, and a field it focuses another way, such as
+  /// `autofocus`, is blurred) until the person's next input that reaches the page, in any of its frames: a click or
+  /// touch, or a key (not Esc, not a modifier alone; Dew's own keys never reach the page). A ⌘ or ⌃ key ends it only if
+  /// the page takes it (focuses a field while it's handled, or `preventDefault`), since Dew may run it after the page
+  /// passes on it. The page's own focus while it handles that input goes through (a button that focuses an editor in a
+  /// frame, a ⌘K palette). It ends too when the document goes hidden; there is no timer. A new firm
+  /// leave starts the hold over. "Editable" is `WebKitFocusScript`'s: a text input, a textarea, a select,
+  /// contenteditable, role textbox. Each frame's hold is `window.__dewFieldHold`; its `endAll()` ends every frame's.
+  public static func leaveField(hold: Bool) -> String {
+    let holdPart = hold ? """
+      const key = '__dewFieldHold', mark = '__dewFieldHoldEnd';
+      if (window[key]) window[key].end();
+      const methods = [[HTMLElement.prototype, 'focus'], [HTMLInputElement.prototype, 'select'],
+        [HTMLTextAreaElement.prototype, 'select']];
+      if (window.SVGElement) methods.push([SVGElement.prototype, 'focus']);
+      const saved = methods.map(([o, n]) => [o, n, Object.getOwnPropertyDescriptor(o, n)]);
+      const modifierKeys = new Set(['Shift', 'Meta', 'Control', 'Alt', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'OS']);
+      let ended = false, blurs = 0, since = 0;
+      const hold = { inInput: false };
+      // The person's input is being handled in this frame or a same-origin one above it (a click in the page that focuses
+      // an editor in its frame).
+      const inputNow = () => {
+        let w = window;
+        for (let i = 0; i < 32; i++) {
+          try { const h = w[key]; if (h && h.inInput) return true; } catch (e) { return false; }
+          if (w === w.parent) return false;
+          w = w.parent;
+        }
+        return false;
+      };
+      // Every frame's hold: same-origin ones at once, cross-origin ones by a message.
+      const endAll = () => {
+        const visit = w => {
+          try { if (w[key]) w[key].end(); } catch (e) { try { w.postMessage(mark, '*'); } catch (e2) {} }
+          try { for (let i = 0; i < w.length; i++) visit(w[i]); } catch (e) {}
+        };
+        try { visit(window.top); } catch (e) { end(); }
+      };
+      const during = () => { hold.inInput = true; setTimeout(() => { hold.inInput = false; }, 0); };
+      const onFocus = e => {
+        const t = e.composedPath ? e.composedPath()[0] : e.target;
+        if (!editable(t)) return;
+        if (inputNow()) { endAll(); return; }
+        const now = performance.now();
+        if (now - since > 100) { since = now; blurs = 0; }
+        // A page that takes the focus back on blur by a way the hold can't stop: later, not in a loop.
+        if (++blurs <= 3) { t.blur(); return; }
+        setTimeout(() => { if (!ended && editable(deepActive())) leave(); }, 50);
+      };
+      const onPointer = e => { if (!e.isTrusted) return; during(); endAll(); };
+      const onKey = e => {
+        if (!e.isTrusted || e.key === 'Escape' || modifierKeys.has(e.key)) return;
+        during();
+        if (!e.metaKey && !e.ctrlKey) endAll();
+      };
+      const onKeyHandled = e => { if (e.isTrusted && (e.metaKey || e.ctrlKey) && e.defaultPrevented) endAll(); };
+      const onMessage = e => { if (e.data === mark) end(); };
+      const onHidden = () => { if (document.hidden) endAll(); };
+      function end() {
+        if (ended) return;
+        ended = true;
+        for (const [o, n, d] of saved) if (d) Object.defineProperty(o, n, d);
+        removeEventListener('focusin', onFocus, true);
+        for (const t of ['pointerdown', 'mousedown', 'touchstart']) removeEventListener(t, onPointer, true);
+        removeEventListener('keydown', onKey, true);
+        removeEventListener('keydown', onKeyHandled, false);
+        removeEventListener('message', onMessage, false);
+        document.removeEventListener('visibilitychange', onHidden, true);
+        if (window[key] === hold) delete window[key];
+      }
+      hold.end = end;
+      hold.endAll = endAll;
+      for (const [o, n, d] of saved) {
+        if (!d || typeof d.value !== 'function') continue;
+        const original = d.value;
+        Object.defineProperty(o, n, { ...d, value: function () {
+          if (!ended && editable(this)) {
+            if (!inputNow()) return undefined;
+            endAll();
+          }
+          return original.apply(this, arguments);
+        } });
+      }
+      addEventListener('focusin', onFocus, true);
+      for (const t of ['pointerdown', 'mousedown', 'touchstart']) addEventListener(t, onPointer, true);
+      addEventListener('keydown', onKey, true);
+      addEventListener('keydown', onKeyHandled, false);
+      addEventListener('message', onMessage, false);
+      document.addEventListener('visibilitychange', onHidden, true);
+      Object.defineProperty(window, key, { value: hold, configurable: true });
+    """ : ""
+    return """
+    (() => {
+      const text = new Set(['text', 'search', 'email', 'password', 'url', 'tel', 'number']);
+      const editable = el => !!el && el.nodeType === 1 && (el.isContentEditable || el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && text.has(el.type)) ||
+        String(el.getAttribute('role') || '').toLowerCase() === 'textbox');
+      const deepActive = () => {
+        let a = document.activeElement;
+        while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+        return a;
+      };
+      const leave = () => {
+        const a = deepActive();
+        if (a && a !== document.body && a !== document.documentElement && typeof a.blur === 'function') a.blur();
+      };
+      leave();
+    \(holdPart)
+    })();
+    """
+  }
+
+  /// Ends a firm leave's hold in the frame it runs in (`leaveField`): run in every frame, it ends it for the page, in a
+  /// frame the hold's own messages can't reach too.
+  public static let endHold = "(() => { const h = window.__dewFieldHold; if (h) h.end(); })();"
 
   public static func isGoogleDocs(host: String?) -> Bool {
     guard let host else { return false }

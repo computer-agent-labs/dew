@@ -434,7 +434,10 @@ final class BrowserWindows {
     if entries.count == 1 { saveWindows() }
     if wasActive { leaveActiveWindow(app) }
     // A running job's page's held kind goes back to the needs-you list unanswered: not the person's no.
+    // Its page's own card too, shown over a page of this window: the page stays, and its browser going later
+    // would answer it Dew's no (`PageCards.browserGone`).
     services.needsYou.windowClosing(app.modals)
+    services.needsYou.holdQuestions(ofPages: Set([app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap { $0?.id }))
     for modal in app.modals.take() {
       if case .popup(let handle, _) = modal { services.runtime.closePopup(handle) } else { ModalPresenter.answerDefault(modal) }
     }
@@ -671,6 +674,7 @@ extension BrowserWindows: ActionEffects {
   func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
+  func hubEnteredAfterAway(_ hub: Workspace) { activeEffects.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }
   func openCommandBarForNewPage(inSide: Bool) { activeEffects.openCommandBarForNewPage(inSide: inSide) }
   /// The runtime is the app's, shared by every window: any window's effects reach it. Without this the protocol's

@@ -3,16 +3,23 @@ import Foundation
 /// Password CSV import / export (url, username, password columns). Reads the exports of the
 /// Passwords app / Safari ("Title,URL,Username,Password,Notes,OTPAuth" — including logins SigmaOS saved,
 /// which live there), Chrome / Edge / Brave / Arc ("name,url,username,password,note"), Firefox, 1Password and Bitwarden
-/// ("login_uri,login_username,login_password"). Writes Chrome's format, which all of them import.
+/// ("login_uri,login_username,login_password,login_totp"). Writes Chrome's format, which all of them import.
+///
+/// A login's one-time code comes along when the file has one (the Passwords app's `OTPAuth`, 1Password's `OTPAuth` or
+/// `totp`, Bitwarden's `login_totp`): an `otpauth://totp` link or a setup key (`OneTimeCodeSeed.parse`). One that
+/// doesn't read as a time-based code is left out and counted; the login still comes in.
 public enum PasswordCSV {
   public struct Row: Equatable, Sendable {
     public var host: String
     public var username: String
     public var password: String
-    public init(host: String, username: String, password: String) {
+    /// The login's one-time code, when the file had one.
+    public var oneTimeCode: OneTimeCodeSeed?
+    public init(host: String, username: String, password: String, oneTimeCode: OneTimeCodeSeed? = nil) {
       self.host = host
       self.username = username
       self.password = password
+      self.oneTimeCode = oneTimeCode
     }
   }
 
@@ -20,6 +27,8 @@ public enum PasswordCSV {
     public var rows: [Row]
     /// Lines without a usable website / username / password (skipped).
     public var skipped: Int
+    /// One-time codes left out because they don't read as a time-based code (their logins came in).
+    public var codesSkipped = 0
   }
 
   public enum ParseError: Error, Equatable, Sendable, CustomStringConvertible {
@@ -38,6 +47,7 @@ public enum PasswordCSV {
   static let urlColumns = ["url", "website", "login_uri", "web site", "origin", "hostname", "uri", "login url"]
   static let usernameColumns = ["username", "login_username", "login", "user", "user name", "email", "login name"]
   static let passwordColumns = ["password", "login_password", "pass"]
+  static let oneTimeCodeColumns = ["otpauth", "login_totp", "totp", "one-time password", "otp"]
 
   public static func credentials(fromCSV text: String) throws(ParseError) -> Parsed {
     let table = parse(text)
@@ -47,9 +57,10 @@ public enum PasswordCSV {
     guard let urlIndex = column(urlColumns), let userIndex = column(usernameColumns), let passIndex = column(passwordColumns) else {
       throw .missingColumns
     }
+    let codeIndex = column(oneTimeCodeColumns)
     var rows: [Row] = []
     var seen = Set<String>()
-    var skipped = 0
+    var skipped = 0, codesSkipped = 0
     for record in table.dropFirst() {
       if record.allSatisfy({ $0.isEmpty }) { continue }
       guard let rawURL = record[safe: urlIndex], let host = host(fromCSVValue: rawURL),
@@ -62,9 +73,14 @@ public enum PasswordCSV {
       let key = "\(host)\u{1}\(username)"
       if seen.contains(key) { rows.removeAll { $0.host == host && $0.username == username } }
       seen.insert(key)
-      rows.append(Row(host: host, username: username, password: password))
+      var code: OneTimeCodeSeed?
+      if let codeIndex, let raw = record[safe: codeIndex], !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        code = OneTimeCodeSeed.parse(raw)
+        if code == nil { codesSkipped += 1 }
+      }
+      rows.append(Row(host: host, username: username, password: password, oneTimeCode: code))
     }
-    return Parsed(rows: rows, skipped: skipped)
+    return Parsed(rows: rows, skipped: skipped, codesSkipped: codesSkipped)
   }
 
   /// "https://github.com/login" → "github.com"; "github.com" → "github.com"; android:// / chrome:// → nil.

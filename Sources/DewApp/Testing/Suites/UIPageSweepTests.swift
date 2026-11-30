@@ -291,7 +291,7 @@ extension UISuites {
       let b = try await ctx.readyBrowser(d, w, tabID, fixtureReady: false)
       let tab = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: tabID), "tab id")), "tab")
       @MainActor func questions() -> [(ModalPresenter, ModalPresenter.Modal)] {
-        app.allWindows.map(\.modals).flatMap { presenter in  // every window's, the main one's included
+        ModalCards.allPresenters(app).flatMap { presenter in  // every list: each window's, each page's
           presenter.all.filter { $0.isPermissionPrompt && presenter.asker(of: $0) == tab.id }.map { (presenter, $0) }
         }
       }
@@ -362,11 +362,11 @@ extension UISuites {
       tab.lockedURL = tab.url
       app.preferences.peekLockedPageLinks = true
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       ctx.onCleanup {
-        if let handle = peek() { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if let handle = peek() { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         tab.locked = false
         app.preferences.peekLockedPageLinks = peekLinks
       }

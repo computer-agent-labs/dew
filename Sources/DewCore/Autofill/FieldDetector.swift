@@ -925,7 +925,7 @@ extension FieldDetector {
       // they're done (the coverage map's gap 3). When armed late by an engine wake or a focus/click on an unlatched
       // document after load, skip the extra wakeAll tick (subscribers already handle the in-flight event or sync scan,
       // and a click must not trigger a spurious document-wide card-frame scan under 0026 v2/v3 narrow mode).
-      if (lateReason !== 'engine' && lateReason !== 'focusin' && lateReason !== 'pointerdown') setTimer(window, wakeAll, 0);
+      if (lateReason !== 'engine' && lateReason !== 'focusin' && lateReason !== 'pointerdown' && lateReason !== 'keydown') setTimer(window, wakeAll, 0);
       return;
     }
     if (observer || !NativeObserver) return;

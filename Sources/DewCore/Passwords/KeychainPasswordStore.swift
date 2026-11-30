@@ -23,6 +23,12 @@ import Security
 /// don't sync. Items saved before logins had an account go to the account that takes
 /// the Mac's data from before accounts (`migrateItems`).
 ///
+/// A login's one-time code (its authenticator seed, `OneTimeCodeSeed`) is a generic password beside it: Dew's creator
+/// code and the 'DwOT' type, in the same keychain and access group, synchronizable as its login is, its service the
+/// account's security domain (`dew-account:<id>`, or `dew-one-time-codes` when the store isn't divided by account) and
+/// its account "host/username" (hosts have no slash). The seed, as an `otpauth://` link, is the item's data; nothing
+/// secret is in its attributes. Deleting a login deletes its code.
+///
 /// Items earlier builds wrote under an older creator code (`legacyCreator`) are
 /// re-tagged to 'DewB' in place, in the same pass, and read as a fallback
 /// until then.
@@ -35,6 +41,10 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
   /// What reads look for, Dew's own first.
   static let readCreators = [creator, legacyCreator]
   public static let itemDescription = "Web form password"
+  /// 'DwOT': a login's one-time code (generic password).
+  public static let oneTimeCodeType: UInt32 = 0x4477_4F54
+  /// The service of one-time codes not divided by account.
+  public static let unscopedOneTimeCodeService = "dew-one-time-codes"
 
   public struct Configuration: Sendable {
     /// The data-protection keychain, when the build can use it (`KeychainItems.hasDataProtectionKeychain`).
@@ -103,6 +113,33 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
     ]
     if synchronizable { attributes[kSecAttrSynchronizable as String] = true }
     return attributes
+  }
+
+  /// Base query for one-time codes (generic passwords, 'DwOT'), optionally of one service (account) and login.
+  public static func oneTimeCodeQuery(service: String?, host: String? = nil, username: String? = nil, dataProtection: Bool,
+                                      accessGroup: String?) -> [String: Any] {
+    var query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrCreator as String: NSNumber(value: creator),
+      kSecAttrType as String: NSNumber(value: oneTimeCodeType),
+    ]
+    if let service { query[kSecAttrService as String] = service }
+    if let host, let username { query[kSecAttrAccount as String] = oneTimeCodeAccount(host: host, username: username) }
+    if dataProtection {
+      query[kSecUseDataProtectionKeychain as String] = true
+      if let accessGroup { query[kSecAttrAccessGroup as String] = accessGroup }
+      query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+    }
+    return query
+  }
+
+  /// A one-time code item's account: "host/username".
+  public static func oneTimeCodeAccount(host: String, username: String) -> String { "\(host)/\(username)" }
+
+  /// The login a one-time code item's account names.
+  static func login(ofOneTimeCodeAccount account: String) -> SavedCredential? {
+    guard let slash = account.firstIndex(of: "/") else { return nil }
+    return SavedCredential(host: String(account[..<slash]), username: String(account[account.index(after: slash)...]))
   }
 
   // MARK: PasswordStore
@@ -189,7 +226,70 @@ public final class KeychainPasswordStore: PasswordStore, @unchecked Sendable {
         let status = keychain.delete(query)
         guard status == errSecSuccess || status == errSecItemNotFound else { return .failure(status) }
       }
+      // Its one-time code goes with it.
+      let code = keychain.delete(Self.oneTimeCodeQuery(service: Self.oneTimeCodeService(domain), host: host, username: username,
+                                                       dataProtection: dataProtection, accessGroup: group))
+      guard code == errSecSuccess || code == errSecItemNotFound else { return .failure(code) }
       return .success(())
+    }
+  }
+
+  // MARK: One-time codes
+
+  static func oneTimeCodeService(_ domain: String?) -> String { domain ?? unscopedOneTimeCodeService }
+
+  public func oneTimeCode(host: String, username: String) throws -> OneTimeCodeSeed? {
+    let scope = try scope()
+    if case .nobody = scope { return nil }
+    let service = Self.oneTimeCodeService(scope.domain)
+    return try run { (dataProtection, group) -> Outcome<OneTimeCodeSeed?> in
+      var query = Self.oneTimeCodeQuery(service: service, host: host, username: username, dataProtection: dataProtection, accessGroup: group)
+      query[kSecMatchLimit as String] = kSecMatchLimitOne
+      query[kSecReturnData as String] = true
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success(nil) }
+      guard status == errSecSuccess else { return .failure(status) }
+      return .success((result as? Data).flatMap { String(data: $0, encoding: .utf8) }.flatMap(OneTimeCodeSeed.parse))
+    }
+  }
+
+  public func saveOneTimeCode(_ seed: OneTimeCodeSeed?, host: String, username: String) throws {
+    let scope = try scope()
+    if case .nobody = scope { throw PasswordStoreError.noAccount }
+    let service = Self.oneTimeCodeService(scope.domain)
+    let sync = configuration.synchronizable()
+    try run { (dataProtection, group) -> Outcome<Void> in
+      // Replaced rather than updated, as logins are: the synchronizable flag can't change in place.
+      let match = Self.oneTimeCodeQuery(service: service, host: host, username: username, dataProtection: dataProtection, accessGroup: group)
+      let deleted = keychain.delete(match)
+      guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return .failure(deleted) }
+      guard let seed else { return .success(()) }
+      var add = match
+      add.removeValue(forKey: kSecAttrSynchronizable as String)
+      add[kSecValueData as String] = Data(seed.link.utf8)
+      add[kSecAttrLabel as String] = "\(host) (\(username)) one-time code"
+      add[kSecAttrDescription as String] = "Dew one-time code"
+      if sync && dataProtection { add[kSecAttrSynchronizable as String] = true }
+      let status = keychain.add(add)
+      return status == errSecSuccess ? .success(()) : .failure(status)
+    }
+  }
+
+  public func loginsWithOneTimeCodes() throws -> Set<String> {
+    let scope = try scope()
+    if case .nobody = scope { return [] }
+    let service = Self.oneTimeCodeService(scope.domain)
+    return try run { (dataProtection, group) -> Outcome<Set<String>> in
+      var query = Self.oneTimeCodeQuery(service: service, dataProtection: dataProtection, accessGroup: group)
+      query[kSecMatchLimit as String] = kSecMatchLimitAll
+      query[kSecReturnAttributes as String] = true
+      let (status, result) = keychain.copyMatching(query)
+      if status == errSecItemNotFound { return .success([]) }
+      guard status == errSecSuccess else { return .failure(status) }
+      let ids = ((result as? [[String: Any]]) ?? []).compactMap { item in
+        (item[kSecAttrAccount as String] as? String).flatMap(Self.login(ofOneTimeCodeAccount:))?.id
+      }
+      return .success(Set(ids))
     }
   }
 

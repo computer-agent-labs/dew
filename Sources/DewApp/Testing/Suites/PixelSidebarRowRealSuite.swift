@@ -5,8 +5,8 @@ import AppKit
 import DewCore
 
 /// Pixel sweep, area sidebar-row, the rows that need a real screen (real pointer hover,
-/// tooltips over a window, focus, real glass, 2x): run on a test Mac with `--twin` and `--release` on the
-/// same commit. Same capture names as `pixel-sidebar-row` (`artifacts/pixel/sidebar-row/real-<surface>/<state>/…`), so
+/// tooltips over a window, focus, real glass, 2x): run in the foreground on a Mac with a screen, two runs (main and a
+/// change) on the same Mac. Same capture names as `pixel-sidebar-row` (`artifacts/pixel/sidebar-row/real-<surface>/<state>/…`), so
 /// pixel_diff.py pairs them. Explicit only: `pixel-sidebar-row-real`.
 final class PixelSidebarRowRealSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
@@ -29,7 +29,7 @@ enum PixelSidebarRowReal {
   typealias P = PixelSidebarRow
 
   static func tooltipWindow(_ rig: P.Rig) -> NSWindow? {
-    NSApp.windows.first { $0 is DewToolTipWindow && $0.isVisible && $0.alphaValue > 0 }
+    NSApp.windows.first { $0 is ToolTipWindow && $0.isVisible && $0.alphaValue > 0 }
   }
 
   /// The tooltip's own window, with the main window's sidebar beside it for context.

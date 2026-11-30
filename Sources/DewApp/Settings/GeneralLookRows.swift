@@ -1,0 +1,795 @@
+import AppKit
+import DewCore
+import QuartzCore
+
+// Settings › General › Look's two rows of picture cards (UI/Preferences/GeneralPreferencesView.swift's `ThemePickerRow`,
+// and UI/Preferences/AppIconPickerRow.swift's `AppIconPickerRow`, in AppKit): the theme's five looks and the app's icons,
+// each a card to pick, 5 across, 135 pt wide and 10 pt apart, under the row's title and subtitle. Both rows are
+// `ListRow`s for the Settings kit's hand-made rows (`Settings.Row.made(_:_:)`).
+
+/// The theme as the setup's Look cards, bigger, 5 across (GeneralPreferencesView.swift's `ThemePickerRow`, in AppKit):
+/// "Theme" and "How the window around your pages looks." (the Settings row's text), 12 pt over the cards; Magic, Light,
+/// Dark, System and Custom, each a picture of the app in that look (`thumbnail`, the setup's `SetupLookThumbnail`;
+/// without one, a flat swatch of the look), its name (13 pt semibold) with the check on the right when it's the theme,
+/// and a line on what it does (11 pt grey). A click picks it; Custom's card, picked or not, also opens the theme picker
+/// (`editCustom`). The cards are `preferences.theme.<look>` (accessibility identifier and E2E frame), selected when
+/// picked.
+@MainActor
+final class ThemePickerRow: NSView, ListRow {
+  /// The look as the app has it, and what a pick sets.
+  struct Selection {
+    let get: () -> ColorSchemeSetting
+    let set: (ColorSchemeSetting) -> Void
+
+    init(get: @escaping () -> ColorSchemeSetting, set: @escaping (ColorSchemeSetting) -> Void) {
+      self.get = get
+      self.set = set
+    }
+  }
+
+  /// The setup's order (Magic first), then Custom.
+  static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
+  /// 5 across the card's 716 pt (the 744 pt page less the row's insets), 10 pt apart.
+  static let tileWidth: CGFloat = 135
+  static let tilePadding: CGFloat = 9
+  static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
+  /// The setup's thumbnails' shape (130 × 69), at the picture's width.
+  static var pictureHeight: CGFloat { pictureWidth * 69 / 130 }
+
+  private let app: AppState
+  private let selection: Selection
+  /// The app's picture of a look, `width` wide.
+  private let thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?
+  /// Opens the theme picker (Custom's card, picked or not); nil: Custom is only picked.
+  private let editCustom: (() -> Void)?
+  private let text: SettingsRowText
+  /// An incognito workspace is current: the looks can't be picked, and the row says why (`ThemePickerRow.locked`).
+  private let locked: Bool
+  private var tiles: [(look: ColorSchemeSetting, tile: SettingsChoiceTile)] = []
+  private var fallbacks: [LookSwatch] = []
+  /// The theme as last read (nil until the row is in a window).
+  private var current: ColorSchemeSetting?
+  /// The selection and the palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
+  private var observation: StateObservation?
+
+  init(app: AppState, selection: Selection, thumbnail: ((ColorSchemeSetting, CGFloat) -> NSView)?, editCustom: (() -> Void)?,
+       locked: Bool = false) {
+    self.app = app
+    self.selection = selection
+    self.thumbnail = thumbnail
+    self.editCustom = editCustom
+    self.locked = locked
+    text = SettingsRowText(title: "Theme", subtitle: locked ? ThemePickerView.incognitoMessage : "How the window around your pages looks.")
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(text)
+    for look in Self.looks {
+      let picture: NSView
+      if let thumbnail {
+        picture = thumbnail(look, Self.pictureWidth)
+      } else {
+        let swatch = LookSwatch(app: app, look: look)
+        fallbacks.append(swatch)
+        picture = swatch
+      }
+      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: Self.pictureHeight, title: look.title,
+                                        detail: Self.detail(look)) { [weak self] in self?.pick(look) }
+      tile.setAccessibilityLabel("\(look.title) theme")
+      tile.setAccessibilityIdentifier("preferences.theme.\(look.rawValue)")
+      ViewAnchors.tag(tile, "preferences.theme.\(look.rawValue)")
+      addSubview(tile)
+      tiles.append((look, tile))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The setup's lines.
+  static func detail(_ scheme: ColorSchemeSetting) -> String {
+    switch scheme {
+    case .magic: return "Tinted by each site"
+    case .light: return "Always light"
+    case .dark: return "Always dark"
+    case .system: return "Follows your Mac"
+    case .custom: return "Your own colours"
+    }
+  }
+
+  private func pick(_ look: ColorSchemeSetting) {
+    // `.disabled(locked)`.
+    guard !locked else { return }
+    selection.set(look)
+    if look == .custom { editCustom?() }
+    // The row reads the theme again at once.
+    current = selection.get()
+    apply()
+  }
+
+  /// `settingsRowPadding()` (14 × 10, at least 40 pt) round the text, 12 pt, then the cards.
+  func height(width: CGFloat) -> CGFloat {
+    let tileHeight = tiles.first?.tile.height ?? 0
+    return max(40, 10 + text.height(width: width - 28) + 12 + tileHeight + 10)
+  }
+
+  override func layout() {
+    super.layout()
+    let th = text.height(width: bounds.width - 28)
+    text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
+    let y = 10 + th + 12
+    for (k, entry) in tiles.enumerated() {
+      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + 10), y: y, width: Self.tileWidth, height: entry.tile.height)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      observation?.cancel()
+      observation = nil
+      return
+    }
+    // Started here, not in `init`, so a page building its rows doesn't take these reads as its own.
+    guard observation == nil else { return }
+    observation = StateObservation(value: { [weak self] in self?.read() ?? Shown(look: nil, colors: .init(), custom: .default) },
+                                  changed: { [weak self] _ in self?.apply() })
+    apply()
+  }
+
+  /// What the cards show: the theme picked, the palette they're drawn in, and Custom's colours for its swatch.
+  private struct Shown: Equatable {
+    var look: ColorSchemeSetting?
+    var colors: SettingsChoiceColors
+    var custom: CustomTheme
+  }
+
+  private func read() -> Shown {
+    Shown(look: selection.get(), colors: SettingsChoiceColors(app: app), custom: thumbnail == nil ? app.palette.customTheme : .default)
+  }
+
+  private func apply() {
+    let shown = read()
+    current = shown.look
+    for entry in tiles {
+      entry.tile.on = entry.look == current
+      entry.tile.colors = shown.colors
+    }
+    for swatch in fallbacks { swatch.show(accent: shown.colors.accent, custom: shown.custom) }
+  }
+}
+
+/// The App icon row: Theme's cards, 5 across, under Theme. "App icon" and "Dew's icon in the Dock while it's open,
+/// light or dark with your Mac.", then a card per icon: the icon's Light look (56 pt) over a light half and its Dark
+/// look over a dark half, as the Dock shows it with the Mac in Light or Dark mode, its name with the check when it's
+/// the one, and its line. A click picks it (`choices.select`). The cards are `preferences.appIcon.<id>`, selected when
+/// picked. The pick is read once, when the row first shows (`choices.selected()`), then follows the clicks.
+@MainActor
+final class AppIconPickerRow: NSView, ListRow {
+  /// 5 across Theme's 716 pt, 10 pt apart.
+  static let tileWidth: CGFloat = 135
+  static let tilePadding: CGFloat = ThemePickerRow.tilePadding
+  static var pictureWidth: CGFloat { tileWidth - 2 * tilePadding }
+  /// Theme's pictures' height, so both rows' cards are as tall.
+  static var pictureHeight: CGFloat { ThemePickerRow.pictureWidth * 69 / 130 }
+  /// The icon's canvas in each half: the art is Apple's 824 / 1024 of it.
+  static let iconSize: CGFloat = 56
+
+  private let app: AppState
+  private let choices: AppIconChoices
+  private let text = SettingsRowText(title: "App icon", subtitle: "Dew's icon in the Dock while it's open, light or dark with your Mac.")
+  private var tiles: [(id: String, tile: SettingsChoiceTile)] = []
+  /// The pick, from `choices.selected()` the first time it's needed (at the first layout, not while a page builds its
+  /// rows).
+  private lazy var selection: String = choices.selected()
+  /// The palette the cards are drawn in (`CommandTheme(palette)`), while in a window.
+  private var observation: StateObservation?
+
+  init(app: AppState, choices: AppIconChoices) {
+    self.app = app
+    self.choices = choices
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(text)
+    for option in choices.options {
+      let picture = AppIconPicture(light: option.light, dark: option.dark)
+      let id = option.id
+      let tile = SettingsChoiceTile(app: app, picture: picture, pictureHeight: Self.pictureHeight, title: option.title,
+                                        detail: option.detail) { [weak self] in self?.pick(id) }
+      tile.setAccessibilityLabel("\(option.title) app icon")
+      tile.setAccessibilityIdentifier("preferences.appIcon.\(option.id)")
+      ViewAnchors.tag(tile, "preferences.appIcon.\(option.id)")
+      addSubview(tile)
+      tiles.append((id, tile))
+    }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func pick(_ id: String) {
+    selection = id
+    choices.select(id)
+    needsLayout = true
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    let tileHeight = tiles.first?.tile.height ?? 0
+    return max(40, 10 + text.height(width: width - 28) + 12 + tileHeight + 10)
+  }
+
+  override func layout() {
+    super.layout()
+    let th = text.height(width: bounds.width - 28)
+    text.frame = CGRect(x: 14, y: 10, width: max(0, bounds.width - 28), height: th)
+    let y = 10 + th + 12
+    let picked = selection
+    for (k, entry) in tiles.enumerated() {
+      entry.tile.on = entry.id == picked
+      entry.tile.frame = CGRect(x: 14 + CGFloat(k) * (Self.tileWidth + 10), y: y, width: Self.tileWidth, height: entry.tile.height)
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      observation?.cancel()
+      observation = nil
+      return
+    }
+    guard observation == nil else { return }
+    let colors: @MainActor @Sendable () -> SettingsChoiceColors = { [weak self] in SettingsChoiceColors(app: self?.app) }
+    observation = StateObservation(value: colors, changed: { [weak self] _ in
+      let now = colors()
+      for entry in self?.tiles ?? [] { entry.tile.colors = now }
+    })
+    for entry in tiles { entry.tile.colors = colors() }
+  }
+}
+
+extension Settings.Row {
+  /// A row made by hand (the look's cards): the same view at every width, at its height there.
+  @MainActor static func made<Made: ListRow>(_ title: String, _ view: Made) -> Settings.Row {
+    Settings.Row(title: title, custom: { width in (view, view.height(width: width)) })
+  }
+}
+
+// MARK: - The kit's pieces
+
+/// A row's title and grey subtitle (SettingsComponents.swift's `SettingsRowText`): the title (13 pt, primary), 3 pt over
+/// the subtitle (11 pt, primary 62 %, wrapping), in the Settings kit's fonts and colours.
+@MainActor
+final class SettingsRowText: NSView {
+  private let title = Label(labelWithString: "")
+  /// As the kit's rows' subtitle (SettingsKit): wrapped by word, and not selectable (the plain wrapping field was:
+  /// VoiceOver had "show menu" on Theme's and App icon's subtitles, axdump with the grant).
+  private let subtitle = WrapLabel(wrappingLabelWithString: "")
+
+  init(title: String, subtitle: String?) {
+    super.init(frame: .zero)
+    self.title.font = Settings.titleFont
+    self.title.stringValue = title
+    addSubview(self.title)
+    self.subtitle.font = Settings.subtitleFont
+    self.subtitle.isSelectable = false
+    self.subtitle.stringValue = subtitle ?? ""
+    self.subtitle.isHidden = (subtitle ?? "").isEmpty
+    addSubview(self.subtitle)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Its height with the subtitle wrapped at `width` (the text's own width; labels are laid out 4 pt wider: their cell pads the
+  /// text 2 pt either side).
+  func height(width: CGFloat) -> CGFloat {
+    var h = ceil(title.intrinsicContentSize.height)
+    if !subtitle.isHidden {
+      h += 3 + ceil(subtitle.sizeThatFits(NSSize(width: max(0, width) + 4, height: .greatestFiniteMagnitude)).height)
+    }
+    return h
+  }
+
+  override func layout() {
+    super.layout()
+    title.textColor = .labelColor
+    subtitle.textColor = Settings.secondaryText
+    let ts = title.intrinsicContentSize
+    let pad: CGFloat = 4
+    title.frame = CGRect(x: -2, y: 0, width: min(ts.width, bounds.width + pad), height: ts.height)
+    let ss = subtitle.isHidden ? .zero : subtitle.sizeThatFits(NSSize(width: bounds.width + pad, height: .greatestFiniteMagnitude))
+    subtitle.frame = CGRect(x: -2, y: ceil(ts.height) + 3, width: bounds.width + pad, height: ss.height)
+  }
+}
+
+/// The palette a choice card is drawn in (`CommandTheme(palette)`): its row reads it through a value observation and
+/// hands it down, so the cards' layout reads only what they were given.
+struct SettingsChoiceColors: Equatable {
+  var accent: NSColor
+  var background: NSColor
+
+  /// Before its row has read the palette.
+  init() {
+    accent = .controlAccentColor
+    background = .windowBackgroundColor
+  }
+
+  @MainActor init(app: AppState?) {
+    accent = app?.palette.accent ?? .controlAccentColor
+    background = app?.palette.background ?? .windowBackgroundColor
+  }
+}
+
+/// The palette's colours for a view's layout while it's in a window (no `@Observable` read in layout): a
+/// value observation keeps `colors` and marks the view for layout when they change. Call `follow` from the view's
+/// `viewDidMoveToWindow`.
+@MainActor
+final class PaletteFeed {
+  private(set) var colors = SettingsChoiceColors()
+  private var observation: StateObservation?
+
+  func follow(_ view: NSView, app: AppState?) {
+    observation?.cancel()
+    observation = nil
+    guard view.window != nil else { return }
+    let read: @MainActor @Sendable () -> SettingsChoiceColors = { [weak app] in SettingsChoiceColors(app: app) }
+    colors = read()
+    view.needsLayout = true
+    observation = StateObservation(value: read, changed: { [weak self, weak view] _ in
+      self?.colors = read()
+      view?.needsLayout = true
+    })
+  }
+}
+
+/// One card to pick in a row of them (ThemePickerRow's and AppIconPickerRow's `Button { … } label: { tile(…) }`,
+/// `.buttonStyle(.plain)`, with `settingsChoiceTile(on:hovered:)`): 9 pt in, the picture (117 pt wide) at the top, 2 pt
+/// under it an 18 pt line 5 pt down with the name (13 pt semibold, one line) and, when picked, the check on the right,
+/// then 2 pt under that the line on what it is (11 pt, primary 62 %, one line); 135 pt wide. Hover (`cmdHover`) brightens
+/// an unpicked card; a click runs `action`.
+@MainActor
+final class SettingsChoiceTile: NSView {
+  var on = false {
+    didSet {
+      guard on != oldValue else { return }
+      check.isHidden = !on
+      setAccessibilitySelected(on)
+      needsLayout = true
+    }
+  }
+
+  private let app: AppState
+  private let picture: NSView
+  private let pictureHeight: CGFloat
+  private let background = SettingsChoiceTileBackground()
+  private let titleLabel: NSTextField
+  private let detailLabel: NSTextField
+  private let check: SettingsChoiceCheck
+  private let action: () -> Void
+  private var hovered = false { didSet { if hovered != oldValue { needsLayout = true } } }
+  private var tracking: NSTrackingArea?
+  /// The palette it's drawn in, as its row last read it.
+  var colors = SettingsChoiceColors() {
+    didSet {
+      guard colors != oldValue else { return }
+      check.colors = colors
+      needsLayout = true
+    }
+  }
+
+  init(app: AppState, picture: NSView, pictureHeight: CGFloat, title: String, detail: String, action: @escaping () -> Void) {
+    self.app = app
+    self.picture = picture
+    self.pictureHeight = pictureHeight
+    self.action = action
+    titleLabel = SetupText.line(title, font: .systemFont(ofSize: 13, weight: .semibold))
+    detailLabel = SetupText.line(detail, font: Settings.subtitleFont, color: Settings.secondaryText)
+    check = SettingsChoiceCheck(app: app)
+    super.init(frame: .zero)
+    wantsLayer = true
+    background.install(in: layer)
+    addSubview(picture)
+    addSubview(titleLabel)
+    addSubview(detailLabel)
+    addSubview(check)
+    check.isHidden = true
+    for label in [titleLabel, detailLabel] { label.setAccessibilityElement(false) }
+    picture.setAccessibilityElement(false)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    Pointer.button(self)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// 9 + the picture + 2 + (5 + 18) + 2 + the detail's line + 9.
+  var height: CGFloat {
+    let pad = ThemePickerRow.tilePadding
+    return pad + pictureHeight + 2 + 5 + 18 + 2 + ceil(SetupText.size(detailLabel).height) + pad
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    background.update(bounds: bounds, on: on, hovered: hovered, dark: dark, accent: colors.accent, appearance: appearance)
+    let pad = ThemePickerRow.tilePadding
+    let inner = max(0, bounds.width - 2 * pad)
+    picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
+    // The name's line: 18 pt, 5 pt under the picture's 2 pt gap; the name and the check centred in it.
+    let line = CGRect(x: pad, y: pad + pictureHeight + 2 + 5, width: inner, height: 18)
+    titleLabel.textColor = .labelColor
+    let ts = SetupText.size(titleLabel)
+    SetupText.place(titleLabel, x: line.minX, y: line.minY + (line.height - ts.height) / 2,
+                        width: min(ts.width, inner - (on ? 16 : 0)))
+    check.frame = CGRect(x: line.maxX - 16, y: line.minY + 1, width: 16, height: 16)
+    // The check takes the palette's colours in its own layout, which an unchanged frame or unhiding doesn't rerun: a
+    // new accent or a fresh pick (both lay the tile out) draws it in the current ones.
+    check.needsLayout = true
+    detailLabel.textColor = Settings.secondaryText
+    let ds = SetupText.size(detailLabel)
+    SetupText.place(detailLabel, x: pad, y: line.maxY + 2, width: min(ds.width, inner))
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // `.cmdHover`'s `.onDisappear { action(false) }`.
+    if window == nil, hovered { hovered = false }
+  }
+
+  /// `.contentShape(shape)`: the card's rounded shape takes the click.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let superview else { return nil }
+    let local = convert(point, from: superview)
+    guard Shapes.continuous(bounds, radius: 12).contains(local) else { return nil }
+    return self
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  // Pointer action: none — the hover look
+  override func mouseEntered(with event: NSEvent) { hovered = true }
+  // Pointer action: none — the hover look
+  override func mouseExited(with event: NSEvent) { hovered = false }
+  /// The first click into a window that isn't key picks the card (`StandardButton`'s note): without it, with Dew
+  /// behind another app, a click on a theme or an app icon only brought the window forward.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — a button
+  override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action()
+    return true
+  }
+}
+
+/// A picked-from card's background, as the setup's cards, r12 continuous: unpicked, faint (white 6 %, 10 % hovered,
+/// dark; white 55 %, 75 % hovered, light) with a 0.5 pt edge (white 10 % / black 7 %); picked, raised (white 13 % /
+/// 85 % with a black 25 % / 8 % shadow, r4, 1 down) with the accent's 1.5 pt ring. Changes show at once.
+@MainActor
+final class SettingsChoiceTileBackground {
+  private let fill = SetupLayers.quiet(StillLayer())
+  private let edge = SetupLayers.quiet(StillShapeLayer())
+
+  init() {
+    fill.shadowColor = NSColor.black.cgColor
+    fill.shadowRadius = 4
+    edge.fillColor = nil
+    // Under the card's subviews.
+    fill.zPosition = -2
+    edge.zPosition = -1
+  }
+
+  func install(in layer: CALayer?) {
+    layer?.addSublayer(fill)
+    fill.shadowOffset = Shadow.offset(down: 1, for: fill)
+    layer?.addSublayer(edge)
+  }
+
+  func update(bounds: CGRect, on: Bool, hovered: Bool, dark: Bool, accent: NSColor, appearance: NSAppearance) {
+    let radius: CGFloat = 12
+    let shape = Shapes.continuous(bounds, radius: radius)
+    // The fill: the layer's own background in Core Animation's continuous corner (Shapes.fill).
+    Shapes.fill(fill, bounds, radius: radius)
+    edge.frame = bounds
+    if on {
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.13 : 0.85).cgColor
+      fill.shadowPath = shape
+      fill.shadowOpacity = dark ? 0.25 : 0.08
+      edge.lineWidth = 1.5
+      edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 1.5)
+      edge.strokeColor = accent.cgColor(in: appearance)
+    } else {
+      fill.backgroundColor = NSColor.white.withAlphaComponent(dark ? (hovered ? 0.1 : 0.06) : (hovered ? 0.75 : 0.55)).cgColor
+      fill.shadowPath = nil
+      fill.shadowOpacity = 0
+      edge.lineWidth = 0.5
+      edge.path = SetupLayers.border(bounds, radius: radius, lineWidth: 0.5)
+      edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.1) : NSColor.black.withAlphaComponent(0.07)).cgColor
+    }
+  }
+}
+
+/// The picked card's mark (GeneralPreferencesView.swift's `SettingsChoiceCheck`): the accent's 16 pt disc with a check
+/// (8 pt heavy) in the window's background.
+@MainActor
+final class SettingsChoiceCheck: NSView {
+  private let app: AppState
+  private let disc = SetupLayers.quiet(StillShapeLayer())
+  private let glyph = SetupLayers.quiet(StillLayer())
+  /// The accent disc and the background-coloured tick, as the card last had them.
+  var colors = SettingsChoiceColors() { didSet { if colors != oldValue { needsLayout = true } } }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.addSublayer(disc)
+    layer?.addSublayer(glyph)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    disc.frame = bounds
+    disc.path = CGPath(ellipseIn: bounds, transform: nil)
+    disc.fillColor = colors.accent.cgColor(in: appearance)
+    if let image = SymbolImages.image("checkmark", pointSize: 8, weight: .heavy, color: colors.background, appearance: appearance, scale: scale) {
+      image.apply(to: glyph)
+      glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}
+
+// MARK: - Pictures
+
+/// A look as a flat swatch, when the row has no app pictures (ThemePickerRow's `picture(_:)` without `thumbnail`: tests,
+/// previews): Light's light grey (0.95, 0.95, 0.94), Dark's near black (0.13, 0.14, 0.15), System half each, Magic the
+/// accent at 35 %, Custom its frame (`CustomThemeSwatch`); r7 continuous with a primary 10 % edge (1 pt, inside).
+@MainActor
+final class LookSwatch: NSView {
+  private let app: AppState
+  private let look: ColorSchemeSetting
+  private let clip = SetupLayers.quiet(StillLayer())
+  private let left = SetupLayers.quiet(StillLayer())
+  private let right = SetupLayers.quiet(StillLayer())
+  private let gradient = SetupLayers.quiet(StillGradientLayer())
+  private let grain = SetupLayers.quiet(StillLayer())
+  private let edge = SetupLayers.quiet(StillShapeLayer())
+  private var grainSize: CGSize = .zero
+  /// Magic's accent and Custom's colours, as its row last read them.
+  private var accent: NSColor = .controlAccentColor
+  private var custom: CustomTheme = .default
+
+  func show(accent: NSColor, custom: CustomTheme) {
+    guard accent != self.accent || custom != self.custom else { return }
+    self.accent = accent
+    self.custom = custom
+    needsLayout = true
+  }
+
+  static let light = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)
+  static let dark = NSColor(srgbRed: 0.13, green: 0.14, blue: 0.15, alpha: 1)
+
+  init(app: AppState, look: ColorSchemeSetting) {
+    self.app = app
+    self.look = look
+    super.init(frame: .zero)
+    wantsLayer = true
+    clip.masksToBounds = true
+    clip.cornerCurve = .continuous
+    clip.cornerRadius = 7
+    layer?.addSublayer(clip)
+    clip.addSublayer(left)
+    clip.addSublayer(right)
+    gradient.startPoint = CGPoint(x: 0, y: 0)
+    gradient.endPoint = CGPoint(x: 1, y: 1)
+    clip.addSublayer(gradient)
+    grain.magnificationFilter = .nearest
+    clip.addSublayer(grain)
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let windowDark = ColorMath.isDark(appearance)
+    clip.frame = bounds
+    left.isHidden = look == .custom
+    right.isHidden = look != .system
+    gradient.isHidden = look != .custom
+    grain.isHidden = true
+    left.frame = look == .system ? CGRect(x: 0, y: 0, width: bounds.width / 2, height: bounds.height) : bounds
+    right.frame = CGRect(x: bounds.width / 2, y: 0, width: bounds.width / 2, height: bounds.height)
+    switch look {
+    case .light, .system:
+      left.backgroundColor = Self.light.cgColor
+      right.backgroundColor = Self.dark.cgColor
+    case .dark:
+      left.backgroundColor = Self.dark.cgColor
+    case .magic:
+      left.backgroundColor = accent.opacity(0.35).cgColor(in: appearance)
+    case .custom:
+      // `CustomThemeSwatch`: the frame's gradient (or colour), top-leading to bottom-trailing, with its grain, in the
+      // theme's appearance (the window's when it's auto).
+      let theme = custom
+      let dark = theme.appearance == .auto ? windowDark : theme.appearance == .dark
+      let colors = (theme.frameGradient(dark: dark) ?? [theme.frameColor(dark: dark)]).map { NSColor.theme($0).cgColor }
+      gradient.frame = bounds
+      gradient.colors = colors.count > 1 ? colors : colors + colors
+      if theme.grain > 0 {
+        let scale = window?.backingScaleFactor ?? 2
+        grain.isHidden = false
+        grain.frame = bounds
+        if grainSize != bounds.size || grain.contentsScale != scale {
+          grainSize = bounds.size
+          grain.contents = Self.tiledGrain(size: bounds.size, scale: scale)
+          grain.contentsScale = scale
+        }
+        grain.opacity = Float(theme.grainOpacity)
+      }
+    }
+    edge.frame = bounds
+    edge.path = SetupLayers.border(bounds, radius: 7, lineWidth: 1)
+    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// `ThemeGrain`'s tile repeated over `size` at `scale`, one tile pixel to one screen pixel at 2×, nearest-neighbour.
+  private static func tiledGrain(size: CGSize, scale: CGFloat) -> CGImage? {
+    guard let tile = ThemeGrain.tile, size.width > 0, size.height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: Int(ceil(size.width * scale)), height: Int(ceil(size.height * scale)),
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .none
+    let side = CGFloat(tile.width) / 2 * scale
+    context.draw(tile, in: CGRect(x: 0, y: 0, width: side, height: side), byTiling: true)
+    return context.makeImage()
+  }
+}
+
+/// An app icon's card picture (AppIconPickerRow's `picture(_:)`): Light | Dark, as Theme's "Follows your Mac" swatch,
+/// the icon's Light look (56 pt, high-quality scaling) centred on the light half (0.95, 0.95, 0.94) and its Dark look on
+/// the dark half (0.13, 0.14, 0.15); r7 continuous with a primary 10 % edge (1 pt, inside).
+@MainActor
+final class AppIconPicture: NSView {
+  private let light: NSImage?
+  private let dark: NSImage?
+  private let clip = SetupLayers.quiet(StillLayer())
+  private let lightHalf = SetupLayers.quiet(StillLayer())
+  private let darkHalf = SetupLayers.quiet(StillLayer())
+  private let lightIcon = SetupLayers.quiet(StillLayer())
+  private let darkIcon = SetupLayers.quiet(StillLayer())
+  private let edge = SetupLayers.quiet(StillShapeLayer())
+
+  init(light: NSImage?, dark: NSImage?) {
+    self.light = light
+    self.dark = dark
+    super.init(frame: .zero)
+    wantsLayer = true
+    clip.masksToBounds = true
+    clip.cornerCurve = .continuous
+    clip.cornerRadius = 7
+    layer?.addSublayer(clip)
+    lightHalf.backgroundColor = LookSwatch.light.cgColor
+    darkHalf.backgroundColor = LookSwatch.dark.cgColor
+    for half in [lightHalf, darkHalf] { clip.addSublayer(half) }
+    for icon in [lightIcon, darkIcon] {
+      // `.resizable().interpolation(.high)`.
+      icon.contentsGravity = .resize
+      icon.minificationFilter = .trilinear
+      icon.magnificationFilter = .linear
+      clip.addSublayer(icon)
+    }
+    edge.fillColor = nil
+    edge.lineWidth = 1
+    layer?.addSublayer(edge)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let size = AppIconPickerRow.iconSize
+    clip.frame = bounds
+    let half = bounds.width / 2
+    lightHalf.frame = CGRect(x: 0, y: 0, width: half, height: bounds.height)
+    darkHalf.frame = CGRect(x: half, y: 0, width: half, height: bounds.height)
+    for (icon, image, box) in [(lightIcon, light, lightHalf.frame), (darkIcon, dark, darkHalf.frame)] {
+      icon.isHidden = image == nil
+      guard let image else { continue }
+      let key = "\(scale)|\(appearance.name.rawValue)"
+      if drawnKeys[ObjectIdentifier(icon)] != key {
+        drawnKeys[ObjectIdentifier(icon)] = key
+        icon.contents = Self.picture(image, size: size, scale: scale, appearance: appearance)
+      }
+      icon.contentsScale = scale
+      icon.frame = CGRect(x: box.midX - size / 2, y: box.midY - size / 2, width: size, height: size)
+    }
+    edge.frame = bounds
+    edge.path = SetupLayers.border(bounds, radius: 7, lineWidth: 1)
+    edge.strokeColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
+  }
+
+  /// The scale and appearance each icon's picture was drawn for.
+  private var drawnKeys: [ObjectIdentifier: String] = [:]
+
+  /// The icon drawn from the image's own best representation for `size` points at `scale`, scaled down with high
+  /// interpolation. (Asking Core Animation for the contents at the scale the 56 pt icon needs of a 1024 pt image
+  /// picked a small representation, whose simplified art drew the dark icons with a darker plate and a halo.)
+  static func picture(_ image: NSImage, size: CGFloat, scale: CGFloat, appearance: NSAppearance) -> CGImage? {
+    let px = max(1, Int((size * scale).rounded()))
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .high
+    appearance.performAsCurrentDrawingAppearance {
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+      image.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy, fraction: 1, respectFlipped: false,
+                 hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+      NSGraphicsContext.restoreGraphicsState()
+    }
+    return context.makeImage()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+}

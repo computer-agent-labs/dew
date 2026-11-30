@@ -14,7 +14,7 @@ import DewCore
 /// Checked as the main run loop goes to sleep (after the AppKit app's update flush, which takes fields out), by edge: the
 /// moment a key window's keyboard is lost with no hold, not again while it stays lost. A browser window that becomes key
 /// with its keyboard lost counts as that moment; a mini-window doesn't (a page popped out starts with the window holding
-/// the keys, so D and ⌘W are Dew's, `TwinBrowserHost.waitsForOrderIn`).
+/// the keys, so D and ⌘W are Dew's, `BrowserHost.waitsForOrderIn`).
 @MainActor
 final class KeyboardHome {
   static let shared = KeyboardHome()

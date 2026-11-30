@@ -1513,7 +1513,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         let k = try await Self.shown(ctx, app, d, w, page)
         let source = try ctx.unwrap(k.state.url, "the page's url")
         ctx.onCleanup {
-          if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+          if case .popup(let handle, _)? = app.cards.windowTop { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
         }
         @MainActor func tabs() -> [E2ETabSnapshot] { d.e2eWorkspaces().first { $0.id == t.ws }?.tabs ?? [] }
         @MainActor func opened(_ before: [E2ETabSnapshot]) -> [E2ETabSnapshot] {
@@ -1524,7 +1524,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
                              modifiers: NSEvent.ModifierFlags = []) async throws {
           // Clicked once the page shows again (a Peek closed, a page switched back).
           if d.e2eActiveTabID() != page { await d.e2eSelectTab(id: page) }
-          try await ctx.waitUntil("\(step): the page shows", timeout: 6) { ctx.isDisplayed(d, w, page) && app.modals.current == nil }
+          try await ctx.waitUntil("\(step): the page shows", timeout: 6) { ctx.isDisplayed(d, w, page) && app.cards.windowTop == nil }
           await ctx.sleep(0.3)
           await E2EInput.click(at: try await ctx.windowPoint(for: selector, handle: k), in: w, button: button, modifiers: modifiers)
         }
@@ -1602,7 +1602,7 @@ final class WebKitRoutingE2ESuites: E2ESuiteProvider {
         before = tabs()
         try await link("⌘⌥-click", modifiers: [.command, .option])
         try await ctx.waitUntil("⌘⌥-click: a Peek shows", timeout: 8) {
-          guard case .popup(let handle, _)? = app.modals.current else { return false }
+          guard case .popup(let handle, _)? = app.cards.windowTop else { return false }
           return app.runtime.isPeek(handle)
         }
         ctx.expect(opened(before).isEmpty, "⌘⌥-click: no page added")

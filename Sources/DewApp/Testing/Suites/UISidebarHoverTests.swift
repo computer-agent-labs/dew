@@ -177,7 +177,7 @@ extension UISuites {
       // A modal over the list: no row is hovered under it; closing it gives the hover back.
       app.actions.confirmClearWorkspace(try ctx.unwrap(app.currentWorkspace, "workspace"))
       try await ctx.waitUntil("no row hovered under the modal", timeout: 2) { hoveredID() == nil }
-      app.modals.dismiss()
+      app.cards.topList.dismiss()
       try await ctx.waitUntil("the row hovered again once the modal is gone", timeout: 3) { hoveredID() == next }
       // Settings too (a command modal, in its own layer): no row hovered under it; closed, the hover is back.
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -324,7 +324,7 @@ extension UISuites {
     }
 
     // Speed: hovering Clean up (Clear) strikes through the pages it would close, and only those
-    // rows read the hover (`TabRowView.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
+    // rows read the hover (`TabRow.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
     // out. Counts the row views laid out per hover change (`SidebarCellCounters.distinct`). With
     // `DEW_CLEANUP_HOVER_ALL_ROWS=1` every row reads it as before: the counts are logged, not checked.
     s.test("sidebar: hovering Clean up redraws only the rows it would clear", requires: [.shellDriver, .fixtures]) { ctx in
@@ -354,7 +354,7 @@ extension UISuites {
         app.sidebar.hoveringCleanUp = false
         SidebarCellCounters.distinct = nil
       }
-      let oldArm = TabRowView.cleanUpHoverAllRows
+      let oldArm = TabRow.cleanUpHoverAllRows
       var laidOut: [Double] = []
       for round in 0..<3 {
         for on in [true, false] {
@@ -492,6 +492,33 @@ extension UISuites {
       }
     }
 
+    /// Where a posted hover at `point` (window coordinates) goes: the window the background pointer takes for it, what the
+    /// window's frame view hit-tests there, and every view whose tracking area holds the point (topmost last).
+    @MainActor func pointerDiagnosis(_ w: NSWindow, _ point: NSPoint) -> String {
+      let screen = w.convertPoint(toScreen: point)
+      let number = E2EVirtualPointer.windowNumber(at: screen, below: 0)
+      let target = NSApp.window(withWindowNumber: number)
+      let root = w.contentView?.superview ?? w.contentView
+      let hit = root.flatMap { $0.hitTest($0.superview?.convert(point, from: nil) ?? point) }
+      var areas: [String] = []
+      func walk(_ v: NSView) {
+        guard !v.isHidden else { return }
+        for area in v.trackingAreas where area.owner != nil {
+          let rect = area.options.contains(.inVisibleRect) ? v.visibleRect : area.rect
+          if v.convert(rect, to: nil).contains(point) { areas.append("\(type(of: v))[\(area.options.rawValue)]") }
+        }
+        v.subviews.forEach(walk)
+      }
+      if let root { walk(root) }
+      let own = hit.map { v in
+        "hit's visible rect \(NSStringFromRect(v.visibleRect)), frame in window \(NSStringFromRect(v.convert(v.bounds, to: nil))), its areas: "
+          + v.trackingAreas.map { "\(NSStringFromRect($0.rect)) opts \($0.options.rawValue) owner \($0.owner.map { "\(type(of: $0))" } ?? "nil")" }
+            .joined(separator: "; ")
+      } ?? ""
+      return "pointer window \(target.map { "\(type(of: $0)) #\($0.windowNumber)" } ?? "none") (main #\(w.windowNumber)), "
+        + "hit \(hit.map { "\(type(of: $0))" } ?? "none"), \(own), areas \(areas.joined(separator: ", "))"
+    }
+
     // The sidebar's resize divider: the split handle's pill, centred in the 8 pt hit area at the pointer's height and
     // kept inside it, neutral on hover, accent while dragging and still under the pointer; the drag still resizes.
     @MainActor func dividerShell(_ ctx: E2EContext) async throws -> (NSWindow, AppState, NSRect) {
@@ -533,7 +560,11 @@ extension UISuites {
           _ = await ctx.poll(timeout: 2) { pill() != nil }
           await ctx.sleep(0.3)   // its 50 ms delay and 0.2 s fade
           ctx.capture(w, "divider-hover-\(label)-\(scheme.rawValue)")
-          guard let pill = pill() else { ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill"); continue }
+          guard let pill = pill() else {
+            ctx.expect(false, "hovering the divider (\(label), \(scheme.rawValue)) shows the pill")
+            ctx.log("no pill: \(pointerDiagnosis(w, NSPoint(x: divider.midX, y: y)))")
+            continue
+          }
           ctx.log("\(label), \(scheme.rawValue): pointer y \(y), pill \(pill)")
           ctx.expect(abs(pill.maxX - divider.midX) < 0.5 && abs(pill.width - 6) < 0.5, "the pill is 6 pt wide, its right edge on the page card's edge", "\(pill)")
           if label == "bottom edge" {
@@ -545,6 +576,24 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
         try await ctx.waitUntil("leaving the divider hides the pill (\(scheme.rawValue))", timeout: 2) { pill() == nil }
       }
+      // The sidebar on the right: its divider is in the column's own gap, and the pill stays in it, off the page.
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement }
+      app.sidebarPlacement = .right
+      try await ctx.waitUntil("the right column's divider", timeout: 3) {
+        E2EViewFrames.frame("sidebar.divider", in: w).map { $0.minX > content.bounds.midX } ?? false
+      }
+      await ctx.sleep(0.4)
+      let right = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: w), "the right divider")
+      let y = right.maxY - right.height * 0.3
+      await E2EInput.hover(to: NSPoint(x: right.midX, y: y), in: w)
+      _ = await ctx.poll(timeout: 2) { pill() != nil }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "divider-hover-right")
+      let rightPill = try ctx.unwrap(pill(), "hovering the right divider shows the pill")
+      ctx.expect(rightPill.minX >= right.minX - 0.5 && rightPill.maxX <= right.maxX + 0.5 && abs(rightPill.width - 6) < 0.5,
+                 "on the right, the 6 pt pill stays in the column's gap", "pill \(rightPill), divider \(right)")
+      ctx.expect(abs(rightPill.midY - y) < 1, "centred on the pointer", "pill \(rightPill.midY), pointer \(y)")
     }
 
     // A drag needs the window in front: the root view takes no first mouse, so in an inactive window the press only
@@ -600,8 +649,8 @@ extension UISuites {
         _ = await ctx.poll(timeout: 0.2) { (list.debugLockDropAnimationSample().dropHeight ?? 0) > 0 }
         return list.debugLockDropAnimationSample()
       }
-      @MainActor func tipWindow() -> DewToolTipWindow? {
-        w.childWindows?.compactMap { $0 as? DewToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
+      @MainActor func tipWindow() -> ToolTipWindow? {
+        w.childWindows?.compactMap { $0 as? ToolTipWindow }.first { $0.isVisible && $0.alphaValue > 0.9 }
       }
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("no lockDrop row at rest", timeout: 2) {

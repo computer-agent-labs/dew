@@ -65,7 +65,7 @@ extension UISuites {
         await ctx.sleep(0.15)
         let (downs, ups) = (seen.downs, seen.ups)
         let hit = w.contentView?.hitTest(point).map { String(describing: type(of: $0)) } ?? "nil"
-        let tooltips = NSApp.windows.filter { $0.isVisible && $0 is DewToolTipWindow }.count
+        let tooltips = NSApp.windows.filter { $0.isVisible && $0 is ToolTipWindow }.count
         let start = E2EInput.now
         await E2EInput.click(at: point, in: w)
         let switched = await ctx.poll(timeout: 2, interval: 0.005) { d.e2eCurrentWorkspaceID() == target }
@@ -83,8 +83,9 @@ extension UISuites {
     }
 
     // The 1-in-20 tile click the perf study saw: a page of the shown workspace asked for a site permission as it showed,
-    // and the question's backdrop, over the whole window, took the click (it only answered the question).
-    s.test("lag: a page's permission question doesn't take a click on a workspace tile or the page; leaving the page answers it", timeout: 120,
+    // and the question's backdrop, over the whole window, took the click (it only answered the question). A page's
+    // question covers only its page (`PageCards`): it stays with the page, unanswered, and shows again with it.
+    s.test("lag: a page's permission question doesn't take a click on a workspace tile; it stays with its page", timeout: 120,
            requires: shell.union([.foreground, .realEngine])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -95,24 +96,24 @@ extension UISuites {
       let asking = try await ctx.workspace(d, "Asking", tree: [("q", []), ("r", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, asking["q"])
       let b = try await ctx.readyBrowser(d, w, asking["q"], fixtureReady: false)
-      @MainActor func asked() -> Bool { app.modals.all.contains { if case .permission = $0 { true } else { false } } }
+      let asker = try ctx.unwrap(UUID(uuidString: asking["q"]), "the asking page")
+      @MainActor func asked() -> Bool {
+        if case .permission = PageCards.existingPresenter(for: asker)?.current { return true } else { return false }
+      }
       @MainActor func ask() async throws {
         _ = try await ctx.js(b, "(Notification.requestPermission(), true)", userGesture: true)
         try await ctx.waitUntil("the page's permission question shows", timeout: 5) { asked() }
         await ctx.sleep(0.3)
       }
 
-      // A click beside the question, on the page: the page takes it and the question stays (a corner card has no
-      // backdrop); its ✕ answers it.
+      // A click beside the question, on the page: it answers the question, as before (nothing else happens).
       try await ask()
       let page = b.view.convert(b.view.bounds, to: nil)
-      await E2EInput.click(at: NSPoint(x: page.minX + 60, y: page.minY + 60), in: w)
-      await ctx.sleep(0.5)
-      ctx.expect(asked(), "a click on the page answers nothing")
+      await E2EInput.click(at: NSPoint(x: page.maxX - 60, y: page.minY + 60), in: w)
+      try await ctx.waitUntil("a click on the page answers the question", timeout: 3) { !asked() }
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
-      app.modals.dismissNewest()
 
-      // A click on another workspace's tile: it goes there, and the question of the page left behind is answered.
+      // A click on another workspace's tile: it goes there; the question stays with the page left behind, unanswered.
       try await ask()
       let tile = try await ctx.visibleWorkspaceTile(d, w, away.ws)
       await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
@@ -120,24 +121,23 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       let switched = await ctx.poll(timeout: 2, interval: 0.01) { d.e2eCurrentWorkspaceID() == away.ws }
       ctx.expect(switched, "the tile click goes to its workspace with the question up")
-      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left behind is gone")
+      ctx.expect(asked() && !app.cards.anyShownInWindow, "the question stays with the page left behind, not over this one")
       let state = try? await ctx.js(b, "Notification.permission")
-      ctx.expectEqual(state?.string, "default", "it was answered 'not now' (not allowed, not blocked)")
+      ctx.expectEqual(state?.string, "default", "it isn't answered (not allowed, not blocked)")
 
-      // A click on another page's row in the shown sidebar, through the question's backdrop (ModalCardArea's hole,
-      // the twin's TwinShellModalLayer.hitTest): the row takes it, its page shows as on any row click, and the question
-      // of the page left is answered.
+      // Back on its page, the question is up again over it. A click on another page's row in the shown sidebar (outside
+      // the page's card): the row takes it, its page shows as on any row click, and the question stays with its page.
       await d.e2eSelectWorkspace(id: asking.ws)
       try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, asking["q"]) }
-      try await ask()
+      ctx.expect(asked() && app.cards.anyShownInWindow, "the question is back over its page")
       try await ctx.clickRow(d, w, asking["r"])
       let rowSwitched = await ctx.poll(timeout: 3, interval: 0.01) { ctx.isDisplayed(d, w, asking["r"]) }
       ctx.expect(rowSwitched, "the row click goes to its page with the question up")
-      ctx.expect(!asked() && app.modals.all.isEmpty, "the question of the page left is gone (row click)")
+      ctx.expect(asked() && !app.cards.anyShownInWindow, "the question stays with its page (row click)")
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
 
-      // The sidebar hidden (focus mode): it's still laid out, over the page's left part: a click on that part of the
-      // page reaches the page and answers nothing (no backdrop); leaving the page answers it. Asked from the fixtures' other
+      // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
+      // backdrop there: a click on that part of the page answers the question, as before. Asked from the fixtures' other
       // origin: the three questions above were each answered "not now", and after three Chrome stops the site asking
       // (its embargo), so a fourth from this origin would never show.
       try await ctx.clickRow(d, w, asking["q"])
@@ -153,10 +153,8 @@ extension UISuites {
       let focused = b.view.convert(b.view.bounds, to: nil)
       // Inside where the sidebar would be at any width (210–350 pt).
       await E2EInput.click(at: NSPoint(x: max(focused.minX + 20, 100), y: focused.midY), in: w)
-      await ctx.sleep(0.5)
-      ctx.expect(asked(), "with the sidebar hidden, a click where it would be answers nothing")
+      try await ctx.waitUntil("with the sidebar hidden, a click where it would be answers the question", timeout: 3) { !asked() }
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace")
-      app.modals.dismissNewest()
     }
 
     s.test("lag: a page switched to by click or j/k shows on the next turn, and rapid switching shows the last one",
@@ -197,8 +195,12 @@ extension UISuites {
       ctx.expect(view?.window === w && view?.isHiddenOrHasHiddenAncestor == false, "its own page view is the one attached")
     }
 
+    // On screen as ScreenCaptureKit's window stream has it, the frames the window server shows (with the page's own pixels,
+    // in its GPU process): a window image has the window as of its last commit, and the AppKit app moves the sidebar and
+    // the card on Core Animation from one commit.
     s.test("lag: the sidebar and focus mode move the page's clip and resize the page once, covering its card on every frame", timeout: 180,
-           requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
+           requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
@@ -210,12 +212,8 @@ extension UISuites {
       // in which the red page's share of it changed are the card's steps on screen (the sidebar sliding there isn't red).
       // Logged: how many the window server shows depends on the machine's load.
       let band = NSRect(x: 0, y: content.bounds.midY - 20, width: sidebarEdge + 30, height: 40)
-      @MainActor func onScreenSteps(_ act: () async -> Void) async -> Int {
-        guard let sampler = E2EScreenSampler(window: w, rect: band) else { await act(); return -1 }
-        await ctx.sleep(0.1)
-        await act()
-        await ctx.sleep(0.6)
-        let red = sampler.stop().map { $0.r - max($0.g, $0.b) }
+      func onScreenSteps(_ band: [E2EScreenSampler.Sample]) -> Int {
+        let red = band.map { $0.r - max($0.g, $0.b) }
         return zip(red, red.dropFirst()).filter { abs($0.1 - $0.0) >= 2 }.count
       }
 
@@ -232,14 +230,23 @@ extension UISuites {
         let card = container.convert(container.bounds, to: nil)
         // A strip 40 pt inside the card's right edge, mid-height: the part a page resized late leaves blank.
         let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-        let sampler = E2EScreenSampler(window: w, rect: strip)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 180)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(label): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
         let probe = PageFrameProbe(page: page)
         probe.start()
-        var steps = -1
-        if index < 2 { steps = await onScreenSteps(act) } else { await act() }
+        await ctx.sleep(0.1)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await act()
         await ctx.sleep(0.9)
         probe.stop()
-        let samples = sampler?.stop() ?? []
+        // The band and the strip in each frame shown (frames ScreenCaptureKit scaled down to fit are left out).
+        let shown = await stream.stop().filter { $0.contentScale == 1 }
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let steps = index < 2 ? onScreenSteps(shown.compactMap { E2EScreenSampler.mean(of: $0.image, part: band, of: shotRect, at: $0.time) }) : -1
+        // The strip from the action on (the frames before it show the card at rest).
+        let samples = shown.filter { $0.time >= t0 }.compactMap { E2EScreenSampler.mean(of: $0.image, part: strip, of: shotRect, at: $0.time) }
         let notRed = samples.filter { $0.r - max($0.g, $0.b) <= 60 }
         ctx.log("\(label): \(probe.samples) passes, card moved in \(probe.cardSteps), on screen \(steps) steps, page resized \(probe.resizes)×, largest uncovered strip \(String(format: "%.1f", probe.worstGap)) pt, \(samples.count) screen samples, \(notRed.count) not the page's red")
         ctx.expect(probe.samples > 10, "\(label): sampled through the animation", "\(probe.samples)")
@@ -255,9 +262,8 @@ extension UISuites {
         // Once per layout change (focus mode hides the sidebar and the top bar) and once to fit, not on every frame.
         ctx.expect(probe.resizes <= (index < 2 ? 2 : 3), "\(label): the page is resized a few times, not on every frame", "\(probe.resizes)×")
         ctx.expect(probe.worstGap <= 0.5, "\(label): the page covers its card on every frame", String(format: "%.1f pt", probe.worstGap))
-        if !samples.isEmpty {
-          ctx.expect(notRed.isEmpty, "\(label): on screen, the card's right part shows the page on every frame", notRed.prefix(3).map(\.description).joined(separator: ", "))
-        }
+        ctx.expect(samples.count >= 5, "\(label): on screen, the card's right part was recorded through the move", "\(samples.count) frames")
+        ctx.expect(notRed.isEmpty, "\(label): on screen, the card's right part shows the page on every frame", notRed.prefix(3).map(\.description).joined(separator: ", "))
         ctx.expect(LagPage.fits(page), "\(label): settled, the page is its card's size", LagPage.describe(page))
       }
     }
@@ -557,67 +563,14 @@ extension UISuites {
       }
     }
 
-    // Follow-up to the test above (2026-10-27): growing, the page is resized once at the start and Chromium paints the
-    // strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame there. On a
-    // dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is the page's
-    // own colour.
-    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
-           timeout: 720, requires: shell.union([.foreground, .realEngine, .inProcessGPU])) { ctx in
-      let (d, w) = try await ctx.shell()
-      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
-      let restore = LagLayout.dock(app)
-      defer { restore() }
-      let (page, b) = try await LagPage.painted(ctx, d, w, "Grow", "rgb(28, 28, 32)")
-      try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
-        b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
-      }
-      // A busy page, as real heavy ones are: its main thread works 20 ms of every frame and 60 ms on each resize
-      // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
-      // page).
-      _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
-      ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
-      await ctx.sleep(0.5)
-      let container = try ctx.unwrap(page.superview, "page container")
-      let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
-      let grows: [(String, () async -> Void, () async -> Void)] = [
-        ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
-         { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
-        ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
-      ]
-      var events = 0, sampled = 0, frames = 0
-      var light: [String: Int] = [:]
-      var seen: [String] = []
-      // 150 growths: the base build showed white in about 2 in 100 (a run of 60 caught it in 2 of 6), so a run without
-      // the fix fails with ~95 % odds.
-      for round in 1...75 {
-        for (label, grow, back) in grows {
-          let card = container.convert(container.bounds, to: nil)
-          // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
-          let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
-          let sampler = E2EScreenSampler(window: w, rect: strip)
-          await ctx.sleep(0.05)
-          await grow()
-          await ctx.sleep(0.7)
-          let samples = sampler?.stop() ?? []
-          events += 1
-          if !samples.isEmpty { sampled += 1 }
-          frames += samples.count
-          // White, or anything well lighter than the page's rgb(28, 28, 32).
-          let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }
-          if !bright.isEmpty {
-            light[label, default: 0] += 1
-            if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
-          }
-          await back()
-          await ctx.sleep(0.7)
-        }
-      }
-      let total = light.values.reduce(0, +)
-      ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
-              + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
-      ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
-      ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
+    // Follow-up to the test above: what shows where a dark busy page grows is its own colour
+    // (`darkBusyPageGrows`, below).
+    s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (25 rounds)",
+           timeout: 300, requires: shell.union([.foreground, .realEngine, .captures])) { ctx in
+      // 50 growths: the base build showed white in about 2 in 100 (window images of in-process-GPU runs on a real
+      // Mac, 2026-10-27, before this moved to the window stream). The colour behind the page, what the strip shows, is checked directly in the specs below; 150 growths is
+      // `lag-soak`, run by name.
+      try await Self.darkBusyPageGrows(ctx, rounds: 25)
     }
 
     // The colour behind the page (what the strip shows until Chromium paints it) is the page's canvas: the root's
@@ -927,6 +880,94 @@ enum LagStats {
   static func describe(_ v: [Double]) -> String {
     guard let lo = v.min(), let hi = v.max() else { return "n=0" }
     return String(format: "median %.0f ms [%.0f–%.0f], n=%d", median(v), lo, hi, v.count)
+  }
+}
+
+/// The 150-growth soak of `ui/lag: where a dark busy page grows…` (75 rounds), run only when named (`lag-soak`): for PRs
+/// that touch page resizing or the colour behind the page. A build without the fix failed it with about 95 % odds (window
+/// images of in-process-GPU runs, before this moved to the window stream); the routine spec takes 25 rounds of the same body.
+final class UILagSoakSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("lag-soak", explicitOnly: true) { s in
+      s.summary = "A dark busy page grown 150 times (sidebar hiding, focus mode on): never a white frame where it grows (soak)."
+      s.test("lag: where a dark busy page grows (the sidebar hiding, focus mode on) it shows its own colour, never white (75 rounds)",
+             timeout: 720, requires: [.shellDriver, .fixtures, .foreground, .realEngine, .captures]) { ctx in
+        try await UISuites.darkBusyPageGrows(ctx, rounds: 75)
+      }
+    }]
+  }
+}
+
+extension UISuites {
+  /// Follow-up to the page-resize lag tests: growing, the page is resized once at the start and Chromium
+  /// paints the strip it grows by a frame or two later; about 1 run in 15 on a large profile showed one white frame
+  /// there. On a dark page (kept busy, so its paints come late), what shows in that strip before the page paints it is
+  /// the page's own colour. `rounds` of growing each way: 25 in the routine spec, 75 in `lag-soak`.
+  /// On screen as ScreenCaptureKit's window stream has it (the page's own pixels, in its GPU process): a window image has
+  /// the window as of its last commit, and the AppKit app grows the card on Core Animation from one commit.
+  @MainActor static func darkBusyPageGrows(_ ctx: E2EContext, rounds: Int) async throws {
+    guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+    let restore = LagLayout.dock(app)
+    defer { restore() }
+    let (page, b) = try await LagPage.painted(ctx, d, w, "Grow", "rgb(28, 28, 32)")
+    try await ctx.waitUntil("the page reports its dark background", timeout: 5) {
+      b.state.pageBackgroundColor.map { $0.r < 0.2 && $0.g < 0.2 && $0.b < 0.2 } ?? false
+    }
+    // A busy page, as real heavy ones are: its main thread works 20 ms of every frame and 60 ms on each resize
+    // (on the base build this didn't make the white much more frequent: what's late is the browser's pass, not the
+    // page).
+    _ = try await ctx.js(b, "(window.__jank = true, (function f() { const t = performance.now(); while (performance.now() - t < 20) {} if (window.__jank) requestAnimationFrame(f); })(), addEventListener('resize', () => { const t = performance.now(); while (performance.now() - t < 60) {} }), true)")
+    ctx.onCleanup { _ = try? await ctx.js(b, "(window.__jank = false, true)") }
+    await ctx.sleep(0.5)
+    let container = try ctx.unwrap(page.superview, "page container")
+    let focus = try ctx.unwrap(app.commandSystem?.env.shortcuts.shortcuts(for: .focusMode).first, "focus mode's key")
+    let grows: [(String, () async -> Void, () async -> Void)] = [
+      ("⌘← hides the sidebar", { await E2EInput.press(.leftArrow, modifiers: .command, in: w) },
+       { await E2EInput.press(.leftArrow, modifiers: .command, in: w) }),
+      ("focus mode on", { await LagInput.press(focus, in: w) }, { await E2EInput.press(.escape, modifiers: .command, in: w) }),
+    ]
+    var events = 0, sampled = 0, frames = 0
+    var light: [String: Int] = [:]
+    var seen: [String] = []
+    for round in 1...rounds {
+      for (label, grow, back) in grows {
+        let card = container.convert(container.bounds, to: nil)
+        // 40 pt inside the card's right edge, mid-height: the strip a page grown leftward (or both ways) exposes.
+        let strip = NSRect(x: card.maxX - 48, y: card.midY - 20, width: 8, height: 40)
+        let stream = try await E2EWindowStream.start(w, maxFrames: 180)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("round \(round) \(label): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        await ctx.sleep(0.05)
+        let t0 = ProcessInfo.processInfo.systemUptime
+        await grow()
+        await ctx.sleep(0.7)
+        // The strip in each frame shown from the growth on (frames ScreenCaptureKit scaled down to fit are left out).
+        let shotRect = NSRect(origin: .zero, size: w.frame.size)
+        let samples = await stream.stop().filter { $0.contentScale == 1 && $0.time >= t0 }
+          .compactMap { E2EScreenSampler.mean(of: $0.image, part: strip, of: shotRect, at: $0.time) }
+        events += 1
+        // Sampled: a few frames from the growth on (the busy page repaints all the time, so the stream has them).
+        if samples.count >= 3 { sampled += 1 }
+        frames += samples.count
+        // White, or anything well lighter than the page's rgb(28, 28, 32).
+        let bright = samples.filter { max($0.r, $0.g, $0.b) > 90 }
+        if !bright.isEmpty {
+          light[label, default: 0] += 1
+          if seen.count < 6 { seen.append("round \(round) \(label): \(bright.count) of \(samples.count) frames, \(bright.prefix(2).map(\.description).joined(separator: " "))") }
+        }
+        await back()
+        await ctx.sleep(0.7)
+      }
+    }
+    let total = light.values.reduce(0, +)
+    ctx.log("\(events) growths (\(sampled) sampled, \(frames) frames on screen): light frames in \(total) — "
+            + grows.map { "\($0.0) \(light[$0.0] ?? 0)" }.joined(separator: ", ") + (seen.isEmpty ? "" : "; " + seen.joined(separator: "; ")))
+    ctx.expect(sampled == events, "every growth's strip was sampled on screen", "\(sampled) of \(events)")
+    ctx.expect(total == 0, "where the page grows it shows its own dark colour on every frame, never white", seen.joined(separator: "; "))
   }
 }
 

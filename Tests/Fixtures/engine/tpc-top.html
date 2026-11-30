@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>tpc top</title>
+<!-- Third-party cookies per site (patch 0054): a page embedding another site's frame (?frame=URL). ask(cmd) posts a
+     command to the frame and resolves with its JSON answer: {cookie, has, rsa}. -->
+<iframe id="f" width="200" height="80"></iframe>
+<p><a id="tl" target="_blank" style="display:inline-block;padding:8px">a link to another site</a></p>
+<script>
+const frameURL = new URLSearchParams(location.search).get('frame');
+const f = document.getElementById('f');
+window.frameReady = new Promise(r => { f.onload = () => r(true); });
+f.src = frameURL;
+let seq = 0;
+const waiting = {};
+addEventListener('message', e => { const d = e.data || {}; if (waiting[d.id]) { waiting[d.id](JSON.stringify(d)); delete waiting[d.id]; } });
+window.ask = cmd => frameReady.then(() => new Promise(r => { const id = ++seq; waiting[id] = r; f.contentWindow.postMessage({ id, cmd }, '*'); }));
+window.openPopup = url => !!window.open(url, 'tpcpopup', 'width=480,height=480');
+// A page of its own, not a pop-up window: window.open without a window's features, and a target=_blank link.
+window.openTab = url => !!window.open(url, '_blank');
+window.setLink = url => { const a = document.getElementById('tl'); a.href = url; return true; };
+</script>

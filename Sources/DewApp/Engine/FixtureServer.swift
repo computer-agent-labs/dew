@@ -4,7 +4,8 @@ import Network
 
 /// Minimal HTTP/1.1 server for engine fixtures (Tests/Fixtures/engine), bound to loopback.
 /// `127.0.0.1:<port>` and `localhost:<port>` are different origins (cross-origin popup tests).
-/// Dynamic endpoints: /download, /auth (Basic), /redirect?to=, /status?code=, /slow?ms=, /echo.
+/// Dynamic endpoints: /download, /auth (Basic), /redirect?to=, /status?code=, /slow?ms=, /echo, and a FedCM identity
+/// provider (`/.well-known/web-identity`, `/fedcm/…`: the same routes as scripts/fixture-server.mjs).
 final class FixtureServer: @unchecked Sendable {
   let root: URL
   private(set) var port: UInt16 = 0
@@ -59,6 +60,15 @@ final class FixtureServer: @unchecked Sendable {
       if let data { buf.append(data) }
       if let range = buf.range(of: Data("\r\n\r\n".utf8)) {
         let head = String(decoding: buf[buf.startIndex..<range.lowerBound], as: UTF8.self)
+        // A POST's body (FedCM's assertion and sign-in) is read before the answer: closing the connection while the
+        // browser still writes it fails the request.
+        let length = head.components(separatedBy: "\r\n").lazy
+          .compactMap { l -> Int? in l.lowercased().hasPrefix("content-length:") ? Int(l.dropFirst(15).trimmingCharacters(in: .whitespaces)) : nil }
+          .first ?? 0
+        if buf.distance(from: range.upperBound, to: buf.endIndex) < length, !done, error == nil {
+          self.receive(conn, buffer: buf)
+          return
+        }
         self.respond(conn, head: head)
         return
       }
@@ -94,6 +104,14 @@ final class FixtureServer: @unchecked Sendable {
       requestLog(path)
       send(200, "OK", file.data, file.type)
       return
+    }
+    if path == "/.well-known/web-identity" || path.hasPrefix("/fedcm/") {
+      let host = headers["host"] ?? "localhost:\(port)"
+      if let answer = fedcm(path: path, method: String(parts.first ?? "GET"), query: query, host: host,
+                            cookies: Self.cookies(headers["cookie"]), origin: headers["origin"]) {
+        send(answer.status, answer.status == 200 ? "OK" : "Not Found", Data(answer.body.utf8), answer.type, extra: answer.headers)
+        return
+      }
     }
     switch path {
     case "/download":
@@ -144,6 +162,117 @@ final class FixtureServer: @unchecked Sendable {
         return
       }
       send(200, "OK", data, Self.mime(file.pathExtension))
+    }
+  }
+
+  // MARK: FedCM identity provider
+
+  /// Assertion errors on, and the login pop-up's delay before it signs in (`/fedcm/__mode?error=0|1&loginDelay=ms`).
+  private var fedcmError = false
+  private var fedcmLoginDelay = 300
+  /// The account has signed in to "dew-rp" (an assertion went out): it's listed as approved there (auto re-authn).
+  private var fedcmApproved = false
+  /// What each login pop-up saw (`typeof IdentityProvider`: "function" in FedCM's own pop-up), oldest first.
+  private var fedcmLogins: [String] = []
+  func fedcmLoginsSeen() -> [String] { servedLock.withLock { fedcmLogins } }
+
+  static func cookies(_ header: String?) -> [String: String] {
+    Dictionary((header ?? "").components(separatedBy: ";").compactMap { pair -> (String, String)? in
+      let kv = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1).map(String.init)
+      return kv.count == 2 ? (kv[0], kv[1]) : nil
+    }, uniquingKeysWith: { a, _ in a })
+  }
+
+  private struct FedCMAnswer {
+    var status = 200
+    var body: String
+    var type = "application/json"
+    var headers: [String: String] = [:]
+  }
+
+  /// The routes: the provider list, its config, the account while `dew_idp=1` is set (approved for "dew-rp" once it
+  /// signed in there, until logout or `__mode?reset=1`), client metadata, the assertion (a token, or FedCM's error with a More details page), the
+  /// login_url pop-up (signs in after the delay or its button, `navigator.login.setStatus('logged-in')`, then
+  /// `IdentityProvider.close()`), sign-in, logout (`Set-Login: logged-out`) and forget (cookies only: a mismatch).
+  private func fedcm(path: String, method: String, query: [String: String], host: String, cookies: [String: String],
+                     origin: String?) -> FedCMAnswer? {
+    let me = "http://\(host)"
+    func json(_ object: Any, _ headers: [String: String] = [:]) -> FedCMAnswer {
+      let data = (try? JSONSerialization.data(withJSONObject: object)) ?? Data("{}".utf8)
+      return FedCMAnswer(body: String(decoding: data, as: UTF8.self), headers: headers)
+    }
+    func html(_ body: String, _ headers: [String: String] = [:]) -> FedCMAnswer {
+      FedCMAnswer(body: body, type: "text/html; charset=utf-8", headers: headers)
+    }
+    // Secure is allowed on http://localhost; FedCM's own fetches send only SameSite=None cookies.
+    func cookie(_ name: String, _ value: String, _ maxAge: Int) -> String {
+      "\(name)=\(value); Path=/; Max-Age=\(maxAge); SameSite=None; Secure"
+    }
+    switch path {
+    case "/.well-known/web-identity":
+      return json(["provider_urls": ["\(me)/fedcm/config.json"]])
+    case "/fedcm/__mode":
+      servedLock.withLock {
+        if let e = query["error"] { fedcmError = e == "1" }
+        if let d = query["loginDelay"].flatMap(Int.init) { fedcmLoginDelay = max(0, min(d, 60000)) }
+        if query["reset"] == "1" { fedcmLogins.removeAll(); fedcmApproved = false }
+      }
+      return json(["error": servedLock.withLock { fedcmError }])
+    case "/fedcm/config.json":
+      return json(["accounts_endpoint": "/fedcm/accounts", "client_metadata_endpoint": "/fedcm/client_metadata",
+                   "id_assertion_endpoint": "/fedcm/assertion", "login_url": "/fedcm/login",
+                   "branding": ["background_color": "#1a73e8", "color": "#ffffff", "name": "Fixture IdP"]])
+    case "/fedcm/accounts":
+      guard cookies["dew_idp"] == "1" else { return json(["accounts": [Any]()]) }
+      return json(["accounts": [["id": "fixture-1", "name": "Fixture Person", "given_name": "Fixture",
+                                 "email": "fixture.person@example.com",
+                                 "approved_clients": servedLock.withLock { fedcmApproved } ? ["dew-rp"] : [String]()]]])
+    case "/fedcm/client_metadata":
+      let rp = "http://127.0.0.1:\(port)"
+      return json(["privacy_policy_url": "\(rp)/fedcm/privacy", "terms_of_service_url": "\(rp)/fedcm/terms"])
+    case "/fedcm/privacy", "/fedcm/terms", "/fedcm/details":
+      requestLog(path)
+      return html("<title>\(path.dropFirst(7))</title><h1>\(path.dropFirst(7))</h1>")
+    case "/fedcm/assertion" where method == "POST":
+      let cors = ["Access-Control-Allow-Origin": origin ?? "http://127.0.0.1:\(port)", "Access-Control-Allow-Credentials": "true"]
+      if servedLock.withLock({ fedcmError }) {
+        return json(["error": ["code": "invalid_request", "url": "\(me)/fedcm/details"]], cors)
+      }
+      servedLock.withLock { fedcmApproved = true }
+      return json(["token": "fixture-token"], cors)
+    case "/fedcm/signin":
+      let headers = ["Set-Cookie": cookie("dew_idp", "1", 86400), "Set-Login": "logged-in"]
+      return method == "POST" ? json(["ok": true], headers) : html("<title>Signed in</title><p>Signed in.</p>", headers)
+    case "/fedcm/logout", "/fedcm/forget":
+      var headers = ["Set-Cookie": cookie("dew_idp", "", 0)]
+      if path == "/fedcm/logout" {
+        headers["Set-Login"] = "logged-out"
+        servedLock.withLock { fedcmApproved = false }
+      }
+      return html("<title>Signed out</title><p>Signed out.</p>", headers)
+    case "/fedcm/report":
+      servedLock.withLock { fedcmLogins.append(query["sees"] ?? "") }
+      return json(["ok": true])
+    case "/fedcm/login":
+      let delay = servedLock.withLock { fedcmLoginDelay }
+      return html("""
+        <title>Fixture IdP sign-in</title><h1>Fixture IdP</h1><p>Signing in as Fixture Person.</p>
+        <button id="go">Sign in now</button>
+        <script>
+        let started = false;
+        async function done() {
+          if (started) return; started = true;
+          await fetch('/fedcm/signin', {method: 'POST', credentials: 'include'});
+          try { await navigator.login.setStatus('logged-in'); } catch (e) {}
+          await fetch('/fedcm/report?sees=' + typeof IdentityProvider);
+          if (typeof IdentityProvider !== 'undefined') IdentityProvider.close();
+        }
+        document.getElementById('go').onclick = done;
+        setTimeout(done, \(delay));
+        </script>
+        """)
+    default:
+      return nil
     }
   }
 

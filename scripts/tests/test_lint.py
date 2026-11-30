@@ -53,7 +53,6 @@ class LintTests(unittest.TestCase):
     def test_a_tooltip_in_a_comment_or_the_menu_bar_item_is_fine(self):
         self.assertEqual(self.findings("DewApp/A.swift", '  // no .help("x") here\n'), [])
         self.assertEqual(self.findings("DewApp/Agents/AgentStatusItem.swift", "button.toolTip = title\n"), [])
-        self.assertEqual(self.findings("DewApp/A.swift", "x.dewToolTip(\"Close\")\n"), [])
 
     # 2. Pointer actions.
 
@@ -147,8 +146,8 @@ class LintTests(unittest.TestCase):
         text = "let p = DewPopover()\n// Key: PanelKeyboard decided\np.window?.makeKey()\n"
         self.assertEqual(self.findings("DewApp/A.swift", text), [(2, "// Key: PanelKeyboard decided")])
         os.remove(os.path.join(self.root, "Sources/DewApp/A.swift"))
-        self.assertEqual(self.findings("DewCore/UI/Popover/DewPopover.swift", text), [])
-        os.remove(os.path.join(self.root, "Sources/DewCore/UI/Popover/DewPopover.swift"))
+        self.assertEqual(self.findings("DewApp/UI/DewPopover.swift", text), [])
+        os.remove(os.path.join(self.root, "Sources/DewApp/UI/DewPopover.swift"))
         # Another file with the same name elsewhere isn't one of them.
         self.assertEqual(self.findings("DewApp/Other/DewPopover.swift", text), [(2, "// Key: PanelKeyboard decided")])
 
@@ -184,22 +183,21 @@ class LintTests(unittest.TestCase):
                      "mask.path = MaxGlassOutline.mask(path, in: bounds, for: root)",
                      "frameView.layer?.backgroundColor = color", "content.superview?.layer?.masksToBounds = false"):
             with self.subTest(code=code):
-                self.assertEqual(self.findings("DewTwin/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
+                self.assertEqual(self.findings("DewApp/A.swift", f"enum A {{\n  {code}\n}}\n"), [(2, code)])
 
     def test_a_flip_read_where_glass_and_popovers_are_cut_fails(self):
         code = "if root.isGeometryFlipped { flip() }"
-        for rel in ("DewTwinCore/MaxGlass/A.swift", "DewTwin/Support/DewPopover+Twin.swift"):
+        for rel in ("DewCore/DesignSystem/MaxGlass/A.swift", "DewApp/UI/DewPopover.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, f"enum A {{\n  {code}\n}}\n"), [(2, code)])
                 os.remove(os.path.join(self.root, "Sources", rel))
 
     def test_a_flip_set_a_flip_read_elsewhere_or_the_popover_painting_itself_is_fine(self):
-        self.assertEqual(self.findings("DewTwinCore/MaxGlass/A.swift", "enum A {\n  root.isGeometryFlipped = true\n"
+        self.assertEqual(self.findings("DewCore/DesignSystem/MaxGlass/A.swift", "enum A {\n  root.isGeometryFlipped = true\n"
                                        "  // liesTopDown was here\n}\n"), [])
-        self.assertEqual(self.findings("DewTwin/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
-        self.assertEqual(self.findings("DewTwin/Support/DewPopover+Twin.swift",
+        self.assertEqual(self.findings("DewApp/Shell/A.swift", "enum A {\n  let down = layer.isGeometryFlipped\n}\n"), [])
+        self.assertEqual(self.findings("DewApp/UI/DewPopover.swift",
                                        "enum A {\n  clip.superview?.layer?.backgroundColor = nil\n}\n"), [])
-        self.assertEqual(self.findings("DewApp/A.swift", "enum A {\n  frameView.layer?.backgroundColor = c\n}\n"), [])
 
     def test_a_harness_file_outside_testing_is_no_longer_allowed(self):
         # Every harness file lives in Testing/: one left elsewhere fails like product code.
@@ -209,12 +207,11 @@ class LintTests(unittest.TestCase):
     # 6. Harness depth.
 
     def test_a_harness_file_deeper_than_releases_excludes_fails(self):
-        for deep in ("DewApp/Testing/Suites/Deep/A.swift", "DewTwin/Testing/Suites/Deep/A.swift"):
+        for deep in ("DewApp/Testing/Suites/Deep/A.swift",):
             with self.subTest(deep=deep):
                 self.assertEqual(self.findings(deep, "let a = 1\n"), [(1, deep)])
                 os.remove(os.path.join(self.root, "Sources", deep))
-        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift",
-                    "DewTwin/Testing/A.swift", "DewTwin/Other/Deep/C.swift"):
+        for rel in ("DewApp/Testing/A.swift", "DewApp/Testing/Suites/B.swift", "DewApp/Other/Deep/C.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "let a = 1\n"), [])
 
@@ -231,7 +228,7 @@ class LintTests(unittest.TestCase):
                 "    }\n"
                 "  }\n"
                 "}\n")
-        for root in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/A.swift"):
+        for root in ("DewApp/Testing/Suites/A.swift", "DewApp/Testing/A.swift"):
             with self.subTest(root=root):
                 self.assertEqual(self.findings(root, text),
                                  [(4, "@MainActor final class Seen { var on = false }"), (6, "struct Step {")])
@@ -286,7 +283,7 @@ class LintTests(unittest.TestCase):
     # 11. The harness's view of the app.
 
     def test_a_harness_file_without_the_guarded_import_fails(self):
-        for rel in ("DewApp/Testing/Suites/A.swift", "DewTwin/Testing/B.swift"):
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewApp/Testing/B.swift"):
             with self.subTest(rel=rel):
                 self.assertEqual(self.findings(rel, "import AppKit\nlet a = 1\n", raw=True), [(1, "import AppKit")])
                 os.remove(os.path.join(self.root, "Sources", rel))
@@ -347,6 +344,34 @@ class LintTests(unittest.TestCase):
         self.write("Sources/DewApp/Resources/Help/guide.json", '{\n  "keywords": "chrome traditional modern"\n}\n')
         self.write("Sources/DewApp/Resources/Help/page.md", "# Shortcuts\nkeywords: keys traditional modern\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
+    # 8. No SwiftUI.
+
+    def test_a_swiftui_or_charts_import_fails(self):
+        for code in ("import SwiftUI", "import Charts", "import SwiftUICore", "@preconcurrency import SwiftUI",
+                     "@_exported import SwiftUI", "import struct SwiftUI.Color", "  import SwiftUI // the old view",
+                     "public import SwiftUI", "internal import SwiftUI", "package import Charts", "private import SwiftUI",
+                     "fileprivate import SwiftUICore", "import SwiftUI;", "@_spi(A, B) import SwiftUI",
+                     "@preconcurrency public import SwiftUI", "import Foundation; import SwiftUI"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewCore/A.swift", f"import AppKit\n{code}\n"), [(2, code.strip())])
+
+    def test_a_swiftui_import_in_the_unit_tests_fails_too(self):
+        self.write("Tests/DewCoreTests/A.swift", "import XCTest\nimport SwiftUI\n")
+        new, _, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([(rel, line) for rel, line, _, _ in new], [("../Tests/DewCoreTests/A.swift", 2)])
+
+    def test_private_sources_and_tests_are_read_too(self):
+        self.write("Private/Sources/DewCore/A.swift", "import AppKit\nimport SwiftUI\n")
+        self.write("Private/Tests/DewCoreTests/B.swift", "import XCTest\nimport SwiftUI\n")
+        new, _, _, _, files, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([(rel, line) for rel, line, _, _ in new], [("DewCore/A.swift", 2), ("../Private/Tests/DewCoreTests/B.swift", 2)])
+        self.assertEqual(files, 1)
+
+    def test_other_imports_or_swiftui_in_a_comment_or_name_are_fine(self):
+        self.assertEqual(self.findings("DewCore/A.swift", "import AppKit\nimport SwiftUIKit\nimport ChartsLib\n"
+                                                         "// import SwiftUI\nlet swiftUI = 1\n"
+                                                         "import AppKit // see: import SwiftUI\n"
+                                                         "let s = \"public import SwiftUIKit\"\n"), [])
 
     # 14. Labels.
 
@@ -359,9 +384,9 @@ class LintTests(unittest.TestCase):
                      'row(index: 1, icon: "key", title: "More Passwords…", subtitle: "x")', '.dewToolTip("Ask about a folder…")',
                      'ContextMenuAction(id: "a", title: "Ask…")', 'LinkRulesRow(buttonTitle: "Set waypoints…") {}',
                      # The AppKit app's.
-                     'let more = TextButton(title: "View more…", style: .link)', 'TwinModalOption(title: "Add a card…", subtitle: "x")',
-                     'control: .button(title: "Export…", prominent: false, id: "x") {}', 'TwinSettingsButton.make(app: app, title: "Add Folder…", id: "x") {}',
-                     'rows.append(TwinSuggestionList.Row(icon: "key", title: "More Passwords…", subtitle: "x"))',
+                     'let more = TextButton(title: "View more…", style: .link)', 'ModalOption(title: "Add a card…", subtitle: "x")',
+                     'control: .button(title: "Export…", prominent: false, id: "x") {}', 'SettingsButton.make(app: app, title: "Add Folder…", id: "x") {}',
+                     'rows.append(SuggestionList.Row(icon: "key", title: "More Passwords…", subtitle: "x"))',
                      'slimButton("\\(blocker.title)…", color: c, id: "x")', 'field.placeholderString = "Workspace…"'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
@@ -375,9 +400,131 @@ class LintTests(unittest.TestCase):
                      'PrefSearchField(placeholder: "Search by website, username, label…", text: $q)',
                      'row(index: 2, icon: "square.and.arrow.down", title: "From Safari, Chrome…", subtitle: nil)',
                      # The AppKit app's status lines: a Settings row's title, a button's title while it waits.
-                     'rows.append(TwinSettings.Row(title: "Looking for agents…"))', 'TextButton(title: waiting ? "Reading…" : "Send")'):
+                     'rows.append(Settings.Row(title: "Looking for agents…"))', 'TextButton(title: waiting ? "Reading…" : "Send")'):
             with self.subTest(code=code):
                 self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [])
+    # 15. Clear glass, site by site (MaxGlassClearGlassListTests' scanner cases).
+
+    def glass(self, text):
+        return [f"{anchor}: {form}" for _, anchor, form in lint.clear_glass_sites(text)]
+
+    def test_a_clear_glass_mark_on_one_line_or_several_is_a_site(self):
+        self.assertEqual(self.glass("final class A {\n  func f() { view.overDesktop = true }\n}\n"), ["A: overDesktop = true"])
+        self.assertEqual(self.glass("final class A {\n  func f() {\n    view.overDesktop =\n      true\n  }\n}\n"),
+                         ["A: overDesktop = true"])
+        self.assertEqual(self.glass("struct B {\n  let g = PanelGlass(app: app,\n    maxGlassOverDesktop:\n      true)\n}\n"),
+                         ["B: maxGlassOverDesktop: true"])
+
+    def test_a_conditional_or_variable_clear_glass_mark_is_a_site(self):
+        self.assertEqual(self.glass("class A { func f() { view.overDesktop = onFrame ? true : false } }"),
+                         ["A: overDesktop = onFrame ? true : false"])
+        self.assertEqual(self.glass("class A { func f() { glass.maxGlassOverDesktop = flag } }"), ["A: maxGlassOverDesktop = flag"])
+        self.assertEqual(self.glass("class A { func f() { glass.overFrostedUnderlay = frosted } }"),
+                         ["A: overFrostedUnderlay = frosted"])
+        self.assertEqual(self.glass("class A { func f() { make(overDesktop: isOnFrame) } }"), ["A: overDesktop: isOnFrame"])
+
+    def test_false_declarations_reads_comments_and_strings_are_no_clear_glass_sites(self):
+        self.assertEqual(self.glass(
+            "final class A {\n  var overDesktop = false { didSet {} }\n  init(overDesktop: Bool = false) {}\n  func f() {\n"
+            "    view.overDesktop = false\n    make(overDesktop: false)\n    if view.overDesktop == true {}\n"
+            "    // view.overDesktop = true\n    /* view.overDesktop = true */\n    log(\"view.overDesktop = true\")\n"
+            "    let js = \"\"\"\n      view.overDesktop = true\n      \"\"\"\n  }\n}\n"), [])
+
+    def test_a_clear_kind_made_outside_the_glass_is_a_site(self):
+        self.assertEqual(self.glass("struct A { func f() { glass.force(MaxGlassSurfaceView.Kind.clear) } }"), ["A: kind .clear"])
+        self.assertEqual(self.glass("struct A { func f() { kind = .clear } }"), ["A: kind .clear"])
+        # An NSColor `.clear` returned elsewhere is not the glass's kind; inside the glass it's its choice.
+        self.assertEqual(self.glass("struct A { var c: NSColor { return .clear } }"), [])
+        self.assertEqual(self.glass("final class MaxGlassSurfaceView { var wanted: Kind { return .clear } }"),
+                         ["MaxGlassSurfaceView: kind .clear"])
+
+    def test_the_anchor_is_the_enclosing_type_and_a_second_site_counts(self):
+        self.assertEqual(self.glass(
+            "final class Outer {\n  final class Inner {\n    func f() { a.overDesktop = true; b.overDesktop = true }\n  }\n"
+            "  func g() { c.overDesktop = true }\n}\nextension Outer.Inner { func h() { d.overDesktop = true } }\n"),
+            ["Outer.Inner: overDesktop = true", "Outer.Inner: overDesktop = true", "Outer: overDesktop = true",
+             "Outer.Inner: overDesktop = true"])
+
+    def test_every_clear_glass_site_is_listed_with_its_count(self):
+        frame = {("DewApp/Root.swift", "Root"): (2, "the frame and its focus glass")}
+        underlay = {("DewApp/Row.swift", "Row"): (1, "over its underlay")}
+        lists = (frame, underlay, {})
+        self.write("Sources/DewApp/Root.swift", "final class Root {\n  func f() { a.overDesktop = true\n"
+                   "    b.overDesktop = focused }\n}\n")
+        self.write("Sources/DewApp/Row.swift", "final class Row {\n  let under = MaxGlassFrameUnderlay()\n"
+                   "  func f() { glass.overDesktop = MaxGlassFrameUnderlay.canShow(in: w) }\n}\n")
+        for i in range(lint.MIN_FILES + 1):
+            self.write(f"Sources/DewApp/F{i}.swift", "// Pointer action: none — plumbing\n" if i <= lint.MIN_MARKS else "let x = 1\n")
+
+        def found():
+            new, _, _, problems, _, _ = lint.lint(self.root, glass_lists=lists)
+            self.assertEqual(problems, [])
+            return [(rel, line, why.split(":")[0]) for rel, line, _, why in new]
+        self.assertEqual(found(), [])
+        # Outside this checkout the rule runs only with lists given.
+        self.write("Sources/DewApp/New.swift", "final class New { func f() { view.overDesktop = true } }\n")
+        self.assertEqual(lint.lint(self.root)[0], [])
+        # A new type, a second site in a listed one, a site gone.
+        self.assertEqual(found(), [("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds")])
+        self.write("Sources/DewApp/Root.swift", "final class Root {\n  func f() { a.overDesktop = true }\n}\n"
+                   "final class More { func f() { kind = .clear } }\n")
+        self.write("Sources/DewApp/Row.swift", "final class Row {}\n")
+        self.assertEqual(sorted(found()), sorted([
+            ("DewApp/New.swift", 1, "clear glass in `New`, a site no list in scripts/lint.py (rule 15) holds"),
+            ("DewApp/Root.swift", 2, "`Root` has 1 clear glass site(s), 2 listed (the frame and its focus glass)"),
+            ("DewApp/Root.swift", 4, "clear glass in `More`, a site no list in scripts/lint.py (rule 15) holds"),
+            ("DewApp/Row.swift", 1, "`Row` no longer sets clear glass"),
+            ("DewApp/Row.swift", 1, "`Row` floats over Dew's content with clear glass but lays no MaxGlassFrameUnderlay under it"),
+            ("DewApp/Row.swift", 1, "`Row` must be clear only where its underlay shows (MaxGlassFrameUnderlay.canShow), live glass otherwise"),
+        ]))
+
+    def test_clear_glass_over_dews_content_lays_its_underlay(self):
+        lists = ({}, {("DewApp/Row.swift", "Row"): (1, "over its underlay")}, {})
+        for body, missing in (("let u = MaxGlassFrameUnderlay()\n  func f() { g.overDesktop = MaxGlassFrameUnderlay.canShow(in: w) }", []),
+                              ("func f() { g.overDesktop = MaxGlassFrameUnderlay.canShow(in: w) }", ["lays no"]),
+                              # a mention in a comment isn't the underlay
+                              ("// MaxGlassFrameUnderlay()\n  func f() { g.overDesktop = MaxGlassFrameUnderlay.canShow(in: w) }", ["lays no"]),
+                              ("let u = MaxGlassFrameUnderlay()\n  func f() { g.overDesktop = onFrame }", ["clear only where"])):
+            with self.subTest(body=body):
+                found = lint.clear_glass({"DewApp/Row.swift": f"final class Row {{\n  {body}\n}}\n"}, lists)
+                self.assertEqual(len(found), len(missing), found)
+                for f, why in zip(found, missing):
+                    self.assertIn(why, f[3])
+
+    def test_this_checkouts_clear_glass_is_listed(self):
+        sources = os.path.join(lint.REPO, "Sources")
+        texts = {rel: "\n".join(lint.read_lines(os.path.join(sources, rel))) for rel in lint.swift_files(sources)}
+        self.assertEqual(lint.clear_glass(texts), [])
+
+    # 16. Animation lengths through Motion.
+
+    def test_an_animation_length_that_skips_motion_fails(self):
+        for code in ("withAnimation(.easeOut(duration: 0.2)) {", ".animation(.spring(), value: x)", "anim.duration = 0.3",
+                     "context.duration = length", "KeyframeTrack { Keyframe(1, duration: 0.4) }",
+                     'let css = "transition: opacity 200ms ease"'):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings("DewApp/A.swift", f"func f() {{\n  {code}\n}}\n"), [(2, code)])
+
+    def test_an_animation_length_through_motion_or_saying_why_is_fine(self):
+        for text in ("withAppAnimation(.easeOut(duration: 0.2)) {\n", "withAnimation(Motion.scaled(.easeOut(duration: 0.2))) {\n",
+                     "anim.duration = Motion.duration(0.3)\n", "withAnimation(nil) {\n", "anim.duration = 0\n",
+                     "anim.duration = 0.3 // motion: a loop\n", "// motion: a loop, as designed\nanim.duration = 0.3\n",
+                     "// withAnimation(.easeOut(duration: 0.2))\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.findings("DewApp/A.swift", text), [])
+        # Test and dev-only code, and the logs, aren't what people see.
+        for rel in ("DewApp/Testing/Suites/A.swift", "DewApp/DevTools/A.swift", "DewCore/Control/DewLogs.swift"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.findings(rel, "anim.duration = 0.3\n"), [])
+
+    def test_the_first_launch_intro_takes_nothing_from_motion(self):
+        rel = lint.MOTION_INTRO_FILES[0]
+        # Its own lengths need no mark; Motion and the policy's helpers fail.
+        self.assertEqual(self.findings(rel, "anim.duration = 0.3\n"), [])
+        for code in ("let t = Motion.duration(0.4)", "withAppAnimation(.easeOut) {", "animationWrapper(.easeOut) {",
+                     "AnimationPolicy.app(.easeOut)", "x.animationPolicy(.app)"):
+            with self.subTest(code=code):
+                self.assertEqual(self.findings(rel, f"func f() {{\n  {code}\n}}\n"), [(2, code)])
 
     def test_reading_too_little_fails(self):
         for i in range(3):
@@ -410,6 +557,15 @@ class LintTests(unittest.TestCase):
         self.write("Sources/DewApp/A.swift", "struct A {\n  .contextMenu {\n  .onDrop(of: types) {\n}\n")
         self.assertEqual([line for _, line, _, _ in lint.lint(self.root, min_files=0, min_marks=-1)[0]], [3])
 
+    def test_the_known_list_doesnt_silence_rules_15_and_16(self):
+        # Their own lists in lint.py are the only way out (the unit tests they replaced had none).
+        code = "withAnimation(.easeOut(duration: 0.2)) {"
+        self.write("scripts/lint-known.txt", f"DewApp/A.swift: {code}\n")
+        self.write("Sources/DewApp/A.swift", f"func f() {{\n  {code}\n}}\n")
+        new, old, _, _, _, _ = lint.lint(self.root, min_files=0, min_marks=-1)
+        self.assertEqual([(rel, line) for rel, line, _, _ in new], [("DewApp/A.swift", 2)])
+        self.assertEqual(old, [])
+
     def test_a_known_entry_covers_one_finding_only(self):
         # A copy of the known line in the same file is a new finding.
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\n")
@@ -427,11 +583,11 @@ class LintTests(unittest.TestCase):
         self.write("scripts/lint-known.txt", "DewApp/A.swift: .contextMenu {\nDewApp/A.swift: .contextMenu {\n")
         self.assertEqual(lint.lint(self.root, min_files=0, min_marks=-1)[0], [])
 
-    # 9. SF Symbols on the twin's outline tables' name list.
+    # 9. SF Symbols on the app's outline tables' name list.
 
     def symbols_checkout(self, catalog, listed):
-        self.write("tools/twin-symbols/names.py", (SCRIPT.parent.parent / "tools/twin-symbols/names.py").read_text())
-        with gzip.open(os.path.join(self.root, "tools/twin-symbols/sf-symbols-26.txt.gz"), "wt") as f:
+        self.write("tools/symbol-outlines/names.py", (SCRIPT.parent.parent / "tools/symbol-outlines/names.py").read_text())
+        with gzip.open(os.path.join(self.root, "tools/symbol-outlines/sf-symbols-26.txt.gz"), "wt") as f:
             f.write("\n".join(catalog) + "\n")
         self.write("Sources/DewApp/Testing/Suites/PixelSymbolsNames.swift",
                    'let all = """\n    ' + " ".join(listed) + '\n    """\n')
@@ -440,19 +596,19 @@ class LintTests(unittest.TestCase):
         self.symbols_checkout(["bell", "suitcase", "tray", "xmark.rectangle"], ["bell", "tray"])
         # Not drawn (a query item's name, a key): fine.
         self.write("Sources/DewApp/A.swift", 'let a = ["language": "bell", "id": "tray"]\nlet c = "suitcase"\n')
-        self.assertEqual(lint.twin_symbols(self.root), [])
+        self.assertEqual(lint.symbol_outlines(self.root), [])
         # A symbol main starts drawing that the tables never considered, at a call site or anywhere when dotted.
-        self.write("Sources/DewTwin/B.swift", 'let b = Image(systemName: "bell")\n'
+        self.write("Sources/DewApp/B.swift", 'let b = Image(systemName: "bell")\n'
                    'let c = Label("Pack", systemImage: "suitcase")\nlet d = MenuItem(title: "Separate", image: x)\n'
                    'let e = ["xmark.rectangle"]\n')
-        problems = lint.twin_symbols(self.root)
+        problems = lint.symbol_outlines(self.root)
         self.assertEqual(len(problems), 2, problems)
-        self.assertIn('Sources/DewTwin/B.swift:2: the SF Symbol "suitcase"', problems[0])
-        self.assertIn('Sources/DewTwin/B.swift:4: the SF Symbol "xmark.rectangle"', problems[1])
+        self.assertIn('Sources/DewApp/B.swift:2: the SF Symbol "suitcase"', problems[0])
+        self.assertIn('Sources/DewApp/B.swift:4: the SF Symbol "xmark.rectangle"', problems[1])
         self.assertIn("Adding it to the list without remaking the tables is fine", problems[0])
         # On the list (whether or not the tables carry a line for it): fine.
         self.symbols_checkout(["bell", "suitcase", "tray", "xmark.rectangle"], ["bell", "suitcase", "tray", "xmark.rectangle"])
-        self.assertEqual(lint.twin_symbols(self.root), [])
+        self.assertEqual(lint.symbol_outlines(self.root), [])
 
     def test_words_that_are_sf_symbols_pass_where_nothing_draws_them(self):
         words = ["pause", "italic", "power", "return", "left", "bonjour", "play", "stop", "flag", "message"]
@@ -473,7 +629,7 @@ class LintTests(unittest.TestCase):
             '  Image(systemName: "stop")',
             '  """',
         ]) + "\n")
-        self.assertEqual(lint.twin_symbols(self.root), [])
+        self.assertEqual(lint.symbol_outlines(self.root), [])
         # The same words where they're drawn fail: a call site, a ternary there, a list or dictionary beside a drawn
         # one, a symbol property's return, an interpolated name's branches.
         self.write("Sources/DewApp/B.swift", "\n".join([
@@ -486,20 +642,20 @@ class LintTests(unittest.TestCase):
             '}',
             'Image(systemName: "message\\(on ? ".fill" : "")")',
         ]) + "\n")
-        problems = lint.twin_symbols(self.root)
+        problems = lint.symbol_outlines(self.root)
         self.assertEqual(sorted(p.split('"')[1] for p in problems),
                          ["bonjour", "flag", "italic", "message", "pause", "power", "stop"], problems)
 
     def test_a_missing_catalog_or_list_is_one_line(self):
         self.symbols_checkout(["bell"], ["bell"])
-        os.remove(os.path.join(self.root, "tools/twin-symbols/sf-symbols-26.txt.gz"))
-        problems = lint.twin_symbols(self.root)
+        os.remove(os.path.join(self.root, "tools/symbol-outlines/sf-symbols-26.txt.gz"))
+        problems = lint.symbol_outlines(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("sf-symbols-26.txt.gz is missing", problems[0])
 
     def test_a_run_time_name_off_the_list_says_where_it_comes_from(self):
         self.symbols_checkout(["bell", "a.circle.fill"], ["bell"])
-        problems = lint.twin_symbols(self.root)
+        problems = lint.symbol_outlines(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn('(built at run time, names.py): the SF Symbol "a.circle.fill"', problems[0])
 

@@ -17,6 +17,7 @@ import os
 @MainActor
 public struct DefaultBrowserWait {
   nonisolated private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "onboarding")
+  nonisolated private static let origin = ContinuousClock.now
 
   /// macOS's call: `false` when it said no (Keep, or it couldn't ask).
   public var ask: @MainActor () async -> Bool
@@ -31,6 +32,9 @@ public struct DefaultBrowserWait {
   /// After a yes, how long to wait for the change to read back.
   public var afterYes: Duration = .seconds(6)
   public var tick: Duration = .milliseconds(50)
+  /// The time the wait reads and sleeps on: macOS's clock, or a test's virtual one.
+  public var now: @MainActor () -> Duration = { ContinuousClock.now - DefaultBrowserWait.origin }
+  public var sleep: @MainActor (Duration) async -> Void = { try? await Task.sleep(for: $0) }
   /// Once macOS's call is back (and after a yes, the change has read back or `afterYes` is up), even when the wait
   /// ended before it.
   public var onAnswer: @MainActor () -> Void = {}
@@ -48,30 +52,31 @@ public struct DefaultBrowserWait {
 
   /// Whether Dew is the default browser once the answer is known.
   public func run() async -> Bool {
-    let clock = ContinuousClock()
-    let start = clock.now
+    let ask = ask, isDefault = isDefault, afterYes = afterYes, tick = tick, onAnswer = onAnswer, now = now, sleep = sleep
+    let start = now()
     let answer = Answer()
-    let ask = ask, isDefault = isDefault, afterYes = afterYes, tick = tick, onAnswer = onAnswer
     Task { @MainActor in
       let yes = await ask()
       answer.yes = yes
-      Self.log.notice("default browser: macOS answered \(yes ? "yes" : "no", privacy: .public) after \(Self.seconds(clock.now - start), privacy: .public)")
+      let waited = Self.seconds(now() - start)
+      Self.log.notice("default browser: macOS answered \(yes ? "yes" : "no", privacy: .public) after \(waited, privacy: .public)")
       if yes {
-        let asked = clock.now
-        while !isDefault(), clock.now - asked < afterYes { try? await Task.sleep(for: tick) }
+        let asked = now()
+        while !isDefault(), now() - asked < afterYes { await sleep(tick) }
       }
       answer.done = true
       onAnswer()
     }
     var seenPrompt = false
-    var goneSince: ContinuousClock.Instant?
+    var goneSince: Duration?
     var changingStarted = false
-    var quietSince: ContinuousClock.Instant?
+    var quietSince: Duration?
     while true {
       if isDefault() { return true }
       if answer.yes == false || answer.done { return isDefault() }
       if stopped() {
-        Self.log.notice("default browser: stopped waiting \(Self.seconds(clock.now - start), privacy: .public) in; macOS's prompt stays until it's answered")
+        let waited = Self.seconds(now() - start)
+        Self.log.notice("default browser: stopped waiting \(waited, privacy: .public) in; macOS's prompt stays until it's answered")
         return isDefault()
       }
       let showing = promptShowing()
@@ -80,23 +85,23 @@ public struct DefaultBrowserWait {
         if showing {
           quietSince = nil
         } else {
-          let since = quietSince ?? clock.now
+          let since = quietSince ?? now()
           quietSince = since
-          if clock.now - since >= afterYes { return isDefault() }
+          if now() - since >= afterYes { return isDefault() }
         }
       }
       if showing {
         seenPrompt = true
         goneSince = nil
       } else if seenPrompt, answer.yes == nil, !changingStarted {
-        let since = goneSince ?? clock.now
+        let since = goneSince ?? now()
         goneSince = since
-        if clock.now - since >= settle {
+        if now() - since >= settle {
           Self.log.notice("default browser: the prompt went away \(Self.seconds(since - start), privacy: .public) in; the page reads it now")
           return isDefault()
         }
       }
-      try? await Task.sleep(for: tick)
+      await sleep(tick)
     }
   }
 

@@ -44,7 +44,7 @@ enum LaunchMarks {
     write(LaunchMarkLines.mark(key, ms: sinceStart))
   }
 
-  /// Whether marks print (`DEW_LAUNCH_MARKS=1`): a caller can time finer steps then (the twin's root and sidebar).
+  /// Whether marks print (`DEW_LAUNCH_MARKS=1`): a caller can time finer steps then (the app's root and sidebar).
   static var printing: Bool { isOn }
 
   /// A step's own length (only while printing): `dew launch: <name> took <ms> ms`.
@@ -70,9 +70,8 @@ enum LaunchMarks {
   static func rootLaidOut() {
     guard isOn, !rootDone else { return }
     rootDone = true
-    // The twin printed its launch tally just before; today's app only stops it (`TwinLaunchTally`, main thread only).
+    // The root printed its launch tally (`LaunchTally`) just before.
     mark("root.firstLayout")
-    TwinLaunchTally.stop()
     DispatchQueue.main.async {
       LaunchMarks.mark("root.firstTurnDone")
       MainActor.assumeIsolated { LaunchMarks.stepTotals("atFirstTurnDone") }

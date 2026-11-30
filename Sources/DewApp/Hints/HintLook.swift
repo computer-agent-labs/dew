@@ -23,19 +23,10 @@ import Foundation
 //   -hintLine marker|thin              the line to the control: the agents' marker, a 4 pt felt tip with an open head
 //                                      / a thin line
 // Clean-up switches, to make the cards less cluttered, one aspect each:
-//   -hintGlyph disc|none|finale|bare   the glyph's disc at the top right / none / on the last card only / the glyph
-//                                      with no disc
-//   -hintSubtitle accent|grey|none     the tour's small line in the step's colour / the setup's grey / none
-//   -hintKeycap glass|solid|tint|neutral  key caps of Lazy Search's glass / filled with the card's colour / a 15 % tint / neutral
 //   -hintStepColour steps|accent       a colour per step / the accent on every step
-//   -hintDots top|footer               the step dots over the title / at the last row's left
-//   -hintDotStyle now|two|small|neutral|count  done dots darker than the ones to come / one tone for both / that,
-//                                      smaller / all neutral, the current one in ink / one bar and "2 of 5"
-//   -hintFooter split|grouped          the quiet action at the last row's left and the main one at its right / both at
-//                                      its right (with the dots at its left)
 //   -hintQuiet now|light|small         the quiet action ("Skip tour", "Later") 13 pt medium at 62 % / 13 pt regular at
 //                                      60 % / 12 pt medium at 55 %
-//   -hintTourTitle <pt>   -hintPadding <pt>   -hintWidth <pt>   -hintGaps now|airy
+//   -hintTourTitle <pt>   -hintPadding <pt>   -hintWidth <pt>
 //   -hintRingWidth <pt>   -hintLineOpacity <0…1>   -hintRingFill on|off
 
 /// The cards' checks: the UI scenarios (a card put up with no Tips behind it) and the hooks they and the Tips E2E read
@@ -83,14 +74,7 @@ enum HintLook {
   enum Entrance: String, CaseIterable { case settle, rise, fade }
   enum TargetCue: String { case none, tint }
   enum Route: String { case corners, curve }
-  enum Glyph: String { case disc, none, finale, bare }
-  enum Subtitle: String { case accent, grey, none }
-  enum Keycap: String { case glass, solid, tint, neutral }
   enum StepColour: String { case steps, accent }
-  enum Dots: String { case top, footer }
-  enum Gaps: String { case now, airy }
-  enum DotStyle: String { case now, two, small, neutral, count }
-  enum Footer: String { case split, grouped }
   enum Quiet: String { case now, light, small }
 
   static let titleFace: TitleFace = argument("-hintTitle").flatMap(TitleFace.init) ?? .display
@@ -101,16 +85,7 @@ enum HintLook {
   static let targetCue: TargetCue = argument("-hintTargetCue").flatMap(TargetCue.init) ?? .tint
   static let live = argument("-hintLive", flag: true) != nil
   static let route: Route = argument("-hintRoute").flatMap(Route.init) ?? .corners
-  static let glyph: Glyph = argument("-hintGlyph").flatMap(Glyph.init) ?? Glyph.none
-  static let subtitle: Subtitle = argument("-hintSubtitle").flatMap(Subtitle.init) ?? Subtitle.none
-  /// Lazy Search's glass keys, clear as Lazy Search's are at rest. Before: neutral, solid
-  /// (2026-11-11), accent-tinted glass (2026-11-22).
-  static let keycap: Keycap = argument("-hintKeycap").flatMap(Keycap.init) ?? .glass
   static let stepColour: StepColour = argument("-hintStepColour").flatMap(StepColour.init) ?? .accent
-  static let dots: Dots = argument("-hintDots").flatMap(Dots.init) ?? .top
-  static let gaps: Gaps = argument("-hintGaps").flatMap(Gaps.init) ?? .airy
-  static let dotStyle: DotStyle = argument("-hintDotStyle").flatMap(DotStyle.init) ?? .small
-  static let footer: Footer = argument("-hintFooter").flatMap(Footer.init) ?? .split
   static let quiet: Quiet = argument("-hintQuiet").flatMap(Quiet.init) ?? .light
   static let tourTitle: CGFloat = number("-hintTourTitle") ?? 22
   static let padding: CGFloat = number("-hintPadding") ?? 20
@@ -133,9 +108,6 @@ enum HintLook {
   /// UI scenarios: the Classic shortcuts (`-hintKeys classic`), so every card can be looked at with the keys of
   /// someone who picked them (the cards' keys are the person's own: `ShortcutStore.keycaps`).
   static let classicKeys = argument("-hintKeys") == "classic"
-
-  /// A card shows its glyph (`finale`: the tour's last card only).
-  static func showsGlyph(finale: Bool = false) -> Bool { glyph == .disc || glyph == .bare || (glyph == .finale && finale) }
 
   private static func number(_ name: String) -> CGFloat? { argument(name).flatMap(Double.init).map { CGFloat($0) } }
 

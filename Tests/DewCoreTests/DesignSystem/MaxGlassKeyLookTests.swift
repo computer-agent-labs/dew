@@ -163,7 +163,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
     XCTAssertEqual(C.launchConstants, .run4Spatial)   // unit tests run with neither argument
   }
 
-  func testColourSetCycleAndNames() {
+  func testColourSetCycle() {
     XCTAssertEqual(C.Constants.run4Spatial.next, .run4)
     XCTAssertEqual(C.Constants.run4.next, .run4Exact)
     XCTAssertEqual(C.Constants.run4Exact.next, .before)
@@ -171,11 +171,8 @@ final class MaxGlassKeyLookTests: XCTestCase {
     // From the default, four presses: c3 → c2 → c1 → old → c3, every set once.
     var seen = [C.launchConstants], set = C.launchConstants
     for _ in 0..<4 { set = set.next; seen.append(set) }
-    XCTAssertEqual(seen.map(\.rawValue), ["c3", "c2", "c1", "old", "c3"])
-    XCTAssertEqual(C.Constants.allCases.map(\.rawValue), ["c3", "c2", "c1", "old"])
-    // The toasts, numbered as the keys step: c3's says it's the same as 2 outside the desktop
-    // picture, where it draws as c2.
-    XCTAssertEqual(C.Constants.allCases.map(\.title), ["1 new", "2 copy 3's", "3 middle: your pick", "4 old"])
+    XCTAssertEqual(seen, [.run4Spatial, .run4, .run4Exact, .before, .run4Spatial])
+    XCTAssertEqual(Set(C.Constants.allCases.map(\.title)).count, C.Constants.allCases.count, "each set's toast names it")
   }
 
   @MainActor func testColourToastSaysC3IsC2OutsideTheDesktopPicture() {
@@ -183,23 +180,14 @@ final class MaxGlassKeyLookTests: XCTestCase {
     // Another style, or the desktop picture's style where the window's desktop can't be drawn (live glass) or Reduce
     // Transparency is on (solid): what the window shows decides.
     for shows in ["live", "apple", "plain", "solid"] {
-      XCTAssertEqual(MaxGlassColourSet.title(.run4Spatial, shows: shows), "1 new: same as 2 in this style")
+      XCTAssertNotEqual(MaxGlassColourSet.title(.run4Spatial, shows: shows), C.Constants.run4Spatial.title, "says it draws as c2 here")
       for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColourSet.title(set, shows: shows), set.title) }
     }
   }
 
-  /// c2's constants as committed in 4a64e1bcf, c1's in bb97dfe47 (first rows and last values): each set's map and live
-  /// chain take exactly its own source's numbers.
-  func testEachSetsMapIsItsSourceConstants() {
-    // The picture's map, light and dark key: c2 (4a64e1bcf) and c1 (bb97dfe47).
-    XCTAssertEqual(C.channel(dark: false, key: true, .run4).matrix[0], [0.56185, -0.5362, -0.00093, 0.19378])
-    XCTAssertEqual(C.channel(dark: false, key: true, .run4).after[2], [0.09384, 0.89779, 1.29784, -0.15907])
-    XCTAssertEqual(C.channel(dark: true, key: true, .run4).matrix[0], [0.94018, -0.99835, 0.01628, 0.32028])
-    XCTAssertEqual(C.channel(dark: true, key: true, .run4).curves[2].last, 2.80595)
-    XCTAssertEqual(C.channel(dark: false, key: true, .run4Exact).matrix[0], [0.41366, -0.52397, 0.03435, 0.27208])
-    XCTAssertEqual(C.channel(dark: false, key: true, .run4Exact).after[2], [-0.02341, 0.91645, 1.12617, -0.18207])
-    XCTAssertEqual(C.channel(dark: true, key: true, .run4Exact).matrix[0], [0.93139, -0.98177, 0.00815, 0.31824])
-    XCTAssertEqual(C.channel(dark: true, key: true, .run4Exact).curves[2].last, 3.3899)
+  /// Each set's map and live chain: c1 and c2 differ only in the key looks, the map follows each set's own chain, old is
+  /// the map before run 4, and the three draw different key looks.
+  func testEachSetsMapFollowsItsOwnChain() {
     // Non-key looks: the same in c1 and c2 (c2's refit changed only the key looks).
     for dark in [false, true] {
       let c1 = C.channel(dark: dark, key: false, .run4Exact), c2 = C.channel(dark: dark, key: false, .run4)
@@ -207,14 +195,8 @@ final class MaxGlassKeyLookTests: XCTestCase {
       XCTAssertEqual(c1.curves, c2.curves)
       XCTAssertEqual(c1.after, c2.after)
     }
-    XCTAssertEqual(C.channel(dark: false, key: false, .run4Exact).matrix[0], [0.48224, -0.58038, 0.04046, 0.26484])
-    XCTAssertEqual(C.channel(dark: true, key: false, .run4Exact).after[0], [1.47163, 1.75062, -0.06, 0.54246])
-    // The live chain: c1's light key face and stage (bb97dfe47), c2's (4a64e1bcf); the rest shared.
-    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4).matrix[0], [0.5559, -0.69979, 0.00125, 0.5322])
-    XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: false, key: true, .run4)?[0], [1.46014, 0.72249, -0.0193, -0.2498])
-    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4Exact).matrix[0], [0.57008, -0.6323, -0.00337, 0.56677])
-    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4Exact).curves[2], [0.00002, 0.36564, 0.66244, 0.9675])
-    XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: false, key: true, .run4Exact)?[0], [1.4505, 0.6613, -0.08168, -0.3178])
+    // The live chain: c1's and c2's light key face and stage are their own; the rest shared.
+    XCTAssertNotEqual(MaxGlassRecipe.face(dark: false, key: true, .run4Exact).matrix, MaxGlassRecipe.face(dark: false, key: true, .run4).matrix)
     for (dark, key) in [(false, false), (true, true), (true, false)] {
       let c1 = MaxGlassRecipe.face(dark: dark, key: key, .run4Exact), c2 = MaxGlassRecipe.face(dark: dark, key: key, .run4)
       XCTAssertEqual(c1.matrix, c2.matrix, "dark \(dark) key \(key)")

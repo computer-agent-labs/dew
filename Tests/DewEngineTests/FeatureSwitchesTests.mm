@@ -6,6 +6,8 @@
 #include "DewFeatureSwitches.h"
 
 using dew::FeatureListEntryName;
+using dew::FedCmDisabledBlinkFeatures;
+using dew::FedCmDisabledFeatures;
 using dew::MergeFeatureList;
 
 @interface FeatureSwitchesTests : XCTestCase
@@ -62,6 +64,39 @@ using dew::MergeFeatureList;
   XCTAssertEqual(FeatureListEntryName("Name<Trial.Group:p/v"), "Name");
   XCTAssertEqual(FeatureListEntryName("*Name"), "Name");
   XCTAssertEqual(FeatureListEntryName(""), "");
+}
+
+// FedCM: with patch 0055 FedCm itself is on and every FedCM feature beyond its core prompts is named off (a later
+// Chromium default can't bring the omnibox chip, the ambient bubble or IdP registration in); without it FedCm is off on
+// both sides. A feature named on a list is one Chromium turns off, so "on" means "not on the list".
+static bool Lists(const std::string& list, const std::string& name) {
+  size_t start = 0;
+  while (start <= list.size()) {
+    const size_t comma = list.find(',', start);
+    if (FeatureListEntryName(std::string_view(list).substr(start, comma == std::string::npos ? std::string::npos : comma - start)) == name) {
+      return true;
+    }
+    if (comma == std::string::npos) break;
+    start = comma + 1;
+  }
+  return false;
+}
+
+- (void)testFedCmOnlyWithPatch0055AndItsExtrasStayOff {
+  XCTAssertTrue(Lists(FedCmDisabledFeatures(false), "FedCm"));
+  XCTAssertTrue(Lists(FedCmDisabledBlinkFeatures(false), "FedCm"));
+  XCTAssertFalse(Lists(FedCmDisabledFeatures(true), "FedCm"));
+  XCTAssertFalse(Lists(FedCmDisabledBlinkFeatures(true), "FedCm"));
+  for (const char* extra : {"FedCmAmbientUI", "FedCmAmbientBubble", "FedCmIdPRegistration", "FedCmDelegation", "FedCmAutofill",
+                            "FedCmLightweightMode", "FedCmNavigationInterception", "FedCmEmbedderInitiatedLogin",
+                            "SegmentationPlatformFedCmUser"}) {
+    XCTAssertTrue(Lists(FedCmDisabledFeatures(true), extra), @"%s", extra);
+  }
+  XCTAssertTrue(Lists(FedCmDisabledBlinkFeatures(true), "FedCmIdPRegistration"));
+  // Merged after CEF's list, FedCM's extras stay and FedCm doesn't come back.
+  const std::string merged = MergeFeatureList("GlicActorUi,LensOverlay", "Glic," + FedCmDisabledFeatures(true));
+  XCTAssertTrue(Lists(merged, "FedCmAmbientUI"));
+  XCTAssertFalse(Lists(merged, "FedCm"));
 }
 
 @end

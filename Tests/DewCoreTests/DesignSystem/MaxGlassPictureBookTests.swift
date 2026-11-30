@@ -48,7 +48,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     b.want("pic/dark", by: "window")
     XCTAssertTrue(b.begin("pic/dark"))
     XCTAssertTrue(b.begin("pic/dark'"))
-    b.want("pic/light", by: "window")   // SwiftUI applies the appearance: dark → light → dark
+    b.want("pic/light", by: "window")   // the appearance flickers: dark → light → dark
     XCTAssertTrue(b.land("pic/dark", 1), "same screen and desktop: kept, not dropped and redone")
     XCTAssertTrue(b.land("pic/dark'", 2))
     b.want("pic/dark", by: "window")

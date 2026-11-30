@@ -183,8 +183,10 @@ static const InstallExports& Installs() {
   static const InstallExports exports = [] {
     InstallExports e;
     if (void* handle = FrameworkImage()) {
-      e.webstore = (bool (*)(const char*, const char*, const char*, void*, InstallDoneFn))dlsym(handle, "dew_webstore_install_v1");
-      e.unpacked = (bool (*)(const char*, const char*, void*, InstallDoneFn))dlsym(handle, "dew_unpacked_load_v1");
+      e.webstore = (bool (*)(const char*, const char*, const char*, void*, InstallDoneFn))
+          dew::EngineExport(handle, "webstore_install_v1");
+      e.unpacked = (bool (*)(const char*, const char*, void*, InstallDoneFn))
+          dew::EngineExport(handle, "unpacked_load_v1");
     }
     return e;
   }();

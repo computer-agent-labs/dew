@@ -4,19 +4,20 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, area "settings": Settings' every page and the states of its
-/// controls, the sign-in screens and the account rows, as window stills named `pixel/settings/<surface>/<state>/<look>`.
-/// Today's app and the AppKit twin run this same suite at one commit; a diff tool compares the
-/// stills exactly. It checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff
-/// counts it missing), never a failure, so one stuck surface doesn't lose the rest.
+/// Pixel sweep, area "settings": Settings' every page and the states of its
+/// controls, the sign-in screens and the account rows, as window stills named
+/// `pixel/settings/<surface>/<state>/<look>`. A pixel diff compares two runs' stills exactly. It
+/// checks nothing about the app's behaviour: a state it can't reach is logged and left out (the diff counts it
+/// missing), never a failure, so one stuck surface doesn't lose the rest.
 ///
-/// Every still: the window's content 1200 × 680 (a small screen has no room for 760), the pointer parked in the window's bottom-right corner, then 0.9 s for
-/// motion to end. A page's list is set to fixed offsets through its scroll view's clip view (0, then +360 pt steps), the
-/// same in both apps, so a still shows the same rows unless the rows themselves differ.
+/// Every still: the window's content 1200 × 680 (a test Mac's screen has no room for 760), the pointer parked in the
+/// window's bottom-right corner, then 0.9 s for motion to end. A page's list is set to fixed offsets through its scroll
+/// view's clip view (0, then +360 pt steps), the same every run, so a still shows the same rows unless the rows
+/// themselves differ.
 final class PixelSettingsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-settings", explicitOnly: true) { s in
-      s.summary = "Pixel sweep: Settings, sign-in and account stills for today's app vs the AppKit twin"
+      s.summary = "Pixel sweep: Settings, sign-in and account stills"
       let shell: Set<E2ERequirement> = [.shellDriver, .captures]
 
       s.test("settings: every tab, scrolled, light and dark; themes; tab and close hover", timeout: 420, requires: shell) { ctx in
@@ -142,7 +143,9 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             if name == "not-default" { await px.shot("pages-unavailable-row/not-default/\(look.name)") }
             if await px.reveal("preferences.button.linkRules.manage", in: "preferences.pagesAndLinks.list") {
               await px.click("preferences.button.linkRules.manage")
-              if await px.waitFor("preferences.sheet.waypoints") { await px.shot("sheet-waypoints/\(name)/\(look.name)") }
+              if await px.waitFor("preferences.sheet.waypoints") {
+                await px.shot("sheet-waypoints/\(name)/\(look.name)")
+              }
             }
           }
           DefaultBrowser.statusOverride = .other
@@ -163,6 +166,29 @@ final class PixelSettingsSuites: E2ESuiteProvider {
             if await px.waitFor("modal.button.Later") { await px.shot("sheet-restart/ask/\(look.name)") }
           }
           px.app.setBoolPreference(.allowThirdPartyCookies, cookies)
+        }
+      }
+
+      s.test("settings: Share usage stats' info button opens What Dew shares over Settings", timeout: 180, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        // As a new account (design rule P2): Classic sidebar off.
+        let classic = px.app.boolPreference(.classicSidebar)
+        ctx.onCleanup { px.app.setBoolPreference(.classicSidebar, classic) }
+        px.app.setBoolPreference(.classicSidebar, false)
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          let opened = await px.open(.general, waitFor: "preferences.general.list")
+          ctx.expect(opened, "Settings › General opens")
+          let row = await px.reveal("preferences.info.Share usage stats", in: "preferences.general.list")
+          ctx.expect(row, "Share usage stats has its info button")
+          guard row else { continue }
+          await px.shot("general-usage-stats-row/\(look.name)")
+          await px.click("preferences.info.Share usage stats")
+          let sheet = await px.waitFor("preferences.sheet.usageStats")
+          ctx.expect(sheet, "the info button opens What Dew shares over Settings")
+          if sheet { await px.shot("sheet-usage-stats/\(look.name)") }
+          ctx.expect(px.env.modals.shownSettingsSheetID == "usageStats", "Settings says its sheet is What Dew shares")
         }
       }
 
@@ -232,8 +258,8 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           await ctx.sleep(0.4)
         }
 
-        // The member card's mascot comes from the user id and its stamp from the first sign-in: pinned, so today and the
-        // twin draw the same card (the mock's random id gave each run its own mascot). 1 Oct 2026, 12:00 UTC.
+        // The member card's mascot comes from the user id and its stamp from the first sign-in: pinned, so every run
+        // draws the same card (the mock's random id gave each run its own mascot). 1 Oct 2026, 12:00 UTC.
         try await E2EDew.signIn(ctx, email: "pixel@example.com", name: "Pixel Tester",
                                 pinned: ("0E2E0000-0000-4000-8000-000000000142", 1_790_856_000_000))
         for look in PixelSettings.looks {
@@ -487,6 +513,44 @@ final class PixelSettingsSuites: E2ESuiteProvider {
           if await px.open(.profiles, waitFor: "preferences.category.Profiles") { await px.shot("profiles-two/top/\(look.name)") }
         }
       }
+
+      // Archived Workspaces with one card: at rest, hovered, and its trash hovered (the title and pages struck
+      // through). The cards have no E2E frame tags, and at rest the card's live content (the trash) is out of the
+      // accessibility tree: the card is found by its "archived …" line above it (12 pt clock and 4 pt in front, 5 pt
+      // below it), else at its place in the pinned 1200 × 680 window.
+      s.test("settings: Archived Workspaces, a card at rest, hovered, its trash hovered", timeout: 180, requires: shell) { ctx in
+        let px = try await PixelSettings(ctx)
+        defer { px.finish() }
+        let (d, _) = try await ctx.shell()
+        let id = await d.e2eCreateWorkspace(title: "Weekend Trip")
+        ctx.onLateCleanup { await d.e2eDeleteWorkspace(id: id) }
+        let urls = ["maps", "hotel", "packing-list"].map { URL(string: "https://example.com/trip/\($0)")! }
+        _ = await d.e2eCreateTabs(urls: urls, parents: [nil, 0, nil], workspaceID: id)
+        let ws = try ctx.unwrap(px.app.library.workspaces.first { $0.id.uuidString == id }, "the workspace")
+        px.app.actions.archiveWorkspace(ws)
+        // A fixed age, so every run says the same ("archived 3 days ago").
+        ws.archivedTimestamp = Date().addingTimeInterval(-3 * 86_400 - 3_600)
+        for look in PixelSettings.looks {
+          await px.setLook(look)
+          px.env.modals.present(.archivedWorkspaces)
+          await ctx.sleep(1.0)
+          let height = px.w.frame.height
+          var card = NSRect(x: 225, y: height - 181 - 500, width: 300, height: 500)
+          if await px.poll(3, { E2EAXDump.frame(text: "archived 3 days ago", in: px.w) != nil }),
+             let line = E2EAXDump.frame(text: "archived 3 days ago", in: px.w) {
+            card.origin = NSPoint(x: line.minX - 16, y: line.minY - 5 - 500)
+          } else {
+            ctx.log("pixel: no \"archived 3 days ago\" in the accessibility tree; the card at its pinned place")
+          }
+          ctx.log("pixel: archived card at \(card)")
+          await px.shot("archived/rest/\(look.name)")
+          // On the card, over its pages, then on the trash (36 × 36, 20 pt in from the card's bottom-right).
+          await E2EInput.hover(to: NSPoint(x: card.midX, y: card.maxY - 120), in: px.w)
+          await px.shot("archived/card-hover/\(look.name)", park: false)
+          await E2EInput.hover(to: NSPoint(x: card.maxX - 20 - 18, y: card.minY + 20 + 18), in: px.w)
+          await px.shot("archived/trash-hover/\(look.name)", park: false)
+        }
+      }
     }]
   }
 }
@@ -496,6 +560,11 @@ final class PixelSettingsSuites: E2ESuiteProvider {
 final class PixelSettings {
   struct Look { let name: String; let scheme: ColorSchemeSetting }
   struct Tab { let slug: String; let category: PreferencesCategory; let list: String?; let steps: Int }
+
+  /// A sheet of Settings shot whole over its page: its slug, its id, its page's list (the scroll), how it's made.
+  typealias Sheet = (slug: String, id: String, list: String?, make: () -> SettingsSheet?)
+  /// Settings › AI's sheets, from the AI settings' tests' provider (`PixelSettingsAIParts`); none in a build without AI.
+  static var aiSheets: (@MainActor (PixelSettings, DewBackend) async -> [Sheet])?
 
   static let looks = [Look(name: "light", scheme: .light), Look(name: "dark", scheme: .dark)]
   static let scrollStep: CGFloat = 360
@@ -529,6 +598,12 @@ final class PixelSettings {
     savedSize = w.contentView?.bounds.size
     // 1200 × 680: the most a test Mac's 1280 × 800 screen leaves whole (760 was cut to 698 or 696).
     w.setContentSize(NSSize(width: 1200, height: 680))
+    // A 2x run (`DEW_E2E_PIXEL_2X=1`): on the Retina screen made for it, as the Dew Agent sweep's window (it ignored the switch
+    // and captured at 1x).
+    if let screen = await PixelScreen.twoX(ctx) {
+      let content = NSRect(x: screen.frame.minX + 20, y: screen.frame.minY + 40, width: 1200, height: 680)
+      w.setFrame(w.frameRect(forContentRect: content), display: true)
+    }
     await ctx.sleep(0.5)
     ctx.log("pixel: window content \(w.contentView?.bounds.size ?? .zero)")
   }

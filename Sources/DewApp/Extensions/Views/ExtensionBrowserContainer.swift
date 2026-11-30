@@ -70,8 +70,6 @@ final class ExtensionBrowserContainer: NSView {
   var roundsTopCorners = true { didSet { if roundsTopCorners != oldValue { needsLayout = true } } }
   /// The page this container was last given.
   private(set) weak var shown: NSView?
-  /// Its host shows the page here (`ExtensionBrowserHost.takesPage`).
-  var takesPage = true
 
   /// The container each page last went into.
   @MainActor private static let owners = NSMapTable<NSView, ExtensionBrowserContainer>.weakToWeakObjects()

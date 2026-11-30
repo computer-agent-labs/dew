@@ -306,11 +306,16 @@ final class MainWindow: StaysClosedWindow {
   }
 
   var acceptsResponder: ((NSResponder?) -> Bool)?
+  /// Told after the first responder changed (`AppState.focusPane(ofCardResponder:)`: a click into a page's card focuses
+  /// its pane).
+  var responderDidChange: ((NSResponder?) -> Void)?
 
   override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
     guard acceptsResponder?(responder) != false else { return false }
     noteFocusInput()
-    return super.makeFirstResponder(responder)
+    let made = super.makeFirstResponder(responder)
+    if made { responderDidChange?(responder) }
+    return made
   }
 
   // MARK: Tab between a layer's fields
@@ -325,8 +330,19 @@ final class MainWindow: StaysClosedWindow {
     guard editor.isFieldEditor, let field = editor.delegate as? NSTextField, let content = contentView,
           let frameView = content.superview else { return }
     var layer: NSView = field
-    while let parent = layer.superview, parent !== frameView { layer = parent }
-    guard layer.superview === frameView, layer !== content else { return }
+    // A page's card layer (`PageCards`) is inside the root, but its cards are a hosting view of their own, outside the
+    // loop AppKit builds: its fields are linked as a frame-view layer's.
+    if let cards = PageCardsLayerView.containing(field) {
+      layer = cards
+    } else {
+      while let parent = layer.superview, parent !== frameView { layer = parent }
+      guard layer.superview === frameView, layer !== content else { return }
+    }
+    Self.linkFields(in: layer)
+  }
+
+  /// Links `layer`'s editable fields in reading order, wrapping (`linkLayerFields`).
+  static func linkFields(in layer: NSView) {
     var fields: [(field: NSTextField, frame: NSRect)] = []
     func collect(_ v: NSView) {
       guard !v.isHidden else { return }
@@ -351,6 +367,11 @@ final class MainWindow: StaysClosedWindow {
 
   // Pointer action: none — a right-click makes its window key first, for its menu; its mouse moves skip another window's view
   override func sendEvent(_ event: NSEvent) {
+    switch PageCardsLayerView.filter(event, in: self) {
+    case .drop: return
+    case .resend(let first): return sendEvent(first)
+    case .pass: break
+    }
     ExitKeyKeeper.noteInput(event, in: self)
     if event.type == .keyDown, event.keyCode == 48, let editor = firstResponder as? NSTextView { linkLayerFields(around: editor) }
     // An AppKit popover's focused view (a text field's editor) is this window's first responder too, and with mouse

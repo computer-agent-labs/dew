@@ -26,9 +26,7 @@ final class PumpPerfSuites: E2ESuiteProvider {
         // bound or DEW_PUMP_BOUND_REST=0, 250 ms with DEW_PUMP_BOUND_REST=1, else 60000 ms when the CEF framework
         // carries patch 0022 (and 33 ms on stock CEF).
         let env = ProcessInfo.processInfo.environment
-        let cefPlist = Bundle.main.privateFrameworksURL?
-          .appendingPathComponent("Chromium Embedded Framework.framework/Resources/Info.plist")
-        let patches = (cefPlist.flatMap { NSDictionary(contentsOf: $0)?["DewChromiumPatches"] as? [String] }) ?? []
+        let patches = DewEngineBootstrap.diagnostics(app.engine)["chromiumPatches"] as? [String] ?? []
         let hasPatch0022 = patches.contains("0022-external-message-pump-returns-when-idle")
         let restBound: Int
         if env["DEW_PUMP_BOUND_OLD"] == "1" || env["DEW_PUMP_BOUND_REST"] == "0" {

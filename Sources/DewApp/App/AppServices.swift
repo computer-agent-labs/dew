@@ -66,6 +66,8 @@ final class AppServices {
   @ObservationIgnored var updater: AppUpdater?
   /// "This page's project" for pages served from this Mac (`LocalProjects`).
   @ObservationIgnored private(set) var localProjects: LocalProjects!
+  /// Developer mode's tools (`DeveloperTools`): started by its switch.
+  @ObservationIgnored private(set) var developer: DeveloperTools!
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
   /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
@@ -155,6 +157,14 @@ final class AppServices {
     // last stored until the check-in says (`BackendWiring`). Flags not known yet (the first launch of a build with
     // them): shown, so a sidebar kept as it was isn't rearranged before the check-in. Automated runs and unit tests
     // keep what they were written for: the switch, on.
+    // Developer mode's switch (`DeveloperMode`): a Debug build or a dev id has it, on; otherwise only the accounts with
+    // the server's `developer` flag, as the Mac last stored the account, until the check-in says (`BackendWiring`).
+    // Automated runs and unit tests turn it on themselves.
+    if Self.gatesClassicSidebar {
+      let flagged = DewAccount.storedFlags(in: self.machineDefaults)?.contains(DewFlag.developer.rawValue) ?? false
+      Preferences.developerModeShownDefault = DeveloperMode.isDevBuild || flagged
+      Preferences.developerModeDefault = DeveloperMode.isDevBuild
+    }
     if Self.gatesClassicSidebar {
       Preferences.classicSidebarDefault = false
       Preferences.classicSidebarShownDefault = DewAccount.storedFlags(in: self.machineDefaults).map { $0.contains(DewFlag.classicSidebar.rawValue) } ?? true
@@ -221,6 +231,7 @@ final class AppServices {
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
     localProjects = LocalProjects(defaults: self.machineDefaults, preferences: preferences, library: library, runtime: runtime)
+    developer = DeveloperTools(services: self)
     suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"),
                               preloadedMemory: LaunchPrefetch.takeSuggestionMemory(for: userDataDirectory))
     suggestions.isOn = { [preferences] in preferences.suggestions }
@@ -414,6 +425,8 @@ final class AppServices {
     // Repeating work and watches nothing in the first picture reads: after it, in this order, at a launch.
     later("services.hindsight") { [weak self] in self?.hindsight?.start() }
     later("services.suspension") { [weak self] in self?.startSuspensionTimer() }
+    // Developer mode's tools, when its switch is on (`DeveloperTools`); nothing otherwise.
+    later("services.developer") { [weak self] in self?.developer.start() }
     // The recorder itself is made here: its `openedAt` is when this data opened (the report's log and which crash dumps
     // are this account's start there, and this run's span in the file), "Dew opened" leads this run's events, and its
     // watches (sleep, wake, heat, low power) miss nothing; only the file load waits.
@@ -422,7 +435,11 @@ final class AppServices {
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
     // Agents' 7-day sweep: after the first picture (so its toast has a window), whenever Dew
     // comes to the front, and at the next deadline.
-    later("services.agentSweep") { [weak self] in self?.sweepAgentThreads() }
+    later("services.agentSweep") { [weak self] in
+      // Older builds' empty New chats go first, once a launch.
+      self?.actions.removeEmptyHubChats()
+      self?.sweepAgentThreads()
+    }
     agentSweepObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                                 queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.sweepAgentThreads() }
@@ -554,6 +571,7 @@ final class AppServices {
     runtime.onFavicon = nil
     runtime.onFirstLoadStarted = nil
     runtime.onBrowserBeforeLoad = nil
+    developer.stop()
     runtime.discardSpareBrowser()
   }
 

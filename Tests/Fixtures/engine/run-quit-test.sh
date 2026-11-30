@@ -3,7 +3,7 @@
 # each run opens 34 fixture pages as app tabs (Document PiP, a script popup and DevTools are opened in them), then
 # NSApp.terminate → app delegate → engine.shutdown(). Fails if any run writes a crash report for its pid.
 # Usage: Tests/Fixtures/engine/run-quit-test.sh [out-dir] [runs=10]
-# QUIT_URLS: other pages; QUIT_APP: another build (the AppKit twin); QUIT_ENV="K=V …": the app's environment, e.g.
+# QUIT_URLS: other pages; QUIT_APP: another build (the app); QUIT_ENV="K=V …": the app's environment, e.g.
 # DEW_ENGINE_TEST_OCCLUSION_AFTER_SHUTDOWN=1 (an occlusion update asked for after CefShutdown: crashed before the fix).
 set -u
 ROOT="${0:A:h:h:h:h}"

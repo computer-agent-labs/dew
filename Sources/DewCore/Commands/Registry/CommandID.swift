@@ -157,6 +157,9 @@ public extension CommandID {
   // MARK: Split screen / mini-window
   static let toggleLeftPanel: CommandID = "toggleLeftPanel"
   static let toggleRightPanel: CommandID = "toggleRightPanel"
+  /// "Move sidebar to the left / right" (`SidebarPlacement`): each listed only while the sidebar is elsewhere.
+  static let sidebarToLeft: CommandID = "sidebarToLeft"
+  static let sidebarToRight: CommandID = "sidebarToRight"
   static let sendToSideView: CommandID = "sendToSideView"
   static let sendToMainView: CommandID = "sendToMainView"
   static let toggleMainPagePopOut: CommandID = "toggleMainPagePopOut"
@@ -289,6 +292,11 @@ public extension CommandID {
   static func quickCreate(_ command: QuickCreateCommand, inSide: Bool) -> CommandID {
     CommandID("quickCreate.\(command.rawValue)\(inSide ? ".side" : "")")
   }
+
+  // MARK: Developer mode (`DeveloperMode`)
+  static let developerRunWithoutDew: CommandID = "developer.runWithoutDew"
+  static let developerExtensions: CommandID = "developer.extensions"
+  static let developerCopyPageReport: CommandID = "developer.copyPageReport"
 
   // MARK: Popup modal
   static let closePopup: CommandID = "closePopup"

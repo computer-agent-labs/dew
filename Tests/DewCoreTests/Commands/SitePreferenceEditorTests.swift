@@ -50,18 +50,6 @@ final class SitePreferenceEditorTests: XCTestCase {
                  "a private page's data goes with the page: nothing to clear in Personal")
   }
 
-  func testTheSelectedSiteStaysListedInItsPlaceWhenItsRowGoes() {
-    // Websites: example.com selected, its ad blocker off then on again: the row matches the default and goes; the list
-    // keeps it, lit, where it was (it used to give way to Default, and a third click turned the blocker off everywhere).
-    let kept = (host: "example.com", index: 1)
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com"], kept: kept, selected: "example.com"), ["a.com", "example.com", "b.com"])
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com", "example.com"], kept: kept, selected: "example.com"),
-                   ["a.com", "example.com", "b.com"], "edited away from the default again: back in the store at the end, still shown in its place")
-    XCTAssertEqual(SitePreferencesListView.listedHosts(["a.com", "b.com"], kept: kept, selected: "a.com"), ["a.com", "b.com"],
-                   "another site picked: it's gone")
-    XCTAssertEqual(SitePreferencesListView.listedHosts([], kept: (host: "example.com", index: 5), selected: "example.com"), ["example.com"])
-  }
-
   func testRowMatchingTheDefaultIsDeleted() {
     let editor = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
     editor.setZoomPercent(150)
@@ -81,13 +69,13 @@ final class SitePreferenceEditorTests: XCTestCase {
 
   func testResetOfASiteAndOfTheDefault() {
     let site = SitePreferenceEditor(host: "example.com", store: store, engine: engine)
-    site.setPopOut(false)
+    site.setZoomPercent(150)
     site.setUserAgent("Chrome")
-    XCTAssertFalse(site.popOutOn)
+    XCTAssertEqual(site.zoomPercent, 150)
     XCTAssertEqual(site.userAgent, "Chrome")
     site.reset()
     XCTAssertTrue(store.sitePreferences.isEmpty)
-    XCTAssertTrue(site.popOutOn)
+    XCTAssertEqual(site.zoomPercent, 100)
     XCTAssertNil(site.userAgent)
 
     let defaults = SitePreferenceEditor(host: nil, store: store, engine: engine)
@@ -102,15 +90,13 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertFalse(defaults.canReset)
   }
 
-  func testMappingsAndCopy() {
-    XCTAssertEqual(SitePermissionKind.autoPlay.options.map(\.text), ["Allow", "Never", "Silent only"])
-    XCTAssertEqual(SitePermissionKind.camera.options.map(\.text), ["Allow", "Ask me first", "Never"])
+  func testMappings() {
+    XCTAssertEqual(SitePermissionKind.autoPlay.options, [.always, .deny, .denyWithSound], "autoplay offers silent only, not ask")
+    XCTAssertEqual(SitePermissionKind.camera.options, [.always, .ask, .deny])
     XCTAssertEqual(PagePreference.Permission.denyWithSound.contentSettingValue, .block)
     let editor = SitePreferenceEditor(host: "a.com", store: store, engine: engine)
     editor.setOpenIn(.workspace(workspaceId: "W"))
-    editor.setPopOut(false)
     XCTAssertEqual(editor.openIn, .workspace(workspaceId: "W"))
-    XCTAssertFalse(editor.popOutOn)
     XCTAssertNil(engine.contentSettings["ads|https://a.com"], "unchanged settings aren't rewritten")
   }
 
@@ -125,7 +111,6 @@ final class SitePreferenceEditorTests: XCTestCase {
     XCTAssertEqual(editor.permission(.camera), .always, "the prompt's answer is shown")
     XCTAssertTrue(editor.canReset, "and can be reset although the site has no row")
     editor.setZoomPercent(150)
-    editor.setPopOut(false)
     editor.setUserAgent("Chrome")
     editor.setPermission(.microphone, .deny)
     XCTAssertEqual(engine.contentSettings[camera], .allow)
@@ -134,7 +119,6 @@ final class SitePreferenceEditorTests: XCTestCase {
 
     // The row goes when it matches the default again: that removal decides nothing about the camera.
     editor.setZoomPercent(100)
-    editor.setPopOut(true)
     editor.setUserAgent(nil)
     editor.setPermission(.microphone, .ask)
     XCTAssertTrue(store.sitePreferences.isEmpty)

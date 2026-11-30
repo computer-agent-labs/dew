@@ -112,6 +112,21 @@ final class SettingsSearchTests: XCTestCase {
     XCTAssertEqual(try landing("preferences.find.coordinate-agents").last, "settings.ai")
   }
 
+  /// Sign-in prompts (FedCM) exists only on an engine with Chromium patch 0055: without it, Settings' search, Lazy
+  /// Search and `dew settings` don't offer it, and setting it says why.
+  func testSignInPromptsOnlyWithAnEngineThatHasFedCM() throws {
+    let context = PreviewCommandContext.sample()
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let entry = try XCTUnwrap(SettingsSearch.entries().first { $0.settingKey == "sign-in-prompts" })
+    XCTAssertFalse(SettingsSearch.shownNow(entry, env: env), "no FedCM: not in Settings' search")
+    XCTAssertThrowsError(try DewSettings.set("sign-in-prompts", to: "false", env: env))
+    XCTAssertEqual(DewSettings.unavailableReason("sign-in-prompts", env: env), "this version of Dew doesn't have it yet.")
+    context.signInPromptsAvailable = true
+    XCTAssertTrue(SettingsSearch.shownNow(entry, env: env))
+    XCTAssertEqual(try DewSettings.set("sign-in-prompts", to: "false", env: env), "false")
+    XCTAssertNil(DewSettings.unavailableReason("sign-in-prompts", env: env))
+  }
+
   /// Agents can point at Settings' search's rows except the person's own: Account, Passwords, AI and agents' rows.
   func testOnlyThePersonsOwnSearchRowsArePointable() {
     XCTAssertTrue(UIAnchors.isPointable("preferences.find.default-browser"))
@@ -131,19 +146,17 @@ final class SettingsSearchTests: XCTestCase {
   }
 }
 
-/// Settings' search against the sources: a row added to Settings, in either app, is searchable or
-/// says why not, and every searched label and subtitle is still written there (a renamed row fails here).
+/// Settings' search against the sources: a row added to Settings is searchable or says why not, and
+/// every searched label and subtitle is still written there (a renamed row fails here).
 @MainActor
 final class SettingsSearchSourceTests: XCTestCase {
   static var root: URL { UIAnchorCatalogueTests.repositoryRoot }
 
-  /// The row titles written as literals: today's app's `Settings…("…")` under UI/Preferences, the AppKit app's
-  /// `TwinSettings.Row(title: "…"` under Sources/DewTwin, each with its file.
+  /// The row titles written as literals: `Settings.Row(title: "…"` under Sources/DewApp, each with its file.
   static func titles() -> [(title: String, file: String)] {
-    let swiftUI = try! NSRegularExpression(pattern: #"Settings(?:Toggle|Row|Picker|LinkRow|DefaultPicker)\("((?:[^"\\]|\\.)*)"|SettingsRowText\(title: "((?:[^"\\]|\\.)*)""#)
-    let twin = try! NSRegularExpression(pattern: #"TwinSettings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
+    let rows = try! NSRegularExpression(pattern: #"Settings\.Row\(title: "((?:[^"\\]|\\.)*)""#)
     var out: [(String, String)] = []
-    for (folder, regex) in [("Sources/DewCore/UI/Preferences", swiftUI), ("Sources/DewTwin", twin)] {
+    for (folder, regex) in [("Sources/DewApp", rows), ("Private/Sources/DewApp", rows)] {
       let dir = root.appendingPathComponent(folder)
       let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
       for file in files where file.pathExtension == "swift" {
@@ -164,7 +177,7 @@ final class SettingsSearchSourceTests: XCTestCase {
   func testEveryRowIsSearchableOrSaysWhyNot() {
     let labels = Set(SettingsSearch.entries().map(\.label))
     let found = Self.titles()
-    XCTAssertGreaterThan(found.count, 100, "both apps' row titles were read")
+    XCTAssertGreaterThan(found.count, 50, "the Settings rows' titles were read")
     for (title, file) in found {
       let fixed = title.range(of: "\\(").map { String(title[..<$0.lowerBound]) } ?? title
       let known = labels.contains(title) || SettingsSearch.unsearched.contains(fixed)
@@ -173,12 +186,15 @@ final class SettingsSearchSourceTests: XCTestCase {
     }
   }
 
-  /// Each searched label and subtitle is written in both apps' Settings sources (so the list shows what the screen does).
+  /// Each searched label and subtitle is written in the Settings sources (so the list shows what the screen does).
   func testEverySearchedWordIsOnScreen() {
     let text = UIAnchorCatalogueTests.sourceFiles.filter {
-      $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewTwin/") || $0.url.path.contains("/DewAgent/AIControls.swift")
+      $0.url.path.contains("/UI/Preferences/") || $0.url.path.contains("/DewApp/") || $0.url.path.contains("/DewAgent/AIControls.swift")
         // Preview in the mini-window first: one title for its two rows (`LinkPreviewMode.settingTitle`).
         || $0.url.path.hasSuffix("/Model/LinkRule.swift")
+        // Let auto mode allow sign-ins: one subtitle for the Settings row and the sign-in card's offer
+        // (`DewAgentSignInSettings.switchSubtitle`).
+        || $0.url.path.hasSuffix("/DewAgent/Agent/DewAgentSignInSettings.swift")
     }.map(\.text).joined(separator: "\n")
     // A build without AI has no AI page, so none of its rows (`PreferencesView`'s `isAvailable`).
     for entry in SettingsSearch.entries(available: { DewExtras.hasPrivateFeatures || $0 != .dewAgent }) where !entry.isTab {

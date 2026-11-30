@@ -202,6 +202,12 @@ public final class LayoutState {
     return docked
   }
 
+  /// The sidebar is on the window's right edge (`SidebarPlacement`, an app-wide preference the app hands every window's
+  /// layout; not saved here). The left panel's state above is the sidebar's on either side.
+  public var sidebarOnRight: Bool = false
+  /// The placement as this window shows it.
+  public var sidebarPlacementShown: SidebarPlacement { sidebarOnRight ? .right : .left }
+
   /// Pointer is over the (floating) sidebar.
   public var hoveringLeftPanel: Bool = false
   /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).
@@ -265,16 +271,14 @@ public final class LayoutState {
   /// `leftPanelWidth + dragOffset`, rubber-banded past the maximum, and `savedLeftPanelWidth` when it
   /// would be 0 while `keepsFloatingSidebarOpen`.
   public func effectiveLeftPanelWidth(dragOffset: CGFloat) -> CGFloat {
-    var width = Self.rubberBandedWidth(storedLeftPanelWidth + dragOffset)
-    if keepsFloatingSidebarOpen && width == 0 {
-      width = savedLeftPanelWidth
-    }
-    return max(0, width)
+    let proposed = storedLeftPanelWidth + dragOffset
+    if keepsFloatingSidebarOpen && proposed == 0 { return savedLeftPanelWidth }
+    return Self.rubberBandedWidth(proposed)
   }
 
-  /// Sidebar drag rubber band: widths past `maxLeftPanelWidth` grow as `max + sqrt(overshoot)`.
+  /// While dragging the sidebar, stop at zero and rubber-band past `maxLeftPanelWidth`.
   public static func rubberBandedWidth(_ proposed: CGFloat) -> CGFloat {
-    rubberBandedWidth(proposed, limit: maxLeftPanelWidth)
+    max(0, rubberBandedWidth(proposed, limit: maxLeftPanelWidth))
   }
 
   /// Rubber band against an arbitrary `limit` (also used by the right panel): `limit + sqrt(overshoot)`.

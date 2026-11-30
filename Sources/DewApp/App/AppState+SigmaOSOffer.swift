@@ -6,7 +6,7 @@ import DewCore
 /// SigmaOS on this Mac, Dew's server is asked first whether the account has a SigmaOS account.
 extension AppState {
   func offerSigmaOSDataIfNeeded() {
-    guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing else { return }
+    guard let backend, let modals = commandSystem?.env.modals, !requiresSignIn, onboarding == nil, modals.modal == nil, !isAnyModalShowing, !cards.anyShownInWindow else { return }
     guard SigmaOSOffer.shouldOffer(backend, defaults: defaults) else { return }
     SigmaOSOffer.markShown(defaults: defaults)
     modals.present(.sensitiveOperation(SensitiveOperation(
