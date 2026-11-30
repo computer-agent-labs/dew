@@ -23,6 +23,19 @@ enum PairTile {
   static let gap: CGFloat = 4
   /// The accent's strength on the half in front over a tinted row (`TabRow.pairRowTinted`).
   static let accentOpacity: CGFloat = 0.22
+
+  /// The main page's tile and the side page's in a row's pill: each `inset` in from the pill, `gap` apart at its middle,
+  /// a sub-page's half a point less tall. The side page's is where a page held over the row would pair
+  /// (`TabRow.layoutAttachOutline`).
+  static func frames(in pillRect: CGRect, subTab: Bool) -> (main: CGRect, side: CGRect) {
+    let vertical = inset - (subTab ? 0.5 : 0)
+    let y = pillRect.minY + vertical, height = pillRect.height - 2 * vertical
+    return (CGRect(x: pillRect.minX + inset, y: y, width: max(0, pillRect.midX - gap / 2 - pillRect.minX - inset), height: height),
+            CGRect(x: pillRect.midX + gap / 2, y: y, width: max(0, pillRect.maxX - inset - pillRect.midX - gap / 2), height: height))
+  }
+
+  /// A tile's corner: the pill's, less the inset (concentric).
+  static var cornerRadius: CGFloat { Metrics.tabRowCornerRadius - inset }
 }
 
 /// What a pair's row shows of its side page (`TabRow.Shown.pair`), read with the row's other inputs.

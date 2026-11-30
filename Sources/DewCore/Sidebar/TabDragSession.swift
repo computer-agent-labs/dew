@@ -84,7 +84,8 @@ public final class TabDragSession {
   public var leavesPair: Bool { draggingTab.workspace?.attachedMain(of: draggingTab) != nil }
 
   /// How long the page rests over a row's middle before the row lights as the page it would pair with: a drag passing
-  /// over the rows doesn't flash every row it crosses. Dropped there sooner, it pairs all the same (`pairOnDrop`).
+  /// over the rows doesn't flash every row it crosses. Only a lit row pairs: let go sooner, the page lands where the
+  /// list shows it, the slot and its indent (after a quick drop showed a subpage and paired).
   public static let attachDwell: TimeInterval = 0.2
   /// The side panel was closed at drag start and opened in hover mode (restored at the end).
   public var openedSplitScreenForDrag = false
@@ -211,15 +212,16 @@ public final class TabDragSession {
     return move(to: movesGroup ? betweenFamilies(slot) : slot)
   }
 
-  /// Over row `tab`: one page, from either section, held over the middle of a main page's row (30–70 % of its height)
-  /// for `attachDwell` would attach to it (`allowed`: `BrowserActions.canAttach`). Returns whether it's over such a
-  /// middle (`holding`: the slot isn't moved meanwhile, so the row stays under the pointer; outside the band the row's
-  /// halves place it as before, `updateVertical`), whether it would attach now, and whether that changed (a haptic). Held
-  /// but not yet attaching, `waitLeft` says when it will: the caller tracks the pointer again then, as a still pointer
-  /// sends no events.
-  public func updateAttach(over tab: BrowserTab, fractionY: Double, now: Date = Date(), allowed: (BrowserTab, BrowserTab) -> Bool)
-    -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
-    let inBand = fractionY > 0.3 && fractionY < 0.7
+  /// Over row `tab`: one page, from either section, held over the middle of a main page's row (30–70 % of its height),
+  /// on its right half (`onRight`: past the pill's middle, the side page's tile), for `attachDwell` would attach to it
+  /// (`allowed`: `BrowserActions.canAttach`). Returns whether it's over such a middle (`holding`: the slot isn't moved
+  /// meanwhile, so the row stays under the pointer; outside the band the row's halves place it as before,
+  /// `updateVertical`), whether it would attach now, and whether that changed (a haptic). Held but not yet attaching,
+  /// `waitLeft` says when it will: the caller tracks the pointer again then, as a still pointer sends no events.
+  public func updateAttach(over tab: BrowserTab, fractionY: Double, onRight: Bool, now: Date = Date(),
+                           allowed: (BrowserTab, BrowserTab) -> Bool) -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
+    // The row's left half places the page as its top and bottom do: slot and indent.
+    let inBand = fractionY > 0.3 && fractionY < 0.7 && onRight
     guard inBand, !movesGroup, roots.count == 1, !tab.displayInSideView, !isSelected(tab), allowed(draggingTab, tab) else {
       attachCandidate = nil
       let changed = attachTarget != nil
@@ -238,9 +240,6 @@ public final class TabDragSession {
     if target != nil, hoveredTarget != nil { hoveredTarget = nil }
     return (true, ready, true, waitLeft)
   }
-
-  /// The page a drop now pairs with: the lit row's, or the row whose middle it's over, held there or not.
-  public var pairOnDrop: BrowserTab? { attachTarget ?? attachCandidate?.tab }
 
   /// No longer over a main page's middle.
   public func clearAttach() {

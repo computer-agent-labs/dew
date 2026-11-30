@@ -61,6 +61,9 @@ final class DragPreviewPanel: DragPreviewPanelBase {
   /// Drops the preview (and the drag session it references) once hidden.
   override func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
 
+  /// E2E: the page's drag preview it shows, if that's what it shows.
+  var tabPreviewForTesting: TabDragPreview? { host.subviews.first as? TabDragPreview }
+
   /// The step arm's scale (`DEW_GULP_SWIFTUI=1`): the preview's layer (`gulpScaler`) scaled about the cursor point at
   /// once, as the Core Animation arm's shrink is (`FolderGulpPath.pivotTranslation`); whole again at 1.
   override func stepScaleChanged() {
@@ -80,9 +83,10 @@ final class DragPreviewPanel: DragPreviewPanelBase {
 }
 
 /// The floating tab-drag preview (DewCore's `TabDragPreview` and Rows' `TabDragPreviewView`, in AppKit): inside the
-/// window, the row card (36 pt, the frame colour, r10, a soft primary 20 % shadow) with the favicon and the title; a
-/// multi-drag adds a card behind, sliding out 5 pt once shown, and the count badge on the card's right edge. Outside the
-/// window, the mini-window mock (170 × 165, r5, its three lights, the favicon at 30 pt and the title), on a spring.
+/// window, the row card (36 pt, the frame colour, r10, a soft primary 20 % shadow) with the favicon and the title, at
+/// half its width about the pointer while the row under it is lit to pair with; a multi-drag adds a card behind,
+/// sliding out 5 pt once shown, and the count badge on the card's right edge. Outside the window, the mini-window mock
+/// (170 × 165, r5, its three lights, the favicon at 30 pt and the title), on a spring.
 @MainActor
 final class TabDragPreview: NSView {
   private let app: AppState
@@ -111,18 +115,25 @@ final class TabDragPreview: NSView {
   private let miniTitle = WrapLabel(wrappingLabelWithString: "")
   private var observation: StateObservation?
   private var outside: Bool?
+  /// The card was last laid out half wide (`Shown.pairing`), nil before the first layout.
+  private var laidOutPairing: Bool?
+  /// The card growing back to its width: the title keeps the half card's room until it has (else it would run past the
+  /// card's edge as it grows).
+  private var titleHeld: DispatchWorkItem?
 
   /// What it shows of the drag and the palette: its observation stores it, `layout()` reads only this.
   private struct Shown: Equatable {
     var isOutside: Bool
     var count: Int
+    /// A row under the pointer is lit to pair with the page (`TabDragSession.attachTarget`).
+    var pairing: Bool
     var background: NSColor
     var accent: NSColor
   }
   private var shown: Shown
 
   private static func read(app: AppState, session: TabDragSession) -> Shown {
-    Shown(isOutside: session.isOutsideWindow, count: session.selectedTabs.count, background: app.palette.background, accent: app.palette.accent)
+    Shown(isOutside: session.isOutsideWindow, count: session.selectedTabs.count, pairing: session.attachTarget != nil, background: app.palette.background, accent: app.palette.accent)
   }
 
   /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.
@@ -186,6 +197,9 @@ final class TabDragPreview: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// E2E: the row card's width as laid out (its motion's end).
+  var rowCardWidthForTesting: CGFloat { row.frame.width }
+
   private func shadow(_ layer: CALayer, appearance: NSAppearance, opacity: CGFloat) {
     layer.shadowColor = NSColor.labelColor.cgColor(in: appearance)
     layer.shadowOpacity = Float(opacity)
@@ -201,9 +215,29 @@ final class TabDragPreview: NSView {
     let count = shown.count
     let multi = count > 1
     let isOutside = shown.isOutside
-    // The row card.
-    let card = TabDragPreviewLayout.rowCardFrame(rowWidth: rowWidth)
-    row.frame = card
+    // The row card: half as wide about its middle, the pointer, while it would pair (its favicon and its title's start
+    // kept), on the drag preview's spring (its stack's); at once under Reduce Motion.
+    let fullCard = TabDragPreviewLayout.rowCardFrame(rowWidth: rowWidth)
+    let halfCard = fullCard.insetBy(dx: fullCard.width / 4, dy: 0)
+    let card = shown.pairing ? halfCard : fullCard
+    if let was = laidOutPairing, was != shown.pairing {
+      let motion = Motion.reduceMotion ? nil : AnimationPolicy.app(.interactiveSpring())
+      LayerMotion.set(row, frame: card, animation: motion)
+      titleHeld?.cancel()
+      titleHeld = nil
+      if !shown.pairing, let motion {
+        let release = DispatchWorkItem { [weak self] in
+          self?.titleHeld = nil
+          self?.needsLayout = true
+        }
+        titleHeld = release
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration, execute: release)
+      }
+    } else if row.frame != card {
+      row.frame = card
+    }
+    laidOutPairing = shown.pairing
+    let titleRoom = titleHeld == nil ? card.width : halfCard.width
     row.layer?.backgroundColor = background.cgColor(in: appearance)
     row.layer?.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     row.layer?.cornerCurve = .continuous
@@ -221,8 +255,8 @@ final class TabDragPreview: NSView {
     }
     let ts = title.intrinsicContentSize
     let tx = 5 + Metrics.leftIconWidth + 5 - 2
-    title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, card.width - tx - 10), height: ts.height)
-    stackRow.frame = card
+    title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, titleRoom - tx - 10), height: ts.height)
+    stackRow.frame = fullCard
     stackRow.backgroundColor = background.cgColor(in: appearance)
     stackRow.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     stackRow.cornerCurve = .continuous
@@ -323,7 +357,7 @@ final class TabDragPreview: NSView {
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         let motion = AnimationPolicy.app(.interactiveSpring())
-        LayerMotion.set(self.stackRow, frame: card.offsetBy(dx: offset, dy: offset), animation: motion)
+        LayerMotion.set(self.stackRow, frame: fullCard.offsetBy(dx: offset, dy: offset), animation: motion)
         LayerMotion.set(self.stackMini, frame: miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset,
                                                                       dy: TabDragPreviewLayout.miniWindowStackOffset), animation: motion)
         let fade = AnimationPolicy.app(.spring(response: 0.1, dampingFraction: 0.825, blendDuration: 0.2))
@@ -334,7 +368,7 @@ final class TabDragPreview: NSView {
       rowBadge.layer?.opacity = 0
       miniBadge.layer?.opacity = 0
     } else if multi {
-      stackRow.frame = card.offsetBy(dx: TabDragPreviewLayout.rowStackOffset, dy: TabDragPreviewLayout.rowStackOffset)
+      stackRow.frame = fullCard.offsetBy(dx: TabDragPreviewLayout.rowStackOffset, dy: TabDragPreviewLayout.rowStackOffset)
       stackMini.frame = miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset, dy: TabDragPreviewLayout.miniWindowStackOffset)
     }
   }

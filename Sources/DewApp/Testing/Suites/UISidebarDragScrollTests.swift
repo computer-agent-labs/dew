@@ -75,7 +75,7 @@ extension UISuites {
         await g.move(to: middle(), duration: 0.3)
         await g.hover(0.2)
         // The rows settled (a scroll's last frames moved them under the pointer): off a row's middle again, where a drop
-        // pairs the page with that row's (`TabDragSession.pairOnDrop`).
+        // pairs the page with that row's once it lights (`TabDragSession.attachDwell`).
         await g.move(to: middle(), duration: 0.05)
         await g.hover(0.15)
         let slot = try ctx.unwrap(d.e2eDragProjection(), "projection")

@@ -4,9 +4,10 @@
 import AppKit
 import DewCore
 
-/// A page made a subpage, or a page of its own, where it already is: its row draws the new depth (a
-/// subpage dragged sideways to be a page "went straight back", and so did Remove subpage; the parent had changed, the row
-/// kept drawing the old depth). `TabListController.refreshDepths`.
+/// A page made a subpage, or a page of its own, where it already is: its row draws the new depth
+/// (`TabListController.refreshDepths`), so a subpage dragged sideways to be a page, or Remove subpage, doesn't seem
+/// to go straight back. And let go over a row's middle before it lights to pair,
+/// a page lands as the list showed it (`TabDragSession.attachDwell`).
 extension UISuites {
   func addSubpageDropTests(_ s: E2ESuite) {
     s.test("sidebar: a page made a subpage or a page of its own where it is draws its new depth: the command bar, a drag sideways on its row both ways, and a drop into the slot shown",
@@ -118,6 +119,39 @@ extension UISuites {
         ctx.expectEqual(session.draggedIsSubTab, true, "the list shows C as A's subpage")
         await g.release()
         try await expectDrawn(c, "C", subpage: true, "dropped under A")
+      }
+
+      // Shown as A's subpage, then onto A's row's middle and let go before A's row lights to pair: it lands as shown, A's
+      // subpage, not A's pair.
+      do {
+        let t = try await ctx.workspace(d, "Depth quick", tree: [("A", []), ("B", []), ("C", [])])
+        let (a, c) = (try ctx.unwrap(UUID(uuidString: t["A"]).flatMap(app.findTab), "A"),
+                      try ctx.unwrap(UUID(uuidString: t["C"]).flatMap(app.findTab), "C"))
+        try await ctx.clickRow(d, w, t["B"])
+        await ctx.sleep(0.3)
+        let src = try ctx.unwrap(await ctx.rowFrame(d, t["C"]), "row C")
+        let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+        await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.08)
+        try await ctx.waitUntil("C's drag started", timeout: 1.5) { app.sidebar.tabDrag != nil }
+        await g.hover(0.4)
+        let foot = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t["A"]), "row A")
+        await g.move(to: NSPoint(x: foot.minX + foot.width * 0.85, y: foot.minY + 3), duration: 0.3)
+        await g.hover(0.4)
+        let session = try ctx.unwrap(app.sidebar.tabDrag, "the drag")
+        ctx.expectEqual(session.draggedPosition?.tab.id.uuidString, t["A"], "the slot is under A")
+        ctx.expectEqual(session.draggedIsSubTab, true, "the list shows C as A's subpage")
+        let mid = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: t["A"]), "row A")
+        await g.move(to: NSPoint(x: mid.minX + mid.width * 0.85, y: mid.midY), duration: 0.03)
+        ctx.expect(session.attachTarget == nil, "A's row not lit yet")
+        ctx.expectEqual(session.draggedIsSubTab, true, "still shown as A's subpage")
+        ctx.capture(w, "quick-release-before-release")
+        await g.release()
+        try await ctx.waitUntil("the drag ended", timeout: 2) { app.sidebar.tabDrag == nil }
+        await ctx.sleep(0.4)
+        ctx.capture(w, "quick-release-after-release")
+        ctx.expect(a.workspace?.attachedMain(of: c) == nil, "C isn't paired with A")
+        ctx.expect(c.parent === a, "C is A's subpage")
+        try await expectDrawn(c, "C", subpage: true, "let go before A's row lit")
       }
     }
   }

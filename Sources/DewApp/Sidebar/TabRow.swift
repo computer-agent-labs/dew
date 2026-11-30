@@ -1825,7 +1825,7 @@ final class TabRow: NSView {
       dropOutline.strokeColor = color.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
     layoutPair(pillRect: pillRect, subTab: subTab, appearance: appearance)
-    layoutAttachOutline(pillRect: pillRect, appearance: appearance)
+    layoutAttachOutline(pillRect: pillRect, subTab: subTab, appearance: appearance)
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it. A hub chat's comes after its chevron's slot
     // (`AgentHub.chevronShift` further in), so every chat's icon sits in one column, pages or not.
     let chevronShift = shown.hubChat == nil ? 0 : AgentHub.chevronShift
@@ -2060,13 +2060,10 @@ final class TabRow: NSView {
     outer.cornerRadius = Metrics.tabRowCornerRadius
     outer.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     // Each tile 3 pt in from the pill (the content's 5 pt less 2), a sub-page's half a point less tall.
-    let vertical = PairTile.inset - (subTab ? 0.5 : 0)
-    let y = pillRect.minY + vertical, height = pillRect.height - 2 * vertical
-    let radius = Metrics.tabRowCornerRadius - PairTile.inset
-    left.frame = CGRect(x: pillRect.minX + PairTile.inset, y: y,
-                        width: max(0, pillRect.midX - PairTile.gap / 2 - pillRect.minX - PairTile.inset), height: height)
-    right.frame = CGRect(x: pillRect.midX + PairTile.gap / 2, y: y,
-                         width: max(0, pillRect.maxX - PairTile.inset - pillRect.midX - PairTile.gap / 2), height: height)
+    let tiles = PairTile.frames(in: pillRect, subTab: subTab)
+    let radius = PairTile.cornerRadius
+    left.frame = tiles.main
+    right.frame = tiles.side
     for (tile, half) in [(left, PairShown.Half.main), (right, .side)] {
       tile.isHidden = false
       tile.cornerRadius = radius
@@ -2092,9 +2089,11 @@ final class TabRow: NSView {
     half.take(PairSideHalf.Look(accentAlt: shown.accentAlt, hovering: pair.hoveringSide))
   }
 
-  /// `AttachDropOutline`: the dashed outline of a main page's row while a page held over its middle would pair with it,
-  /// lit in the alternate accent (`PageDropOutline(color: accentAlt, isLit: true)`).
-  private func layoutAttachOutline(pillRect: CGRect, appearance: NSAppearance) {
+  /// `AttachDropOutline`: the dashed outline while a page held over a main page's row's middle would pair with it, lit in
+  /// the alternate accent (`PageDropOutline(color: accentAlt, isLit: true)`), on the row's right half only: the side
+  /// page's tile, where the page would show (`PairTile.frames`), so it reads as a pair to the side (
+  /// only the right half of the destination row lights).
+  private func layoutAttachOutline(pillRect: CGRect, subTab: Bool, appearance: NSAppearance) {
     let shows = shown.attachTarget
     guard shows || attachOutline != nil else { return }
     let outline = attachOutline ?? {
@@ -2117,16 +2116,24 @@ final class TabRow: NSView {
     }()
     probe.isHidden = !shows
     if shows {
-      probe.frame = pillRect
+      let half = PairTile.frames(in: pillRect, subTab: subTab).side
+      probe.frame = half
       ViewAnchors.tag(probe, "tabRow.attachTarget.\(tab.id.uuidString)")
       outline.frame = bounds
-      outline.path = Shapes.continuous(pillRect.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
+      outline.path = Shapes.continuous(half.insetBy(dx: 1, dy: 1), radius: PairTile.cornerRadius - 1)
       outline.fillColor = shown.accentAlt.opacity(0.12).cgColor(in: appearance)
       outline.strokeColor = shown.accentAlt.cgColor(in: appearance)
     } else {
       ViewAnchors.untag(probe)
     }
   }
+
+  /// Where the row's right half starts (the side page's tile, `PairTile.frames`), in the row's coordinates: a page held
+  /// past it over the row's middle pairs (`TabDragSession.updateAttach`).
+  var pairSplitX: CGFloat { (lastPill ?? bounds).midX + PairTile.gap / 2 }
+
+  /// E2E: the part of the row lit as the page a held page would pair with, in the row's coordinates; nil while unlit.
+  var attachLitFrameForTesting: CGRect? { attachProbe.flatMap { $0.isHidden ? nil : $0.frame } }
 
   /// The title's room as last laid out (before it's fitted to its text), for `layoutTitleOnly`.
   private var titleRoom: CGFloat?

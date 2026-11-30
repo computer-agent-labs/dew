@@ -81,17 +81,40 @@ extension UISuites {
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
-      // Onto A's row, then its middle as it is drawn now (the slot may have moved the rows on the way).
+      // Onto A's row's right half (only that half pairs: 2026-11-30), at its middle as it is drawn
+      // now (the slot may have moved the rows on the way).
       let target = try ctx.unwrap(await ctx.rowFrame(d, t["A"]), "row A")
-      await g.move(to: NSPoint(x: target.midX, y: target.midY), duration: 0.4)
-      // Held there, A's row lights (dropped sooner, it pairs all the same: `TabDragSession.pairOnDrop`).
+      await g.move(to: NSPoint(x: target.minX + target.width * 0.75, y: target.midY), duration: 0.4)
+      // Held there, A's row lights (only a lit row pairs: `TabDragSession.attachDwell`).
       await g.hover(0.1)
       if let now = d.e2eSidebarRowFrame(tabID: t["A"]) {
-        await g.move(to: NSPoint(x: now.midX, y: now.midY), duration: 0.1)
+        await g.move(to: NSPoint(x: now.minX + now.width * 0.75, y: now.midY), duration: 0.1)
       }
       await g.hover(TabDragSession.attachDwell + 0.4)
       ctx.expectEqual(app.sidebar.tabDrag?.attachTarget?.id.uuidString, t["A"], "A's row is the target, lit")
+      // Lit as a pair to the side (2026-11-30): only A's row's right half, where S would show, and the card under
+      // the pointer half as wide.
+      @MainActor func listRow(_ page: BrowserTab) -> TabRow? {
+        var found: TabRow?
+        @MainActor func walk(_ view: NSView) {
+          if found == nil, let row = view as? TabRow, !row.isPreview, !row.drawOnly, row.window === w, row.tab === page { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
+        }
+        if let content = w.contentView { walk(content) }
+        return found
+      }
+      if let row = listRow(a), let lit = row.attachLitFrameForTesting {
+        ctx.expect(lit.minX >= row.bounds.midX - 1 && lit.maxX <= row.bounds.maxX,
+                   "only A's row's right half is lit (lit \(lit), row \(row.bounds))")
+      } else {
+        ctx.expect(false, "A's row lit")
+      }
+      let full = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
+      let card = app.dragController.panel?.tabPreviewForTesting?.rowCardWidthForTesting
+      ctx.expectEqual(card.map { abs($0 - full / 2) < 0.5 }, true, "the dragged card is half as wide (\(String(describing: card)) of \(full))")
       ctx.capture(w, "attach-hover")
+      // The card's panel as it draws itself (a background run's window server has no image of it).
+      if let panel = app.dragController.panel { ctx.capture(panel, "attach-hover-card", drawn: true) }
       await g.release()
       try await ctx.waitUntil("S attached to A", timeout: 3) { a.workspace?.attachedSide(of: a) === side }
       ctx.expect(side.displayInSideView, "S is A's side page")

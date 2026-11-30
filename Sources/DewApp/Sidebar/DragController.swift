@@ -316,7 +316,7 @@ final class DragController {
         session.leaveTargets()
       case .tab(_, let section) where groupDrag && section != .main:
         session.leaveTargets()
-      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, haptic: &haptic):
+      case .tab(let tab, _) where attachHolds(session, over: tab, fractionY: hit.fractionY, onRight: hit.onRight, haptic: &haptic):
         // A side page over the middle of a main page's row: that row lit, the list as it was.
         break
       case .tab(let tab, _):
@@ -389,7 +389,7 @@ final class DragController {
   /// A page held over the middle of a main page's row would attach to it (`TabDragSession.updateAttach`); anywhere else
   /// it's no longer attaching. True while it's over such a middle (the slot stays as it was). Held but not yet attaching,
   /// the pointer is tracked again once the hold is up, so a still pointer pairs too.
-  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, haptic: inout Bool) -> Bool {
+  private func attachHolds(_ session: TabDragSession, over tab: BrowserTab, fractionY: Double, onRight: Bool, haptic: inout Bool) -> Bool {
     // The list scrolling under the page (held on its edge): rows pass under it, none to pair with. Nor on the empty Side
     // section's label, which stands for Main's end (`keptEmpty`): no row is under the pointer there.
     if edgeScroll.isScrolling || session.keptEmpty != nil {
@@ -398,7 +398,7 @@ final class DragController {
       return false
     }
     let actions = app.actions
-    let held = session.updateAttach(over: tab, fractionY: fractionY) { actions.canAttach($0, to: $1) }
+    let held = session.updateAttach(over: tab, fractionY: fractionY, onRight: onRight) { actions.canAttach($0, to: $1) }
     if held.changed { haptic = true }
     if held.holding, !held.attaching { retrack(session, after: held.waitLeft) }
     // No slot yet (it came from another target): the row's halves give it one first, then it's held there.
@@ -680,6 +680,9 @@ final class DragController {
     var fractionY: Double
     var localX: CGFloat
     var width: CGFloat
+    /// Where a page row's right half starts (`TabRow.pairSplitX`), as `localX`; the middle without its view.
+    var pairSplit: CGFloat? = nil
+    var onRight: Bool { localX >= pairSplit ?? width / 2 }
   }
 
   /// The row under `point` in the Main part of the list or the Side section's (`TabListContainerView`). A section's
@@ -746,7 +749,9 @@ final class DragController {
       }
       let rect = table.rect(ofRow: index)
       let fractionY = underHeader ? 0 : Double((local.y - rect.minY) / max(1, rect.height))
-      return ListHit(row: row, fractionY: fractionY, localX: local.x - rect.minX, width: rect.width)
+      let pageRow = (table.view(atColumn: 0, row: index, makeIfNecessary: false) as? HostingCellView)?.pageRow
+      let split = pageRow.map { table.convert(NSPoint(x: $0.pairSplitX, y: 0), from: $0).x - rect.minX }
+      return ListHit(row: row, fractionY: fractionY, localX: local.x - rect.minX, width: rect.width, pairSplit: split)
     }
     return nil
   }
@@ -850,7 +855,7 @@ final class DragController {
           }
         case nil:
           // (A lit main page's row takes a side page even with no slot in the list: `TabDragSession.attachTarget`.)
-          if session.draggedPosition != nil || session.pairOnDrop != nil { TabDropResolver.dropOnList(session, actions: actions) }
+          if session.draggedPosition != nil || session.attachTarget != nil { TabDropResolver.dropOnList(session, actions: actions) }
         }
       }
     } else if let session = app.sidebar.workspaceDrag {

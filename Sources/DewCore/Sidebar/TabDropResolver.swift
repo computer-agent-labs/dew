@@ -25,8 +25,9 @@ public enum TabDropResolver {
   /// Drop on a tab row / "New Page" target (uses the session's projected slot and indent state).
   @discardableResult
   public static func dropOnList(_ session: TabDragSession, actions: BrowserActions) -> Outcome {
-    // A page held over the middle of a main page's row: attached to it, as its side page (`TabDragSession.updateAttach`).
-    if let main = session.pairOnDrop {
+    // A page held over the middle of a main page's row until it lit: attached to it, as its side page
+    // (`TabDragSession.updateAttach`). Let go before it lit, it lands in the slot shown (`attachDwell`).
+    if let main = session.attachTarget {
       return actions.attach(session.draggingTab, to: main) ? .attached : .cancelled
     }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
