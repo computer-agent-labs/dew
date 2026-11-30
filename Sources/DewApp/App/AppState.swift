@@ -1189,8 +1189,9 @@ final class AppState {
   var undoChangeCount: Int { undoStack.changeCount }
 
   func undo() {
-    // What an Undo puts back isn't the person doing it again: Tips count nothing of it.
-    if let title = actions.hints.automated({ undoStack.undo() }) {
+    // What an Undo puts back isn't the person doing it again: Tips count nothing of it. A step with nothing to show is
+    // passed over, and the one before it undone too.
+    for title in actions.hints.automated({ actions.undoPassingOver { undoStack.undo() } }) {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
@@ -1201,10 +1202,10 @@ final class AppState {
     // page before it comes back.
     // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
     while true {
-      let passedOver = actions.closeUndosPassedOver, run = actions.closeUndosRun
+      let passedOver = actions.undosPassedOver, run = actions.closeUndosRun
       guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
-      if actions.closeUndosPassedOver == passedOver || actions.closeUndosRun != run { return }
+      if actions.undosPassedOver == passedOver || actions.closeUndosRun != run { return }
     }
   }
 

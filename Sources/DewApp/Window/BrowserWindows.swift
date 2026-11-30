@@ -482,8 +482,16 @@ final class BrowserWindows {
   /// mini-windows and every other window with it, so the app quits. Closed on its own, it left the mini-windows open and
   /// Dew running with no browser window.
   func shouldClose(_ app: AppState) -> Bool {
-    guard !quitting, !closingLast, entries.contains(where: { $0.app === app }),
-          entries.filter({ !$0.app.isClosed }).count == 1 else { return true }
+    guard !quitting, !closingLast, entries.contains(where: { $0.app === app }) else { return true }
+    guard entries.filter({ !$0.app.isClosed }).count == 1 else {
+      // Another browser window stays: Undo opens this one's workspace again where it was. Before
+      // `windowWillClose`, so an emptied incognito workspace it deletes comes back first. Dew's own closes (`close()`:
+      // quitting, the last window's others, an account switch, an agent session's end) don't ask here, and register none.
+      if let workspace = app.currentWorkspace {
+        services.actions.registerWindowClosed(on: workspace, frame: controller(of: app)?.window?.frame)
+      }
+      return true
+    }
     // After this close request has returned: `close` asks the window to close again.
     Task { @MainActor [weak self, weak app] in
       guard let self, let app, !app.isClosed else { return }
@@ -687,6 +695,10 @@ extension BrowserWindows: ActionEffects {
   /// default answers (nothing reopened), and a page moved out of an Agents thread's folder keeps that thread's
   /// sign-ins.
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { activeEffects.reopenInWorkspaceProfile(tabs) }
+  /// Undo of a browser window's close (`BrowserActions.registerWindowClosed`).
+  func showWindow(on workspace: Workspace, frame: CGRect?) {
+    if let shown = window(showing: workspace) { bringForward(shown) } else { openWindow(showing: workspace, frame: frame) }
+  }
 }
 
 extension BrowserWindows: TabRuntimeHost {

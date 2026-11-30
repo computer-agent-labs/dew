@@ -1814,6 +1814,24 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(context.log.filter { $0 == "goToNextTab(primary:true)" }.count, 2)
   }
 
+  /// A held ⌘W on an empty workspace doesn't close its window (another one open): the key's repeat reaches the command.
+  func testHeldDoneShortcutOnAnEmptyWorkspaceClosesTheWindowOnlyOnAFreshPress() {
+    context.tabs.removeAll { $0.workspaceID == context.currentWorkspaceID }
+    context.primaryTabID = nil
+    context.focusedArea = .app  // no page: the window has the keys
+    context.hasOtherBrowserWindow = true
+    for (mode, closed) in [(ShortcutMappingMode.modern, 1), (.classic, 2)] {
+      env.setMappingMode(mode)
+      env.modals.dismiss()
+      XCTAssertEqual(pipeline.handleKeyDown(down("w", .command, repeat: true), snapshot: appChrome), .consume)
+      XCTAssertEqual(context.log.filter { $0 == "closeWindow" }.count, closed - 1, "\(mode): the repeat")
+      _ = pipeline.handleKeyUp(up("w", .command), snapshot: appChrome)
+      XCTAssertEqual(pipeline.handleKeyDown(down("w", .command), snapshot: appChrome), .consume)
+      XCTAssertEqual(context.log.filter { $0 == "closeWindow" }.count, closed, "\(mode): a fresh press")
+      _ = pipeline.handleKeyUp(up("w", .command), snapshot: appChrome)
+    }
+  }
+
   /// Chrome's other shortcuts go to the page first, then to Dew if the page didn't handle them; Modern still zooms
   /// before the page.
   func testClassicPageFirstShortcutsWaitForThePage() {

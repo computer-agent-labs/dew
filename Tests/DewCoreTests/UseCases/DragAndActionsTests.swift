@@ -1160,14 +1160,14 @@ final class BrowserActionsTests: XCTestCase {
 
     // Its own Undo step, when its turn comes, undoes nothing more, and says so to ⇧⌘T (which passes over it): also
     // when the page was closed again since (that close has its own step).
-    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [0, 1])
+    XCTAssertEqual([actions.undosPassedOver, actions.closeUndosRun], [0, 1])
     XCTAssertFalse(actions.restoreClosedPage(side), "it isn't closed any more")
     actions.removingTab(side, userInitiated: false, canUndo: false)
     let order = ws.tabs.map(\.id)
     effects.undoStack.first?.undo()
     XCTAssertEqual(ws.tabs.map(\.id), order)
     XCTAssertTrue(side.liveState.pendingDeletion)
-    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [1, 1])
+    XCTAssertEqual([actions.undosPassedOver, actions.closeUndosRun], [1, 1])
   }
 
   /// Undo of a shelf's Open leaves Recent Pages as it was (`keepingRecentlyClosed`): a page its pages pushed out is

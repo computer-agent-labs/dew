@@ -127,6 +127,8 @@ public protocol ActionEffects: AnyObject {
   func hubEnteredAfterAway(_ hub: Workspace)
   /// Open these tabs as mini-windows (pop-outs), cascaded.
   func openMiniWindows(for tabs: [BrowserTab])
+  /// A browser window on `workspace`: the one showing it brought forward, else a new one at `frame` (Undo of ⌘W's close).
+  func showWindow(on workspace: Workspace, frame: CGRect?)
   /// Open the command bar ("Lazy Search") for a fresh New Page (main or side).
   func openCommandBarForNewPage(inSide: Bool)
   /// Pages just moved to another workspace (`BrowserActions.moveTab(…inPlace:)`): the ones whose browser is in another
@@ -166,6 +168,7 @@ public extension ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func hubEnteredAfterAway(_ hub: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
+  func showWindow(on workspace: Workspace, frame: CGRect?) {}
   func openCommandBarForNewPage(inSide: Bool) {}
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
   var undoChangeCount: Int? { nil }
@@ -196,6 +199,7 @@ final class UndoMutedEffects: ActionEffects {
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { base.didSwitchWorkspace(from: from, to: to) }
   func hubEnteredAfterAway(_ hub: Workspace) { base.hubEnteredAfterAway(hub) }
   func openMiniWindows(for tabs: [BrowserTab]) { base.openMiniWindows(for: tabs) }
+  func showWindow(on workspace: Workspace, frame: CGRect?) { base.showWindow(on: workspace, frame: frame) }
   func openCommandBarForNewPage(inSide: Bool) { base.openCommandBarForNewPage(inSide: inSide) }
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { base.reopenInWorkspaceProfile(tabs) }
   var undoChangeCount: Int? { base.undoChangeCount }
@@ -276,19 +280,24 @@ public final class RecordingEffects: ActionEffects {
   }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }
+  public private(set) var windowRequests: [(workspace: Workspace, frame: CGRect?)] = []
+  public func showWindow(on workspace: Workspace, frame: CGRect?) { windowRequests.append((workspace, frame)) }
   public func openCommandBarForNewPage(inSide: Bool) { newPageCommandBarRequests.append(inSide) }
   public func offerLinkRuleMove(to workspace: Workspace) { linkRuleMoveOffers.append(workspace) }
   public func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool {
     reopenRequests.append(tabs)
     return reopensPages
   }
-  /// Runs the most recent undo (and chained ones), like ⌘Z.
-  public func performUndo() {
+  /// Runs the most recent undo (and chained ones), like `UndoStack.undo`: the top step's title, nil with none.
+  @discardableResult
+  public func performUndo() -> String? {
     if !undoStack.isEmpty { changeCount += 1 }
+    let title = undoStack.last?.title
     while let last = undoStack.popLast() {
       undoScopes.removeLast()
       last.undo()
       if !last.stack { break }
     }
+    return title
   }
 }

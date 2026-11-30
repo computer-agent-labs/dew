@@ -97,6 +97,8 @@ public struct CommandInvocation {
   public let keyboardShortcut: Bool
   /// `NSEvent.characters` of the triggering key event, if any.
   public let eventCharacters: String?
+  /// The triggering key event is a held key's auto-repeat.
+  public let isRepeat: Bool
   /// A named page or workspace: in place of the window's main, side, mini-window or selected pages (`tabID`,
   /// `withSelectionTarget`), or its current workspace (`workspaceID`). Only the commands that read their target through
   /// these take one (`DewAgentAppTiers`, a test runs each).
@@ -105,8 +107,10 @@ public struct CommandInvocation {
   public var context: any CommandContext { env.context }
   public var modals: ModalCenter { env.modals }
 
-  public init(env: CommandEnvironment, keyboardShortcut: Bool, eventCharacters: String? = nil, target: CommandInvocationTarget? = nil) {
-    self.env = env; self.keyboardShortcut = keyboardShortcut; self.eventCharacters = eventCharacters; self.target = target
+  public init(env: CommandEnvironment, keyboardShortcut: Bool, eventCharacters: String? = nil, isRepeat: Bool = false,
+              target: CommandInvocationTarget? = nil) {
+    self.env = env; self.keyboardShortcut = keyboardShortcut; self.eventCharacters = eventCharacters; self.isRepeat = isRepeat
+    self.target = target
   }
 
   public var source: ActionOrigin { keyboardShortcut ? .keyboardShortcut : .app }

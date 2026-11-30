@@ -713,6 +713,7 @@ extension AppState: CommandContext {
     services.windows.close(self)
   }
 
+  var hasOtherBrowserWindow: Bool { services.windows.open.contains { $0 !== self && !$0.isClosed } }
   func setPoppedOut(_ tabID: UUID, _ poppedOut: Bool) {
     guard let tab = findTab(tabID) else { return }
     if poppedOut { effects.openMiniWindows(for: [tab]) } else { effects.returnFromMiniWindow(tab) }

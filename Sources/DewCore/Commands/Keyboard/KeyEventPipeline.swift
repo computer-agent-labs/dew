@@ -481,7 +481,7 @@ public final class KeyEventPipeline {
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
         if event.isARepeat, pair.id == .showAllWorkspaces { return consumed(event) }
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters,
+        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat,
                 via: env.classicAliasCommand(for: shortcut) == nil ? .key : .classicKey)
         env.classicShortcutNudgeIfNeeded(for: shortcut)
         return consumed(event)
@@ -500,7 +500,7 @@ public final class KeyEventPipeline {
     guard let id = reservedCommand(event, keys: keys, snapshot: snapshot) else { return nil }
     // A held ⌘T / ⌘N / ⌘⇧N opens one page or workspace: Chrome drops its repeats.
     if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(id)) {
-      env.run(id, keyboardShortcut: true, eventCharacters: event.characters)
+      env.run(id, keyboardShortcut: true, eventCharacters: event.characters, isRepeat: event.isARepeat)
     }
     return consumed(event)
   }

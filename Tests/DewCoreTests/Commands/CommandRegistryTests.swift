@@ -240,6 +240,31 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertNil(context.primaryTabID)
   }
 
+  /// ⌘W with no page to mark done, on a workspace with no pages (pages being closed don't count), closes its window
+  /// while another browser window is open: never the only window, a held ⌘W's repeat, or the row.
+  func testDoneActivePageOnAnEmptyWorkspaceClosesTheWindowWhenAnotherIsOpen() {
+    let work = context.currentWorkspaceID!
+    let primary = context.primaryTabID!
+    context.hasOtherBrowserWindow = true
+    env.run(.doneActivePage, keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("closeTab(\(primary))"), "a page: marked done")
+    for tab in context.tabs(inWorkspace: work) {
+      context.closeTab(tab.id, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    }
+    XCTAssertFalse(context.recentlyClosedTabs.isEmpty, "still undoable")
+    XCTAssertFalse(context.log.contains("closeWindow"), "it had a page")
+    env.run(.doneActivePage, keyboardShortcut: true, isRepeat: true)
+    XCTAssertFalse(context.log.contains("closeWindow"), "a held ⌘W's repeat")
+    env.run(.doneActivePage)
+    XCTAssertFalse(context.log.contains("closeWindow"), "the command bar's row")
+    context.hasOtherBrowserWindow = false
+    env.run(.doneActivePage, keyboardShortcut: true)
+    XCTAssertFalse(context.log.contains("closeWindow"), "the only window")
+    context.hasOtherBrowserWindow = true
+    env.run(.doneActivePage, keyboardShortcut: true)
+    XCTAssertEqual(context.log.last, "closeWindow")
+  }
+
   func testDoneOnLockedTabShowsItsLockedAlert() {
     context.tabs[0].isLocked = true
     env.run(.doneMainPage, keyboardShortcut: true)

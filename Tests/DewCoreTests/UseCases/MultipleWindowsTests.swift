@@ -27,6 +27,53 @@ final class MultipleWindowsTests: XCTestCase {
     actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "windows-\(UUID())")!), effects: effects)
   }
 
+  /// A page closed, then its window: with the workspace in no window, the first Undo shows it in a
+  /// window again where it was, and the second brings the page back. With it in front already (a new window went to it)
+  /// or gone, the window's step has nothing to show: passed over, the same Undo brings the page back.
+  func testUndoOfAClosedWindowShowsItsWorkspaceOrPassesOverToItsPage() {
+    func undo() -> [String] { actions.undoPassingOver { effects.performUndo() } }
+    let frame = CGRect(x: 10, y: 20, width: 800, height: 600)
+    let inB = Fixture.tab("https://example.com/b", in: b)
+    actions.removeTab(inB)
+    actions.registerWindowClosed(on: b, frame: frame)
+    XCTAssertEqual(effects.undoScopes.last, UndoScope(workspaces: [b.id]))
+    XCTAssertEqual(undo(), ["Window closed"])
+    XCTAssertTrue(effects.windowRequests.last?.workspace === b)
+    XCTAssertEqual(effects.windowRequests.last?.frame, frame)
+    XCTAssertFalse(b.tabs.contains(inB), "one step: the window")
+    _ = undo()
+    XCTAssertTrue(b.tabs.contains(inB))
+
+    let inA = Fixture.tab("https://example.com/a", in: a)
+    actions.removeTab(inA)
+    actions.registerWindowClosed(on: a, frame: nil)
+    library.currentWorkspace = a  // a new window went to A (B's page coming back went to B)
+    XCTAssertEqual(undo().count, 2, "A in front already: passed over")
+    XCTAssertTrue(a.tabs.contains(inA), "the page is back with the same Undo")
+
+    let again = Fixture.tab("https://example.com/b2", in: b)
+    actions.removeTab(again)
+    actions.registerWindowClosed(on: c, frame: nil)
+    actions.deleteWorkspace(c, undoable: false)
+    XCTAssertEqual(undo().count, 2, "deleted: passed over")
+    XCTAssertTrue(b.tabs.contains(again))
+    XCTAssertEqual(effects.windowRequests.count, 1, "only B's window was asked for")
+
+    // Two pages closed together (one step), one picked back from Recent Pages since: one Undo brings the other back and
+    // stops there; the close before them stays.
+    let earlier = Fixture.tab("https://example.com/earlier", in: b)
+    let one = Fixture.tab("https://example.com/one", in: b), two = Fixture.tab("https://example.com/two", in: b)
+    actions.removeTab(earlier)
+    actions.removeTab(one)
+    actions.removeTab(two, stackUndo: true)
+    XCTAssertTrue(actions.restoreClosedPage(two))
+    XCTAssertEqual(undo(), ["Marked as done"])
+    XCTAssertTrue(b.tabs.contains(one))
+    XCTAssertFalse(b.tabs.contains(earlier), "the close before the batch stays")
+    _ = undo()
+    XCTAssertEqual(undo(), [], "an empty stack ends it")
+  }
+
   func testTheAppHearsOfEveryChangeOfTheCurrentWorkspaceAndApplet() {
     var changes = 0
     library.windowStateDidChange = { changes += 1 }

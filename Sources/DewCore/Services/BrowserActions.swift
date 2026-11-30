@@ -57,9 +57,11 @@ public final class BrowserActions {
   /// Incremented each time `sweepPracticePages` / `putAwayPlayground` runs so practice-only close Undos from an ended
   /// tour run never resurrect practice pages into a surviving regular workspace.
   @ObservationIgnored internal var practiceSweepGeneration = 0
-  /// How many closes' Undos found their page back already (picked from Recent Pages since) and did nothing, and how
-  /// many did their work or refused it: Reopen closed page (⇧⌘T) passes over a step only of the first kind.
-  @ObservationIgnored public private(set) var closeUndosPassedOver = 0
+  /// How many Undo steps found nothing to show and did nothing: a close's whose page is back already (picked from Recent
+  /// Pages since), a closed window's whose workspace is in front already or gone (`registerWindowClosed`). Undo
+  /// (`undoPassingOver`) and Reopen closed page (⇧⌘T) pass over them to the step before. `closeUndosRun`: how many
+  /// closes' Undos did their work or refused it (⇧⌘T stops there).
+  @ObservationIgnored public private(set) var undosPassedOver = 0
   @ObservationIgnored public private(set) var closeUndosRun = 0
   public static let recentlyClosedLimit = 50
   /// The undo steps Reopen closed page (⇧⌘T) looks for: a page (or a folder with its pages) marked as done, and a
@@ -247,6 +249,37 @@ public final class BrowserActions {
   func checkToClosePrivateWorkspace(_ workspace: Workspace) {
     guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace) else { return }
     deleteWorkspace(workspace, undoable: everNavigated.contains(workspace.id), userInitiated: false)
+  }
+
+  /// A browser window showing `workspace` closed while another stays open (⌘W, ⇧⌘W, its close light: the app's
+  /// `BrowserWindows.shouldClose`): Undo shows the workspace in a window again, at `frame` (`ActionEffects.showWindow`),
+  /// unless it's been deleted or archived since. A step of its own; no toast: the window going is what shows it. With the
+  /// workspace in the window Undo is pressed in, or gone, it has nothing to show: passed over.
+  public func registerWindowClosed(on workspace: Workspace, frame: CGRect?) {
+    let id = workspace.id
+    let undo: @MainActor () -> Void = { [weak self] in
+      guard let self else { return }
+      guard let workspace = self.library.workspaces.first(where: { $0.id == id }),
+            self.library.currentWorkspace !== workspace else { self.undosPassedOver += 1; return }
+      self.effects?.showWindow(on: workspace, frame: frame)
+    }
+    // Edit ▸ Undo says plain "Undo": passed over, the same Undo takes back the step before (a page's close).
+    effects?.registerUndo(title: "Window closed", menuName: nil, stack: false, scope: UndoScope(workspaces: [id]),
+                          undo: undo, cleanup: nil)
+  }
+
+  /// Undo (⌘Z / z): `undoOnce` undoes the top step (and those stacked under it); while what it undid was passed over
+  /// (`undosPassedOver`), the step before goes too. A turn that brought a page back ends it, whatever else in its batch
+  /// was passed over (as ⇧⌘T's). Each turn takes at least one step off, so it ends with the stack. The titles undone,
+  /// for their toasts.
+  public func undoPassingOver(_ undoOnce: () -> String?) -> [String] {
+    var titles: [String] = []
+    while true {
+      let passedOver = undosPassedOver, run = closeUndosRun
+      guard let title = undoOnce() else { return titles }
+      titles.append(title)
+      if undosPassedOver == passedOver || closeUndosRun != run { return titles }
+    }
   }
 
   /// Quick's last page closed while this window shows it: Quick "closes", it stays in the bottom bar,
@@ -833,7 +866,7 @@ public final class BrowserActions {
       guard let self, let workspace else { return }
       // Back already (picked from Recent Pages, `restoreClosedPage`): this step has nothing left to undo, also when
       // its page was closed again since (that close has its own step).
-      guard !step.done else { self.closeUndosPassedOver += 1; return }
+      guard !step.done else { self.undosPassedOver += 1; return }
       self.closeUndosRun += 1
       // The tour's Playground was put away since: its pages don't come back, and neither does it.
       if workspace.isPlayground, !self.library.contains(workspace) { return }

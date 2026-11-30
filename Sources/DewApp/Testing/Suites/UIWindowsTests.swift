@@ -98,6 +98,106 @@ extension UISuites {
       ctx.checkTree(d, "after the second window closed")
     }
 
+    // ⌘W on an emptied workspace closes its window while another is open; Undo opens it again on that workspace where it
+    // was, and a second Undo brings its page back. ⇧⌘W and the close light on a window with its page: Undo opens it again
+    // with its page, where it was. With the workspace in a new window by then, one Undo brings the page back. The
+    // commands the keys run, not the keys: background.
+    s.test("windows: ⌘W on an emptied workspace closes its window, the other stays; Undo opens it again where it was, then its page; ⇧⌘W and the close light too",
+           timeout: 60, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let env = try ctx.unwrap(first.services.commandSystem?.env, "commands")
+      let made = try await ctx.workspace(d, "Emptied window", tree: [("last", [])], urls: [try ctx.fixture("/tab", ["n": "last"])])
+      let workspace = try ctx.unwrap(first.library.workspace(withID: try ctx.unwrap(UUID(uuidString: made.ws), "id")), "workspace")
+      // The first window on a workspace of its own (made current there), so Undo has no window showing this one.
+      let stays = try await ctx.workspace(d, "Stays", tree: [("stay", [])], urls: [try ctx.fixture("/tab", ["n": "stay"])])
+      ctx.expect(first.currentWorkspace !== workspace, "the first window shows another workspace")
+      let frame = NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640)
+      let second = windows.openWindow(showing: workspace, frame: frame)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.env.ensureForeground(w2)
+      try await ctx.waitUntil("the second window is the active one", timeout: 3) { windows.active === second }
+      await d.e2eSelectTab(id: made["last"])
+      try await ctx.waitUntil("the second window shows the page", timeout: 10) { ctx.isDisplayed(d, w2, made["last"]) }
+      @MainActor func live() -> Bool { workspace.tabs.contains { !$0.liveState.pendingDeletion } }
+
+      env.run(.doneActivePage, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘W is done with the last page", timeout: 4) { !live() }
+      ctx.expect(!second.isClosed, "the emptied window stays")
+      env.run(.doneActivePage, keyboardShortcut: true, isRepeat: true)
+      ctx.expect(!second.isClosed, "a held ⌘W's repeat doesn't close it")
+      env.run(.doneActivePage, keyboardShortcut: true)
+      try await ctx.waitUntil("a fresh ⌘W closes it", timeout: 4) { second.isClosed && windows.open.count == 1 }
+      try await ctx.waitUntil("the first window is the active one", timeout: 4) { windows.active === first }
+      ctx.expect(!first.isClosed && first.library.workspaces.contains(workspace), "the first window and the workspace stay")
+      ctx.expect(first.currentWorkspace !== workspace, "no window shows it now")
+
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("Undo opens a window on the workspace", timeout: 4) { windows.window(showing: workspace).map { $0 !== first } == true }
+      let back = try ctx.unwrap(windows.window(showing: workspace), "reopened window's state")
+      let w3 = try ctx.unwrap(back.window, "reopened window")
+      ctx.onCleanup { if !back.isClosed { w3.close() } }
+      ctx.expectEqual(w3.frame, frame, "where it was")
+      ctx.expect(!live(), "one Undo, one step: the page isn't back yet")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("a second Undo brings the page back", timeout: 4) { live() }
+      try await ctx.waitUntil("it shows in the reopened window", timeout: 10) { ctx.isDisplayed(d, w3, made["last"]) }
+      ctx.expectEqual(windows.open.count, 2, "no other window")
+
+      var open = back
+      for how in ["⇧⌘W", "the close light"] {
+        let closing = open
+        let closingWindow = try ctx.unwrap(closing.window, "window (\(how))")
+        let closingFrame = closingWindow.frame
+        try await ctx.env.ensureForeground(closingWindow)
+        try await ctx.waitUntil("its window is the active one (\(how))", timeout: 3) { windows.active === closing }
+        if how == "⇧⌘W" { env.run(.closeWindow, keyboardShortcut: true) } else { closingWindow.performClose(nil) }
+        try await ctx.waitUntil("\(how) closes it", timeout: 4) { closing.isClosed && windows.open.count == 1 }
+        env.run(.undoLastAction, keyboardShortcut: true)
+        try await ctx.waitUntil("Undo opens it again (\(how))", timeout: 4) {
+          windows.window(showing: workspace).map { $0 !== first } == true
+        }
+        let again = try ctx.unwrap(windows.window(showing: workspace), "reopened (\(how))")
+        let againWindow = try ctx.unwrap(again.window, "reopened window (\(how))")
+        ctx.onCleanup { if !again.isClosed { againWindow.close() } }
+        ctx.expectEqual(againWindow.frame, closingFrame, "where it was (\(how))")
+        try await ctx.waitUntil("with its page (\(how))", timeout: 10) { ctx.isDisplayed(d, againWindow, made["last"]) }
+        open = again
+      }
+
+      // A page closed, then its window; a new window goes to the workspace: the window's step has nothing to show, so one
+      // Undo passes over it and brings the page back.
+      let emptied = open
+      let emptiedWindow = try ctx.unwrap(emptied.window, "window to empty")
+      try await ctx.env.ensureForeground(emptiedWindow)
+      try await ctx.waitUntil("it is the active one", timeout: 3) { windows.active === emptied }
+      env.run(.doneActivePage, keyboardShortcut: true)
+      try await ctx.waitUntil("⌘W is done with its page", timeout: 4) { !live() }
+      env.run(.closeWindow, keyboardShortcut: true)
+      try await ctx.waitUntil("⇧⌘W closes its window", timeout: 4) { emptied.isClosed && windows.open.count == 1 }
+      let fresh = windows.openWindow(showing: workspace, frame: nil)
+      let freshWindow = try ctx.unwrap(fresh.window, "new window")
+      ctx.onCleanup { if !fresh.isClosed { freshWindow.close() } }
+      try await ctx.env.ensureForeground(freshWindow)
+      try await ctx.waitUntil("a new window on the workspace is the active one", timeout: 3) { windows.active === fresh }
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("one Undo brings the page back", timeout: 4) { live() }
+      try await ctx.waitUntil("in the new window", timeout: 10) { ctx.isDisplayed(d, freshWindow, made["last"]) }
+      ctx.expectEqual(windows.open.count, 2, "no other window opens")
+      open = fresh
+
+      // Dew's own close (an account switch's `close()`) asks nothing and adds no Undo step.
+      let steps = first.undoStack.actions.count
+      let last = open
+      try ctx.unwrap(last.window, "last reopened window").close()
+      try await ctx.waitUntil("Dew's own close closes it", timeout: 4) { last.isClosed && windows.open.count == 1 }
+      ctx.expectEqual(first.undoStack.actions.count, steps, "no Undo step for Dew's own close")
+      ctx.expect(ctx.tab(d, stays["stay"]) != nil && first.currentWorkspace?.id.uuidString == stays.ws,
+                 "the first window keeps its workspace and page")
+    }
+
     s.test("windows: picking a workspace another window shows brings that window forward; this one keeps its own", timeout: 60,
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

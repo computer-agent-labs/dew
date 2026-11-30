@@ -615,7 +615,14 @@ extension Commands {
         inv.context.goToPreviousTab(primary: inv.context.tab(id)?.isInSideView != true)
       },
       CommandDefinition(.doneActivePage) { inv in
-        inv.withSelectionTarget(.activeTab) { target in inv.env.markDone(target, source: inv.source) }
+        var marked = false
+        inv.withSelectionTarget(.activeTab) { target in marked = true; inv.env.markDone(target, source: inv.source) }
+        // ⌘W with nothing to mark done, on a workspace with no pages, closes its window while another browser window
+        // stays open. Not a held ⌘W's repeats: they'd go on to the other window's pages.
+        guard !marked, inv.keyboardShortcut, !inv.isRepeat, inv.target == nil, inv.modals.modal == nil,
+              inv.context.hasOtherBrowserWindow, let workspace = inv.context.currentWorkspaceID,
+              inv.context.tabFlags(inWorkspace: workspace).isEmpty else { return }
+        inv.context.closeWindow()
       },
       CommandDefinition(.editActivePageLink) { inv in if let id = inv.tabID(.activeTab) { inv.env.editTabURL(id, keyboardShortcut: inv.keyboardShortcut) } },
       CommandDefinition(.goToFirstPage) { inv in

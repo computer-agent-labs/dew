@@ -218,7 +218,7 @@ public final class CommandEnvironment {
   ///   - source: how it was run, for analytics (`command_used`); nil: its keys, else a button or another control.
   ///   - via: how the person ran it, for Tips (`HintEvent.command`). Nil: by its key (`keyboardShortcut`), else some other
   ///     way. The key pipeline passes `.classicKey` for a classic alias of a command with a Dew key.
-  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil,
+  public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil, isRepeat: Bool = false,
                   source: AnalyticsCommandSource? = nil, via: HintVia? = nil) {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
     lastExecutedCommandID = id
@@ -234,7 +234,8 @@ public final class CommandEnvironment {
     let pageBefore = listening && byKey && runDepth == 0 ? context.activeTabID : nil
     runDepth += 1
     runCount += 1
-    definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters))
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: keyboardShortcut, eventCharacters: eventCharacters,
+                                         isRepeat: isRepeat))
     runDepth -= 1
     guard listening else { return }
     hints.report(.command(id, via: via))
