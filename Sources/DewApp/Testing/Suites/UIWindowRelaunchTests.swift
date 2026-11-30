@@ -30,7 +30,6 @@ extension UISuites {
           let app = try ctx.unwrap((driver as? E2EShellAdapter)?.app, "app")
           let windows = try ctx.unwrap(app.services.windows, "windows")
           ctx.expectEqual(windows.open.count, 1, "one browser window is open")
-          try await ctx.env.ensureForeground(window)
           let target: CGFloat = 255
           switch phase {
           case 0:
@@ -46,12 +45,14 @@ extension UISuites {
             ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the divider commits a 255 pt width", "\(app.layout.leftPanelWidth)")
           case 1:
             ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the docked sidebar comes back at 255 pt", "\(app.layout.leftPanelWidth)")
+            try await Self.expectSidebarFrame(width: target, in: window, ctx: ctx)
             try await Self.dragSidebar(in: window, by: -120, ctx: ctx)
             ctx.expect(!app.layout.showLeftPanel, "dragging below the minimum collapses the sidebar")
           default:
             ctx.expect(!app.layout.showLeftPanel, "the sidebar is still collapsed at launch")
             await E2EInput.press(.leftArrow, modifiers: .command, in: window)
             ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the sidebar reopens at 255 pt", "\(app.layout.leftPanelWidth)")
+            try await Self.expectSidebarFrame(width: target, in: window, ctx: ctx)
           }
           ctx.log("\(name): window \(app.windowID), visible width \(app.layout.leftPanelWidth), saved width \(app.layout.savedLeftPanelWidth)")
           ctx.runner.requestRealQuit()
@@ -59,6 +60,13 @@ extension UISuites {
       })
     }
     return suites
+  }
+
+  @MainActor
+  private static func expectSidebarFrame(width: CGFloat, in window: NSWindow, ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the visible divider is at \(width) pt", timeout: 3) {
+      E2EViewFrames.frame("sidebar.divider", in: window).map { abs($0.midX - width) < 1 && $0.height > 200 } == true
+    }
   }
 
   @MainActor

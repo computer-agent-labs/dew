@@ -265,16 +265,14 @@ public final class LayoutState {
   /// `leftPanelWidth + dragOffset`, rubber-banded past the maximum, and `savedLeftPanelWidth` when it
   /// would be 0 while `keepsFloatingSidebarOpen`.
   public func effectiveLeftPanelWidth(dragOffset: CGFloat) -> CGFloat {
-    var width = Self.rubberBandedWidth(storedLeftPanelWidth + dragOffset)
-    if keepsFloatingSidebarOpen && width == 0 {
-      width = savedLeftPanelWidth
-    }
-    return max(0, width)
+    let proposed = storedLeftPanelWidth + dragOffset
+    if keepsFloatingSidebarOpen && proposed == 0 { return savedLeftPanelWidth }
+    return Self.rubberBandedWidth(proposed)
   }
 
-  /// Sidebar drag rubber band: widths past `maxLeftPanelWidth` grow as `max + sqrt(overshoot)`.
+  /// While dragging the sidebar, stop at zero and rubber-band past `maxLeftPanelWidth`.
   public static func rubberBandedWidth(_ proposed: CGFloat) -> CGFloat {
-    rubberBandedWidth(proposed, limit: maxLeftPanelWidth)
+    max(0, rubberBandedWidth(proposed, limit: maxLeftPanelWidth))
   }
 
   /// Rubber band against an arbitrary `limit` (also used by the right panel): `limit + sqrt(overshoot)`.
