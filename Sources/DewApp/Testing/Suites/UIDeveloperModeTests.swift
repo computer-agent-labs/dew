@@ -205,24 +205,31 @@ extension UISuites {
           app.setDeveloperSpeed(.slowMotion, .normal)
         }
         let page = try ctx.unwrap(app.services.runtime.browser(for: tab), "the page's browser")
-        /// The sidebar hiding, sampled at the speed set now: how long until the window reaches its last picture (an 8 × 8
-        /// grid of cells, so a caret or a page's own motion in one cell doesn't count), with a film strip. The
-        /// sidebar comes back after.
+        /// The sidebar hiding, at the speed set now: how long its own edge moves, as shown each turn
+        /// (`RootAnimationScope.shown`: its layers' presentation, its slide included), so neither a toast leaving nor the
+        /// page drawing itself again at its new width counts. A strip for review beside it. The sidebar comes back
+        /// after.
         @MainActor func hideSidebar(_ name: String) async throws -> TimeInterval {
-          let content = try ctx.unwrap(w.contentView, "content")
+          @MainActor func edge() -> CGFloat? {
+            E2EViewFrames.tagged("sidebar", in: w, pastLeftEdge: true).map { RootAnimationScope.shown($0.frame, of: $0.view).minX }
+          }
           let sampler = E2ECapture.isAvailable && ctx.runner.options.inProcessGPU
-            ? E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true, grid: 8) : nil
+            ? E2EScreenSampler(window: w, rect: try ctx.unwrap(w.contentView, "content").bounds, keepsImages: true, grid: 8) : nil
           await ctx.sleep(0.2)
           let t0 = ProcessInfo.processInfo.systemUptime
           env.run(.toggleLeftPanel)
           // Long enough for the move at the speeds set now (Slow motion's too).
           let wait = Motion.duration(1.2) * prefs.developerSlowMotion.lengthFactor
-          await ctx.sleep(wait)
+          var edges: [(time: TimeInterval, x: CGFloat)] = []
+          while ProcessInfo.processInfo.systemUptime - t0 < wait {
+            if let x = edge() { edges.append((ProcessInfo.processInfo.systemUptime - t0, x)) }
+            await ctx.sleep(0.004)
+          }
           let samples = (sampler?.stop() ?? []).filter { $0.time >= t0 }
           env.run(.toggleLeftPanel)
           await ctx.sleep(wait)
-          guard let last = samples.last else { return 0 }
-          let settled = samples.last { $0.cellDistance(to: last) > 24 }.map { $0.time - t0 } ?? 0
+          guard let last = edges.last else { return 0 }
+          let settled = edges.last { abs($0.x - last.x) > 1 }?.time ?? 0
           // A strip for review: up to 10 frames spread over the move.
           let moving = samples.filter { $0.time - t0 <= settled + 0.05 }
           let step = max(1, moving.count / 10)
