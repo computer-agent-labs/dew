@@ -48,6 +48,8 @@ public enum LiveSyncRecords {
   /// record of `settings`: a build from before tweaks diffs `settings` as a whole, so it would delete a record there it
   /// doesn't make (`LiveSyncEngine.diffAll`), at every start. A collection it doesn't know it leaves alone.
   public nonisolated static let tweakSettings = "tweaksettings"
+  /// A drawn symbol (`DrawnSymbol`): its source, which every Mac checks again.
+  public nonisolated static let symbol = "symbol"
   public nonisolated static let settings = "settings"
   /// The tips seen, one record (`tipsID`; `Tips`). A collection of its own, as `tweakSettings`: a build from before it
   /// would delete a `settings` record it doesn't make. Never deleted: a delete of it (Reset account) is let go, and this
@@ -101,6 +103,8 @@ public enum LiveSyncRecords {
     extDefaults: ["passwordManager", "adBlocker"],
     agentThread: ["title", "execution", "executionMacName"],
     agentEvent: ["text", "deliveryNote"],
+    // A drawn symbol's name and its SVG source: the person's own drawing.
+    symbol: ["name", "svg"],
   ]
   /// Collections whose ids would say something (a site's host, a visit's url-derived uuid, a cookie set's site, an
   /// extension's Web Store id): opaque on the server (`SyncKey.opaqueID`, keyed per account, so dedupe holds).
@@ -131,6 +135,8 @@ public enum LiveSyncRecords {
     agentThread: ["kind", "agentName", "titleSource", "sourceWorkspace", "sourceProfile", "surface", "executionMac", "archived", "readAt",
                   "usedAt", "created", "lastMessage", "lastActivity"],
     agentEvent: ["thread", "kind", "author", "requestId", "created", "claimed", "delivery", "fromMac"],
+    // A drawn symbol's format, who drew it (`dewAgent`, `you`, `agent`) and when.
+    symbol: ["format", "by", "created"],
   ]
   /// The collections that are structure whole (switches, enums, key combinations, times; `synckey`'s wrap is sealed by
   /// itself): nothing in them is sealed. With `sealedFields`, every collection is classed (a test checks).
@@ -159,13 +165,13 @@ public enum LiveSyncRecords {
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
   /// Agents' threads go after everything else of the library, a thread's retirement before it, and its events after it.
   public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                               settings, commandSettings, remap, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
+                                               symbol, settings, commandSettings, remap, tips, webext, extDefaults, agentRetired, agentThread, agentEvent,
                                                visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   /// Agents' threads are (a thread here no more is one that went), not their events nor retirements (a join or a trim
   /// never takes those for deleted).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
-                                                          settings, commandSettings, remap, agentThread]
+                                                          symbol, settings, commandSettings, remap, agentThread]
 
   /// The default site row's id, and the settings records'.
   public nonisolated static let defaultSiteID = "default"
@@ -234,6 +240,7 @@ public enum LiveSyncRecords {
     if !drained.settings.isDisjoint(with: librarySettings) { out[LiveRecordKey(settings, libraryID)] = .some(libraryRecord(library)) }
     if drained.settings.contains(SettingKey.tweaksOff) { out[LiveRecordKey(tweakSettings, tweakSettingsID)] = .some(tweaksRecord(library)) }
     for id in drained.tweaks { out[LiveRecordKey(tweak, id.uuidString)] = .some(library.tweak(withID: id).flatMap { tweakRecord($0, in: library) }) }
+    for id in drained.drawnSymbols { out[LiveRecordKey(symbol, id.uuidString)] = .some(library.drawnSymbol(withID: id).map(symbolRecord)) }
     if drained.settings.contains(preferencesSetting), let p = sources.preferences {
       out[LiveRecordKey(settings, preferencesID)] = .some(preferencesRecord(p))
     }
@@ -263,6 +270,7 @@ public enum LiveSyncRecords {
     out[LiveRecordKey(site, defaultSiteID)] = siteFields(library.defaultPagePreference)
     for r in library.linkRules { if let fields = ruleRecord(r, in: library) { out[LiveRecordKey(rule, r.id.uuidString)] = fields } }
     for t in library.tweaks { if let fields = tweakRecord(t, in: library) { out[LiveRecordKey(tweak, t.id.uuidString)] = fields } }
+    for s in library.drawnSymbols { out[LiveRecordKey(symbol, s.id.uuidString)] = symbolRecord(s) }
     out[LiveRecordKey(settings, libraryID)] = libraryRecord(library)
     out[LiveRecordKey(tweakSettings, tweakSettingsID)] = tweaksRecord(library)
     if let p = sources.preferences { out[LiveRecordKey(settings, preferencesID)] = preferencesRecord(p) }
@@ -302,6 +310,7 @@ public enum LiveSyncRecords {
     case rule: return library.linkRules.first { $0.id == id }.flatMap { ruleRecord($0, in: library) }
     case tweak: return id.flatMap(library.tweak(withID:)).flatMap { tweakRecord($0, in: library) }
     case tweakSettings: return key.id == tweakSettingsID ? tweaksRecord(library) : nil
+    case symbol: return id.flatMap(library.drawnSymbol(withID:)).map(symbolRecord)
     case tips: return key.id == tipsID ? sources.tips.map(tipsRecord) : nil
     case settings:
       switch key.id {
@@ -490,6 +499,12 @@ public enum LiveSyncRecords {
   }
 
   static func tweaksRecord(_ library: BrowserLibrary) -> LiveFields { ["off": .bool(library.tweaksOff)] }
+
+  /// A drawn symbol: its source as written, never its outline (each Mac makes that, after its own checks).
+  static func symbolRecord(_ s: DrawnSymbol) -> LiveFields {
+    ["name": .string(s.name), "svg": .string(s.svg), "format": .number(Double(s.format)), "by": .string(s.by),
+     "created": .number(s.createdAt.timeIntervalSince1970)]
+  }
 
   /// A row of Shelves: where it is (`parent`, nil for a shelf; `order`, its sort key), what it is, and when it was
   /// added. `source` and `sourceId` (the browser it was imported from, and its id there) go too: a re-import on any Mac

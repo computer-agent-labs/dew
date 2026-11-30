@@ -142,6 +142,18 @@ public struct TweakRecord: Codable, Sendable, Equatable, FetchableRecord, Persis
   public var updatedAt: Double
 }
 
+/// A drawn symbol (`DrawnSymbol`), its source as written.
+public struct DrawnSymbolRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
+  public static let databaseTableName = "drawnSymbol"
+  public var id: String
+  public var name: String
+  public var svg: String
+  public var format: Int
+  public var by: String
+  /// Seconds since 1970, in whole milliseconds.
+  public var createdAt: Double
+}
+
 /// A row of Shelves (`ShelfItem`): a shelf (a folder at the top), a folder or a page, in its
 /// folder's order (`sortKey`).
 public struct BookmarkRecord: Codable, Sendable, Equatable, FetchableRecord, PersistableRecord {
@@ -421,6 +433,8 @@ public struct ChangeBatch: Sendable, Equatable {
   public var deleteLinkRuleIds: [String] = []
   public var upsertTweaks: [TweakRecord] = []
   public var deleteTweakIds: [String] = []
+  public var upsertDrawnSymbols: [DrawnSymbolRecord] = []
+  public var deleteDrawnSymbolIds: [String] = []
   public var upsertBookmarks: [BookmarkRecord] = []
   public var deleteBookmarkIds: [String] = []
   public var upsertAgentThreads: [AgentThreadRecord] = []
@@ -441,6 +455,7 @@ public struct ChangeBatch: Sendable, Equatable {
     public var sites: [SiteRecord]
     public var linkRules: [LinkRuleRecord]
     public var tweaks: [TweakRecord]
+    public var drawnSymbols: [DrawnSymbolRecord]
     public var settings: [SettingRecord]
 
     public func replace(_ db: Database) throws {
@@ -450,6 +465,7 @@ public struct ChangeBatch: Sendable, Equatable {
       _ = try SiteRecord.deleteAll(db)
       _ = try LinkRuleRecord.deleteAll(db)
       _ = try TweakRecord.deleteAll(db)
+      _ = try DrawnSymbolRecord.deleteAll(db)
       _ = try SettingRecord.deleteAll(db)
       for row in applets { try row.insert(db) }
       for row in profiles { try row.insert(db) }
@@ -457,6 +473,7 @@ public struct ChangeBatch: Sendable, Equatable {
       for row in sites { try row.insert(db) }
       for row in linkRules { try row.insert(db) }
       for row in tweaks { try row.insert(db) }
+      for row in drawnSymbols { try row.insert(db) }
       for row in settings { try row.insert(db) }
     }
   }
@@ -476,6 +493,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for host in deleteSiteHosts { _ = try SiteRecord.deleteOne(db, key: host) }
     for id in deleteLinkRuleIds { _ = try LinkRuleRecord.deleteOne(db, key: id) }
     for id in deleteTweakIds { _ = try TweakRecord.deleteOne(db, key: id) }
+    for id in deleteDrawnSymbolIds { _ = try DrawnSymbolRecord.deleteOne(db, key: id) }
     for id in deleteBookmarkIds { _ = try BookmarkRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadEventIds { _ = try AgentThreadEventRecord.deleteOne(db, key: id) }
     for id in deleteAgentThreadIds {
@@ -493,6 +511,7 @@ public struct ChangeBatch: Sendable, Equatable {
     for site in upsertSites { try site.upsert(db) }
     for rule in upsertLinkRules { try rule.upsert(db) }
     for tweak in upsertTweaks { try tweak.upsert(db) }
+    for symbol in upsertDrawnSymbols { try symbol.upsert(db) }
     for bookmark in upsertBookmarks { try bookmark.upsert(db) }
     for thread in upsertAgentThreads { try thread.upsert(db) }
     // After their threads: an event's thread row is there first.

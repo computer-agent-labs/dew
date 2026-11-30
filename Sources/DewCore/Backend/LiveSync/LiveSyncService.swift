@@ -1833,6 +1833,7 @@ public final class LiveSyncService: LiveSyncTap {
     // overwrite them: a pull writes the state after each page, but a push's answer (its own echo included) came with
     // nothing written since, and a rename made while the push was on its way was put back.
     if !ledger.state.unapplied.isEmpty { session?.flush() }
+    openLearned()
     var summary = earlier
     summary.historyChanged = historyTaken
     historyTaken = false
@@ -2048,6 +2049,34 @@ public final class LiveSyncService: LiveSyncTap {
       out.set = fields
     }
     return out
+  }
+
+  /// Rows a build that didn't know their collection kept as they came (`AppDatabase.applyLearnedRecords`): on a sealed
+  /// account their sealed fields are still sealed. Opened with the account's key before they're applied; without it, or
+  /// under another key, they stay as they are and wait (the applier refuses sealed text).
+  private func openLearned() {
+    guard let ledger, let historyKey else { return }
+    ledger.mutate { state -> Set<String> in
+      var opened: Set<String> = []
+      for k in state.unapplied {
+        guard let key = LiveRecordKey(string: k), let sealed = LiveSyncRecords.sealedFields[key.collection], !SyncKey.isOpaqueID(key.id),
+              var base = state.base[k], !base.isDeleted else { continue }
+        var all = true, any = false
+        for (field, value) in base.fields where sealed.contains(field) && SyncKey.isSealed(value) {
+          guard let text = value.string, let open = historyKey.open(text, collection: key.collection, id: key.id, field: field) else {
+            all = false
+            break
+          }
+          base.fields[field] = open.value
+          any = true
+        }
+        if any, all {
+          state.base[k] = base
+          opened.insert(k)
+        }
+      }
+      return opened
+    }
   }
 
   /// A server row as the model knows it: sealed fields opened, an opaque id back to its own; nil when this Mac can't

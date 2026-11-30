@@ -123,6 +123,8 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     thread.state = .working
     a.library.addAgentThread(thread)
     a.library.addAgentThreadEvent(thread.id, kind: .say, author: .agent, text: "Opening the form")
+    // A drawn symbol (a command's drawn icon), kept.
+    _ = a.library.keepDrawnSymbol(DrawnSymbol(name: "Teapot", svg: #"<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="40" fill="none" stroke="black"/></svg>"#))
     var sources = LiveSyncSources(library: a.library, preferences: a.preferences, dewAgent: a.backend.dewAgentSettings, shortcuts: a.shortcuts, tips: a.tips)
     sources.deviceID = "mac-a"
     sources.deviceName = "Ada's MacBook Air"
@@ -138,7 +140,7 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     for collection in [LiveSyncRecords.workspace, LiveSyncRecords.page, LiveSyncRecords.folder, LiveSyncRecords.divider, LiveSyncRecords.profile,
                        LiveSyncRecords.applet, LiveSyncRecords.site, LiveSyncRecords.rule, LiveSyncRecords.tweak, LiveSyncRecords.settings,
                        LiveSyncRecords.tweakSettings, LiveSyncRecords.bookmark, LiveSyncRecords.commandSettings, LiveSyncRecords.agentThread,
-                       LiveSyncRecords.agentEvent, LiveSyncRecords.webext, LiveSyncRecords.extDefaults] {
+                       LiveSyncRecords.agentEvent, LiveSyncRecords.webext, LiveSyncRecords.extDefaults, LiveSyncRecords.symbol] {
       XCTAssertTrue(built.contains(collection), "a \(collection) record was built")
     }
     for collection in LiveSyncRecords.collections + [LiveSyncRecords.syncKey] {
@@ -610,6 +612,44 @@ final class LiveSyncEncryptedHistoryTests: XCTestCase {
     XCTAssertEqual(a.page("Server title")?.id.uuidString, pageID, "and stays")
     XCTAssertNotNil(server.row(LiveSyncRecords.syncKey, "account")?.fields["migrated"], "then migrated")
     XCTAssertEqual(server.readableSealedValues(), [])
+  }
+
+  /// Drawn symbols kept sealed by a build that didn't know them: once this build learns them, a row sealed with the
+  /// account's key opens and applies, and the kept copy is plain; one sealed with another key waits.
+  func testSymbolsAnOlderBuildKeptSealedOpenWithTheAccountsKey() async throws {
+    try await a.start()
+    try await rounds(a)
+    let key = try XCTUnwrap(keysA.load(account: account))
+    let other = SyncKey.random(account: account)
+    let ring = #"<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="40" fill="none" stroke="black"/></svg>"#
+    let mine = UUID(), theirs = UUID()
+    func row(_ id: UUID, _ with: SyncKey) -> LiveSyncState.Base {
+      let k = LiveRecordKey(LiveSyncRecords.symbol, id.uuidString)
+      func seal(_ field: String, _ text: String) -> LiveValue {
+        .string(with.seal(.string(text), collection: k.collection, id: k.id, field: field))
+      }
+      return LiveSyncState.Base(fields: ["name": seal("name", "Teapot"), "svg": seal("svg", ring), "format": .number(1), "by": .string("dewAgent")],
+                                times: ["name": 100, "svg": 100, "format": 100, "by": 100], deletedAt: nil, device: "mac-old")
+    }
+    let kMine = LiveRecordKey(LiveSyncRecords.symbol, mine.uuidString).string
+    let kTheirs = LiveRecordKey(LiveSyncRecords.symbol, theirs.uuidString).string
+    a.live.ledger?.mutate { state -> Set<String> in
+      state.base[kMine] = row(mine, key)
+      state.base[kTheirs] = row(theirs, other)
+      state.unapplied.formUnion([kMine, kTheirs])
+      return [kMine, kTheirs]
+    }
+    try await rounds(a, 1)
+    let symbol = try XCTUnwrap(a.library.drawnSymbol(withID: mine), "opened with the account's key and applied")
+    XCTAssertEqual(symbol.name, "Teapot")
+    XCTAssertEqual(symbol.svg, ring)
+    let state = try XCTUnwrap(a.live.ledger?.state)
+    XCTAssertEqual(state.base[kMine]?.fields["name"], .string("Teapot"), "the kept copy is plain")
+    XCTAssertEqual(state.base[kMine]?.fields["svg"], .string(ring))
+    XCTAssertFalse(state.unapplied.contains(kMine))
+    XCTAssertNil(a.library.drawnSymbol(withID: theirs), "sealed with another key: not applied")
+    XCTAssertTrue(state.unapplied.contains(kTheirs), "it waits")
+    XCTAssertTrue(state.base[kTheirs]?.fields["name"].map(SyncKey.isSealed) == true, "still sealed")
   }
 
   func testAnotherMacsRenameJustBeforeTheKeyIsntUndoneByTheMigration() async throws {

@@ -67,6 +67,10 @@ public enum IconSpec: Hashable, Sendable {
   /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew Agent sparkle on Agents). By
   /// its `SpecialWorkspaceGlyph` raw value: that type is SwiftUI-side, which the AppKit app's core leaves out.
   case workspaceGlyph(String)
+  /// A symbol drawn for the person (`DrawnSymbol`), by its id (lowercase UUID text): drawn as SF Symbols are, at the
+  /// context's size and weight (`SymbolImages.drawn`). One not here (not synced yet) draws nothing; the caller shows
+  /// its own icon instead.
+  case drawn(String)
 
   public var name: String {
     switch self {
@@ -74,13 +78,14 @@ public enum IconSpec: Hashable, Sendable {
     case .favicon(let url, _), .image(let url, _): return url.absoluteString
     case let .shortcuts(keys, changedTo): return keys.joined(separator: "+") + (changedTo.map { " -> " + $0.joined(separator: "+") } ?? "")
     case .workspaceGlyph(let glyph): return glyph
+    case .drawn(let id): return "custom:\(id)"
     }
   }
 
   /// Symbol-like icons are drawn as glyphs (no corner radius), images get radius 3.
   public var isIconLike: Bool {
     switch self {
-    case .symbol, .custom, .shortcuts, .workspaceGlyph: return true
+    case .symbol, .custom, .shortcuts, .workspaceGlyph, .drawn: return true
     case .favicon, .image, .asset: return false
     }
   }

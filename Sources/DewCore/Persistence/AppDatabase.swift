@@ -392,6 +392,19 @@ public struct AppDatabase: Sendable {
       guard try !db.columns(in: "agentThread").contains(where: { $0.name == "leadId" }) else { return }
       try db.alter(table: "agentThread") { t in t.add(column: "leadId", .text) }
     }
+    // Drawn symbols (`DrawnSymbol`): rows an earlier build took in are the
+    // account's, applied with the next sync.
+    m.registerMigration("v28-drawn-symbols", foreignKeyChecks: .immediate) { db in
+      try db.create(table: "drawnSymbol") { t in
+        t.primaryKey("id", .text)
+        t.column("name", .text).notNull()
+        t.column("svg", .text).notNull()
+        t.column("format", .integer).notNull().defaults(to: 1)
+        t.column("by", .text).notNull().defaults(to: "dewAgent")
+        t.column("createdAt", .double).notNull()
+      }
+      try applyLearnedRecords(db, keys: drawnSymbolRecordKeys)
+    }
     return m
   }
 
@@ -490,6 +503,8 @@ public struct AppDatabase: Sendable {
   /// Mac and deleted everywhere. `keys` is the SQL condition on `liveRecord.key`.
   /// The live-sync records `v8-tweaks` learned (`applyLearnedRecords`): the tweaks, and "Turn off all tweaks".
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
+  /// The live-sync records `v28-drawn-symbols` learned.
+  static let drawnSymbolRecordKeys = "key >= 'symbol/' AND key < 'symbol0'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
   /// The live-sync records `v22-extension-sync` learned: the account's extensions, and its defaults.

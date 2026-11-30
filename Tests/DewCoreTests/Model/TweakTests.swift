@@ -330,6 +330,13 @@ final class TweakLiveSyncTests: XCTestCase {
     try await b.round()
     let t = try XCTUnwrap(b.library.tweak(withID: id))
     XCTAssertNil(t.recipe.knownKind)
+    // The server checks field names, not types: a version no Int holds is clamped, never a trap.
+    let huge = UUID()
+    server.inject(LiveSyncRecords.tweak, huge.uuidString, device: "mac-x", create: true,
+                  fields: ["recipe": try JSONSerialization.jsonObject(with: JSONEncoder().encode(recipe)), "on": true, "version": 1e300,
+                           "versions": [Any](), "source": ["by": "Dew Agent"], "created": 1, "updated": 1, "order": 2])
+    try await b.round()
+    XCTAssertEqual(b.library.tweak(withID: huge)?.version, 1_000_000)
     XCTAssertFalse(b.library.isTweakActive(t))
     // Turned off here: only the switch goes up, the recipe stays as the newer Dew wrote it.
     b.library.setTweak(id, on: false)

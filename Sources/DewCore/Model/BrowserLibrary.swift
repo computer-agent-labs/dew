@@ -62,6 +62,12 @@ public final class BrowserLibrary {
 
   /// Tweaks (`Tweak`), in Settings › Tweaks' order (`sortKey`). Changed through `BrowserLibrary+Tweaks.swift`.
   public internal(set) var tweaks: [Tweak] = [] { didSet { tweaksChanged() } }
+  /// Symbols drawn for the person (`DrawnSymbol`), oldest first. Changed through `BrowserLibrary+DrawnSymbols.swift`; what
+  /// draws them reads `DrawnSymbolCatalog`, which follows this list.
+  public internal(set) var drawnSymbols: [DrawnSymbol] = [] { didSet { DrawnSymbolCatalog.take(drawnSymbols) } }
+  /// Whether a drawn symbol is in use (a command's icon names it): such a one is never trimmed (`trimDrawnSymbols`). Set
+  /// by what keeps the icons.
+  @ObservationIgnored public var drawnSymbolInUse: (@MainActor (UUID) -> Bool)?
   /// Agents' threads (`AgentThread`, the Agents workspace), oldest first. Changed through
   /// `BrowserLibrary+AgentThreads.swift`.
   public internal(set) var agentThreads: [AgentThread] = []

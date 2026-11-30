@@ -70,6 +70,7 @@ public struct LiveSyncApplier {
     run.sites()
     run.rules()
     run.tweaks()
+    run.drawnSymbols()
     run.bookmarks()
     run.settings()
     run.extensions()
@@ -574,7 +575,8 @@ public struct LiveSyncApplier {
         var t = existing ?? Tweak(id: id, recipe: recipe)
         t.recipe = recipe
         if let v = f["on"]?.bool { t.isOn = v }
-        if let v = f["version"]?.number { t.version = max(1, Int(v)) }
+        // A number from the server, which checks names, not types: 1e300 or NaN would trap `Int(_:)`.
+        if let v = f["version"]?.number, v.isFinite { t.version = Int(min(max(v, 1), 1_000_000)) }
         if let v = f["versions"]?.array { t.versions = Array(v.compactMap(TweakVersion.init(value:)).prefix(TweakVersion.kept - 1)) }
         if let v = f["source"] { t.source = TweakSource(value: v) }
         if let v = f["created"]?.date { t.createdAt = Tweak.instant(v) }
@@ -591,6 +593,32 @@ public struct LiveSyncApplier {
       if let f = plan.upserts[LiveRecordKey(LiveSyncRecords.tweakSettings, LiveSyncRecords.tweakSettingsID)], let off = f["off"]?.bool {
         library.tweaksOff = off
         summary.changed += 1
+      }
+    }
+
+    /// Drawn symbols: taken whole, as written. Not checked here: a Mac checks what it draws (`DrawnSymbolCatalog`), and a
+    /// format a newer Dew added must come back unchanged.
+    mutating func drawnSymbols() {
+      for key in deletes(LiveSyncRecords.symbol) {
+        guard let id = UUID(uuidString: key.id), library.drawnSymbol(withID: id) != nil else { continue }
+        library.removeDrawnSymbol(id: id)
+        summary.deleted += 1
+      }
+      for (key, f) in upserts(LiveSyncRecords.symbol) {
+        guard let id = UUID(uuidString: key.id) else { fail(key); continue }
+        // Still sealed (a build that didn't know drawn symbols kept them as they came, and this Mac can't open them
+        // yet): it waits, never taken as its sealed text (`LiveSyncService.openLearned`).
+        if ["name", "svg"].contains(where: { f[$0].map(SyncKey.isSealed) == true }) { fail(key); continue }
+        let existing = library.drawnSymbol(withID: id)
+        guard let svg = f["svg"]?.string ?? existing?.svg, svg.utf8.count <= DrawnSymbolSVG.maxBytes * 2 else { fail(key); continue }
+        var s = existing ?? DrawnSymbol(id: id, name: "Icon", svg: svg)
+        s.svg = svg
+        if let v = f["name"]?.string { s.name = DrawnSymbol.cleanName(v) }
+        if let v = f["format"]?.number, v.isFinite { s.format = Int(min(max(v, 1), 1_000)) }
+        if let v = f["by"]?.string { s.by = DrawnSymbol.maker(v) }
+        if let v = f["created"]?.date { s.createdAt = Date(timeIntervalSince1970: (v.timeIntervalSince1970 * 1000).rounded() / 1000) }
+        library.takeSyncedDrawnSymbol(s)
+        if existing == nil { summary.created += 1 } else { summary.changed += 1 }
       }
     }
 

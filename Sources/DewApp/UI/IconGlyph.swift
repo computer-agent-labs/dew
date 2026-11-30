@@ -67,7 +67,32 @@ enum IconGlyph {
     case .workspaceGlyph(let id):
       guard let glyph = SpecialWorkspaceGlyph(rawValue: id) else { return nil }
       return workspaceGlyph(glyph, style, appearance: appearance, scale: scale)
+    case .drawn(let id):
+      return drawn(id, style, appearance: appearance, scale: scale)
     }
+  }
+
+  /// A drawn symbol (`SymbolImages.drawn`) at the font's size and weight, as an SF Symbol is (`natural`): never scaled to
+  /// the box. Nil when it isn't here: the caller shows its own icon.
+  // Design exception I6: a symbol drawn for the person is still, as the SF Symbols beside it are: no parts springing out
+  // on hover.
+  /// While its outline is still being made off the main thread, an empty picture the size it will be (its estimated
+  /// box at the font's size, rounded up to whole pixels as `SymbolImages.drawn` rounds it): the slot is held, not filled with another icon that then swaps.
+  private static func drawn(_ id: String, _ style: Style, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    guard let uuid = DrawnSymbol.id(from: id) else { return nil }
+    let box = CGSize(width: style.size, height: style.height)
+    if case .pending = DrawnSymbolCatalog.state(uuid, weight: style.weight.rawValue) {
+      guard let svg = DrawnSymbolCatalog.symbol(uuid)?.svg,
+            let estimate = DrawnSymbolOutline.estimatedBox(svg, weight: style.weight.rawValue) else { return nil }
+      let k = style.fontSize / 100
+      let size = CGSize(width: ((k * estimate.width * scale) - 0.0001).rounded(.up) / scale,
+                        height: ((k * estimate.height * scale) - 0.0001).rounded(.up) / scale)
+      return natural(NSImage(size: size), box: box, tint: nil, appearance: appearance, scale: scale)
+    }
+    guard let symbol = SymbolImages.drawn(uuid, pointSize: style.fontSize, weight: style.weight, color: style.color ?? .labelColor,
+                                          appearance: appearance, scale: scale) else { return nil }
+    return natural(NSImage(cgImage: symbol.image, size: symbol.size), box: box, tint: nil,
+                   appearance: appearance, scale: scale, symbol: symbol)
   }
 
   /// `IconGlyph`'s `.workspaceGlyph`: the tile's glyph at rest, square on the box's smaller side and centred, in the

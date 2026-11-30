@@ -111,7 +111,7 @@ const SEALED = {
   visit: {...fieldsOf('url', 'title'), opaqueIds: OPAQUE}, cookies: {...fieldsOf('cookies'), opaqueIds: OPAQUE},
   commandsettings: fieldsOf('searchEngine', 'researchEngine'), webext: {...fieldsOf('name'), opaqueIds: OPAQUE},
   extdefaults: fieldsOf('passwordManager', 'adBlocker'), agentthread: fieldsOf('title', 'execution', 'executionMacName'),
-  agentevent: fieldsOf('text', 'deliveryNote'),
+  agentevent: fieldsOf('text', 'deliveryNote'), symbol: fieldsOf('name', 'svg'),
 };
 const SEALED_VALUE = /^e1\.([A-Za-z0-9_-]{16})\.[A-Za-z0-9+/]+={0,2}$/;
 const isSealedValue = (v, keyId) => { const m = typeof v === 'string' ? SEALED_VALUE.exec(v) : null; return m !== null && (keyId === undefined || m[1] === keyId); };
@@ -122,6 +122,8 @@ const sealable = (c, keyId) => {
   if (!c.set) return true;
   return Object.entries(c.set).every(([f, [v]]) => !rule.fields.has(f) || v === null || isSealedValue(v, keyId ?? undefined));
 };
+// A drawn symbol's fields, as the server allows them.
+const SYMBOL_FIELDS = new Set(['name', 'svg', 'format', 'by', 'created']);
 
 export function createSyncRoutes(ctx) {
   const {sendJSON, state} = ctx;
@@ -270,6 +272,7 @@ export function createSyncRoutes(ctx) {
     if (c.collection === 'cookies' && Object.keys(c.set).some((f) => !COOKIE_FIELDS.has(f))) return 'invalid';
     if (c.collection === 'keyjoin' && Object.entries(c.set).some(([f, [v]]) => !JOIN_ASKER_CREATE.has(f) && !JOIN_ASKER_REVEAL.has(f) && !JOIN_ANSWERER.has(f)
       || (v !== null && typeof v !== 'number' && !(typeof v === 'string' && v.length <= (f === 'name' || f === 'byName' ? 64 : 256))))) return 'invalid';
+    if (c.collection === 'symbol' && Object.keys(c.set).some((f) => !SYMBOL_FIELDS.has(f))) return 'invalid';
     const kb = c.collection === 'cookies' || c.collection === 'tweak' ? 88 : SEALED[c.collection] ? 24 : 16;
     return JSON.stringify(c.set).length > kb * 1024 ? 'too_large' : null;
   }

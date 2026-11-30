@@ -386,6 +386,13 @@ public final class SessionStore {
         batch.deleteTweakIds.append(id.uuidString)
       }
     }
+    for id in drained.drawnSymbols {
+      if let symbol = library.drawnSymbol(withID: id) {
+        batch.upsertDrawnSymbols.append(record(for: symbol))
+      } else {
+        batch.deleteDrawnSymbolIds.append(id.uuidString)
+      }
+    }
     batch.settings = drained.settings.intersection(SettingKey.all).sorted().map { settingRecord($0, library) }
     return batch
   }
@@ -399,6 +406,7 @@ public final class SessionStore {
       sites: siteRecords(library.pagePreferences, default: library.defaultPagePreference),
       linkRules: library.linkRules.map(record(for:)),
       tweaks: library.tweaks.map(record(for:)),
+      drawnSymbols: library.drawnSymbols.map(record(for:)),
       settings: SettingKey.all.map { settingRecord($0, library) })
   }
 
@@ -458,6 +466,16 @@ public final class SessionStore {
     return Tweak(id: id, recipe: recipe, isOn: r.isOn, version: r.version,
                  versions: (value(r.versions)?.array ?? []).compactMap(TweakVersion.init(value:)), source: TweakSource(value: value(r.source)),
                  createdAt: Date(timeIntervalSince1970: r.createdAt), updatedAt: Date(timeIntervalSince1970: r.updatedAt), sortKey: r.sortKey)
+  }
+
+  static func record(for symbol: DrawnSymbol) -> DrawnSymbolRecord {
+    DrawnSymbolRecord(id: symbol.id.uuidString, name: symbol.name, svg: symbol.svg, format: symbol.format, by: symbol.by,
+                      createdAt: symbol.createdAt.timeIntervalSince1970)
+  }
+
+  nonisolated static func drawnSymbol(from r: DrawnSymbolRecord) -> DrawnSymbol? {
+    guard let id = UUID(uuidString: r.id) else { return nil }
+    return DrawnSymbol(id: id, name: r.name, svg: r.svg, format: r.format, by: r.by, createdAt: Date(timeIntervalSince1970: r.createdAt))
   }
 
   static func record(for item: ShelfItem) -> BookmarkRecord {
@@ -636,6 +654,7 @@ public final class SessionStore {
     var sites: [SiteRecord]
     var linkRules: [LinkRuleRecord]
     var tweaks: [TweakRecord]
+    var drawnSymbols: [DrawnSymbolRecord]
     var bookmarks: [BookmarkRecord]
     /// Every bookmark row's id, read or not: the ones `bookmarks` couldn't take are held (`restoreShelves`).
     var bookmarkIDs: [String]
@@ -657,6 +676,7 @@ public final class SessionStore {
                             sites: try readable(SiteRecord.all(), db, skipped: &skipped),
                             linkRules: try readable(LinkRuleRecord.order(Column("sortKey")), db, skipped: &skipped),
                             tweaks: try readable(TweakRecord.order(Column("sortKey")), db, skipped: &skipped),
+                            drawnSymbols: try readable(DrawnSymbolRecord.order(Column("createdAt")), db, skipped: &skipped),
                             bookmarks: try readable(BookmarkRecord.all(), db, skipped: &skipped),
                             bookmarkIDs: try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)"),
                             agentThreads: try readable(AgentThreadRecord.order(Column("createdAt")), db, skipped: &skipped),
@@ -788,6 +808,7 @@ public final class SessionStore {
     var applets: [PreparedApplet]
     var linkRules: [LinkRule]
     var tweaks: [Tweak]
+    var drawnSymbols: [DrawnSymbol]
     var agentThreads: [AgentThread]
     var agentThreadEvents: [AgentThreadEvent]
     /// The threads this Mac retired for the account (part 4): their ids and when, and those taken back as private.
@@ -800,6 +821,7 @@ public final class SessionStore {
     var appletIDs: [String]
     var profileIDs: [String]
     var tweakIDs: [String]
+    var drawnSymbolIDs: [String]
 
     init(rows: StoredRows) {
       let decoder = JSONDecoder()
@@ -929,6 +951,7 @@ public final class SessionStore {
       self.applets = preparedApplets
       self.linkRules = rows.linkRules.compactMap(SessionStore.linkRule(from:))
       self.tweaks = rows.tweaks.compactMap(SessionStore.tweak(from:))
+      self.drawnSymbols = rows.drawnSymbols.compactMap(SessionStore.drawnSymbol(from:))
       self.agentThreads = rows.agentThreads.compactMap(SessionStore.agentThread(from:))
       self.agentThreadEvents = rows.agentThreadEvents.compactMap(SessionStore.agentThreadEvent(from:))
       self.retiredAgentThreads = setting(SettingKey.retiredAgentThreads, as: RetiredAgentThreadsSetting.self)
@@ -940,6 +963,7 @@ public final class SessionStore {
       self.appletIDs = rows.applets.map(\.id)
       self.profileIDs = rows.profiles.map(\.id)
       self.tweakIDs = rows.tweaks.map(\.id)
+      self.drawnSymbolIDs = rows.drawnSymbols.map(\.id)
     }
   }
 
@@ -1090,6 +1114,7 @@ public final class SessionStore {
       }
       library.restoreLinkRules(prepared.linkRules, previewMode: prepared.linkPreviewMode)
       library.restoreTweaks(prepared.tweaks, off: prepared.tweaksOff)
+      library.restoreDrawnSymbols(prepared.drawnSymbols)
       library.restoreAgentThreads(prepared.agentThreads)
       let retired = prepared.retiredAgentThreads
       library.retiredAgentThreads = Dictionary((retired?.at ?? [:])
@@ -1236,12 +1261,13 @@ public final class SessionStore {
   /// is canonical, unique, and kept (with zero skipped rows), skips opening a SQLite write transaction at launch.
   public static func deleteRowsLeftOut(by library: BrowserLibrary, in database: AppDatabase, rows early: LibraryRows? = nil) throws {
     let kept = (rules: Set(library.linkRules.map(\.id)), applets: Set(library.allApplets.map(\.id)), profiles: Set(library.profiles.map(\.id)),
-                tweaks: Set(library.tweaks.map(\.id)))
+                tweaks: Set(library.tweaks.map(\.id)), drawnSymbols: Set(library.drawnSymbols.map(\.id)))
     if let early, early.prepared.skipped == 0,
        tableIsAlreadyTidy(early.prepared.linkRuleIDs, keeping: kept.rules),
        tableIsAlreadyTidy(early.prepared.appletIDs, keeping: kept.applets),
        tableIsAlreadyTidy(early.prepared.profileIDs, keeping: kept.profiles),
-       tableIsAlreadyTidy(early.prepared.tweakIDs, keeping: kept.tweaks) {
+       tableIsAlreadyTidy(early.prepared.tweakIDs, keeping: kept.tweaks),
+       tableIsAlreadyTidy(early.prepared.drawnSymbolIDs, keeping: kept.drawnSymbols) {
       return
     }
     try database.writer.write { db in
@@ -1262,6 +1288,7 @@ public final class SessionStore {
       try tidy(AppletRecord.databaseTableName, keeping: kept.applets)
       try tidy(ProfileRecord.databaseTableName, keeping: kept.profiles)
       try tidy(TweakRecord.databaseTableName, keeping: kept.tweaks)
+      try tidy(DrawnSymbolRecord.databaseTableName, keeping: kept.drawnSymbols)
       // Shelves' rows are never deleted here: the ones that couldn't sit where they were were moved (and saved there),
       // and the ones this build can't read are held as they are (`restoreShelves`).
     }

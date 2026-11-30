@@ -1213,6 +1213,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Your buttons: the top bar's and the title bar's buttons, Edit buttons… (UIYourButtonsTests.swift)
       addYourButtonsTests(s)
+      // Drawn symbols in the top bar, beside SF Symbols (UIDrawnSymbolsTests.swift)
+      addDrawnSymbolsTests(s)
       // The pinned extensions in the title pill, Ask Dew by Lazy Search (UITopBarExtensionsTests.swift)
       addTopBarExtensionsTests(s)
 

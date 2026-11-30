@@ -35,6 +35,7 @@ public final class ModelChangeLog {
   public func removeSite(key: String) { record { $0.removedSites.insert(key) } }
   public func touchLinkRule(_ id: UUID) { record { $0.linkRules.insert(id) } }
   public func touchTweak(_ id: UUID) { record { $0.tweaks.insert(id) } }
+  public func touchDrawnSymbol(_ id: UUID) { record { $0.drawnSymbols.insert(id) } }
   public func touchBookmark(_ id: String) { record { $0.bookmarks.insert(id) } }
   public func touchAgentThread(_ id: UUID) { record { $0.agentThreads.insert(id) } }
   public func touchAgentThreadEvent(_ id: UUID) { record { $0.agentThreadEvents.insert(id) } }
@@ -62,6 +63,8 @@ public final class ModelChangeLog {
     public internal(set) var removedSites: Set<String> = []
     public internal(set) var linkRules: Set<UUID> = []
     public internal(set) var tweaks: Set<UUID> = []
+    /// Drawn symbols (`DrawnSymbol.id`).
+    public internal(set) var drawnSymbols: Set<UUID> = []
     /// Shelves' rows (`ShelfItem.id`).
     public internal(set) var bookmarks: Set<String> = []
     /// Agents' threads (`AgentThread.id`).
@@ -84,7 +87,7 @@ public final class ModelChangeLog {
 
     public var isEmpty: Bool {
       tabsByObject.isEmpty && workspacesByObject.isEmpty && foldersByObject.isEmpty && dividersByObject.isEmpty && appletsByObject.isEmpty
-        && profiles.isEmpty && sitesByObject.isEmpty && removedSites.isEmpty && linkRules.isEmpty && tweaks.isEmpty && bookmarks.isEmpty
+        && profiles.isEmpty && sitesByObject.isEmpty && removedSites.isEmpty && linkRules.isEmpty && tweaks.isEmpty && drawnSymbols.isEmpty && bookmarks.isEmpty
         && agentThreads.isEmpty && agentThreadEvents.isEmpty && settings.isEmpty && !currentWorkspace && !library
     }
 
@@ -100,6 +103,7 @@ public final class ModelChangeLog {
       removedSites.formUnion(other.removedSites)
       linkRules.formUnion(other.linkRules)
       tweaks.formUnion(other.tweaks)
+      drawnSymbols.formUnion(other.drawnSymbols)
       bookmarks.formUnion(other.bookmarks)
       agentThreads.formUnion(other.agentThreads)
       agentThreadEvents.formUnion(other.agentThreadEvents)
