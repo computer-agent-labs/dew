@@ -43,13 +43,16 @@ extension UISuites {
       let iconBox = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.icon", in: w), "the workspace icon")
       let titleText = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.titleText", in: w), "the workspace title text")
       let moreOnHover = try ctx.unwrap(E2EViewFrames.frame("workspaceRow.settings", in: w), "the hover ⋯")
-      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5 && abs(chevron.midY - iconBox.midY) < 0.5,
+      // The icon's slot is the title's height; the icon, and the chevron in its place, sit `iconLift` above its middle,
+      // level with the name (window points: up).
+      let lift = WorkspaceRowTitle.iconLift
+      ctx.expect(abs(chevron.midX - iconBox.midX) < 0.5 && abs(chevron.midY - lift - iconBox.midY) < 0.5,
                  "the chevron replaces the workspace icon in-place", "chevron=\(chevron) icon=\(iconBox)")
       ctx.expect(abs(titleText.minX - titleTextBefore.minX) < 0.5 && abs(iconBox.minX - iconBoxBefore.minX) < 0.5,
                  "hovering causes zero horizontal movement of the icon or title text")
-      ctx.expect(abs(chevron.midY - iconBox.midY) < 0.5 && abs(iconBox.midY - titleText.midY) < 0.5
+      ctx.expect(abs(chevron.midY - lift - iconBox.midY) < 0.5 && abs(iconBox.midY - titleText.midY) < 0.5
                    && abs(titleText.midY - moreOnHover.midY) < 0.5,
-                 "chevron, icon slot, title text, and ⋯ share one horizontal centerline",
+                 "icon slot, title text and ⋯ share one horizontal centerline, the chevron the icon's",
                  "chevron=\(chevron.midY) icon=\(iconBox.midY) text=\(titleText.midY) more=\(moreOnHover.midY)")
       _ = ctx.capture(w, "workspace-row-title-hover")
 
