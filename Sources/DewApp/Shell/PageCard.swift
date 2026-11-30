@@ -647,8 +647,11 @@ final class PageCard: NSView {
         self.shrinkHold = nil
         self.applyPage(animated: false)
       }
-    } else if motion == nil || inside.width > before.size.width + 0.5 || inside.height > before.size.height + 0.5 {
-      // A direct change, or the card growing again (a growing card fits at once): no hold.
+    } else if (motion == nil && !LayerMotion.leavesMotionsRunning) || inside.width > before.size.width + 0.5
+                || inside.height > before.size.height + 0.5 {
+      // A direct change, or the card growing again (a growing card fits at once): no hold. A plain change under a motion
+      // still running (`LayerMotion.leavesMotionsRunning`: a divider drag just after it crossed the panel's minimum) keeps
+      // the hold till that motion ends (the timer above), so the page doesn't show short of a card still moving to it.
       shrinkHold = nil
     }
     // Behind a Peek the page's cut-back mask (`PeekCutBackMask`) takes the container's new bounds at once as its frame
