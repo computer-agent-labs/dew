@@ -12,9 +12,12 @@ import DewCore
 final class CardManager: NSView {
   private let app: AppState
   private let system: AutofillSystem
+  /// Settings › Passwords & AutoFill's one unlock, shared with the passwords (`PasswordsSystem.managerUnlock`).
   private var locked = true
   private var authenticating = false
   private let lockView: PasswordsLock
+  private let activityWatch = ManagerActivityWatch()
+  private var unlockObservation: StateObservation?
   private let caption = WrapLabel(wrappingLabelWithString: "Filled at checkout after Touch ID. On this Mac only; security codes are never saved.")
   private let newButton = StandardButton()
   private var newTip: ToolTip?
@@ -29,6 +32,8 @@ final class CardManager: NSView {
   private let headerBack = PasswordsFlipped()
   private let empty = WrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [AddressRow] = []
+  /// The cards `rows` were drawn from.
+  private var listed: [SavedCard] = []
   private var selection: UUID?
   private var creating = false
   private var detail: CardDetail?
@@ -79,6 +84,9 @@ final class CardManager: NSView {
         self.selection = nil
         self.close()
       }
+      // A read that found the same cards (each unlock reads afresh) keeps the rows: drawing them again under a click
+      // that had started lost it.
+      guard self.all != self.listed else { return }
       self.rebuildList()
     })
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
@@ -88,9 +96,19 @@ final class CardManager: NSView {
       self.detail?.colors = colors
       self.needsLayout = true
     }
+    activityWatch.activity = { [weak system] in system?.passwords?.managerUnlock.touch() }
+    addSubview(activityWatch)
+    // The shared unlock expired (5 idle minutes, sleep, a locked screen) or the passwords' opened it: show the lock or
+    // the list.
+    unlockObservation = StateObservation(value: { [weak system] in system?.passwords?.managerUnlocked }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.locked = self.system.passwords?.managerUnlocked != true
+      self.showLocked()
+    })
     rebuildList()
+    locked = system.passwords?.managerUnlock.isLive != true
     showLocked()
-    DispatchQueue.main.async { [weak self] in self?.unlock() }
+    if locked { DispatchQueue.main.async { [weak self] in self?.unlock() } } else { system.passwords?.managerUnlock.touch() }
   }
 
   @available(*, unavailable)
@@ -106,7 +124,7 @@ final class CardManager: NSView {
     lockView.authenticating = true
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let ok = await passwords.authenticator.authenticate(reason: "access your saved cards")
+      let ok = await passwords.unlockManager(reason: "access your saved cards")
       self.authenticating = false
       self.lockView.authenticating = false
       if ok {
@@ -126,6 +144,7 @@ final class CardManager: NSView {
   private func rebuildList() {
     for r in rows { r.removeFromSuperview() }
     let cards = all
+    listed = cards
     empty.isHidden = !cards.isEmpty
     rows = cards.enumerated().map { index, saved in
       let row = AddressRow(symbol: "creditcard.fill", title: saved.displayName, summary: saved.summary,

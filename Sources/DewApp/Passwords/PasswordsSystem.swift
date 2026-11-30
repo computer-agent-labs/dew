@@ -29,6 +29,11 @@ final class PasswordsSystem {
   /// Addresses (`AutofillSystem`): the same gating, engine hooks and account scope. Set by the app after init.
   var autofill: AutofillSystem?
   @ObservationIgnored var authenticator: any PasswordsAuthenticating
+  /// Settings › Passwords & AutoFill's one unlock for its passwords and cards lists (5 idle minutes; sleep or a locked
+  /// screen ends it). Fills, copies, export and Dew Agent's sign-ins don't use it: they ask each time.
+  @ObservationIgnored let managerUnlock = ManagerUnlock()
+  /// `managerUnlock.isUnlocked`, observable: an open list shows its lock again when it expires.
+  private(set) var managerUnlocked = false
   @ObservationIgnored private let settingsURL: URL
   /// `passwords.json`: imported or not, and what Dew Agent may do with each login.
   private(set) var settings: PasswordsSettings
@@ -102,6 +107,9 @@ final class PasswordsSystem {
     controller.onRowAction = { [weak self] tabID, action in self?.perform(action, tabID: tabID) }
     controller.onPendingSave = { [weak self] tabID, pending in self?.pendingSaveDidChange(tabID, pending) }
     observeDefaultPasswordManager()
+    managerUnlock.onChange = { [weak self] unlocked in self?.managerUnlocked = unlocked }
+    managerUnlock.observeSystemLocks(workspace: NSWorkspace.shared.notificationCenter,
+                                     distributed: DistributedNotificationCenter.default())
   }
 
   // MARK: Default password manager
@@ -237,6 +245,12 @@ final class PasswordsSystem {
         context.showToast(ToastRequest(title: "Password not found", icon: "key.fill", sentiment: .negative))
       }
     }
+  }
+
+  /// Opens the saved passwords or cards list: at once while the shared unlock is live, else after Touch ID / the
+  /// Mac's password (`reason` names the list that asked). No toast on a cancel: the list shows its lock and Unlock.
+  func unlockManager(reason: String) async -> Bool {
+    await managerUnlock.unlock { [weak self] in await self?.authenticator.authenticate(reason: reason) ?? false }
   }
 
   /// A failure's toast has no "Retry" (the prompt can simply be triggered again).
@@ -433,6 +447,34 @@ struct LocalAuthenticator: PasswordsAuthenticating {
     var error: NSError?
     guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return true }
     return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+  }
+}
+
+/// Counts clicks, keys and scrolls in its window as activity in an open passwords or cards list
+/// (`ManagerUnlock.touch()`), while it is in a window and not hidden: each list (`PasswordManager`, `CardManager`)
+/// holds one. It takes no clicks itself.
+final class ManagerActivityWatch: NSView {
+  var activity: () -> Void = {}
+  /// Removed when the view leaves its window, or goes with its window without leaving it.
+  private let monitor = Monitor()
+
+  /// The event monitor's token, removed in `deinit` too.
+  private final class Monitor {
+    var token: Any? { didSet { if let oldValue { NSEvent.removeMonitor(oldValue) } } }
+    deinit { if let token { NSEvent.removeMonitor(token) } }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    monitor.token = nil
+    guard window != nil else { return }
+    // Pointer action: none — it only notes activity, and passes every event on.
+    monitor.token = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
+      if let self, event.window === self.window, !self.isHiddenOrHasHiddenAncestor { self.activity() }
+      return event
+    }
   }
 }
 

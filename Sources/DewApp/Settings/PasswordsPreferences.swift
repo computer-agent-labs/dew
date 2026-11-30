@@ -193,9 +193,12 @@ final class AutofillTab: NSView {
 final class PasswordManager: NSView {
   private let app: AppState
   private let system: PasswordsSystem
+  /// Settings › Passwords & AutoFill's one unlock, shared with the cards (`PasswordsSystem.managerUnlock`).
   private var locked = true
   private var authenticating = false
   private let lockView: PasswordsLock
+  private let activityWatch = ManagerActivityWatch()
+  private var unlockObservation: StateObservation?
   private let search: PrefSearchField
   private var toolbar: [StandardButton] = []
   private var toolbarTips: [ToolTip] = []
@@ -211,6 +214,8 @@ final class PasswordManager: NSView {
   private let headerBack = PasswordsFlipped()
   private let empty = WrapLabel(wrappingLabelWithString: "")
   private var rows: [CredentialRow] = []
+  /// The logins `rows` were drawn from (before the search).
+  private var listed: [SavedCredential] = []
   private var selection: SavedCredential?
   private var creating = false
   private var detail: CredentialDetail?
@@ -275,6 +280,9 @@ final class PasswordManager: NSView {
       guard let self else { return }
       // A login that's gone closes its card.
       if let s = self.selection, !self.all.contains(where: { $0.id == s.id }) { self.close(animated: true) }
+      // A read that found the same logins (each unlock reads afresh) keeps the rows: drawing them again under a click
+      // that had started lost it.
+      guard self.all != self.listed else { return }
       self.rebuildList()
     })
     paletteObservation = PaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
@@ -284,9 +292,18 @@ final class PasswordManager: NSView {
       self.detail?.colors = colors
       self.needsLayout = true
     }
+    activityWatch.activity = { [weak system] in system?.managerUnlock.touch() }
+    addSubview(activityWatch)
+    // The shared unlock expired (5 idle minutes, sleep, a locked screen) or the cards' opened it: show the lock or the list.
+    unlockObservation = StateObservation(value: { [weak system] in system?.managerUnlocked }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.locked = !self.system.managerUnlocked
+      self.showLocked()
+    })
     rebuildList()
+    locked = !system.managerUnlock.isLive
     showLocked()
-    DispatchQueue.main.async { [weak self] in self?.unlock() }
+    if locked { DispatchQueue.main.async { [weak self] in self?.unlock() } } else { system.managerUnlock.touch() }
   }
 
   @available(*, unavailable)
@@ -313,10 +330,11 @@ final class PasswordManager: NSView {
     lockView.authenticating = true
     Task { @MainActor [weak self] in
       guard let self else { return }
-      let ok = await self.system.authenticator.authenticate(reason: "access your saved passwords")
+      let ok = await self.system.unlockManager(reason: "access your saved passwords")
       self.authenticating = false
       self.lockView.authenticating = false
       if ok {
+        // Read the logins afresh: an earlier refused read (a locked keychain) is retried now, not after its delay.
         self.system.controller.storeDidChange()
         self.locked = false
         self.showLocked()
@@ -333,6 +351,7 @@ final class PasswordManager: NSView {
   private func rebuildList() {
     for r in rows { r.removeFromSuperview() }
     let all = self.all
+    listed = all
     let shown = visible
     empty.isHidden = !shown.isEmpty
     empty.stringValue = all.isEmpty ? "No saved passwords yet. Sign in to websites, or import passwords from another browser." : "No matches"
