@@ -1566,7 +1566,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       table.enumerateAvailableRowViews { rowView, index in
         let i = offset + index
         guard i < rows.count, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
-              cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth == true else { return }
+              cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth(card: rows[i].card) == true else { return }
         configure(cell, for: rows[i], atTop: isListTop(index, in: table))
       }
     }
@@ -2756,12 +2756,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       rowRect.size.height -= (listRow.card?.paddingTop ?? 0) + (listRow.card?.paddingBottom ?? 0)
       // A main page's row with a side page attached: its right half is the side page's (`TabRow.pairedSide`).
       let paired = tab.workspace.map { !$0.isAgents && $0.attachedSide(of: tab) != nil } ?? false
-      let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: tab.isSubTab,
-                                           folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
+      // The row's drawn depth: a hub chat's card draws the chat's own sub-pages at its one depth, shifted by the card
+      // (`AgentHub.drawsAsSubTab`, `CardEdges.shift`).
+      let isSub = AgentHub.drawsAsSubTab(tab, card: listRow.card)
+      let folderIndent = listRow.isInFolder ? FolderMetrics.indent + (listRow.card?.shift ?? 0) : 0
+      let zone = SidebarHoverGeometry.zone(at: local, inRow: rowRect, isSubTab: isSub,
+                                           folderIndent: folderIndent,
                                            trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0, paired: paired)
       guard zone != .none, tab === uncovered || isFrontmost(table, at: point, in: window) else { return nil }
-      let pill = SidebarHoverGeometry.pillRect(inRow: rowRect, isSubTab: tab.isSubTab,
-                                               folderIndent: listRow.isInFolder ? FolderMetrics.indent : 0,
+      let pill = SidebarHoverGeometry.pillRect(inRow: rowRect, isSubTab: isSub,
+                                               folderIndent: folderIndent,
                                                trailingInset: listRow.isInFolder ? FolderMetrics.cardInset : 0)
       return (tab, zone, table.convert(pill, to: nil))
     }

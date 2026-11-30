@@ -35,8 +35,9 @@ final class AgentHubRowsTests: XCTestCase {
     return library.agentThread(made.id)!
   }
 
-  /// The rows as they show: "@work" (Agents at work, the live wall), "+chat", "#chats" (a section's label, "#archived(2)" with its count), "Dew Agent · x" a chat's
-  /// row, "[Dew Agent · x]" a thread's folder, "  page" a row on its card.
+  /// The rows as they show: "@work" (Agents at work, the live wall), "+chat", "#chats" (a section's label, "#archived(2)"
+  /// with its count), "Dew Agent · x" a chat's row, "  page" a row on its card ("  ~page" peeking out of a folded one), "[x]"
+  /// a folder's row (none in the hub).
   private func shown() -> [String] {
     SidebarRowsBuilder.rows(for: hub, drag: nil).map { row in
       switch row.kind {
@@ -44,7 +45,7 @@ final class AgentHubRowsTests: XCTestCase {
       case .liveWall: return "@work"
       case .hubHeader(let s, let n): return s == .archived ? "#\(s.rawValue)(\(n))" : "#\(s.rawValue)"
       case .folder(let f): return "[\(f.name)]"
-      case .tab(let t, _): return (row.card != nil ? "  " : "") + (t.userFacingTitle ?? "")
+      case .tab(let t, _): return (row.card != nil ? (row.card?.tinted == false ? "  ~" : "  ") : "") + (t.userFacingTitle ?? "")
       default: return "?"
       }
     }
@@ -195,15 +196,95 @@ final class AgentHubRowsTests: XCTestCase {
     XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · C", "#archived(2)", "Dew Agent · B", "Dew Agent · A"])
   }
 
-  /// A thread with pages is its folder, its chat first on the card; closed, only its shown page peeks out.
-  func testAThreadsFolderWithItsChatFirst() throws {
+  /// A thread with pages is one row, its chat's, with its pages on the card under it: no folder row and no "Chat" row
+  /// Folded, only a page shown in a pane peeks out; the card's count is what the open card holds.
+  func testAThreadIsItsChatsRowWithItsPagesUnderIt() throws {
     let t = thread("Trip", minutes: 1)
     let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://hotels.example")!, thread: t.id))
     page.title = "Hotels"
-    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "[Dew Agent · Trip]", "  Dew Agent · Trip", "  Hotels"])
-    let folder = try XCTUnwrap(t.folderID.flatMap(hub.folder(withID:)) ?? library.agentThread(t.id)?.folderID.flatMap(hub.folder(withID:)))
-    folder.isCollapsed = true
-    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "[Dew Agent · Trip]"])
+    let flights = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://flights.example")!, thread: t.id))
+    flights.title = "Flights"
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Trip", "  Hotels", "  Flights"])
+    XCTAssertFalse(SidebarRowsBuilder.rows(for: hub, drag: nil).contains { if case .folder = $0.kind { return true }; return false })
+    let chat = try XCTUnwrap(library.agentThread(t.id)?.tabID.flatMap(library.tab(withID:)))
+    XCTAssertEqual(AgentHub.chatRow(chat)?.pages, 2)
+    XCTAssertEqual(AgentHub.chatRow(chat)?.folded, false)
+
+    actions.toggleHubChatPages(try XCTUnwrap(library.agentThread(t.id)))
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Trip"], "folded")
+    XCTAssertEqual(AgentHub.chatRow(chat).map { [$0.pages] + [$0.folded ? 1 : 0] }, [2, 1], "its count stays the open card's")
+    XCTAssertTrue(try XCTUnwrap(library.agentThread(t.id)?.folderID.flatMap(hub.folder(withID:))).isCollapsed, "the folder's fold")
+    // A page shown beside the chat peeks out of the folded card.
+    actions.openInHub(chat)
+    XCTAssertTrue(actions.showBesideThread(flights))
+    XCTAssertEqual(Array(shown().suffix(2)), ["Dew Agent · Trip", "  ~Flights"])
+    XCTAssertFalse(AgentHub.navigationItems(in: hub).contains { $0 === flights }, "a peeking page isn't in ↑ / ↓")
+  }
+
+  /// The chat's own sub-pages come first on the card, then its folder's; an empty folder means no card and nothing to
+  /// fold.
+  func testTheChatsSubpagesComeFirstAndAnEmptyFolderHasNoCard() throws {
+    let t = thread("Docs", minutes: 1)
+    XCTAssertNotNil(actions.promoteAgentThread(t.id), "its folder, with only its chat in it")
+    let chat = try XCTUnwrap(library.agentThread(t.id)?.tabID.flatMap(library.tab(withID:)))
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Docs"], "no card")
+    XCTAssertEqual(AgentHub.chatRow(chat)?.pages, 0, "nothing to fold: no caret")
+    let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://a.example")!, thread: t.id))
+    page.title = "A"
+    let sub = try XCTUnwrap(actions.createTab(in: hub, url: URL(string: "https://sub.example")!, parent: chat))
+    sub.title = "Sub"
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Docs", "  Sub", "  A"])
+    // The chat's own sub-page is drawn at its card's one depth, so its hover pill starts where the card's other page's
+    // does; with no card, or outside the hub, a sub-page keeps its sub-page depth.
+    let rows = SidebarRowsBuilder.rows(for: hub, drag: nil)
+    func card(_ tab: BrowserTab) -> SidebarRow.CardEdges? {
+      rows.first { if case .tab(let t, _) = $0.kind { return t === tab }; return false }?.card
+    }
+    let subCard = try XCTUnwrap(card(sub), "the sub-page is on the chat's card")
+    XCTAssertFalse(AgentHub.drawsAsSubTab(sub, card: subCard), "on its card: the card's depth")
+    XCTAssertTrue(AgentHub.drawsAsSubTab(sub, card: nil), "without a card: a sub-page")
+    let parent = try XCTUnwrap(actions.createTab(in: home, url: URL(string: "https://p.example")!))
+    let homeSub = try XCTUnwrap(actions.createTab(in: home, url: URL(string: "https://s.example")!, parent: parent))
+    XCTAssertTrue(AgentHub.drawsAsSubTab(homeSub, card: SidebarRow.CardEdges(top: false, bottom: false)), "outside the hub: a sub-page")
+    let row = CGRect(x: 0, y: 0, width: 250, height: 40), indent = Metrics.subTabIndent + subCard.shift   // FolderMetrics.indent + the card's shift
+    let pill = { (tab: BrowserTab) in
+      SidebarHoverGeometry.pillRect(inRow: row, isSubTab: AgentHub.drawsAsSubTab(tab, card: card(tab)), folderIndent: indent).minX
+    }
+    XCTAssertEqual(pill(sub), pill(page), "the chat's sub-page's pill starts with its card's other page's")
+    XCTAssertEqual(pill(sub), indent, "at the card's indent, shift included")
+    // A folder-backed chat with the chat's own sub-page fold set (from before) still lists them: the folder's fold rules.
+    chat.collapseChildren = true
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Docs", "  Sub", "  A"])
+    XCTAssertEqual(AgentHub.chatRow(chat)?.folded, false)
+  }
+
+  /// A chat with sub-pages and no folder folds by its own sub-page fold; opened again, its pages are back.
+  func testAFolderlessChatFoldsItsSubpages() throws {
+    let t = thread("Plain", minutes: 1)
+    let chat = try XCTUnwrap(library.agentThread(t.id)?.tabID.flatMap(library.tab(withID:)))
+    let sub = try XCTUnwrap(actions.createTab(in: hub, url: URL(string: "https://sub.example")!, parent: chat))
+    sub.title = "Sub"
+    XCTAssertNil(library.agentThread(t.id)?.folderID)
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Plain", "  Sub"])
+    let folded = try XCTUnwrap(library.agentThread(t.id))
+    actions.toggleHubChatPages(folded)
+    XCTAssertTrue(chat.collapseChildren)
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Plain"])
+    XCTAssertEqual(AgentHub.chatRow(chat).map(\.pages), 1)
+    actions.toggleHubChatPages(folded)
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Plain", "  Sub"], "reopened")
+    XCTAssertEqual(AgentHub.navigationItems(in: hub).map(\.id), [chat.id, sub.id], "↓ goes chat, then its card")
+  }
+
+  /// A hub row's name has no "<Agent> · " for any agent, Dew Agent too; untitled keeps the agent's name, a Dew Agent chat not
+  /// asked anything is "New chat"; the label names the agent.
+  func testHubRowsDropTheAgentsName() {
+    XCTAssertEqual(AgentHub.rowTitle("Claude Code · Fix login", agentName: "Claude Code"), "Fix login")
+    XCTAssertEqual(AgentHub.rowTitle("Dew Agent · Trip", agentName: "Dew Agent"), "Trip")
+    XCTAssertEqual(AgentHub.rowTitle("Claude Code", agentName: "Claude Code"), "Claude Code", "untitled")
+    XCTAssertEqual(AgentHub.rowTitle("Dew Agent", agentName: "Dew Agent"), "New chat")
+    XCTAssertEqual(AgentHub.rowLabel("Claude Code · Fix login", agentName: "Claude Code"), "Claude Code, Fix login")
+    XCTAssertEqual(AgentHub.rowLabel("Claude Code", agentName: "Claude Code"), "Claude Code")
   }
 
   // MARK: Keys
@@ -232,10 +313,29 @@ final class AgentHubRowsTests: XCTestCase {
 
     let folder = try XCTUnwrap(library.agentThread(newer.id)?.folderID.flatMap(hub.folder(withID:)))
     folder.isCollapsed = true
-    XCTAssertEqual(AgentHub.navigationItems(in: hub).map(\.id), [chat(newer), chat(older)].map(\.id), "a closed folder hides its pages")
+    XCTAssertEqual(AgentHub.navigationItems(in: hub).map(\.id), [chat(newer), chat(older)].map(\.id), "a folded card hides its pages")
   }
 
   // MARK: Drops
+
+  /// A page held just under its chat's row lands first on the chat's card: the projection keeps the chat in the list.
+  func testAPageHeldUnderItsChatLandsFirst() throws {
+    let a = thread("A", minutes: 1)
+    let a1 = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://a1.example")!, thread: a.id))
+    a1.title = "A1"
+    let a2 = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://a2.example")!, thread: a.id))
+    a2.title = "A2"
+    let chatA = library.tab(withID: a.tabID!)!
+    let session = TabDragSession(draggingTab: a2)
+    session.draggedPosition = DropSlot(tab: chatA, above: false)
+    let rows = SidebarRowsBuilder.rows(for: hub, drag: session).compactMap { row -> String? in
+      if case .tab(let t, _) = row.kind { return (row.card != nil ? "  " : "") + (t.userFacingTitle ?? "") }
+      return nil
+    }
+    XCTAssertEqual(rows, ["Dew Agent · A", "  A2", "  A1"])
+    XCTAssertEqual(TabDropResolver.dropOnList(session, actions: actions), .reordered)
+    XCTAssertEqual(AgentHub.card(of: library.agentThread(a.id)!, chat: chatA, in: hub).map(\.id), [a2.id, a1.id])
+  }
 
   /// A page lands only among its own thread's pages, never above its chat; another thread's, a chat and a side page
   /// take nothing.

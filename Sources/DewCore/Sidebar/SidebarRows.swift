@@ -105,8 +105,12 @@ public struct SidebarRow: Identifiable, Equatable {
     public var inDivider: Bool
     public var dividerStart: Bool
     public var dividerEnd: Bool
+    /// How much further in than a folder's the card and its pages sit: a hub chat's card, so its pages' icons line up
+    /// under the chat's name (`AgentHub.cardShift`); 0 for every folder.
+    public var shift: CGFloat
     public init(top: Bool, bottom: Bool, tinted: Bool = true, inDivider: Bool = false, dividerStart: Bool = false,
-                dividerEnd: Bool = false) {
+                dividerEnd: Bool = false, shift: CGFloat = 0) {
+      self.shift = shift
       self.top = top
       self.bottom = bottom
       self.tinted = tinted

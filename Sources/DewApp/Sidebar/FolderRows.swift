@@ -64,10 +64,6 @@ final class FolderRow: NSView {
   private var hoveringDone = false
   private let strike = Strikethrough()
   private var shownName: String?
-  /// A thread's folder in Agents: its ✋ or unread dot (`AgentThreadMark`), made the first time it shows.
-  private var threadMark: (any ThreadRowMark)?
-  /// Where a thread's mark ends, as on a page row (`AgentThreadMark.trailingInset`): the pill's 5 pt and the title's 7 pt.
-  private static let markInset: CGFloat = 12
 
   init(app: AppState, folder: PageFolder) {
     let launchTally = LaunchTally.begin()
@@ -147,14 +143,8 @@ final class FolderRow: NSView {
     return true
   }
 
-  /// The row's click: a thread's folder in Agents opens its chat; any other opens or closes.
-  private func click() {
-    if app.actions.openHubFolder(folder) {
-      app.refreshDisplayedTabs()
-    } else {
-      app.actions.toggleCollapse(folder)
-    }
-  }
+  /// The row's click: it opens or closes.
+  private func click() { app.actions.toggleCollapse(folder) }
   /// VoiceOver's "show menu": its context menu.
   override func accessibilityPerformShowMenu() -> Bool { AccessibilityFixes.showContextMenu(of: self) }
   /// A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does.
@@ -273,10 +263,6 @@ final class FolderRow: NSView {
     var renaming = false
     var peekShown = false
     var pickerShown = false
-    /// A thread's folder in Agents (`AgentThread.folderID`): its row opens the thread's chat, its caret alone opens and
-    /// closes it, its name has the agent's "Dew Agent · " quiet, and its marks are at its end.
-    var isThreadFolder = false
-    var threadAgentName: String?
 
     init() {}
 
@@ -297,10 +283,6 @@ final class FolderRow: NSView {
       renaming = app.sidebar.renamingFolderItemID == folder.id
       peekShown = FolderPeek.isShown(folder.id, app: app)
       pickerShown = app.sidebar.iconPickerItemID == folder.id
-      if folder.workspace?.isAgents == true, let thread = app.library.agentThread(folder: folder.id) {
-        isThreadFolder = true
-        threadAgentName = thread.agentName
-      }
     }
   }
 
@@ -406,32 +388,10 @@ final class FolderRow: NSView {
     let textX = iconColumn.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
-    let nameLook = "\(shown.name)|\(shown.threadAgentName ?? "")"
-    if nameLook != shownName {
-      shownName = nameLook
-      // A thread's folder in Agents: "Dew Agent · " quiet before its words.
-      title.attributedStringValue = AgentThreadTitle.attributed(shown.name, agentName: shown.threadAgentName,
-                                                                    font: .systemFont(ofSize: 13, weight: .semibold), color: .labelColor)
-    }
-    // A thread's folder: its ✋ or unread dot on the row's trailing edge, where a page row's ends
-    // (`AgentThreadMark.trailingInset`), left of the ⋯ and ✓ while they show; made the first time it shows.
-    let showsMark = shown.isThreadFolder && !renaming && !shown.dragged
-    if showsMark, threadMark == nil, let mark = AppExtras.sidebar?.threadMark(app: app) {
-      addSubview(mark)
-      threadMark = mark
-    }
-    threadMark?.isHidden = !showsMark
-    var markRoom: CGFloat = 0
-    if showsMark, let mark = threadMark {
-      mark.show(tabID: nil, folderID: folder.id)
-      // The name and "On <Mac>" share what's left after the gaps between them (another Mac's thread).
-      mark.sharedRoom = max(0, available - 2 * Metrics.tabPadding - (showsActions ? Metrics.tabPadding : Self.markInset - Metrics.tabPadding))
-      let width = mark.markWidth
-      let right = showsActions ? pill.maxX - Metrics.tabPadding - actionsWidth - Metrics.tabPadding
-                               : pill.maxX - Self.markInset
-      mark.frame = CGRect(x: right - width, y: pill.minY, width: width, height: pill.height)
-      // The Spacer between the name and the mark, with the row's 5 pt either side of it.
-      if width > 0 { markRoom = width + 2 * Metrics.tabPadding + (showsActions ? Metrics.tabPadding : Self.markInset - Metrics.tabPadding) }
+    if shown.name != shownName {
+      shownName = shown.name
+      title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+                                                                                         .foregroundColor: NSColor.labelColor])
     }
     var countWidth: CGFloat = 0
     if shown.collapsed {
@@ -445,7 +405,7 @@ final class FolderRow: NSView {
       count.isHidden = true
     }
     let ts = title.intrinsicContentSize
-    let titleWidth = min(ts.width, max(0, available - markRoom - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
+    let titleWidth = min(ts.width, max(0, available - (countWidth > 0 ? countWidth - 4 + 5 : 0) + 4))
     title.frame = CGRect(x: textX - 2, y: pill.midY - ts.height / 2, width: titleWidth, height: ts.height)
     if strike.bar.superlayer == nil { layer?.addSublayer(strike.bar) }
     title.wantsLayer = true
@@ -492,15 +452,9 @@ final class FolderRow: NSView {
     defer { mouseDownPoint = nil }
     // Each click of a double-click toggles it: a double-click leaves it open or closed as it was (and renames it).
     // Toggled once, a folder renamed open was left closed over its pages.
-    guard let down = mouseDownPoint, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-    // In Agents the row opens the thread's chat: the caret alone opens and closes the folder (elsewhere the row's click
-    // does, the caret's click with it).
-    if shown.isThreadFolder, caret.frame.contains(down) {
-      app.actions.toggleCollapse(folder)
-    } else {
-      click()
-    }
-    // The rename starts as the second click is let go, after its toggle. Started on the second press, the name hid and
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    click()
+    // The rename starts as the second click is let go, after its toggle Started on the second press, the name hid and
     // the field came in under the pointer before that press's release, which then missed the row: the double-click
     // toggled it once.
     // Pointer action: folder-double-click
@@ -749,8 +703,8 @@ final class CardSlice: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let r = FolderMetrics.cardCornerRadius
-    let rect = CGRect(x: FolderMetrics.indent - FolderMetrics.cardInset, y: 0,
-                      width: max(0, bounds.width - (FolderMetrics.indent - FolderMetrics.cardInset)), height: bounds.height)
+    let lead = FolderMetrics.indent - FolderMetrics.cardInset + edges.shift
+    let rect = CGRect(x: lead, y: 0, width: max(0, bounds.width - lead), height: bounds.height)
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
     shape.frame = bounds
     shape.path = path
@@ -926,7 +880,8 @@ final class CardedFolderRow: NSView {
     super.layout()
     slice.frame = bounds
     slice.show(edges, colors: colors)
-    row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
+    row.frame = CGRect(x: FolderMetrics.indent + edges.shift, y: edges.paddingTop,
+                       width: max(0, bounds.width - FolderMetrics.indent - edges.shift - FolderMetrics.cardInset),
                        height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
   }
 }
@@ -978,7 +933,8 @@ final class CardedTabRow: NSView {
     super.layout()
     slice.frame = bounds
     slice.show(edges, colors: colors)
-    row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
+    row.frame = CGRect(x: FolderMetrics.indent + edges.shift, y: edges.paddingTop,
+                       width: max(0, bounds.width - FolderMetrics.indent - edges.shift - FolderMetrics.cardInset),
                        height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
   }
 }

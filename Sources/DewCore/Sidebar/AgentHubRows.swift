@@ -5,9 +5,10 @@ import Foundation
 ///
 /// Top to bottom: Agents at work (the live wall); New chat (lit while its chat, not asked anything yet, is in the middle:
 /// `AgentHub.showsNewChat`; that chat has no row of its own until its first question); Chats (threads not running: done, idle, waiting on the person, newest first); Working
-/// (running now); Archived, folded at the very bottom with its count. A thread with pages of its own (`AgentThread.folderID`)
-/// is its folder's row with its chat's tab first on the card, then its pages; one without is its chat's row. The
-/// sections follow the threads' states and times, never where a page was dropped.
+/// (running now); Archived, folded at the very bottom with its count. Every thread is one row, its chat's: its agent's icon
+/// and the chat's name. Its pages (the chat's sub-pages, then its folder's,
+/// `AgentThread.folderID`) are on a card under it that folds; the folder stays only as their storage. The sections
+/// follow the threads' states and times, never where a page was dropped.
 extension SidebarRowsBuilder {
   /// The hub's threads by section, newest first, and its pages that are no thread's.
   static func hubBase(for workspace: Workspace) -> HubBase {
@@ -32,18 +33,16 @@ extension SidebarRowsBuilder {
     // Agents at work first, then New chat.
     var rows: [SidebarRow] = [.init(kind: .liveWall), .init(kind: .newChat)]
     func add(_ thread: AgentThread) {
-      guard let tab = thread.tabID.flatMap({ id in workspace.tabs.first { $0.id == id } }) else { return }
-      guard let folder = thread.folderID.flatMap(workspace.folder(withID:)) else {
-        rows.append(.init(kind: .tab(tab, section: .main)))
-        return
-      }
-      rows.append(.init(kind: .folder(folder)))
-      let pages = projected(AgentHub.pages(of: folder, chat: tab, in: workspace), .main, drag: drag)
-      // A closed folder shows only its page shown in a pane, peeking out (as Main's folders do).
-      let card = folder.isCollapsed ? pages.filter { $0 === workspace.primaryTab || $0 === workspace.secondaryTab } : pages
+      guard let chat = thread.tabID.flatMap({ id in workspace.tabs.first { $0.id == id } }) else { return }
+      // One row for the thread: its chat's, with its icon, name, marks and click.
+      rows.append(.init(kind: .tab(chat, section: .main)))
+      let pages = AgentHub.card(of: thread, chat: chat, in: workspace, drag: drag)
+      // Folded, only a page shown in a pane peeks out (as Main's folders do).
+      let folded = AgentHub.isFolded(thread, chat: chat, in: workspace)
+      let card = folded ? pages.filter { $0 === workspace.primaryTab || $0 === workspace.secondaryTab } : pages
       for (i, page) in card.enumerated() {
         rows.append(.init(kind: .tab(page, section: page.displayInSideView ? .side : .main),
-                          card: .init(top: i == 0, bottom: i == card.count - 1, tinted: !folder.isCollapsed)))
+                          card: .init(top: i == 0, bottom: i == card.count - 1, tinted: !folded, shift: AgentHub.cardShift)))
       }
     }
     let loose = projected(hub.loose, .main, drag: drag)
@@ -105,15 +104,79 @@ public enum AgentHub {
     return now.timeIntervalSince(left) >= awayAge
   }
 
-  /// A thread's folder's pages as its card lists them: its chat's tab (and subpages) first, always, then the others in their order, the one shown beside the chat too (it keeps its
-  /// folder in the split screen, `BrowserTab.folderID`). Subpages under a closed page aren't listed.
-  public static func pages(of folder: PageFolder, chat: BrowserTab, in workspace: Workspace) -> [BrowserTab] {
+  /// A thread's pages as its chat's row lists them on the card under it: the
+  /// chat's sub-pages first, whatever the chat's own sub-page fold (the thread's fold is `isFolded`), then its folder's
+  /// pages in their order, the one shown beside the chat too (it keeps its folder in the split screen,
+  /// `BrowserTab.folderID`); a closed page's sub-pages aren't listed. Put through the drag projection with the chat still
+  /// in the list, so a page held just under the chat lands first; the chat itself is the row above the card.
+  public static func card(of thread: AgentThread, chat: BrowserTab, in workspace: Workspace, drag: TabDragSession? = nil) -> [BrowserTab] {
+    let folder = thread.folderID.flatMap(workspace.folder(withID:))
     let members = workspace.tabs.filter { tab in
       let root = tab.parent ?? tab
-      return (root === chat || root.folderID == folder.id) && tab.parent?.collapseChildren != true
+      guard root === chat || (folder != nil && root.folderID == folder?.id) else { return false }
+      return tab.parent == nil || tab.parent === chat || tab.parent?.collapseChildren != true
     }
     let first = members.filter { ($0.parent ?? $0) === chat }
-    return first + members.filter { ($0.parent ?? $0) !== chat }
+    let listed = SidebarRowsBuilder.projected(first + members.filter { ($0.parent ?? $0) !== chat }, .main, drag: drag)
+    return listed.filter { $0 !== chat }
+  }
+
+  /// The thread's pages are folded: its folder's fold when it has one (renamed, synced and kept as before), else its
+  /// chat's sub-page fold.
+  public static func isFolded(_ thread: AgentThread, chat: BrowserTab, in workspace: Workspace) -> Bool {
+    thread.folderID.flatMap(workspace.folder(withID:))?.isCollapsed ?? chat.collapseChildren
+  }
+
+  /// A hub thread's chat row, for its views: the thread, how many pages its card holds and whether they're folded.
+  public struct ChatRow: Equatable {
+    public var threadID: UUID
+    public var agentName: String
+    public var pages: Int
+    public var folded: Bool
+  }
+
+  /// A hub chat's chevron, next to the icon to show expand or collapse: always shown before the agent's icon on a chat
+  /// with pages, its slot kept empty on one without, so every
+  /// chat's icon sits in one column. The slot starts `chevronInset` into the pill and is `chevronWidth` wide; the icon's
+  /// 25 pt slot follows it at once, `chevronShift` further in than a page's. The glyph is the sub-page caret's
+  /// (`arrowtriangle.right.fill` at half its width, bold) at `chevronPointSize`, quieter beside the icon.
+  public static let chevronInset: CGFloat = 3
+  public static let chevronWidth: CGFloat = 13
+  public static let chevronPointSize: CGFloat = 11
+  public static var chevronShift: CGFloat { chevronInset + chevronWidth - Metrics.tabPadding }
+  /// A chat's pages card sits this much further in than a folder's (a sub-page's indent): its pages' icons line up under
+  /// the chat's name, the icon slot and the chevron's shift past a page's icon.
+  public static var cardShift: CGFloat { Metrics.leftIconWidth + chevronShift - Metrics.subTabIndent }
+
+  /// A page on a hub chat's card is drawn at the card's one depth: the chat's own sub-pages too, as the chat is the row
+  /// above the card, not a page on it.
+  public static func drawsAsSubTab(_ tab: BrowserTab, card: SidebarRow.CardEdges?) -> Bool {
+    guard tab.isSubTab else { return false }
+    return !(card != nil && tab.parent?.dewPage == .agentThread && tab.workspace?.isAgents == true)
+  }
+
+  /// `tab` is a thread's chat in the hub: what its row draws beyond a page row's (its chevron, "· N pages" while folded).
+  public static func chatRow(_ tab: BrowserTab) -> ChatRow? {
+    guard tab.dewPage == .agentThread, let workspace = tab.workspace, workspace.isAgents, let library = workspace.library,
+          let thread = library.agentThread(tab: tab.id) else { return nil }
+    return ChatRow(threadID: thread.id, agentName: thread.agentName, pages: card(of: thread, chat: tab, in: workspace).count,
+                   folded: isFolded(thread, chat: tab, in: workspace))
+  }
+
+  /// A hub row's name: the chat's name without "<Agent> · " for every agent, Dew Agent too; an untitled session keeps
+  /// its agent's name, and a Dew Agent chat not asked anything yet is "New chat". The agent's name goes in the row's tooltip
+  /// and VoiceOver label (`rowLabel`) instead.
+  public static func rowTitle(_ name: String, agentName: String) -> String {
+    if name == agentName, agentName == "Dew Agent" { return "New chat" }
+    let prefix = "\(agentName) · "
+    guard name.hasPrefix(prefix), name.count > prefix.count else { return name }
+    return String(name.dropFirst(prefix.count))
+  }
+
+  /// The row's VoiceOver label and tooltip: the agent and the chat's name ("Claude Code, Fix login").
+  public static func rowLabel(_ name: String, agentName: String) -> String {
+    let title = rowTitle(name, agentName: agentName)
+    return title == agentName ? agentName : "\(agentName), \(title)"
   }
 
   /// The hub's pages in no thread's folder, as they're listed. Its live wall's page isn't one: the "Agents at work" row
@@ -136,18 +199,15 @@ public enum AgentHub {
 
   // MARK: Keys
 
-  /// What ↑ / ↓ go through in the hub: its rows' chats and pages as they show, top to bottom. A thread's folder row is its
-  /// chat (`AgentThread.tabID`); a closed folder's pages, and Archived while it's folded, aren't in it.
+  /// What ↑ / ↓ go through in the hub: its rows' chats and pages as they show, top to bottom: a chat, its card in order,
+  /// the next thread. A folded card's peeking page, and Archived while it's folded, aren't in it.
   public static func navigationItems(in workspace: Workspace) -> [BrowserTab] {
-    guard let library = workspace.library else { return [] }
     var out: [BrowserTab] = []
     for row in SidebarRowsBuilder.rows(for: workspace, drag: nil) {
       let item: BrowserTab?
       switch row.kind {
-      case .folder(let folder):
-        item = library.agentThread(folder: folder.id)?.tabID.flatMap { id in workspace.tabs.first { $0.id == id } }
       case .tab(let page, _):
-        // A closed folder's peeking page is its folder's: the folder's row stands for it.
+        // A folded card's peeking page is its chat's: the chat's row stands for it.
         item = row.card?.tinted == false ? nil : page
       default:
         item = nil

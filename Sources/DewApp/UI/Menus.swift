@@ -141,6 +141,8 @@ enum TabRowMenu {
     let isSelectMode = workspace?.isSelectMode ?? false
     let selectionOrTab: [BrowserTab] = isSelectMode ? (workspace?.liveState.selection ?? [tab]) : [tab]
     let roots = selectionOrTab.selectionRoots
+    // A hub chat's row is its thread: the thread's menu, not a page's.
+    if !isSelectMode, let thread = AgentHubChatMenu.items(for: tab, app: app) { return thread }
     var items: [DewMenuItem] = []
     // A thread's chat in Agents: Archive or Unarchive, and Delete Chat….
     if !isSelectMode, tab.dewPage == .agentThread, let thread = app.library.agentThread(tab: tab.id) {
@@ -332,13 +334,7 @@ enum WorkspaceMenu {
 @MainActor
 enum FolderMenu {
   static func items(for folder: PageFolder, app: AppState) -> [DewMenuItem] {
-    // A thread's folder in Agents: Archive or Unarchive, and Delete Chat….
-    var thread: [DewMenuItem] = []
-    if folder.workspace?.isAgents == true, let owner = app.library.agentThread(folder: folder.id) {
-      let threadItems = AppExtras.appChat?.threadMenuItems(threadID: owner.id, app: app) ?? []
-      if !threadItems.isEmpty { thread = threadItems + [.divider] }
-    }
-    var items: [DewMenuItem] = thread + [
+    var items: [DewMenuItem] = [
       .button("New Page in Folder", systemImage: "plus") { app.actions.newPage(in: folder) },
       .button("Paste Link into Folder", systemImage: "doc.on.clipboard") { FolderLinkActions.paste(into: folder, app: app) },
       .button("New Divider", systemImage: "minus") {

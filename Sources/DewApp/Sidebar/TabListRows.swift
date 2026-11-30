@@ -328,7 +328,7 @@ extension TabListController {
   private func makeRowContentKind(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
-      return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
+      return RowContent(app: app, kind: .page(tab, section, isSubTab: AgentHub.drawsAsSubTab(tab, card: row.card), card: row.card))
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .actions:
       // (Nothing without the list's workspace.)

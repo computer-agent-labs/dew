@@ -97,13 +97,16 @@ extension BrowserActions {
     return true
   }
 
-  /// A thread's folder row's click: its chat, back from Archived if it was there (as its chat's row's click). False
-  /// for a folder that's no thread's.
-  @discardableResult
-  public func openHubFolder(_ folder: PageFolder) -> Bool {
-    guard folder.workspace?.isAgents == true, let thread = library.agentThread(folder: folder.id) else { return false }
-    if thread.archivedAt != nil { unarchiveAgentThreads([thread.id]) }
-    return openAgentThreadChat(thread.id)
+  /// A hub chat row's caret: its pages fold or unfold, the folder's fold when
+  /// the thread has one, else the chat's sub-pages'. Folding, a sub-page of the chat shown in the main pane gives way to
+  /// the chat (as a page's caret does); a page beside it stays, peeking out.
+  public func toggleHubChatPages(_ thread: AgentThread) {
+    guard let chat = thread.tabID.flatMap(library.tab(withID:)), let hub = chat.workspace, hub.isAgents else { return }
+    if let folder = thread.folderID.flatMap(hub.folder(withID:)) {
+      toggleCollapse(folder)
+    } else {
+      toggleCollapse(chat)
+    }
   }
 
   /// A thread's chat in the hub's main pane, where a page would be. A page of its own beside it

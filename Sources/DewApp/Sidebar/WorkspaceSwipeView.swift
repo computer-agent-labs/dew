@@ -693,7 +693,7 @@ final class WorkspaceColumnPreview: NSView {
       // not the palette and the preferences on each row: a palette write (Magic's New Page, ⌘T) woke every row of
       // the five previews, each tracking them itself. The same values from the same sources; a preview row reads none of
       // its pane parts (`isPreview`). Nil with `DEW_ROW_INPUTS_EACH=1`: it reads the window's, as before.
-      var content = RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
+      var content = RowContent(app: app, kind: .page(tab, section, isSubTab: AgentHub.drawsAsSubTab(tab, card: row.card), card: row.card))
       content.inputs = RowInputs.of(app)
       // Draw-only: no pointer, tooltips, hover areas, or observations while off screen. `DEW_PREVIEW_ROWS_FULL=1`:
       // full rows, as before.
