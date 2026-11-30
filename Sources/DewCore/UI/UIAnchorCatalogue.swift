@@ -105,6 +105,7 @@ extension UIAnchors {
     "page-previews": SettingPlace("Page previews", .general),
     "suggestions": SettingPlace("Suggestions", .general),
     "usage-stats": SettingPlace("Share usage stats", .general),
+    "nightly-updates": SettingPlace("Nightly updates", .general, shownWhen: "in copies of Dew that update themselves"),
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
     "theme": SettingPlace("Theme", .general),
@@ -121,6 +122,7 @@ extension UIAnchors {
     // The row's own title (also in Waypoints' footer), so it can't drift from it.
     "link-preview": SettingPlace(LinkPreviewMode.settingTitle, .pagesAndLinks),
     "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
+    "fit-wide-pages": SettingPlace("Fit pages that are slightly too wide", .websiteSettings(.settings)),
     "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
     "sign-in-prompts": SettingPlace("Sign-in prompts", .websiteSettings(.settings), shownWhen: "on an engine with FedCM"),
     "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),

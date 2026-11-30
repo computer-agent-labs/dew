@@ -67,7 +67,8 @@ final class SettingsSearchTests: XCTestCase {
   func testOnlyPlainSwitchesAndTwoMenusAreLive() {
     let switches: Set<String> = ["Animations", "Always show the top bar", "Website name in the top bar", "Tips and shortcut hints",
                                  "Show a link's address on hover", "Peek links from pinned pages", "Peek links from locked pages",
-                                 "Unload unused pages", "Fade icons of unloaded pages"]
+                                 "Unload unused pages", "Fade icons of unloaded pages", "Nightly updates",
+                                 "Fit pages that are slightly too wide"]
     let menus: Set<String> = ["Shortcut style", "When shortcuts clash"]
     var liveSwitches = Set<String>(), liveMenus = Set<String>()
     for entry in SettingsSearch.entries() {

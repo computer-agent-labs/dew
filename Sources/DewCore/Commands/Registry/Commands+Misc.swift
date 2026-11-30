@@ -126,7 +126,9 @@ extension Commands {
       },
 
       CommandDefinition(.checkForUpdates, fixedRow: {
-        CommandRow(title: "Check for updates", icon: .symbol("icloud.and.arrow.down"), category: .advanced, priority: .low)
+        // Keywords: without them "update Dew" and "is there a new version?" find Nightly updates, the channel, not this.
+        CommandRow(title: "Check for updates", icon: .symbol("icloud.and.arrow.down"), category: .advanced,
+                   keywords: "update now new version latest upgrade", priority: .low)
       }) { inv in inv.context.performBackendAction(.checkForUpdates) },
 
       CommandDefinition(.mutePages, fixedRow: {

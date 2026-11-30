@@ -113,6 +113,28 @@ final class DewControlTests: XCTestCase {
     XCTAssertTrue(env.settings.settings.blockAccidentalQuitProtection)
   }
 
+  /// Nightly updates (General › Basics) is set as its Settings row sets it: the person's choice, so the server's channel
+  /// stops moving the Mac, and `didChange` tells the updater and an open Settings page. In a copy without a beta feed
+  /// it's hidden, and setting it says why.
+  func testNightlyUpdatesSetLikeTheSettingsRowAndOnlyWhereTheCopyHasThem() throws {
+    let (env, context) = environment()
+    XCTAssertTrue(DewSettings.isHidden("nightly-updates", env: env))
+    XCTAssertThrowsError(try DewSettings.set("nightly-updates", to: "on", env: env)) { error in
+      XCTAssertEqual(error as? DewSettingError, .unavailable(key: "nightly-updates", reason: DewSettings.nightlyUnavailable))
+    }
+    let defaults = UserDefaults(suiteName: "nightly-\(UUID())")!
+    context.nightlyUpdatesDefaults = defaults
+    XCTAssertFalse(DewSettings.isHidden("nightly-updates", env: env))
+    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "true", "on unless set otherwise")
+    let changed = expectation(forNotification: NightlyUpdates.didChange, object: nil)
+    XCTAssertEqual(try DewSettings.set("nightly-updates", to: "off", env: env), "false")
+    wait(for: [changed], timeout: 0)
+    XCTAssertTrue(NightlyUpdates.isChosen(defaults: defaults), "the person's own choice")
+    XCTAssertFalse(NightlyUpdates.applyServerChannel("nightly", defaults: defaults), "the server's channel no longer moves it")
+    XCTAssertEqual(DewSettings.setting("nightly-updates")?.get(env), "false")
+    XCTAssertFalse(DewSettings.syncs("nightly-updates"), "this Mac's own")
+  }
+
   func testChoicesAndText() throws {
     let (env, context) = environment()
     XCTAssertEqual(try DewSettings.set("theme", to: "Dark", env: env), "dark")

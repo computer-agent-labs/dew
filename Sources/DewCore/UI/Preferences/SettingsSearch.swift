@@ -55,6 +55,8 @@ public enum SettingsSearch {
     "page-previews": Extra(group: "Basics", subtitle: "Rest the pointer on a page in the sidebar to see it.", keywords: "hover preview thumbnail"),
     "suggestions": Extra(group: "Basics", subtitle: "Dew suggests a change when you repeat something."),
     "usage-stats": Extra(group: "Basics", subtitle: "Tells the Dew team which features you use. Never your pages, sites or typing."),
+    "nightly-updates": Extra(group: "Basics", subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.",
+                             keywords: "beta update channel"),
     "search-engine": Extra(group: "Search", subtitle: "Where Lazy Search sends a search.", keywords: "google duckduckgo bing kagi default"),
     "blur-behind-search": Extra(group: "Search", subtitle: "Softens the page behind it, so you can focus on the search."),
     "theme": Extra(group: "Look", keywords: "appearance colours colors light dark mode night personal"),
@@ -72,6 +74,7 @@ public enum SettingsSearch {
     // Websites
     "notifications": Extra(group: "Across all websites", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
                            keywords: "alerts"),
+    "fit-wide-pages": Extra(group: "Across all websites", keywords: "zoom shrink narrow window"),
     "third-party-cookies": Extra(group: "Across all websites", subtitle: "Some sites need them, like Microsoft Teams.",
                                  keywords: "privacy tracking"),
     // Shortcuts
@@ -104,8 +107,6 @@ public enum SettingsSearch {
   /// Rows with no `dew settings` key, tagged `preferences.find.<id>`, in page order per tab.
   static let rows: [SettingsSearchEntry] = [
     SettingsSearchEntry(anchor: "preferences.find.default-browser", label: "Default browser", tab: .general, group: "Basics"),
-    SettingsSearchEntry(anchor: "preferences.find.nightly-updates", label: "Nightly updates", tab: .general, group: "Basics",
-                        subtitle: "Get new versions every 3 hours, before everyone else. They may have more bugs.", keywords: "beta update channel"),
     SettingsSearchEntry(anchor: "preferences.find.site-search", label: "Site Search", tab: .general, group: "Search",
                         subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.", keywords: "keywords shortcuts",
                         opens: .siteSearch),
@@ -153,8 +154,6 @@ public enum SettingsSearch {
                         group: "Links from other apps", keywords: "mini window"),
     SettingsSearchEntry(anchor: "preferences.waypoints", label: "Waypoints", tab: .pagesAndLinks, group: "Links from other apps",
                         subtitle: "Send matching links from other apps to the workspace you pick.", keywords: "rules open links in workspace"),
-    SettingsSearchEntry(anchor: "preferences.find.page-width-fit", label: "Fit pages that are slightly too wide",
-                        tab: .websiteSettings(.settings), group: "Across all websites", keywords: "zoom shrink narrow window"),
     SettingsSearchEntry(anchor: "preferences.find.ad-blocker", label: "Ad blocker", tab: .websiteSettings(.settings), group: "Across all websites",
                         subtitle: "Blocks ads and trackers. Turn it off for one site from its popup.", keywords: "ublock adblock trackers privacy"),
     SettingsSearchEntry(anchor: "preferences.find.website-data", label: "Website data", tab: .websiteSettings(.settings), group: "Each website",

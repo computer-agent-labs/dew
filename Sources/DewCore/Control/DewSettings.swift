@@ -123,6 +123,7 @@ public enum DewSettings {
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
     .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
+    nightlyUpdates,
     .bool("locked-pages-first", section: "General", title: "Keep locked pages first (with Classic sidebar on)", .orderedLockedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
                get: { $0.context.downloadsFolder?.path ?? "ask" },
@@ -143,6 +144,9 @@ public enum DewSettings {
     // Without it, "Show a link's address when I hover" finds only its command, which the person runs.
     .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
+    // Here so Dew Agent's Help can find and change it.
+    .bool("fit-wide-pages", section: "Websites", title: "Fit pages that are slightly too wide", .automaticPageWidthFit,
+          keywords: "zoom shrink narrow window width sideways horizontal scroll wide"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
     .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
           keywords: "fedcm one tap google sign in with"),
@@ -204,6 +208,26 @@ public enum DewSettings {
     tidyInstructions,
   ] + aiSwitches
 
+  /// Settings › General › Basics › "Nightly updates" (`NightlyUpdates`): the beta feed instead of the stable one. Only
+  /// in a copy that carries a beta feed (`CommandContext.nightlyUpdatesDefaults`; hidden elsewhere: `isHidden`). Set as
+  /// the Settings row sets it (`NightlyUpdates.set`): the person's own choice, so the server's channel stops moving this
+  /// Mac, and `didChange` tells the updater and an open Settings page. Here so Dew Agent can change the update channel
+  /// when asked.
+  static var nightlyUpdates: DewSetting {
+    DewSetting("nightly-updates", section: "General", title: "Nightly updates", kind: .bool,
+               keywords: "channel nightly beta stable early earlier sooner ahead",
+               get: { env in env.context.nightlyUpdatesDefaults.map { String(NightlyUpdates.isOn(defaults: $0)) } ?? "false" },
+               set: { env, value in
+                 guard let defaults = env.context.nightlyUpdatesDefaults else {
+                   throw DewSettingError.unavailable(key: "nightly-updates", reason: nightlyUnavailable)
+                 }
+                 NightlyUpdates.set(value == "true", defaults: defaults)
+               })
+  }
+
+  /// Why Nightly updates can't change in a copy without a beta feed (a local or test build).
+  static let nightlyUnavailable = "this copy of Dew doesn't update itself."
+
   /// Settings › AI › Tidy pages › "How Tidy sorts" (`DewAgentSettings.tidyInstructions`): text, cleaned
   /// (`AISettingsSheets.Tidy.clean`), at most `AISettingsSheets.Tidy.maximumLength` characters; empty clears it.
   static var tidyInstructions: DewSetting {
@@ -263,17 +287,18 @@ public enum DewSettings {
     case showOnly = "show-only"
   }
 
-  /// The settings Dew Agent may change with a card: General's look and behaviour, Websites' previews and peeks, whether links
-  /// from other apps preview in the mini-window first (not a security switch), the search
-  /// engine, the translation language, Shortcuts' mapping, conflicts and modifiers, and Advanced's
-  /// performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
+  /// The settings Dew Agent may change with a card: General's look and behaviour, Nightly updates (both feeds are Dew's
+  /// own signed builds), Websites' previews, peeks and fitting wide pages, whether links from other apps preview in
+  /// the mini-window first (not a security switch), the search engine, the translation language, Shortcuts' mapping,
+  /// conflicts and modifiers, and
+  /// Advanced's performance switches. Never cookies, notifications from pages, AI's switches, agents' access (`command-line`),
   /// sync or anything else a page's injected text would want changed.
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
     "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips",
-    "locked-pages-first", "downloads-folder",
-    "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview",
+    "locked-pages-first", "downloads-folder", "nightly-updates",
+    "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview", "fit-wide-pages",
     "search-engine", "translation-language",
     "shortcut-mapping", "single-key-shortcuts", "shortcut-conflicts", "override-modifier",
     "unload-unused-pages", "fade-unloaded-icons", "high-refresh-rate", "hardware-video-on-youtube",
@@ -281,6 +306,46 @@ public enum DewSettings {
   ]
 
   public static func helpAccess(_ key: String) -> HelpAccess { helpCardKeys.contains(key) ? .card : .showOnly }
+
+  /// The Settings window's rows with no setting here, so neither Dew Agent nor `dew settings` can change them, and why, by
+  /// their anchor in Settings' search (`SettingsSearch.entries`). A row added to Settings is a setting here or on this
+  /// list (a unit test checks it): Dew Agent must not miss a switch because nobody added it.
+  public static let notInCatalogue: [String: String] = [
+    // Done another way.
+    "preferences.find.default-browser": "macOS asks the person; the Set as default browser command asks it",
+    "preferences.find.buttons": "Dew Agent's buttons tool changes them",
+    // Lists and pictures, not a switch or a choice: each its own decision.
+    "preferences.find.site-search": "a list of the person's keywords, on its own page",
+    "preferences.waypoints": "a list of rules, on its own page",
+    "preferences.find.never-translate": "a list the translator's Don't show for… adds to",
+    "preferences.find.app-icon": "not yet: a choice of pictures kept by the app, waiting for a decision",
+    // Privacy and security: which apps skip the mini-window, what blocks trackers, what websites keep.
+    "preferences.find.apps-without-asking": "which apps' links skip the mini-window is the person's, from the link's own prompt",
+    "preferences.find.ad-blocker": "blocking ads and trackers is the person's: a page's text would want it off",
+    "preferences.find.website-data": "it deletes websites' cookies and storage",
+    // Dew Agent's own permissions and what other agents may do: only the person grants them.
+    "preferences.find.auto-mode": "Dew Agent's own permissions",
+    "preferences.find.auto-sites": "Dew Agent's own permissions",
+    "preferences.find.auto-sign-ins": "Dew Agent's own permissions",
+    "preferences.find.coordinate-agents": "Dew Agent's own permissions",
+    "preferences.find.dew-agent-folders": "Dew Agent's own permissions",
+    "preferences.find.ai-files": "AI's switches are the person's, as every ai- setting",
+    "preferences.find.ai-agents": "AI's switches are the person's, as every ai- setting",
+    "preferences.find.dew-command": "what other agents may do in Dew is the person's",
+    "preferences.find.mcp-server": "what other agents may do in Dew is the person's",
+    "preferences.find.agent-access": "what other agents may do in Dew is the person's",
+    // Hindsight keeps what the person read: privacy.
+    "preferences.find.hindsight": "Hindsight keeps what the person read: the person's",
+    "preferences.find.hindsight-keep": "Hindsight keeps what the person read, and a shorter time deletes some",
+    "preferences.find.hindsight-export": "it writes what the person read to files",
+    "preferences.find.hindsight-skips": "Hindsight keeps what the person read: the person's",
+    // Passwords and the account.
+    "preferences.find.password-manager": "passwords are the person's",
+    "preferences.find.sign-in": "the account is the person's",
+    "preferences.find.import-sigmaos": "the account is the person's",
+    "preferences.find.restore-version": "it replaces the sidebar and Shelves",
+    "preferences.find.delete-account": "the account is the person's",
+  ]
 
   /// Whether a card may set `key` to `value` (already checked: `check`). Two take only safe values from a card: the
   /// search engine only a built-in one (a custom address template, which a page's text could plant, is the person's),
@@ -334,16 +399,19 @@ public enum DewSettings {
   /// (`CommandContext.themeLockedByIncognito`).
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
     if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
+    if key == "nightly-updates", env.context.nightlyUpdatesDefaults == nil { return nightlyUnavailable }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
   }
 
   /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
-  /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`). Not in Settings or Lazy Search,
-  /// and `dew settings set` refuses it.
+  /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`), and Nightly updates in a copy
+  /// without a beta feed (`CommandContext.nightlyUpdatesDefaults`). Not in Settings or Lazy Search, `dew settings set`
+  /// refuses it, and so does Dew Agent before any card.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
     (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
       || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
+      || (key == "nightly-updates" && env.context.nightlyUpdatesDefaults == nil)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {

@@ -52,6 +52,8 @@ public final class PreviewCommandContext: CommandContext {
   /// An engine with FedCM (tests turn it on): Websites › "Sign-in prompts" exists.
   public var signInPromptsAvailable = false
   public var showsSignInPrompts: Bool { signInPromptsAvailable }
+  /// Nightly updates' store: none (a copy without a beta feed) unless a test gives one.
+  public var nightlyUpdatesDefaults: UserDefaults?
   public var activePageRunsWithoutDew = false
   public var activePageIsChromium = true
   public var developerActions: [DeveloperAction] = []

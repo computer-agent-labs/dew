@@ -71,6 +71,13 @@ extension UISuites {
           E2EViewFrames.frame("preferences.search.result.settings.shortcut-mapping", in: w) != nil
         }
         await still("2-typing-shortcut/\(look)")
+        // "fit": Fit pages that are slightly too wide, with its switch.
+        for _ in 0..<8 { await E2EInput.press(.delete, in: w) }
+        await E2EInput.type("fit", in: w)
+        try await ctx.waitUntil("Fit pages that are slightly too wide is listed", timeout: 3) {
+          E2EViewFrames.frame("preferences.search.result.settings.fit-wide-pages", in: w) != nil
+        }
+        await still("2b-typing-fit/\(look)")
 
         // Esc with text clears it; Settings stays.
         await E2EInput.press(.escape, in: w)

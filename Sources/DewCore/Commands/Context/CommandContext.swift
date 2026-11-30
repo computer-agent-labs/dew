@@ -270,6 +270,9 @@ public protocol CommandContext: AnyObject {
   /// Websites › "Sign-in prompts" exists: the engine has FedCM (Chromium patch 0055, `BrowserEngine.supportsSignInPrompts`;
   /// default below: no).
   var showsSignInPrompts: Bool { get }
+  /// Where General › "Nightly updates" is kept (`NightlyUpdates`), nil in a copy without a beta feed, where the switch
+  /// doesn't exist (default below: the Mac's settings when this build carries one).
+  var nightlyUpdatesDefaults: UserDefaults? { get }
   var developerMode: Bool { get }
   var activePageRunsWithoutDew: Bool { get }
   var activePageIsChromium: Bool { get }
@@ -541,6 +544,7 @@ public extension CommandContext {
 
   var themeLockedByIncognito: Bool { false }
   var showsClassicSidebar: Bool { true }
+  var nightlyUpdatesDefaults: UserDefaults? { NightlyUpdates.isAvailable() ? .standard : nil }
 }
 
 /// Developer mode (`DeveloperMode`): QA tools in the Developer menu and the command bar's Developer section. The app

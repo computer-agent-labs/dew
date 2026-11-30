@@ -274,10 +274,7 @@ final class PreferencesView: NSView {
   /// What the text finds among this build's tabs, grouped by tab in the tabs' order: the held row is the top one on
   /// screen, and ↓ goes down the page.
   private var searchResults: [SettingsSearchEntry] {
-    // Fit pages that are slightly too wide isn't on this app's Websites page yet (main's af103bb56 is pending here).
-    let entries = SettingsSearch.entries(available: isAvailable).filter {
-      SettingsSearch.shownNow($0, env: env) && $0.anchor != "preferences.find.page-width-fit"
-    }
+    let entries = SettingsSearch.entries(available: isAvailable).filter { SettingsSearch.shownNow($0, env: env) }
     let found = SettingsSearch.search(search.text, in: entries)
     let order = PreferencesCategory.allCases
     return found.enumerated().sorted { a, b in

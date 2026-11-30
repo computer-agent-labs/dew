@@ -234,7 +234,7 @@ extension Commands {
       // Off while a popup or Peek is open: its mapping has no zoom, and the active page is the one under it.
       CommandDefinition(.zoomIn, row: { env in
         CommandRow(title: "Zoom in", icon: .symbol("plus.magnifyingglass"), disabled: Commands.noPageToZoom(env), category: .webNavigation,
-                   keywords: "bigger larger magnify page", priority: .low)
+                   keywords: "bigger larger magnify page text small tiny", priority: .low)
       }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .zoomIn) } },
 
       CommandDefinition(.zoomOut, row: { env in
