@@ -319,6 +319,9 @@ NS_SWIFT_UI_ACTOR
 - (void)routeDevToolsSession:(NSString*)sessionID handler:(void (^_Nullable)(NSData* message))handler;
 
 - (void)showDevTools;
+/// Chrome's own ⌥⌘J command (`IDC_DEV_TOOLS_CONSOLE`), run for this page: DevTools opens on its Console; an open one
+/// comes forward on the panel it's on, as in Chrome.
+- (void)showDevToolsConsole;
 - (void)printPage;
 - (void)viewSource;
 - (void)togglePictureInPicture;

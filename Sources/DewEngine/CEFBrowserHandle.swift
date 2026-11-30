@@ -439,6 +439,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   }
 
   func showDevTools() { core.showDevTools() }
+  func showDevToolsConsole() { core.showDevToolsConsole() }
 
   /// Developer mode: on for the page's site of now (the app's registrable domain), off with nil; the page reloads.
   var runsWithoutDewPressed: Bool { core.runsWithoutDewSite != nil || noDewPressedOn }

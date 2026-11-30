@@ -417,6 +417,22 @@ final class ShortcutStoreTests: XCTestCase {
     }
   }
 
+  /// Chrome's ⌥⌘J opens DevTools on its Console for the page you're on, in both styles, next to ⌥⌘I's inspector. The
+  /// page's own ⌥⌘J can't: the engine blocks Chrome's commands, so it was a key nothing answered.
+  func testCommandOptionJShowsTheConsoleOfThePageYoureOn() throws {
+    for mode in [ShortcutMappingMode.modern, .classic] {
+      var settings = CommandSettings()
+      settings.shortcutMappingMode = mode
+      let context = PreviewCommandContext.sample()
+      let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence(settings))
+      XCTAssertEqual(env.shortcuts.shortcuts(for: .showConsoleMain), [Shortcut("j", [.command, .option])], "\(mode)")
+      XCTAssertEqual(env.shortcuts.commands(sharing: Shortcut("j", [.command, .option]), with: .showConsoleMain), [], "\(mode)")
+      let page = try XCTUnwrap(context.primaryTabID)
+      env.run(.showConsoleMain)
+      XCTAssertEqual(context.log.last, "showDevToolsConsole(\(page))", "\(mode)")
+    }
+  }
+
   /// Search from anywhere is ⌥⌘N, an ordinary command inside Dew in both styles (its keys, its clashes), and New Window
   /// is ⌘N in both. Its switch only says whether other apps' ⌥⌘N is Dew's.
   func testSearchFromAnywhereIsAnOrdinaryCommandInsideDew() {

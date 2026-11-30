@@ -925,6 +925,9 @@ public struct PageCapabilities: Sendable, Equatable {
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int
 
   func showDevTools()
+  /// Chrome's ⌥⌘J: DevTools opens on its Console panel; an open one comes forward on the panel it's on (Chrome picks the
+  /// panel only when DevTools opens).
+  func showDevToolsConsole()
   /// Developer mode (`DeveloperMode`): on, the page reloads with none of Dew's page scripts, observers, passkey stand-ins
   /// or field scripts in any frame (no `window.dew` either), until it closes or a main-frame navigation goes to another
   /// site; off, it reloads with them. `state.runsWithoutDew` follows. Engines without Dew's page scripts do nothing.

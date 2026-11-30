@@ -130,6 +130,7 @@ public enum DefaultShortcuts {
   public static let underlyingPairs: [(CommandID, Shortcut)] = {
     var pairs: [(CommandID, Shortcut)] = [
       (.showInspectorMain, Shortcut("i", [.command, .option])),
+      (.showConsoleMain, Shortcut("j", [.command, .option])),
 
       (.lazySearch, Shortcut(.space)),
       (.lazySearchInSide, Shortcut(.space, .shift)),
@@ -262,6 +263,7 @@ public enum DefaultShortcuts {
   public static let classicStylePairs: [(CommandID, Shortcut)] = {
     var pairs: [(CommandID, Shortcut)] = [
       (.showInspectorMain, Shortcut("i", [.command, .option])),
+      (.showConsoleMain, Shortcut("j", [.command, .option])),
 
       (.lazySearch, Shortcut(.space)),
       (.lazySearchInSide, Shortcut(.space, .shift)),

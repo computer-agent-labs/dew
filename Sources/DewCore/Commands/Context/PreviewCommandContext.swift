@@ -249,6 +249,7 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func togglePictureInPicture(_ tabID: UUID) { record("togglePictureInPicture(\(tabID))") }
   public func showDevTools(_ tabID: UUID) { record("showDevTools(\(tabID))") }
+  public func showDevToolsConsole(_ tabID: UUID) { record("showDevToolsConsole(\(tabID))") }
   public func startAgentPick(_ tabID: UUID) { record("startAgentPick(\(tabID))") }
   public func printPage(_ tabID: UUID) { record("printPage(\(tabID))") }
   public func runPageFocusScript(_ tabID: UUID, script: String, mainFrameOnly: Bool) {

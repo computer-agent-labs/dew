@@ -457,6 +457,51 @@ extension UISuites {
       }
     }
 
+    // Found: ⌥⌘J did nothing (the page's own ⌥⌘J is Chrome's command, which the engine blocks). Show
+    // console opens DevTools on its Console; an open one (⌥⌘I's, on Elements) comes forward in the same window, on its
+    // panel, as in Chrome (Chromium picks the panel only when DevTools opens). The captures show the panel each time.
+    s.test("windows: Show console (⌥⌘J) opens DevTools for the page you're on, on its Console", timeout: 90,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "commands")
+      let a = try await ctx.workspace(d, "Console", tree: [("page", [])], urls: [try ctx.fixture("/tab", ["n": "75"])])
+      await d.e2eSelectWorkspace(id: a.ws)
+      try await ctx.clickRow(d, w, a["page"])
+      _ = try await ctx.readyBrowser(d, w, a["page"])
+      ctx.expect(env.shortcuts.shortcuts(for: .showConsoleMain).contains(Shortcut("j", [.command, .option])), "⌥⌘J is Show console")
+      let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+      @MainActor func devToolsWindows() -> [NSWindow] {
+        NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+      }
+      @MainActor func opens(_ command: CommandID, _ what: String) async throws -> NSWindow {
+        env.run(command)
+        try await ctx.waitUntil(what, timeout: 10, poll: 0.1) { devToolsWindows().count == 1 }
+        let window = devToolsWindows()[0]
+        ctx.onCleanup { if window.isVisible { window.close() } }
+        await ctx.sleep(2)   // its front end loads and shows its panel
+        return window
+      }
+
+      // Open on ⌥⌘I's panel (Elements on a fresh profile), then ⌥⌘J: the same window comes forward, no second one.
+      let inspector = try await opens(.showInspectorMain, "⌥⌘I opens DevTools")
+      try await ctx.env.ensureForeground(inspector)
+      ctx.capture(inspector, "devtools-1-inspector")
+      try await ctx.env.ensureForeground(w)
+      env.run(.showConsoleMain)
+      await ctx.sleep(1.5)
+      ctx.expect(devToolsWindows().count == 1 && inspector.isVisible, "⌥⌘J brings the open DevTools forward, no second window")
+      try await ctx.env.ensureForeground(inspector)   // a window behind doesn't repaint: the capture shows what it shows now
+      await ctx.sleep(1)
+      ctx.capture(inspector, "devtools-2-open-window-after-cmd-opt-j")
+
+      // Closed, ⌥⌘J opens it on Console, though DevTools last showed Elements (it reopens on its last panel otherwise).
+      inspector.close()
+      try await ctx.waitUntil("DevTools closes", timeout: 5, poll: 0.1) { devToolsWindows().isEmpty }
+      let console = try await opens(.showConsoleMain, "⌥⌘J opens DevTools")
+      ctx.capture(console, "devtools-3-console-opened")
+    }
+
     // Found: File › Close Window clicked with DevTools or a page's full-screen video in front closed the browser
     // window behind it (⇧⌘W there already closed the window in front). Two browser windows, as above.
     s.test("windows: Close Window from the menu in DevTools or a page's full-screen video window closes that window and leaves the browser windows",

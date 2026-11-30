@@ -417,6 +417,7 @@ extension AppState: CommandContext {
   // A link's mini-window page belongs to no workspace: the runtime still has it.
   func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
   func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
+  func showDevToolsConsole(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevToolsConsole() }
   func startAgentPick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: false, in: self)

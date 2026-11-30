@@ -56,6 +56,15 @@ extension Commands {
         inv.context.showDevTools(tabID)
       },
 
+      // Chrome's ⌥⌘J: DevTools with its Console panel in front.
+      CommandDefinition(.showConsoleMain, row: { env in
+        CommandRow(title: "Show console", icon: .symbol("terminal"), disabled: env.context.primaryTabID == nil, category: .advanced,
+                   keywords: "developer tools devtools javascript log errors inspector", priority: .low)
+      }) { inv in
+        guard let tabID = inv.tabID(.activeTab) else { return }
+        inv.context.showDevToolsConsole(tabID)
+      },
+
       // Picking mode over the page: what the person points at goes to their agent (`dew picked`). No
       // default shortcut: ⇧⌘C is popular web apps' (Figma, Slack, Gmail, Docs), and Chrome's
       // inspect-element key on the Mac, ⌥⌘C, would read as DevTools'. One can be set in Settings › Shortcuts.

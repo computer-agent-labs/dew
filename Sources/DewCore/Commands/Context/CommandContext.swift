@@ -138,6 +138,8 @@ public protocol CommandContext: AnyObject {
   func setAudioMuted(_ tabID: UUID, muted: Bool)
   func togglePictureInPicture(_ tabID: UUID)
   func showDevTools(_ tabID: UUID)
+  /// Chrome's ⌥⌘J: DevTools opens on its Console (an open one comes forward as it is, as in Chrome).
+  func showDevToolsConsole(_ tabID: UUID)
   /// "Send to agent": picking mode over the page.
   func startAgentPick(_ tabID: UUID)
   func printPage(_ tabID: UUID)

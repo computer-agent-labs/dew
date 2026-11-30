@@ -30,6 +30,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 
+#include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
 #include "include/wrapper/cef_helpers.h"
 
@@ -7979,6 +7980,15 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
   CefWindowInfo info;
   CefBrowserSettings settings;
   _cefBrowser->GetHost()->ShowDevTools(info, nullptr, settings, CefPoint());
+}
+
+// Chrome's ⌥⌘J. CEF's ShowDevTools has no panel to pick, so Chrome's own command opens DevTools on its Console (the
+// popup still goes through OnBeforeDevToolsPopup, so it's the same window as ShowDevTools'). An open one only comes
+// forward, on the panel it's on: Chromium picks the panel when DevTools opens (`DevToolsWindow::DoAction` does nothing
+// for kShowConsolePanel), in Chrome too. Run with Chrome commands allowed: the page's own ⌥⌘J never runs it
+// (`Client::OnChromeCommand`).
+- (void)showDevToolsConsole {
+  [self runChromeCommand:IDC_DEV_TOOLS_CONSOLE];
 }
 
 - (void)runChromeCommand:(int)command {
