@@ -142,7 +142,7 @@ public enum DewAgentGuide {
       ? " A page asking for a permission (the camera, notifications, the location) isn't stopped: the command that made it ask (when it's up by the time it returns, or by `--settled`), and the next ones on that page, say what it wants. Only the person allows one: `dew dialog ask --tab <page>` puts it to them and waits for their answer, `dew dialog deny --tab <page>` turns it down (the page that asks, so you never answer someone else's)."
       : ""
     let sessions = features.sessions
-      ? "\n- `dew session` keeps your pages in a workspace of their own, apart from the person's (`dew session --help`)."
+      ? "\n- `dew session start \"<task>\"` gives your work a chat of its own in Dew's Agents, apart from the person's pages: your pages open in its folder, `dew say` posts updates there and `dew replies` reads what the person writes back. Your next commands go to it (`dew session --help`)."
       : ""
     let reference = catalogue.commands.filter(\.isTool).map { "- `dew \($0.usage)`: \($0.summary)" }.joined(separator: "\n")
     let personOnly = catalogue.commands.flatMap { command in command.personOnly.map { "`\(command.name) \($0)`" } }

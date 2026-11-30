@@ -238,9 +238,7 @@ public enum Modal: Equatable {
   case preferencesList
   case lazySearch(LazySearchRequest)
   case workspaceMoveView(ModalTarget)
-  case workspaceInvite(workspaceID: UUID)
   case modalAlert(ModalContent, large: Bool)
-  case downloadingUpdateModal(build: String)
   case changePreferredColorScheme
   case changeNotificationSetting
   case autoSyncPreferences
@@ -250,12 +248,9 @@ public enum Modal: Equatable {
   case chooseDefaultPasswordManager(source: ActionOrigin)
   case help
   case popup(tabID: UUID)
-  case openOtherApp(tabID: UUID?, url: URL, appName: String)
   case spinner(SpinnerReason)
   case changeSearchEngine
   case editCustomSearchEngine
-  case planUpdated(plan: String)
-  case proFallbackModal
   case clearTabs
   case viewCredentials(host: String, username: String?, action: CredentialsAction)
   case savePassword(host: String, username: String, password: String, editing: Bool)
@@ -309,27 +304,23 @@ public enum Modal: Equatable {
     switch (lhs, rhs) {
     case (.preferencesList, .preferencesList), (.changePreferredColorScheme, .changePreferredColorScheme),
          (.changeNotificationSetting, .changeNotificationSetting), (.autoSyncPreferences, .autoSyncPreferences), (.help, .help),
-         (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine), (.proFallbackModal, .proFallbackModal),
+         (.changeSearchEngine, .changeSearchEngine), (.editCustomSearchEngine, .editCustomSearchEngine),
          (.clearTabs, .clearTabs), (.addNewCreditCard, .addNewCreditCard), (.extensionLauncher, .extensionLauncher), (.profileView, .profileView),
          (.askForName, .askForName), (.quitting, .quitting), (.archivedWorkspaces, .archivedWorkspaces), (.shelves, .shelves),
          (.workspaceOverview, .workspaceOverview), (.signIn, .signIn), (.appletPicker, .appletPicker), (.organizeQuick, .organizeQuick):
       return true
     case let (.lazySearch(a), .lazySearch(b)): return a == b
     case let (.workspaceMoveView(a), .workspaceMoveView(b)): return a == b
-    case let (.workspaceInvite(a), .workspaceInvite(b)): return a == b
     case let (.moveLinkRules(a), .moveLinkRules(b)): return a == b
     case let (.report(a), .report(b)): return a == b
     case let (.shelfPicker(a), .shelfPicker(b)): return a == b
     case let (.reports(a), .reports(b)): return a == b
     case let (.modalAlert(a, al), .modalAlert(b, bl)): return a == b && al == bl
-    case let (.downloadingUpdateModal(a), .downloadingUpdateModal(b)): return a == b
     case let (.syncBrowserView(a), .syncBrowserView(b)): return a == b
     case let (.importView(a), .importView(b)): return a == b
     case let (.chooseDefaultAdBlocker(a), .chooseDefaultAdBlocker(b)), let (.chooseDefaultPasswordManager(a), .chooseDefaultPasswordManager(b)): return a == b
     case let (.popup(a), .popup(b)): return a == b
-    case let (.openOtherApp(a1, a2, a3), .openOtherApp(b1, b2, b3)): return a1 == b1 && a2 == b2 && a3 == b3
     case let (.spinner(a), .spinner(b)): return a == b
-    case let (.planUpdated(a), .planUpdated(b)): return a == b
     case let (.viewCredentials(a1, a2, a3), .viewCredentials(b1, b2, b3)): return a1 == b1 && a2 == b2 && a3 == b3
     case let (.savePassword(a1, a2, _, a4), .savePassword(b1, b2, _, b4)): return a1 == b1 && a2 == b2 && a4 == b4
     case let (.viewCardCredentials(a), .viewCardCredentials(b)): return a == b
@@ -356,11 +347,9 @@ public enum Modal: Equatable {
     case .preferencesList: return "Preferences List"
     case .lazySearch: return "Lazy search"
     case .workspaceMoveView: return "Workspace move"
-    case .workspaceInvite: return "Workspace invite"
     case .moveLinkRules: return "Move link rules"
     case .organizeQuick: return "Organize \(Workspace.quickTitle)"
     case .modalAlert: return "Modal alert"
-    case .downloadingUpdateModal: return "Downloading update"
     case .changePreferredColorScheme: return "Change preferred color scheme"
     case .changeNotificationSetting: return "Notification settings"
     case .autoSyncPreferences: return "Auto-sync preferences"
@@ -370,12 +359,9 @@ public enum Modal: Equatable {
     case .chooseDefaultPasswordManager: return "Choose default password manager"
     case .help: return "Help"
     case .popup: return "Popup"
-    case .openOtherApp: return "Open other app"
     case .spinner: return "Spinner"
     case .changeSearchEngine: return "Search engine"
     case .editCustomSearchEngine: return "Edit custom search engine"
-    case .planUpdated: return "Plan updated"
-    case .proFallbackModal: return "Pro fallback"
     case .clearTabs: return "Clear tabs"
     case .viewCredentials: return "View credentials"
     case .savePassword: return "Save password to keychain"
@@ -420,7 +406,7 @@ public enum Modal: Equatable {
     case .lazySearch(let request): return request.tabID == tabID
     // The shelf picker for the mini-window's page (`b` pressed again there), as Tag page's picker showed.
     case .shelfPicker(let request): return request.tabID == tabID
-    case .popup, .openOtherApp, .viewCredentials, .savePassword, .saveCardDetails, .saveAddress, .sensitiveOperation, .extensionPopup,
+    case .popup, .viewCredentials, .savePassword, .saveCardDetails, .saveAddress, .sensitiveOperation, .extensionPopup,
          .extensionLauncher, .displayCapturePermissionPrompt, .quitting, .installExtensionPrompt, .extensionPermissionsPrompt,
          .extensionRequestPrompt, .spinner:
       return true

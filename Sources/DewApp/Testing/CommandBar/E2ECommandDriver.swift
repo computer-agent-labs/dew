@@ -41,8 +41,6 @@ final class E2ECommandDriver: E2ECommandDriving {
     return String(description.prefix { $0 != "(" })
   }
 
-  var e2eLastExecutedCommandID: String? { system?.env.lastExecutedCommandID?.rawValue }
-
   func e2eSeedHistory(count: Int) async {
     guard let env = system?.env else { return }
     let words = ["swift", "concurrency", "github", "pull", "request", "design", "system", "notion", "roadmap", "figma", "linear", "issue",

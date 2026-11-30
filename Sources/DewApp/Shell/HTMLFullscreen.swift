@@ -60,11 +60,6 @@ extension AppState {
     controller.present()
   }
 
-  /// Every page of this window leaves HTML fullscreen (a cloud session swaps the pages).
-  func exitHTMLFullscreen() {
-    for tab in htmlFullscreenTabs + engineFullscreenTabs where tab.liveState.isFullscreen { runtime.browser(for: tab)?.exitFullscreen() }
-  }
-
   /// The browser window is closing (its views stop updating): the pages leave fullscreen and their windows close at
   /// once, without animating out of full screen (AppKit can ignore that toggle while the browser window closes). A
   /// page in the engine's own window leaves it the engine's way.

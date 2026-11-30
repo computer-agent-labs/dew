@@ -527,10 +527,6 @@ extension DewCommands {
   /// on Dew's own controls (Tab, Space, Return, Esc, the arrows) while they have the keyboard and the window shows a
   /// hidden area: with keyboard navigation those reach the Agents panel's cards, Stop, Start and its menus.
   func requireKeysNotInHidden(_ window: NSWindow, _ verb: String, key: Shortcut? = nil) throws {
-    if HiddenFromAgents.cardHasKeys(in: window) {
-      throw Failure(HiddenFromAgents.refusal("dew ui can't \(verb) now: an agent's permission card has the keyboard, and Return would answer it"),
-                    code: HiddenFromAgents.code)
-    }
     if let responder = window.firstResponder as? NSView, HiddenFromAgents.covers(responder) {
       throw Failure(HiddenFromAgents.refusal("dew ui can't \(verb) there: the keyboard is in that page"), code: HiddenFromAgents.code)
     }

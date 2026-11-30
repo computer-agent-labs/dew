@@ -211,7 +211,7 @@ final class PasswordManager: NSView {
   private let headerFill = StillLayer()
   /// The view holding `headerFill`, stacked under the header (a raw sublayer of the card's own layer can be restacked over
   /// it by AppKit).
-  private let headerBack = PasswordsFlipped()
+  private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "")
   private var rows: [CredentialRow] = []
   /// The logins `rows` were drawn from (before the search).
@@ -1393,6 +1393,12 @@ final class PasswordGeneratorView: NSView {
 }
 
 /// A view whose frames run top-down.
-final class PasswordsFlipped: NSView {
+class PasswordsFlipped: NSView {
   override var isFlipped: Bool { true }
+}
+
+/// The fill behind a list's header ("Saved credentials", "Saved addresses", "Saved cards"): it spans the list and sits
+/// above it, so it takes no clicks, and a press on a row reaches the row.
+final class PasswordsHeaderBack: PasswordsFlipped {
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

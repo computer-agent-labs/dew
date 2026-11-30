@@ -54,6 +54,9 @@ final class HTTPAuthModal: SizedModal {
   init(app: AppState, request: any HTTPAuthRequest, onDismiss: @escaping () -> Void) {
     username = ModalField(app: app, placeholder: "username")
     password = ModalField(app: app, placeholder: "password", secure: true)
+    // A site's own sign-in: macOS's AutoFill may offer its saved logins (`NativeFieldAutoFill` types the rest as none).
+    username.field.contentType = .username
+    password.field.contentType = .password
     let fields = VerticalStack([username, password], spacing: 5)
     var respond: (Bool) -> Void = { _ in }
     card = PromptCard(app: app, title: "Sign in", icon: "lock.fill", text: SiteName.origin(of: request.origin) ?? request.realm,

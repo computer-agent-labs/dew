@@ -1095,6 +1095,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page drag's rows at most once a display frame; the drop's at once (UISidebarDragFrameTests.swift)
       addDragFrameTests(s)
 
+      // MARK: A page dropped where it shows as a subpage becomes one (UISidebarSubpageDropTests.swift)
+      addSubpageDropTests(s)
+
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
       // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
@@ -1340,6 +1343,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
+      addFloatingSidebarDockTests(s)
 
       // MARK: The sidebar on the right, the left one's mirror image (UIRightSidebarTests.swift)
       addRightSidebarTests(s)

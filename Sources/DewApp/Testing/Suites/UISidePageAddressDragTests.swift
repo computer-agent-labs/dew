@@ -297,9 +297,11 @@ extension UISuites {
       for (page, areaID) in [(sidePage, "topbar.side.titleArea"), (mainPage, "topbar.titleArea")] {
         try await reset(split: true)
         let area = try frame(areaID), title = try frame("topbar.title.\(page.id.uuidString)")
-        let room = area.maxX - title.maxX
+        // On whichever end has more room: a narrow side card's title area has more before the title than after it.
+        let after = area.maxX - title.maxX, before = title.minX - area.minX
+        let room = max(after, before)
         try ctx.require(room > 40, "room beside the \(page === sidePage ? "side" : "main") title", "\(area) vs \(title)")
-        let beside = NSPoint(x: title.maxX + room / 2, y: area.midY)
+        let beside = NSPoint(x: after >= before ? title.maxX + room / 2 : title.minX - room / 2, y: area.midY)
         since()
         let r = await drag(beside, [NSPoint(x: beside.x, y: beside.y - 60)], carrying: page)
         let which = page === sidePage ? "side" : "main"

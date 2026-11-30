@@ -7,7 +7,6 @@
 //                                      session (presets.mjs) as the records that Mac pushes (`recordsOf`); what the
 //                                      account had and the session hasn't becomes a tombstone (→ {seq, records, tabs})
 //   GET  /__mock/planted?email=E       {dump (the session planted last, or null), downloads (pulls that brought records)}
-//   GET  /__mock/presets               the preset names
 //   POST /__mock/hold-pushes           {email, ms}: this Mac's pushes are merged at once and answered `ms` later (0: at
 //                                      once again), as a slow network leaves a push on its way while the person goes on
 //   POST /__mock/versions              {email, at?, kind?}: a full version copy of the account's sidebar and Shelves now,
@@ -303,7 +302,6 @@ export function createSyncRoutes(ctx) {
         return version ? sendJSON(res, 200, {id: version.id}) : sendJSON(res, 400, {error: 'nothing to copy'});
       }
     }
-    if (path === '/__mock/presets' && m === 'GET') return sendJSON(res, 200, {presets: PRESETS});
     if (path === '/__mock/planted' && m === 'GET') {
       const user = state.users.get(String(r.q.get('email') || '').toLowerCase());
       if (!user) return sendJSON(res, 404, {error: 'no such user'});

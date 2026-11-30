@@ -1235,7 +1235,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let old = rows, oldStart = sideStart
     // A row kept on a folder's card whose ends changed (a page came or went next to it) draws its new part of the card.
     var keepsCells = update != .reload
-    defer { if keepsCells { refreshCards(from: old) } }
+    defer {
+      if keepsCells {
+        refreshCards(from: old)
+        refreshDepths()
+      }
+    }
     // The same rows in both sidebars still have some drawn their own way in each (labels, buttons): `.keep` sees to them.
     guard old.map(\.id) != newRows.map(\.id) || update == .keep else {
       rows = newRows
@@ -1298,7 +1303,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       plan(table, from: oldMain, to: newMain, animate: animate, smoothLockDrop: lockDropOnly),
       plan(sideTable, from: Array(old[oldStart...]), to: Array(newRows[newStart...]), animate: animate),
     ]
-    // When `.actions` flips between row 0 (no top padding) and below `.lockDropArea` (+roomBelow top padding), record
+    // When `.actions` flips between row 0 (no top padding) and below `.lockDropArea` (+actionsRoomBelow top padding), record
     // its old bottom edge (with any in-flight slide) so the hairline itself slides smoothly with the rows below it
     // instead of snapping by 6 pt on frame 0.
     let wasFirst = Self.isActions(old.first), isFirst = Self.isActions(newRows.first)
@@ -1547,6 +1552,22 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         ctx.duration = 0
         ctx.allowsImplicitAnimation = false
         table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+      }
+    }
+  }
+
+  /// A page's row kept by its id draws its page's depth as it is now. The depth comes with the row as its cell takes it
+  /// (`TabRow.show`), and a row kept in its place isn't given it again: a page made a subpage, or a page of its own, where
+  /// it is (⌥→ / ⌥←, the command bar, a drag sideways, or into the slot its row already showed) would keep drawing its
+  /// old depth, as if the change hadn't happened. Only rows with a view: one made later takes its row then.
+  private func refreshDepths() {
+    for (table, offset) in [(table, 0), (sideTable, sideStart)] {
+      guard let table else { continue }
+      table.enumerateAvailableRowViews { rowView, index in
+        let i = offset + index
+        guard i < rows.count, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
+              cell.rowID == rows[i].id, cell.pageRow?.drawsStaleDepth == true else { return }
+        configure(cell, for: rows[i], atTop: isListTop(index, in: table))
       }
     }
   }

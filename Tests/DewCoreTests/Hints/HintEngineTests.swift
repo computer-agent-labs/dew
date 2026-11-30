@@ -9,7 +9,7 @@ final class HintEngineTests: XCTestCase {
   struct Rig {
     var engine: HintEngine
     var now = Date(timeIntervalSince1970: 1_800_000_000)
-    var context = HintContext(stats: [.pagesInWorkspace: 30, .unlockedPagesInWorkspace: 30, .clearablePagesInWorkspace: 30,
+    var context = HintContext(stats: [.pagesInWorkspace: 30, .clearablePagesInWorkspace: 30,
                                       .workspaces: 1, .windowWidth: 1400],
                               flags: [.dewAgentOn, .askDewOn, .regularWorkspace, .globalSearchReady, .splitClosed,
                                       .sidebarFooterFree, .previewsOn, .agentQuestionWaiting, .activePageClearable],
@@ -796,7 +796,6 @@ final class HintEngineTests: XCTestCase {
   private func toured(nets: Bool = false, pacing: HintPacing = HintPacing(), askedDew: Bool = true) -> Rig {
     var rig = Rig(pacing: pacing, nets: nets)
     rig.context.stats[.pagesInWorkspace] = 8
-    rig.context.stats[.unlockedPagesInWorkspace] = 8
     rig.context.stats[.clearablePagesInWorkspace] = 8
     rig.send(.launched(ordinary: true))
     rig.send(.setupFinished(cohort: .fresh, tour: true))
@@ -1168,7 +1167,6 @@ final class HintEngineTests: XCTestCase {
   func testTheSafetyNetWaitsForAWorkspaceWorthIt() {
     var rig = toured(nets: true)
     rig.context.stats[.pagesInWorkspace] = 2
-    rig.context.stats[.unlockedPagesInWorkspace] = 2
     rig.context.stats[.clearablePagesInWorkspace] = 2
     rig.send(.signal(.searchedFromAnyApp), after: 5)
     rig.send(.signal(.sidebarCreateOpened), after: 5)

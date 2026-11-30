@@ -129,8 +129,6 @@ public struct WorkspaceRowState: Equatable, Sendable {
     suppressions.remove(suppression)
   }
 
-  public func isSuppressed(by suppression: Suppression) -> Bool { suppressions.contains(suppression) }
-
   // MARK: Phase
 
   /// After any change: the animation to start, if the row should now move the other way.

@@ -136,11 +136,6 @@ final class PreferencesView: NSView {
   /// The title row: as tall as the search field (`SettingsSearchField.height`), the close button centred on it.
   static let headerHeight: CGFloat = 28
 
-  /// Measured against the reference captures (the prefslook pairs at 2×, 2026-11-13, light and dark alike): the
-  /// stack from the title on sits 0.5 pt lower than the text's own sums give, the tabs' icons 1 pt lower still and
-  /// their names 0.5 pt above that, and the page 1 pt lower again under the tabs (2.5 pt in all; the page itself
-  /// matched exactly once moved).
-  static let titleDrop: CGFloat = 0.5
   /// 1 pt of the window's height that nothing is placed in (`fittingSize` only): it was a drop under the header, but
   /// the reference capture's tabs and page sit on the sums at 1× and 2× (measured 2026-11-27, macOS 27, foreground
   /// at both scales, and on macOS 15 and 26 at 1×: the app's were 1 pt low with it, the header exact). The
@@ -1144,11 +1139,6 @@ enum GeneralPreferences {
   }
 
 
-
-  /// The setup's order (Magic first), then Custom.
-  enum ThemeLooks {
-    static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
-  }
 }
 
 /// What Pages & Links' "Always open in" reads as it's made (`LinkRulesView`): its rules, the workspaces they can name,

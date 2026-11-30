@@ -18,7 +18,7 @@ public enum DewAgentPolicy {
     .logOut, .signIn, .openPasswordManager, .viewDewPasswords, .addNewCreditCard, .viewCardCredentials, .viewSavedAddresses,
     .changePasswordManager,
     .setDefaultBrowser, .changeAdBlocker, .autoHideTopbar, .editAutoSyncPreferences, .toggleNudges,
-    .toggleRecordingForAssistant, .pasteAndMatchStyle, .pasteLinkAsNewPage, .importUnpackedExtension, .saveState, .loadState,
+    .toggleRecordingForAssistant, .pasteAndMatchStyle, .pasteLinkAsNewPage, .importUnpackedExtension,
     .turnOffAllTweaks, .hideOnPage, .setUpWithDew, .putBackSetup,
   ]
 

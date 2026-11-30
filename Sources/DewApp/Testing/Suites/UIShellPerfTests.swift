@@ -14,6 +14,7 @@ import DewCore
 /// - `idle`: a quiet page in front, hidden, the profile's own page, and a page that never stops changing.
 /// - `memory`: 80 pairs of focus / sidebar / split / cheat sheet after a matched wait: footprint and live objects at 0/20/40/80.
 /// - `command`: ⌘T in parts (full, Lazy Search on a live page, ⌘L) to find where its time goes.
+/// - `dock`: the hover-shown panel docked by its key, 12 times: frame debt and main-thread work of the dock alone.
 /// Animations stay on ("Allow Animations"): that is what ships. Only counts, sizes and timings are recorded (no titles or
 /// URLs of the profile's pages).
 final class ShellPerfSuites: E2ESuiteProvider {
@@ -41,6 +42,9 @@ final class ShellPerfSuites: E2ESuiteProvider {
       }
       s.test("profile: Time Profiler over 4 pairs each of the costly actions", timeout: 600, requires: needs) { ctx in
         try await ShellPerf.profile(ctx)
+      }
+      s.test("dock: the hover-shown panel docked by its key, frame debt and main-thread work", timeout: 600, requires: needs) { ctx in
+        try await ShellPerf.dock(ctx)
       }
       // Run once as is and once with DEW_PAGE_RESIZE_IN_LAYOUT=1 (ShellPerfPageResize.swift).
       s.test("page resize: ⌘←, F and C both ways, main thread to the first moved commit, page resizes per frame", timeout: 600,
@@ -494,6 +498,60 @@ enum ShellPerf {
     let expected = blocks * pairsPerBlock
     let short = actions.flatMap { a in ["forth", "back"].map { "\(a.name).\($0)" } }.filter { (results[$0]?.count ?? 0) < expected - 1 }
     ctx.expect(short.isEmpty, "each action has at least \(expected - 1) of \(expected) valid trials each way", "\(short); \(invalid)")
+  }
+
+  // MARK: dock
+
+  /// The sidebar shown as the left edge shows it (the panel over the page), then docked with its key: the cost of the
+  /// dock alone, 12 times after 3 to warm up (the panel's own slide in isn't measured). Before / after a change to how
+  /// the panel docks.
+  static func dock(_ ctx: E2EContext) async throws {
+    let rig = try await rig(ctx)
+    let app = rig.app, layout = rig.app.layout
+    /// From the docked sidebar: hidden, then shown as the edge shows it, each settled.
+    func panelShown() async {
+      app.setLeftPanel(showing: false, floating: true)
+      _ = await settle(ctx, since: CACurrentMediaTime())
+      withAppAnimation(.fastSnap) { layout.showLeftPanel = true }
+      app.updateMouseShield()
+      _ = await settle(ctx, since: CACurrentMediaTime())
+    }
+    await rig.home()
+    rig.parkPointer()
+    for _ in 0..<3 {
+      await panelShown()
+      rig.press(.toggleLeftPanel)
+      _ = await ctx.poll(timeout: 3) { layout.showLeftPanel && !layout.leftPanelFloatingEnabled }
+      _ = await settle(ctx, since: CACurrentMediaTime())
+    }
+    let timer = E2EFrameTimer()
+    timer.start(on: rig.content, capacity: 60 * 60 * 4)
+    var valid: [Trial] = [], invalid: [String] = []
+    for i in 0..<12 {
+      await panelShown()
+      let t = await trial(rig, timer, { rig.press(.toggleLeftPanel) }, reached: { layout.showLeftPanel && !layout.leftPanelFloatingEnabled },
+                          clearsFocus: true)
+      ctx.log(String(format: "dock %d: %@debt %.0f ms (to settle %.0f), worst %.0f ms, %d hitches, state %.0f ms, settle %.0f ms, main CPU %@, root layouts %d (%.1f ms), row layouts %d (%.1f ms), page resizes %d, load %.1f, idle %.0f %%",
+                     i + 1, t.valid ? "" : "INVALID (\(t.reason)) ", t.debt, t.debtToSettle, t.worst, t.hitches, t.toState, t.toSettle,
+                     t.mainCPU.map { String(format: "%.0f ms", $0) } ?? "N/A", t.counters.rootLayouts, t.counters.rootLayoutMs,
+                     t.counters.rowLayouts, t.counters.rowLayoutMs, t.counters.pageResizes, t.load, t.idle * 100))
+      if t.valid { valid.append(t) } else { invalid.append("dock \(i + 1): \(t.reason)") }
+    }
+    timer.stop()
+    await rig.home()
+    if !valid.isEmpty {
+      ctx.metric("dock.debt_ms", samples: valid.map(\.debt))
+      ctx.metric("dock.debt_to_settle_ms", samples: valid.map(\.debtToSettle))
+      ctx.metric("dock.worst_frame_ms", samples: valid.map(\.worst))
+      ctx.metric("dock.hitches", samples: valid.map { Double($0.hitches) }, unit: "count")
+      ctx.metric("dock.to_settle_ms", samples: valid.map(\.toSettle))
+      let cpu = valid.compactMap(\.mainCPU)
+      if cpu.count == valid.count { ctx.metric("dock.main_cpu_ms", samples: cpu) } else { ctx.log("dock.main_cpu_ms: N/A") }
+      ctx.metric("dock.root_layout_ms", samples: valid.map(\.counters.rootLayoutMs))
+      ctx.metric("dock.row_layouts", samples: valid.map { Double($0.counters.rowLayouts) }, unit: "count")
+    }
+    for line in invalid { ctx.log("invalid trial: \(line)") }
+    ctx.expect(valid.count >= 10, "at least 10 of 12 docks are valid trials", "\(invalid)")
   }
 
   // MARK: resources

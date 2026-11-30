@@ -652,9 +652,19 @@ extension AppState {
   /// A click into a page's card (its pop-up's page, a field of its question) makes that page's pane the focused one, as a
   /// click on the page does: its card then takes the keys (`PageCards.takesKeys`), and the pop-up's commands (⌘W, ⌘L, the
   /// action bar's) act on it, not on the other pane's page.
+  /// The same for the Agents hub's chat (Dew Agent's or an outside agent's, `ShellExtras.agentChat`): a field of it taking the
+  /// keyboard makes its pane the focused one, so its row is the lit one (`TabRowPill`), not the side page's still.
   func focusPane(ofCardResponder responder: NSResponder?) {
-    guard let view = responder as? NSView, let layer = PageCardsLayerView.containing(view), let tabID = layer.tabID,
-          let workspace = currentWorkspace else { return }
+    guard let view = responder as? NSView, let workspace = currentWorkspace else { return }
+    if workspace.isAgents, let chat = AppExtras.shell?.agentChat(containing: view) {
+      let threadID = chat.thread
+      // A setup's live chat is drawn over the main pane's page (`hubSetupShown`).
+      let pane: FocusedPane? = chat.live || DewPage.agentThreadID(displayedPrimaryTab?.url) == threadID ? .primary
+        : DewPage.agentThreadID(displayedSecondaryTab?.url) == threadID ? .secondary : nil
+      if let pane, workspace.liveState.focusedOn != pane { workspace.liveState.focusedOn = pane }
+      return
+    }
+    guard let layer = PageCardsLayerView.containing(view), let tabID = layer.tabID else { return }
     let pane: FocusedPane? = displayedSecondaryTab?.id == tabID ? .secondary : displayedPrimaryTab?.id == tabID ? .primary : nil
     guard let pane, workspace.liveState.focusedOn != pane else { return }
     workspace.liveState.focusedOn = pane

@@ -416,12 +416,4 @@ public enum DewEngineBootstrap {
       h.core.executeDevToolsMethod(method, paramsJSON: params) { r, e in c.resume(returning: (r, e)) }
     }
   }
-
-  /// Raw browser-level DevTools protocol call over the in-process pipe (tests).
-  @MainActor public static func browserDevTools(_ engine: any BrowserEngine, method: String, params: String?, session: String? = nil) async -> (String?, String?) {
-    guard let e = engine.underlying as? CEFBrowserEngine else { return (nil, "not a CEF engine") }
-    return await withCheckedContinuation { c in
-      e.core.browserDevToolsMethod(method, paramsJSON: params, sessionID: session) { r, err in c.resume(returning: (r, err)) }
-    }
-  }
 }

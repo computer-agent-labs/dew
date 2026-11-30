@@ -405,8 +405,10 @@ final class TopBarButton: NSView {
   // hardware pointer, which a posted move left on the button.
   override func mouseEntered(with event: NSEvent) { if HoverMoves.lastMoveIsOn(self) { setHovering(true) } }
   // Pointer action: none — the hover look (a move on it: an enter held back above takes now)
+  // Not under a modal (`ModalHoverGate`): the gate takes the hover off on a move, and this move must not give it back.
   override func mouseMoved(with event: NSEvent) {
-    guard !hovering, visibleRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+    guard !hovering, visibleRect.contains(convert(event.locationInWindow, from: nil)),
+          !ModalHoverGate.covers(self, at: event.locationInWindow) else { return }
     setHovering(true)
   }
   // Pointer action: none — the hover look

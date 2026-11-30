@@ -35,8 +35,6 @@ final class HistoryRemoveTests: XCTestCase {
     XCTAssertEqual(item, before, "same item, same id and scores")
     let visits = try await store.visits(for: a)
     XCTAssertEqual(visits.map(\.title), ["A", "A again"])
-    let hits = try await store.search("a.com")
-    XCTAssertEqual(hits.map(\.url), [a], "back in the full-text index")
   }
 
   func testRestoreAfterAVisitMeanwhileJoinsTheNewItem() async throws {

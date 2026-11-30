@@ -176,6 +176,9 @@ MainActor.assumeIsolated {
   PanelKeyboard.isAgentsEvent = { WindowInput.isAgents($0) }
   if TestLaunch.isBackground { PanelKeyboard.frontOverride = true }
   _ = PanelKeyboard.FrontApp.shared
+  // Before any window: Dew's own text fields take the keyboard with a content type, so macOS's AutoFill never flashes
+  // its empty card over them (`NativeFieldAutoFill`).
+  NativeFieldAutoFill.install()
   LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)

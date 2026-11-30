@@ -13,9 +13,10 @@ import DewCore
 extension UISuites {
   func addLaunchServicesTests(_ s: E2ESuite) {
     /// The services' steps, in the order they started before.
-    var order = ["services.sync", "services.backend", "services.analytics", "services.hindsight", "services.suspension", "services.flightRecorder",
-                 "services.memoryWatch", "services.agentSweep", "services.connectivity", "services.historyIndex",
-                 "services.fonts", "services.crashLook", "services.dockIcon", "services.missionControl"]
+    var order = ["services.sync", "services.backend", "services.analytics", "services.hindsight", "services.suspension",
+                 "services.developer", "services.flightRecorder", "services.memoryWatch", "services.agentSweep", "services.connectivity",
+                 "services.historyIndex", "services.fonts", "services.crashLook",
+                 "services.dockIcon", "services.missionControl"]
     if QuickSearchHotKey.isEnabled { order.append("services.quickSearchHotKey") }
     /// The window's steps kept in the turn (they run before the commit, so they're reported first).
     let windowInTurn: Set<String> = ["userCommands", "activate", "pendingURLs"]

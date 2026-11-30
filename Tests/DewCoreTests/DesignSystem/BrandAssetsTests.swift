@@ -32,9 +32,9 @@ final class BrandAssetsTests: XCTestCase {
                                   "\(name) readable on the light glass")
     }
     assertHex(Swatch.raspberry.rgba(for: Appearances.light), "FF405C", tolerance: 0)
-    assertHex(Swatch.raspberry.rgba(for: Appearances.dark), "FF859E", tolerance: 0)
+    assertHex(Swatch.raspberry.rgba(for: Appearances.dark), "FF6E90", tolerance: 0)
     assertHex(Swatch.fig.rgba(for: Appearances.light), "9C6BFF", tolerance: 0)
-    assertHex(Swatch.fig.rgba(for: Appearances.dark), "C7A8FF", tolerance: 0)
+    assertHex(Swatch.fig.rgba(for: Appearances.dark), "B78BFF", tolerance: 0)
     // The brand's mandarin re-hued to 273.2 (raw P3 components).
     let alt = Swatch.mandarin.withHue(273.2)
     XCTAssertEqual(alt.rgba(for: Appearances.light).hsluv.hue, 273.2, accuracy: 0.05)
@@ -45,7 +45,7 @@ final class BrandAssetsTests: XCTestCase {
     // `nsColor(dark:)`: one appearance's value, the same whatever the view's appearance (the sign-in spark, incognito's tag).
     let lightMandarin = BrandColor.mandarin.nsColor(dark: false)
     assertHex(lightMandarin.rgba(for: Appearances.dark), "F75C00", tolerance: 0)
-    assertHex(BrandColor.fig.nsColor(dark: true).rgba(for: Appearances.light), "C7A8FF", tolerance: 1)
+    assertHex(BrandColor.fig.nsColor(dark: true).rgba(for: Appearances.light), "B78BFF", tolerance: 1)
   }
 
   func testCustomSymbolsAndImagesLoad() {

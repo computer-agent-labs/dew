@@ -215,6 +215,9 @@ final class HostingCellView: NSTableCellView, PixelRoot {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The page row it shows, on a folder's card or not.
+  var pageRow: TabRow? { (content as? TabRow) ?? (content as? CardedTabRow)?.row }
+
   /// The switch key of the row last shown (`RowContent.switchKey`).
   private var shownKey = 0
 

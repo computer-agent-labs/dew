@@ -26,6 +26,8 @@ final class PanelHeader: NSView {
   /// where the top bar has it at its right end (`outset`: the panel's right edge to the window's).
   private var mirrored = false
   private var outset: CGFloat = 0
+  /// Laid out over the docked column's place (`place(docking:)`).
+  private var docking = false
   var layoutMotion: Animation?
   /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
   ///
@@ -171,10 +173,13 @@ final class PanelHeader: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { isHiddenWhenOut ? nil : super.hitTest(point) }
 
   /// The header over a panel at `minX` in the window, its row `rowTop` down; `mirrored` with the sidebar on the right,
-  /// `outset` from the panel's right edge to the window's.
-  func place(rowTop: CGFloat, minX: CGFloat, mirrored: Bool = false, outset: CGFloat = 0) {
+  /// `outset` from the panel's right edge to the window's. `docking`: the panel docking in place (`Sidebar.startDocking`),
+  /// its stoplights where the top bar's left segment has them over a docked sidebar (15 pt in, not the card's 23), so it
+  /// hands over to that segment where it ends.
+  func place(rowTop: CGFloat, minX: CGFloat, mirrored: Bool = false, outset: CGFloat = 0, docking: Bool = false) {
     self.rowTop = rowTop
     self.minX = minX
+    self.docking = docking
     if self.mirrored != mirrored {
       self.mirrored = mirrored
       sidebarToggle.symbol = mirrored ? "sidebar.right" : "sidebar.left"
@@ -203,7 +208,7 @@ final class PanelHeader: NSView {
       chrome.frame = bounds
       return
     }
-    var x = (fullScreen ? TopBar.stoplightsInset : TopBar.cardStoplightsInset) - minX
+    var x = (fullScreen || docking ? TopBar.stoplightsInset : TopBar.cardStoplightsInset) - minX
     lights.isHidden = fullScreen
     if !fullScreen {
       let size = lights.intrinsicContentSize

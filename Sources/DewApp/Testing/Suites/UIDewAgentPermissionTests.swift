@@ -288,7 +288,6 @@ extension UISuites {
       ctx.expectEqual(await fileRead.value, DewCommands.notAllowedCode, "asked again, and refused")
     }
 
-
     s.test("dew cli: a site's tools are asked about on their own, apart from controlling it",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()

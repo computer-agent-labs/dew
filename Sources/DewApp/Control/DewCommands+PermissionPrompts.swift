@@ -31,12 +31,6 @@ extension DewCommands {
     }
   }
 
-  /// `tabID`'s permission questions.
-  func openPrompts(on tabID: UUID) -> [OpenQuestion] {
-    guard let app = try? app else { return [] }
-    return openQuestions(app).filter { $0.modal.isPermissionPrompt && $0.tabID == tabID }
-  }
-
   func questionData(_ question: OpenQuestion) -> [String: Any] {
     var data: [String: Any] = ["question": Self.questionName(question.modal), "page": orNull(question.tabID?.uuidString)]
     // In a needs-you card, not over its page (`NeedsYou.held`): only listed and turned down from here.
