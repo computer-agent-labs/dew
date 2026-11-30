@@ -396,6 +396,19 @@ final class HarnessController: NSObject, NSApplicationDelegate, NSWindowDelegate
     request.perform(.cancel)
   }
 
+  /// Refused requestStorageAccess() calls and login pop-up grants the engine reported (pending patch 0054).
+  private(set) var storageAccessRefusals: [(site: String, topLevelSite: String, reason: StorageAccessRefusal)] = []
+  private(set) var storageAccessGrantSignals: [(site: String, topLevelSite: String)] = []
+  func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+               reason: StorageAccessRefusal) {
+    storageAccessRefusals.append((site, topLevelSite, reason))
+    record("storageAccessRefused \(site) on \(topLevelSite) \(reason)")
+  }
+  func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String) {
+    storageAccessGrantSignals.append((site, topLevelSite))
+    record("storageAccessGranted \(site) on \(topLevelSite)")
+  }
+
   func browser(_ browser: any BrowserHandle, requestsPermission request: any PermissionRequest) {
     permissionLog.append("permission \(request.kinds.map(\.rawValue).sorted())")
     record("permission \(request.kinds) \(request.origin?.absoluteString ?? "")")

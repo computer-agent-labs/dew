@@ -13,6 +13,8 @@ final class PageComebackTests: XCTestCase {
   private var runtime: TabRuntime!
   private var comebacks: PageComebacks!
   private var clock: TimeInterval = 10_000
+  /// The fade's end and a probe's second ask.
+  private var scheduler: ManualScheduler!
 
   override func setUp() async throws {
     engine = MockBrowserEngine(loadDuration: .zero)
@@ -27,6 +29,8 @@ final class PageComebackTests: XCTestCase {
     comebacks = runtime.comebacks
     comebacks.usesTimer = false
     comebacks.needsWindow = false
+    scheduler = ManualScheduler()
+    comebacks.scheduler = scheduler
     comebacks.now = { [unowned self] in self.clock }
     PageComebacks.noteInput(.key, at: clock - 100)
   }
@@ -38,6 +42,9 @@ final class PageComebackTests: XCTestCase {
   }
 
   private func mock(_ tab: BrowserTab) -> MockBrowserHandle { runtime.browser(for: tab) as! MockBrowserHandle }
+
+  /// The hand-over's fade runs to its end.
+  private func fadeOut() { scheduler.advance(by: .seconds(comebacks.timing.fade + 0.05)) }
 
   private func settle() async {
     for _ in 0..<5 { await Task.yield() }
@@ -292,14 +299,11 @@ final class PageComebackTests: XCTestCase {
 
   func testAPageFreedInPlaceComesBackWithItsPictureUntilItsLivePageHasPainted() async {
     engine.canDiscardPages = true
-    engine.loadDuration = .milliseconds(400)
     let page = openTab("https://a.test/")
-    try? await Task.sleep(for: .milliseconds(500))
     await showAndCapture(page)
     let taken = comebacks.pictures.picture(for: page.id)
     XCTAssertNotNil(taken)
     let other = openTab("https://b.test/")
-    try? await Task.sleep(for: .milliseconds(500))
     runtime.setVisibleTabs([other])
     XCTAssertTrue(runtime.discard(page))
     let comeback = try? XCTUnwrap(page.liveState.comeback)
@@ -309,16 +313,20 @@ final class PageComebackTests: XCTestCase {
     XCTAssertEqual(comeback?.inPlace, true)
 
     let captures = mock(page).pictureCaptures
+    engine.holdsLoads = true
     runtime.setVisibleTabs([page])
     XCTAssertEqual(comeback?.phase, .coming, "shown: the live page loads behind the picture")
+    await settle()
+    XCTAssertEqual(comeback?.phase, .coming, "still loading")
     // Its main content comes in: two frames drawn, then the hand-over; no capture for it.
-    try? await Task.sleep(for: .milliseconds(300))
+    mock(page).simulateMainContent()
     await settle()
     XCTAssertNotNil(page.liveState.mainContentLoadedAt)
     XCTAssertEqual(comeback?.phase, .live)
     XCTAssertEqual(mock(page).pictureCaptures, captures, "the hand-over takes no picture")
     XCTAssertTrue(mock(page).evaluatedScripts.contains(PageComebacks.twoFrames), "it waited for two frames")
-    try? await Task.sleep(for: .seconds(comebacks.timing.fade + 0.1))
+    XCTAssertNotNil(page.liveState.comeback, "fading out")
+    fadeOut()
     XCTAssertNil(page.liveState.comeback, "faded out, then gone")
     XCTAssertEqual(comebacks.stats.comebacks, 1)
     XCTAssertEqual(comebacks.stats.handovers, 1)
@@ -359,7 +367,7 @@ final class PageComebackTests: XCTestCase {
     runtime.setVisibleTabs([other])
     XCTAssertTrue(runtime.discard(page))
     mock(page).pictureResult = { _ in .failed }
-    engine.loadDuration = .seconds(5)
+    engine.holdsLoads = true
     runtime.setVisibleTabs([page])
     XCTAssertEqual(page.liveState.comeback?.phase, .coming)
     runtime.setVisibleTabs([other])
@@ -514,43 +522,53 @@ final class PageComebackTests: XCTestCase {
   /// A same-address reload during the two-frame wait: the replaced document's frames don't hand over; the
   /// new document's main content and frames do.
   func testAReloadDuringTheTwoFrameWaitWaitsForTheNewDocument() async {
-    engine.loadDuration = .milliseconds(400)
     let page = openTab("https://a.test/")
-    try? await Task.sleep(for: .milliseconds(500))
     comebacks.pictures.store(picture(100), for: page.id, isPrivate: false)
     let other = openTab("https://b.test/")
-    try? await Task.sleep(for: .milliseconds(500))
     runtime.setVisibleTabs([other])
     comebacks.freed(page, inPlace: true)
     runtime.setVisibleTabs([page])
-    mock(page).scriptDelay = .milliseconds(150)
-    mock(page).reload(ignoringCache: false)  // main content at ~200 ms; the two-frame wait answers ~150 ms later
-    try? await Task.sleep(for: .milliseconds(250))
+    // The two-frame waits answer when the test says.
+    var waits: [CheckedContinuation<String?, Never>] = []
+    mock(page).comebackDrawReply = { await withCheckedContinuation { waits.append($0) } }
+    engine.holdsLoads = true
+    mock(page).reload(ignoringCache: false)
+    mock(page).simulateMainContent()
+    await settle()
     XCTAssertNotNil(page.liveState.mainContentLoadedAt)
     XCTAssertEqual(page.liveState.comeback?.phase, .coming, "waiting for two frames")
+    XCTAssertEqual(waits.count, 1)
     let before = comebacks.stats.handovers
     mock(page).reload(ignoringCache: false)  // the same address again: a new document
-    try? await Task.sleep(for: .milliseconds(150))
+    waits.removeFirst().resume(returning: "1")  // the replaced document's two frames
+    await settle()
     XCTAssertNil(page.liveState.mainContentLoadedAt, "the new document's main content isn't in yet")
     XCTAssertEqual(page.liveState.comeback?.phase, .coming, "the replaced document's answer doesn't hand over")
     XCTAssertEqual(comebacks.stats.handovers, before)
-    try? await Task.sleep(for: .milliseconds(450))
+    mock(page).simulateMainContent()
+    await settle()
+    XCTAssertEqual(waits.count, 1, "the new document's own wait")
+    waits.removeFirst().resume(returning: "1")
+    await settle()
     XCTAssertEqual(comebacks.stats.handovers, before + 1, "the new document's main content and frames do")
+    fadeOut()
+    engine.holdsLoads = false
 
     // No answer at all (the wait failed) on the same document: no hand-over; it asks again.
     let quiet = openTab("https://c.test/")
-    try? await Task.sleep(for: .milliseconds(500))
     comebacks.pictures.store(picture(100, url: "https://c.test/"), for: quiet.id, isPrivate: false)
     runtime.setVisibleTabs([other])
     comebacks.freed(quiet, inPlace: true)
     mock(quiet).scriptResult = { $0 == PageComebacks.twoFrames ? "null" : nil }  // its context went: no answer
     runtime.setVisibleTabs([quiet])
     mock(quiet).reload(ignoringCache: false)
-    try? await Task.sleep(for: .milliseconds(600))
+    await settle()
     XCTAssertEqual(quiet.liveState.comeback?.phase, .coming, "no answer, no hand-over")
+    XCTAssertEqual(scheduler.pendingCount, 1, "it asks again shortly")
     let handovers = comebacks.stats.handovers
     mock(quiet).scriptResult = nil
-    try? await Task.sleep(for: .milliseconds(400))
+    scheduler.advance(by: .milliseconds(250))
+    await settle()
     XCTAssertEqual(comebacks.stats.handovers, handovers + 1, "asked again, answered: handed over")
   }
 
@@ -569,12 +587,9 @@ final class PageComebackTests: XCTestCase {
 
   /// The hand-over takes no picture, whatever the person does; a drag holds pictures back, never the hand-over.
   func testTheHandOverTakesNoPictureWhileThePersonDrags() async {
-    engine.loadDuration = .milliseconds(200)
     let page = openTab("https://a.test/")
-    try? await Task.sleep(for: .milliseconds(300))
     comebacks.pictures.store(picture(100), for: page.id, isPrivate: false)
     let other = openTab("https://b.test/")
-    try? await Task.sleep(for: .milliseconds(300))
     runtime.setVisibleTabs([other])
     comebacks.freed(page, inPlace: true)
     comebacks.mouseIsDown = { true }
@@ -582,7 +597,6 @@ final class PageComebackTests: XCTestCase {
     let captures = mock(page).pictureCaptures
     runtime.setVisibleTabs([page])
     mock(page).reload(ignoringCache: false)
-    try? await Task.sleep(for: .milliseconds(300))
     await settle()
     XCTAssertEqual(page.liveState.comeback?.phase, .live, "handed over while the button is held")
     clock += 30
@@ -711,7 +725,7 @@ final class PageComebackTests: XCTestCase {
     comebacks.check()
     XCTAssertEqual(page.liveState.comeback?.phase, .live, "the limit")
     XCTAssertFalse(comebacks.isArmed, "nothing left to check while it fades")
-    try? await Task.sleep(for: .seconds(comebacks.timing.fade + 0.1))
+    fadeOut()
     XCTAssertNil(page.liveState.comeback)
     XCTAssertTrue(comebacks.isArmed, "its end arms a look at the page")
     let captures = mock(page).pictureCaptures
@@ -807,7 +821,7 @@ final class PageComebackTests: XCTestCase {
     runtime.waitForUnresponsivePage(stuck)
     XCTAssertNil(stuck.liveState.trouble, "Wait: the card goes")
     XCTAssertNotEqual(stuck.liveState.comeback?.phase, .coming, "and the picture doesn't come back")
-    try? await Task.sleep(for: .seconds(comebacks.timing.fade + 0.1))
+    fadeOut()
     XCTAssertNil(stuck.liveState.comeback)
 
     // Stuck, then the page answers again: the same.

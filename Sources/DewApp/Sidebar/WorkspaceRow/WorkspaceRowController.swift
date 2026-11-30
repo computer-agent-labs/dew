@@ -74,11 +74,12 @@ final class WorkspaceRowController {
   /// The column's place while two fingers move it between workspaces (`WorkspaceSwipe`).
   @ObservationIgnored let swipe = WorkspaceSwipeState()
   @ObservationIgnored private var swipeSession: UUID?
-  @ObservationIgnored private var swipeCalledBack = false
-  /// The tracker's last amount, and its amount when the fingers lifted (nil while they're down): a new gesture or a
-  /// click during the tracker's settle finishes where it was going (`supersedeSwipe`).
-  @ObservationIgnored private var swipeAmount: CGFloat = 0
-  @ObservationIgnored private var swipeLiftAmount: CGFloat?
+  /// The fluid swipe's place and spring (`WorkspaceSwipeTracker`) while one is on screen and not yet landed.
+  @ObservationIgnored private var tracker: WorkspaceSwipeTracker?
+  /// Steps the settling spring once per display frame.
+  @ObservationIgnored private var swipeLink: CADisplayLink?
+  /// The spring's last frame time (the display link's target): a catch stops it where that frame drew it.
+  @ObservationIgnored private var lastSpringFrame: CFTimeInterval?
   @ObservationIgnored private var swipeIDs: (previous: UUID?, next: UUID?)
   /// The window's workspace switches when the swipe began (`BrowserLibrary.workspaceSwitchCount`): a ⌘↑ / ⌘↓, a click
   /// or anything else that switches before the swipe lands wins, even a round trip back to where it began.
@@ -257,6 +258,8 @@ final class WorkspaceRowController {
     pointerPressed = false
     openMenus = 0
     recognizer.reset()
+    stopSwipeLink()
+    tracker = nil
     swipeSession = nil
     handoffToken = nil
     deferredTitle = nil
@@ -768,11 +771,11 @@ final class WorkspaceRowController {
       || event.phase.contains(.mayBegin) && scrollRoute == .idle
       || event.phase == [] && event.momentumPhase == []
     if began {
-      // A new physical gesture supersedes both a previous tracker and its handoff: a swipe still settling lands where
-      // it was going first, so quick swipes keep going (they kept showing the same workspace, as
-      // each new gesture cancelled the last before it landed). Never route the new gesture through the threshold
-      // fallback just because an old preview is still visible.
-      if swipe.isActive { supersedeSwipe() }
+      // Fingers that never reported lifting (the window lost the gesture's end): let go where they left it.
+      if tracker?.phase == .following {
+        tracker?.release(at: CACurrentMediaTime())
+        startSwipeLink()
+      }
       let height = window.contentView?.bounds.height ?? 0
       let p = CGPoint(x: event.locationInWindow.x, y: height - event.locationInWindow.y)
       recognizer.reset()
@@ -786,6 +789,11 @@ final class WorkspaceRowController {
       } else {
         scrollRoute = .other
       }
+      // A swipe still on screen is touched only by a sidebar gesture that turns out sideways (`.lock` below): it catches
+      // a settling one where it is. A touch, a vertical scroll, a wheel's tick, or a gesture over the page, the row or
+      // a menu leaves it to land on its own (otherwise a page swipe right after a sidebar flick would switch workspace
+      // from the page, and a wheel tick would freeze it mid-way).
+      workspaceRowLog.debug("scroll began route=\(String(describing: self.scrollRoute), privacy: .public) at=\(Int(p.x), privacy: .public),\(Int(p.y), privacy: .public)")
     }
     let ended = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
       || event.phase == [] && event.momentumPhase == []
@@ -798,85 +806,184 @@ final class WorkspaceRowController {
       view?.scrollRow(with: event)
       return true
     case .sidebar:
-      if began { recognizer.nativeTracking = Self.nativeSwipes && !swipe.isActive }
+      if began { recognizer.nativeTracking = Self.nativeSwipes }
       let output = recognizer.feed(dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, phase: Self.phase(event.phase),
                                    momentum: Self.momentum(event.momentumPhase), precise: event.hasPreciseScrollingDeltas)
       switch output {
-      case .passThrough: return false
-      case .consume: return true
+      case .passThrough:
+        return false
+      case .consume:
+        followFingers(event)
+        return true
       case .commit(let step):
         swipeSwitch(step)
         return true
       case .lock:
-        trackSwipe(from: event)
+        // Sideways on the sidebar: a settling swipe is caught where it is; a hand-over still running (or a spring that
+        // came to rest as it was caught) finishes now, so it can't end the new swipe under the fingers.
+        let time = Self.time(of: event)
+        if tracker?.phase == .settling { catchSwipe(fingersAt: time) }
+        if tracker?.phase == .following {
+          followFingers(event)
+        } else {
+          if swipe.isActive { supersedeSwipe() }
+          beginSwipe(at: time, delta: event.scrollingDeltaX)
+        }
         return true
       }
     }
   }
 
-  /// AppKit's swipe tracking is on (System Settings › Trackpad › "Swipe between pages") and motion is allowed.
+  /// The fluid swipe is on: the system's swipe tracking (System Settings › Trackpad › "Swipe between pages") and motion
+  /// allowed. Off: the threshold switch, one step, no motion.
   private static var nativeSwipes: Bool {
-    // E2E's posted scrolls never reach AppKit's swipe tracker (it reads the trackpad's own stream): the threshold
-    // switch there, which still checks the routing, the one-step switch and the ends.
-    !postedInput && NSEvent.isSwipeTrackingFromScrollEventsEnabled && AnimationPolicy.app.enabled
+    !thresholdSwipesForTests && NSEvent.isSwipeTrackingFromScrollEventsEnabled && AnimationPolicy.app.enabled
       && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
-  /// The fluid swipe: AppKit tracks the rest of the gesture (`trackSwipeEvent`), with its resistance past the ends and its
-  /// own spring when the fingers lift; the column follows its amount. Only a finished swipe switches, once.
-  private func trackSwipe(from event: NSEvent) {
+  /// E2E: the threshold switch, as with "Swipe between pages" off (posted scrolls drive the fluid swipe otherwise).
+  static var thresholdSwipesForTests = false
+  /// The fluid swipe is on here (E2E specs of it skip on a Mac with "Swipe between pages" off or Reduce Motion on).
+  static var fluidSwipes: Bool { nativeSwipes }
+
+  /// The fluid swipe (`WorkspaceSwipeTracker`): Dew follows the gesture's own scroll deltas, one
+  /// column per workspace, and settles it on a spring when the fingers lift. Deliberately not AppKit's
+  /// `trackSwipeEvent`, which starts every gesture at 0 and can't be resumed, so a swipe still sliding couldn't be
+  /// caught where it is.
+  /// Only a finished swipe switches, once (or a caught one, on its way somewhere: `catchSwipe`).
+  @discardableResult
+  private func beginSwipe(at time: TimeInterval, delta: CGFloat = 0) -> Bool {
     let list = app.library.visibleWorkspacesInThisWindow
-    guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
+    guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return false }
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
-    guard previous != nil || next != nil else { return }
+    guard previous != nil || next != nil else { return false }
     view?.finishListSlide()
     swipe.begin(previous: previous, next: next)
-    let session = UUID()
-    swipeSession = session
-    let (previousID, nextID) = (previous?.id, next?.id)
-    swipeCalledBack = false
-    resetSwipeMotion(previous: previousID, next: nextID)
+    swipeSession = UUID()
+    debugLastCatch = nil
+    resetSwipeMotion(previous: previous?.id, next: next?.id)
+    var t = WorkspaceSwipeTracker(hasPrevious: previous != nil, hasNext: next != nil,
+                                  response: Motion.response(WorkspaceSwipeTracker.settleResponse))
+    t.follow(at: time)
+    tracker = t
     workspaceRowLog.debug("swipe began")
-    watchSwipe(session)
-    // + (fingers right with natural scrolling): toward the previous workspace, as a page's back swipe.
     // Pointer action: workspace-swipe
-    event.trackSwipeEvent(options: [.lockDirection], dampenAmountThresholdMin: next == nil ? 0 : -1,
-                          max: previous == nil ? 0 : 1) { [weak self] amount, phase, isComplete, stop in
-      MainActor.assumeIsolated {
-        guard let self, self.swipeSession == session else {
-          stop.pointee = true
-          return
-        }
-        self.receiveSwipe(amount: amount, complete: isComplete, session: session,
-                          previousID: previousID, nextID: nextID,
-                          physicalEnd: !phase.intersection([.ended, .cancelled, .mayBegin]).isEmpty)
-      }
+    if delta != 0 { moveSwipe(by: delta, at: time) }
+    return true
+  }
+
+  /// A packet of the gesture that holds the swipe: the column follows the fingers; their lift starts the spring.
+  /// Momentum after the lift moves nothing (the recognizer eats it).
+  private func followFingers(_ event: NSEvent) {
+    guard tracker?.phase == .following, event.momentumPhase.isEmpty else { return }
+    let time = Self.time(of: event)
+    if event.scrollingDeltaX != 0 { moveSwipe(by: event.scrollingDeltaX, at: time) }
+    if !event.phase.intersection([.ended, .cancelled]).isEmpty {
+      tracker?.lift(at: time)
+      startSwipeLink()
     }
   }
 
-  /// Shared by the real AppKit callback and deterministic UI regressions.
-  private func receiveSwipe(amount: CGFloat, complete: Bool, session: UUID, previousID: UUID?, nextID: UUID?, physicalEnd: Bool = false) {
-    guard swipeSession == session else { return }
-    swipeCalledBack = true
-    swipeAmount = amount
-    if physicalEnd, swipeLiftAmount == nil { swipeLiftAmount = amount }
-    swipe.offset = amount * swipe.pitch
-    if physicalEnd && !complete {
-      // Recover a missing final animation callback only AFTER fingers lifted, never while they are resting.
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .seconds(1))
-        guard let self, self.swipeSession == session else { return }
-        workspaceRowLog.debug("swipe abandoned: no completion after physical end")
-        self.abandonSwipe()
-      }
+  /// When a packet happened, on the display's clock (`CACurrentMediaTime`, the same seconds since startup as event
+  /// timestamps); now for an event that carries none.
+  private static func time(of event: NSEvent) -> TimeInterval {
+    event.timestamp > 0 ? event.timestamp : CACurrentMediaTime()
+  }
+
+  private func moveSwipe(by delta: CGFloat, at time: TimeInterval) {
+    guard var t = tracker else { return }
+    // + (fingers right with natural scrolling): toward the previous workspace, as a page's back swipe.
+    t.move(by: delta / swipe.pitch, at: time)
+    tracker = t
+    swipe.offset = t.position * swipe.pitch
+  }
+
+  /// A sideways gesture on the sidebar while a swipe settles: caught where the last frame drew it, and if it was on its
+  /// way to a neighbour it switches there now, with the column staying put on screen, so a swipe back returns and a
+  /// flick on goes one further (quick swipes keep going, one workspace each). `fingersAt`: the gesture's packet time,
+  /// which the fingers' speed is measured from (the display's clock can be ahead of packets queued behind a switch).
+  private func catchSwipe(fingersAt: TimeInterval) {
+    guard var t = tracker, t.phase == .settling else { return }
+    let heading = t.catchIt(at: lastSpringFrame ?? CACurrentMediaTime(), fingersAt: fingersAt)
+    tracker = t
+    stopSwipeLink()
+    guard t.phase == .following else { return finishTracker() }
+    swipeSession = UUID()
+    swipe.offset = t.position * swipe.pitch
+    let before = swipe.offset
+    workspaceRowLog.debug("swipe caught at \(t.position, privacy: .public) heading=\(heading, privacy: .public)")
+    if heading != 0, let target = landable(heading < 0 ? swipeIDs.next : swipeIDs.previous) {
+      switchCaught(to: target, step: heading, at: fingersAt)
     }
-    guard complete else { return }
+    debugLastCatch = (before, swipe.offset, heading)
+  }
+
+  /// The last catch (tests): the column's offset as caught, after it (one pitch the other way when it switched, so the
+  /// same place on screen), and where it was going.
+  @ObservationIgnored private(set) var debugLastCatch: (before: CGFloat, after: CGFloat, heading: Int)?
+
+  /// A caught swipe that was going to `target` switches to it now: the workspace and the sidebar switch (the panes
+  /// wait for the chain's end), the landed column's preview stands in until its list shows it, and the swipe goes on
+  /// from there with the column where it is on screen.
+  private func switchCaught(to target: Workspace, step: Int, at time: TimeInterval) {
+    holdPanesForChain()
+    app.swipeLanding()
+    SwitchCost.measure("switch.goTo") { app.actions.goToWorkspace(target) }
+    app.holdLanded()
+    swipe.view?.prepareLive()
+    let listed = app.dragController.tabList?.listedWorkspaceID == target.id
+    if !listed { swipe.view?.coverLive(with: target) }
+    lastSupersedeListed = listed
+    lastSupersedeCovered = swipe.view?.isCovered
+    let list = app.library.visibleWorkspacesInThisWindow
+    let index = list.firstIndex(of: target)
+    let previous = index.flatMap { $0 > 0 ? list[$0 - 1] : nil }
+    let next = index.flatMap { $0 + 1 < list.count ? list[$0 + 1] : nil }
+    swipe.end()
+    swipe.begin(previous: previous, next: next)
+    resetSwipeMotion(previous: previous?.id, next: next?.id)
+    tracker?.rebase(onto: step, hasPrevious: previous != nil, hasNext: next != nil, at: time)
+    swipe.offset = (tracker?.position ?? 0) * swipe.pitch
+    if !listed { uncoverWhenListed(target.id) }
+  }
+
+  // Design exception M1: the settle runs here, a spring stepped once per
+  // display frame on the main thread (`WorkspaceSwipeTracker.step`), not a render-server `CASpringAnimation`, so a new
+  // gesture can catch it where it is.
+  private func startSwipeLink() {
+    guard tracker?.phase == .settling, swipeLink == nil, let host = (swipe.view as NSView?) ?? (view as NSView?) else { return }
+    let link = host.displayLink(target: SwipeSpringTick(self), selector: #selector(SwipeSpringTick.tick(_:)))
+    link.add(to: .main, forMode: .common)
+    swipeLink = link
+  }
+
+  private func stopSwipeLink() {
+    swipeLink?.invalidate()
+    swipeLink = nil
+    lastSpringFrame = nil
+  }
+
+  /// One display frame of the settling spring, at the time that frame shows.
+  fileprivate func springTick(at frame: CFTimeInterval) {
+    guard var t = tracker, t.phase == .settling else { return stopSwipeLink() }
+    lastSpringFrame = frame
+    let rested = t.step(to: frame)
+    tracker = t
+    swipe.offset = t.position * swipe.pitch
+    if rested { finishTracker() }
+  }
+
+  /// The spring has come to rest (or a test said where): the swipe lands on the workspace it rests on, or goes back.
+  private func finishTracker() {
+    stopSwipeLink()
+    let place = Int((tracker?.position ?? 0).rounded())
+    tracker = nil
     swipeSession = nil
-    let landed = amount.rounded()
-    if landed < 0, let next = landable(nextID) {
+    swipe.offset = CGFloat(place) * swipe.pitch
+    if place < 0, let next = landable(swipeIDs.next) {
       land(on: next)
-    } else if landed > 0, let previous = landable(previousID) {
+    } else if place > 0, let previous = landable(swipeIDs.previous) {
       land(on: previous)
     } else {
       swipe.end()
@@ -884,36 +991,33 @@ final class WorkspaceRowController {
     }
   }
 
-  /// Only guard failure to START tracking. A finger held stationary legitimately produces no callbacks for seconds.
-  /// Once AppKit accepts a gesture it owns its lifetime; new gestures, clicks, suppression and reset can cancel it.
-  private func watchSwipe(_ session: UUID) {
-    Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(350))
-      guard let self, self.swipeSession == session, !self.swipeCalledBack else { return }
-      workspaceRowLog.debug("swipe abandoned: tracker did not start")
-      self.abandonSwipe()
-    }
-  }
-
-  /// Test the exact callback path without pretending posted Quartz scrolls are a real trackpad stream.
+  /// A swipe the tests drive: begins as a sideways gesture on the sidebar does (catching a settling one), fingers at 0.
   func debugBeginSwipe() -> UUID? {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let now = CACurrentMediaTime()
+    if tracker?.phase == .settling { catchSwipe(fingersAt: now) }
+    if tracker?.phase == .following { return swipeSession }
     if swipe.isActive { supersedeSwipe() }
-    guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
-    view?.finishListSlide()
-    let previous = index > 0 ? list[index - 1] : nil, next = index + 1 < list.count ? list[index + 1] : nil
-    swipe.begin(previous: previous, next: next)
-    let token = UUID()
-    swipeSession = token
-    swipeCalledBack = false
-    resetSwipeMotion(previous: previous?.id, next: next?.id)
-    watchSwipe(token)
-    return token
+    return beginSwipe(at: now) ? swipeSession : nil
   }
 
+  /// The fingers at `amount` workspaces (+ previous, − next); `ended` lifts them (the spring decides from their speed);
+  /// `complete` lands at once on `amount` rounded. A stale token changes nothing.
   func debugSwipe(_ token: UUID, amount: CGFloat, complete: Bool = false, ended: Bool = false) {
-    receiveSwipe(amount: amount, complete: complete, session: token,
-                 previousID: swipe.previous?.id, nextID: swipe.next?.id, physicalEnd: ended)
+    guard swipeSession == token, var t = tracker else { return }
+    if complete {
+      t.finish(at: Int(amount.rounded()))
+      tracker = t
+      return finishTracker()
+    }
+    guard t.phase == .following else { return }
+    let now = CACurrentMediaTime()
+    t.place(at: amount, at: now)
+    tracker = t
+    swipe.offset = t.position * swipe.pitch
+    if ended {
+      tracker?.lift(at: now)
+      startSwipeLink()
+    }
   }
 
   @ObservationIgnored private var chainSettle: Task<Void, Never>?
@@ -952,8 +1056,6 @@ final class WorkspaceRowController {
   @ObservationIgnored private(set) var lastSupersedeCovered: Bool?
 
   private func resetSwipeMotion(previous: UUID?, next: UUID?) {
-    swipeAmount = 0
-    swipeLiftAmount = nil
     swipeIDs = (previous, next)
     swipeOrigin = app.library.workspaceSwitchCount
   }
@@ -965,23 +1067,22 @@ final class WorkspaceRowController {
     return app.library.visibleWorkspacesInThisWindow.first { $0.id == id }
   }
 
-  /// Where a tracker whose fingers have lifted is settling: its own spring moving away from the middle lands on the
-  /// neighbour; before its first frame, past halfway does. Fingers still down, or settling back: nowhere.
+  /// Where a settling swipe is going: a neighbour, or nowhere (settling back, or fingers still down).
   private var settlingTarget: Workspace? {
-    guard swipeSession != nil, let lift = swipeLiftAmount else { return nil }
-    let heading = swipeAmount != lift ? abs(swipeAmount) > abs(lift) : abs(lift) >= 0.5
-    guard heading, swipeAmount != 0 else { return nil }
-    return landable(swipeAmount < 0 ? swipeIDs.next : swipeIDs.previous)
+    guard swipeSession != nil, let landing = tracker?.landing, landing != 0 else { return nil }
+    return landable(landing < 0 ? swipeIDs.next : swipeIDs.previous)
   }
 
-  /// A new gesture or a click while a swipe is still on screen: a settling swipe lands now and a hand-over in progress
-  /// finishes now (the switch happens once, and the real column takes over at once, or the landed preview stands in
-  /// for it until its list shows the new workspace); anything else is abandoned.
+  /// A click while a swipe is still on screen, or a gesture on the sidebar during a hand-over: a settling swipe lands
+  /// now and a hand-over in progress finishes now (the switch happens once, and the real column takes over at once, or
+  /// the landed preview stands in for it until its list shows the new workspace); anything else is abandoned.
   private func supersedeSwipe() {
     let target: Workspace
     if let settling = settlingTarget {
       workspaceRowLog.debug("swipe superseded while settling: landing at once")
       target = settling
+      stopSwipeLink()
+      tracker = nil
       swipeSession = nil
       handoffToken = nil
       swipe.land(on: target)
@@ -1023,7 +1124,8 @@ final class WorkspaceRowController {
   }
 
   private func abandonSwipe() {
-    // The session first: a late callback then finds it gone and stops the tracker.
+    stopSwipeLink()
+    tracker = nil
     swipeSession = nil
     handoffToken = nil
     recognizer.reset()
@@ -1266,5 +1368,16 @@ final class WorkspaceRowController {
       guard !Task.isCancelled else { return }
       action()
     }
+  }
+}
+
+/// The settling spring's display link target (weak: the controller isn't kept alive by it).
+@MainActor
+private final class SwipeSpringTick: NSObject {
+  weak var controller: WorkspaceRowController?
+  init(_ controller: WorkspaceRowController) { self.controller = controller }
+  @objc func tick(_ link: CADisplayLink) {
+    guard let controller else { return link.invalidate() }
+    controller.springTick(at: link.targetTimestamp)
   }
 }

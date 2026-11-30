@@ -57,6 +57,48 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
   /// "Reset account": a new epoch, no records.
   func reset() { lock.withLock { _epoch += 1; rows = [:] } }
 
+  // Version history, its restore only: a version is the sidebar and Shelves records as
+  // they are now; `POST /v1/sync/versions/restore` writes them back whole with times newer than every one the server
+  // has, and deletes the restorable records made since (but profiles). The private-workspace rule is the server's
+  // (its own tests).
+  static let restorable: Set<String> = ["workspace", "page", "folder", "divider", "applet", "profile", "bookmark"]
+  private var versions: [String: [String: Row]] = [:]
+  /// Restores asked for.
+  private(set) var restores = 0
+  /// The server's clock for a restore's times (ms); nil: just after every time it has.
+  var restoreTime: Double?
+  /// The restore answers as a long one does: 200 with spaces before its JSON; with `restoreFailsLate`, an error body.
+  var restoreStreams = false
+  var restoreFailsLate = false
+
+  /// Keeps the sidebar and Shelves as a version; returns its id.
+  func snapshot() -> String {
+    lock.withLock {
+      let id = UUID().uuidString
+      versions[id] = rows.filter { Self.restorable.contains($0.value.collection) && $0.value.deletedAt == nil }
+      return id
+    }
+  }
+
+  private func restore(_ id: String) -> [String: Any]? {
+    guard let version = versions[id] else { return nil }
+    restores += 1
+    let at = restoreTime ?? (rows.values.flatMap { Array($0.times.values) + [$0.deletedAt ?? 0] }.max() ?? 0) + 1
+    var removed: [String] = []
+    for (key, row) in rows where Self.restorable.contains(row.collection) && row.deletedAt == nil && version[key] == nil && row.collection != "profile" {
+      seq += 1
+      rows[key] = Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: [:], times: [:], deletedAt: at)
+      if row.collection == "workspace" { removed.append(row.id) }
+    }
+    for (key, row) in version {
+      seq += 1
+      rows[key] = Row(collection: row.collection, id: row.id, seq: seq, device: "dew-restore", fields: row.fields,
+                      times: row.fields.mapValues { _ in at })
+    }
+    return ["seq": seq, "at": 0, "workspaces": version.values.filter { $0.collection == "workspace" }.count,
+            "pages": version.values.filter { $0.collection == "page" }.count, "addBack": [], "removed": removed]
+  }
+
   /// A change from another Mac (an older build's, say), merged as its push would be.
   func inject(_ collection: String, _ id: String, device: String, create: Bool = false, fields: [String: Any],
               at time: Double = Date().timeIntervalSince1970 * 1000) {
@@ -178,6 +220,17 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       }
       if lost { throw URLError(.networkConnectionLost) }
       return answer
+    case ("POST", "/v1/sync/versions/restore"):
+      let (streams, failsLate) = lock.withLock { (restoreStreams, restoreFailsLate) }
+      if failsLate {
+        let failure = try! JSONSerialization.data(withJSONObject: ["error": ["code": "restore_interrupted", "message": "The restore was interrupted."]])
+        return (Data("   ".utf8) + failure, HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!)
+      }
+      guard let answer = lock.withLock({ restore(body["id"] as? String ?? "") }) else {
+        return json(["error": ["code": "not_found", "message": "That version is gone."]], 404)
+      }
+      let (data, response) = json(answer)
+      return streams ? (Data("   ".utf8) + data, response) : (data, response)
     default:
       return json(["error": ["code": "not_found", "message": "no route"]], 404)
     }

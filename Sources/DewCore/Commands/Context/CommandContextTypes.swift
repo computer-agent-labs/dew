@@ -116,6 +116,9 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
   public var isQuick: Bool
   /// Agents (the hub, where agents' threads are): its name, icon and settings are Dew's.
   public var isAgents: Bool
+  /// The glyph its sidebar tile draws, if it is one of Dew's own (`SpecialWorkspaceGlyph.glyph(for:)`'s raw value):
+  /// `iconSpec` shows it.
+  public var glyph: String?
   public var isPrivate: Bool
   /// On a profile other than Personal (and not private): the workspace has a persistent Chromium profile of that
   /// profile's.
@@ -155,16 +158,19 @@ public struct WorkspaceSummary: Identifiable, Hashable, Sendable {
 
   public init(id: UUID = UUID(), title: String, icon: String = "", iconURL: URL? = nil, isSpecial: Bool = false, isPrivate: Bool = false,
               hasOwnProfile: Bool = false, closesWhenEmpty: Bool = false, archivedAt: Date? = nil,
-              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false) {
+              tabCount: Int = 0, lastAccessed: Date? = nil, profileID: UUID? = nil, isQuick: Bool = false, isAgents: Bool = false,
+              glyph: String? = nil) {
     self.id = id; self.title = title; self.icon = icon; self.iconURL = iconURL; self.isSpecial = isSpecial; self.isPrivate = isPrivate
     self.hasOwnProfile = hasOwnProfile
     self.profileID = profileID
     self.isQuick = isQuick
     self.isAgents = isAgents
+    self.glyph = glyph
     self.closesWhenEmpty = closesWhenEmpty; self.archivedAt = archivedAt; self.tabCount = tabCount; self.lastAccessed = lastAccessed
   }
 
   public var iconSpec: IconSpec {
+    if let glyph { return .workspaceGlyph(glyph) }
     if let iconURL { return .image(iconURL, fallback: "circle.dashed") }
     return DewSymbol(rawValue: icon).map { .custom($0.rawValue) } ?? .symbol(icon)
   }
@@ -330,6 +336,8 @@ public struct ToastRequest: Sendable, Hashable {
 /// App-owned boolean preferences surfaced by commands and the Preferences modal.
 public enum AppPreference: String, Sendable, CaseIterable {
   case allowThirdPartyCookies, showLinksOnHover, automaticPageWidthFit, enableAutomaticPageSuspension
+  /// Websites › "Sign-in prompts" (FedCM's own prompts, One Tap).
+  case allowSignInPrompts
   /// Experimental "Classic sidebar": on, the sidebar stays as it was; off, the changes being tried out come in
   /// (`Preferences.enableWorkspaceRow`).
   case classicSidebar
@@ -358,6 +366,8 @@ public enum AppPreference: String, Sendable, CaseIterable {
   case suggestions
   /// Settings › General "Share usage stats" (`AnalyticsClient`, docs/analytics.md): which features are used goes to PostHog.
   case shareUsageStats
+  /// Settings › Advanced "Developer mode" (`DeveloperMode`): the Developer menu and command-bar section. Per Mac.
+  case developerMode
 }
 
 /// Web notification preference.

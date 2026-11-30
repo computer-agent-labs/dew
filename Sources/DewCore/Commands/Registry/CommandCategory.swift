@@ -7,7 +7,10 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
   /// lead ⌘K's list and the cheat sheet; no section when there are none.
   case yours
   case workspaces, pages, customization, webNavigation, lazySearch, navigation, splitScreen, miniWindow, extensions
-  case shelves, advanced, help, migration, passwordsCredentials, settingsPrivacy
+  case shelves, advanced
+  /// Developer mode's tools (`DeveloperMode`): only while it's on, after Advanced.
+  case developer
+  case help, migration, passwordsCredentials, settingsPrivacy
   case webAppActions
 
   public var sectionTitle: String {
@@ -29,6 +32,7 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .webAppActions: return "Quick Actions"
     case .miniWindow: return "Mini-window"
     case .yours: return "Your commands"
+    case .developer: return "Developer"
     }
   }
 
@@ -59,19 +63,24 @@ public enum IconSpec: Hashable, Sendable {
   case image(URL, fallback: String)
   /// Keycaps, optionally "old → new" (About Shortcuts alert).
   case shortcuts([String], changedTo: [String]?)
+  /// One of Dew's own workspaces (Agent hub, Junk drawer, External links): its tile's glyph at rest, so a list of
+  /// workspaces shows the same icon as the sidebar, not the workspace's stored symbol (the Dew Agent sparkle on Agents). By
+  /// its `SpecialWorkspaceGlyph` raw value: that type is SwiftUI-side, which the AppKit app's core leaves out.
+  case workspaceGlyph(String)
 
   public var name: String {
     switch self {
     case .symbol(let s), .custom(let s), .asset(let s): return s
     case .favicon(let url, _), .image(let url, _): return url.absoluteString
     case let .shortcuts(keys, changedTo): return keys.joined(separator: "+") + (changedTo.map { " -> " + $0.joined(separator: "+") } ?? "")
+    case .workspaceGlyph(let glyph): return glyph
     }
   }
 
   /// Symbol-like icons are drawn as glyphs (no corner radius), images get radius 3.
   public var isIconLike: Bool {
     switch self {
-    case .symbol, .custom, .shortcuts: return true
+    case .symbol, .custom, .shortcuts, .workspaceGlyph: return true
     case .favicon, .image, .asset: return false
     }
   }

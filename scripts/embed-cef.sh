@@ -23,7 +23,8 @@ IDENTITY="${IDENTITY:--}"
 STAMP="$PRODUCTS/.cef-embedded-stamp"
 # Dist path + binary mtime + patch list: a dist rebuilt in place (new Chromium patch) must be re-embedded too.
 # A stock dist has no patch list: that's an empty list, not an error (pipefail would end the script here, silently).
-SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$(stat -f %m "$CEF_SRC/Chromium Embedded Framework")|$(/usr/libexec/PlistBuddy -c 'Print :DewChromiumPatches' "$CEF_SRC/Resources/Info.plist" 2>/dev/null | tr -d ' \n' || true)|$IDENTITY"
+# The patch list: the engine's DewChromiumPatches.
+SRC_ID="$(readlink "$ROOT/ThirdParty/cef/current")|$(stat -f %m "$CEF_SRC/Chromium Embedded Framework")|$({ /usr/libexec/PlistBuddy -c 'Print :DewChromiumPatches' "$CEF_SRC/Resources/Info.plist"; } 2>/dev/null | tr -d ' \n' || true)|$IDENTITY"
 if [[ ! -d "$DEST" || ! -f "$STAMP" || "$(cat "$STAMP")" != "$SRC_ID" ]]; then
   rm -rf "$DEST"
   mkdir -p "$DEST/Versions/A"
@@ -138,7 +139,7 @@ fi
 if [[ "$IDENTITY" != "-" ]]; then
   for fw in "$FW_DIR"/Dew*.framework(N) "$FW_DIR"/SQLCipher.framework(N); do codesign --force --sign "$IDENTITY" --timestamp=none "$fw" >/dev/null; done
 fi
-# A dev build (the dev bundle id, today's app's or the AppKit app's) shows as "Dew <Feature> (Dev)" in the Dock and
+# A dev build (the dev bundle id) shows as "Dew <Feature> (Dev)" in the Dock and
 # ⌘-Tab (scripts/dev-name.sh, after this checkout's folder), never plain "Dew". macOS shows an app by its bundle's
 # file name
 # unless Info.plist says the name is localized, and that only takes when the plain names match the file name: so
@@ -146,7 +147,7 @@ fi
 # it by name). Any other build drops what a dev build left in the same bundle.
 STRINGS="$APP/Contents/Resources/en.lproj/InfoPlist.strings"
 bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Contents/Info.plist")"
-if [[ "$bundle_id" == com.dewbrowser.macos.dev || "$bundle_id" == com.dewbrowser.macos.appkit.dev ]]; then
+if [[ "$bundle_id" == com.dewbrowser.macos.dev ]]; then
   source "$ROOT/scripts/dev-name.sh"
   shown="$(dew_dev_name)"
   mkdir -p "${STRINGS:h}"

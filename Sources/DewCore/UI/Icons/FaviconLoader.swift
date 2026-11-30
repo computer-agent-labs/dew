@@ -58,6 +58,8 @@ public final class FaviconLoader {
   @ObservationIgnored private let session: URLSession
   @ObservationIgnored public private(set) var diskCache: FaviconStore?
   @ObservationIgnored var retryDelays = FaviconFetch.retryDelays
+  /// Tries that came back, kept or not (tests: a load's end, even one that goes nowhere).
+  @ObservationIgnored private(set) var loadsFinished = 0
   @ObservationIgnored private var pathMonitor: NWPathMonitor?
   @ObservationIgnored private var lastNetworkPath: (online: Bool, interfaces: [String])?
   @ObservationIgnored private var networkRetry: Task<Void, Never>?
@@ -336,6 +338,7 @@ public final class FaviconLoader {
   }
 
   private func finish(_ outcome: Outcome, url: URL, entry e: Entry, generation: Int, offline: Bool = false) {
+    loadsFinished += 1
     guard e.generation == generation else { return }   // the engine's image arrived meanwhile (memory and disk)
     // Started for another account's data (an account switch since): its icon goes nowhere, not into this data's folder.
     guard e.dataEpoch == dataEpoch else { return }

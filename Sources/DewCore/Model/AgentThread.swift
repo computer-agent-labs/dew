@@ -158,6 +158,17 @@ public struct AgentThread: Identifiable, Equatable, Sendable {
       && runID == nil && pendingRequest == nil && folderID == nil && titleSource != .person
   }
 
+  /// The hub's New chat before its first question (New chat is selected; the first question makes the chat and its
+  /// row): a Dew Agent hub chat, no job's worker, nothing asked, said or done in
+  /// it, no pages of its own, no name the person gave it, not archived. Its row shows from its first question
+  /// (`SidebarRowsBuilder.hubBase`), and it doesn't go up to the account until then (`LiveAgentThreads`). Never another
+  /// Mac's: its record leaves out what would tell (a job worker's lead, its folder), so it always keeps its row.
+  public var isUnstartedHubChat: Bool {
+    !isRemote && kind == .dewAgent && surface == .hub && leadID == nil && sessionID == nil && transcript == nil && lastMessageAt == nil
+      && lastActivityAt == nil && state == .idle && runID == nil && pendingRequest == nil && folderID == nil
+      && titleSource != .person && archivedAt == nil
+  }
+
   // MARK: Archive
 
   /// Chats untouched this long archive themselves, never one that needs the person.

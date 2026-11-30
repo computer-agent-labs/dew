@@ -34,7 +34,7 @@ extension UISuites {
       await ctx.sleep(0.3)   // past the list's tidy-up after a change
       ctx.expectEqual(list.rowsMismatchFreshReading(), [], "with the Locked section: the right rows")
       // A kept cell draws the sidebar it's in: the first locked page's lock shows without the pointer under Classic
-      // sidebar, and only with it in the Locked section (`TabRowView.showsLock`). The pointer stays off the list.
+      // sidebar, and only with it in the Locked section (`TabRow.showsLock`). The pointer stays off the list.
       // The row is the active one: a row's lock is tagged for this test only on the row in front or under the pointer
       // (`.uiAnchor(…, when: isActiveRow || hovered)`), and the pointer stays off the list. Being active doesn't show the
       // lock (`showsLock` reads the hover and the section, not the selection).
@@ -91,7 +91,7 @@ extension UISuites {
     // closes with nothing of its own changed (`LockedSection.isClearTarget` goes by the switch). Hovering Clear right
     // after the flip strikes its title through, the pointer never on it. With every row reading Clear's hover first it
     // holds as is; with rows that read the hover only once they are a target, every row reads
-    // the switch whatever its lock (`TabRowView.struckByCleanUp`). The titles as drawn: `SidebarCellCounters.titlesStruck`.
+    // the switch whatever its lock (`TabRow.struckByCleanUp`). The titles as drawn: `SidebarCellCounters.titlesStruck`.
     s.test("sidebar: right after Classic sidebar's flip, hovering Clean up strikes through an unlocked subpage of a locked page",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()

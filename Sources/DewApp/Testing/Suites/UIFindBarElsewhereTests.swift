@@ -14,10 +14,12 @@ extension UISuites {
     // showed over the header, where the bar itself was already hidden. The glow is AppKit's, drawn outside the bar's clip.
     // The strip just above the bar (a pane's band, a mini-window's header) is filmed while the bar slides in and out, its
     // field holding the keys, and every frame is held against the one before ⌘F: nothing of the bar or its field's glow
-    // may show there. A focus glow only draws in the key window, so the app is in front.
+    // may show there. A focus glow only draws in the key window, so the app is in front. Recorded with ScreenCaptureKit's
+    // window stream, the frames the window server shows: the AppKit app slides the bar on Core Animation from one commit,
+    // so window images (`E2EScreenSampler`) saw it only fully in or gone, never the slide the glow could escape in.
     s.test("find bar: sliding in and out, its field's focus glow stays with it, never over the band or a mini-window's header",
            timeout: 60, requires: [.shellDriver, .foreground, .fixtures, .realEngine, .captures]) { ctx in
-      if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -47,12 +49,18 @@ extension UISuites {
       /// before the action.
       @MainActor func film(_ what: String, in window: NSWindow, bar: NSRect, above: CGFloat, _ action: () async -> Void) async throws -> Int {
         let rect = NSRect(x: bar.minX, y: bar.minY, width: bar.width, height: bar.height + above)
-        let sampler = try ctx.unwrap(E2EScreenSampler(window: window, rect: rect, keepsImages: true), "\(what): sampler")
-        try await ctx.firstCapture(sampler, settle: 0.2)
+        let stream = try await E2EWindowStream.start(window, maxFrames: 200)
+        // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+        ctx.onCleanup { _ = await stream.stop() }
+        try await ctx.waitUntil("\(what): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
+        await ctx.sleep(0.2)
         let t0 = ProcessInfo.processInfo.systemUptime
         await action()
         await ctx.sleep(0.7)
-        let samples = sampler.stop().filter { $0.image != nil }
+        // The strip from each frame the window server showed (frames ScreenCaptureKit scaled down to fit are left out).
+        let shotRect = NSRect(origin: .zero, size: window.frame.size)
+        let samples = await stream.stop().filter { $0.contentScale == 1 }
+          .compactMap { f in E2EScreenSampler.crop(f.image, part: rect, of: shotRect).map { (time: f.time, image: $0) } }
         let reference = try ctx.unwrap(samples.first?.image, "\(what): a frame before")
         let base = try ctx.unwrap(pixels(reference), "\(what): the frame before's pixels")
         let scale = CGFloat(reference.width) / rect.width
@@ -61,7 +69,8 @@ extension UISuites {
         var lines: [String] = []
         var previous: [UInt8]?
         for sample in samples {
-          guard let image = sample.image, image.width == reference.width, image.height == reference.height, let px = pixels(image) else { continue }
+          let image = sample.image
+          guard image.width == reference.width, image.height == reference.height, let px = pixels(image) else { continue }
           var changed = 0
           for i in 0..<(rows * image.width) {
             let o = i * 4
@@ -137,7 +146,7 @@ extension UISuites {
         system.env.setMappingMode(mode)
         for tab in [mainTab, miniTab] { tab.liveState.isFinding = false; tab.liveState.findQuery = "" }
         mainTab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         app.effects.miniWindows.close(tabID: miniTab.id)
       }
       system.env.setMappingMode(.modern)
@@ -204,7 +213,7 @@ extension UISuites {
       mainTab.locked = true
       mainTab.lockedURL = mainTab.url
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       await E2EInput.click(at: try await ctx.windowPoint(for: "#blank", handle: b), in: w)

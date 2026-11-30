@@ -3,7 +3,9 @@
 #endif
 import AppKit
 import DewCore
-import SwiftUI
+
+// The cards these scenarios put up are AppKit's (`HintPanel`, `HintHostingView`, `HintPresenter` in
+// Sources/DewApp/Hints).
 
 /// The Tips cards' UI scenarios (`UIScenarios`: `hintcard`, `hintrow`, `tourstep1`…): each puts a card up over the
 /// demo data in a forced light or dark window, and its snapshot is the main window with the card's panel drawn where
@@ -22,8 +24,8 @@ enum HintScenarios {
   private static weak var home: Workspace?
 
   static func perform(_ name: String, app: AppState, window: NSWindow) async {
-    // A debug build's automated run only (`HintChecks.scenarios`): a published build launched with
-    // `--ui-scenario=hintcard` shows nothing.
+    // A debug build's automated run only (`HintChecks.scenarios`; the cards' other checks run in
+    // ReleaseE2E too): a published build launched with `--ui-scenario=hintcard` shows nothing.
     guard HintChecks.scenarios else { return }
     let dark = name.hasSuffix("dark")
     let scene = dark ? String(name.dropLast(4)) : name

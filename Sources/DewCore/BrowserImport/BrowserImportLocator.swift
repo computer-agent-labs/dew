@@ -16,8 +16,14 @@ public struct BrowserImportLocator: Sendable {
 
   /// The browser has left data on this Mac (Safari always counts: its data may just be unreadable yet). Only looks at
   /// the folder itself, never inside it: that would bring up macOS 27's prompt for a protected browser.
+  /// A data folder behind a folder macOS won't let Dew into (Arc's or Ardia's app folder) counts too: it's there, kept,
+  /// not missing (`stat` says EACCES / EPERM, not ENOENT; nothing is listed).
   public func hasData(for browser: ImportBrowser) -> Bool {
-    browser == .safari || FileManager.default.fileExists(atPath: dataDirectory(for: browser).path)
+    guard browser != .safari else { return true }
+    let path = dataDirectory(for: browser).path
+    if FileManager.default.fileExists(atPath: path) { return true }
+    var info = stat()
+    return stat(path, &info) != 0 && (errno == EACCES || errno == EPERM)
   }
 
   // MARK: Profiles
@@ -251,6 +257,39 @@ public struct BrowserImportLocator: Sendable {
     dataDirectory(for: .ardia).deletingLastPathComponent().appendingPathComponent("session.json")
   }
 
+  /// The folders a non-Safari import reads, outermost first: the data folder, and for Arc and Ardia the app's folder
+  /// above it too (`arcSidebarFile`, `ardiaSessionFile` sit there). macOS keeps a folder by its exact path and a grant
+  /// on one covers what's below it, not a folder above (11-27 SIP-on 27.2 probe), so each is checked on its own.
+  public func accessFolders(for browser: ImportBrowser) -> [URL] {
+    switch browser {
+    case .arc: return [arcSidebarFile.deletingLastPathComponent(), dataDirectory(for: .arc)]
+    case .ardia: return [ardiaSessionFile.deletingLastPathComponent(), dataDirectory(for: .ardia)]
+    default: return [dataDirectory(for: browser)]
+    }
+  }
+
+  /// The outermost of `accessFolders` macOS won't let Dew list (`ImportFileAccess.listingRefused`), nil when it lets Dew
+  /// list them all. It's the one the Authorize panel opens on: refused itself, not a parent picked to cover more. One
+  /// refused under a folder Dew may list (only `Arc/User Data`) is that one; a refused outer folder makes its inner
+  /// ones refused too, and after its Authorize the next call names an inner one only if a rule of its own keeps it.
+  public func refusedFolder(for browser: ImportBrowser) -> URL? {
+    guard browser.family != .safari else { return nil }
+    return accessFolders(for: browser).first(where: ImportFileAccess.listingRefused)
+  }
+
+  /// A file the import was turned down on while every one of `accessFolders` lists fine (kept on its own): the folder
+  /// holding it, the one its Authorize panel opens on. Only one of `accessFolders` or a folder inside one: a grant on a
+  /// folder above the kept one opens nothing below it (11-27 probe), so a file outside them gets no panel (nil).
+  public func folderToAuthorize(forRefusedFile path: String, browser: ImportBrowser) -> URL? {
+    guard browser.family != .safari else { return nil }
+    let folder = URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL
+    let inside = accessFolders(for: browser).contains { root in
+      let top = root.standardizedFileURL.path
+      return folder.path == top || folder.path.hasPrefix(top + "/")
+    }
+    return inside ? folder : nil
+  }
+
   /// Safari's sandbox container (cookies and open tabs live under `Data/Library`).
   public var safariContainer: URL { homeDirectory.appendingPathComponent("Library/Containers/com.apple.Safari") }
 
@@ -324,6 +363,18 @@ public enum ImportFileAccess {
   /// blocks until they answer): call it off the main actor.
   public static func canList(_ folder: URL) -> Bool {
     (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) != nil
+  }
+
+  /// Whether macOS turns down listing the folder (EPERM / EACCES): it's there and kept from Dew. A missing folder, or
+  /// one Dew may list, isn't. Call it off the main actor, as `canList`.
+  public static func listingRefused(_ folder: URL) -> Bool {
+    do {
+      _ = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+      return false
+    } catch {
+      if case .permissionDenied = classify(error, url: folder) { return true }
+      return false
+    }
   }
 
   /// Whether the file can be read now (false when missing or blocked by privacy protection).

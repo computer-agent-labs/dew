@@ -1,9 +1,6 @@
 import AppKit
 import DewCore
 
-// Back / forward's history menu (moved out of TopBarView.swift): SwiftUI-free, so the AppKit twin
-// shares it.
-
 /// Holding back or forward 0.5 s (`TopBarHistoryButtonNSView`): up to six entries that way (back: the nearest first),
 /// titles middle-truncated to 45; a picked entry goes to that history offset.
 @MainActor

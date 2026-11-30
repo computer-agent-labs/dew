@@ -25,11 +25,11 @@ extension UISuites {
       tab.lockedURL = tab.url
       app.preferences.peekLockedPageLinks = true
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       ctx.onCleanup {
-        if let handle = peek() { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if let handle = peek() { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
         for page in app.library.allTabs where page.liveState.isFullscreen { app.runtime.browser(for: page)?.exitFullscreen() }
         tab.locked = false
         app.preferences.peekLockedPageLinks = peekLinks
@@ -131,7 +131,7 @@ extension UISuites {
       ctx.capture(mini, "mini before: the video in a Peek")
 
       await E2EInput.click(at: try await ctx.windowPoint(for: "#video-fs", handle: shown), in: mini)
-      try await ctx.waitUntil("the Peek closes", timeout: 8) { peek() == nil && app.modals.current == nil }
+      try await ctx.waitUntil("the Peek closes", timeout: 8) { peek() == nil && app.cards.top == nil }
       try await ctx.waitUntil("the mini-window folds back", timeout: 6) { d.e2eMiniWindow(tabID: tabID) == nil && tab.liveState.miniWindowID == nil }
       let page = try ctx.unwrap(app.library.allTabs.first { !pagesBefore.contains($0.id) }, "a new page")
       ctx.expect(app.runtime.browser(for: page)?.id == shown.id, "the Peek's own browser")

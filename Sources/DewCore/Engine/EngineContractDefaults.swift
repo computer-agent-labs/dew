@@ -25,6 +25,9 @@ public extension BrowserHandleDelegate {
   func browser(_ browser: any BrowserHandle, requestsDeviceChooser request: any DeviceChooserRequest) { request.dismiss() }
   func browser(_ browser: any BrowserHandle, asksFileAccess question: any FileAccessQuestion) { question.respond(.dismiss) }
   func browser(_ browser: any BrowserHandle, requestsPasskey request: any PasskeyRequest) { request.perform(.cancel) }
+  func browser(_ browser: any BrowserHandle, storageAccessRefusedFor site: String, on topLevelSite: String,
+               reason: StorageAccessRefusal) {}
+  func browser(_ browser: any BrowserHandle, storageAccessGrantedTo site: String, on topLevelSite: String) {}
   func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) {}
   func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {}
   func browser(_ browser: any BrowserHandle, renderProcessTerminated reason: String) {}
@@ -63,6 +66,15 @@ public extension BrowserEngine {
   func flushCookies(profile: ProfileKind) async {}
   func deleteWebsiteData(sites: [String], profile: ProfileKind) async -> WebsiteDataClearResult { .failed }
   func setThirdPartyCookiesAllowed(_ allowed: Bool) {}
+  var supportsThirdPartyCookiesPerSite: Bool { false }
+  var supportsSignInPrompts: Bool { false }
+  @discardableResult
+  func setThirdPartyCookies(_ allowed: Bool, onSite site: URL, profile: ProfileKind) -> Bool { false }
+  func areThirdPartyCookiesAllowed(onSite site: URL, profile: ProfileKind) -> Bool { false }
+  func thirdPartyCookieSites(profile: ProfileKind) -> [String] { [] }
+  func storageAccessGrants(onSite site: URL, profile: ProfileKind) -> [StorageAccessGrant] { [] }
+  @discardableResult
+  func revokeStorageAccess(for embeddedSite: String, onSite site: URL, profile: ProfileKind) -> Bool { false }
   func setDefaultContentSetting(_ kind: ContentSettingKind, value: ContentSettingValue) {}
   func setPictureInPictureCorners(radius: CGFloat, continuous: Bool) {}
   func setProtectedPlaybackWatch(_ on: Bool) {}
@@ -144,6 +156,12 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 
 public extension BrowserHandle {
   func exitPictureInPicture() {}
+  /// An engine without a login pop-up rule (patch 0054's): nothing to arm.
+  func watchAsLoginPopup(openedFrom openerURL: URL) {}
+  /// Ends the page's screen share (`BrowserState.screenShare`); an engine without the picker has none.
+  func stopScreenShare() {}
+  /// Shares `page` instead in the page's screen share (`ScreenShareState.canSwitch`).
+  func shareInstead(_ page: BrowserID) {}
   /// A page that's shown when asked: the same as `focusContent()`.
   func focusContent(unlessMovedFrom responder: NSResponder?) { focusContent() }
   /// The engine the page runs in (`WebKitBrowserHandle` says WebKit).
@@ -159,6 +177,11 @@ public extension BrowserHandle {
   func rendererProcessIDs() async -> [Int32] { [] }
   @discardableResult
   func runScript(_ script: String, inFramesWhere match: @escaping (URL) -> Bool) -> Int { 0 }
+  /// Every frame `runScript` reaches (the main frame among them), else the main frame alone.
+  func runFocusScript(_ script: String, mainFrameOnly: Bool) {
+    if !mainFrameOnly, runScript(script, inFramesWhere: { _ in true }) > 0 { return }
+    Task { @MainActor in _ = try? await evaluateJavaScript(script, userGesture: true) }
+  }
   func devToolsMethod(_ method: String, params: [String: any Sendable]) async throws -> String { throw DevToolsUnavailable() }
   func observeDevToolsEvents(_ handler: @escaping @MainActor (_ method: String, _ params: [String: Any]) -> Void) -> AnyObject? { nil }
   func openDevToolsSession(receive: @escaping @MainActor (Data) -> Void) async throws -> any PageDevToolsSession { throw DevToolsUnavailable() }
@@ -174,9 +197,26 @@ public extension BrowserHandle {
   func keepPopupsInPage(_ on: Bool) -> Bool { false }
   func pageContent() async throws -> PageContentReply { throw PageContentUnavailable() }
   var lastPicture: PagePicture? { nil }
+  var unparentedOpener: (any BrowserHandle)? { nil }
   func retryFailedLoad() {}
   func setNotificationsMuted(_ muted: Bool) {
     Task { @MainActor in _ = try? await evaluateJavaScript(WebNotificationFilter.muteScript(muted)) }
   }
   func setSpeculativePreload(_ enabled: Bool) {}
+  func setRunsWithoutDew(_ on: Bool) {}
+  var runsWithoutDewPressed: Bool { false }
+}
+
+/// An engine without an extension management page (developer mode's extension diagnostics).
+public struct DeveloperDiagnosticsUnavailable: Error, CustomStringConvertible {
+  public init() {}
+  public var description: String { "this engine has no extension management page" }
+}
+
+public extension BrowserEngine {
+  var nativePasskeyGateActive: Bool { false }
+}
+
+public extension ExtensionsController {
+  func evaluateInManagementPage(_ script: String) async throws -> String? { throw DeveloperDiagnosticsUnavailable() }
 }

@@ -188,7 +188,9 @@ public enum AutofillPageScript {
     var a = info || analyze(el), t = kind === 'card' ? a.sections.card : a.sections[a.sectionOf(el)];
     return Object.keys(t || {}).filter(function (k) { return k !== 'cc-csc'; }).slice(0, 40);
   }
+  var focusedOffset = false;
   function postFocus(c, info) {
+    focusedOffset = true;
     post({ type: 'focus', token: token, kind: c.kind, field: c.type, types: sectionTypes(c.el, c.kind, info), rect: rectOf(c.el),
            dpr: window.devicePixelRatio || 1, empty: isEmpty(c.el) });
     if (!isTop) { try { window.parent.postMessage({ __dewAfOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {} }
@@ -200,7 +202,7 @@ public enum AutofillPageScript {
       if (document.activeElement !== el || !current || current.el !== el) return;
       if (el.value === '') postFocus(current); else post({ type: 'hide', token: token });
     });
-    el.addEventListener('focusout', function () { post({ type: 'blur', token: token }); });
+    el.addEventListener('focusout', function () { if (current && current.el === el) focusedOffset = false; post({ type: 'blur', token: token }); });
   }
   function onFocus(el, later) {
     if (!el || el.nodeType !== 1 || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) return;
@@ -459,7 +461,7 @@ public enum AutofillPageScript {
   }
   if (typeof D.watch === 'function') D.watch({ tick: changed });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announceCardFields, { once: true });
-  else if (window.__dewFieldsLateReason !== 'focusin' && window.__dewFieldsLateReason !== 'pointerdown') announceCardFields();
+  else if (window.__dewFieldsLateReason !== 'focusin' && window.__dewFieldsLateReason !== 'pointerdown' && window.__dewFieldsLateReason !== 'keydown') announceCardFields();
 
   document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);
   // A click on a field shows the list too: it may already be focused (list dismissed with ⎋).
@@ -505,6 +507,10 @@ public enum AutofillPageScript {
         if (!p || p.token !== token || p.targetOrigin !== ORIGIN) return;
         if (p.action === 'fill' && (typeof p.pageOrigin !== 'string' || p.pageOrigin !== topOrigin())) return;
         handle(p);
+      },
+      repostOffset: function () {
+        if (isTop || !focusedOffset || !current || document.activeElement !== current.el) return;
+        try { window.parent.postMessage({ __dewAfOffset: { token: token, x: 0, y: 0 } }, '*'); } catch (e) {}
       }
     }),
     writable: false, enumerable: false, configurable: false

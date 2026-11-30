@@ -1,3 +1,7 @@
+// Max glass's wallpaper, with its `MaxGlassFrameUnderlay`. `onBacked`,
+// `frameFill` (with `FrameFill`'s init) and `followsMac` are public, for the app's root (`RootView`). The Increase
+// Contrast veil and edge are `MaxGlassSurfaceView`'s (Glass.swift), from `MaxGlassDisplay` and `MaxGlassContrastLook`
+// here; `maxGlassEdgeInset` is its `edgeInset`.
 import AppKit
 import AVFoundation
 import Compression
@@ -7,9 +11,8 @@ import ImageIO
 import Observation
 import QuartzCore
 import simd
-import SwiftUI
 
-/// The twin's wallpaper glass (review fork, `--dew-glass-backdrop=wallpaper`, the default): the main window is opaque,
+/// The app's wallpaper glass (`--dew-glass-backdrop=wallpaper`, the default): the main window is opaque,
 /// and under everything in it lies the desktop picture, blurred and coloured once the way our glass colours what's
 /// behind it, fixed to the screen. The frame's glass (and the sign-in card's and the incognito new page's: glass that
 /// sits right on the desktop) is clear, so this picture shows through it under the theme's fill; glass over Dew's own
@@ -126,9 +129,15 @@ public enum MaxGlassWallpaper {
 
   /// The theme's frame fill (`ThemeFrameFill`): `Palette.background`, or the Custom theme's gradient stops. Dynamic
   /// colours, resolved in the window's look.
-  struct FrameFill: Equatable {
+  public struct FrameFill: Equatable {
     let background: NSColor
     let gradient: [NSColor]?
+
+    /// Made by the app's root from the palette.
+    public init(background: NSColor, gradient: [NSColor]?) {
+      self.background = background
+      self.gradient = gradient
+    }
   }
 
   /// The stand-in under a window whose desktop picture is being drawn (pure, for tests; resolved in the current drawing
@@ -1592,7 +1601,7 @@ public final class MaxGlassWallpaperView: NSView {
   private let observers = Observers()
   /// Told whether glass over the desktop may be clear: the window lies over the picture (or the plain frame). On false
   /// its glass draws itself: live in a see-through window, our flat colour in a solid one (`clearsOverDesktop`).
-  var onBacked: (@MainActor (Bool) -> Void)?
+  public var onBacked: (@MainActor (Bool) -> Void)?
   private var backed: Bool?
   private var toldClear: Bool?
   /// The last proof line logged for this window (logged again only when what it shows, or why, changes).
@@ -1634,7 +1643,7 @@ public final class MaxGlassWallpaperView: NSView {
     layer?.addSublayer(picture)
   }
 
-  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
 
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -2094,14 +2103,14 @@ public final class MaxGlassWallpaperView: NSView {
       // 8/15 ms against 164/258 with a clear colour; Speedometer +1.1 to +1.8 at 60 Hz).
       window.backgroundColor = opaque ? .windowBackgroundColor : .clear
     }
-    // What SwiftUI is told (`maxGlassWallpaperWindow`): glass over the desktop may go clear only over the picture (or
-    // the plain frame), never over our flat colour: there every glass draws the flat colour itself, opaque, so nothing
-    // under it reads through.
+    // What the glass is told (by the root view, `MaxGlassWindows.backingDidChange`): glass over the desktop may go
+    // clear only over the picture (or the plain frame), never over our flat colour: there every glass draws the flat
+    // colour itself, opaque, so nothing under it reads through.
     let nowClear = MaxGlassWallpaper.clearsOverDesktop(shows: shows)
     if nowClear != toldClear {
       toldClear = nowClear
       let tell = onBacked
-      DispatchQueue.main.async { tell?(nowClear) }   // a SwiftUI state write, after this update
+      DispatchQueue.main.async { tell?(nowClear) }   // the root view's state write, after this update
     }
     // The other displays the window lies across, each with its own picture (separate Spaces off; none otherwise); with
     // Reduce Transparency, the main layer's solid fill.
@@ -2110,6 +2119,7 @@ public final class MaxGlassWallpaperView: NSView {
     timed += layOutSpans(window: window, screen: screen, dark: dark, key: key, fill: spanning)
     scheduleNextChange(timed)
     matchTitlebar()
+    placedState = nil
     place()
     tellPictures()
   }
@@ -2225,7 +2235,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
   /// stand-in showing takes the new one at once.
-  var frameFill: MaxGlassWallpaper.FrameFill? {
+  public var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet {
       // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
       guard frameFill != oldValue else { return }
@@ -2236,7 +2246,7 @@ public final class MaxGlassWallpaperView: NSView {
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
   /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
   /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
-  var followsMac: Bool? {
+  public var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
       prewarmSpaces(screen: last.screen, place: last.place, dark: last.dark, reading: last.reading)
@@ -2245,17 +2255,50 @@ public final class MaxGlassWallpaperView: NSView {
   /// What `prewarmSpaces` last glazed ahead for.
   private var lastPrewarm: (screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool, reading: MaxGlassDesktop.Reading)?
 
+  private struct PlacedState: Equatable {
+    struct SpanSnapshot: Equatable {
+      var id: UInt32
+      var screenFrame: CGRect?
+    }
+    var windowFrame: CGRect
+    var screenFrame: CGRect
+    var bounds: CGRect
+    var inWindowOrigin: CGPoint
+    var screenID: UInt32
+    var backdrop: MaxGlass.Backdrop
+    var screenCount: Int
+    var spanSnapshots: [SpanSnapshot]
+  }
+  private var placedState: PlacedState?
+
   /// Puts the picture where the screen is, relative to the window.
   private func place() {
     guard let window, let screen = window.screen else { return }
-    if shownKey?.screen != screen.displayID || drawnBackdrop != MaxGlassBackdrop.shared.backdrop { return refresh() }
+    let screenID = screen.displayID
+    let backdrop = MaxGlassBackdrop.shared.backdrop
+    if shownKey?.screen != screenID || drawnBackdrop != backdrop {
+      placedState = nil
+      return refresh()
+    }
+    let screens = NSScreen.screens
     // A window moved onto or off another display (separate Spaces off): its pictures again (`spans`).
-    if spannedIDs(window: window, screen: screen) != spans.map({ $0.id }) { return refresh() }
+    if (screens.count > 1 || !spans.isEmpty), spannedIDs(window: window, screen: screen) != spans.map({ $0.id }) {
+      placedState = nil
+      return refresh()
+    }
     let inWindow = convert(bounds, to: nil)
+    let spanSnapshots: [PlacedState.SpanSnapshot] = spans.isEmpty ? [] : spans.map { span in
+      PlacedState.SpanSnapshot(id: span.id, screenFrame: screens.first { $0.displayID == span.id }?.frame)
+    }
+    let current = PlacedState(windowFrame: window.frame, screenFrame: screen.frame, bounds: bounds,
+                              inWindowOrigin: inWindow.origin, screenID: screenID, backdrop: backdrop,
+                              screenCount: screens.count, spanSnapshots: spanSnapshots)
+    if placedState == current { return }
+    placedState = current
     let onScreen = window.convertToScreen(inWindow)
     let frame = MaxGlassWallpaper.layerFrame(screen: screen.frame, viewOnScreen: onScreen)
     let spanFrames = spans.map { span in
-      NSScreen.screens.first { $0.displayID == span.id }.map { MaxGlassWallpaper.layerFrame(screen: $0.frame, viewOnScreen: onScreen) }
+      screens.first { $0.displayID == span.id }.map { MaxGlassWallpaper.layerFrame(screen: $0.frame, viewOnScreen: onScreen) }
         ?? span.layer.frame
     }
     // A layout pass that didn't move the window changes nothing.
@@ -2367,31 +2410,6 @@ public final class MaxGlassWallpaperView: NSView {
   }
 }
 
-private extension NSScreen {
-  var displayID: UInt32 { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
-}
-
-/// SwiftUI's side of `MaxGlassWallpaperView`.
-public struct MaxGlassWallpaperBackground: NSViewRepresentable {
-  /// Told whether the window lies over the picture (false while its screen's picture can't be read).
-  let onBacked: @MainActor (Bool) -> Void
-  /// The theme: the frame's fill for the stand-in, and whether its look follows the Mac's. Read here,
-  /// not in the shell's root, so a Magic frame colour change updates only this view.
-  @Environment(Palette.self) private var palette
-  public init(onBacked: @escaping @MainActor (Bool) -> Void) { self.onBacked = onBacked }
-  public func makeNSView(context: Context) -> MaxGlassWallpaperView {
-    let view = MaxGlassWallpaperView(frame: .zero)
-    updateNSView(view, context: context)
-    return view
-  }
-  public func updateNSView(_ view: MaxGlassWallpaperView, context: Context) {
-    view.onBacked = onBacked
-    view.frameFill = MaxGlassWallpaper.FrameFill(background: NSColor(palette.background),
-                                                 gradient: palette.frameGradient?.map { NSColor($0) })
-    view.followsMac = palette.preferredColorScheme == nil
-  }
-}
-
 // MARK: - Glass over Dew's own content that reads as the frame
 
 /// What the frame shows, laid under a surface that floats over Dew's own rows or pages yet is one sheet with the frame
@@ -2404,7 +2422,8 @@ public struct MaxGlassWallpaperBackground: NSViewRepresentable {
 /// Shown only while `active` and `canShow`: the frame's glass is clear (`MaxGlassWallpaperView.frameIsClear`, the same
 /// `backed` the frame's clear glass follows), the window lies opaque over its picture, and the picture view is there, not
 /// hidden and not faded out. Otherwise it hides itself (`isShowing` false) and the surface keeps its own live glass:
-/// `canShow` is what the owner's clear glass asks too, so the two never disagree. The pictures are kept at their place in the window: synced when they change (`picturesDidChange`), on
+/// `canShow` is what the owner's clear glass asks too, so the two never disagree. The pictures are kept at their place
+/// in the window: synced when they change (`picturesDidChange`), on
 /// layout, and whenever this view or any view above it moves or resizes while active (a row moved by the applets above it
 /// without a resize, a sidebar that slides); each sync writes only what changed.
 /// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
@@ -2416,10 +2435,9 @@ public final class MaxGlassFrameUnderlay: NSView {
   private let shapeMask = CAShapeLayer()
   private let holeMask = CAShapeLayer()
   private var mirrors: [CALayer] = []
-  /// The owner's fill over the pictures (its `backgroundColor` and `opacity`; none by default), inside the same cut so the
-  /// two share one edge. A fill the owner drew over this view, each cut by the same path on its own, let the picture
-  /// through where both are half drawn: a light rim round the row's moving shape in dark, where the frame's fill is
-  /// strongest (a test Mac, 0.60 s: 45 against 37 inside it), which took the shadow below it.
+  /// The owner's fill over the pictures (its `backgroundColor` and `opacity`; none by default), inside the same cut so
+  /// the two share one edge: a fill the owner drew over this view, each cut by the same path on its own,
+  /// let the picture through where both are half drawn (a light rim in dark).
   public let tint = CALayer()
   /// The window's picture notice, while active (removed with the view).
   private let observers = MaxGlassObservers()
@@ -2454,7 +2472,7 @@ public final class MaxGlassFrameUnderlay: NSView {
     isHidden = true
   }
 
-  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+  @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
 
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -2577,99 +2595,14 @@ public final class MaxGlassFrameUnderlay: NSView {
   }
 }
 
-// MARK: - Where a glass sits
-
-private struct OverDesktopKey: EnvironmentKey { static let defaultValue = false }
-private struct ParkedKey: EnvironmentKey { static let defaultValue = false }
-private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = false }
-private struct EdgeInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
-private struct ContrastEdgeOverKey: EnvironmentKey { static let defaultValue = false }
-private struct OverFrostedUnderlayKey: EnvironmentKey { static let defaultValue = false }
-
-public extension EnvironmentValues {
-  /// The glass inside sits right on the desktop (the frame, the sign-in card, the incognito new page) or on the frame's
-  /// glass with nothing but the frame ever under it (the selected page's pill, the workspace title's circle, the
-  /// sidebar's cards), not on Dew's own content: with wallpaper glass it's clear, and the window's picture shows
-  /// through it. Never alone on glass that can lie over Dew's rows or pages: there it lets the text under it read
-  /// through, where Apple's nested glass blurs it. Such glass is either live (peeks, cards, menus: no mark),
-  /// or lays the frame's own picture under itself first (`MaxGlassFrameUnderlay`: the open workspace row). The list of
-  /// marks and their reasons: `MaxGlassClearGlassListTests`; on screen: the E2E `glass legibility:` table. Any live
-  /// backdrop always on screen in the window would bring WindowServer's cost back, wherever it is and however small
-  /// (an opaque window with glass on its frame still drew 7.68 W against 5.75 W).
-  var maxGlassOverDesktop: Bool {
-    get { self[OverDesktopKey.self] }
-    set { self[OverDesktopKey.self] = newValue }
-  }
-
-  /// The glass inside is parked off the window (the hidden floating sidebar, past the window's left edge, until it slides
-  /// in again): its backdrop is turned off a moment after (`MaxGlassView.parked`), and on again in the same update that
-  /// shows it. Measured: the floating sidebar's 267×974 pt backdrop stayed on, wholly outside the
-  /// window, for as long as the sidebar stayed hidden.
-  var maxGlassParked: Bool {
-    get { self[ParkedKey.self] }
-    set { self[ParkedKey.self] = newValue }
-  }
-
-  /// This view's window lies over the desktop picture (a main window with wallpaper glass whose screen's picture reads):
-  /// only there is glass over the desktop clear. Mini-windows and panels keep live glass.
-  var maxGlassWallpaperWindow: Bool {
-    get { self[WallpaperWindowKey.self] }
-    set { self[WallpaperWindowKey.self] = newValue }
-  }
-
-  /// How far in from the glass's shape its Increase Contrast edge is drawn (`MaxGlassModifier`): 1 under a clip that cuts
-  /// the panel 1 pt in (`PanelGlass.rimInset` under `panelOverlay`), where an edge on the shape itself would be cut away.
-  var maxGlassEdgeInset: CGFloat {
-    get { self[EdgeInsetKey.self] }
-    set { self[EdgeInsetKey.self] = newValue }
-  }
-
-  /// The glass inside lies on a picture the page has already frosted (`NewPageFrost`: blurred 28 pt under its veil), with
-  /// nothing of Dew's moving under it but a transcript masked clear before it: the extra backdrop would blur and colour it
-  /// twice, so normal glass draws only its fill, keeping Increase Contrast's veil and edge. With
-  /// Reduce Transparency, or where our glass can't draw, it keeps the flat colour. Glass on the frame or the desktop uses
-  /// `maxGlassOverDesktop`. Its sites and their reasons: `MaxGlassClearGlassListTests`.
-  var maxGlassOverFrostedUnderlay: Bool {
-    get { self[OverFrostedUnderlayKey.self] }
-    set { self[OverFrostedUnderlayKey.self] = newValue }
-  }
-
-  /// The surface draws Increase Contrast's edge itself, over content laid on the glass from outside (Dew's own popover,
-  /// whose fill is its content's): `MaxGlassModifier` draws only the veil, so the edge isn't drawn twice.
-  var maxGlassContrastEdgeOver: Bool {
-    get { self[ContrastEdgeOverKey.self] }
-    set { self[ContrastEdgeOverKey.self] = newValue }
-  }
-}
-
-/// A window's wallpaper state for SwiftUI hosted in a view of its own (an `NSHostingView` inside an AppKit view, such as
-/// the workspace row's), which doesn't inherit the window root's environment: its owner sets `wallpaperWindow` from the
-/// environment it's given (`maxGlassWallpaperWindow`) and the hosted content reads it (`maxGlassHostState`), updating
-/// when the window falls back to live glass or the style changes. Without it, glass over the desktop there drew a live
-/// backdrop over the already glazed picture: coloured and blurred twice, and sampling live again.
+/// Increase Contrast and Reduce Transparency for the glass, live: read again on every change of the display options, so
+/// a glass on screen takes the setting at once, with no relaunch. Public for the app's glass (`MaxGlassSurfaceView`, in
+/// the app's module), which observes it.
 @MainActor @Observable
-public final class MaxGlassHostState {
-  public var wallpaperWindow = false
-  public init() {}
-}
-
-private struct MaxGlassHostStateModifier: ViewModifier {
-  let state: MaxGlassHostState
-  func body(content: Content) -> some View { content.environment(\.maxGlassWallpaperWindow, state.wallpaperWindow) }
-}
-
-public extension View {
-  /// Gives the hosted content its window's wallpaper state (`MaxGlassHostState`).
-  func maxGlassHostState(_ state: MaxGlassHostState) -> some View { modifier(MaxGlassHostStateModifier(state: state)) }
-}
-
-/// Increase Contrast and Reduce Transparency for SwiftUI's glass (`MaxGlassModifier`), live: read again on every change
-/// of the display options, so a glass on screen takes the setting at once, with no relaunch.
-@MainActor @Observable
-final class MaxGlassDisplay {
-  static let shared = MaxGlassDisplay()
-  private(set) var increaseContrast = false
-  private(set) var reduceTransparency = false
+public final class MaxGlassDisplay {
+  public static let shared = MaxGlassDisplay()
+  public private(set) var increaseContrast = false
+  public private(set) var reduceTransparency = false
   private let read: () -> (increaseContrast: Bool, reduceTransparency: Bool)
 
   /// `center` and `read` for the tests; the app's is NSWorkspace's. The observer lives as long as the app (`shared`).
@@ -2692,56 +2625,23 @@ final class MaxGlassDisplay {
   }
 }
 
-/// The twin's `liquidGlass(in:)` for our own glass: clear over the desktop in a wallpaper window (the picture under it
-/// is the glass), else our live backdrop. With Increase Contrast, the veil over the glass and the edge round it
-/// (`MaxGlassRecipe.contrast`), in or out without the content being made again.
-struct MaxGlassModifier<S: Shape>: ViewModifier {
-  let shape: S
-  @Environment(\.maxGlassOverDesktop) private var overDesktop
-  @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.maxGlassEdgeInset) private var edgeInset
-  @Environment(\.maxGlassContrastEdgeOver) private var edgeDrawnOver
-  @Environment(\.maxGlassOverFrostedUnderlay) private var overFrostedUnderlay
+/// The app's face on `MaxGlassRecipe.contrast` (internal to DewCore) for its AppKit glass (`MaxGlassSurfaceView`, in the
+/// app's module): what `MaxGlassModifier` draws with Increase Contrast, from the shared recipe's numbers. `veil` goes
+/// over the glass and under the surface's fill (nil with Reduce Transparency: the glass is that flat colour already);
+/// `edge` is the `edgeWidth` line just inside the glass's shape, over the fill. Nil without Increase Contrast.
+public struct MaxGlassContrastLook: Equatable {
+  public let veil: CGColor?
+  public let edge: CGColor
+  public let edgeWidth: CGFloat
 
-  func body(content: Content) -> some View {
-    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
-    if MaxGlassBackdrop.shared.backdrop == .apple {
-      // The lab's Apple's own, as in the release before our glass became Dew's only glass (⌃⌥⌘G); it takes Increase Contrast by itself.
-      if #available(macOS 26, *) { content.glassEffect(.regular, in: shape) } else { content }
-    } else {
-      ours(content)
+  public static func make(increase: Bool, dark: Bool, reduceTransparency: Bool) -> MaxGlassContrastLook? {
+    guard let c = MaxGlassRecipe.contrast(increase: increase, dark: dark, reduceTransparency: reduceTransparency) else {
+      return nil
     }
-    #else
-    ours(content)
-    #endif
+    return MaxGlassContrastLook(veil: c.veil, edge: CGColor(gray: c.edgeWhite, alpha: c.edgeAlpha), edgeWidth: c.edgeWidth)
   }
+}
 
-  /// Ours: clear over the desktop in a wallpaper window, else our backdrop; with Increase Contrast, the veil and edge.
-  private func ours(_ content: Content) -> some View {
-    let display = MaxGlassDisplay.shared
-    let contrast = MaxGlassRecipe.contrast(increase: display.increaseContrast, dark: colorScheme == .dark,
-                                           reduceTransparency: display.reduceTransparency)
-    let veiled = content.background { if let veil = contrast?.veil { shape.fill(Color(cgColor: veil)) } }
-    return Group {
-      if overDesktop && wallpaperWindow && !MaxGlass.tests.contains("liveframe") {
-        veiled
-      } else if overFrostedUnderlay && !display.reduceTransparency {
-        // On a picture already frosted: its fill alone (Reduce Transparency keeps the flat colour below).
-        veiled
-      } else {
-        veiled.background { MaxGlassBackground(shape: shape) }
-      }
-    }
-    .overlay {
-      if let contrast, !edgeDrawnOver {
-        // The inner half of a stroke twice as wide: the whole edge inside the shape (`edgeInset` in), over the fill.
-        shape.stroke(Color(white: contrast.edgeWhite, opacity: contrast.edgeAlpha), lineWidth: contrast.edgeWidth * 2)
-          .clipShape(shape)
-          .padding(edgeInset)
-          .allowsHitTesting(false)
-          .accessibilityHidden(true)
-      }
-    }
-  }
+private extension NSScreen {
+  var displayID: UInt32 { (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0 }
 }

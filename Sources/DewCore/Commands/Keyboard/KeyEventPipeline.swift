@@ -58,6 +58,11 @@ public final class KeyEventPipeline {
   /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.
   private var modifiersMadeAChord = false
   private let escapeUnfocus = DelayedAction()
+  /// The last Esc a page got under Modern (its page and when, the event's timestamp): a second within
+  /// `Timing.doubleEscapeWindow` is a double Esc (design rule M12). Any other key-down between them starts over.
+  private var pageEscape: (tabID: UUID, timestamp: TimeInterval)?
+  /// The pages a firm leave put a hold on (`PageFocusScripts.leaveField`), until a click lands in one.
+  private var heldPages: Set<UUID> = []
 
   /// Day formatter for the once-a-day "Shortcuts disabled" toast.
   public var today: () -> String = {
@@ -140,6 +145,9 @@ public final class KeyEventPipeline {
     }
     // 3.
     lastKeyDownTimestamp = event.timestamp
+    // A double Esc is two Escs in a row to a page: any other key between them, or an Esc something else takes, ends it.
+    let previousPageEscape = pageEscape
+    pageEscape = nil
 
     // 4b. Dew Agent's shortcut card: the keys go back to it, unwritten.
     if let capture = keyboard.capture {
@@ -205,11 +213,22 @@ public final class KeyEventPipeline {
       }
       if flags.contains(.command) {
         if context.chrome.focusMode { env.run(.focusMode, keyboardShortcut: true) }
-      } else if case .webContent(let area) = snapshot.responder, snapshot.editableFocused,
-                env.shortcutMode(ignoreTextField: true, snapshot: snapshot) == .preferDew {
-        // Esc leaves the page's text field (focus moves to the hidden focus sink) so single keys work again;
-        // the key still reaches the page.
-        scheduleEscapeUnfocus(area: area, snapshot: snapshot)
+      } else if case .webContent(let area) = snapshot.responder,
+                env.shortcutMode(ignoreTextField: true, snapshot: snapshot) == .preferDew,
+                let tabID = pageTabID(area: area, snapshot: snapshot) {
+        // Modern: Esc leaves the page's field so single keys work again; the key still reaches the page. A second Esc
+        // to the same page soon after (not a held key's repeat) is the firm leave: in every frame, and the page can't
+        // take a field back by script until the person clicks or types in it. It's Dew's while a field has the focus,
+        // so the page's own Esc can't put it back; else the page gets it (its dialogs close one per Esc).
+        let counts = flags.isEmpty && !event.isARepeat
+        if counts, let previous = previousPageEscape, previous.tabID == tabID,
+           event.timestamp - previous.timestamp <= env.timing.doubleEscapeWindow {
+          pageEscape = (tabID, event.timestamp)
+          scheduleLeaveField(tabID, firm: true)
+          return snapshot.editableFocused ? consumed(event) : .passThrough
+        }
+        if counts { pageEscape = (tabID, event.timestamp) }
+        if snapshot.editableFocused { scheduleLeaveField(tabID, firm: false) }
       }
       return .passThrough
     }
@@ -737,14 +756,65 @@ public final class KeyEventPipeline {
     (env.terminate ?? { [context] in context.terminateApp() })()
   }
 
-  private func scheduleEscapeUnfocus(area: FocusArea, snapshot: KeyboardFocusSnapshot) {
-    // A popup on top holds the window's web keyboard (the page under it can't take it): its field is the one left.
-    let tabID = context.popupModalTabID ?? snapshot.miniWindowTabID ?? (area == .secondary ? context.secondaryTabID : context.primaryTabID)
-    guard let tabID else { return }
+  /// The page a key to web content of `area` goes to: a popup on top holds the window's web keyboard (the page under it
+  /// can't take it), a mini-window has its own.
+  private func pageTabID(area: FocusArea, snapshot: KeyboardFocusSnapshot) -> UUID? {
+    context.popupModalTabID ?? snapshot.miniWindowTabID ?? (area == .secondary ? context.secondaryTabID : context.primaryTabID)
+  }
+
+  /// Leaves `tabID`'s field after the page had the key (`PageFocusScripts.leaveField`). The plain leave stays in the
+  /// main frame on Google Docs and Sheets, whose typing target is a frame that takes its own focus back (the main
+  /// frame's blur of that frame moves the focus out of it).
+  private func scheduleLeaveField(_ tabID: UUID, firm: Bool) {
     let isGoogleDocs = PageFocusScripts.isGoogleDocs(host: context.focusedPageHost)
+    let script = PageFocusScripts.leaveField(hold: firm)
+    if firm { heldPages.insert(tabID) }
     escapeUnfocus.schedule(after: isGoogleDocs ? env.timing.escapeUnfocusGoogleDocsDelay : env.timing.escapeUnfocusDelay) { [weak self] in
-      self?.context.evaluatePageScript(tabID, script: PageFocusScripts.unfocus, mainFrameOnly: isGoogleDocs)
+      self?.context.runPageFocusScript(tabID, script: script, mainFrameOnly: isGoogleDocs && !firm)
     }
+  }
+
+  /// The pages a firm leave's hold may still be on: a click landing in one ends it (`pageWasClicked`).
+  public var heldPageTabIDs: Set<UUID> { heldPages }
+
+  /// A click landed in `tabID`'s page (any of its frames): the hold ends in every frame, also one the hold's own
+  /// listeners aren't in (a frame made after the leave; on WebKit, one that never said what its focus is).
+  public func pageWasClicked(_ tabID: UUID) {
+    guard heldPages.remove(tabID) != nil else { return }
+    context.runPageFocusScript(tabID, script: PageFocusScripts.endHold, mainFrameOnly: false)
+  }
+
+  /// A click on empty chrome (the top bar's or the sidebar's empty space, design rule M12) would leave the page's
+  /// field: Modern (Dew's shortcuts first once no field has the keys, not in Focus), in a browser window or a
+  /// mini-window, with nothing of Dew's on top. Classic keeps the field (the caret comes back, as in Chrome).
+  public var emptyChromeClickLeavesField: Bool { chromeClickPage(env.focusSnapshot) != nil }
+
+  /// The key window's page has its keyboard (its web view is the first responder).
+  public var pageHasKeyboard: Bool { env.focusSnapshot.isWebContent }
+
+  /// The page a click on empty chrome leaves the field of: the one the keyboard is with, or goes back to.
+  private func chromeClickPage(_ snapshot: KeyboardFocusSnapshot) -> UUID? {
+    guard env.allowsBrowserCommands(), env.modals.modal == nil || env.modals.modal?.isPopup == true else { return nil }
+    switch snapshot.window {
+    case .main, .miniWindow: break
+    case .other, .none: return nil
+    }
+    let area: FocusArea
+    if case .webContent(let responding) = snapshot.responder { area = responding } else { area = context.focusedArea }
+    guard env.shortcutMode(ignoreTextField: true, snapshot: snapshot, ignoringOverride: true) == .preferDew else { return nil }
+    return pageTabID(area: area, snapshot: snapshot)
+  }
+
+  /// A click on empty chrome landed (`emptyChromeClickLeavesField`): the page leaves its field firmly, at once and in
+  /// every frame, so Space and Dew's single keys work. Says whether it did.
+  @discardableResult
+  public func leavePageFieldForChromeClick() -> Bool {
+    guard let tabID = chromeClickPage(env.focusSnapshot) else { return false }
+    pageEscape = nil
+    escapeUnfocus.cancel()
+    heldPages.insert(tabID)
+    context.runPageFocusScript(tabID, script: PageFocusScripts.leaveField(hold: true), mainFrameOnly: false)
+    return true
   }
 }
 

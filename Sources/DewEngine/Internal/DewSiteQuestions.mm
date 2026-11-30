@@ -28,13 +28,14 @@ const SiteQuestionExports& Exports() {
     if (!handle) {
       return e;
     }
-    e.setChooserHandler = (void (*)(bool (*)(int, int), void (*)(int), void (*)(int)))dlsym(handle, "dew_chooser_set_handler");
-    e.chooserState = (int (*)(int, char*, size_t))dlsym(handle, "dew_chooser_state");
-    e.chooserSelect = (bool (*)(int, const int*, int))dlsym(handle, "dew_chooser_select");
-    e.chooserCancel = (bool (*)(int, bool))dlsym(handle, "dew_chooser_cancel");
-    e.chooserRescan = (bool (*)(int))dlsym(handle, "dew_chooser_rescan");
-    e.setQuestionHandler = (void (*)(bool (*)(int, int, const char*)))dlsym(handle, "dew_question_set_handler");
-    e.questionAnswer = (bool (*)(int, int))dlsym(handle, "dew_question_answer");
+    e.setChooserHandler = (void (*)(bool (*)(int, int), void (*)(int), void (*)(int)))
+        dew::EngineExport(handle, "chooser_set_handler");
+    e.chooserState = (int (*)(int, char*, size_t))dew::EngineExport(handle, "chooser_state");
+    e.chooserSelect = (bool (*)(int, const int*, int))dew::EngineExport(handle, "chooser_select");
+    e.chooserCancel = (bool (*)(int, bool))dew::EngineExport(handle, "chooser_cancel");
+    e.chooserRescan = (bool (*)(int))dew::EngineExport(handle, "chooser_rescan");
+    e.setQuestionHandler = (void (*)(bool (*)(int, int, const char*)))dew::EngineExport(handle, "question_set_handler");
+    e.questionAnswer = (bool (*)(int, int))dew::EngineExport(handle, "question_answer");
     if (!e.setChooserHandler || !e.chooserState || !e.chooserSelect || !e.chooserCancel || !e.chooserRescan ||
         !e.setQuestionHandler || !e.questionAnswer) {
       e = SiteQuestionExports();

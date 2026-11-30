@@ -22,6 +22,11 @@ def sha(path):
             digest.update(chunk)
     return digest.hexdigest()
 
+def engine_label(engine, name, default=None):
+    # The engine's own labels (scripts/build-codec-cef.sh): Dew<name>. Self-contained: release tooling runs this file
+    # on its own.
+    return engine.get('Dew' + name, default)
+
 def command(*args):
     return subprocess.check_output(args).decode().strip()
 
@@ -40,8 +45,8 @@ data = {'app': str(app.resolve()), 'sourceRevision': command('git', '-C', str(ro
         'trackedDiffSHA256': hashlib.sha256(subprocess.check_output(['git', '-C', str(root), 'diff', 'HEAD', '--', 'Sources', 'Tests', 'Config', 'project.yml'])).hexdigest(),
         'executableSHA256': sha(app / 'Contents/MacOS' / info['CFBundleExecutable']),
         'engineSHA256': sha(fw / 'Chromium Embedded Framework'),
-        'patches': engine.get('DewChromiumPatches', []), 'engineBuild': engine.get('DewEngineBuild', 'dev'),
-        'engineSourceStateSHA256': engine.get('DewSourceStateSHA256'),
+        'patches': engine_label(engine, 'ChromiumPatches', []), 'engineBuild': engine_label(engine, 'EngineBuild', 'dev'),
+        'engineSourceStateSHA256': engine_label(engine, 'SourceStateSHA256'),
         'version': info['CFBundleShortVersionString'], 'build': info['CFBundleVersion'],
         'os': command('sw_vers', '-productVersion'), 'osBuild': command('sw_vers', '-buildVersion'),
         'architecture': command('uname', '-m')}

@@ -1,9 +1,6 @@
 import AppKit
 import DewCore
 
-// The stoplights' system zoom button (moved out of TrafficLightsView.swift): SwiftUI-free, so the AppKit twin
-// shares it.
-
 /// The stoplights' hovered glyphs (×, −, the full-screen arrows): dark ink over each light, as macOS's own stoplights
 /// draw them, so they read on every accent. They were the light's colour at 50 % multiplied over it, which a light
 /// accent (fig) all but hid.

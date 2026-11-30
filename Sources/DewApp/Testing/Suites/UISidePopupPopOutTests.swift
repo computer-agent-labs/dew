@@ -26,7 +26,7 @@ extension UISuites {
       _ = try await ctx.readyBrowser(d, w, mainID)
       ctx.onCleanup {
         for page in workspace.tabsArray where page.liveState.miniWindowID != nil { await d.e2eCloseTab(id: page.id.uuidString) }
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        app.cards.dismissAllInWindow(closingPopups: true)
         workspace.liveState.focusedOn = .primary
         if panel.showing { app.toggleSplitScreen() }
         panel.sideViewType = wasType

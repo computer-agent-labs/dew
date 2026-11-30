@@ -1,7 +1,7 @@
 import Foundation
 
 // The theme's inputs (the setting, the page's and the wallpaper's colours), read by the Palette (Palette.swift) and the
-// engine; SwiftUI-free so the AppKit twin shares them.
+// engine.
 
 /// The user's theme setting. Persist the raw value; default `.magic`.
 public enum ColorSchemeSetting: String, CaseIterable, Codable, Sendable {

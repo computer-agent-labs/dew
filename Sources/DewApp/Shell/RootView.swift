@@ -1,800 +1,1342 @@
 import AppKit
 import DewCore
-import SwiftUI
 
-/// The main window's SwiftUI root: one coloured frame (palette.background), rounded content cards for the main and
-/// side panes (the URL row on their toolbar band), the rest of the chrome drawn directly on the frame (stoplights row,
-/// docked sidebar), overlays (the floating sidebar's panel, handle, modals, toasts).
-struct RootView: View {
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`SideCardHost`).
-  @State private var keptSide = KeptSidePanel()
-  /// Where the right panel's side card is in its own host (`SideCardHost`): the parts drawn round it here follow it.
-  @State private var sideMotion = SideCardMotion()
-  /// This window is opaque under the max glass twin's own glass (the desktop picture or the plain frame); false while it's
-  /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
-  @State private var wallpaperBacked = false
-
-  var body: some View {
-    let _ = ShellPerfCounters.noteRootBody()
-    GeometryReader { proxy in
-      let _ = Self.noteBody()
-      let _ = ShellPerfCounters.noteRootContent()
-      let geo = ShellGeometry(input(size: proxy.size))
-      // The root's animated inputs (`ShellAnimations`). The key-window state isn't one of them unless the old whole-root
-      // animations are switched on (`AppState.rootAnimationsWhole`): the dim and the custom stoplights read it themselves
-      // (`keyWindowFade`), so a key change re-renders them and the toast layer, not the root.
-      let whole = AppState.rootAnimationsWhole
-      let motion = ShellMotionValues(geo: geo, app: app)
-      // Not in incognito: Magic takes no colour from the page there.
-      let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
-        && !geo.input.sidebarVisible && !geo.input.topBarVisible
-      ZStack(alignment: .topLeading) {
-        // Our wallpaper glass: the desktop picture under everything (MaxGlassWallpaper). macOS 26 on: before it the
-        // frame is solid, as it always was there, so no picture is laid and the window stays as it was. Not while the
-        // first-launch intro plays (`app.signInIntro`): the card lies on the intro's glass, not the desktop, and its
-        // own glass takes the ripple's light live, as it did before our glass became Dew\'s only glass (the intro untouched).
-        if MaxGlass.mode == .own, LiquidGlass.isAvailable, app.signInIntro == nil {
-          MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
-            .allowsHitTesting(false).accessibilityHidden(true)
-        }
-        if app.showsWelcomeCard {
-          // The window is the card while signed out, then for the setup after sign-in
-          // (`MainWindowController.updateSignInCard`).
-#if DEW_E2E
-          if app.showsStandInDesktop { SetupStandInDesktop() }
-#endif
-          Group {
-            if app.requiresSignIn {
-              SignInModalView(welcomeWindow: true, windowCornerRadius: app.layout.windowCornerRadius)
-            } else if let onboarding = app.onboarding {
-              onboarding.view(cornerRadius: app.layout.windowCornerRadius)
-            }
-          }
-          .environment(\.commandEnvironment, app.commandSystem?.env)
-          .frame(width: proxy.size.width, height: proxy.size.height)
-          // No removal transition: a card fading out after sign-in kept its fields (and their e2e frames) around.
-        } else {
-          shell(geo: geo, size: proxy.size, focusGlass: focusGlass)
-        }
-        // An extension popup hanging from its icon in the sidebar: over the pages and the floating sidebar, under modals.
-        // The active window's (more windows: the command system's popups, command bar and keyboard modes are its).
-        if !app.requiresSignIn, app.isActiveWindow, let extensions = app.extensions {
-          extensions.anchoredPopupLayer(windowSize: proxy.size, topBarBottom: geo.topBar.maxY)
-        }
-        // Tips: the shown card's shadow, and the ring and line to the control it's about (the card itself is in a panel
-        // of its own over the window, `HintPresenter`). Over the shell, under the modals; takes no clicks.
-        if !app.showsWelcomeCard {
-          HintOverlay(page: geo.mainCard)
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
-        // The theme picker, over the shell and under the modals: the window around it is its preview.
-        if !app.showsWelcomeCard, app.showsThemePicker {
-          ThemePickerPanel(windowSize: proxy.size)
-        }
-        // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
-        // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
-        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer (Peek, the pages' questions, pop-ups) is drawn in a
-        // layer of its own beside this view, under the command layer, so a change in a modal doesn't lay out the whole
-        // shell (`ModalLayer.install`), as the command layer does; each is click- and hover-transparent while none of its
-        // modals shows (`ModalLayerHostingView.hitTest`, `CommandLayerHostingView.hitTest`). In the root
-        // (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
-        if AppState.peekInRoot, !app.requiresSignIn {
-          ModalLayer(geometry: geo)
-            .allowsHitTesting(app.modals.current != nil)
-            .dewToolTipLayer(.modal)
-        }
-        // The command modals are drawn in a layer of their own beside this view, so the bar's updates (each key typed
-        // in it) don't lay out the whole shell (`CommandLayer`). `DEW_COMMAND_LAYER_IN_ROOT=1`: here, as before.
-        if AppState.commandLayerInRoot, !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
-          // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
-          commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
-        }
-        // The toast stack is drawn in a layer of its own beside this view, so a toast posted, dismissed or updated (a
-        // download's progress) doesn't lay out the whole shell (`ToastLayer`); it fades with the window's key state on the
-        // same curve. `DEW_TOASTS_IN_ROOT=1`: here, as before.
-        if AppState.toastsInRoot {
-          ToastStackView(keepsClearOfComposers: true)
-            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-            .opacity(app.isKeyWindow ? 1 : 0)
-            .allowsHitTesting(true)
-        }
-        // The inactive window's dim, over the command modals too: in their layer with them, unless they're here
-        // (`WindowDimInCommandLayer`).
-        if AppState.commandLayerInRoot {
-          if whole {
-            if app.showsInactiveDim {
-              Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
-            }
-          } else {
-            KeyWindowDim()
-          }
-        }
-      }
-      // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.
-      .environment(\.shellMotion, whole ? nil : motion)
-      // Where the side card is in its host, for the parts drawn round it (agents' glows and labels).
-      .environment(sideMotion)
-      .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-      // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlOverlays`).
-      .overlay { MissionControlBlurLayer { app.missionControlBlur } }
-      .modifier(ShellAnimations(values: whole ? motion.keyed(app.isKeyWindow) : motion))
-      // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
-      // fastSnap ends 0.2 s in, focus mode's slowSmooth parts 0.6 s in (SwiftUI's own end, read from SwiftUICore): the
-      // hold's first guess leaves room for slow frames, and each root layout of the motion keeps it on (`noteShellLayout`).
-      // Focus mode's hold is its motion's own end and its layouts (`MainWindow.focusMotionHold`).
-      // Not for the split screen's divider being dragged: its width follows the pointer, and the resize cursor must stay.
-      .onChange(of: ShellMotionKey(geo: geo, focus: app.focus.focusMode, overlay: app.rightPanel.showHover)) { old, new in
-        guard AnimationPolicy.app.enabled else { return }
-        var widthOnly = new
-        widthOnly.rightWidth = old.rightWidth
-        if app.rightPanel.dividerDragging, widthOnly == old { return }
-        if old.focus != new.focus {
-          (app.window as? MainWindow)?.holdCursorRects(for: MainWindow.focusMotionHold, tail: MainWindow.focusMotionTail)
-        } else {
-          (app.window as? MainWindow)?.holdCursorRects(for: 0.6)
-        }
-      }
-      // The floating sidebar's panel covers the pages while it's out (`updateMouseShield`), however it came or went: the
-      // edge, ⌘S, the toolbar's button, the resize handle's double-click, an extension or a rename revealing it. A path
-      // that changed it without asking left the pages ignoring the pointer, their hover and own pointer frozen.
-      .onChange(of: SidebarShieldKey(shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled)) {
-        app.updateMouseShield()
-      }
-    }
-    .ignoresSafeArea()
-    .environment(\.maxGlassWallpaperWindow, wallpaperBacked && app.signInIntro == nil)
-    // The plain backdrop is Dew's own solid frame (`MaxGlassBackdrop`, ⌃⌥⌘G).
-    .onChange(of: MaxGlassBackdrop.shared.backdrop, initial: true) { _, backdrop in
-      if MaxGlass.mode == .own { app.forcesSolidFrame = backdrop == .plain }
-    }
-    // The window's light or dark look, read in a modifier of its own: a page colour that turns the window light or dark
-    // (Magic) re-renders that modifier and what reads the look, not the whole shell's body (`RootColorScheme`). The
-    // first-launch intro and the sign-in or setup card keep the root's own read, as before.
-    .modifier(RootColorScheme(app: app, inRoot: rootReadsLook ? app.rootColorScheme : nil))
-    .modifier(DisplayedTabsTriggers(app: app))
-    .modifier(PaletteInputs(app: app))
-    .modifier(RootSideEffects(app: app))
-  }
-
-  /// The root reads the window's look in its own body, as before: while the window is the card (the first-launch intro,
-  /// the sign-in, setup), or with `DEW_RETHEME_IN_ROOT=1` (`AppState.rethemeInRoot`). Else `RootColorScheme` reads it.
-  private var rootReadsLook: Bool { AppState.rethemeInRoot || app.showsWelcomeCard || app.signInIntro != nil }
-
-  /// Frame, content holes, chrome and sidebar overlays.
-  @ViewBuilder
-  private func shell(geo: ShellGeometry, size: CGSize, focusGlass: Bool) -> some View {
-    // Frame: Liquid Glass tinted with the palette background, or the solid palette background; in Magic + focus mode
-    // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
-#if DEW_E2E
-    if app.showsStandInDesktop { StandInDesktopView() }
-#endif
-    FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
-      .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
-
-    let shown = app.rightPanel.showing && !app.rightPanel.showHover
-    let open = openGeometry(geo, size: size, shown: shown)
-
-    // Content layer. The main card's levitation shadow, under it and cut out by both cards (none edge to edge: radius 0);
-    // the side card's is in its host (`SideCardHost`).
-    ShellCardShadows(geo: geo, openSideCard: open?.sideCard, sideMotion: sideMotion)
-    // Each card's typing halo is cut out over the other card only when they sit side by side (docked split). A side card
-    // over the main one (hover mode, `rightPanelOverlay`) would cut away nearly all of a halo; there, a glow may fall on
-    // the other card as its levitation shadow does.
-    let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
-    PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius,
-             neighbour: sideBySide ? geo.sideCard : nil)
-      .dewToolTipUnderPanel()
-    // The side card (a page, a side view, the kept cheat sheet) in a host of its own over the window: ⌘→ slides it in
-    // from past the window's right edge and out again on Core Animation, beside the main card (`SideCardHost`). It's
-    // always there, so the kept cheat sheet's views never leave the window either.
-    let place = open.flatMap { open in
-      open.sideCard.flatMap { card in
-        open.sideContent.map {
-          SideCardPlace(card: card, content: $0, band: open.toolbarBand, cornerRadius: geo.cornerRadius, mainCard: open.mainCard,
-                        peekShown: ModalLayer.peekShown(app))
-        }
-      }
-    }
-    SideCardHost(shown: shown, place: place, shadow: open.flatMap { SideCardShadow(app, open: $0) },
-                 edgeGap: ShellGeometry.handleColumn + (geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0),
-                 windowSize: size, app: app, motion: sideMotion, keptSide: keptSide)
-      .frame(width: size.width, height: size.height)
-    // Hover mode (a main page dragged with the panel closed): the drop target over the main card in a card of its own, on
-    // this path as before (its own rect and fade, no slide); a kept cheat sheet stays as it is meanwhile.
-    if app.rightPanel.showHover, let card = geo.sideCard, let content = geo.sideContent {
-      SidePaneCard(card: card, band: geo.toolbarBand, content: content, cornerRadius: geo.cornerRadius, isOverlay: true)
-        .dewToolTipUnderPanel()
-        .transition(.opacity)
-    }
-    // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
-    PaneDropTarget(toSide: false, card: geo.mainCard, cornerRadius: geo.cornerRadius)
-    if let place { PaneDropTarget(toSide: true, card: place.card, cornerRadius: geo.cornerRadius) }
-    // Override key dim over each web area; hit-testing stays inside `OverrideDimView` so holding
-    // or releasing the override key doesn't re-evaluate `RootView.body`.
-    if app.isActiveWindow, let env = app.commandSystem?.env {
-      OverrideDimView(env: env, area: .main, cornerRadius: geo.cornerRadius)
-        .placed(in: geo.mainHole)
-      if let sideHole = geo.sideHole {
-        OverrideDimView(env: env, area: .side, sideMotion: sideMotion, cornerRadius: geo.cornerRadius)
-          .placed(in: sideHole)
-      }
-    }
-
-    // Chrome layer. The top bar strip is always there: hiding the top bar hides its URL row only; the stoplights /
-    // sidebar header stay over a visible docked sidebar (`ShellGeometry`, `TopBarView`). The URL row sits on the cards'
-    // toolbar bands, which also cover the page's top while a floating top bar is revealed.
-    TopBarView(layout: TopBarLayout(geometry: geo))
-      .frame(width: geo.topBar.width, height: geo.topBar.height)
-      .offset(y: geo.topBar.minY)
-      // The floating sidebar shows over it: no tooltip of its buttons through the panel.
-      .dewToolTipUnderPanel()
-    // An agent's glow round each card it acts on, top bar included, and its marker label on the card's top edge, over the
-    // row it sits in.
-    AgentEdgeGlows(geometry: geo)
-    AgentEdgeLabels(geometry: geo)
-    SplitHandleView(frame: geo.handle, gutterWidth: ShellGeometry.handleColumn)
-    // Docked on the frame, or floating as a panel over the page card and the rest of the chrome; hidden past the window's
-    // edge, never removed, so showing it moves everything in it as one (`SidebarContainer`).
-    SidebarContainer(layout: SidebarLayout(geometry: geo))
-    if geo.input.sidebarDocked && geo.input.sidebarVisible {
-      SidebarResizeDivider(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: size.height - geo.topBar.maxY)
-    }
-
-    // "Customize Buttons" (`ButtonEditing`): the pages, dimmed, don't take clicks, and the panel hangs from the top
-    // bar, centred on the main card.
-    if app.buttonEditing.isEditing {
-      ButtonEditingShield().placed(in: geo.mainHole)
-      if let sideHole = geo.sideHole { SideLanded(motion: sideMotion) { ButtonEditingShield().placed(in: sideHole) } }
-      // Centred on the main card, kept inside the window (a narrow one with the sidebar shown has the card off centre).
-      let panelWidth = min(ButtonEditorPanel.width, size.width - 16)
-      let panelMid = min(max(geo.mainCard.midX, panelWidth / 2 + 8), size.width - panelWidth / 2 - 8)
-      ButtonEditorPanel(width: panelWidth)
-        .padding(.top, geo.topBar.maxY)
-        .frame(width: size.width, height: size.height, alignment: .top)
-        .offset(x: panelMid - size.width / 2)
-        .transition(.move(edge: .top).combined(with: .opacity))
-    }
-
-    // Overlays
-    SidebarDragOverlay(geometry: geo)
-    if !geo.input.sidebarVisible {
-      WorkspaceSwitcherHUD()
-        .frame(width: size.width, height: size.height)
-    }
-    // A bar's button being dragged while customizing, over everything.
-    if app.buttonEditing.isEditing {
-      ButtonDragPreview()
-        .frame(width: size.width, height: size.height)
-    }
-  }
-
-  /// The shell laid out with the right panel open, where the side card rests (`SideCardHost`): this one while it's open,
-  /// else at the panel's width; nil when it can't open.
-  private func openGeometry(_ geo: ShellGeometry, size: CGSize, shown: Bool) -> ShellGeometry? {
-    if shown, geo.sideCard != nil {
-      if SidePaneCard.keepsClosed(app) { keptSide.kept = true }
-      return geo
-    }
-    let width = app.rightPanel.openWidth
-    guard width > 0 else { return nil }
-    var open = input(size: size)
-    open.rightPanelWidth = width
-    open.rightPanelOverlay = false
-    return ShellGeometry(open)
-  }
-
-  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
-}
-
-extension RootView {
-  /// Evaluations of the root's body (perf harness: a key-window change shouldn't re-render the root).
-  @MainActor static var bodies = 0
-
-  @MainActor static func noteBody() { bodies &+= 1 }
-}
-
-/// The root's animated inputs (`ShellAnimations`).
-struct ShellMotionValues: Equatable {
-  var sidebarVisible: Bool
-  var sidebarDocked: Bool
-  /// The split screen's width; 0 in drag "hover mode" (the panel only overlays the main card).
-  var rightWidth: CGFloat
-  /// Only where the key-window fade applies (`KeyWindowDim`, or the whole root with `AppState.rootAnimationsWhole`);
-  /// false everywhere else, so a key change animates nothing there.
-  var isKeyWindow = false
-  var showsThemePicker: Bool
-
-  @MainActor init(geo: ShellGeometry, app: AppState) {
-    sidebarVisible = geo.input.sidebarVisible
-    sidebarDocked = geo.input.sidebarDocked
-    rightWidth = app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth
-    showsThemePicker = app.showsThemePicker
-  }
-
-  /// These values with the window's key state, for a part that fades with it.
-  func keyed(_ isKeyWindow: Bool) -> ShellMotionValues {
-    var values = self
-    values.isKeyWindow = isKeyWindow
-    return values
-  }
-}
-
-/// The shell's animations, in their order: a later one takes over from an earlier one when both values change at once,
-/// and a focus-mode toggle keeps its own curve. Applied to the whole root before; a part applies the same set so its
-/// motion keeps the same curve whichever values change together.
-struct ShellAnimations: ViewModifier {
-  /// nil: none (`keyWindowFade` outside the root, or with the whole-root animations).
-  let values: ShellMotionValues?
-
-  func body(content: Content) -> some View {
-    if let values { animated(content, values) } else { content }
-  }
-
-  private func animated(_ content: Content, _ values: ShellMotionValues) -> some View {
-    content
-      // A focus-mode toggle keeps its own curve (slowSmooth) for everything it moves, though it shows or hides the
-      // sidebar too: the two `.fastSnap` below used to take over whenever the sidebar was docked, so the toggle ran on
-      // fastSnap then (~0.2 s, the slide over before it read) and on slowSmooth otherwise.
-      .transaction { transaction in
-        if transaction.isFocusModeToggle { transaction.animation = AnimationPolicy.app(.slowSmooth) }
-      }
-      .animationWrapper(.fastSnap, value: values.sidebarVisible)
-      // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
-      // page card makes room, and the stoplights move from the card's inset to the docked column's.
-      .animationWrapper(.fastSnap, value: values.sidebarDocked)
-      // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
-      // overlays the main card and the drop target fades in/out on its own (0.2 s).
-      .animationWrapper(.fastSnap, value: values.rightWidth)
-      .animationWrapper(.easeInOut(duration: 0.2), value: values.isKeyWindow)
-      .animationWrapper(.fastSnap, value: values.showsThemePicker)
-  }
-}
-
-/// The dim over a window that isn't key, fading in and out on the root's 0.2 s curve (`keyWindowFade`).
-private struct KeyWindowDim: View {
-  @Environment(AppState.self) private var app
-
-  var body: some View {
-    ZStack {
-      if app.showsInactiveDim {
-        Color(white: 0.37).opacity(0.12)
-      }
-    }
-    .allowsHitTesting(false)
-    .keyWindowFade()
-  }
-}
-
-extension EnvironmentValues {
-  /// The root's animated inputs (`ShellAnimations`) for the parts that fade with the window's key state themselves
-  /// (`keyWindowFade`); nil with the old whole-root animations (`AppState.rootAnimationsWhole`), where the root does it.
-  @Entry var shellMotion: ShellMotionValues? = nil
-}
-
-extension View {
-  /// A part that changes with the window's key state (the dim, the custom stoplights) fades on the root's 0.2 s curve
-  /// itself: the root no longer reads the key state, so its animations no longer carry that change. The shell's other
-  /// animations are applied here again in the root's order, so a key change together with another value (a sidebar peek
-  /// ending as the window loses the keyboard) still takes that value's curve, as on the root. Nothing outside the root.
-  func keyWindowFade() -> some View { modifier(KeyWindowFade()) }
-}
-
-private struct KeyWindowFade: ViewModifier {
-  @Environment(AppState.self) private var app
-  @Environment(\.shellMotion) private var motion
-
-  func body(content: Content) -> some View {
-    content.modifier(ShellAnimations(values: motion?.keyed(app.isKeyWindow)))
-  }
-}
-
-/// What a shell motion changes (`RootView`'s animated inputs): sidebar shown / docked, the split screen's width, focus
-/// mode, the top bar shown.
-private struct ShellMotionKey: Equatable {
-  var sidebarVisible: Bool
-  var sidebarDocked: Bool
-  var rightWidth: CGFloat
-  var topBarVisible: Bool
-  var focus: Bool
-
-  init(geo: ShellGeometry, focus: Bool, overlay: Bool) {
-    sidebarVisible = geo.input.sidebarVisible
-    sidebarDocked = geo.input.sidebarDocked
-    rightWidth = overlay ? 0 : geo.input.rightPanelWidth
-    topBarVisible = geo.input.topBarVisible
-    self.focus = focus
-  }
-}
-
-/// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
-private struct SidebarShieldKey: Equatable {
-  var shown: Bool
-  var floating: Bool
-}
-
-/// The main card's levitation shadow layer (cut out by the side card too, whose own shadow lives in `SideCardHost`):
-/// renders the pre-rendered 9-slice shadow in a native Core Animation `CardLevitationShadowCanvasView` (no full-window
-/// SwiftUI `.compositingGroup()` `.destinationOut` offscreen pass on shell animations). Zero-draw
-/// `CardShadowFrameTracker` probes follow SwiftUI's animated `geo.mainCard` / `geo.sideCard` frames during
-/// `1.01`/`1.08`/`1.09`/`1.10`, while Peek cut-back (`peek`) animates purely on Core Animation's `PeekSpring` (`0`
-/// SwiftUI root layout passes during Peek open/close).
-private struct ShellCardShadows: View {
-  let geo: ShellGeometry
-  let openSideCard: CGRect?
-  let sideMotion: SideCardMotion
-  @Environment(AppState.self) private var app
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.displayScale) private var displayScale
-  @State private var coordinator = ShellCardShadowCoordinator()
-
-  var body: some View {
-    let peek = ModalLayer.peekShown(app)
-    let main = PaneCard.shadowCard(card: geo.mainCard, cornerRadius: geo.cornerRadius)
-    let side = geo.sideCard.flatMap { SidePaneCard.shadowCard(app, card: $0, cornerRadius: geo.cornerRadius) }
-    let slidingSide = side ?? (sideMotion.present ? openSideCard.map { card in
-      (sideMotion.drawn?.showsPage ?? PaneToolbarTint.sideShowsPage(app))
-        ? PaneCard.shadowCard(card: card, cornerRadius: geo.cornerRadius)
-        : CardLevitationShadow.Card(rect: card, cornerRadius: geo.cornerRadius)
-    } : nil)
-    let sideShrinks = side != nil && PaneToolbarTint.sideShowsPage(app)
-    ZStack(alignment: .topLeading) {
-      ShellCardShadowCanvas(
-        coordinator: coordinator,
-        sideMotion: sideMotion,
-        mainCard: main,
-        sideCard: side,
-        slidingSideCard: slidingSide,
-        style: WindowCorners.style,
-        dark: colorScheme == .dark,
-        scale: displayScale,
-        peekInset: peek ? ShellGeometry.margin : 0,
-        sideShrinksWithPeek: sideShrinks)
-      CardShadowFrameTracker(coordinator: coordinator)
-        .frame(width: max(0, main.rect.width), height: max(0, main.rect.height))
-        .offset(x: main.rect.minX, y: main.rect.minY)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .allowsHitTesting(false)
-  }
-}
-
+/// The app's window root (RootView.swift's, in AppKit and Core Animation; docs/app-ui.md): the frame, the page
+/// cards, and the state plumbing RootView's modifiers did (the palette's inputs, the panes' pages, the window's title and
+/// appearance). Laid out from `ShellGeometry`, as RootView is.
+///
+/// Built so far: the frame, the cards' shadow, the page cards with their bands, the split's side
+/// views (the cheat sheet) and handle, the top bar, the docked sidebar, and RootView's implicit animations of the shell.
+/// What isn't built yet says so (`Stub`).
 @MainActor
-private final class ShellCardShadowCoordinator {
-  weak var canvas: CardLevitationShadowCanvasView?
-  weak var mainProbe: CardShadowProbeNSView?
-  weak var sideMotion: SideCardMotion?
+final class RootView: NSView {
+  let app: AppState
+  private let frameBackground: FrameBackground
+  /// The stand-in desktops (snapshots and tests only) exist only while they show: the setup one holds the Mac's
+  /// wallpaper, and made up front it was rasterised in the window's first commit even hidden (a traced launch:
+  /// 1.4 s and a 6016 × 6016 half-float image, every launch).
+  private var standInDesktop: StandInDesktop?
+  /// Under the sign-in and setup card instead (RootView's `SetupStandInDesktop`).
+  private var setupDesktop: SetupStandInDesktop?
+  private let cardShadow = CardShadow()
+  private let mainCard: PageCard
+  private let topBar: TopBar
+  /// The agent's glow round the page cards it acts on, over the top bar (`AgentEdgeGlows`).
+  private let agentEdges: AgentEdges?
+  private var agentGlows: NSView? { agentEdges?.glows }
+  private var agentLabels: NSView? { agentEdges?.labels }
+  private let sidebar: Sidebar
+  /// Split screen: the side page's card, or the side view on its panel glass (SidePaneCard).
+  private let sideCard: PageCard
+  private let sidePanel: PanelGlass
+  private let sideViews: SideViews
+  /// The side card's host: ⌘→ slides the side card (and its shadow) in and out beside the main card.
+  private let sideHost = SideCardHostView()
+  /// The side page's card going on a motion (`hideSideCard`), as the panel's: it fades where it was, and hides once the
+  /// fade ends; `sideCardFade` counts the fades.
+  private var sideCardLeaving = false {
+    didSet { if sideCardLeaving != oldValue { sideCard.leaving = sideCardLeaving } }
+  }
+  private var sideCardFade = 0
+  /// Hover mode: where a dragged main page opens the split screen.
+  private let splitDropTarget: SplitDropTarget
+  /// RootView's `PaneDropTarget`s: the main card takes a dragged side page, the side card a dragged main page, with the
+  /// split screen open.
+  private let mainPaneDropTarget: SplitDropTarget
+  private let sidePaneDropTarget: SplitDropTarget
+  private let splitHandle: SplitHandle
+  /// The override key's dim over the main and side holes, over the cards, under the top bar (RootView's `OverrideDimView`s).
+  private let mainDim: OverrideDimView
+  private let sideDim: OverrideDimView
+  /// The command modals (⌘T), over the shell, in the active window (made when the command system is there).
+  private var modalLayer: ModalLayer?
+  /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
+  private let keyDim = KeyDim()
+  private let toasts: Toasts
+  /// The toast stack's own layer (`ToastHostingView`), nil with `AppState.toastsInRoot` (the root holds it then).
+  /// It stays in the root, under the not-key dim: an AppKit subview's `needsLayout` lays out only the layer (the toast
+  /// test: 0 root layouts for 120 writes; a hosting view made in the root's update laid the root out on every toast
+  /// write), and every what's-under-the-pointer check reaches it through the root (they start at the
+  /// frame view).
+  private let toastLayer: ToastHostingView?
+  /// What the root holds for the toasts: their layer, or the stack itself.
+  private var toastsView: NSView { toastLayer ?? toasts }
+  /// While signed out the window is the sign-in card, in the shell's place (RootView's `showsWelcomeCard`).
+  private var signInCard: SignInCard?
+  /// Signed in and setting up: the setup card, in the shell's place (RootView's `onboarding.view`).
+  private var setupCard: SetupView?
+  /// The theme picker, over the shell, under the modals (RootView's `ThemePickerPanel`).
+  private let themePicker: ThemePickerPanel
+  /// Tips: the shown card's shadow, and its circle and arrow to the control it's about (the card itself is in a panel of
+  /// its own over the window, `HintPresenter`). Over the shell, under the modals; takes no clicks (RootView's `HintOverlay`).
+  private let hintOverlay: HintOverlayView
+  /// The shell's own modals (a Peek, a page's question, a pop-up), under the command modals.
+  private let shellModals: ShellModalLayer
+  /// The cards at the window's top right (`NeedsYouLayer`): over the page questions' layer, under the
+  /// command modals, the not-key dim and the toasts. Made on demand (`installCornerLayer`, from
+  /// `MainWindowController.ensureOverlayLayer(.corner)`), held by the window's controller.
+  private weak var cornerLayer: NeedsYouLayer?
+  /// An extension's popup by its icon (group 3's layer; RootView's anchored popup layer): over the pages and the floating
+  /// sidebar, under the modals.
+  private let extensionPopups: NSView?
+  private let sidebarDivider: SidebarDivider
+  /// "Customize Buttons" (`ButtonEditing`): the pages' shields, the panel under the top bar and a dragged button.
+  private let buttonEditor: ButtonEditorLayer
+  /// RootView's `WorkspaceSwitcherHUD`, over the sidebar's place while the sidebar is hidden.
+  private let workspaceSwitcher: WorkspaceSwitcherHUD
+  private var observations: [StateObservation] = []
+  /// A page switch's own commit ahead of its page refresh (`PageSwitchCommit`).
+  private var pageSwitchCommit: PageSwitchCommit?
+  /// The geometry last laid out, and the animation the next layout runs under (the change's transaction).
+  private var geometry: ShellGeometry?
+  private var nextMotion: Animation?
+  /// The Peek's state the cards' shadow was last laid out for (its own `.animation(openSpring, value: peekShown)`).
+  private var shadowPeek = false
+  /// What the shell lays out from, and what's in its place (`observeState`): a layout pass reads only these and its own
+  /// size. A read inside `layout()` made every write of it lay the whole shell out again (counted: ~55-61 root layouts
+  /// per 5 s "for TabLiveState.loadState.setter" while a page loads).
+  private var state: ShellState
+  private var presence: Presence
+  /// Our wallpaper glass: the desktop picture under everything, the window opaque over it (first in the root). macOS 26
+  /// on: before it the frame is solid, so none is laid.
+  private var maxGlassWallpaper: MaxGlassWallpaperView?
 
-  var mainCard: CardLevitationShadow.Card?
-  var sideCard: CardLevitationShadow.Card?
-  /// Live resting side card from `RootView.openGeometry`, kept current across window resizes while `SideCardHost`
-  /// slides out (`sideCard == nil && sideMotion.phase != .hidden`).
-  var slidingSideCard: CardLevitationShadow.Card?
-  var style: RoundedCornerStyle = WindowCorners.style
-  var dark = false
-  var scale: CGFloat = 2
-  var peekInset: CGFloat = 0
-  var sideShrinksWithPeek = false
-
-  func syncFromSwiftUI(sideMotion: SideCardMotion, mainCard: CardLevitationShadow.Card,
-                       sideCard: CardLevitationShadow.Card?, slidingSideCard: CardLevitationShadow.Card?,
-                       style: RoundedCornerStyle, dark: Bool, scale: CGFloat, peekInset: CGFloat,
-                       sideShrinksWithPeek: Bool) {
-    if self.sideMotion !== sideMotion {
-      self.sideMotion?.onSlideChange = nil
-      self.sideMotion = sideMotion
-      sideMotion.onSlideChange = { [weak self] in self?.probeGeometryChanged() }
+  init(app: AppState, initialSize: CGSize = CGSize(width: 1440, height: 900)) {
+    self.app = app
+    frameBackground = FrameBackground(app: app)
+    mainCard = PageCard(app: app, pane: .main)
+    topBar = TopBar(app: app)
+    buttonEditor = ButtonEditorLayer(app: app)
+    agentEdges = AgentEdges(app: app)
+    sidebar = Sidebar(app: app)
+    sideCard = PageCard(app: app, pane: .side)
+    sidePanel = PanelGlass(app: app)
+    sideViews = SideViews(app: app)
+    splitDropTarget = SplitDropTarget(app: app)
+    mainPaneDropTarget = SplitDropTarget(app: app, slot: .mainCard)
+    sidePaneDropTarget = SplitDropTarget(app: app, slot: .sideCard)
+    splitHandle = SplitHandle(app: app)
+    mainDim = OverrideDimView(app: app, area: .main)
+    sideDim = OverrideDimView(app: app, area: .side)
+    sidebarDivider = SidebarDivider(app: app)
+    workspaceSwitcher = WorkspaceSwitcherHUD(app: app)
+    let toastStack = Toasts(app: app)
+    toasts = toastStack
+    toastLayer = AppState.toastsInRoot ? nil : ToastHostingView(stack: toastStack)
+    // Peek, the pages' questions and pop-ups in their own layer (`ModalLayerHostingView`); with
+    // `AppState.peekInRoot` the layer is drawn with the shell.
+    shellModals = AppState.peekInRoot ? ShellModalLayer(app: app) : ModalLayerHostingView(app: app)
+    extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
+    themePicker = ThemePickerPanel(app: app)
+    hintOverlay = HintOverlayView(app: app)
+    state = ShellState(app)
+    presence = Presence(app)
+    let startSize = initialSize.width > 0 && initialSize.height > 0 ? initialSize : CGSize(width: 1440, height: 900)
+    super.init(frame: NSRect(origin: .zero, size: startSize))
+    // Nothing under a modal hovers.
+    ModalHoverGate.install()
+    RootView.announceOnce()
+    ViewCountsWrites.watch(app)
+    wantsLayer = true
+    followMaxGlassBackdrop()
+    addSubview(frameBackground)
+    addSubview(cardShadow)
+    addSubview(mainCard)
+    // The side card's host (`SideCardHostView`): the page card, the panel glass and its side view, over its shadow.
+    sideHost.app = app
+    sideHost.host([sideCard, sidePanel, sideViews])
+    sideHost.onFinish = { [weak self] shown in self?.sideSlid(shown: shown) }
+    addSubview(sideHost)
+    addSubview(splitDropTarget)
+    addSubview(mainPaneDropTarget)
+    addSubview(sidePaneDropTarget)
+    addSubview(mainDim)
+    addSubview(sideDim)
+    addSubview(topBar)
+    if let agentGlows { addSubview(agentGlows) }
+    if let agentLabels { addSubview(agentLabels) }
+    addSubview(splitHandle)
+    addSubview(sidebar)
+    addSubview(sidebarDivider)
+    addSubview(buttonEditor)
+    addSubview(workspaceSwitcher)
+    if let extensionPopups { addSubview(extensionPopups) }
+    addSubview(hintOverlay)
+    addSubview(themePicker)
+    // Mission Control is open: the whole window lightly blurred under the overlay's card (`MissionControlBlur`): over
+    // the shell, under the layers beside it (Peek and the pages' questions, the command modals, the toasts, the not-key
+    // dim).
+    let missionControlBlur = MissionControlBlur { [weak app] in app?.missionControlBlur ?? false }
+    missionControlBlur.frame = bounds
+    addSubview(missionControlBlur)
+    addSubview(shellModals)
+    app.shellModalLayer = shellModals
+    // The toast layer above the not-key dim (its layer sits beside the root, over everything in it); in the
+    // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim.
+    if toastLayer != nil {
+      addSubview(keyDim)
+      addSubview(toastsView)
+    } else {
+      addSubview(toastsView)
+      addSubview(keyDim)
     }
-    self.mainCard = mainCard
-    self.sideCard = sideCard
-    self.slidingSideCard = slidingSideCard
-    self.style = style
-    self.dark = dark
-    self.scale = scale
-    self.peekInset = peekInset
-    self.sideShrinksWithPeek = sideShrinksWithPeek
-    push(allowPeekSpring: true)
-  }
-
-  func probeGeometryChanged() {
-    push(allowPeekSpring: false)
-  }
-
-  private func liveRect(for probe: CardShadowProbeNSView?, fallback: CGRect) -> CGRect {
-    guard let canvas, let probe, probe.window != nil, canvas.window === probe.window,
-          probe.bounds.width > 0, probe.bounds.height > 0 else { return fallback }
-    return canvas.convert(probe.bounds, from: probe)
-  }
-
-  private func push(allowPeekSpring: Bool) {
-    guard let canvas, var main = mainCard else { return }
-    let mainTarget = main.rect
-    let mainLive = liveRect(for: mainProbe, fallback: mainTarget)
-    main.rect = mainLive
-    let cards = [main]
-    var cutouts: [CardLevitationShadow.Card] = []
-    let dockedSide: CardLevitationShadow.Card? = {
-      if let side = sideCard {
-        return mainTarget.intersects(side.rect) ? nil : side
-      }
-      if let phase = sideMotion?.phase, phase != .hidden {
-        return slidingSideCard
-      }
-      return nil
-    }()
-    if var side = dockedSide {
-      // Match `SideCardHostView`'s exact horizontal slide translation (`slideTranslation`, written in the same Core
-      // Animation transaction and cleared via `onSlideChange` when `.hidden`) and `mainLive`'s vertical delta.
-      let dy = mainLive.minY - mainTarget.minY
-      let dh = mainLive.height - mainTarget.height
-      let tx = sideMotion?.hostView?.slideTranslation ?? 0
-      side.rect = CGRect(x: side.rect.minX + tx, y: side.rect.minY + dy,
-                         width: side.rect.width, height: max(0, side.rect.height + dh))
-      if canvas.bounds.isEmpty || side.rect.minX < canvas.bounds.maxX {
-        cutouts.append(side)
-      }
+    // `DEW_TOASTS_IN_ROOT=1` (and the ladder): a toast's change lays out the whole root.
+    if toastLayer == nil { toasts.asksForLayout = { [weak self] in self?.needsLayout = true } }
+    // `DEW_PEEK_IN_ROOT=1` (and the ladder): a change in Peek, a page's question or a pop-up lays out the whole root.
+    if AppState.peekInRoot { shellModals.asksForLayout = { [weak self] in self?.needsLayout = true } }
+    observeState()
+    pageSwitchCommit = PageSwitchCommit(app: app, host: self)
+    // Engine-driven tab activations (CDP Target.activateTarget, chrome.tabs.update, popups) flush pending AppKit
+    // observations and layout synchronously so BrowserContainerView attaches the target tab in the same turn.
+    app.flushShellUpdates = { [weak self] in
+      guard let self, !self.layingOut, !Self.catchingUp, self.window != nil else { return }
+      UpdateCycle.shared.flush()
+      self.layoutSubtreeIfNeeded()
     }
-    let spring: ((String, Any?, Any) -> CASpringAnimation)? =
-      allowPeekSpring && AnimationPolicy.app.enabled ? { PeekSpring.animation($0, from: $1, to: $2) } : nil
-    canvas.update(cards: cards, cutouts: cutouts, style: style, dark: dark, scale: scale, peekInset: peekInset,
-                  sideShrinksWithPeek: sideShrinksWithPeek, springFactory: spring)
-  }
-}
-
-private struct ShellCardShadowCanvas: NSViewRepresentable {
-  let coordinator: ShellCardShadowCoordinator
-  let sideMotion: SideCardMotion
-  let mainCard: CardLevitationShadow.Card
-  let sideCard: CardLevitationShadow.Card?
-  let slidingSideCard: CardLevitationShadow.Card?
-  let style: RoundedCornerStyle
-  let dark: Bool
-  let scale: CGFloat
-  let peekInset: CGFloat
-  let sideShrinksWithPeek: Bool
-
-  func makeNSView(context: Context) -> CardLevitationShadowCanvasView {
-    let view = CardLevitationShadowCanvasView()
-    view.onBoundsChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
-    coordinator.canvas = view
-    return view
+    // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
+    // observations inside it, and their reads join the root's).
+    updateStandInDesktops()
+    updatePresence()
+    prepareSideView()
   }
 
-  func updateNSView(_ view: CardLevitationShadowCanvasView, context: Context) {
-    view.onBoundsChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
-    coordinator.canvas = view
-    coordinator.syncFromSwiftUI(sideMotion: sideMotion, mainCard: mainCard, sideCard: sideCard,
-                                slidingSideCard: slidingSideCard, style: style, dark: dark, scale: scale,
-                                peekInset: peekInset, sideShrinksWithPeek: sideShrinksWithPeek)
+  /// The corner layer, made once, right above the page questions' layer (`MainWindowController.makeCornerLayer`).
+  func installCornerLayer() -> NSView {
+    if let cornerLayer { return cornerLayer }
+    let layer = NeedsYouLayer(app: app)
+    addSubview(layer, positioned: .above, relativeTo: shellModals)
+    layer.place(size: bounds.size)
+    cornerLayer = layer
+    return layer
   }
 
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: CardLevitationShadowCanvasView, context: Context) -> CGSize? {
-    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
-  }
-}
-
-private struct CardShadowFrameTracker: NSViewRepresentable {
-  let coordinator: ShellCardShadowCoordinator
-
-  func makeNSView(context: Context) -> CardShadowProbeNSView {
-    let view = CardShadowProbeNSView()
-    bind(view)
-    return view
-  }
-
-  func updateNSView(_ view: CardShadowProbeNSView, context: Context) {
-    bind(view)
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: CardShadowProbeNSView, context: Context) -> CGSize? {
-    CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
-  }
-
-  static func dismantleNSView(_ view: CardShadowProbeNSView, coordinator: ()) {
-    view.stopObserving()
-  }
-
-  private func bind(_ view: CardShadowProbeNSView) {
-    coordinator.mainProbe = view
-    view.onChange = { [weak coordinator] in coordinator?.probeGeometryChanged() }
-  }
-}
-
-private final class CardShadowProbeNSView: NSView {
-  var onChange: (() -> Void)?
-  nonisolated(unsafe) private var superviewObserver: NSObjectProtocol?
-  private var lastReportedSuperFrame: NSRect = .null
-  private var lastReportedSelfFrame: NSRect = .null
-
-  override init(frame: NSRect) {
-    super.init(frame: frame)
+  /// The split's side view, made for its type while the panel shows one (`SideViews.prepare`), outside layout.
+  private func prepareSideView() {
+    if state.input.rightPanelWidth > 0, !state.sideShowsPage, !state.showHover { sideViews.prepare() }
   }
 
   @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  required init?(coder: NSCoder) { fatalError() }
 
-  deinit {
-    if let superviewObserver { NotificationCenter.default.removeObserver(superviewObserver) }
+  override var isFlipped: Bool { true }
+
+  // The window's accessibility: the root is one AXGroup holding the shell's elements, flat: its children are
+  // the elements of its subviews, as AppKit gathers them (hidden views left out). Roles only: nothing laid out.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
+  private static var announced = false
+  private static func announceOnce() {
+    guard !announced else { return }
+    announced = true
+    LaunchArm.announce()
+    ViewCounts.startIfAsked()
+    InputLog.startIfAsked()
   }
 
-  func stopObserving() {
-    onChange = nil
-    if let superviewObserver {
-      NotificationCenter.default.removeObserver(superviewObserver)
-      self.superviewObserver = nil
+  /// What RootView's palette `.onChange(of:)`s compare.
+  /// What DisplayedTabsTriggers' side-pane `onChange`s watch.
+  private struct SidePaneWatch: Equatable {
+    var sideTab: BrowserTab.ID?
+    var showing: Bool
+    var sideViewType: SideViewType
+
+    @MainActor init(_ app: AppState) {
+      sideTab = app.currentWorkspace?.secondaryTab?.id
+      showing = app.rightPanel.showing
+      sideViewType = app.rightPanel.sideViewType
     }
   }
 
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func isAccessibilityElement() -> Bool { false }
-  override func accessibilityChildren() -> [Any]? { [] }
-
-  private func notifyIfChanged() {
-    let superFrame = superview?.frame ?? .null
-    guard superFrame != lastReportedSuperFrame || frame != lastReportedSelfFrame else { return }
-    lastReportedSuperFrame = superFrame
-    lastReportedSelfFrame = frame
-    onChange?()
+  /// What decides whether the floating sidebar covers the pages (`AppState.updateMouseShield`).
+  private struct SidebarShieldKey: Equatable {
+    var shown: Bool
+    var floating: Bool
   }
 
-  override func viewDidMoveToSuperview() {
-    super.viewDidMoveToSuperview()
-    lastReportedSuperFrame = .null
-    lastReportedSelfFrame = .null
-    if let superviewObserver {
-      NotificationCenter.default.removeObserver(superviewObserver)
-      self.superviewObserver = nil
+  private struct PaletteWatch: Equatable {
+    var pageColors: PageColors?
+    var includesFavicon: Bool
+    var colorScheme: ColorSchemeSetting
+    var customTheme: CustomTheme
+    var glass: Bool
+    var incognito: Bool
+
+    @MainActor init(_ app: AppState) {
+      pageColors = app.displayedPageColors
+      includesFavicon = app.paletteIncludesFaviconColor
+      colorScheme = app.preferences.colorScheme
+      customTheme = app.preferences.customTheme
+      glass = app.frameIsGlass
+      incognito = app.showsIncognito
     }
-    // SwiftUI animates `.offset(x:y:)` on the representable's `PlatformViewHost` superview rather than mutating this
-    // view's own `frame.origin`; observing the superview's frame captures pure-origin moves (e.g. `topBarShift`).
-    if let superview {
-      superview.postsFrameChangedNotifications = true
-      superviewObserver = NotificationCenter.default.addObserver(
-        forName: NSView.frameDidChangeNotification, object: superview, queue: nil) { [weak self] _ in
-        MainActor.assumeIsolated { self?.notifyIfChanged() }
+  }
+
+  /// Under everything, made when one shows and gone when it doesn't (`standInDesktop`); laid out in `layoutShell`.
+  private func updateStandInDesktops() {
+    if state.showsStandInDesktop && !presence.showsWelcomeCard {
+      if standInDesktop == nil {
+        let view = StandInDesktop()
+        view.reachesTitleBar = true
+        view.frame = bounds
+        // Over the wallpaper glass's picture (the picture first, the stand-in in the shell).
+        addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
+        standInDesktop = view
+      }
+    } else if let view = standInDesktop {
+      view.removeFromSuperview()
+      standInDesktop = nil
+    }
+    if state.showsStandInDesktop && presence.showsWelcomeCard {
+      if setupDesktop == nil {
+        let view = SetupStandInDesktop()
+        view.frame = bounds
+        // Over the wallpaper glass's picture (the picture first, the stand-in in the shell).
+        addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
+        setupDesktop = view
+      }
+    } else if let view = setupDesktop {
+      view.removeFromSuperview()
+      setupDesktop = nil
+    }
+  }
+
+  // MARK: Layout
+
+  /// Fades `view` in on `motion`, from clear to full; at once without one.
+  private static func fadeIn(_ view: NSView, motion: Animation?) {
+    guard let layer = view.layer else { return }
+    guard let motion else {
+      LayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.commit()
+    LayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
+  /// The shell laid out with the right panel open at its open width (RootView's `openGeometry`): where the side card
+  /// rests while the panel is closed; nil when it can't open.
+  static func openGeometry(_ state: ShellState, size: CGSize) -> ShellGeometry? {
+    guard state.openWidth > 0 else { return nil }
+    var input = state.input(size: size)
+    input.rightPanelWidth = state.openWidth
+    input.rightPanelOverlay = false
+    let open = ShellGeometry(input)
+    return open.sideCard == nil ? nil : open
+  }
+
+  /// A slide ended (`SideCardHostView.onFinish`, outside layout). Landed: what's drawn round the card (agents' glows
+  /// and labels, the override dim, the button-editing shield) shows in the root's next pass. Gone past the edge: what
+  /// slid out hides there, as a fade's end hid it: the page card (it showed its page meanwhile), the panel glass and
+  /// its side view (the cheat sheet leaves it; the kept one parks, past the edge with its host). The chat's
+  /// field keeps the keyboard until now, when its card is gone.
+  private func sideSlid(shown: Bool) {
+    if !shown {
+      if sideCardLeaving {
+        sideCard.isHidden = true
+        sideCard.layer.map { LayerMotion.set($0, "opacity", to: 1, animation: nil) }
+        // Last: the card then shows what it read during the slide (stored: `PageCard.settle`), hidden.
+        sideCardLeaving = false
+      }
+      sidePanel.isHidden = true
+      if state.keepsSideClosed, sideViews.holdsKeptSheet {
+        sideViews.parkAfterCommit()
+      } else {
+        sideViews.isHidden = true
+        sideViews.release()
+      }
+    }
+    needsLayout = true
+  }
+
+  /// The side page's card going (the split closing, or a side view or the drop target in its place): the card fades out
+  /// on the change's curve, where it was, showing the page it had (`PageCard.leaving`: no clicks, no VoiceOver
+  /// meanwhile); then it hides. Without a motion, hidden at once.
+  private func hideSideCard(motion: Animation?) {
+    guard !sideCard.isHidden, !sideCardLeaving else { return }
+    guard let motion else {
+      sideCard.isHidden = true
+      return
+    }
+    sideCardLeaving = true
+    sideCardFade &+= 1
+    let fade = sideCardFade
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.sideCardLeaving, self.sideCardFade == fade else { return }
+        self.sideCard.isHidden = true
+        self.sideCard.layer.map { LayerMotion.set($0, "opacity", to: 1, animation: nil) }
+        // Last: the card then shows what it read during the fade (stored: `PageCard.settle`), hidden.
+        self.sideCardLeaving = false
+      }
+    }
+    sideCard.layer.map { LayerMotion.set($0, "opacity", to: 0, animation: motion) }
+    CATransaction.commit()
+  }
+
+  /// With `DEW_LAUNCH_MARKS=1`, the first layout of the window says what it spent on each part (launch runs: the
+  /// app's ~1.3 s before its first window).
+  private var timedFirstLayout = false
+
+  /// The root's layout pass is running (`catchUpForCommandBar` doesn't start another inside it).
+  private var layingOut = false
+  /// A catch-up is running (it lays the root out, which could reach the modal layer's `layoutSubtreeIfNeeded` again).
+  private static var catchingUp = false
+
+  /// ⌘T's bar (`ModalLayer.opensNewPage`; its layer calls this from `layoutSubtreeIfNeeded`, from
+  /// `KeyboardMonitor.layOutCommandBar`, inside the key's handler) brings the whole window up to date before the bar is
+  /// laid out: the blank New Page ⌘T reuses (`AppState.freshNewPageBehind`, below), the app's pending updates (the page
+  /// card takes the page, the New Page writes the palette, the top bar and sidebar take their state), the sidebar's row
+  /// pass (the new page's row), the root's layout (the New Page joins its card, the band, top bar and frame are
+  /// placed), then the updates that layout left and what they marked, so all of it goes out in one commit. Laid out
+  /// only the bar, a commit before AppKit's own layout pass (the run loop's exit after the event) showed the bar alone
+  /// over the old page and the rest ~100-160 ms later (two screen updates).
+  ///
+  /// ⌘T shows its New Page either way the app shows a page: `AppState.newPage` shows a new one at once (the card waits
+  /// for it, `awaitsPage`), while reusing a blank New Page the list kept goes through `goToTab`, whose panes show it on
+  /// the next turn (`refreshDisplayedTabs(nextTurn:)`): there the shown pages are still the old ones in the handler and
+  /// only the panes' targets have moved to that New Page. That one is shown now, the same way `newPage` does
+  /// (`immediately`, the pages left behind hide their engine views after this commit), and the next turn's refresh
+  /// finds nothing left to do. No event-loop turn is run for it.
+  ///
+  /// Only ⌘T's bar, and only when its New Page isn't on screen yet. Any other bar lays out only itself: a page switch
+  /// still waiting (j's 100 ms debounce, a side page) isn't shown early by it.
+  /// - Returns: whether it did (false: nothing to show, no window, or a root layout already running).
+  @discardableResult
+  func catchUpForCommandBar() -> Bool {
+    guard !layingOut, !Self.catchingUp, window != nil else { return false }
+    let panesBehind = app.freshNewPageBehind
+    guard panesBehind || mainCard.awaitsPage || sideCard.awaitsPage else { return false }
+    Self.catchingUp = true
+    defer { Self.catchingUp = false }
+    // Timed, step by step, for the commit lines and the E2E first-commit record only (`CommandBarCommits.records`).
+    // Every step is work the pass's end used to do after the bar's first commit (the updates, the row pass, the
+    // root's layout): moved ahead of the commit, not added. The steps say which of it costs what.
+    let timed = CommandBarCommits.records
+    let t0 = timed ? CACurrentMediaTime() : 0
+    var mark = t0
+    var parts: [String] = []
+    func lap(_ name: String) {
+      guard timed else { return }
+      let now = CACurrentMediaTime()
+      parts.append("\(name) \(String(format: "%.1f", (now - mark) * 1000))")
+      mark = now
+    }
+    if panesBehind { app.settlePanes(); lap("settle") }
+    mainCard.prepareNewPagePaletteAhead()
+    sideCard.prepareNewPagePaletteAhead()
+    let cycle = UpdateCycle.shared
+    cycle.flush()
+    lap("updates")
+    sidebar.flushPendingRows()
+    lap("rows")
+    layoutSubtreeIfNeeded()
+    lap("layout")
+    cycle.flush()
+    // What that flush marked (a reader of a value the layout wrote again): laid out now too; nothing when it's clean.
+    layoutSubtreeIfNeeded()
+    lap("again")
+    if timed { CommandBarCommits.caughtUp(ms: (CACurrentMediaTime() - t0) * 1000, parts: parts.joined(separator: ", ")) }
+    return true
+  }
+
+  /// For the command bar's first commit (`CommandBarCommits`): whether the main card shows the main pane's page as
+  /// the app has it (shown, and no switch to another still to show), New Page's backdrop or the incognito New Page with
+  /// it, and whether the window is incognito (which of the two a New Page is); whether the root and its sidebar still
+  /// have a pass to run. Outside layout.
+  var commandBarCommitState: (pageLive: Bool, newPage: Bool, incognitoNewPage: Bool, incognito: Bool, rootNeedsLayout: Bool,
+                              rowsPending: Bool) {
+    (!mainCard.awaitsPage && !app.mainPaneBehind, mainCard.showsNewPageBackdrop, mainCard.showsIncognitoNewPage,
+     app.palette.incognito, needsLayout, sidebar.hasPendingRows)
+  }
+
+  override func layout() {
+    layingOut = true
+    defer { layingOut = false }
+    // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints; later layouts skip both root
+    // marks on one Bool, no lock).
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
+    let t0 = CACurrentMediaTime()
+    if !timedFirstLayout, LaunchMarks.printing {
+      timedFirstLayout = true
+      timesSteps = true
+      layoutShell()
+      timesSteps = false
+      LaunchMarks.took("dew.root.layoutShell", ms: (CACurrentMediaTime() - t0) * 1000)
+      let parts: [(String, NSView?)] = [("frameBackground", frameBackground), ("mainCard", mainCard), ("sideCard", sideCard),
+                                         ("sidePanel", sidePanel), ("sideViews", sideViews), ("topBar", topBar), ("sidebar", sidebar),
+                                         ("sidebarDivider", sidebarDivider), ("workspaceSwitcher", workspaceSwitcher),
+                                         ("extensionPopups", extensionPopups), ("themePicker", themePicker), ("shellModals", shellModals),
+                                         ("toasts", toastsView), ("agentGlows", agentGlows), ("agentLabels", agentLabels),
+                                         ("splitHandle", splitHandle), ("splitDropTarget", splitDropTarget)]
+      for (name, view) in parts {
+        guard let view else { continue }
+        let s = CACurrentMediaTime()
+        view.layoutSubtreeIfNeeded()
+        LaunchMarks.took("dew.root.\(name)", ms: (CACurrentMediaTime() - s) * 1000)
+      }
+      LaunchTally.report()
+    } else {
+      layoutShell()
+    }
+    let ms = (CACurrentMediaTime() - t0) * 1000
+    SidebarCellCounters.rootLayouts += 1
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
+    #if DEW_MAX_GLASS_LAB   // the lab's close trace (GLASS=max); the product build (GLASS=own) has none
+    MaxGlassCloseTrace.layout(ms: ms)
+    #endif
+    if launchFirst { LaunchMarks.rootLaidOut() }
+    // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
+    (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
+  }
+
+  /// The desktop picture under everything (`MaxGlassWallpaperView`, which makes the window opaque over it, or
+  /// see-through with live glass when the desktop can't be drawn); the window's glass views hear when that changes
+  /// (`MaxGlassWindows.backingDidChange`); and the plain backdrop (⌃⌥⌘G, `--dew-glass-backdrop=plain`) is Dew's own
+  /// solid frame (`AppState.forcesSolidFrame`).
+  private func followMaxGlassBackdrop() {
+    guard MaxGlass.mode == .own else { return }
+    // A selector observer: the notification centre drops it when the view goes.
+    NotificationCenter.default.addObserver(self, selector: #selector(maxGlassBackdropChanged), name: MaxGlassBackdrop.didChange,
+                                           object: nil)
+    maxGlassBackdropChanged()
+  }
+
+  /// The picture's view goes in once the root is in its window, on the next turn of the main loop, under everything
+  /// (the stand-in desktops go over it). Made in `init`, it reached its window inside AppKit's `setContentView`, and
+  /// its first refresh made the window opaque with the system's window colour right there: AppKit then painted that
+  /// colour over the whole shell (measured 2026-11-15: every desktop-picture capture a plain white or dark-grey
+  /// window; `clearbg` and `seethrough` drew).
+  private var maxGlassWallpaperPending = false
+  private func installMaxGlassWallpaperSoon() {
+    // macOS 26 on (`LiquidGlass.isAvailable`): before it the frame is solid, as it always was there, so no picture is
+    // laid and the window stays as it was. Not while the first-launch intro plays (`app.signInIntro`): the card lies on
+    // the intro's glass, not the desktop, and its own glass takes the ripple's light live; the picture comes back as
+    // the intro ends.
+    guard MaxGlass.mode == .own, LiquidGlass.isAvailable, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil,
+          app.signInIntro == nil
+    else { return }
+    maxGlassWallpaperPending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.maxGlassWallpaperPending = false
+      guard self.maxGlassWallpaper == nil, self.window != nil, self.app.signInIntro == nil else { return }
+      let wallpaper = MaxGlassWallpaperView(frame: self.bounds)
+      wallpaper.onBacked = { [weak self] _ in
+        guard let window = self?.window else { return }
+        NotificationCenter.default.post(name: MaxGlassWindows.backingDidChange, object: window)
+      }
+      self.addSubview(wallpaper, positioned: .below, relativeTo: nil)
+      self.maxGlassWallpaper = wallpaper
+      self.followMaxGlassTheme(wallpaper)
+    }
+  }
+
+  /// What the picture's view takes from the palette: the theme's frame fill, the stand-in under a
+  /// picture being drawn (opaque, the solid frame, never AppKit's grey), and whether the theme follows the Mac's look
+  /// (the other look's picture is glazed ahead in it). Watched on its own, so a Magic frame colour change touches only
+  /// the picture's view.
+  private struct MaxGlassTheme: Equatable {
+    var fill: MaxGlassWallpaper.FrameFill
+    var followsMac: Bool
+    @MainActor init(_ palette: Palette) {
+      fill = MaxGlassWallpaper.FrameFill(background: palette.background, gradient: palette.frameGradient)
+      followsMac = palette.preferredColorScheme == nil
+    }
+  }
+
+  private func followMaxGlassTheme(_ wallpaper: MaxGlassWallpaperView) {
+    let app = self.app
+    let apply: @MainActor () -> Void = { [weak wallpaper] in
+      guard let wallpaper else { return }
+      let theme = MaxGlassTheme(app.palette)
+      wallpaper.frameFill = theme.fill
+      wallpaper.followsMac = theme.followsMac
+    }
+    apply()
+    observations.append(StateObservation(value: { MaxGlassTheme(app.palette) }, changed: { _ in apply() }))
+  }
+
+  @objc private func maxGlassBackdropChanged() {
+    app.forcesSolidFrame = MaxGlassBackdrop.shared.backdrop == .plain
+  }
+
+  /// While the first layout is timed (`DEW_LAUNCH_MARKS=1`): each step of `layoutShell` says what it took.
+  private var timesSteps = false
+  private func step(_ name: String, _ body: () -> Void) {
+    guard timesSteps else { return body() }
+    let s = CACurrentMediaTime()
+    body()
+    LaunchMarks.took("dew.shell.\(name)", ms: (CACurrentMediaTime() - s) * 1000)
+  }
+
+  private func layoutShell() {
+    step("super") { super.layout() }
+    // Only stored state from here (`state`, `presence`). A layout forced earlier in the turn than the
+    // state's own update (another view's update laying the window out) lays out what was shown; the update then moves
+    // the shell under its change's animation (the old `fireNow` here took the pending change in this pass, and its
+    // reads joined the root's layout).
+    let state = self.state, presence = self.presence
+    var geoMade: ShellGeometry!
+    step("geometry") { geoMade = ShellGeometry(state.input(size: bounds.size)) }
+    let geo: ShellGeometry = geoMade
+    let motion = nextMotion
+    nextMotion = nil
+    if pendingFocusHold {
+      pendingFocusHold = false
+      if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
+    }
+    let previousMainCard = geometry?.mainCard
+    geometry = geo
+    standInDesktop?.frame = bounds
+    setupDesktop?.frame = bounds
+    maxGlassWallpaper?.frame = bounds
+    frameBackground.frame = bounds
+    // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
+    let focusGlass = state.focusMode && state.colorScheme == .magic && !state.incognito
+      && !geo.input.sidebarVisible && !geo.input.topBarVisible
+    let windowCornerRadius = state.input.windowCornerRadius
+    step("frameBackground") { frameBackground.update(windowCornerRadius: windowCornerRadius, focusGlass: focusGlass, motion: motion) }
+    cardShadow.frame = bounds
+    // SidePaneCard: the side page's card, or a side view on the panel glass, in the side card's host (below).
+    let sideShowsPage = state.sideShowsPage
+    // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
+    let peek = state.peek
+    // Each card's typing halo is cut out over the other card only when they sit side by side (RootView's `sideBySide`):
+    // a side card over the main one (hover mode) would cut away nearly all of a halo.
+    let sideBySide = geo.sideCard.map { !$0.intersects(geo.mainCard) } ?? false
+    let mainShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)
+    // The side card (a page, a side view, the kept cheat sheet) in a host of its own over the window (`SideCardHostView`):
+    // ⌘→ slides it in from past the window's right edge and out again beside the main card. It rests where the shell
+    // lays it out with the panel open: this layout while it's open, else at the panel's open width (RootView's
+    // `openGeometry`).
+    let shown = state.input.rightPanelWidth > 0 && !state.showHover && geo.sideCard != nil
+    let open = shown ? geo : Self.openGeometry(state, size: bounds.size)
+    // Coming from past the edge (or back while sliding out): it's at its place at once and comes in by the slide, no fade.
+    let bySlide = sideHost.phase == .hidden || sideHost.phase == .leaving
+    // Cut off at a docked right sidebar's edge (`ShellGeometry.cardsMaxX`): it slides out of sight under the sidebar,
+    // not across it (SideCardHost's `clipView`).
+    // The cut moves on the change's curve, with the sidebar's own slide: set at once, a sidebar opening on the right cut
+    // the card at its final edge before the sidebar came in, the window's backdrop showing between them, and closing
+    // let the card slide over the leaving sidebar.
+    let slideWidth = min(geo.cardsMaxX, bounds.width)
+    LayerMotion.set(sideHost, frame: CGRect(x: 0, y: 0, width: slideWidth, height: bounds.height), animation: motion)
+    sideHost.layer?.masksToBounds = true
+    sideHost.place(open?.sideCard, windowWidth: slideWidth)
+    var sideShadow: CardShadow.Card?
+    if shown, let card = geo.sideCard, let content = geo.sideContent {
+      // The side card or a side view in the other's place (page to side view, or back): one fades in, the other out, on
+      // the change's curve.
+      let cardComes = sideShowsPage && (sideCard.isHidden || sideCardLeaving)
+      let panelComes = !sideShowsPage && sidePanel.isHidden
+      if sideShowsPage {
+        if sideCardLeaving {
+          sideCard.layer.map { LayerMotion.stop($0, "opacity") }
+          // The card shows what its observations read during the fade, from stored values (`PageCard.settle`: no app
+          // reads in this layout pass).
+          sideCardLeaving = false
+        }
+        sideCard.isHidden = false
+      } else if sideCardLeaving, bySlide {
+        // Back with a side view while the page's card slid out: the page's card goes at once (the host shows the new one).
+        sideCard.isHidden = true
+        sideCardLeaving = false
+      } else {
+        // A side view in the page's place: the card fades out under the panel fading in (SidePaneCard's if/else).
+        hideSideCard(motion: bySlide ? nil : motion)
+      }
+      sidePanel.isHidden = sideShowsPage
+      sideViews.isHidden = sideShowsPage
+      // A side page in the panel's place: the cheat sheet leaves it, right after this commit (stored state only here).
+      if sideShowsPage { sideViews.releaseAfterCommit() }
+      if sideShowsPage {
+        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
+                       motion: cardComes || bySlide ? nil : motion, neighbour: sideBySide ? geo.mainCard : nil)
+        if cardComes { Self.fadeIn(sideCard, motion: bySlide ? nil : motion) }
+        sideShadow = Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius)
+      } else {
+        sidePanel.cornerRadius = geo.cornerRadius
+        LayerMotion.set(sidePanel, frame: card, animation: panelComes || bySlide ? nil : motion)
+        sideShadow = CardShadow.Card(rect: card, cornerRadius: geo.cornerRadius, coverRadius: geo.cornerRadius)
+        sideViews.place(card: card, band: geo.toolbarBand, cornerRadius: geo.cornerRadius, motion: panelComes || bySlide ? nil : motion)
+        if panelComes {
+          Self.fadeIn(sidePanel, motion: bySlide ? nil : motion)
+          Self.fadeIn(sideViews, motion: bySlide ? nil : motion)
+        }
+      }
+    } else if sideHost.phase == .leaving || (sideHost.onScreen && motion != nil && AnimationPolicy.app.enabled && open?.sideCard != nil) {
+      // Sliding out (`sideHost.update` below): it keeps what it shows where it rests until it has gone past the edge
+      // (`sideSlidOut`); the page card holds its page meanwhile (`PageCard.leaving`: no clicks, no VoiceOver).
+      if !sideCard.isHidden { sideCardLeaving = true }
+    } else {
+      hideSideCard(motion: nil)
+      // Past the edge, the page's card keeps to where it rests open (the window resized meanwhile): the next ⌘→
+      // attaches its page a step before the slide's pass (its content width step, then the width), and there it's in
+      // place already, shown in place before it moves (`AppState.showSidePageAtOpenStep`), not where it rested before
+      // the resize for a run-loop turn (120 pt off the gutter, UIRightPanelClipTests' resized opening).
+      if sideCard.isHidden, let open, let card = open.sideCard, let content = open.sideContent, sideCard.cardInRoot != card {
+        sideCard.place(card: card, content: content, cornerRadius: open.cornerRadius, band: open.toolbarBand, peek: false,
+                       motion: nil, neighbour: nil)
+      }
+      if state.keepsSideClosed, sideViews.holdsKeptSheet {
+        // Closed (or hover mode, a page dragged with it closed) on the kept cheat sheet: it stays in the window,
+        // past the edge with its host, gone at once (opacity 0 in the close's first frame), the glass hidden at once
+        // under it; shown again at the next opening (`SideViews.prepare`).
+        sidePanel.isHidden = true
+        sideViews.parkAfterCommit()
+      } else {
+        sidePanel.isHidden = true
+        sideViews.isHidden = true
+        // Hidden at once: the cheat sheet leaves the panel right after this commit (stored state only here).
+        sideViews.releaseAfterCommit()
+      }
+    }
+    // In and out by the slide: the main card's right edge moves by this much in this change, the card with it.
+    sideHost.update(shown: shown, motion: motion, mainMove: geo.mainCard.maxX - (previousMainCard ?? geo.mainCard).maxX)
+    // Behind a Peek, the side card's blur is its host's, so it slides with it (the modal layer's
+    // `peekBlurred` keeps the main card, and hover mode's drop target); not while it's past the edge (hidden, parked).
+    sideHost.showPeekBlur(peek && sideHost.phase != .hidden ? open?.sideCard : nil, cornerRadius: geo.cornerRadius)
+    // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
+    step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
+    // A page dragged (by its title in the top bar or its row) with the split screen open: the other pane's card takes it.
+    step("paneDropTargets") {
+      mainPaneDropTarget.place(geo.mainCard, cornerRadius: geo.cornerRadius)
+      sidePaneDropTarget.place(shown ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+    }
+    // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
+    step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
+    // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
+    let shadowMotion = peek != shadowPeek
+      ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
+    shadowPeek = peek
+    // The main card's shadow, cut out by the side card where it rests while it's open (RootView's `ShellCardShadows`); the
+    // side card's own is in its host, under it (`SideCardHostView.showShadow`).
+    step("cardShadow") { cardShadow.show([mainShadow], cutouts: sideShadow.map { [$0] } ?? [], animation: shadowMotion) }
+    if shown || sideHost.landed { sideHost.showShadow(sideShadow, main: mainShadow, animation: shadowMotion) }
+    step("mainCard") {
+      mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
+                     peek: peek, motion: motion, neighbour: sideBySide ? geo.sideCard : nil, geometryInput: geo.input)
+    }
+    // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
+    // radius, on the shell's motion.
+    let dims = presence.isActiveWindow && presence.commandSystem != nil
+    mainDim.active = dims
+    mainDim.place(geo.mainHole, cornerRadius: geo.cornerRadius, motion: motion)
+    // The side card's: only once it has landed (it slides in its host).
+    let sideLanded = sideHost.landed
+    sideDim.active = dims && geo.sideHole != nil && sideLanded
+    if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
+    step("topBar") { topBar.place(geo, motion: motion) }
+    if let agentEdges {
+      agentEdges.glows.frame = bounds
+      step("agentGlows") {
+        agentEdges.placeGlows(main: geo.mainCard, side: sideShowsPage && sideLanded ? geo.sideCard : nil,
+                              cornerRadius: geo.cornerRadius, motion: motion)
+      }
+      agentEdges.labels.frame = bounds
+      step("agentLabels") {
+        agentEdges.placeLabels(main: geo.mainCard, side: sideLanded ? geo.sideCard : nil, band: geo.toolbarBand, motion: motion)
+      }
+    }
+    step("sidebar") { sidebar.place(geo, motion: motion) }
+    // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
+    sidebarDivider.isHidden = geo.sidebarResizeEdge == nil
+    if let edge = geo.sidebarResizeEdge {
+      sidebarDivider.place(edge: edge, gap: geo.sidebarResizeGap, onRight: geo.input.sidebarOnRight)
+    }
+    // "Customize Buttons": the pages' shields and the panel, centred on the main card under the top bar.
+    buttonEditor.frame = bounds
+    buttonEditor.place(geo, sideLanded: sideLanded)
+    // The HUD lays itself out in its own layout(): no nested layout inside Root's.
+    step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
+    step("welcomeCard") { placeWelcomeCard() }
+    // Tips' layer: hidden while the sign-in or setup card is up.
+    step("hintOverlay") { hintOverlay.place(frame: bounds, page: geo.mainCard, shown: !presence.showsWelcomeCard) }
+    themePicker.isHidden = presence.showsWelcomeCard
+    themePicker.frame = bounds
+    // ModalLayer: not while signed out.
+    if let layer = extensionPopups as? ExtensionAnchoredPopupLayer {
+      layer.isHidden = presence.requiresSignIn
+      layer.frame = bounds
+      layer.topBarBottom = geo.topBar.maxY
+    }
+    shellModals.isHidden = presence.requiresSignIn
+    if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo, motion: motion) } }
+    // The corner's cards place themselves from the shell's geometry (their own observation): only the size here.
+    step("cornerLayer") { cornerLayer?.place(size: bounds.size) }
+    step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
+    // ToastStackView, over the modal layer, under the not-key dim: in its own layer, which lays its changes out itself
+    // (`ToastLayer`, kept in the root: see `toastLayer`); with `AppState.toastsInRoot` here, with the shell.
+    step("toasts") {
+      if let toastLayer {
+        toastLayer.place(size: bounds.size)
+      } else {
+        toasts.place(size: bounds.size)
+        toasts.layOutPending()
+      }
+    }
+    keyDim.frame = bounds
+    if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
+    step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
+  }
+
+  /// RootView's command modal layer: not while signed out, only in the active window (laid out below the top bar's
+  /// bottom in `layoutShell`). Made on a change, never in a layout pass.
+  private func updateModalLayer() {
+    let wanted = !presence.requiresSignIn && presence.isActiveWindow ? app.commandSystem : nil
+    if let system = wanted {
+      if modalLayer == nil {
+        let layer = ModalLayer(app: app, system: system)
+        // Under the not-key dim: the dim lies over the command modals, after the backdrop's blend layers (seen in the
+        // reference layer tree with a popover open over the import sheet). Under the toasts in the toast layer arm,
+        // since the dim is; over them in `DEW_TOASTS_IN_ROOT`, where the toasts are in the root, under the modals. Put
+        // under the toasts alone, the backdrop's colour-burn and luminosity layers blended over the dim: an inactive
+        // window with a sheet up came out 2 levels darker on the page and 4-8 on the sidebar.
+        addSubview(layer, positioned: .below, relativeTo: keyDim)
+        modalLayer = layer
+      }
+    } else if let layer = modalLayer {
+      layer.removeFromSuperview()
+      modalLayer = nil
+    }
+  }
+
+  /// The not-key dim: grey 0.37 at 12 %, not hit.
+  final class KeyDim: NSView {
+    /// Its key changes and the ones that ran an opacity animation, every window's (UIRootAnimationScopeTests.swift's
+    /// "the dim still fades").
+    struct Counts { var changes = 0, fades = 0 }
+    static var counts = Counts()
+
+    /// After a key change set its opacity: counted, and as a fade if an opacity animation is on its layer now.
+    func noteChange() {
+      Self.counts.changes &+= 1
+      if layer?.animationKeys()?.contains(where: { $0.hasPrefix("dew.opacity") }) == true { Self.counts.fades &+= 1 }
+    }
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      layer?.backgroundColor = NSColor(white: 0.37, alpha: 0.12).cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// A card as it casts the levitation shadow (`PaneCard.shadowCard`): its outline 1 pt inside `card`, covered up to
+  /// the page's corner, which is concentric with the outline and so a touch sharper.
+  static func shadowCard(card: CGRect, cornerRadius: CGFloat) -> CardShadow.Card {
+    let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
+    return CardShadow.Card(rect: card.insetWithin(dx: inset, dy: inset), cornerRadius: cornerRadius,
+                               coverRadius: max(0, cornerRadius - inset))
+  }
+
+  /// What the shell lays out from (RootView's `input(size:)` and what its body reads), read outside layout and compared as
+  /// a whole: a write of the same value (a page running) lays the shell out no more.
+  struct ShellState: Equatable {
+    /// RootView's `input(size:)` with no window size and no notch: the layout pass puts in its own size and screen.
+    var input: ShellGeometry.Input
+    /// The top bar's shift on a screen with a notch (`input` has the one without).
+    var topBarShiftWithNotch: CGFloat
+    /// The side card shows a page (else a side view: home, downloads, extensions…).
+    var sideShowsPage: Bool
+    /// Another side view in the same place (Home to Downloads): the same geometry, other content to place.
+    var sideViewType: SideViewType
+    var showHover: Bool
+    /// A closed cheat sheet stays in the window (`SidePaneCard.keepsClosed`): the close parks it at once.
+    var keepsSideClosed: Bool
+    /// The panel's width when it opens (`RightPanelState.openWidth`): where the side card rests while it's closed.
+    var openWidth: CGFloat
+    var focusMode: Bool
+    var colorScheme: ColorSchemeSetting
+    var incognito: Bool
+    var peek: Bool
+    var showsStandInDesktop: Bool
+
+    @MainActor init(_ app: AppState) {
+      input = ShellGeometry.Input(
+        layout: app.layout,
+        windowSize: .zero,
+        sidebarWidth: app.sidebar.liveResizeWidth,
+        rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
+        rightPanelOverlay: app.rightPanel.showHover,
+        edgeToEdge: app.isFullScreen && app.focus.focusMode,
+        hasNotch: false)
+      topBarShiftWithNotch = app.layout.shiftTopBarAmount(hasNotch: true)
+      sideShowsPage = PaneToolbarTint.sideShowsPage(app)
+      sideViewType = app.rightPanel.sideViewType
+      showHover = app.rightPanel.showHover
+      keepsSideClosed = SidePaneCard.keepsClosed(app)
+      openWidth = app.rightPanel.openWidth
+      focusMode = app.focus.focusMode
+      colorScheme = app.preferences.colorScheme
+      incognito = app.palette.incognito
+      peek = ModalLayerPeek.peekShown(app)
+      showsStandInDesktop = app.showsStandInDesktop
+    }
+
+    /// RootView's `input(size:)` for a window of `size` on the main screen (not observed: a layout pass may ask).
+    @MainActor func input(size: CGSize) -> ShellGeometry.Input {
+      var input = self.input
+      input.windowSize = size
+      if NSScreen.main?.safeAreaInsets.top ?? 0 > 0 { input.topBarShift = topBarShiftWithNotch }
+      return input
+    }
+  }
+
+  /// What's in the shell's place or over it (RootView's account gate and its command modals), read the same way.
+  struct Presence: Equatable {
+    var requiresSignIn: Bool
+    var showsWelcomeCard: Bool
+    var isActiveWindow: Bool
+    var commandSystem: ObjectIdentifier?
+    var onboarding: ObjectIdentifier?
+
+    @MainActor init(_ app: AppState) {
+      // No server (`app.backend` nil): no account, so no sign-in card.
+      requiresSignIn = app.backend != nil && app.requiresSignIn
+      showsWelcomeCard = requiresSignIn || app.onboarding != nil
+      isActiveWindow = app.isActiveWindow
+      commandSystem = app.commandSystem.map { ObjectIdentifier($0) }
+      onboarding = app.onboarding.map { ObjectIdentifier($0) }
+    }
+  }
+
+  /// What RootView's `animationWrapper(_:value:)`s watch, for the shell's geometry.
+  struct ImplicitKeys: Equatable {
+    var sidebarVisible: Bool
+    var sidebarDocked: Bool
+    var rightPanelWidth: CGFloat
+    var peek: Bool
+
+    init(_ state: ShellState) {
+      sidebarVisible = state.input.sidebarVisible
+      sidebarDocked = state.input.sidebarDocked
+      rightPanelWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      peek = state.peek
+    }
+  }
+
+  /// A focus-mode toggle's hold: at least 0.6 s (`MainWindow.focusMotionHold`), and until `focusMotionTail`
+  /// (0.1 s) after the motion's last frame. A root that lays out on every frame of its spring keeps the shell moving
+  /// 0.1 s more at each layout (`MainWindow.noteShellLayout`), so its hold ends 0.1 s after the spring's last frame
+  /// (~640 ms + 0.1 on a test Mac). This root lays out once per change and Core Animation draws the frames (a
+  /// `CASpringAnimation` for its settling time, `Animation.caAnimation`), so no layout marks the last frame: the
+  /// spring's end does, and the same tail follows it (without it the hold stops at the last frame, ~0.1 s early).
+  /// Counted from the commit that starts the motion (`focusHoldTurn`), not from the change.
+  /// `DEW_FOCUS_SETTLE_OLD=1`: the old 1.4 s guess, exactly, from the change.
+  static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
+    guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
+    return max(MainWindow.focusMotionHold, motion.duration + MainWindow.focusMotionTail)
+  }
+
+  /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
+  /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
+  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
+  static func implicitMotion(_ motion: Animation?, flags: AnimationTransaction.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
+    if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
+    if flags.contains(.disablesAnimations) { return motion }
+    // The Peek's spring is the shadow's own (`layoutShell`) and the cards' (`PageCard.place`), not the shell's.
+    if old.sidebarVisible != new.sidebarVisible || old.sidebarDocked != new.sidebarDocked || old.rightPanelWidth != new.rightPanelWidth {
+      return AnimationPolicy.app(.fastSnap)
+    }
+    return motion
+  }
+
+  /// RootView's `ShellMotionKey`: what a shell motion changes (sidebar shown / docked, the split's width, the top bar
+  /// shown, focus mode).
+  struct MotionKey: Equatable {
+    var sidebarVisible: Bool
+    var sidebarDocked: Bool
+    var rightWidth: CGFloat
+    var topBarVisible: Bool
+    var focus: Bool
+
+    init(_ state: ShellState) {
+      sidebarVisible = state.input.sidebarVisible
+      sidebarDocked = state.input.sidebarDocked
+      rightWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      topBarVisible = state.input.topBarVisible
+      focus = state.focusMode
+    }
+  }
+
+  // MARK: State (RootView's modifiers)
+
+  /// The shell state's observation (`observeState`); its `flags` give the change's transaction.
+  private var stateObservation: StateObservation?
+
+  /// A focus toggle's hold waits for the layout that submits its motion (`layoutShell`, with `nextMotion`): the change
+  /// holds from its own time, but the spring starts only when that layout's transaction commits, which a busy turn or a
+  /// hidden window (its layout waits until it's shown) can put well after.
+  private var pendingFocusHold = false
+  /// The hold the layout submitted (the longest, with toggles overlapping), waiting for the commit that starts it.
+  private var submittedFocusHold: TimeInterval?
+  /// Submitted after this turn's commit (a layout run after `focusHoldCommit` saw it): the next commit starts it, so
+  /// the wake's `afterWaiting` is too early for it.
+  private var submittedFocusHoldWaits = false
+  /// `focusHoldCommit` last ran after a commit (`beforeWaiting` / `exit`) and the run loop hasn't slept since.
+  private var focusHoldCommitSeen = false
+  /// Runs after the main run loop's Core Animation commit, from the toggle until its hold is armed
+  /// (`watchFocusHoldCommit`).
+  private var focusHoldCommit: CFRunLoopObserver?
+
+  /// Watches the main run loop for the commit that starts a pending focus motion: an observer at order 2,000,001 on
+  /// `beforeWaiting` and `exit`, after Core Animation's commit at 2,000,000 (as `AppState.syncEngineVisibilityAfterCommit`
+  /// relies on), and on `afterWaiting`, which only follows a `beforeWaiting` pass, so its commit. Set at the toggle,
+  /// before the layout, so a hidden window's layout when it's shown is caught in its own turn, right after its commit;
+  /// one made during the turn misses that turn's pass (CFRunLoop takes a pass's observers as it starts), so the layout
+  /// wakes the run loop and the hold is armed as it wakes, before any timer, the hold's own end included.
+  private func watchFocusHoldCommit() {
+    guard focusHoldCommit == nil else { return }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      | CFRunLoopActivity.afterWaiting.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] observer, activity in
+      MainActor.assumeIsolated {
+        guard let self else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        self.focusHoldTurn(activity)
+      }
+    }
+    guard let observer else { return }
+    focusHoldCommit = observer
+    focusHoldCommitSeen = false
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// The layout submits the focus motion: its hold is armed after the commit that starts it (`focusHoldTurn`).
+  private func submitFocusHold(_ seconds: TimeInterval) {
+    submittedFocusHold = max(submittedFocusHold ?? 0, seconds)
+    if focusHoldCommitSeen { submittedFocusHoldWaits = true }
+    watchFocusHoldCommit()
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// After a commit: the submitted hold runs `seconds` from now, so to at least the commit (the springs' begin time) plus
+  /// their settling time, the motion's last frame. A later deadline wins (`holdCursorRects` only extends), so overlapping
+  /// toggles keep the latest one's end; a hold already over (a hidden window shown later) starts again, with the pages'
+  /// engine windows. Not in the layout: the hold's callbacks reach the engine. A window closed, or no longer this root's,
+  /// starts nothing (`MainWindow.close` ended its holds).
+  private func focusHoldTurn(_ activity: CFRunLoopActivity) {
+    guard let window = window as? MainWindow, window.contentView === self, !app.isClosed else { return endFocusHoldWatch() }
+    let afterWait = activity == .afterWaiting
+    focusHoldCommitSeen = !afterWait
+    guard let seconds = submittedFocusHold else {
+      if !pendingFocusHold { endFocusHoldWatch() }
+      return
+    }
+    if afterWait, submittedFocusHoldWaits { return }
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    window.holdCursorRects(for: seconds, tail: MainWindow.focusMotionTail)
+    if !pendingFocusHold { endFocusHoldWatch() }
+  }
+
+  private func endFocusHoldWatch() {
+    pendingFocusHold = false
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    focusHoldCommitSeen = false
+    guard let observer = focusHoldCommit else { return }
+    focusHoldCommit = nil
+    CFRunLoopObserverInvalidate(observer)
+  }
+
+  private func observeState() {
+    let app = self.app
+    // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
+    // ones (`implicitMotion`).
+    // Stored on self, not in a local the closure captures: a local kept the observation (and this window's AppState)
+    // alive after the window closed.
+    stateObservation = StateObservation(value: { ShellState(app) }, changed: { [weak self] motion in
+      guard let self else { return }
+      let old = self.state
+      let new = ShellState(app)
+      self.state = new
+      self.nextMotion = Self.implicitMotion(motion, flags: self.stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
+      // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
+      // the pages' engine windows until it has settled (`MainWindow.holdCursorRects`); not for the divider dragged.
+      let shellMotion = MotionKey(old), moved = MotionKey(new)
+      if moved != shellMotion, AnimationPolicy.app.enabled {
+        var widthOnly = moved
+        widthOnly.rightWidth = shellMotion.rightWidth
+        if !(app.rightPanel.dividerDragging && widthOnly == shellMotion) {
+          if shellMotion.focus != moved.focus {
+            // A focus toggle holds until its motion's own end, then while the shell lays out, with a short tail
+            // (`MainWindow.focusMotionHold`/`focusMotionTail`), not the old 1.4 s guess (`DEW_FOCUS_SETTLE_OLD=1` brings it
+            // back exactly).
+            // The app: the hold starts now and is armed again right after the commit that starts the spring
+            // (`pendingFocusHold`, `watchFocusHoldCommit`); the old switch keeps the old guess from now alone.
+            (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
+            if !MainWindow.focusSettlesOld, self.window is MainWindow {
+              self.pendingFocusHold = true
+              self.watchFocusHoldCommit()
+            }
+          } else {
+            (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
+          }
+        }
+      }
+      if old.showsStandInDesktop != new.showsStandInDesktop { self.updateStandInDesktops() }
+      self.prepareSideView()
+      self.needsLayout = true
+    })
+    // The not-key dim, faded in and out on the 0.2 s curve (`KeyWindowDim` + `keyWindowFade`); the custom
+    // stoplights (`TrafficLights`) and the toast layer (`Toasts`) fade on the same curve themselves. Nothing
+    // else in the root re-runs on a key change: the shell's state doesn't read it, so no root layout either.
+    // `AppState.rootAnimationsWhole` (`DEW_ROOT_ANIMATIONS_WHOLE=1`, or `DEW_TOASTS_IN_ROOT=1` and the switches below
+    // it): the old whole-root way, where a key change re-rendered the root: the root reads its state again and lays
+    // the shell out once more, as RootView's body did. Off while the first-launch intro plays (`showsInactiveDim`,
+    // since a macOS prompt taking the keyboard mid-intro would dim the card's glass and mark); in at its end.
+    keyDim.layer?.opacity = app.showsInactiveDim ? 1 : 0
+    observations.append(StateObservation(value: { app.showsInactiveDim }, changed: { [weak self] _ in
+      guard let self else { return }
+      LayerMotion.set(self.keyDim.layer!, "opacity", to: app.showsInactiveDim ? 1 : 0,
+                          animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      self.keyDim.noteChange()
+      if AppState.rootAnimationsWhole {
+        RootView.noteBody()
+        self.state = ShellState(app)
+        self.nextMotion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+        self.needsLayout = true
+      }
+    }))
+    // Signed in or out, setting up, the active window, the command system: what's in the shell's place and over it.
+    observations.append(StateObservation(value: { Presence(app) }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.presence = Presence(app)
+      self.updateStandInDesktops()
+      self.updatePresence()
+      self.needsLayout = true
+    }))
+    // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
+    // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
+    // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy). Value-compared: a
+    // write of the same inputs (a load end clearing a clear accent, a favicon or focus written again) does nothing.
+    observations.append(StateObservation(value: { PaletteWatch(app) }, changed: { _ in app.updatePalette() }))
+    // The floating sidebar's panel covers the pages while it's out (`updateMouseShield`), however it came or went: the
+    // edge, ⌘S, the toolbar's button, the resize handle's double-click, an extension or a rename revealing it (RootView's
+    // `SidebarShieldKey` onChange). A path that changed it without asking left the pages ignoring the pointer.
+    observations.append(StateObservation(value: { SidebarShieldKey(shown: app.layout.showLeftPanel, floating: app.layout.leftPanelFloatingEnabled) },
+                                        changed: { _ in app.updateMouseShield() }))
+    // DisplayedTabsTriggers.
+    observations.append(StateObservation(read: {
+      _ = app.currentWorkspace?.primaryTab?.id
+      _ = app.activeApplet?.id
+    }, changed: { _ in
+      if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
+    }))
+    // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce
+    // (`refreshSidePane`; DEW_SIDE_PAGE_DEBOUNCE=1 = the 100 ms path, inside it). One call for changes in one
+    // turn: a second within 0.1 s finds the first's next-turn refresh pending.
+    observations.append(StateObservation(value: { SidePaneWatch(app) }, changed: { _ in app.refreshSidePane() }))
+    var workspaceID = app.currentWorkspace?.id
+    observations.append(StateObservation(read: { _ = app.currentWorkspace?.id }, changed: { _ in
+      guard app.currentWorkspace?.id != workspaceID else { return }
+      workspaceID = app.currentWorkspace?.id
+      app.refreshDisplayedTabs(immediately: true)
+    }))
+    // The window's title, HTML full screen, the mouse shield.
+    app.updateWindowTitle()
+    observations.append(StateObservation(read: { _ = app.currentWorkspace?.displayTitle }, changed: { _ in app.updateWindowTitle() }))
+    observations.append(StateObservation(read: { _ = app.htmlFullscreenChanges }, changed: { _ in app.updateHTMLFullscreen() }))
+    observations.append(StateObservation(read: { _ = app.cards.windowTop?.id }, changed: { _ in app.updateMouseShield() }))
+    // Signed in or out (RootView's `onChange(of: isSignedIn)`).
+    observations.append(StateObservation(read: { _ = app.backend?.account.isSignedIn }, changed: { _ in
+      guard app.enforcesAccountGate else { return }
+      if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
+      // The window's own cards (centred and corner), and what its shown pages ask (their pop-ups stay with
+      // them: `PageCards`).
+      app.cards.dismissAllInWindow()
+      if app.requiresSignIn {
+        for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
+      }
+      app.refreshDisplayedTabs(immediately: true)
+    }))
+    // The window's appearance (RootView's `preferredColorScheme`).
+    observations.append(StateObservation(read: { [weak self] in _ = self?.colorScheme }, changed: { [weak self] _ in
+      self?.applyAppearance()
+    }))
+  }
+
+  /// What's in the shell's place and over it, made and gone on a change (never in a layout pass): the sign-in card (then
+  /// the setup card) and the command modal layer.
+  private func updatePresence() {
+    if presence.requiresSignIn {
+      if signInCard == nil {
+        let card = SignInCard(app: app)
+        card.frame = bounds
+        addSubview(card, positioned: .below, relativeTo: toastsView)
+        signInCard = card
+      }
+    } else if let card = signInCard {
+      card.removeFromSuperview()
+      signInCard = nil
+    }
+    if presence.showsWelcomeCard, !presence.requiresSignIn, let onboarding = app.onboarding {
+      if setupCard?.system !== onboarding {
+        setupCard?.removeFromSuperview()
+        let card = onboarding.setupView(app: app, cornerRadius: state.input.windowCornerRadius)
+        card.frame = bounds
+        // Under the command modals (they show over the setup).
+        let above: NSView = modalLayer ?? toastsView
+        addSubview(card, positioned: .below, relativeTo: above)
+        setupCard = card
+      }
+    } else if let card = setupCard {
+      card.removeFromSuperview()
+      setupCard = nil
+    }
+    updateModalLayer()
+  }
+
+  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it; the shell back once
+  /// signed in and set up.
+  private func placeWelcomeCard() {
+    let shows = presence.showsWelcomeCard
+    signInCard?.frame = bounds
+    setupCard?.cornerRadius = state.input.windowCornerRadius
+    setupCard?.frame = bounds
+    // The command modals stay over the setup (RootView shows them whenever signed in). The desktop picture (max glass)
+    // stays under everything, the cards too, whether or not a welcome card shows: hidden here, it stayed hidden after
+    // sign-in and setup, and the frame showed the window's plain colour.
+    for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
+      && view !== setupDesktop && view !== modalLayer && !isDesktopPicture(view) {
+      view.isHidden = view.isHidden || shows
+      if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
+        || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
+        || view === workspaceSwitcher || view === splitDropTarget || view === mainPaneDropTarget || view === sidePaneDropTarget
+        || view === sideHost {  // neither un-hides itself
+        view.isHidden = false
       }
     }
   }
 
-  override func setFrameOrigin(_ newOrigin: NSPoint) {
-    let changed = frame.origin != newOrigin
-    super.setFrameOrigin(newOrigin)
-    if changed { notifyIfChanged() }
+  /// The desktop picture's view (none before macOS 26).
+  private func isDesktopPicture(_ view: NSView) -> Bool {
+    return view === maxGlassWallpaper
   }
 
-  override func setFrameSize(_ newSize: NSSize) {
-    let changed = frame.size != newSize
-    super.setFrameSize(newSize)
-    if changed { notifyIfChanged() }
+  private var colorScheme: ColorScheme {
+    let palette = app.palette
+    guard app.showsWelcomeCard else { return palette.resolvedColorScheme }
+    switch palette.setting {
+    case .light: return .light
+    case .dark: return .dark
+    case .system, .magic: return palette.systemIsDark ? .dark : .light
+    case .custom: return palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark) ? .dark : .light
+    }
+  }
+
+  private func applyAppearance() {
+    window?.appearance = colorScheme.appearance
   }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    lastReportedSuperFrame = .null
-    lastReportedSelfFrame = .null
-    notifyIfChanged()
+    applyAppearance()
+    clearContentMinimumSize()
+    installMaxGlassWallpaperSoon()
+    followIntroForWallpaper()
+    scheduleNewPagePrewarm()
   }
-}
 
-/// Side-effect observers for window title, mouse shield, sign-in gate, and HTML fullscreen: isolated in a `ViewModifier`
-/// so workspace switches, modal changes, and renames do not re-evaluate `RootView.body`.
-private struct RootSideEffects: ViewModifier {
-  let app: AppState
+  private var newPagePrewarmScheduled = false
 
-  func body(content: Content) -> some View {
-    content
-      .onChange(of: app.backend?.account.isSignedIn) { _, _ in
-        if app.enforcesAccountGate {
-          // The command modals are the active window's (every window runs this).
-          if app.isActiveWindow { app.commandSystem?.env.modals.dismiss() }
-          // Centred and corner cards alike.
-          while !app.modals.all.isEmpty { app.modals.dismissNewest() }
-          if app.requiresSignIn {
-            for tab in app.effects.miniWindowTabs { app.effects.miniWindows.close(tabID: tab.id) }
-          }
-          app.refreshDisplayedTabs(immediately: true)
-        }
+  /// Pre-renders the New Page `.public` Metal gradient off the main thread once the window has settled so the very
+  /// first `⌘T` hits `NewPage`'s `IOSurface` cache instead of blocking on GPU sync.
+  private func scheduleNewPagePrewarm() {
+    guard !newPagePrewarmScheduled, window != nil,
+          GradientPath.chosen == .public, !GradientPath.timesDraws else { return }
+    newPagePrewarmScheduled = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let window = self.window, !self.app.isClosed,
+              GradientPath.chosen == .public, !GradientPath.timesDraws else { return }
+        let size = self.mainCard.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        // Built-in themes and art-backed Custom presets render dithered PNGs rather than the Metal gradient, and
+        // constructing their `NewPageBackdrop.Look` synchronously decodes `BackdropArt` PNGs on the main thread.
+        guard self.app.palette.setting == .custom,
+              !CustomTheme.backdropArt.contains(where: { self.app.palette.customTheme.uses($0.preset) }) else { return }
+        let look = NewPageLook.look(self.app.palette)
+        guard look.art == nil else { return }
+        let rect = self.convert(self.mainCard.bounds, from: self.mainCard)
+        let titleBar = self.bounds.height - window.contentLayoutRect.maxY
+        let reach = max(0, min(rect.minY, titleBar)).rounded()
+        NewPage.prewarm(look: look, size: size, scale: window.backingScaleFactor, reach: reach)
       }
-      .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
-      .onChange(of: app.buttonEditing.isEditing) { _, _ in app.updateMouseShield() }
-      .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
-      .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
+    }
   }
-}
 
-/// Feeds the palette when one of its inputs changes (the displayed page's colours, the theme, the glass frame, an incognito
-/// workspace).
-private struct PaletteInputs: ViewModifier {
-  let app: AppState
+  /// The root sets the window's `contentMinSize` to 0 × 0 once it's in the window; `MainWindow`
+  /// floors any content minimum at `Metrics.windowMinSize` (600 × 380), so the window stops there. `DEW_WINDOW_MIN=1`
+  /// skips the write (the controller's own minimum, the same floor).
+  static let keepsWindowMinimum = ProcessInfo.processInfo.environment["DEW_WINDOW_MIN"] == "1"
 
-  func body(content: Content) -> some View {
-    content
-      .onChange(of: app.displayedPageColors) { _, _ in app.updatePalette() }
-      .onChange(of: app.paletteIncludesFaviconColor) { _, _ in app.updatePalette() }
-      .onChange(of: app.preferences.colorScheme) { _, _ in app.updatePalette() }
-      .onChange(of: app.preferences.customTheme) { _, _ in app.updatePalette() }
-      .onChange(of: app.frameIsGlass) { _, _ in app.updatePalette() }
-      .onChange(of: app.showsIncognito) { _, _ in app.updatePalette() }
+  private func clearContentMinimumSize() {
+    guard let window, !Self.keepsWindowMinimum else { return }
+    window.contentMinSize = .zero
   }
-}
 
-extension View {
-  /// Places the view at `rect` (top-left coordinates) inside a `.topLeading` ZStack.
-  func placed(in rect: CGRect) -> some View {
-    frame(width: max(0, rect.width), height: max(0, rect.height)).offset(x: rect.minX, y: rect.minY)
-  }
-}
-
-/// The window's light or dark look (`preferredColorScheme`): the theme's, the page's in Magic, the sign-in card's. Read
-/// in this modifier's own body, so a change of it doesn't run `RootView`'s (the whole shell's): a dark-to-light page
-/// colour in the middle of a load re-themed the window from the root, about 14 ms on the main thread (CEF's UI thread)
-/// that held the load's end. The look reaches the window in the same update as before.
-/// `inRoot`: the look the root read itself (`AppState.rethemeInRoot`, or while the intro/welcome card shows).
-private struct RootColorScheme: ViewModifier {
-  let app: AppState
-  let inRoot: ColorScheme?
-
-  func body(content: Content) -> some View {
-    content.preferredColorScheme(inRoot ?? app.rootColorScheme)
+  /// The desktop picture left out while the first-launch intro plays and back as it ends (RootView's
+  /// `app.signInIntro == nil` on `MaxGlassWallpaperBackground` and `maxGlassWallpaperWindow`): the
+  /// window stays see-through (the intro makes it so) and the glass is live; the glass views arrange again.
+  private var introWallpaperObservation: StateObservation?
+  private func followIntroForWallpaper() {
+    guard introWallpaperObservation == nil, window != nil else { return }
+    let app = self.app
+    introWallpaperObservation = StateObservation(value: { app.signInIntro != nil }, changed: { [weak self] _ in
+      guard let self else { return }
+      if app.signInIntro != nil {
+        guard let wallpaper = self.maxGlassWallpaper else { return }
+        wallpaper.removeFromSuperview()
+        self.maxGlassWallpaper = nil
+        if let window = self.window { NotificationCenter.default.post(name: MaxGlassWindows.backingDidChange, object: window) }
+      } else {
+        self.installMaxGlassWallpaperSoon()
+      }
+    })
   }
 }
 
 extension AppState {
-  /// The look the main window's root asks for: the sign-in card's while the window is the card, else the palette's.
-  var rootColorScheme: ColorScheme { showsWelcomeCard ? palette.signInColorScheme : palette.resolvedColorScheme }
-}
-
-/// What re-derives the panes' pages: the workspace's pages, the open applet, the split screen, the workspace.
-private struct DisplayedTabsTriggers: ViewModifier {
-  let app: AppState
-
-  func body(content: Content) -> some View {
-    content
-      // A page switch (`AppEffects.didActivate`) has usually shown its page by now: no second refresh 100 ms later.
-      .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
-      .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
-      // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce (`refreshSidePane`).
-      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshSidePane() }
-      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshSidePane() }
-      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshSidePane() }
-      .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
+  /// The main pane's page the next refresh shows (`refreshDisplayedTabs`' apply) isn't the one shown yet, and nothing
+  /// holds the panes (a swipe chain, a closed window). (`RootView.catchUpForCommandBar`).
+  var mainPaneBehind: Bool {
+    guard !isClosed, presentationHold == nil else { return false }
+    return displayedPrimaryTab !== mainPaneTab
   }
 
-  private func refreshUnlessShown() {
-    if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
+  /// A pane's page as the next refresh shows it (`refreshDisplayedTabs`' apply) is a blank New Page not shown yet (⌘T
+  /// reusing the one the list kept: `goToTab` shows it next turn), and nothing holds the panes. Only for ⌘T's bar
+  /// (`RootView.catchUpForCommandBar`): a target that isn't a blank New Page (j's debounced switch) waits for its own
+  /// refresh. Only when that refresh is due next turn (`nextTurnRefreshPending`): a reuse asked within 0.1 s of the
+  /// last switch is debounced on purpose (`refreshDisplayedTabs` turns its next turn into the 100 ms wait), so the page
+  /// j went to stays under the bar until then.
+  var freshNewPageBehind: Bool {
+    guard !isClosed, presentationHold == nil, nextTurnRefreshPending else { return false }
+    let main = mainPaneTab, side = splitScreenShowsSideTab ? currentWorkspace?.secondaryTab : nil
+    return (displayedPrimaryTab !== main && main?.isFreshNewPage == true)
+      || (displayedSecondaryTab !== side && side?.isFreshNewPage == true)
   }
-}
 
-private struct FocusModeToggleKey: TransactionKey {
-  static let defaultValue = false
-}
-
-extension Transaction {
-  /// The transaction of a focus-mode toggle (`withFocusModeToggle`): its curve is kept for the whole shell (`RootView`).
-  var isFocusModeToggle: Bool {
-    get { self[FocusModeToggleKey.self] }
-    set { self[FocusModeToggleKey.self] = newValue }
-  }
-}
-
-/// Runs a focus-mode toggle in its transaction: slowSmooth (nil with animations off), marked so the root keeps it.
-@MainActor @discardableResult
-func withFocusModeToggle<Result>(_ body: () throws -> Result) rethrows -> Result {
-  var transaction = Transaction(animation: AnimationPolicy.app(.slowSmooth))
-  transaction.isFocusModeToggle = true
-  return try withTransaction(transaction, body)
-}
-
-extension Palette {
-  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
-  /// Magic to take one from). Setup's Look changes it as it's picked.
-  var signInColorScheme: ColorScheme {
-    switch setting {
-    case .light: return .light
-    case .dark: return .dark
-    case .system, .magic: return systemIsDark ? .dark : .light
-    case .custom: return customTheme.appearance.isDark(systemIsDark: systemIsDark) ? .dark : .light
-    }
+  /// Shows the panes' pages now, as `newPage` shows ⌘T's new one (`immediately`; the pages left behind hide their engine
+  /// views after the window's commit), so ⌘T's bar puts its reused New Page in its first commit. A next-turn refresh
+  /// already asked for then does nothing (`nextTurnRefreshPending` is cleared). Called only when
+  /// `freshNewPageBehind`.
+  func settlePanes() {
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
   }
 }

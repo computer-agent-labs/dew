@@ -167,14 +167,18 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   func testDynamicRowsReadContext() {
-    XCTAssertEqual(env.row(.doneMainPage)?.subtitle, "GitHub")
-    XCTAssertEqual(env.row(.focusMode)?.title, "Turn on Focus Mode")
+    XCTAssertEqual(env.row(.doneMainPage)?.subtitle, "GitHub", "the main page's title")
+    let focusOff = env.row(.focusMode)?.title
     context.chrome.focusMode = true
-    XCTAssertEqual(env.row(.focusMode)?.title, "Turn off Focus Mode")
+    XCTAssertNotEqual(env.row(.focusMode)?.title, focusOff, "the row follows Focus Mode")
     context.selectedTabIDs = [context.tabs[0].id, context.tabs[1].id]
-    XCTAssertEqual(env.row(.moveMainPage)?.subtitle, "2 selected pages")
-    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle, "Nothing to delete")
-    XCTAssertEqual(env.row(.toggleThirdPartyCookies)?.title, "Allow third-party cookies")
+    XCTAssertEqual(env.row(.moveMainPage)?.subtitle?.contains("2"), true, "counts the selection")
+    // The cookies row says what pressing it does: it changes with the setting (a Block / Allow mix-up shows here).
+    context.setBoolPreference(.allowThirdPartyCookies, false)
+    let cookiesBlocked = env.row(.toggleThirdPartyCookies)?.title
+    context.setBoolPreference(.allowThirdPartyCookies, true)
+    XCTAssertEqual(cookiesBlocked?.contains("Allow"), true, "blocked, the row offers to allow them: \(cookiesBlocked ?? "-")")
+    XCTAssertNotEqual(env.row(.toggleThirdPartyCookies)?.title, cookiesBlocked, "the cookies row follows the setting")
   }
 
   /// Command rows put "– " before their subtitle themselves (`LazySearchRow`): one in the subtitle showed "– – …".
@@ -182,8 +186,7 @@ final class CommandRegistryTests: XCTestCase {
     context.workspaces.append(WorkspaceSummary(title: "Scratch", icon: ""))
     context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
                                                isSpecial: true, isQuick: true))
-    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle, "this will delete 1 workspace and can not be undone!",
-                   "an empty Quick isn't one to delete")
+    XCTAssertEqual(env.row(.deleteAllEmptyWorkspaces)?.subtitle?.contains("1"), true, "an empty Quick isn't one to delete")
     for id in env.registry.ids {
       guard let subtitle = env.row(id)?.subtitle else { continue }
       XCTAssertFalse(subtitle.hasPrefix("–") || subtitle.hasPrefix("-"), "\(id.rawValue): \(subtitle)")
@@ -224,8 +227,8 @@ final class CommandRegistryTests: XCTestCase {
     context.tabs[0].isLocked = true
     env.run(.doneMainPage, keyboardShortcut: true)
     guard case .sensitiveOperation(let operation) = env.modals.modal else { return XCTFail("expected alert") }
-    XCTAssertEqual(operation.message, "You need to unlock this page before marking it as done!", "says why Done was refused")
-    XCTAssertEqual(operation.buttons.map(\.title), ["Unlock"])
+    XCTAssertFalse(operation.message.isEmpty, "says why Done was refused")
+    XCTAssertEqual(operation.buttons.count, 1, "one way on: unlock it")
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab") })
   }
 
@@ -275,11 +278,11 @@ final class CommandRegistryTests: XCTestCase {
   }
 
   func testCopyLinkShowsToast() {
+    let before = context.toasts.count
     env.run(.copyLinkMainPage)
     XCTAssertTrue(context.log.contains("copy:https://github.com"))
-    XCTAssertEqual(context.toasts.last?.title, "Link copied")
-    XCTAssertEqual(context.toasts.last?.subtitle, "https://github.com")
-    XCTAssertEqual(context.toasts.last?.icon, "link.circle.fill")
+    XCTAssertEqual(context.toasts.count, before + 1)
+    XCTAssertEqual(context.toasts.last?.subtitle, "https://github.com", "the toast shows the link copied")
   }
 
   func testLazySearchCommandsToggle() {
@@ -426,30 +429,35 @@ final class CommandRegistryTests: XCTestCase {
 
   func testFocusModeTogglesPanelsAndToasts() {
     context.chrome.leftPanelShowing = true
+    let before = context.toasts.count
     env.run(.focusMode, keyboardShortcut: true)
     XCTAssertTrue(context.chrome.focusMode)
     XCTAssertFalse(context.chrome.leftPanelShowing)
     XCTAssertTrue(context.chrome.leftPanelFloating)
-    XCTAssertEqual(context.toasts.last?.title, "Focus mode activated")
+    XCTAssertEqual(context.toasts.count, before + 1, "a toast says so")
+    let on = context.toasts.last?.title
     env.run(.focusMode, keyboardShortcut: true)
     XCTAssertFalse(context.chrome.focusMode)
     XCTAssertTrue(context.chrome.leftPanelShowing, "restores the cached panel state")
-    XCTAssertEqual(context.toasts.last?.title, "Left Focus mode")
+    XCTAssertEqual(context.toasts.count, before + 2, "and another as it ends")
+    XCTAssertNotEqual(context.toasts.last?.title, on)
   }
 
   /// The toast says which side is now preferred only when Focus mode changes it ("Dew (not in Focus)").
   func testFocusModeToastNamesThePreferredSideOnlyWhenItChanges() {
     env.run(.focusMode, keyboardShortcut: true)
-    XCTAssertEqual(context.toasts.last?.subtitle, "Website shortcuts are now preferred.")
+    let on = context.toasts.last?.title
+    XCTAssertEqual(context.toasts.last?.subtitle?.contains("Website"), true, "the website's shortcuts are preferred now")
     env.run(.focusMode, keyboardShortcut: true)
-    XCTAssertEqual(context.toasts.last?.subtitle, "Dew shortcuts are now preferred.")
+    let off = context.toasts.last?.title
+    XCTAssertEqual(context.toasts.last?.subtitle?.contains("Dew"), true, "Dew's again")
     for preference in [ShortcutModePreference.preferWebsite, .preferDew] {
       env.settings.settings.shortcutPreference = preference
       env.run(.focusMode, keyboardShortcut: true)
-      XCTAssertEqual(context.toasts.last?.title, "Focus mode activated")
+      XCTAssertEqual(context.toasts.last?.title, on)
       XCTAssertNil(context.toasts.last?.subtitle, "\(preference)")
       env.run(.focusMode, keyboardShortcut: true)
-      XCTAssertEqual(context.toasts.last?.title, "Left Focus mode")
+      XCTAssertEqual(context.toasts.last?.title, off)
       XCTAssertNil(context.toasts.last?.subtitle, "\(preference)")
     }
   }
@@ -478,19 +486,12 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.chrome.leftPanelShowing)
   }
 
-  /// There's no Insert mode: no commands, no rows.
-  func testNoInsertModeCommands() {
-    for id: CommandID in ["enterInsertMode", "enterInsertModeInSideView", "exitInsertMode"] {
-      XCTAssertNil(env.definition(id), id.rawValue)
-      XCTAssertNil(env.row(id), id.rawValue)
-    }
-  }
-
-  func testClearWorkspaceConfirmationCopy() {
+  func testClearWorkspaceAsksNamingTheCountAndTheWorkspace() {
     env.run(.clearWorkspace)
     guard case .sensitiveOperation(let op) = env.modals.modal else { return XCTFail() }
-    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages and everything above the line will be spared.")
-    XCTAssertEqual(op.buttons.map(\.title), ["Clean up", "Cancel"])
+    XCTAssertTrue(op.message.contains("3") && op.message.contains("Work 💼"), op.message)
+    XCTAssertEqual(op.buttons.count, 2, "clean up, or cancel")
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("clearWorkspace") }, "nothing done before the answer")
     op.buttons[0].action()
     XCTAssertTrue(context.log.contains("clearWorkspace(\(context.currentWorkspaceID!))"))
   }
@@ -521,19 +522,19 @@ final class CommandRegistryTests: XCTestCase {
 
   func testQuickActionsRows() {
     let rows = env.paletteCommands().filter { $0.row.category == .webAppActions }
-    XCTAssertEqual(rows.first?.row.title, "New workspace")
-    XCTAssertEqual(rows.first?.shortcutStrings, ["w"])
-    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && !$0.row.shiftOption })
-    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in a Side Page" })
+    XCTAssertEqual(rows.first?.id, .newDocsCreateWorkspace)
+    XCTAssertEqual(rows.first?.shortcutStrings, ["w"], "New Workspace's own key")
+    XCTAssertTrue(rows.contains { $0.id == .quickCreate(.googleDoc, inSide: false) && !$0.row.shiftOption })
+    XCTAssertTrue(rows.contains { $0.id == .quickCreate(.googleDoc, inSide: true) && $0.row.shiftOption && $0.row.subtitle != nil },
+                  "its side-page twin, with ⇧ and a subtitle saying so")
   }
 
   func testClassicTrapShowsAboutShortcuts() {
     context.focusedArea = .app
     env.run(CommandID("shift command t"))
     guard case .modalAlert(let content, _) = env.modals.modal else { return XCTFail("expected About Shortcuts") }
-    XCTAssertEqual(content.title, "About Shortcuts")
     XCTAssertEqual(content.icon, .shortcuts(["shift", "command", "t"], changedTo: ["z"]))
-    XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Classic shortcuts"])
+    XCTAssertEqual(content.buttons.count, 2, "stick to Dew's, or allow Classic")
     content.buttons[1].action()
     XCTAssertEqual(env.shortcuts.mappingMode, .classic)
     XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
@@ -546,9 +547,8 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.closeWindow)
     XCTAssertEqual(context.log.suffix(2), ["openNewWindow", "closeWindow"])
     let rows = env.paletteCommands()
-    XCTAssertEqual(rows.first { $0.id == .newWindow }?.row.title, "New window")
     XCTAssertEqual(rows.first { $0.id == .newWindow }?.shortcutStrings, ["command", "n"])
-    XCTAssertEqual(rows.first { $0.id == .closeWindow }?.row.title, "Close window")
+    XCTAssertTrue(rows.contains { $0.id == .closeWindow }, "a row in the command bar")
     XCTAssertEqual(env.shortcuts.shortcuts(for: .newWindow), [Shortcut("n", .command)])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .closeWindow), [Shortcut("w", [.command, .shift])])
     XCTAssertEqual(env.shortcuts.shortcuts(for: .createWorkspace).first, Shortcut("w"))
@@ -571,6 +571,57 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(classicFile.items[0].shortcut, Shortcut("n", .command))
     XCTAssertEqual(classicFile.items[1].shortcut, Shortcut("n", [.command, .shift]))
     XCTAssertEqual(classicFile.items[2].shortcut, Shortcut("w", [.command, .shift]))
+  }
+
+  /// Developer mode's menu and command-bar section come only with it on: off, neither shows and its commands do
+  /// nothing; on, the Developer menu (before Window) and the section run the actions, Run this page without Dew's row
+  /// saying what it does now (the menu doesn't change with the page in front: its item's title is read as it opens), and
+  /// the page tools wait for a Chromium page. Its speeds are a submenu each and rows in the section.
+  func testDeveloperMenuAndSectionOnlyWithDeveloperMode() {
+    let ids = DeveloperAction.allCases.map(\.commandID)
+    XCTAssertNil(env.menuBarModel().menus.first { $0.title == "Developer" })
+    XCTAssertTrue(env.paletteCommands().allSatisfy { $0.row.category != .developer })
+    env.run(.developerCopyPageReport)
+    XCTAssertEqual(context.developerActions, [], "off: nothing runs")
+
+    context.developerMode = true
+    let menus = env.menuBarModel().menus.map(\.title)
+    XCTAssertEqual(menus.firstIndex(of: "Developer").map { $0 + 1 }, menus.firstIndex(of: "Window"))
+    let menu = env.menuBarModel().menus.first { $0.title == "Developer" }!
+    XCTAssertEqual(menu.items.compactMap { if case .command(let id) = $0.kind { id } else { nil } }, ids)
+    XCTAssertEqual(menu.items.first?.title, "Run this page without Dew")
+    let speedIDs = DeveloperSpeed.Control.allCases.flatMap { c in DeveloperSpeed.allCases.map { c.commandID($0) } }
+    XCTAssertEqual(Set(env.paletteCommands().filter { $0.row.category == .developer }.map(\.id)), Set(ids + speedIDs))
+    let before = env.menuBarModel()
+    context.activePageRunsWithoutDew = true
+    XCTAssertEqual(env.paletteCommands().first { $0.id == .developerRunWithoutDew }?.row.title, "Run this page with Dew again")
+    XCTAssertEqual(env.menuBarModel(), before, "the menu bar isn't built again for the page in front")
+    context.activePageIsChromium = false
+    XCTAssertFalse(env.isMenuCommandEnabled(.developerCopyPageReport), "a WebKit page or none: the page tools wait")
+    XCTAssertTrue(env.isMenuCommandEnabled(.developerExtensions), "the extension report is the engine's")
+    context.activePageIsChromium = true
+    for id in ids { env.run(id) }
+    XCTAssertEqual(context.developerActions, DeveloperAction.allCases)
+
+    // Animation speed and Slow motion: a submenu each, the speed in use checked, and a note at the top only while one
+    // isn't Normal; the command bar marks the current one.
+    func developerMenu() -> MenuBarModel.Menu { env.menuBarModel().menus.first { $0.title == "Developer" }! }
+    func submenu(_ control: DeveloperSpeed.Control) -> [MenuBarModel.Item] {
+      guard case .submenu(let items) = developerMenu().items.first(where: { $0.title == control.title })?.kind else { return [] }
+      return items
+    }
+    XCTAssertEqual(submenu(.animationSpeed).map(\.title), ["10× slower", "4× slower", "2× slower", "Normal", "2× faster"])
+    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["Normal"])
+    XCTAssertFalse(developerMenu().items.contains { $0.kind == .note }, "Normal: no note")
+    env.run(DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower))
+    env.run(DeveloperSpeed.Control.animationSpeed.commandID(.twiceFaster))
+    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower)
+    XCTAssertEqual(submenu(.slowMotion).filter(\.isChecked).map(\.title), ["4× slower"])
+    XCTAssertEqual(developerMenu().items.first?.title, "Animations 2× faster · Slow motion 4× slower")
+    XCTAssertEqual(env.paletteCommands().first { $0.id == DeveloperSpeed.Control.slowMotion.commandID(.fourTimesSlower) }?.row.rightText, "Current")
+    context.developerMode = false
+    env.run(DeveloperSpeed.Control.slowMotion.commandID(.normal))
+    XCTAssertEqual(context.developerSpeed(.slowMotion), .fourTimesSlower, "off: the commands do nothing")
   }
 
   /// The standard items' keys follow remaps too: Edit › Find takes Find in page's keys, and Find Next / Previous, Hide

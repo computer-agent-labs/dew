@@ -5,10 +5,11 @@ import AppKit
 import DewCore
 
 /// The page's own size is its card's inside: a page shows in its card 1 pt inside the card's outline
-/// (`PaneCard`, `ShellGeometry.cardOutlineInset`), so its view, the engine's content in it and the viewport the page lays
-/// out at (`innerWidth` × `innerHeight`) are the shell geometry's content rect less that inset on every side, in every
-/// layout: the sidebar docked, hidden or floating, focus mode, split screen (both cards) and full screen. Measure saw the
-/// AppKit twin's pages 3 px taller than today's at the same window (1385×940 against 1385×937, a test Mac, CEF 158).
+/// (`PaneCard`, `ShellGeometry.cardOutlineInset`), so its view, the engine's content in it and the viewport the page
+/// lays out at (`innerWidth` × `innerHeight`) are the shell geometry's content rect less that inset on every side, in
+/// every layout: the sidebar docked, hidden or floating, focus mode, split screen (both cards) and full screen. Measure
+/// saw the pages 3 px taller than their card's inside at the same window (1385×940 against 1385×937, a test Mac, CEF
+/// 158).
 extension UISuites {
   func addPageViewportTests(_ s: E2ESuite) {
     s.test("page viewport: the page is laid out at its card's inner size with the sidebar docked, hidden or floating, in focus mode and in split screen",
@@ -133,8 +134,8 @@ extension UISuites {
     let geo = ShellGeometry(.shell(of: app, windowSize: content.bounds.size))
     guard let pageRect = side ? geo.sideContent : geo.mainContent, let cardRect = side ? geo.sideCard : geo.mainCard else { return nil }
     let inset: CGFloat = geo.cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
-    // The geometry is top-down; the content view is flipped in today's app (its SwiftUI host) and not in the twin (its
-    // AppKit root), and `convert` turns either into the window's bottom-up coordinates.
+    // The geometry is top-down; the content view may be flipped or not, and `convert` turns either into the window's
+    // bottom-up coordinates.
     @MainActor func inWindow(_ r: CGRect) -> CGRect {
       let local = content.isFlipped ? r : CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
       return content.convert(local, to: nil)

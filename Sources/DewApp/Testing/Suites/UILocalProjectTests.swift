@@ -161,8 +161,8 @@ extension UISuites {
       ctx.capture(w, "local-project-refused-switch-off")
     }
 
-    // Both apps: today's card toggles the QR under `withAppAnimation`, so the twin's must fade it too (a rebuild that
-    // snaps fails `expectMotion`). The closing is captured for comparison only (nothing below the QR moves).
+    // The card toggles the QR under `withAppAnimation`, so it fades in and out (a rebuild that snaps fails
+    // `expectMotion`). The closing is captured for comparison only (nothing below the QR moves).
     s.test("local projects: Open on your phone fades the card's QR in and out",
            timeout: 90, requires: [.shellDriver, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
@@ -220,6 +220,125 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("localProject.qr", in: card) == nil, "the QR goes on a second click")
       ctx.expect(abs(card.frame.height - closed) < 1, "the card is back to its height", "\(closed) → \(card.frame.height)")
     }
+
+    // In a narrower and narrower window the project button goes to its icon, then into the title's "…" overflow,
+    // and the title keeps its least: the page's title is never unreadable while the project button still shows. Its
+    // card still opens from the "…" it folded into.
+    s.test("local projects: in a narrow window the project button goes to its icon and then into the title's … before the title is squeezed",
+           timeout: 120, requires: [.shellDriver, .realEngine, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let (wasOn, frameBefore, wasShowing, wasWidth) = (app.preferences.localProjects, w.frame, panel.showing, panel.width)
+      app.setBoolPreference(.localProjects, true)
+      ctx.onCleanup {
+        app.setBoolPreference(.localProjects, wasOn)
+        w.setFrame(frameBefore, display: true)
+        if panel.isShowingOrOpening != wasShowing { app.toggleSplitScreen() }
+        if wasShowing { panel.width = wasWidth }
+      }
+      let url = try await Self.serveProject(ctx, branch: "cart-drawer-redesign", title: "Northwind Coffee: order history")
+      let t = try await ctx.workspace(d, "Local narrow", tree: [("page", [])], urls: [url])
+      let id = try ctx.unwrap(t["page"], "page")
+      try await ctx.clickRow(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.waitUntil("Dew finds the project serving the page", timeout: 15) { app.localProjects.found(for: tab.url) != nil }
+      try await ctx.waitUntil("the page's title", timeout: 10) { tab.drawnTitle == "Northwind Coffee: order history" }
+      _ = try await ctx.visibleControl("topbar.localProject", in: w, "project button")
+      // A side page beside it (the main card narrower still as the window narrows).
+      let workspace = try ctx.unwrap(tab.workspace, "workspace")
+      // Its page is served from this checkout (a git work tree too): the side page's pill has a project button of its own.
+      let sidePage = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/a.html"), switchToTab: true,
+                                                          displayInSideView: true), "side page")
+      try await ctx.waitUntil("the split screen shows", timeout: 10) { panel.showing }
+      try await ctx.waitUntil("the side page's project", timeout: 15) { app.localProjects.found(for: sidePage.url) != nil }
+      let sideWords = ceil(((sidePage.drawnTitle ?? "") as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width)
+      let sideReadable = min(sideWords, 60) - 2
+      panel.width = 300
+      workspace.liveState.focusedOn = .primary
+      // The title's words readable: 60 pt of them at least (its own words' frame; the breadcrumb and favicon before them
+      // aren't words), or all of them for a shorter title.
+      let readable: CGFloat = 60
+      var states: [String] = []
+      var foldedAt: CGFloat?
+      for width in stride(from: CGFloat(1100), through: 600, by: -25) {
+        w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: width, height: frameBefore.height), display: true)
+        await ctx.sleep(0.4)
+        // Its words' own frame; on a build without it (main), the title's less the favicon and its 4 pt.
+        @MainActor func words(_ id: String) -> CGRect? {
+          E2EViewFrames.frame("topbar.titleWords.\(id)", in: w)
+            ?? E2EViewFrames.frame("topbar.title.\(id)", in: w).map { CGRect(x: $0.minX + 20, y: $0.minY, width: max(0, $0.width - 20), height: $0.height) }
+        }
+        let title = words(id)
+        let chip = E2EViewFrames.frame("topbar.localProject", in: w)
+        let more = E2EViewFrames.frame("topbar.overflow.titleBar", in: w)
+        let sideTitle = words(sidePage.id.uuidString)
+        let sideChip = E2EViewFrames.frame("topbar.side.localProject", in: w)
+        let state = "\(Int(width)): title \(title.map { "\(Int($0.width))" } ?? "none"), project \(chip.map { "\(Int($0.width))" } ?? "folded"), … \(more == nil ? "no" : "yes")"
+          + " | side title \(sideTitle.map { "\(Int($0.width))" } ?? "none"), its project \(sideChip.map { "\(Int($0.width))" } ?? "folded")"
+        states.append(state)
+        ctx.capture(w, "narrow/\(Int(width))")
+        if (title?.width ?? 0) < readable {
+          ctx.expect(chip == nil, "\(Int(width)) pt: the title is squeezed only once the project button is in the …", state)
+        }
+        // With the sidebar floating the workspace's breadcrumb leads the title: its name gives way first ("☆ … /"), so the
+        // title keeps its words while the breadcrumb has more than its least.
+        if let crumb = E2EViewFrames.frame("topbar.title.\(id)", in: w), let words = title, words.width < readable {
+          ctx.expect(crumb.width - words.width - 20 < 70, "\(Int(width)) pt: the breadcrumb gives way before the title", state)
+        }
+        if (sideTitle?.width ?? 0) < sideReadable {
+          ctx.expect(sideChip == nil, "\(Int(width)) pt: the side page's title is squeezed only once its project button is in a …", state)
+        }
+        if chip == nil, foldedAt == nil { foldedAt = width }
+      }
+      ctx.log("narrow window: " + states.joined(separator: "; "))
+      ctx.expect(foldedAt != nil, "the project button folds into the … somewhere down to 600 pt", states.last ?? "")
+      // From the "…" (at the width the button folded, where the "…" is on the main card): its row opens the project's card.
+      if let foldedAt {
+        w.setFrame(NSRect(x: frameBefore.minX, y: frameBefore.minY, width: foldedAt, height: frameBefore.height), display: true)
+        await ctx.sleep(0.6)
+      }
+      if foldedAt != nil, let more = E2EViewFrames.frame("topbar.overflow.titleBar", in: w) {
+        await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+        let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.localProject", timeout: 5)
+        await E2EInput.click(at: NSPoint(x: row.frame.midX, y: row.frame.midY), in: row.window)
+        let card = try await E2EWindowHelpers.frameInAnyWindow(ctx, "localProject.card", timeout: 5)
+        ctx.expect(card.frame.width > 300, "the project's card opens from the …", "\(card.frame)")
+        ctx.capture(w, "narrow/card-from-overflow")
+        E2EInput.pressNow(.escape, in: card.window)
+        await ctx.sleep(0.5)
+      }
+      // The side page's pill: its project button in a "…" of its own when its title needs the room, listed there too.
+      if E2EViewFrames.frame("topbar.side.localProject", in: w) == nil, let more = E2EViewFrames.frame("topbar.side.overflow.titleBar", in: w) {
+        await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+        let row = try await E2EWindowHelpers.frameInAnyWindow(ctx, "buttonOverflow.localProject", timeout: 5)
+        ctx.capture(row.window, "narrow/side-overflow-list")
+        E2EInput.pressNow(.escape, in: row.window)
+      }
+    }
+  }
+
+  /// A project folder in the home folder ("storefront", a `package.json` and a `.git` on `branch`, a page titled `title`)
+  /// served by `python3 -m http.server` on a free port until the test ends: the page's address.
+  @MainActor static func serveProject(_ ctx: E2EContext, branch: String, title: String) async throws -> URL {
+    let base = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("dew-e2e-\(UUID().uuidString.prefix(6).lowercased())")
+    let folder = base.appendingPathComponent("storefront", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder.appendingPathComponent(".git"), withIntermediateDirectories: true)
+    ctx.onCleanup { try? FileManager.default.removeItem(at: base) }
+    try #"{"name": "storefront"}"#.write(to: folder.appendingPathComponent("package.json"), atomically: true, encoding: .utf8)
+    try "ref: refs/heads/\(branch)\n".write(to: folder.appendingPathComponent(".git/HEAD"), atomically: true, encoding: .utf8)
+    try "<!doctype html><title>\(title)</title><h1>\(title)</h1>".write(to: folder.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+    let port = try ctx.unwrap(freePort(), "a free port")
+    let server = Process()
+    server.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    server.arguments = ["-m", "http.server", String(port), "--bind", "127.0.0.1"]
+    server.currentDirectoryURL = folder
+    server.standardOutput = FileHandle.nullDevice
+    server.standardError = FileHandle.nullDevice
+    try server.run()
+    ctx.onCleanup { server.terminate() }
+    try await ctx.waitUntil("the server listens on \(port)", timeout: 20, poll: 0.2) { PortProbe.isListening(port: port) }
+    return try ctx.unwrap(URL(string: "http://localhost:\(port)/"), "url")
   }
 
   /// A TCP port nothing listens on now.

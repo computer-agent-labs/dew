@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -22,8 +23,7 @@ extension UISuites {
                      : "own layer: the modals are drawn in their layer beside the root")
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = content.superview ?? content
-      // Where the layer is: today's beside the root under the command layer (UIModalLayerHostTests+SwiftUI.swift), the
-      // twin's in its root (Sources/DewTwin/Testing/UIModalLayerHostTests+Twin.swift).
+      // Where the layer is: in the root (`expectModalLayerPlaced`, below).
       try Self.expectModalLayerPlaced(ctx, content: content, frameView: frameView, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Modal layer", tree: [("page", [])])
@@ -38,15 +38,15 @@ extension UISuites {
       ctx.onCleanup {
         system.env.setMappingMode(mode)
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
+        while app.cards.top != nil { app.cards.topList.dismiss() }
       }
       system.env.setMappingMode(.modern)
       // Every mouse-down the page gets (the first click after a Peek closes must be one of them).
       _ = try await ctx.js(b, "(window.__downs = 0, document.addEventListener('mousedown', () => { window.__downs++ }, true), true)")
 
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
@@ -134,7 +134,7 @@ extension UISuites {
       start = counts()
       let downs = try await ctx.js(b, "window.__downs").int ?? -1
       await E2EInput.press(.escape, in: w)
-      try await ctx.waitUntil("Esc closes the Peek", timeout: 3) { peek() == nil && app.modals.current == nil }
+      try await ctx.waitUntil("Esc closes the Peek", timeout: 3) { peek() == nil && app.cards.top == nil }
       let pageRect = b.view.convert(b.view.bounds, to: nil)
       await E2EInput.click(at: NSPoint(x: pageRect.minX + 24, y: pageRect.minY + 24), in: w)
       try await ctx.waitUntil("the first click after the Peek closed reaches the page", timeout: 3) {
@@ -148,7 +148,7 @@ extension UISuites {
       let shown = again.view.convert(again.view.bounds, to: nil)
       start = counts()
       await E2EInput.click(at: NSPoint(x: shown.minX - 14, y: shown.midY), in: w)
-      try await ctx.waitUntil("a click beside closes the Peek", timeout: 3) { peek() == nil && app.modals.current == nil }
+      try await ctx.waitUntil("a click beside closes the Peek", timeout: 3) { peek() == nil && app.cards.top == nil }
       await ctx.sleep(0.5)
       _ = report("close_click_beside", since: start)
 
@@ -166,7 +166,7 @@ extension UISuites {
       // 5b. A pop-up with a size (window.open with features), shown as the layer's pop-up card: counts only.
       try await ctx.waitUntil("the page is whole (pop-up)", timeout: 3) { whole() }
       @MainActor func popup() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, !app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, !app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       start = counts()
@@ -176,10 +176,10 @@ extension UISuites {
         await ctx.sleep(0.6)
         _ = report("popup", since: start)
         app.runtime.closePopup(handle)
-        app.modals.dismissPopup(browserID: handle.id)
-        try await ctx.waitUntil("the pop-up card closes", timeout: 3) { app.modals.current == nil }
+        app.cards.topList.dismissPopup(browserID: handle.id)
+        try await ctx.waitUntil("the pop-up card closes", timeout: 3) { app.cards.top == nil }
       } else {
-        ctx.log("no pop-up card for window.open with features (\(String(describing: app.modals.current))): no pop-up counts")
+        ctx.log("no pop-up card for window.open with features (\(String(describing: app.cards.top))): no pop-up counts")
       }
 
       // 6. A page's prompt() card in the same layer takes the keys from the page.
@@ -189,7 +189,7 @@ extension UISuites {
       _ = try await ctx.js(b, "setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true")
       start = counts()
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       _ = report("prompt_shown", since: start)
@@ -215,5 +215,57 @@ extension UISuites {
       return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UIModalLayerHostTests' placement and find bar checks: the Peek's find bar (`FindBar`) is a view inside the modal
+// layer (`ModalLayerHostingView`) that slides in on its own layer in Core Animation (`Peek.updateFind`), so the layer
+// needn't lay out for it (0 layer layouts is right here). The checks: the slide lays out no root (0
+// root layouts), and the bar is drawn in the modal layer, slid in: shown, at the top of its clip (y 0), and on screen
+// where its frame is (the slide over).
+extension UISuites {
+  /// The app's modal layer (`ModalLayerHostingView`, an AppKit view whose layout never lays out the root): in its root,
+  /// not beside it in the frame view (a frame-view layer), and under the command layer (`ModalLayer`) when one is
+  /// up; none of its own with `DEW_PEEK_IN_ROOT=1` (`inRoot`).
+  @MainActor
+  static func expectModalLayerPlaced(_ ctx: E2EContext, content: NSView, frameView: NSView, inRoot: Bool) throws {
+    let layer = ModalLayerHostingView.find(in: content)
+    ctx.expect((layer != nil) == !inRoot, inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own view in the root")
+    ctx.expect(!frameView.subviews.contains { $0 !== content && ModalLayerHostingView.find(in: $0) != nil },
+               "no modal layer beside the root")
+    if let layer, let parent = layer.superview,
+       let command = parent.subviews.first(where: { $0 is ModalLayer }),
+       let l = parent.subviews.firstIndex(of: layer), let c = parent.subviews.firstIndex(of: command) {
+      ctx.expect(l < c, "the modal layer is under the command layer", "\(l) vs \(c)")
+    }
+  }
+
+  @MainActor
+  static func expectFindBarInModalLayer(_ ctx: E2EContext, window: NSWindow, layerLayouts: Int, rootLayouts: Int) {
+    ctx.expect(rootLayouts == 0, "the Peek's find bar doesn't lay out the root",
+               "\(rootLayouts) root layouts, \(layerLayouts) layer layouts")
+    func findBar(in view: NSView) -> FindBar? {
+      if let found = view as? FindBar { return found }
+      for subview in view.subviews {
+        if let found = findBar(in: subview) { return found }
+      }
+      return nil
+    }
+    let layer = window.contentView.flatMap { ModalLayerHostingView.find(in: $0) }
+    let bar = layer.flatMap { findBar(in: $0) }
+    let shown = bar.map { !$0.isHiddenOrHasHiddenAncestor } ?? false
+    ctx.expect(shown, "the find bar is drawn in the modal layer",
+               "\(layer == nil ? "no modal layer" : bar == nil ? "no find bar in it" : "bar hidden"), \(layerLayouts) layer layouts")
+    guard let bar else { return }
+    // On screen where its frame is: the slide's additive motion is over (its presentation at its model position).
+    let behind = bar.layer.map { abs(($0.presentation() ?? $0).position.y - $0.position.y) } ?? .nan
+    ctx.expect(bar.frame.minY == 0 && behind < 0.5, "the find bar slid in to the top of its clip",
+               "frame y \(bar.frame.minY), drawn \(behind) pt from it")
   }
 }

@@ -7,11 +7,14 @@ import DewCore
 /// Lazy Search's close (the dimmed background flickered in the AppKit app): the page beside the bar, as the window
 /// server has it, brightens once from the dim to the page as the bar closes, by Esc and by a click out, light and
 /// dark. Nothing flashes brighter than the page
-/// or darker than the dim, and once the dim has started to lift it never comes back.
+/// or darker than the dim, and once the dim has started to lift it never comes back. Recorded with ScreenCaptureKit's window
+/// stream, the frames the window server shows: a window image (`E2EScreenSampler`) has the window as of its last commit,
+/// so a fade the AppKit app hands to Core Animation in one commit showed there only at its ends.
 extension UISuites {
   func addLazySearchCloseDimTests(_ s: E2ESuite) {
     s.test("lazy search: the dim lifts once as the bar closes (Esc, a click out; light, dark), no flicker",
            timeout: 120, requires: [.shellDriver, .commandDriver, .fixtures, .captures]) { ctx in
+      guard E2EWindowStream.isAvailable else { try ctx.skip("no Screen Recording permission (the window stream needs it)") }
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let system = try ctx.unwrap(app.commandSystem, "command system")
@@ -47,14 +50,11 @@ extension UISuites {
           let width = min(160, content.bounds.maxX - 24 - left)
           try ctx.require(width >= 40, "\(what): room beside the bar", "card \(card) in \(content.bounds)")
           let part = NSRect(x: left, y: max(card.minY, 40), width: width, height: min(card.height, 200))
-          // Every capture of the part (its mean colour), and the whole window's changed frames, for a look.
-          let sampler = try ctx.unwrap(E2EScreenSampler(window: w, rect: part), "screen sampler")
-          let film = E2EScreenSampler(window: w, rect: content.bounds, keepsImages: true)
-          // Stopped however this case ends (a failed wait mustn't leave them capturing into later tests); a second stop
-          // returns at once.
-          defer { _ = sampler.stop(); _ = film?.stop() }
-          try await ctx.firstCapture(sampler)
-          try await ctx.firstCapture(film)
+          // Every frame the window server shows of the window: the part's mean colour in each, and the frames, for a look.
+          let stream = try await E2EWindowStream.start(w, maxFrames: 200)
+          // Stopped however the test ends (a failed step mustn't leave it recording into later tests).
+          ctx.onCleanup { _ = await stream.stop() }
+          try await ctx.waitUntil("\(what): the window stream's first frame", timeout: 3) { stream.frameCount > 0 }
           await ctx.sleep(0.15)
           let t0 = ProcessInfo.processInfo.systemUptime
           if how == "esc" {
@@ -62,15 +62,24 @@ extension UISuites {
           } else {
             await E2EInput.click(at: NSPoint(x: part.midX, y: part.midY), in: w)
           }
-          try await ctx.waitUntil("\(what): the bar closes", timeout: 3) { system.env.modals.modal == nil }
+          let closed = await ctx.poll(timeout: 3) { system.env.modals.modal == nil }
           await ctx.sleep(0.8)
-          let levels: [(t: Double, l: Double)] = sampler.stop().map { ((($0.time - t0) * 1000), ($0.r + $0.g + $0.b) / 3) }
-          let samples = film?.stop() ?? []
+          // Stopped before a failed close's `require`, so it never records into later tests.
+          let frames = await stream.stop()
+          try ctx.require(closed, "\(what): the bar closes")
+          let shotRect = NSRect(origin: .zero, size: w.frame.size)
+          // Frames ScreenCaptureKit scaled down to fit (a child window past the window's bounds) map differently: left out.
+          let levels: [(t: Double, l: Double)] = frames.filter { $0.contentScale == 1 }.compactMap { f in
+            E2EScreenSampler.mean(of: f.image, part: part, of: shotRect, at: f.time).map { (($0.time - t0) * 1000, ($0.r + $0.g + $0.b) / 3) }
+          }
+          // The stream sends a frame only when the window changes: the dim is the frames before the close, the page the last
+          // frame, once the dim has lifted (a page that stays still sends none after that).
           let before = levels.filter { $0.t < 0 }.map(\.l)
-          let settled = levels.filter { $0.t > 600 }.map(\.l)
-          try ctx.require(!before.isEmpty && !settled.isEmpty, "\(what): captures before and after the close", "\(levels.count) captures")
+          let last = levels.last
+          try ctx.require(!before.isEmpty && (last?.t ?? -1) > 0, "\(what): frames before and after the close",
+                          "\(levels.count) frames, the last at \(last.map { String(format: "%.0f ms", $0.t) } ?? "none")")
           let dimmed = before.reduce(0, +) / Double(before.count)
-          let page = settled.reduce(0, +) / Double(settled.count)
+          let page = last?.l ?? dimmed
           let lift = page - dimmed
           let after = levels.filter { $0.t >= 0 }
           // Once the dim has begun to lift (a tenth of the way), the level only rises: the largest fall below the highest
@@ -86,10 +95,10 @@ extension UISuites {
           ctx.attach(Data("part \(part), dim \(dimmed), page \(page)\n\(series)\n".utf8), name: "\(what)-levels.txt", allowedWhenPrivate: true)
           // The frames of the close itself, for a look.
           var kept = 0
-          for sample in samples where (sample.time - t0) >= -0.02 && (sample.time - t0) < 0.4 {
-            guard kept < 30, let image = sample.image, let png = E2ECapture.pngData(image) else { continue }
+          for frame in frames where (frame.time - t0) >= -0.02 && (frame.time - t0) < 0.4 {
+            guard kept < 30, let png = E2ECapture.pngData(frame.image) else { continue }
             kept += 1
-            ctx.attach(png, name: String(format: "%@-%02d-%.0fms.png", what, kept, (sample.time - t0) * 1000))
+            ctx.attach(png, name: String(format: "%@-%02d-%.0fms.png", what, kept, (frame.time - t0) * 1000))
           }
           ctx.log(String(format: "%@: dim %.1f → page %.1f (lift %.1f); fall after lifting %.1f; brightest %.1f, darkest %.1f; %d captures",
                          what, dimmed, page, lift, fall, brightest, darkest, levels.count))

@@ -56,3 +56,8 @@ public struct TypingHaloLook: Equatable, Sendable {
   /// The look on a dark theme or a light one (`look(for:)` takes the app's `ColorScheme`).
   public static func look(dark: Bool) -> TypingHaloLook { dark ? .soft : .strong }
 }
+
+extension TypingHaloLook {
+  /// The look for the palette's resolved tone (the app's `ColorScheme`).
+  public static func look(for tone: ColorScheme) -> TypingHaloLook { look(dark: tone == .dark) }
+}

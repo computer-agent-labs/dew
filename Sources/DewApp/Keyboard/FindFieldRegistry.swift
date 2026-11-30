@@ -2,10 +2,9 @@ import AppKit
 
 /// The find bars' fields, for the keyboard (`KeyboardFocusResolver`): a key typed in one is typed in a field over its
 /// page, not one of Dew's own fields, so ⌘W, ⌘T, ⌘L… still work there (`KeyboardFocusSnapshot.Responder.findField`),
-/// on that page (`AppState.focusedArea`). SwiftUI's `TextField` gives AppKit no name, so each field carries a probe view
-/// under it with the same frame (`FindBarView`): the field being edited is a find bar's when it lies inside one of those
-/// probes in its window. The AppKit twin's bar has the field itself and registers it (`TwinFindBar`). AppKit only, so
-/// the twin's keyboard code compiles with it.
+/// on that page (`AppState.focusedArea`). Each bar registers its field with its page (`FindBar`). A field can also be
+/// found by a probe view under it with the same frame (`FindFieldProbeView`): the field being edited is a find bar's
+/// when it lies inside one of those probes in its window.
 @MainActor
 enum FindFieldRegistry {
   private static let probes = NSHashTable<FindFieldProbeView>.weakObjects()
@@ -14,7 +13,7 @@ enum FindFieldRegistry {
   /// A find field's probe, as its view is made.
   static func register(_ probe: FindFieldProbeView) { probes.add(probe) }
 
-  /// A find bar's own field (the AppKit twin's), with its page: nil over a Peek.
+  /// A find bar's own field (the app's), with its page: nil over a Peek.
   static func register(field: NSTextField, tabID: UUID?) { fields.setObject(FindFieldPage(tabID: tabID), forKey: field) }
 
   /// Whether `responder` is the field editor editing a find bar's field.

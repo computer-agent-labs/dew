@@ -47,7 +47,7 @@ extension UISuites {
         let page = try ctx.unwrap(ws.tabs.first, "the New Page")
         ctx.expect(page.isFreshNewPage && page.isPrimary, "the New Page is shown")
         try await ctx.waitUntil("one row: the New Page, in the button's place", timeout: 3) { rows() == ["tab.\(page.id.uuidString).main"] }
-        await ctx.sleep(0.3)   // past the row's fade-in, and the title's room under it laid out (SwiftUI, a later pass)
+        await ctx.sleep(0.3)   // past the row's fade-in, and the title's room under it laid out (a later pass)
         let pageRect = table.convert(table.rect(ofRow: 0), to: nil)
         ctx.expectEqual(pageRect.minY, buttonRect.minY, "where the button was")
         _ = ctx.capture(w, "\(shot)-2-new-page")

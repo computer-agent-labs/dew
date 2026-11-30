@@ -1,17 +1,16 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
 import AppKit
 import DewCore
 
-/// A freed page's row greys its icon over half a second (`TabRowIcon`), about 60 frames of SwiftUI work, only while Dew
-/// is in front or a Dew window is on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at
-/// once. The suspension pass decides the same pages either way. Counts and times only.
+/// A freed page's row greys its icon over half a second (`TabRowIcon`), only while Dew is in front or a Dew window is
+/// on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at once. The suspension pass
+/// decides the same pages either way. Counts and times only.
 ///
-/// How the fade shows is the renderer's (`fadeLaysOutRowEachFrame`): today's SwiftUI lays the row out each frame of it,
-/// so its row layouts are the yardstick (UIUnseenRowFadeTests+SwiftUI.swift); the twin plays it in Core Animation and
-/// lays the row out once, so its yardstick is the icon's fade as Core Animation got it (`iconLooks`,
-/// UIUnseenRowFadeTests+Twin.swift).
+/// The fade plays in Core Animation and lays the row out once, so the check is the icon's fade as Core Animation got it
+/// (`iconLooks`), not a count of row layouts.
 extension UISuites {
   func addUnseenRowFadeTests(_ s: E2ESuite) {
     s.test("sidebar: pages freed while Dew is unseen and not in front grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
@@ -242,5 +241,27 @@ enum UnseenRowFadeE2E {
       let looks = iconLooks.dropFirst(againMark)
       ctx.expect(faded(next.id, looks), "on screen again: the fade plays", describe(next.id, looks))
     }
+  }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// UIUnseenRowFadeTests' yardstick: the icon's fade plays in Core Animation (`TabRow.layoutFaviconLook`), and the row
+// lays out once, so the row layouts can't show it. Each new look of a row's icon is recorded with the opacity motion
+// Core Animation got for it (`UnseenRowFade.iconLooksForTesting`): the half-second fade on screen, none while Dew is
+// unseen and not in front.
+extension UnseenRowFadeE2E {
+  static var fadeLaysOutRowEachFrame: Bool { false }
+
+  static func recordIconLooks(_ on: Bool) {
+    UnseenRowFade.iconLooksForTesting = on ? [] : nil
+  }
+
+  static var iconLooks: [IconLook] {
+    (UnseenRowFade.iconLooksForTesting ?? []).map { IconLook(page: $0.page, grey: $0.grey, fadeSeconds: $0.fadeSeconds) }
   }
 }

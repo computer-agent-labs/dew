@@ -77,6 +77,15 @@ NS_SWIFT_UI_ACTOR
 - (void)browser:(DewBrowser*)browser asksSiteQuestion:(DewSiteQuestion*)question;
 /// A passkey request that needs the person (Chromium patch 0029); unimplemented → cancelled.
 - (void)browser:(DewBrowser*)browser requestsPasskey:(DewPasskeyRequest*)request;
+/// A frame of this page asked for its cookies (`requestStorageAccess()`) and Chromium refused without asking (pending
+/// patch 0054): `site` is the frame's schemeful site, `topLevelSite` the page's. `reason` 1: cookies blocked for that
+/// site, 2: no click in the frame, 3: the site was never visited as a page.
+- (void)browser:(DewBrowser*)browser
+    storageAccessRefusedForSite:(NSString*)site
+                         onSite:(NSString*)topLevelSite
+                         reason:(NSInteger)reason;
+/// A login pop-up this page opened gave `site` its cookies on `topLevelSite` for a while (patch 0054's pop-up rule).
+- (void)browser:(DewBrowser*)browser storageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite;
 @end
 
 NS_SWIFT_UI_ACTOR
@@ -93,11 +102,23 @@ NS_SWIFT_UI_ACTOR
 /// The view to embed. Stable for the browser's lifetime.
 @property(nonatomic, readonly) NSView* hostView;
 @property(nonatomic, weak, nullable) id<DewBrowserDelegate> delegate;
+/// The page that asked for this browser when Chromium made it for that page (FedCM's IdP sign-in pop-up, patch 0055):
+/// the app presents it over that page, not over whichever page has the focus. Nil for any other browser Chromium makes
+/// (an extension's `tabs.create` / `windows.create`).
+@property(nonatomic, readonly, weak, nullable) DewBrowser* unparentedOpener;
 /// When YES, non-redirect http/https subframe navigations skip the delegate's `decidePolicyForURL:` bridge.
 @property(nonatomic) BOOL skipsSimpleSubframePolicy;
 /// When YES, this hidden spare is speculatively preloading a URL, so every subframe navigation bypasses
 /// `skipsSimpleSubframePolicy` and runs through `decidePolicyForURL:`.
 @property(nonatomic) BOOL speculativePreload;
+/// Developer mode's "Run this page without Dew": the site (registrable domain) whose documents in this page get none of
+/// Dew's page scripts, observers, passkey stand-ins or field scripts, in any frame (the renderer helper's "dew.nodew");
+/// nil when off. It ends when a main-frame navigation goes to another site (`OnBeforeBrowse`) or the page closes.
+@property(nonatomic, readonly, copy, nullable) NSString* runsWithoutDewSite;
+/// Turns it on for `site` (every frame is told, the page reloads), or off with nil (the page reloads with Dew).
+- (void)setRunsWithoutDewSite:(nullable NSString*)site;
+/// The site of a host (the app's registrable domain), for "Run this page without Dew"'s visit. Set by the app.
+@property(class, nonatomic, copy, nullable) NSString* _Nonnull (^siteOfHost)(NSString* _Nonnull host);
 /// True for helper browsers the engine uses internally (never shown to the app).
 @property(nonatomic, readonly) BOOL isInternal;
 
@@ -194,6 +215,17 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic, readonly) BOOL isCapturingCamera;
 @property(nonatomic, readonly) BOOL isCapturingMicrophone;
 @property(nonatomic, readonly) BOOL isCapturingScreen;
+/// The screen share this page runs, picked in the app (Chromium patch 0053): its id (0: none), kind (1 one of Dew's
+/// pages, 2 a window, 3 a screen), the shared page's CEF identifier (kind 1) and whether another page can be shared
+/// instead. The newest when it runs several. Told with DewStateFieldCapture.
+@property(nonatomic, readonly) uint64_t screenShareID;
+@property(nonatomic, readonly) NSInteger screenShareKind;
+@property(nonatomic, readonly) NSInteger screenShareBrowser;
+@property(nonatomic, readonly) BOOL screenShareCanSwitch;
+/// Ends the page's screen shares (their tracks end).
+- (void)stopScreenShare;
+/// Shares the page of CEF browser `identifier` instead in the page's share (`screenShareCanSwitch`); NO when it can't.
+- (BOOL)shareInsteadBrowser:(NSInteger)identifier;
 @property(nonatomic, readonly, copy, nullable) NSString* contentMIMEType;
 /// Content size reported by auto-resize (hosted extension popups), or the size Chrome lays out an extension's popup
 /// window at (`chrome.windows.create` / `update` width and height, without its title bar); zero when unknown.
@@ -211,6 +243,11 @@ NS_SWIFT_UI_ACTOR
 /// Frames that don't answer within half a second are left out; none when the browser has no page.
 - (void)rendererProcessIDsWithCompletion:(void (^)(NSArray<NSNumber*>* pids))completion;
 - (void)reloadIgnoringCache:(BOOL)ignoringCache;
+/// Patch 0054's login pop-up rule for this page, opened by a click on `openerURL`'s page: a click or key in it while it
+/// shows another site gives that site storage access on the opener's site. The engine arms pop-up windows a click
+/// opened by itself; Dew arms its own sign-in pop-up (an identity provider's page a click opened as a page). Once; no-op
+/// without the patch.
+- (void)watchAsLoginPopupOpenedFrom:(NSURL*)openerURL NS_SWIFT_NAME(watchAsLoginPopup(openedFrom:));
 /// Loads the failed page again with its error kept until a document commits or the next failure replaces it (Chrome's
 /// error page retry). Nothing without an error.
 - (void)retryFailedLoad;

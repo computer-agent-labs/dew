@@ -741,7 +741,7 @@ public enum TourScript {
       }
       return TourCopy(subtitle: "", title: "Ask Dew",
                       body: "\(what) Press {keys} to open it.",
-                      bodyWithoutKey: "\(what) Click Dew Agent up here.",
+                      bodyWithoutKey: "\(what) Click Ask Dew up here.",
                       bodyWithoutControl: "\(what) Open Lazy Search and type “Ask Dew”.",
                       command: .toggleAssistant, anchor: .dewAgentButton)
     case .dewAgentSetup:

@@ -51,6 +51,9 @@ final class E2EContext {
   private(set) var openStep: (name: String, startMs: Double)?
   /// Set when the test body returns or throws (the timeout doesn't cancel it).
   var bodyEndedMs: Double?
+  /// Why this test's result can't count, found without stopping it (`blockEnvironment`): the runner ends it ENV whether
+  /// its body passed or failed. The first reason is kept.
+  private(set) var environmentBlock: String?
 
   init(runner: E2ERunner, suiteContext: E2ESuiteContext, test: String) {
     self.runner = runner
@@ -91,6 +94,11 @@ final class E2EContext {
       log("attachment \(name) not kept (private run)")
       return nil
     }
+    // Pictures from a test whose captures stopped being what they claim (the failure shot aside): not kept.
+    if name.hasSuffix(".png"), !name.hasPrefix("failure"), environmentBlock != nil {
+      log("\(name) not kept (ENV)")
+      return nil
+    }
     let url = artifactDirectory.appendingPathComponent(name)
     do {
       try data.write(to: url)
@@ -112,6 +120,7 @@ final class E2EContext {
     }
     E2EScreenshotsAppearActive.refresh()   // a screenshot run drawing as in front: what came since redraws so first
     // The pixel stills (`pixel/…`) settle first: two equal grabs, caret hidden (`E2ESettledCapture`).
+    if name != "failure" { PixelScreen.grabbed(window, name) }   // a 2x test's grab is at 2x
     var grabbed: CGImage?
     if drawn {
       grabbed = E2ECapture.drawnWindowImage(window)
@@ -124,6 +133,12 @@ final class E2EContext {
     }
     guard let image = grabbed else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
+    if E2EAXDump.enabled, name.hasPrefix("pixel/") {
+      attach(Data(E2EAXDump.text(of: window).utf8), name: E2EContext.slug(name) + ".ax.txt", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      if E2EAXDump.apiEnabled, let api = E2EAXDump.apiText(of: window) {
+        attach(Data(api.utf8), name: E2EContext.slug(name) + ".axapi.txt", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+      }
+    }
     return image
   }
 
@@ -190,6 +205,13 @@ final class E2EContext {
 
   func skip(_ reason: String) throws -> Never { throw E2ESkip(description: reason) }
   func envBlocked(_ reason: String) throws -> Never { throw E2EEnvBlocked(description: reason) }
+  /// Ends the test ENV once it's over, whatever it checks, and keeps none of its pictures from here on (`attach`): for a
+  /// check deep in a capture helper that can't throw (a 2x pixel run's window back at 1x, `PixelScreen.grabbed`).
+  func blockEnvironment(_ reason: String) {
+    guard environmentBlock == nil else { return }
+    log("⚠︎ ENV: \(reason)")
+    environmentBlock = reason
+  }
 
   // MARK: Steps & waits
 

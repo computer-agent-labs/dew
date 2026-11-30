@@ -1,7 +1,6 @@
 import Foundation
 
-/// Settings › Tweaks' words and choices (`TweaksPreferencesView`, which forwards to these; SwiftUI-free so the AppKit
-/// twin shares them).
+/// Settings › Tweaks' words and choices (`TweaksPreferencesView` forwards to these).
 @MainActor
 public enum TweaksSettingsText {
   /// The grey line above the list: what to do, and why nothing runs when that's so.

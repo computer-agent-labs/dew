@@ -1542,7 +1542,7 @@ extension UISuites {
         let shown = DewPopover()
         shown.animates = false
         shown.behavior = .applicationDefined
-        // A blank 160 x 80 content (AppKit: this file is SwiftUI-free so the AppKit twin runs it too).
+        // A blank 160 x 80 content.
         let blank = NSViewController()
         blank.view = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 80))
         shown.contentViewController = blank

@@ -98,8 +98,7 @@ extension UISuites {
         ShellPerfCounters.enabled = false
         ShellPerfCounters.reset()
       }
-      // A plain switch, no animation (`E2EStill.run`: SwiftUI's `withTransaction` with `disablesAnimations` in today's
-      // app, the twin's `TwinMotion.withoutAnimations`), so the suite builds in both.
+      // A plain switch, no animation (`E2EStill.run`: `AnimationTransaction.withoutAnimations`).
       E2EStill.run {
         app.layout.autoHideTopBar = true
         app.goToWorkspace(wsA)

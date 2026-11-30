@@ -30,12 +30,12 @@ extension UISuites {
         system.env.setMappingMode(mode)
         app.preferences.peekLockedPageLinks = lockedOn
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       system.env.setMappingMode(.modern)
 
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func children() -> [String] { ctx.children(d, ws, of: page) }
@@ -57,7 +57,7 @@ extension UISuites {
         return p
       }
       @MainActor func closedWithUndo(_ step: String) async throws {
-        try await ctx.waitUntil("\(step): Peek closed", timeout: 3) { peek() == nil && app.modals.current == nil }
+        try await ctx.waitUntil("\(step): Peek closed", timeout: 3) { peek() == nil && app.cards.top == nil }
         ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "\(step): “Peek closed” with Undo")
         ctx.expect(children().isEmpty, "\(step): nothing left behind")
         ctx.expect(ctx.isDisplayed(d, w, page), "\(step): back on the locked page")
@@ -174,7 +174,7 @@ extension UISuites {
       do {
         try await ctx.waitUntil("⌘-click: a subpage", timeout: 6) { children().count == 3 }
       } catch {
-        ctx.log("⌘-click at \(plainPoint): children \(children().count), peek \(peek() != nil), modal \(app.modals.current != nil), "
+        ctx.log("⌘-click at \(plainPoint): children \(children().count), peek \(peek() != nil), modal \(app.cards.top != nil), "
                 + "page \(b.state.url?.path ?? "nil"), tabs \(ctx.order(d, ws).count), mods \(app.runtime.linkClickModifiers().rawValue)")
         throw error
       }
@@ -224,7 +224,7 @@ extension UISuites {
       // And the first commit with its Chromium view in it (made): its address then, before its page commits.
       var madeURL: URL??
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func hasChromium(_ v: NSView) -> Bool {
@@ -243,7 +243,7 @@ extension UISuites {
         CFRunLoopObserverInvalidate(observer)
         app.preferences.peekLockedPageLinks = lockedOn
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       _ = try await b.evaluateJavaScript("""
         (() => { const a = document.createElement('a'); a.id = 'other-site'; a.className = 'btn'; a.textContent = 'another site';
@@ -306,7 +306,7 @@ extension UISuites {
         times.append(try await opened("click \(round)") { await E2EInput.click(at: point, in: w) })
         if round == 3 { ctx.capture(w, "peek-open-other-site") }
         await E2EInput.press(.escape, in: w)
-        try await ctx.waitUntil("click \(round): Peek closed", timeout: 3) { peek() == nil && app.modals.current == nil }
+        try await ctx.waitUntil("click \(round): Peek closed", timeout: 3) { peek() == nil && app.cards.top == nil }
       }
       // Undo makes it again the same way (`showInPeek`).
       ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "“Peek closed” with Undo")
@@ -335,10 +335,10 @@ extension UISuites {
       ctx.onCleanup {
         app.preferences.peekLockedPageLinks = lockedOn
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top, app.runtime.isPeek(handle) else { return nil }
         return handle
       }
       @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
@@ -411,7 +411,7 @@ extension UISuites {
       let keep = try ctx.unwrap(E2EViewFrames.frame("peek.keep", in: w), "keep button")
       let hovered = CACurrentMediaTime()
       await E2EInput.hover(to: NSPoint(x: keep.midX, y: keep.midY), in: w)
-      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is DewToolTipWindow } }
+      @MainActor func tip() -> NSWindow? { w.childWindows?.first { $0.isVisible && $0 is ToolTipWindow } }
       do {
         try await ctx.waitUntil("the keep button's tooltip shows", timeout: 3) { tip() != nil }
       } catch {
@@ -424,7 +424,7 @@ extension UISuites {
       ctx.metric("peek.tooltip_ms", delay)
       ctx.log("tooltip after \(Int(delay)) ms")
       ctx.expect(delay < 700, "the tooltip shows on time (0.3 s, not later)", "\(Int(delay)) ms")
-      let bubble = try ctx.unwrap((tip() as? DewToolTipWindow)?.layout?.bubble, "tooltip")
+      let bubble = try ctx.unwrap((tip() as? ToolTipWindow)?.layout?.bubble, "tooltip")
       let keepOnScreen = w.convertToScreen(keep)
       ctx.expect(bubble.maxX <= keepOnScreen.minX - DewToolTipMetrics.gap + 1 && abs(bubble.midY - keepOnScreen.midY) < 1,
                  "on the button's left, level with it", "bubble \(bubble) button \(keepOnScreen)")

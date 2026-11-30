@@ -55,7 +55,12 @@ static constexpr double kTopSampleInputSettle = 0.5;
 static constexpr double kTopSampleInputStale = 1.5;
 // An accepted measurement is reused (no capture on getting back to the top, showing the page again) for this long when
 // the page's top has nothing that can change its pixels without changing its styles; then it is verified once.
-static constexpr double kTopSampleReuseFor = 60;
+// `DEW_ENGINE_TOP_SAMPLE_REUSE_FOR` (seconds): tests set it, read each time (a test sets it while it runs); unset in use.
+static double TopSampleReuseForSeconds() {
+  const char* v = getenv("DEW_ENGINE_TOP_SAMPLE_REUSE_FOR");
+  const double s = v ? atof(v) : 0;
+  return s > 0 ? s : 60;
+}
 // A top that can (images, video, canvas, animations): verified this often while the page is shown at its top.
 static constexpr double kTopSampleDynamicRefresh = 5;
 // Measurement only: DEW_ENGINE_NO_TOP_SAMPLE=1 takes no top-colour captures.
@@ -1095,6 +1100,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 static NSSize g_lastActiveHostSize = {0, 0};
 static const char kHostWindowLastVisiblePageAt = 0;
 
+static BOOL DewURLIsOnSite(NSURL* url, NSString* site);
+
 @implementation DewBrowser {
   NSString* _policyMethod;  // the request decidePolicyForURL: is asking about (policyMethod, policyHasBody)
   BOOL _policyHasBody;
@@ -1122,6 +1129,8 @@ static const char kHostWindowLastVisiblePageAt = 0;
   BOOL _current;  // activate()d: Chrome's last-active browser
   BOOL _ignoresMouseMoves;
   BOOL _capCamera, _capMic, _capScreen;
+  // Patch 0053: running screen shares by id (in start order): kind, shared browser, can switch.
+  NSMutableArray<NSArray<NSNumber*>*>* _screenShares;
   DewMediaKinds _grantedMedia;
   NSString* _contentMIMEType;
   NSURL* _hoverURL;
@@ -1238,6 +1247,9 @@ static const char kHostWindowLastVisiblePageAt = 0;
   BOOL _shownChangedSinceCreate;
   BOOL _speculativePreload;
   BOOL _speculativePreloadEverSet;
+  /// "Run this page without Dew"'s site (`runsWithoutDewSite`), and whether it was ever on (its frames are told then).
+  NSString* _noDewSite;
+  BOOL _noDewEverOn;
   NSSet<NSValue*>* _popupWindowsBefore;  // popup of a Chrome-created tab: windows that existed before its window
   double _popupAwaitSinceMs;
   BOOL _fillScheduled;
@@ -1247,6 +1259,11 @@ static const char kHostWindowLastVisiblePageAt = 0;
   NSString* _findSession;
   BOOL _findSessionMatchCase;
   BOOL _closeRequestedByApp;
+  // Patch 0054's login pop-up rule, narrowed: the opener site's grants before this pop-up opened, the
+  // grants this pop-up created (embedded site → top-level site), and whether it went back to that top-level site after.
+  NSSet<NSString*>* _loginPopupPriorGrants;
+  NSMutableDictionary<NSString*, NSString*>* _loginPopupFreshGrants;
+  BOOL _loginPopupReturned;
   BOOL _pendingClose;
   BOOL _pendingCloseForce;
   BOOL _ghostVisible;
@@ -1272,6 +1289,13 @@ static const char kHostWindowLastVisiblePageAt = 0;
   BOOL _devToolsPersistent;
   NSUInteger _devToolsDetachGen;
   std::set<std::string> _editableFrames;
+  // Nested cross-origin subframe ancestor arming (patch 0056): (childFrameId, requestId) -> remaining ancestor frameIds.
+  struct DewPendingAncestorArm {
+    std::set<std::string> waiting;
+    bool allArmed = true;
+  };
+  std::map<std::pair<std::string, int>, DewPendingAncestorArm> _pendingAncestorArms;
+  NSUInteger _remoteAncestorArmAcks;  // completed remote ancestor arm relays (patch 0056 diagnostics)
   int _nextProcessQuery;
   std::map<int, ProcessQuery> _processQueries;
   int _nextLangSampleQuery;
@@ -1378,6 +1402,8 @@ static const char kHostWindowLastVisiblePageAt = 0;
   // claimed or Chrome resized it, and its web contents' size when first seen there. Zero until known.
   NSSize _chromeContentSize;
   NSSize _chromeWebContentsSize;
+  // The contents size Chromium asked for (`contentsBoundsRequested:`), for an adopted pop-up's card.
+  NSSize _requestedPopupSize;
   BOOL _ghostSizedByDew;
   BOOL _foreignInsetsMeasured;
   BOOL _followingForeignLayout;
@@ -1702,6 +1728,58 @@ static const char kHostWindowLastVisiblePageAt = 0;
 - (BOOL)isCapturingScreen {
   return _capScreen;
 }
+- (uint64_t)screenShareID {
+  return _screenShares.lastObject[0].unsignedLongLongValue;
+}
+- (NSInteger)screenShareKind {
+  return _screenShares.lastObject[1].integerValue;
+}
+- (NSInteger)screenShareBrowser {
+  return _screenShares.lastObject[2].integerValue;
+}
+- (BOOL)screenShareCanSwitch {
+  return _screenShares.lastObject[3].boolValue;
+}
+
+- (void)onScreenShare:(uint64_t)share
+                 kind:(int)kind
+        sharedBrowser:(int)shared
+            canSwitch:(BOOL)canSwitch
+              running:(BOOL)running {
+  if (!_screenShares) {
+    _screenShares = [NSMutableArray array];
+  }
+  NSUInteger index = [_screenShares indexOfObjectPassingTest:^BOOL(NSArray<NSNumber*>* entry, NSUInteger, BOOL*) {
+    return entry[0].unsignedLongLongValue == share;
+  }];
+  if (running) {
+    NSArray<NSNumber*>* entry = @[ @(share), @(kind), @(shared), @(canSwitch) ];
+    if (index == NSNotFound) {
+      [_screenShares addObject:entry];
+    } else {
+      _screenShares[index] = entry;
+    }
+  } else if (index != NSNotFound) {
+    [_screenShares removeObjectAtIndex:index];
+  } else {
+    return;
+  }
+  [self notify:DewStateFieldCapture];
+}
+
+- (void)stopScreenShare {
+  for (NSArray<NSNumber*>* entry in [_screenShares copy]) {
+    dew::DisplayCaptureStop(entry[0].unsignedLongLongValue);
+  }
+}
+
+- (BOOL)shareInsteadBrowser:(NSInteger)identifier {
+  NSArray<NSNumber*>* entry = _screenShares.lastObject;
+  if (!entry || !entry[3].boolValue || identifier <= 0 || identifier == entry[2].integerValue) {
+    return NO;
+  }
+  return dew::DisplayCaptureSwitch(entry[0].unsignedLongLongValue, (int)identifier);
+}
 - (NSString*)contentMIMEType {
   return _contentMIMEType;
 }
@@ -1828,6 +1906,136 @@ static NSURL* WithStandIn(NSURL* url) {
   _speculativePreload = speculativePreload;
   _speculativePreloadEverSet = YES;
   [self sendSpeculativePreloadStateToFrame:nullptr];
+}
+
+// MARK: Developer mode
+
+/// The pages running without Dew now, by CEF browser id (`NoDewSitesSwitchValue`), main thread.
+static std::map<int, std::string> g_noDewSites;
+
+std::string dew::NoDewSitesSwitchValue() {
+  std::string out;
+  for (const auto& [id, site] : g_noDewSites) {
+    out += (out.empty() ? "" : ";") + std::to_string(id) + ":" + site;
+  }
+  return out;
+}
+static NSString* (^g_siteOfHost)(NSString*) = nil;
+
++ (NSString* (^)(NSString*))siteOfHost {
+  return g_siteOfHost;
+}
+
++ (void)setSiteOfHost:(NSString* (^)(NSString*))block {
+  g_siteOfHost = [block copy];
+}
+
+/// `url`'s site: the app's registrable domain of its host, else the host; nil without one.
+static NSString* DewSiteOfURL(NSURL* url) {
+  NSString* host = url.host.lowercaseString;
+  if (host.length == 0) {
+    return nil;
+  }
+  return g_siteOfHost ? g_siteOfHost(host) : host;
+}
+
+- (NSString*)runsWithoutDewSite {
+  return _noDewSite;
+}
+
+- (void)setRunsWithoutDewSite:(NSString*)site {
+  NSString* wanted = site.length ? site.lowercaseString : nil;
+  if ((wanted == nil && _noDewSite == nil) || [wanted isEqualToString:_noDewSite]) {
+    return;
+  }
+  _noDewSite = [wanted copy];
+  _noDewEverOn = _noDewEverOn || wanted != nil;
+  [self noteNoDewSiteEverywhere];
+  [self notify:DewStateFieldDeveloper];
+  dew::Log("browser %ld: page scripts %s", (long)self.handleIdentifier, wanted ? "off for its site (developer mode)" : "back on");
+  // Its documents of now were set up as they were: the page loads again, every frame's new document as now told.
+  [self reloadIgnoringCache:NO];
+}
+
+/// The site of now everywhere a document of this page may start: the launch switch of renderers started from now on,
+/// and every renderer of now, through every page's frames (a renderer this page's next frame may go to can be one
+/// another page's frames are in). Renderers keep it per page, beyond the page's objects there.
+- (void)noteNoDewSiteEverywhere {
+  const int id = _cefBrowser ? _cefBrowser->GetIdentifier() : 0;
+  if (id) {
+    // A private page's site never goes on a renderer's command line (visible in `ps`, kept in crash keys): its frames
+    // still get it by message, at their creation and attach.
+    if (_noDewSite && !dew::IsOffTheRecord(self, _cefBrowser)) {
+      g_noDewSites[id] = _noDewSite.UTF8String;
+    } else {
+      g_noDewSites.erase(id);
+    }
+  }
+  for (DewBrowser* b in [_engine allBrowsers]) {
+    [b sendNoDewSite:_noDewSite ofBrowser:id];
+  }
+}
+
+/// `site` (nil: off) for page `browserID`, to every frame of this page.
+- (void)sendNoDewSite:(NSString*)site ofBrowser:(int)browserID {
+  if (!_cefBrowser || _closed || !browserID) {
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
+    if (!f || !f->IsValid()) {
+      continue;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_NO_DEW);
+    msg->GetArgumentList()->SetString(0, site ? std::string(site.UTF8String) : std::string());
+    msg->GetArgumentList()->SetInt(1, browserID);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  }
+}
+
+- (void)sendRunsWithoutDewToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!_noDewEverOn || !_cefBrowser || _closed) {
+    return;
+  }
+  const std::string site = _noDewSite ? std::string(_noDewSite.UTF8String) : std::string();
+  const int browserID = _cefBrowser->GetIdentifier();
+  auto send = [&](CefRefPtr<CefFrame> f) {
+    if (!f || !f->IsValid()) {
+      return;
+    }
+    CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_NO_DEW);
+    msg->GetArgumentList()->SetString(0, site);
+    msg->GetArgumentList()->SetInt(1, browserID);
+    f->SendProcessMessage(PID_RENDERER, msg);
+  };
+  if (frame) {
+    send(frame);
+    return;
+  }
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    send(_cefBrowser->GetFrameByIdentifier(fid));
+  }
+}
+
+- (void)mainDocumentCommittedForNoDew:(NSURL*)url {
+  if (!_noDewSite) {
+    return;
+  }
+  NSString* site = DewSiteOfURL(url);
+  if (site && [site isEqualToString:_noDewSite]) {
+    return;
+  }
+  // Another site's document committed (not a navigation that started: a mailto: link, a download or a 204 commits
+  // nothing, and the visit goes on). Its documents were set up with Dew already: the renderer helper checks each
+  // document's top-level site, so this ends what the page shows and tells every renderer.
+  _noDewSite = nil;
+  [self noteNoDewSiteEverywhere];
+  [self notify:DewStateFieldDeveloper];
+  dew::Log("browser %ld: page scripts back on (left the site)", (long)self.handleIdentifier);
 }
 
 - (BOOL)needsSpeculativePreloadSync {
@@ -1979,6 +2187,22 @@ static NSURL* WithStandIn(NSURL* url) {
   if (block) {
     block();
   }
+}
+
+- (void)contentsBoundsRequested:(NSSize)size {
+  if (_closed || !_foreignWindow) {
+    return;
+  }
+  _requestedPopupSize = size;
+  if (!_foreignWindowKnown || !_foreignWindowIsPopup) {
+    return;  // a Chromium-made tab keeps its pane; a pop-up not yet known takes it at adoption (`adoptForeignWindow:`)
+  }
+  // As a frame Chromium set (`foreignWindowSetFrame:`): the card resizes, then the window is put back over it.
+  BOOL resized = [self reportForeignPopupSize:size];
+  __weak DewBrowser* weakSelf = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (resized ? 400 : 0) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    [weakSelf syncGeometry];
+  });
 }
 
 // An extension's popup window: the size it asked to be shown at, as `autoSize` (the app's `preferredContentSize`).
@@ -2138,7 +2362,10 @@ static NSURL* WithStandIn(NSURL* url) {
       // already be in Dew, the window sized to Dew's placeholder host view (800 × 600) by then (Chrome inserted them
       // right after showing the window and `tryReparent` ran before this). Their size as first seen in Chrome's window
       // tells exactly; else the window's content area as Chrome showed it, corrected once they're seen.
-      if (_chromeWebContentsSize.width >= 1) {
+      // A size Chromium asked for since (FedCM's 500 pt pop-up, `contentsBoundsRequested:`) wins over that first layout.
+      if (_requestedPopupSize.width >= 1) {
+        [self reportForeignPopupSize:_requestedPopupSize];
+      } else if (_chromeWebContentsSize.width >= 1) {
         [self reportForeignPopupSize:_chromeWebContentsSize];
       } else if (_chromeContentSize.width >= 1) {
         [self reportForeignPopupSize:_chromeContentSize];
@@ -3602,6 +3829,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     [self registerDevToolsObserver];
   }
   [_engine browserCreated:self];
+  if (NSURL* openerURL = self.loginPopupOpenerURL) {
+    dew::WatchLoginPopup(browser->GetIdentifier(), openerURL);
+  }
   [self runAfterCreate];
   if (_pendingClose) {
     [self close:_pendingCloseForce];
@@ -3642,6 +3872,24 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   }
 }
 
+- (void)watchAsLoginPopupOpenedFrom:(NSURL*)openerURL {
+  if (!openerURL || self.loginPopupOpenerURL || _closed) {
+    return;
+  }
+  self.loginPopupOpenerURL = openerURL;
+  DewEngineCore* engine = _engine;
+  if (engine.supportsThirdPartyCookiesPerSite) {
+    NSMutableSet<NSString*>* prior = [NSMutableSet set];
+    for (DewStorageAccessGrant* g in [engine storageAccessGrantsOnSite:openerURL profile:_profileKind profileID:_profileIdentifier]) {
+      [prior addObject:g.site];
+    }
+    _loginPopupPriorGrants = prior;
+  }
+  if (_cefBrowser) {
+    dew::WatchLoginPopup(_cefBrowser->GetIdentifier(), openerURL);  // else -onAfterCreated: arms it
+  }
+}
+
 - (void)whenCreated:(void (^)(void))op {
   // A closed browser is never created again: the op runs now, finds no browser and answers its caller (an evaluate,
   // a DevTools call) instead of waiting for good.
@@ -3665,6 +3913,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   [self failLangSamples];
   [self stopPageWidthFitObservation];
   DewEndChromeExtensionPromptsOfBrowser(self.cefIdentifier);  // before _closed: the id is still the page's
+  [self endLoginPopupGrants];
   _closed = YES;
   [self updateLoadingPumpCount];
   _pendingInitialURL = nil;
@@ -4155,7 +4404,7 @@ using PageWidthFitZoom = bool (*)(int, double, void (*)(int, bool));
 
 static PageWidthFitZoom PageWidthFitExport() {
   static auto setter = reinterpret_cast<PageWidthFitZoom>(
-      dlsym(dew::FrameworkImage(), "dew_page_fit_zoom_v1"));
+      dew::EngineExport(dew::FrameworkImage(), "page_fit_zoom_v1"));
   return setter;
 }
 
@@ -4342,6 +4591,12 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 - (void)onAddressChange:(NSURL*)url {
   if ([url.absoluteString hasPrefix:@"chrome-error://"]) {
     return;
+  }
+  // A login pop-up back on its opener's site after its grant: it finished like a sign-in (patch 0054).
+  for (NSString* topLevelSite in _loginPopupFreshGrants.allValues) {
+    if (DewURLIsOnSite(url, topLevelSite)) {
+      _loginPopupReturned = YES;
+    }
   }
   if (_keepsLoadedURL) {
     if ([url.absoluteString isEqualToString:@"about:blank"]) {
@@ -4712,6 +4967,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   }
   [self.delegate browserDidStartMainDocument:self];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _contentMIMEType = nil;
   if (_documentGeneration > 1 || _canGoBack || _canGoForward) {
     if (DewStateFields history = [self refreshHistoryState]) {
@@ -4758,6 +5014,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 /// browser's about:blank commits while its first real navigation is already under way: that one stays pending (else
 /// the blank page would count as the page's content).
 - (void)mainDocumentCommitted:(NSURL*)documentURL {
+  [self mainDocumentCommittedForNoDew:documentURL];  // another site's document ends "Run this page without Dew"
   [self callOffPing];  // asked of the previous document: its answer may never come
   if (_mainRendererPID && [self currentMainRendererPID] == 0) {
     _mainRendererPID = 0;  // another main frame (another renderer): its pid isn't known yet
@@ -4856,6 +5113,11 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
 }
 
 - (void)onLoadEndMainFrame:(int)httpStatus {
+  // Without Dew (developer mode) no script reports DOMContentLoaded: the load's end stands in for it, so the reload's
+  // cover and the slow-page wait end as for any page.
+  if (_noDewSite && [DewSiteOfURL(_url) isEqualToString:_noDewSite]) {
+    [self mainContentLoaded];
+  }
   [self askMainRendererPIDIfUnknown];
   [self observeContentFrames];  // a cross-process navigation brings a new RWHV
   [self scheduleContentFill];
@@ -4980,6 +5242,7 @@ static void PageWidthFitEnded(int browserID, bool manualZoom) {
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
   // Its frames are gone, video and Picture in Picture with them (as when freed in place, -markDiscarded): nothing holds
@@ -5115,6 +5378,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   ++_faviconFetchGen;
   [self updateLoadingPumpCount];
   _editableFrames.clear();
+  _pendingAncestorArms.clear();
   _mediaFrames.clear();
   _isAudible = NO;
   _hasVideo = NO;
@@ -5310,6 +5574,58 @@ static NSColor* ParseCSSColor(NSString* s) {
                            body:ToNS(args->GetString(1))
                          origin:origin
                     isMainFrame:frame ? frame->IsMain() : YES];
+  } else if (name == DEW_MSG_ARM_ANCESTORS) {
+    // Nested cross-origin iframe offset relay (patch 0056): arm every intermediate non-main ancestor subframe in its
+    // own renderer process and notify the child once all ancestors acknowledge so it re-posts its active offset.
+    const int reqId = (args && args->GetSize() > 0) ? args->GetInt(0) : 0;
+    std::vector<CefRefPtr<CefFrame>> ancestors;
+    for (CefRefPtr<CefFrame> parent = frame ? frame->GetParent() : nullptr;
+         parent && parent->IsValid() && !parent->IsMain();
+         parent = parent->GetParent()) {
+      ancestors.push_back(parent);
+    }
+    if (!ancestors.empty()) {
+      if (_pendingAncestorArms.size() > 64) {
+        _pendingAncestorArms.clear();
+      }
+      auto& pending = _pendingAncestorArms[{frameId, reqId}];
+      pending.waiting.clear();
+      pending.allArmed = true;
+      for (const auto& anc : ancestors) {
+        pending.waiting.insert(anc->GetIdentifier().ToString());
+      }
+      for (const auto& anc : ancestors) {
+        CefRefPtr<CefProcessMessage> m = CefProcessMessage::Create(DEW_MSG_ARM_SUBFRAME);
+        m->GetArgumentList()->SetInt(0, reqId);
+        m->GetArgumentList()->SetString(1, frameId);
+        anc->SendProcessMessage(PID_RENDERER, m);
+      }
+    }
+  } else if (name == DEW_MSG_ARM_SUBFRAME_ACK) {
+    if (args && args->GetSize() >= 2) {
+      const int reqId = args->GetInt(0);
+      const std::string childId = args->GetString(1).ToString();
+      const bool armed = args->GetSize() >= 3 ? args->GetBool(2) : true;
+      auto pit = _pendingAncestorArms.find({childId, reqId});
+      if (pit != _pendingAncestorArms.end()) {
+        if (!armed) {
+          pit->second.allArmed = false;
+        }
+        pit->second.waiting.erase(frameId);
+        if (pit->second.waiting.empty()) {
+          const bool allArmed = pit->second.allArmed;
+          _pendingAncestorArms.erase(pit);
+          if (allArmed && _cefBrowser) {
+            if (CefRefPtr<CefFrame> child = _cefBrowser->GetFrameByIdentifier(childId); child && child->IsValid()) {
+              ++_remoteAncestorArmAcks;
+              CefRefPtr<CefProcessMessage> done = CefProcessMessage::Create(DEW_MSG_ANCESTORS_ARMED);
+              done->GetArgumentList()->SetInt(0, reqId);
+              child->SendProcessMessage(PID_RENDERER, done);
+            }
+          }
+        }
+      }
+    }
   } else if (name == DEW_MSG_FOCUS) {
     bool editable = args && args->GetSize() > 0 && args->GetBool(0);
     if (editable) {
@@ -5630,6 +5946,20 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == "dew.framedetached") {
     bool changed = _editableFrames.erase(frameId) > 0;
+    for (auto pit = _pendingAncestorArms.begin(); pit != _pendingAncestorArms.end();) {
+      if (pit->first.first == frameId) {
+        pit = _pendingAncestorArms.erase(pit);
+      } else {
+        if (pit->second.waiting.erase(frameId) > 0) {
+          pit->second.allArmed = false;
+        }
+        if (pit->second.waiting.empty()) {
+          pit = _pendingAncestorArms.erase(pit);
+        } else {
+          ++pit;
+        }
+      }
+    }
     if (_mediaFrames.erase(frameId)) {
       [self recomputeMedia];
     }
@@ -5824,7 +6154,7 @@ static NSColor* ParseCSSColor(NSString* s) {
 // there that can change pixels without changing styles (then and now), same width and zoom, and recent enough.
 - (BOOL)acceptedMeasurementStands {
   return _topEdgeSampled && !_topEdgeProvisional && _acceptedSignature && [_acceptedSignature isEqualToString:_topSignature ?: @""] &&
-         _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < kTopSampleReuseFor &&
+         _acceptedReusable && _topReusable && DewUptime() - _acceptedAt < TopSampleReuseForSeconds() &&
          fabs(_hostView.bounds.size.width - _topEdgeWidth) < 0.5 && fabs(_zoomLevel - _topEdgeZoom) <= 0.0001 &&
          (_hostView.window.backingScaleFactor ?: 1) == _acceptedBacking && _scrollbarGutter == _acceptedGutter;
 }
@@ -7138,11 +7468,68 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                                               internal:_internal];
   child.opener = self;
   child->_url = url;
+  // Patch 0054's login pop-up rule: only a pop-up window (opened with a window's features) a click opened, from a page
+  // of a site. A tab, a window or a Peek a click opened (target=_blank, ⌘-click) is a page of its own: never armed here
+  // (Dew's sign-in pop-up arms its own: -watchAsLoginPopupOpenedFrom:).
+  if (gesture && disposition == DewDispositionNewPopup) {
+    [child watchAsLoginPopupOpenedFrom:self.url];
+  }
   [engine registerBrowser:child];
   client = child.client;
   extraInfo = [engine makeExtraInfo];
   _pendingPopups[popupId] = PendingPopup{child, disposition, features};
   return DewOpenDecisionAllow;
+}
+
+- (void)onStorageAccessRefusedForSite:(NSString*)site onSite:(NSString*)topLevelSite reason:(NSInteger)reason {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!self.isClosed && [d respondsToSelector:@selector(browser:storageAccessRefusedForSite:onSite:reason:)]) {
+    [d browser:self storageAccessRefusedForSite:site onSite:topLevelSite reason:reason];
+  }
+}
+
+// `url` is on `site` ("https://fancode.com", a schemeful site): the same scheme, and its host or a subdomain of it.
+static BOOL DewURLIsOnSite(NSURL* url, NSString* site) {
+  NSURL* s = [NSURL URLWithString:site];
+  NSString* host = url.host.lowercaseString;
+  NSString* siteHost = s.host.lowercaseString;
+  return host.length && siteHost.length && [url.scheme.lowercaseString isEqualToString:s.scheme.lowercaseString] &&
+         ([host isEqualToString:siteHost] || [host hasSuffix:[@"." stringByAppendingString:siteHost]]);
+}
+
+- (void)onLoginPopupGrantedSite:(NSString*)site onSite:(NSString*)topLevelSite {
+  if ([_loginPopupPriorGrants containsObject:site]) {
+    return;  // there before this pop-up (now extended): never this pop-up's to take back
+  }
+  if (!_loginPopupFreshGrants) {
+    _loginPopupFreshGrants = [NSMutableDictionary dictionary];
+  }
+  _loginPopupFreshGrants[site] = topLevelSite;
+}
+
+/// The pop-up closed. A sign-in pop-up closes itself (window.close(), or its opener's popup.close()) or goes back to the
+/// opener's site (an OAuth callback); an ad or "subscribe" pop-up is closed by the person or by Dew. Then the grants
+/// this pop-up created are taken back; ones it only extended stay.
+- (void)endLoginPopupGrants {
+  NSDictionary<NSString*, NSString*>* fresh = [_loginPopupFreshGrants copy];
+  _loginPopupFreshGrants = nil;
+  if (!fresh.count || !_closeRequestedByApp || _loginPopupReturned) {
+    return;
+  }
+  for (NSString* site in fresh) {
+    NSURL* topLevel = [NSURL URLWithString:fresh[site]];
+    if (topLevel) {
+      BOOL removed = [_engine revokeStorageAccessForSite:site onSite:topLevel profile:_profileKind profileID:_profileIdentifier];
+      dew::Log("login pop-up closed by the app before it finished: its storage-access grant %s", removed ? "removed" : "not removed");
+    }
+  }
+}
+
+- (void)onStorageAccessGrantedToSite:(NSString*)site onSite:(NSString*)topLevelSite {
+  id<DewBrowserDelegate> d = self.delegate;
+  if (!self.isClosed && [d respondsToSelector:@selector(browser:storageAccessGrantedToSite:onSite:)]) {
+    [d browser:self storageAccessGrantedToSite:site onSite:topLevelSite];
+  }
 }
 
 - (void)onBeforePopupAborted:(int)popupId {
@@ -7724,6 +8111,9 @@ static BOOL IsStatelessDevToolsMethod(NSString* method) {
   if (_closed) {
     return;
   }
+  if (_noDewSite && _cefBrowser) {
+    g_noDewSites.erase(_cefBrowser->GetIdentifier());  // renderers started later needn't know it
+  }
   _deferredCreate = nil;
   _closeRequestedByApp = YES;
   if (!_cefBrowser) {
@@ -8079,6 +8469,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"pageScrollSettled"] = @(_pageScrollSettled);
   d[@"topSampleReuses"] = @(_topSampleReuses);
   d[@"topSampleBackoffs"] = @(_topSampleBackoffs);
+  d[@"remoteAncestorArmAcks"] = @(_remoteAncestorArmAcks);
   d[@"topChurnInterval"] = @(_topChurnInterval);
   d[@"topSampleInputDeferrals"] = @(_topSampleInputDeferrals);
   d[@"topSampleProtectedHolds"] = @(_topSampleProtectedHolds);

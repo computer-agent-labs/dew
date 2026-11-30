@@ -177,7 +177,8 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var verb: String?
   /// The page's place on Shelves ("Recipes › Baking"): a ★ chip after its title.
   public var shelfPath: String?
-  /// ★ Bookmarks' page rows: the saved page it is. Its ✕ (and ⌘⌫) takes it off Shelves, not out of history.
+  /// ★ Bookmarks' page rows: the saved page it is. Its ✕ (and ⌥⌘⌫, or ⌘⌫ with nothing typed before the caret,
+  /// `LazySearchDeleteKey`) takes it off Shelves, not out of history.
   public var shelfItemID: String?
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
@@ -202,7 +203,8 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 }
   }
 
-  /// A page from history in the results (not an open page, not History's own rows): ⌘⌫ or its ✕ removes it. (A saved
+  /// A page from history in the results (not an open page, not History's own rows): ⌥⌘⌫ (or ⌘⌫ with nothing typed before
+  /// the caret, `LazySearchDeleteKey`) or its ✕ removes it. (A saved
   /// page in ★ Bookmarks is removed from Shelves instead: `shelfItemID`.)
   public var isRemovablePage: Bool {
     guard style != .history, shelfItemID == nil else { return false }

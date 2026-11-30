@@ -1,0 +1,75 @@
+<!doctype html>
+<html data-fixture="focus.leave">
+<head>
+<meta charset="utf-8">
+<title>Leaving a field</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  .box { display: block; width: 360px; height: 36px; margin: 6px 0 }
+  .row { height: 120px; border-bottom: 1px solid #ddd; padding: 8px }
+  iframe { display: block; width: 360px; height: 48px; border: 1px solid #bbb; margin: 6px 0 }
+  #palette { display: none }
+</style>
+</head>
+<body>
+<h1>Leaving a field</h1>
+<!-- A plain field. -->
+<input id="plain" class="box" placeholder="a plain field">
+<!-- Its Esc puts the focus back, after Dew's blur (as a page dialog returning the focus to its field). -->
+<input id="returning" class="box" placeholder="Esc puts the focus back">
+<!-- A page that keeps taking a field: back on blur, and every 250 ms while no field has the focus (on `?relentless=1`). -->
+<input id="relentless" class="box" placeholder="takes the focus back">
+<!-- An editor in a same-origin frame, and a button of the page that focuses it (as an app's "Edit" button). -->
+<iframe id="frame-editor" srcdoc="<div id='editor' contenteditable='true' style='min-height:30px;font:14px sans-serif'>an editor in a frame</div>"></iframe>
+<button id="edit" class="box">Edit</button>
+<!-- A palette the page opens on ⌘ + `window.__paletteKey`, focusing its field as it handles the key. -->
+<input id="palette" class="box" placeholder="the page's palette">
+<div id="rows"></div>
+<script>
+(function () {
+  const rows = document.getElementById('rows');
+  for (let i = 0; i < 40; i++) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = 'Row ' + i;
+    rows.appendChild(row);
+  }
+
+  const returning = document.getElementById('returning');
+  returning.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') setTimeout(function () { returning.focus(); }, 40);
+  });
+
+  document.getElementById('edit').addEventListener('click', function () {
+    document.getElementById('frame-editor').contentDocument.getElementById('editor').focus();
+  });
+  window.__paletteKey = null;
+  document.addEventListener('keydown', function (e) {
+    if (!e.metaKey || !window.__paletteKey || e.key.toLowerCase() !== window.__paletteKey) return;
+    e.preventDefault();
+    const palette = document.getElementById('palette');
+    palette.style.display = 'block';
+    palette.focus();
+  });
+
+  // Off until the step turns it on (`window.__relentless = true`), so the other steps' fields stay theirs.
+  const relentless = document.getElementById('relentless');
+  window.__relentless = new URLSearchParams(location.search).has('relentless');
+  relentless.addEventListener('blur', function () {
+    if (window.__relentless) setTimeout(function () { relentless.focus(); }, 0);
+  });
+  setInterval(function () {
+    const a = document.activeElement;
+    if (window.__relentless && (!a || a === document.body)) relentless.focus();
+  }, 250);
+
+  // Keys the page itself saw, by name (did a key reach the page?).
+  window.__keys = [];
+  addEventListener('keydown', function (e) { window.__keys.push(e.key); }, true);
+  F.ready();
+})();
+</script>
+</body>
+</html>

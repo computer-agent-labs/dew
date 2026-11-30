@@ -1260,8 +1260,8 @@ struct LazySearchOptionsBuilder {
   /// Pages with every word come first, then pages with some.
   private func readSection(shown: Set<URL>) -> LazySearchSection? {
     guard model.filterValue == nil, model.keepsPageText, model.keptSearchLimit != nil else { return nil }
-    // A page removed with ⌘⌫ or its ✕ leaves here too: Hindsight still has its words, and the row stayed (⌘⌫ took the key
-    // and nothing left).
+    // A page removed with ⌥⌘⌫ (or ⌘⌫) or its ✕ leaves here too: Hindsight still has its words, and the row stayed (the key
+    // was taken and nothing left).
     let rows = model.keptHits.filter { !shown.contains($0.url) && !model.removedPageURLs.contains($0.url) }
       .prefix(LazySearchModel.readLimit).map { hit in
       let site = Self.historySite(hit.url)

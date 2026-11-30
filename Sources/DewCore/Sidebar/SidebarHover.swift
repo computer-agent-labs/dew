@@ -13,7 +13,7 @@ public enum SidebarRowHover: Equatable, Sendable {
   case pairSide
 }
 
-/// A page row's pill inside its table row (`TabRowView`): 36 pt tall, centred in the 40 pt row; a sub-page's starts after
+/// A page row's pill inside its table row (`TabRow`): 36 pt tall, centred in the 40 pt row; a sub-page's starts after
 /// its L-dot indicator. The whole pill is the row's hover, its left third the grip.
 public enum SidebarHoverGeometry {
   /// The sub-page indicator's slot before a sub-page's pill.
@@ -27,7 +27,7 @@ public enum SidebarHoverGeometry {
   }
 
   /// The zone under `point` (in the row's coordinates): `.none` outside the pill. `paired`: the row is a pair's (its two
-  /// halves split the pill in the middle, `TabRowView`), whose grip is the left third of its main page's half: the rest
+  /// halves split the pill in the middle, `TabRow`), whose grip is the left third of its main page's half: the rest
   /// of that half reaches its buttons.
   public static func zone(at point: CGPoint, inRow row: CGRect, isSubTab: Bool, folderIndent: CGFloat = 0,
                           trailingInset: CGFloat = 0, paired: Bool = false) -> SidebarRowHover {

@@ -196,6 +196,10 @@ public enum ImportBrowser: String, CaseIterable, Sendable, Identifiable, Codable
   /// Files & Folders only when it's closed or its pick doesn't let Dew in. Nothing is read before the user picks the
   /// browser: their own pick lists the folder (an authorized one is counted then), Setup's pick of the default browser
   /// doesn't, and going on lists it again.
+  ///
+  /// This list is only what's known before reading. Any other browser's folder that macOS turns down gets the same panel
+  /// once a read finds it refused (`BrowserImportLocator.refusedFolder`), so a browser Apple adds later still imports;
+  /// what the list adds is that nothing is read before the pick, and the heads-up shows before any read.
   public var dataFolderIsProtected: Bool {
     guard Self.macOSProtectsBrowserData else { return false }
     switch self {

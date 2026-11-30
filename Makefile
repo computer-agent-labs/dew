@@ -1,4 +1,4 @@
-.PHONY: all app deps bootstrap gen build run try lint check-configs test test-changed e2e perf clean twin twin-gen
+.PHONY: all app deps bootstrap gen build run try lint check-configs test test-changed e2e perf clean
 CONFIG ?= Debug
 # Dew's glass is our own in every build (MaxGlass.swift): plain `make build` is the product.
 # `GLASS=lab` (its old name `GLASS=max` still works): the developer-only lab build, `DEW_MAX_GLASS_LAB` (the switches,
@@ -56,8 +56,11 @@ else
 	xcodegen generate --quiet
 endif
 
+# Dew's UI is AppKit only: after the build, scripts/check-no-swiftui.sh fails it when any Mach-O in the app links or
+# imports SwiftUI, SwiftUICore or AttributeGraph (the source side is `make lint`'s no-SwiftUI rule).
 build: gen
 	xcodebuild -project Dew.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(DERIVED) -quiet $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build
+	scripts/check-no-swiftui.sh "$(APP)"
 
 # The build's default profile, on the real backend: ~/Library/Application Support/Dew (com.dewbrowser.macos.dev) for a
 # Debug build, or "Dew (<bundle id>)" for the id Config/identity.local.xcconfig gives it; a Release build opens the
@@ -131,8 +134,16 @@ test-changed:
 
 UV ?= uv
 
+ifeq ($(E2E),off)
+e2e:
+	@echo 'make e2e needs the test harness. Remove E2E=off.' >&2; exit 2
+else ifneq ($(filter $(CONFIG),Debug ReleaseE2E),$(CONFIG))
+e2e:
+	@echo 'make e2e needs CONFIG=Debug or CONFIG=ReleaseE2E.' >&2; exit 2
+else
 e2e: build
-	scripts/run-e2e.sh
+	scripts/run-e2e.sh --app "$(APP)"
+endif
 
 # Perf builds ReleaseE2E, Release with the test harness compiled in (project.yml, `configs:`).
 perf:
@@ -142,27 +153,6 @@ perf:
 check-configs: gen
 	$(CHECK_CONFIGS)
 
-# The AppKit twin: the same app with no SwiftUI, from twin.yml, into its own DerivedData. Its app
-# is $(TWIN_APP). TWIN_BUNDLE_ID=com.dewbrowser.macos for a build the measuring rig compares with today's app.
-# Its glass is our own in every build, as today's: plain `make twin` is the product. `make twin GLASS=lab`
-# (or its old name `GLASS=max`): the lab, DEW_MAX_GLASS_LAB (the same switches and Apple's-glass arm as today's lab),
-# into its own DerivedData.
-TWIN_DERIVED := build/TwinDerivedData$(if $(GLASS_LAB),-maxglass)
-TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
-
-# A build checks sources and the ledger; the merge guard (--merges) runs before each share or push of the twin branch,
-# not in a build, so a shallow build clone without the merges' history still builds (TWIN_CHECK_FLAGS= runs it all).
-TWIN_CHECK_FLAGS ?= --no-merges
-
-twin-gen:
-	python3 scripts/twin-sources.py --check $(TWIN_CHECK_FLAGS)
-	xcodegen generate --quiet --spec twin.yml
-
-twin: twin-gen
-	xcodebuild -project DewTwin.xcodeproj -scheme Dew -configuration $(CONFIG) -derivedDataPath $(TWIN_DERIVED) -quiet \
-	  $(if $(TWIN_BUNDLE_ID),DEW_BUNDLE_ID=$(TWIN_BUNDLE_ID)) $(GLASS_FLAGS) $(XCODEBUILD_FLAGS) build
-	scripts/twin-no-swiftui.sh "$(TWIN_APP)"
-
 clean:
 	scripts/dev-app.sh stop --all
-	rm -rf build Dew.xcodeproj DewTwin.xcodeproj
+	rm -rf build Dew.xcodeproj

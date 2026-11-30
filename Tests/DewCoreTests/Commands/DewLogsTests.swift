@@ -412,13 +412,19 @@ final class DewLogsTests: XCTestCase {
                            layout: layout)
     let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(state.json.utf8)) as? [String: Any])
     let json = try XCTUnwrap(object["layout"] as? [String: Any])
-    XCTAssertEqual(Set(json.keys), ["window", "sidebar", "mainCard", "sideCard", "topBar"], "what isn't there is left out")
+    XCTAssertEqual(Set(json.keys), ["window", "sidebar", "mainCard", "sideCard", "topBar", "sidebarPosition"], "what isn't there is left out")
+    XCTAssertEqual(json["sidebarPosition"] as? String, "left")
     let sidebar = try XCTUnwrap(json["sidebar"] as? [String: Any])
     XCTAssertEqual(Set(sidebar.keys), ["x", "y", "width", "height"], "frames only")
     XCTAssertEqual(sidebar["width"] as? Double, 315)
     XCTAssertEqual(sidebar["y"] as? Double, Double(ShellGeometry.topBarHeight), "under the top bar")
     XCTAssertEqual(try JSONDecoder().decode(DewUIState.self, from: Data(state.json.utf8)), state, "the JSON reads back the same")
-    XCTAssertTrue(state.text.contains("layout      sidebar 0,48 315×752; top bar 0,0 1200×48; page card "), state.text)
+    XCTAssertTrue(state.text.contains("layout      sidebar (left) 0,48 315×752; top bar 0,0 1200×48; page card "), state.text)
+    // On the right: the column at the window's right edge, and it says so.
+    let right = DewUIState.Layout(ShellGeometry(.init(windowSize: CGSize(width: 1200, height: 800), sidebarWidth: 315, sidebarDocked: true,
+                                                      sidebarVisible: true, sidebarOnRight: true)))
+    XCTAssertEqual(right.sidebarPosition, "right")
+    XCTAssertEqual(right.sidebar?.x, 1200 - 315)
     XCTAssertTrue(state.text.contains("; side card "), state.text)
   }
 

@@ -420,6 +420,8 @@ void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
   // Extension action changes (setIcon, setBadgeText, …) of this page's profile reach the app (patch 0013; once per
   // profile).
   WatchExtensionActions(browser->GetIdentifier());
+  // A frame's refused requestStorageAccess() reaches its page (patch 0054; once, a no-op without it).
+  InstallStorageAccessSignals();
   if (kind_ == Kind::kDefault) {
     if (![[DewEngineCore current] browserForCefIdentifier:browser->GetIdentifier()]) {
       [[DewEngineCore current] adoptUnparentedBrowser:browser];
@@ -530,7 +532,14 @@ bool Client::OnAutoResize(CefRefPtr<CefBrowser> browser, const CefSize& new_size
 }
 
 bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect& new_bounds) {
-  // Pages can't move/resize Dew tabs (window.resizeTo / moveTo).
+  // Pages can't move/resize Dew tabs (window.resizeTo / moveTo): Chromium never moves its own window here. A pop-up
+  // window Chromium made (the default client: FedCM's IdP sign-in pop-up, sized 500 pt wide by
+  // FedCmModalDialogView::ResizeAndFocusPopupWindow; an extension's popup window's own window.resizeTo) asks its card
+  // for that size instead (`-[DewBrowser contentsBoundsRequested:]`; kept until it's adopted, as FedCM asks before).
+  if (kind_ == Kind::kDefault && new_bounds.width > 0 && new_bounds.height > 0) {
+    [[DewEngineCore current] contentsBoundsRequested:NSMakeSize(new_bounds.width, new_bounds.height)
+                                forCefIdentifier:browser->GetIdentifier()];
+  }
   return true;
 }
 
@@ -767,7 +776,8 @@ bool Client::OnCertificateError(CefRefPtr<CefBrowser> browser,
   }
   // Pending patch 0024: a host that only allows secure connections (HSTS) gets no way past the error, as in Chrome.
   // Without the export, every error can be continued past, as before.
-  static const auto isStrict = reinterpret_cast<bool (*)()>(dlsym(FrameworkImage(), "dew_certificate_error_is_strict_v1"));
+  static const auto isStrict = reinterpret_cast<bool (*)()>(
+      dew::EngineExport(FrameworkImage(), "certificate_error_is_strict_v1"));
   const BOOL strict = isStrict && isStrict();
   // The certificate the warning shows: Continue anyway lets through only that one (`TabRuntime.answerCertificateQuestion`).
   NSData* der = nil;
@@ -813,6 +823,17 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
   DewBrowser* b = Resolve(browser);
   Log("OnOpenURLFromTab url=%s disp=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(), target_disposition);
   if (target_disposition == CEF_WOD_CURRENT_TAB || target_disposition == CEF_WOD_SAVE_TO_DISK) {
+    return false;
+  }
+  // FedCM's IdP pop-up (patch 0055): Chromium makes it, so FedCM keeps its WebContents and
+  // IdentityProvider.close() in it closes it; it comes back as an unparented browser that Dew shows as a pop-up card
+  // over the page (adoptUnparentedBrowser:). 0055 says so only inside FedCmModalDialogView::ShowPopupWindow's
+  // OpenURLFromTab, which calls this on the UI thread: any other URL opened here (a Chrome feature's own window, a
+  // ⌘-click, FedCM's privacy and terms links) stays Dew's.
+  if (FedCmPopupOpening()) {
+    Log("OnOpenURLFromTab: FedCM's sign-in pop-up, Chromium opens it");
+    // Shown over the page that asked (the app's card), not over whichever page has the focus.
+    [[DewEngineCore current] noteFedCmPopupURL:ToURL(target_url) opener:b];
     return false;
   }
   if (!b) {
@@ -911,6 +932,12 @@ bool Client::OnRequestMediaAccessPermission(CefRefPtr<CefBrowser> browser,
                                                          granted:^(DewMediaKinds granted) {
                                                            [weak noteMediaGranted:granted];
                                                          }];
+  // Patch 0053: a getDisplayMedia request the app answers with the source the person picks (only while asked here).
+  if (kinds & DewMediaScreenVideo) {
+    if (uint64_t display = dew::DisplayCaptureCurrentRequest()) {
+      [req setDisplayCaptureRequest:display hints:dew::DisplayCaptureHints(display)];
+    }
+  }
   [b onPrompt:req];
   return true;
 }
@@ -1324,9 +1351,21 @@ bool Client::OnFileDialog(CefRefPtr<CefBrowser> browser,
 
 // Renderers that did not get the scripts via extra_info (browsers created by Chrome, renderers spawned after a
 // setUserScripts update) receive the current list when the frame connects; the helper keeps the newest version.
+// A new frame object: "Run this page without Dew"'s site goes first, queued by CEF until the frame attaches, so it's
+// in the renderer before any document of the frame commits there (developer mode; nothing while it was never on).
+void Client::OnFrameCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame) {
+  if (DewBrowser* b = Resolve(browser)) {
+    [b sendRunsWithoutDewToFrame:frame];
+  }
+}
+
 void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, bool reattached) {
   DewEngineCore* engine = [DewEngineCore current];
   DewBrowser* b = Resolve(browser);
+  // And again at attach (a frame re-attached from the back-forward cache gets the site of now).
+  if (b && frame) {
+    [b sendRunsWithoutDewToFrame:frame];
+  }
   if (engine && frame) {
     const int scriptsVersion = engine.scriptsVersion;
     if (!b || [b needsScriptsSyncForFrame:frame version:scriptsVersion]) {

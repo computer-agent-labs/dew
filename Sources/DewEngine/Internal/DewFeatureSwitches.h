@@ -69,4 +69,33 @@ inline std::string MergeFeatureList(std::string_view base, std::string_view adde
   return out;
 }
 
+// FedCM (an exception to showing no Chromium UI): on only with Chromium patch 0055 (`dew_fedcm_in_embedder_v1`), whose
+// dialogs fall back to Chromium's bubble in Dew's windows (the modal one dereferenced a missing views widget and
+// crashed the browser) and whose IdP pop-up Dew can tell apart. Then only the core prompts are on (the account
+// chooser in both modes, navigator.login, IdentityProvider.close, disconnect, errors; auto re-authentication never
+// happens in Dew, as it also needs the password manager's auto sign-in, which Dew turns off); each
+// FedCM feature beyond them is named off, so a later Chromium default can't bring its UI in: the omnibox chip
+// (FedCmAmbientUI) and ambient bubble, IdP registration, delegation, FedCM accounts in Chrome's autofill, lightweight
+// mode, navigation interception, the identity handler, native IdPs, the IdP metrics endpoint, several IdPs in a button
+// request, FedCmEmbedderInitiatedLogin (on by default in 158; Chrome's actor tasks, which Dew doesn't host), and
+// SegmentationPlatformFedCmUser (on by default on desktop in 158): its model can set the passive prompt's volume to
+// "ambient", the other way into the omnibox chip (FedCmAccountSelectionView::IsAmbientEnabled). Off today only because
+// Dew turns the whole segmentation platform off; named here so FedCM doesn't depend on that.
+// Without the patch FedCm itself is off, the browser side and the page API.
+inline std::string FedCmDisabledFeatures(bool fedcmInEmbedder) {
+  return fedcmInEmbedder
+             ? "FedCmAmbientUI,FedCmAmbientBubble,FedCmIdPRegistration,FedCmDelegation,FedCmAutofill,"
+               "FedCmLightweightMode,FedCmNavigationInterception,FedCmIdentityHandler,FedCmNativeIdPs,"
+               "FedCmMetricsEndpoint,FedCmActiveModeMultipleIdentityProviders,FedCmEmbedderInitiatedLogin,"
+               "SegmentationPlatformFedCmUser"
+             : "FedCm";
+}
+
+// The page-side (Blink) twins of the above.
+inline std::string FedCmDisabledBlinkFeatures(bool fedcmInEmbedder) {
+  return fedcmInEmbedder ? "FedCmIdPRegistration,FedCmDelegation,FedCmAutofill,FedCmLightweightMode,"
+                           "FedCmNavigationInterception,FedCmIdentityHandler,FedCmActiveModeMultipleIdentityProviders"
+                         : "FedCm";
+}
+
 }  // namespace dew

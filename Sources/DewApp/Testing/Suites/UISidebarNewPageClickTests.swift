@@ -43,9 +43,6 @@ extension UISuites {
     return count
   }
 
-  /// The AppKit twin runs this test (its sidebar is `TwinSidebar`), as `AXDumpSuite.appKind` tells the apps apart.
-  private static var newPageClickInTwin: Bool { NSClassFromString("Dew.TwinSidebar") != nil }
-
   /// `layer`'s tree as committed, rendered into a bitmap at its scale.
   private static func layerImage(_ layer: CALayer) -> CGImage? {
     let scale = max(1, layer.contentsScale), size = layer.bounds.size
@@ -252,19 +249,11 @@ extension UISuites {
         let new = clicks["new"] ?? [], old = clicks["old"] ?? []
         ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
                    "\(new.filter(\.oneFrame).count) of \(new.count)")
-        // The probe tells the arms apart: before, the card's commit had neither (the row and the pane came a commit later).
-        // Today's app only. The AppKit twin's old arm comes in one commit too: its views update in its update cycle's
-        // flush, just before the run loop waits (TwinUpdateCycle), after the click's next-turn refresh and row pass, so
-        // the bar's card never went out alone there. Logged for the twin, not checked.
-        // Only clicks the probe read count: one it never read has neither, which proves nothing about the arms.
+        // The old arm comes in one commit too: the views update in the update cycle's flush, just before the run loop
+        // waits (UpdateCycle), after the click's next-turn refresh and row pass, so the bar's card never goes out
+        // alone. Logged, not checked. Only clicks the probe read count.
         let probedOld = old.filter(\.probed)
-        if Self.newPageClickInTwin {
-          ctx.log("\(tag): twin, DEW_NEWPAGE_OLD=1: \(probedOld.filter(\.oneFrame).count) of \(probedOld.count) probed in one commit too (its update cycle runs after the next turn's refresh; \(old.count) old clicks)")
-        } else {
-          ctx.expect(!probedOld.isEmpty && probedOld.filter(\.oneFrame).count < probedOld.count,
-                     "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
-                     "\(probedOld.filter(\.oneFrame).count) of \(probedOld.count) probed had both (\(old.count) old clicks)")
-        }
+        ctx.log("\(tag): DEW_NEWPAGE_OLD=1: \(probedOld.filter(\.oneFrame).count) of \(probedOld.count) probed in one commit too (the update cycle runs after the next turn's refresh; \(old.count) old clicks)")
         let (nFirst, oFirst) = (Self.median(new.map(\.first)), Self.median(old.map(\.first)))
         let (nStill, oStill) = (Self.median(new.map(\.still)), Self.median(old.map(\.still)))
         ctx.log(String(format: "%@ medians (n %d / %d): first change %.1f vs old %.1f ms; still %.1f vs old %.1f ms (%+.1f)",

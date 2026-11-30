@@ -24,6 +24,7 @@ typedef NS_OPTIONS(NSUInteger, DewStateFields) {
   DewStateFieldDiscard = 1 << 15,
   DewStateFieldScroll = 1 << 16,  // scrollSettles
   DewStateFieldMediaSession = 1 << 17,  // hasMediaSession / mediaSession…
+  DewStateFieldDeveloper = 1 << 18,  // runsWithoutDewSite (developer mode)
 };
 
 typedef NS_ENUM(NSInteger, DewDisposition) {
@@ -93,6 +94,9 @@ typedef NS_ENUM(NSInteger, DewContentSetting) {
   DewContentSettingJavaScript,
   DewContentSettingClipboard,
   DewContentSettingScreenCapture,
+  /// Chromium's FEDERATED_IDENTITY_API: whether sites may show FedCM's sign-in prompt on their own (One Tap). A button
+  /// the person clicks (FedCM's active mode) isn't held back by it (Chromium's CanBypassPermissionStatusCheck).
+  DewContentSettingSignInPrompts,
 };
 
 typedef NS_ENUM(NSInteger, DewContentSettingValue) {
@@ -337,6 +341,13 @@ NS_SWIFT_UI_ACTOR
 /// The person answered (before macOS is asked): a later change of the site's camera / microphone settings wins.
 - (void)noteMediaAnswered;
 - (void)respondMediaAllowed:(DewMediaKinds)allowed remember:(BOOL)remember;
+/// A screen share the app picks the source of (Chromium patch 0053): what the page asked for (the engine's JSON:
+/// thisTab, audio, surface, excludeSelf, excludeMonitor, excludeSystemAudio, windowAudio, systemAudioSupported,
+/// windowSound); nil for any other request, or an engine without the patch.
+@property(nonatomic, readonly, copy, nullable) NSDictionary<NSString*, id>* displayHints;
+/// Answers a `displayHints` request with a source: `kind` 1 the page of CEF browser `page`, 2 a window, 3 a screen
+/// (macOS's picker opens next; its Cancel refuses the page). YES when the engine took it; NO refuses the page.
+- (BOOL)respondShareKind:(NSInteger)kind page:(NSInteger)page sound:(BOOL)sound;
 - (void)cancel;
 /// Called once if the request is cancelled before it's answered (its page closed): what the app showed for it goes.
 @property(nonatomic, copy, nullable) void (^onCancel)(void);

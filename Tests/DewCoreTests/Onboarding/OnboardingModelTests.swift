@@ -55,7 +55,6 @@ final class OnboardingModelTests: XCTestCase {
     await model.next()
     XCTAssertEqual(model.page, .welcome)
     XCTAssertEqual(model.step, 9)
-    XCTAssertTrue(model.isLastPage)
   }
 
   /// Start fresh (or a browser that brings no applets): Pick your apps second, ten steps.

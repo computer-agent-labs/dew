@@ -42,7 +42,7 @@ extension UISuites {
         try await ctx.waitUntil("switched to the subpage", timeout: 3) { d.e2eActiveTabID() == child }
         return child
       }
-      @MainActor func asked() -> Bool { app.modals.all.contains { if case .externalProtocol = $0 { true } else { false } } }
+      @MainActor func asked() -> Bool { if case .externalProtocol? = app.cards.top { return true } else { return false } }
 
       try await ctx.step("the subpage asks \"Open FaceTime?\"; Go! opens it, the subpage closes and the page is back") {
         let child = try await openAppLinkSubpage()
@@ -214,10 +214,10 @@ extension UISuites {
       ctx.onCleanup {
         app.preferences.peekLockedPageLinks = lockedOn
         tab.locked = false
-        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+        if case .popup(let handle, _)? = app.cards.top { app.runtime.closePopup(handle); app.cards.topList.dismissPopup(browserID: handle.id) }
       }
       @MainActor func peek() -> (any BrowserHandle)? {
-        guard case .popup(let handle, _)? = app.modals.current else { return nil }
+        guard case .popup(let handle, _)? = app.cards.top else { return nil }
         return handle
       }
 

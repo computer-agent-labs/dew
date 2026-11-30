@@ -46,8 +46,8 @@ final class PageTweakRuntime {
     installed = true
     let started = runtime.onDocumentLoadStarted, loaded = runtime.onDocumentLoaded, gone = runtime.onBrowserGone
     let crashed = runtime.onTabCrashed
-    runtime.onDocumentLoadStarted = { [weak self] id in
-      started?(id)
+    runtime.onDocumentLoadStarted = { [weak self] id, url in
+      started?(id, url)
       self?.documentStarted(id)
     }
     runtime.onDocumentLoaded = { [weak self] id in

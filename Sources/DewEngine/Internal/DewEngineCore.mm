@@ -1,6 +1,7 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#import "DewEngineInfo.h"
 #import "DewPumpActivity.h"
 #include "DewQuitMarks.h"
 #include "DewFeatureSwitches.h"
@@ -459,10 +460,15 @@ static NSDictionary* CEFInfoDictionary() {
   return cached;
 }
 
-// Chromium patches in the CEF framework (packaging writes DewChromiumPatches into its Info.plist).
+// A Dew patch's switch: dew-NAME.
+static std::string PatchSwitch(const char* name) {
+  return std::string("dew-") + name;
+}
+
+// Chromium patches in the CEF framework (scripts/build-codec-cef.sh lists them in its Info.plist: DewChromiumPatches;
+// DewEngineInfo.h).
 NSArray<NSString*>* ChromiumPatches() {
-  id v = CEFInfoDictionary()[@"DewChromiumPatches"];
-  return [v isKindOfClass:NSArray.class] ? v : @[];
+  return EngineInfoPatches(CEFInfoDictionary());
 }
 
 // "High refresh rate", live (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): every renderer starts with
@@ -500,7 +506,13 @@ class App : public CefApp, public CefBrowserProcessHandler {
                                             g_mainFrameFullRate.load(std::memory_order_relaxed) ? "1" : "0");
       }
       if (g_blockHiddenAutoplay.load(std::memory_order_relaxed)) {
-        command_line->AppendSwitch("dew-block-hidden-autoplay");
+        static const std::string blockSwitch = PatchSwitch("block-hidden-autoplay");
+        command_line->AppendSwitch(blockSwitch);
+      }
+      // Developer mode's pages without Dew: known to a new renderer before any of its documents.
+      const std::string noDew = dew::NoDewSitesSwitchValue();
+      if (!noDew.empty()) {
+        command_line->AppendSwitchWithValue(dew::kNoDewSitesSwitch, noDew);
       }
     }
     if (!LaunchMarksOn()) {
@@ -535,8 +547,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // GlicActorUi (default-on in 154 and 156) null-derefs in ActorUiContentsContainerController::OnWebContentsAttached
     // for Chrome-style BrowserViews in frameless CefWindows (browser-process SIGSEGV at creation). Glic is
     // Google-only UI we never host.
-    // FedCm: no Chrome account chooser for "Sign in with Google" and the like; sites fall back to their popup or
-    // redirect sign-in, as in browsers without FedCM.
+    // FedCM, the one exception to showing none of Chromium's own UI besides print preview: on with Chromium patch 0055
+    // only, and then only its core prompts (Chromium's bubble, its IdP pop-up as a Dew pop-up card); every other FedCM
+    // feature is named off (dew::FedCmDisabledFeatures). An engine without 0055 keeps FedCm off: its button-mode dialog
+    // crashed the browser in Dew's windows.
     // Google-only calls with a feature switch. AimEnabled: AI Mode's kill switch; with it on, Chromium asks
     // www.google.com/async/folae whether AI Mode is available, at startup and when the Google cookies or the network
     // change, with the profile's Google cookies. Dew never shows the omnibox or new tab page AI Mode lives in.
@@ -554,7 +568,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // AutofillAiWalletPrivatePasses: skips Chromium's synchronous LocalAuthentication XPC check on every new tab
     // (Dew manages autofill and passwords itself). OptimizationHints, OptimizationGuideModelDownloading,
     // SegmentationPlatform, AutofillServerCommunication: unused Google ML/autofill services Dew never hosts.
-    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic,FedCm,"
+    const bool fedcmInEmbedder = dew::FedCmEnabled();
+    Log("engine: FedCM %s", fedcmInEmbedder ? "on (patch 0055)" : "off (no patch 0055 in this framework, or DEW_ENGINE_NO_FEDCM)");
+    std::string disabled = "MediaRouter,DialMediaRouteProvider,GlobalMediaControls,GlicActorUi,Glic," +
+                           dew::FedCmDisabledFeatures(fedcmInEmbedder) + ","
                            "AimEnabled,PreconnectToSearch,FileChooserMinWindowSize,AutofillAiWalletPrivatePasses,"
                            "OptimizationHints,OptimizationGuideModelDownloading,SegmentationPlatform,"
                            "AutofillServerCommunication,LensOverlay,LensStandalone,ShoppingList,PriceInsights,"
@@ -642,8 +659,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // Chrome's page buttons that ask for a permission (<usermedia>, <camera>, <microphone>, <geolocation>; on by
     // default in 154 and 156, Google Meet uses <usermedia>) need Chrome's own prompt: an Allow through the CEF prompt aborts
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
-    // FedCm: also the page-side API (IdentityCredential, navigator.credentials.get({identity})), so sites see no FedCM.
-    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement,FedCm";
+    // FedCM's page side follows the same rule (dew::FedCmDisabledBlinkFeatures): without patch 0055 there's no
+    // IdentityCredential or navigator.credentials.get({identity}), so sites see no FedCM.
+    std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement," +
+                                dew::FedCmDisabledBlinkFeatures(fedcmInEmbedder);
     std::string blinkEnabled;  // none of Dew's own; tests may add some (extraSwitches)
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
     // ExtensionServiceWorkerVoter, off by default in 154 and 156). Without it Chromium's process priority policy leaves an
@@ -693,17 +712,23 @@ class App : public CefApp, public CefBrowserProcessHandler {
       Log("engine: measurement switch DEW_FIELDS_INJECT=%s%s", start ? "start" : "late",
           (start || value == "late") ? "" : (value.empty() ? " (default)" : " (unknown value, default)"));
     }
-    // 0026 v2 / 0040 v3: which filter the renderers are asked for (the helper switches v2/v3 on by name).
-    if (dew::NativeFormSignalV2Exported() || dew::NativeFormSignalV3Exported() || getenv("DEW_ENGINE_FORM_SIGNAL")) {
+    // 0026 v2 / 0040 v3 / 0051 v4: which filter the renderers are asked for (the helper switches v2/v3/v4 on by name).
+    if (dew::NativeFormSignalV2Exported() || dew::NativeFormSignalV3Exported() || dew::NativeFormSignalV4Exported() ||
+        getenv("DEW_ENGINE_FORM_SIGNAL")) {
       const char* v = getenv("DEW_ENGINE_FORM_SIGNAL");
-      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine v2=%d v3=%d)",
+      Log("engine: form signal %s (DEW_ENGINE_FORM_SIGNAL=%s; engine v2=%d v3=%d v4=%d)",
           dew::NativeFormSignalFilter(), v ? v : "unset",
-          dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0);
+          dew::NativeFormSignalV2Exported() ? 1 : 0, dew::NativeFormSignalV3Exported() ? 1 : 0,
+          dew::NativeFormSignalV4Exported() ? 1 : 0);
     }
     std::string enabled = "ExtensionServiceWorkerVoter";
+    // Patch 0016's feature.
+    const std::string leaseFeature = "DewExtensionLease";
+    // Whether the engine has the patches' exports (patch 0009's marker, in every release engine).
+    Log("engine: patch exports %s", dew::EngineExport("page_discard_supported") ? "dew_" : "none");
     NSDictionary<NSString*, NSString*>* env = NSProcessInfo.processInfo.environment;
     if (ExtensionLease().lease && ![env[@"DEW_ENGINE_EXTENSION_BROAD_VOTER"] isEqualToString:@"1"]) {
-      enabled = "DewExtensionLease";
+      enabled = leaseFeature;
       const NSInteger seconds = env[@"DEW_ENGINE_EXTENSION_LEASE_SECONDS"].integerValue;
       if (seconds >= 1 && seconds <= 60) {
         enabled += ":seconds/" + std::to_string(seconds);
@@ -861,8 +886,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
     if (dew::HiddenGpuEvictExported() && !getenv("DEW_ENGINE_NO_GPU_EVICT")) {
       const char* customArgs = getenv("DEW_ENGINE_GPU_EVICT_ARGS");
       const std::string evictArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,10");
-      if (!command_line->HasSwitch("dew-evict-hidden-gpu")) {
-        command_line->AppendSwitchWithValue("dew-evict-hidden-gpu", evictArgs);
+      const std::string evictSwitch = PatchSwitch("evict-hidden-gpu");
+      if (!command_line->HasSwitch(evictSwitch)) {
+        command_line->AppendSwitchWithValue(evictSwitch, evictArgs);
       }
       for (const char* feature : {"HideDelegatedFrameHostMac", "NotifyCompositorOfWindowVisibilityOnMacOs",
                                   "VizBufferQueueDiscardOnVisibilityChange"}) {
@@ -870,7 +896,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
           enabled += std::string(enabled.empty() ? "" : ",") + feature;
         }
       }
-      const std::string effectiveArgs = command_line->GetSwitchValue("dew-evict-hidden-gpu").ToString();
+      const std::string effectiveArgs = command_line->GetSwitchValue(evictSwitch).ToString();
       Log("engine: hidden GPU frame eviction on (patch 0036, args=%s)", effectiveArgs.c_str());
     }
     // Upstream Chromium 158 idle throttling & background memory reclamation: shorten hidden-while-loading grace from
@@ -960,21 +986,31 @@ class App : public CefApp, public CefBrowserProcessHandler {
         !getenv("DEW_ENGINE_NO_PARK_COMPOSITOR")) {
       const char* customArgs = getenv("DEW_ENGINE_PARK_COMPOSITOR_ARGS");
       const std::string parkArgs = (customArgs && *customArgs) ? std::string(customArgs) : std::string("2,12");
-      if (!command_line->HasSwitch("dew-park-hidden-compositor")) {
-        command_line->AppendSwitchWithValue("dew-park-hidden-compositor", parkArgs);
+      const std::string parkSwitch = PatchSwitch("park-hidden-compositor");
+      if (!command_line->HasSwitch(parkSwitch)) {
+        command_line->AppendSwitchWithValue(parkSwitch, parkArgs);
       }
       Log("engine: hidden compositor parking on (patch 0041, args=%s)",
-          command_line->GetSwitchValue("dew-park-hidden-compositor").ToString().c_str());
+          command_line->GetSwitchValue(parkSwitch).ToString().c_str());
     }
     // Chromium patch 0042: keep Dew's no-gesture autoplay on visible foreground tabs while blocking hidden background
     // tabs from autoplaying media/AudioContext and exempting themselves from background throttling & E-core QoS.
     // Gated on the engine export. Kill switch: DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY=1.
     if (dew::BlockHiddenAutoplayExported() && !getenv("DEW_ENGINE_NO_BLOCK_HIDDEN_AUTOPLAY")) {
       g_blockHiddenAutoplay.store(true, std::memory_order_relaxed);
-      if (!command_line->HasSwitch("dew-block-hidden-autoplay")) {
-        command_line->AppendSwitch("dew-block-hidden-autoplay");
+      const std::string blockSwitch = PatchSwitch("block-hidden-autoplay");
+      if (!command_line->HasSwitch(blockSwitch)) {
+        command_line->AppendSwitch(blockSwitch);
       }
       Log("engine: hidden autoplay blocking on (patch 0042)");
+    }
+    // Chromium patch 0053: a window or a screen to share is picked in macOS's own picker (SCContentSharingPicker), which
+    // needs no Screen Recording permission on macOS 15+ and shows no "bypass the private window picker" alert. Chromium's
+    // UseSCContentSharingPicker gives it a picker to open and makes every window / screen capture go through it, so it is
+    // on exactly when the app picks sources (dew::DisplayCaptureSupported); otherwise CEF's own screen capture stays.
+    if (dew::DisplayCaptureSupported() && !isDisabled("UseSCContentSharingPicker") &&
+        !listed(enabled, "UseSCContentSharingPicker") && !listed(cefEnabled, "UseSCContentSharingPicker")) {
+      enabled += std::string(enabled.empty() ? "" : ",") + "UseSCContentSharingPicker";
     }
     // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
     // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
@@ -992,7 +1028,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
       auto on = [&](const std::string& name) { return listed(enabled, name) && !listed(disabled, name); };
-      NSString* mode = on("DewExtensionLease") ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
+      NSString* mode = on(leaseFeature) ? @"lease" : on("ExtensionServiceWorkerVoter") ? @"broad" : @"none";
       SetExtensionPriorityMode(mode);
       Log("engine: extension priority %s", mode.UTF8String);
     }
@@ -1284,6 +1320,12 @@ DewCookie* DewCookieFromCef(const CefCookie& cookie) {
   NSArray<DewExtensionInfo*>* _extensions;
   NSMutableDictionary<NSString*, DewPrefRegistrations*>* _chromiumUIWatches;  // readiness key → UI pref observers
   NSMutableArray<DewBrowser*>* _pendingUnparentedBrowsers;
+  // FedCM's IdP pop-up Chromium is opening (`noteFedCmPopupURL:opener:`): its origin, the asking page, and when.
+  NSURL* _fedcmPopupURL;
+  __weak DewBrowser* _fedcmPopupOpener;
+  double _fedcmPopupAtMs;
+  // Contents sizes Chromium-made browsers asked for before they were adopted (`contentsBoundsRequested:…`), by CEF id.
+  NSMutableDictionary<NSNumber*, NSValue*>* _pendingContentsSizes;
 }
 
 - (void)setDelegate:(id<DewEngineDelegate>)delegate {
@@ -1529,7 +1571,7 @@ void DewActivateApp(void) {
   // becomes it before Chromium's service starts, and Chromium shares it (see DewEngineSettings).
   if (settings.notificationCenterDelegate) {
     void* handle = dew::FrameworkImage();
-    if (handle && dlsym(handle, "dew_mac_notifications_un_v1")) {
+    if (handle && dew::EngineExport(handle, "mac_notifications_un_v1")) {
       UNUserNotificationCenter.currentNotificationCenter.delegate = settings.notificationCenterDelegate;
       dew::g_siteNotificationsUseUN = true;
       dew::Log("notifications: sites' banners through UNUserNotificationCenter (patch 0038), app delegate installed");
@@ -1560,6 +1602,7 @@ void DewActivateApp(void) {
   dew::InstallExtensionPopupHandler();
   dew::InstallSiteQuestionHandlers();
   dew::InstallPasskeyDialogHandler();
+  dew::InstallDisplayCaptureHandler();
   // Before any page or extension can ask: with patch 0032 Chrome's extension confirmations come to Dew from the start
   // (the extension system itself warms up a moment later; nothing presses Chrome's dialogs).
   DewInstallExtensionPromptHandler(engine);
@@ -2239,6 +2282,10 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
 }
 
+- (BOOL)fedcmEnabled {
+  return dew::FedCmEnabled();
+}
+
 - (void)setThirdPartyCookiesAllowed:(BOOL)allowed {
   g_thirdPartyCookiesAllowed = @(allowed);
   dew::Log("third-party cookies: %s", allowed ? "allowed" : "blocked");
@@ -2653,6 +2700,52 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
   return [url isEqualToString:@"chrome://extensions/"] || [url isEqualToString:@"chrome://extensions"];
 }
 
+- (void)contentsBoundsRequested:(NSSize)size forCefIdentifier:(int)identifier {
+  if (DewBrowser* b = [self browserForCefIdentifier:identifier]) {
+    [b contentsBoundsRequested:size];
+    return;
+  }
+  if (!_pendingContentsSizes) {
+    _pendingContentsSizes = [NSMutableDictionary dictionary];
+  }
+  _pendingContentsSizes[@(identifier)] = [NSValue valueWithSize:size];
+}
+
+- (void)noteFedCmPopupURL:(NSURL*)url opener:(DewBrowser*)opener {
+  _fedcmPopupURL = url;
+  _fedcmPopupOpener = opener;
+  _fedcmPopupAtMs = dew::NowMs();
+}
+
+// FedCM's pop-up: adopted within 1 s of FedCM asking (Chromium makes the browser inside that same call, measured 16 ms
+// later), in the asking page's profile (FedCM's pop-up always opens there; an extension's window from another profile
+// in that second isn't it), and on the URL's origin once it has one (a Chromium-made browser usually has none yet when
+// it's adopted). Consumed once.
+- (DewBrowser*)takeFedCmPopupOpenerFor:(CefRefPtr<CefBrowser>)cefBrowser {
+  NSURL* wanted = _fedcmPopupURL;
+  DewBrowser* opener = _fedcmPopupOpener;
+  if (!wanted || !opener || dew::NowMs() - _fedcmPopupAtMs > 1000) {
+    return nil;
+  }
+  CefRefPtr<CefBrowser> asker = opener.cefBrowser;
+  CefRefPtr<CefRequestContext> askerContext = asker ? asker->GetHost()->GetRequestContext() : nullptr;
+  CefRefPtr<CefRequestContext> context = cefBrowser->GetHost()->GetRequestContext();
+  if (!askerContext || !context || !askerContext->IsSame(context)) {
+    return nil;
+  }
+  NSString* seen = DewChromeBrowserURL(cefBrowser);
+  if (seen.length && ![seen isEqualToString:@"about:blank"]) {
+    NSURL* url = [NSURL URLWithString:seen];
+    const BOOL samePort = (url.port == nil && wanted.port == nil) || [url.port isEqual:wanted.port];
+    if (!url || ![url.scheme isEqualToString:wanted.scheme] || ![url.host isEqualToString:wanted.host] || !samePort) {
+      return nil;
+    }
+  }
+  _fedcmPopupURL = nil;
+  _fedcmPopupOpener = nil;
+  return opener;
+}
+
 - (void)adoptUnparentedBrowser:(CefRefPtr<CefBrowser>)cefBrowser {
   DewPumpNoteFastLoadBurst();
   if (_shutDown || _quitting) {
@@ -2683,7 +2776,14 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
                                                   active:YES
                                                 internal:NO];
   [self registerBrowser:browser];
+  browser.unparentedOpener = [self takeFedCmPopupOpenerFor:cefBrowser];
   [browser adoptForeignBrowser:cefBrowser];
+  // A size Chromium asked for before adoption (FedCM's pop-up): after `adoptForeignBrowser:`, which makes it a foreign
+  // browser (its window may already be known by then: the size then resizes its card at once).
+  if (NSValue* asked = _pendingContentsSizes[@(cefBrowser->GetIdentifier())]) {
+    [_pendingContentsSizes removeObjectForKey:@(cefBrowser->GetIdentifier())];
+    [browser contentsBoundsRequested:asked.sizeValue];
+  }
   dew::Log("adopted unparented browser %d -> handle %ld (profile %s%s%s)", cefBrowser->GetIdentifier(),
           (long)browser.handleIdentifier, kind == DewProfileKindIsolated ? "isolated " : (kind == DewProfileKindIncognito ? "incognito " : "shared"),
           profileID.UTF8String ?: "", "");
@@ -2925,7 +3025,7 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
     std::vector<CefString> ids;
     cb->GetFrameIdentifiers(ids);
     for (const auto& fid : ids) {
-      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid)];
+      [self sendProtectedPlaybackWatchToFrame:cb->GetFrameByIdentifier(fid) isToggle:YES];
     }
   }
 }
@@ -2933,11 +3033,16 @@ static void PruneQuietInstalls(NSMutableDictionary<NSString*, NSNumber*>* until,
 // The flag of now to a frame's renderer (`Client::OnFrameAttached`): a renderer made after the toggle (another site's
 // document) has only its page's creation-time extra_info otherwise. Nothing is sent while it was never on.
 - (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame {
+  [self sendProtectedPlaybackWatchToFrame:frame isToggle:NO];
+}
+
+- (void)sendProtectedPlaybackWatchToFrame:(CefRefPtr<CefFrame>)frame isToggle:(BOOL)isToggle {
   if (!_protectedPlaybackWatchEverOn || !frame || !frame->IsValid()) {
     return;
   }
   CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create("dew.drmwatch");
   msg->GetArgumentList()->SetBool(0, _protectedPlaybackWatch);
+  msg->GetArgumentList()->SetBool(1, isToggle);
   frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
@@ -4239,19 +4344,28 @@ static NSInteger DewFileDescriptorLimit() {
     // read by the renderers, which get the app's environment).
     @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
     @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
-    // 0026 v2 / 0040 v3: the engine has the narrow/coalesced mode, and the filter this run's renderers are asked for.
+    // 0026 v2 / 0040 v3 / 0051 v4: narrow/coalesced Blink mode, and the filter this run's renderers are asked for.
     @"nativeFormSignalV2" : @(dew::NativeFormSignalV2Exported()),
     @"nativeFormSignalV3" : @(dew::NativeFormSignalV3Exported()),
+    @"nativeFormSignalV4" : @(dew::NativeFormSignalV4Exported()),
     @"formSignal" : @(dew::NativeFormSignalFilter()),
+    @"nativePrintHold" : @(dew::NativePrintHoldExported()),
+    @"nativeSubframeBootstrap" : @(dew::NativeSubframeBootstrapExported()),
     @"passkeyDialog" : @(dew::PasskeyDialogSupported()),
     @"hiddenGpuEvict" : @(dew::HiddenGpuEvictExported()),
     @"parkHiddenCompositor" : @(dew::ParkHiddenCompositorExported()),
     @"blockHiddenAutoplay" : @(dew::BlockHiddenAutoplayExported()),
+    @"screenSharePicker" : @(dew::DisplayCaptureSupported()),
     @"pumpMicrosecondSchedule" : @(dew::PumpScheduleUsExported()),
     @"nativeMediaHook" : @(dew::NativeMediaHookExported()),
     @"singleProfileBoot" : @(_singleProfileBoot),
     @"nativePasskeyGate" : @(dew::NativePasskeyGateExported()),
   };
+}
+
++ (BOOL)nativePasskeyGateActive {
+  // The renderer helper's own test (`NativePasskeyGateActive`): the export, Chromium's passkey dialog on, no JS gate forced.
+  return dew::NativePasskeyGateExported() && getenv("DEW_ENGINE_PASSKEY_DIALOG") != nullptr && getenv("DEW_PASSKEY_JS_GATE") == nullptr;
 }
 
 - (NSDictionary<NSString*, id>*)pumpStats {

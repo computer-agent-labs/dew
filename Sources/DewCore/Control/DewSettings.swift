@@ -111,6 +111,12 @@ public enum DewSettings {
                }),
     .bool("animations", section: "General", title: "Allow animations", .enableAnimations),
     .bool("always-show-top-bar", section: "General", title: "Always show top bar", .enableAutoHideTopbar, inverted: true),
+    // App-wide and this Mac's only: not synced (`syncs`), each window keeping its own width and shown or hidden.
+    DewSetting("sidebar-position", section: "General", title: "Sidebar position",
+               kind: .choice(SidebarPlacement.allCases.map(\.rawValue)),
+               keywords: "sidebar side bar left right move page list tabs vertical position layout",
+               get: { $0.context.sidebarPlacement.rawValue },
+               set: { env, value in env.context.sidebarPlacement = SidebarPlacement(rawValue: value) ?? .left }),
     .bool("url-in-title-bar", section: "General", title: "Show the URL in the title bar", .showUrlInTitleBar),
     .bool("reduce-hints", section: "General", title: "Reduce informational hints", .reduceHints),
     .bool("tips", section: "General", title: "Tips", .enableNudges),
@@ -139,6 +145,8 @@ public enum DewSettings {
     .bool("preview-links", section: "Websites", title: "Preview URL on hover", .showLinksOnHover,
           keywords: "address status bar pointing"),
     .bool("third-party-cookies", section: "Websites", title: "Third-party cookies", .allowThirdPartyCookies),
+    .bool("sign-in-prompts", section: "Websites", title: "Sign-in prompts", .allowSignInPrompts,
+          keywords: "fedcm one tap google sign in with"),
     .bool("peek-applet-links", section: "Websites", title: "Peek links from pinned pages", .peekAppletLinks),
     .bool("peek-locked-page-links", section: "Websites", title: "Peek links from locked pages", .peekLockedPageLinks),
     .bool("local-projects", section: "Websites", title: "Show the project behind local pages", .localProjects,
@@ -192,6 +200,7 @@ public enum DewSettings {
     .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("play-protected-video-with-webkit", section: "Advanced", title: "Play protected video with WebKit (the DRM list's sites open in WebKit)",
           .playProtectedVideoWithWebKit),
+    .bool("developer-mode", section: "Advanced", title: "Developer mode (the Developer menu; only where Settings shows the switch)", .developerMode),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches
@@ -263,7 +272,7 @@ public enum DewSettings {
   /// The one AI setting a card may change is Tidy's instructions: it sends nothing new anywhere and
   /// only shapes how Tidy sorts, within Tidy's own rules.
   public static let helpCardKeys: Set<String> = [
-    "theme", "animations", "always-show-top-bar", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
+    "theme", "animations", "always-show-top-bar", "sidebar-position", "url-in-title-bar", "reduce-hints", "tips", "glass-background",
     "locked-pages-first", "downloads-folder",
     "preview-links", "peek-applet-links", "peek-locked-page-links", "link-preview",
     "search-engine", "translation-language",
@@ -325,14 +334,17 @@ public enum DewSettings {
   /// Why `key` can't change now, nil when it can: the theme isn't changed from an incognito workspace
   /// (`CommandContext.themeLockedByIncognito`).
   public static func unavailableReason(_ key: String, env: CommandEnvironment) -> String? {
+    if key == "sign-in-prompts", !env.context.showsSignInPrompts { return "this version of Dew doesn't have it yet." }
     if isHidden(key, env: env) { return "it's only for the accounts trying it." }
     return ["theme", "theme-colors"].contains(key) && env.context.themeLockedByIncognito ? ThemePickerView.incognitoMessage : nil
   }
 
-  /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`). Not
-  /// in Settings or Lazy Search, and `dew settings set` refuses it.
+  /// A switch this account doesn't have: Classic sidebar without its flag (`CommandContext.showsClassicSidebar`), and
+  /// Sign-in prompts on an engine without FedCM (`CommandContext.showsSignInPrompts`). Not in Settings or Lazy Search,
+  /// and `dew settings set` refuses it.
   public static func isHidden(_ key: String, env: CommandEnvironment) -> Bool {
-    key == "classic-sidebar" && !env.context.showsClassicSidebar
+    (key == "classic-sidebar" && !env.context.showsClassicSidebar) || (key == "developer-mode" && !env.context.showsDeveloperMode)
+      || (key == "sign-in-prompts" && !env.context.showsSignInPrompts)
   }
 
   static func refuseInIncognito(_ key: String, _ env: CommandEnvironment) throws {
@@ -360,7 +372,9 @@ public enum DewSettings {
   @discardableResult
   public static func set(_ key: String, to value: String, env: CommandEnvironment) throws -> String {
     let (setting, normalized) = try check(key, value)
-    if isHidden(setting.key, env: env) { throw DewSettingError.unavailable(key: setting.key, reason: "it's only for the accounts trying it.") }
+    if isHidden(setting.key, env: env) {
+      throw DewSettingError.unavailable(key: setting.key, reason: unavailableReason(setting.key, env: env) ?? "it's only for the accounts trying it.")
+    }
     try setting.set(env, normalized)
     return setting.get(env)
   }

@@ -102,7 +102,7 @@ public struct PageHoverCardLayout: Equatable, Sendable {
   public var card: CGRect
   /// Its window: the card and the room for its shadow.
   public var window: CGRect
-  /// Out past the sidebar's edge (else on the window's other side).
+  /// Out past the sidebar's inner edge, toward the page (else on the window's other side).
   public var trailing: Bool
 
   /// - Parameters:
@@ -111,13 +111,25 @@ public struct PageHoverCardLayout: Equatable, Sendable {
   ///   - sidebar: the sidebar's column (its trailing edge is where the card starts).
   ///   - window: the browser window (its leading edge is the other side).
   ///   - screen: the screen's visible frame.
-  public static func place(size: CGSize, pill: CGRect, sidebar: CGRect, window: CGRect, screen: CGRect) -> Self? {
+  ///   - mirrored: the sidebar is on the window's right: the card goes past its leading edge, else past the window's
+  ///     right edge.
+  public static func place(size: CGSize, pill: CGRect, sidebar: CGRect, window: CGRect, screen: CGRect, mirrored: Bool = false) -> Self? {
     let m = PageHoverCardMetrics.self
     let gap = m.gap, margin = m.screenMargin
     guard size.width > 0, size.height > 0, size.height <= screen.height - 2 * margin else { return nil }
     let x: CGFloat
     let trailing: Bool
-    if sidebar.maxX + gap + size.width <= screen.maxX - margin {
+    if mirrored {
+      if sidebar.minX - gap - size.width >= screen.minX + margin {
+        x = sidebar.minX - gap - size.width
+        trailing = true
+      } else if max(window.maxX, pill.maxX) + gap + size.width <= screen.maxX - margin {
+        x = max(window.maxX, pill.maxX) + gap
+        trailing = false
+      } else {
+        return nil
+      }
+    } else if sidebar.maxX + gap + size.width <= screen.maxX - margin {
       x = sidebar.maxX + gap
       trailing = true
     } else if min(window.minX, pill.minX) - gap - size.width >= screen.minX + margin {

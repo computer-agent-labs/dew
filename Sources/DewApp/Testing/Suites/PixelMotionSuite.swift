@@ -4,15 +4,14 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, motion frames: three motions captured every 15 ms
-/// of animation time with the window's clocks held and stepped by hand (`captureMotion`, E2EMotionFrames.swift), light
-/// and dark, so frame N of today's app is the same moment as frame N of the twin's:
-/// - the command bar (⌘T) opening over a white page: `pixel/modals/bar/open-15ms/fNN-<look>` (whole window);
-/// - a page switch in the sidebar's column mode, the two rows' titles easing their dim:
-///   `pixel/sidebar-column/page-switch/down-15ms/fNN-<look>` (the sidebar);
-/// - the workspace row pouring out of its title (the drip, its own display-link timeline, stepped through `dripHeldAt`):
-///   `pixel/sidebar-row/drip/open-15ms/fNN-<look>` (the sidebar).
-/// Run by name only (`pixel-motion`). Each fixture is the area suite's own (PixelModals, PixelSidebar, PixelSidebarRow).
+/// Pixel sweep, motion frames: three motions captured every
+/// 15 ms of animation time with the window's clocks held and stepped by hand (`captureMotion`, E2EMotionFrames.swift),
+/// light and dark, so frame N of one run is the same moment as frame N of another: - the command bar (⌘T) opening over
+/// a white page: `pixel/modals/bar/open-15ms/fNN-<look>` (whole window); - a page switch in the sidebar's column mode,
+/// the two rows' titles easing their dim: `pixel/sidebar-column/page-switch/down-15ms/fNN-<look>` (the sidebar); - the
+/// workspace row pouring out of its title (the drip, its own display-link timeline, stepped through `dripHeldAt`):
+/// `pixel/sidebar-row/drip/open-15ms/fNN-<look>` (the sidebar). Run by name only (`pixel-motion`). Each fixture is the
+/// area suite's own (PixelModals, PixelSidebar, PixelSidebarRow).
 final class PixelMotionSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-motion", explicitOnly: true) { s in

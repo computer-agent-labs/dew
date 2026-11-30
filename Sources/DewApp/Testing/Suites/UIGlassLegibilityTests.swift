@@ -302,9 +302,9 @@ extension UISuites {
   }
 
   /// The open row held at five points of its pour and part way closing, against the row at rest, light and dark: inside
-  /// the moving shape the row must be the rest look's tint (it once showed the bare desktop picture there, a flash
-  /// on every open and close: the moving material lay under the frame underlay). With the picture view hidden
-  /// (as a welcome card hides it in the twin) the row at rest and the frame beside it are logged.
+  /// the moving shape the row must be the rest look's tint (one version showed the bare desktop picture there, a flash
+  /// on every open and close: the moving material lay under the frame underlay). With the picture view hidden (as a
+  /// welcome card hides it in the app) the row at rest and the frame beside it are logged.
   func addGlassPourTests(_ s: E2ESuite) {
     s.test("glass legibility, pour: the row pouring out and back is the rest look's tint, not the bare desktop picture (light and dark)",
            timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
@@ -318,7 +318,7 @@ extension UISuites {
       /// row's moving shape (`path`, the row's own coordinates; nil: anywhere in the rect).
       @MainActor func shape(at t: Double) -> CGPath? {
         view.dripSourceForTests.map { source in
-          WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+          WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
                                 rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path
         }
       }
@@ -434,7 +434,7 @@ extension UISuites {
         ctx.expect(gap(closing, restAgain) >= 0 && gap(closing, restAgain) <= tolerance, "closing, \(scheme.title): the moving row is the rest look's tint", cline)
         try await Self.closeRow(rig)
 
-        // The picture view hidden (as the twin's welcome card leaves it): the frame is the window's colour, and the
+        // The picture view hidden (as the app's welcome card leaves it): the frame is the window's colour, and the
         // row at rest must be too, not the desktop. Frame patch: the strip between the window's left edge and the row.
         @MainActor func walls(_ v: NSView) -> [MaxGlassWallpaperView] {
           if let wall = v as? MaxGlassWallpaperView { return [wall] }
@@ -537,7 +537,7 @@ extension UISuites {
         let wh = w.contentView?.bounds.height ?? w.frame.height
         let rest = NSRect(x: f.minX, y: wh - f.maxY, width: f.width, height: f.height)
         guard let t, let source = view.dripSourceForTests else { return rest }
-        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitle.bubble / 2, row: view.bounds,
                                         rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path.boundingBoxOfPath
         return view.convert(box, to: nil)
       }
@@ -551,11 +551,11 @@ extension UISuites {
         app.colorScheme = scheme
         await ctx.sleep(1.0)
         try await rig.ink(false, rows: true)
-        // At rest, held through the pour out, and held part way back (closing is the same shapes backwards, from the
-        // row at rest).
+        // At rest, held through the pour out, and held part way back: closing is the same shapes backwards (the pour's
+        // points measure them), so one closing point checks the closing path's own shadow.
         var points: [(held: Double?, closing: Bool)] = [(nil, false)]
         for t in [0.30, 0.45, 0.55, 0.60, 0.64, 0.70] { points.append((t, false)) }
-        for t in [0.64, 0.55, 0.45, 0.30] { points.append((t, true)) }
+        points.append((0.55, true))
         for (held, closing) in points {
           let phase = held.map { String(format: closing ? "closing %.2f s" : "pour %.2f s", $0) } ?? "at rest"
           if closing {
@@ -631,32 +631,6 @@ extension UISuites {
                          String(format: "%@; 4-6 pt %@ %.1f", summary, side, far))
             }
           }
-        }
-        // The other glass on the frame with an emboss: the title's circle raised and the update
-        // card docked: stills of each, for the side-by-side with today's app.
-        if let icon = E2EViewFrames.frame("workspaceRow.toggle", in: w) {
-          row.debugRaiseBubble()
-          await ctx.sleep(0.4)
-          self.keepCrop(ctx, w, icon.insetBy(dx: -4, dy: -4), name: "glass-shadow-title-circle-\(scheme.rawValue)")
-          row.resetAll()
-          await ctx.sleep(0.3)
-        }
-        let previousUpdate = app.readyUpdateVersion
-        app.readyUpdateVersion = "9.9.9"
-        await ctx.sleep(0.8)
-        if let card = E2EViewFrames.frame("sidebar.updateReady", in: w) {
-          self.keepCrop(ctx, w, card, name: "glass-shadow-update-card-\(scheme.rawValue)")
-        } else {
-          lines.append("update card, \(scheme.title): not laid out")
-        }
-        app.readyUpdateVersion = previousUpdate
-        await ctx.sleep(0.4)
-        try await rig.ink(true, rows: true)
-        // The selected page's row (the first), whose emboss the row and the circle now share: for the side-by-side.
-        if let pill = rig.d.e2eSidebarRowFrame(tabID: rig.tree["p0"]) {
-          self.keepCrop(ctx, w, pill, name: "glass-shadow-page-row-\(scheme.rawValue)")
-        } else {
-          lines.append("page row, \(scheme.title): not laid out")
         }
       }
       ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))

@@ -1,8 +1,7 @@
 import AppKit
 import DewCore
 
-// Moved word for word out of RootView.swift (a SwiftUI file), so the AppKit twin and `dew ui state`
-// (DewCommands+UIState.swift) compile it too.
+// Out of RootView.swift, so `dew ui state` (DewCommands+UIState.swift) uses it too.
 extension ShellGeometry.Input {
   /// The shell's geometry inputs for a window of this size (the command layer's: `CommandLayerRoot`); the same as the
   /// root's (`shell(of:windowSize:)`).

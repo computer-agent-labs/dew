@@ -8,13 +8,15 @@ final class AgentHubRowsTests: XCTestCase {
   private var library: BrowserLibrary!
   private var home: Workspace!
   private var actions: BrowserActions!
+  private var effects: RecordingEffects!
 
   override func setUp() async throws {
     library = Fixture.library()
     home = Fixture.workspace("Home", in: library)
     library.currentWorkspace = home
+    effects = RecordingEffects()
     actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "agent-hub-\(UUID())")!),
-                             effects: RecordingEffects())
+                             effects: effects)
   }
 
   private var hub: Workspace { actions.ensureAgents() }
@@ -33,7 +35,7 @@ final class AgentHubRowsTests: XCTestCase {
     return library.agentThread(made.id)!
   }
 
-  /// The rows as they show: "+chat", "@work" (Agents at work, the live wall), "#chats" (a section's label, "#archived(2)" with its count), "Dew Agent · x" a chat's
+  /// The rows as they show: "@work" (Agents at work, the live wall), "+chat", "#chats" (a section's label, "#archived(2)" with its count), "Dew Agent · x" a chat's
   /// row, "[Dew Agent · x]" a thread's folder, "  page" a row on its card.
   private func shown() -> [String] {
     SidebarRowsBuilder.rows(for: hub, drag: nil).map { row in
@@ -49,13 +51,99 @@ final class AgentHubRowsTests: XCTestCase {
   }
 
   /// New chat and Agents at work; the wall's page, once open, is that row's, never under Chats.
-  func testAnEmptyHubHasNewChatAndAgentsAtWorkOnly() throws {
-    XCTAssertEqual(shown(), ["+chat", "@work"], "no New Page in the hub")
+  func testAnEmptyHubHasAgentsAtWorkAndNewChatOnly() throws {
+    XCTAssertEqual(shown(), ["@work", "+chat"], "no New Page in the hub")
     let wall = try XCTUnwrap(actions.openLiveWall())
     XCTAssertTrue(wall.workspace === hub && hub.primaryTab === wall, "the wall in the hub's middle")
-    XCTAssertEqual(shown(), ["+chat", "@work"], "its page isn't listed under Chats")
+    XCTAssertEqual(shown(), ["@work", "+chat"], "its page isn't listed under Chats")
     thread("Busy", .working, minutes: 1)
-    XCTAssertEqual(shown(), ["+chat", "@work", "#working", "Dew Agent · Busy"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#working", "Dew Agent · Busy"])
+  }
+
+  /// The hub's New chat as `newHubChat` keeps it: a Dew Agent hub chat nothing was asked in.
+  @discardableResult
+  private func newChat() -> AgentThread {
+    let made = AgentThread(sourceWorkspaceID: nil, sourceProfileID: BrowserProfile.personalID, surface: .hub, sourceIsPrivate: false)
+    actions.openAgentThread(made)
+    return library.agentThread(made.id)!
+  }
+
+  /// New chat's chat has no row (nor a loose page's) until its first question, and isn't in ↑ / ↓; New chat's row is lit
+  /// for it instead. Asked, its row shows and New chat's is no longer lit.
+  func testNewChatsChatHasNoRowUntilItsFirstQuestion() throws {
+    thread("Old", minutes: 1)
+    let fresh = newChat()
+    XCTAssertTrue(actions.openAgentThreadChat(fresh.id))
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · Old"])
+    XCTAssertTrue(AgentHub.showsNewChat(in: hub))
+    let tab = try XCTUnwrap(fresh.tabID.flatMap(library.tab(withID:)))
+    XCTAssertFalse(AgentHub.navigationItems(in: hub).contains { $0 === tab })
+    // A question going or a setup run in its chat (live in memory, not saved yet): its row shows.
+    library.agentThreadIsLive = { $0 == fresh.id }
+    XCTAssertEqual(shown().count, 5, "its row while its chat is live")
+    XCTAssertFalse(AgentHub.showsNewChat(in: hub))
+    library.agentThreadIsLive = nil
+    library.updateAgentThread(fresh.id) {
+      $0.state = .working
+      $0.lastActivityAt = self.t0.addingTimeInterval(2 * 60)
+    }
+    XCTAssertEqual(shown().count, 6, "its row under Working")
+    XCTAssertEqual(Array(shown().suffix(2)).first, "#working")
+    XCTAssertFalse(AgentHub.showsNewChat(in: hub))
+    // One the person named keeps its row, asked or not.
+    let named = newChat()
+    library.updateAgentThread(named.id) {
+      $0.title = "Mine"
+      $0.titleSource = .person
+    }
+    XCTAssertFalse(AgentHub.isNewChat(library.agentThread(named.id)!, in: hub))
+  }
+
+  /// Into the hub by the person's own switch: New chat after half a day away, or the first time since launch; back
+  /// sooner, what it showed. A switch that follows a chat opened from elsewhere never asks.
+  func testTheHubSelectsNewChatAfterHalfADayAway() {
+    var now = t0
+    actions.clock = { now }
+    let hub = self.hub
+    actions.goToWorkspace(hub)
+    XCTAssertEqual(effects.hubNewChats.count, 1, "the first time since launch")
+    actions.goToWorkspace(home)
+    now += AgentHub.awayAge - 60
+    actions.goToWorkspace(hub)
+    XCTAssertEqual(effects.hubNewChats.count, 1, "back within half a day: the chat it showed")
+    actions.goToWorkspace(home)
+    now += AgentHub.awayAge
+    actions.goToWorkspace(hub, userInitiated: false)
+    XCTAssertEqual(effects.hubNewChats.count, 1, "following a chat opened elsewhere: that chat")
+    actions.goToWorkspace(home)
+    now += AgentHub.awayAge
+    actions.goToWorkspace(hub)
+    XCTAssertEqual(effects.hubNewChats.count, 2, "back after half a day")
+    XCTAssertTrue(effects.hubNewChats.allSatisfy { $0 === hub })
+  }
+
+  /// At launch older builds' empty New chats go for good; the one in the hub's middle (New chat's now), a named one and
+  /// one with something in it stay.
+  func testEmptyHubChatsGoAtLaunch() {
+    let first = newChat(), second = newChat(), middle = newChat()
+    let named = newChat()
+    library.updateAgentThread(named.id) {
+      $0.title = "Mine"
+      $0.titleSource = .person
+    }
+    let asked = thread("Asked", minutes: 1)
+    actions.openAgentThreadChat(middle.id)
+    XCTAssertEqual(Set(actions.removeEmptyHubChats()), [first.id, second.id])
+    XCTAssertNil(library.agentThread(first.id))
+    XCTAssertNil(library.agentThread(second.id))
+    for kept in [middle, named, asked] { XCTAssertNotNil(library.agentThread(kept.id)) }
+    XCTAssertEqual(hub.primaryTab?.id, middle.tabID, "the hub stays on it")
+    XCTAssertTrue(actions.removeEmptyHubChats().isEmpty, "once")
+    // No window on the hub: the one in its middle goes too, and one that lost its tab.
+    let tabless = AgentThread(sourceWorkspaceID: nil, sourceProfileID: BrowserProfile.personalID, surface: .hub, sourceIsPrivate: false)
+    library.addAgentThread(tabless)
+    actions.goToWorkspace(home)
+    XCTAssertEqual(Set(actions.removeEmptyHubChats()), [middle.id, tabless.id])
   }
 
   /// `dew://agents/live` typed anywhere goes to the hub's one wall page: the typed page closes, no second wall is made,
@@ -80,10 +168,10 @@ final class AgentHubRowsTests: XCTestCase {
     thread("Busy", .working, minutes: 2)
     thread("Waits", .needsYou, minutes: 3)
     thread("New", minutes: 4)
-    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · New", "Dew Agent · Waits", "Dew Agent · Old", "#working", "Dew Agent · Busy"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · New", "Dew Agent · Waits", "Dew Agent · Old", "#working", "Dew Agent · Busy"])
     // Something happens in the old one: it comes first, its tab where it was.
     library.updateAgentThread(old.id) { $0.lastMessageAt = self.t0.addingTimeInterval(10 * 60) }
-    XCTAssertEqual(Array(shown().prefix(4)), ["+chat", "@work", "#chats", "Dew Agent · Old"])
+    XCTAssertEqual(Array(shown().prefix(4)), ["@work", "+chat", "#chats", "Dew Agent · Old"])
   }
 
   /// Working is the list's lower part (placed as the Side section is); Archived after it, at the very bottom.
@@ -102,9 +190,9 @@ final class AgentHubRowsTests: XCTestCase {
     thread("C", minutes: 3)
     library.updateAgentThread(a.id) { $0.archivedAt = Date() }
     library.updateAgentThread(b.id) { $0.archivedAt = Date() }
-    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · C", "#archived(2)"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · C", "#archived(2)"])
     actions.toggleArchivedThreads(in: hub)
-    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "Dew Agent · C", "#archived(2)", "Dew Agent · B", "Dew Agent · A"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "Dew Agent · C", "#archived(2)", "Dew Agent · B", "Dew Agent · A"])
   }
 
   /// A thread with pages is its folder, its chat first on the card; closed, only its shown page peeks out.
@@ -112,10 +200,10 @@ final class AgentHubRowsTests: XCTestCase {
     let t = thread("Trip", minutes: 1)
     let page = try XCTUnwrap(actions.openInAgentThread(URL(string: "https://hotels.example")!, thread: t.id))
     page.title = "Hotels"
-    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "[Dew Agent · Trip]", "  Dew Agent · Trip", "  Hotels"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "[Dew Agent · Trip]", "  Dew Agent · Trip", "  Hotels"])
     let folder = try XCTUnwrap(t.folderID.flatMap(hub.folder(withID:)) ?? library.agentThread(t.id)?.folderID.flatMap(hub.folder(withID:)))
     folder.isCollapsed = true
-    XCTAssertEqual(shown(), ["+chat", "@work", "#chats", "[Dew Agent · Trip]"])
+    XCTAssertEqual(shown(), ["@work", "+chat", "#chats", "[Dew Agent · Trip]"])
   }
 
   // MARK: Keys

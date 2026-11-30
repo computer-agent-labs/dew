@@ -2,9 +2,8 @@
 import Foundation
 import QuartzCore
 
-/// E2E (`motion-length/*`): a value per frame of a motion, kept while `armed`, from any thread (SwiftUI may hand an
-/// animatable value off the main thread). Today's toast stack feeds it through `ToastSlideProbe` and `MotionRawProbe`; the
-/// AppKit twin's toasts through `TwinToastSlideProbe` (SwiftUI-free, so both apps build it).
+/// E2E (`motion-length/*`): a value per frame of a motion, kept while `armed`, from any thread. The toasts feed it
+/// through `ToastSlideProbe`.
 final class MotionProbeLog: @unchecked Sendable {
   private let lock = NSLock()
   private var isArmed = false

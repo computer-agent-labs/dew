@@ -23,8 +23,67 @@ extension UISuites {
         addWindowRelaunchVerify(s, launch: n)
       })
     }
+    for (phase, name) in ["resize", "collapse", "reopen"].enumerated() {
+      suites.append(E2ESuite("sidebar-relaunch-\(name)", explicitOnly: true) { s in
+        s.test("sidebar width through a normal quit: \(name)", requires: [.shellDriver, .foreground]) { ctx in
+          let (driver, window) = try await ctx.shell()
+          let app = try ctx.unwrap((driver as? E2EShellAdapter)?.app, "app")
+          let windows = try ctx.unwrap(app.services.windows, "windows")
+          ctx.expectEqual(windows.open.count, 1, "one browser window is open")
+          let target: CGFloat = 255
+          switch phase {
+          case 0:
+            let screen = try ctx.unwrap(window.screen ?? NSScreen.main, "screen")
+            var frame = window.frame
+            frame.size.width = max(frame.width, LayoutState.smallWindowWidthThreshold + 50)
+            frame.origin.x = max(screen.visibleFrame.minX, min(frame.origin.x, screen.visibleFrame.maxX - frame.width))
+            window.setFrame(frame, display: true)
+            if app.layout.leftPanelFloatingEnabled {
+              await E2EInput.press(.leftArrow, modifiers: .command, in: window)
+            }
+            try await Self.dragSidebar(in: window, by: target - app.layout.leftPanelWidth, ctx: ctx)
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the divider commits a 255 pt width", "\(app.layout.leftPanelWidth)")
+          case 1:
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the docked sidebar comes back at 255 pt", "\(app.layout.leftPanelWidth)")
+            try await Self.expectSidebarFrame(width: target, in: window, ctx: ctx)
+            try await Self.dragSidebar(in: window, by: -120, ctx: ctx)
+            ctx.expect(!app.layout.showLeftPanel, "dragging below the minimum collapses the sidebar")
+          default:
+            ctx.expect(!app.layout.showLeftPanel, "the sidebar is still collapsed at launch")
+            await E2EInput.press(.leftArrow, modifiers: .command, in: window)
+            ctx.expect(abs(app.layout.leftPanelWidth - target) < 1, "the sidebar reopens at 255 pt", "\(app.layout.leftPanelWidth)")
+            try await Self.expectSidebarFrame(width: target, in: window, ctx: ctx)
+          }
+          ctx.log("\(name): window \(app.windowID), visible width \(app.layout.leftPanelWidth), saved width \(app.layout.savedLeftPanelWidth)")
+          // Closing the only window and pressing ⌘Q go through different shutdown paths.
+          ctx.runner.requestRealQuit(phase == 0 ? .closeLight : .commandQ)
+        }
+      })
+    }
     return suites
   }
+
+  @MainActor
+  private static func expectSidebarFrame(width: CGFloat, in window: NSWindow, ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the visible divider is at \(width) pt", timeout: 3) {
+      E2EViewFrames.frame("sidebar.divider", in: window).map { abs($0.midX - width) < 1 && $0.height > 200 } == true
+    }
+  }
+
+  @MainActor
+  private static func dragSidebar(in window: NSWindow, by dx: CGFloat, ctx: E2EContext) async throws {
+    try await ctx.waitUntil("the docked sidebar divider is on screen", timeout: 3) {
+      E2EViewFrames.frame("sidebar.divider", in: window).map { $0.height > 200 } == true
+    }
+    let divider = try ctx.unwrap(E2EViewFrames.frame("sidebar.divider", in: window), "sidebar divider")
+    let start = NSPoint(x: divider.minX + 2, y: divider.midY)
+    await E2EInput.hover(to: start, in: window)
+    await E2EInput.drag(from: start, to: NSPoint(x: start.x + dx, y: start.y), in: window)
+  }
+
+  /// The sidebar widths the seed resizes the two windows to (neither the default 315 nor a limit).
+  static let relaunchSidebarA: CGFloat = 262
+  static let relaunchSidebarB: CGFloat = 238
 
   private func addWindowRelaunchSeed(_ s: E2ESuite) {
     s.test("window relaunch: seed two windows at known frames", timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
@@ -46,6 +105,12 @@ extension UISuites {
       try await ctx.waitUntil("the second window is at B", timeout: 3) { w2.frame == b }
       w.makeKeyAndOrderFront(nil)
       try await ctx.waitUntil("the first window is the active one", timeout: 3) { windows.active === app }
+      // Each window's sidebar resized as the divider leaves it (`SidebarDivider.mouseUp` / `ShellChrome`), the first
+      // one's then collapsed: both widths come back at every launch, not the default width,
+      // and the collapsed one opens at its own width again.
+      app.layout.leftPanelWidth = Self.relaunchSidebarA
+      app.layout.showLeftPanel = false
+      second.layout.leftPanelWidth = Self.relaunchSidebarB
       windows.saveWindows()
       let saved = app.defaults.string(forKey: MainWindowController.frameKey)
       ctx.expectEqual(saved, NSStringFromRect(a), "mainWindowFrame is A")
@@ -90,6 +155,19 @@ extension UISuites {
       }
       let active = try ctx.unwrap(windows.active, "the active window")
       ctx.expect(active.window?.isKeyWindow == true, "launch \(n): the active window is the key one")
+      for state in windows.open where state.window != nil {
+        let wanted = state.isActiveWindow ? Self.relaunchSidebarA : Self.relaunchSidebarB
+        ctx.log("launch \(n) \(state.isActiveWindow ? "active" : "other"): sidebar opens at \(state.layout.savedLeftPanelWidth), "
+                + "now \(state.layout.leftPanelWidth), floating \(state.layout.leftPanelFloatingEnabled), small \(state.layout.isSmallWindow)")
+        ctx.expectEqual(Double(state.layout.savedLeftPanelWidth), Double(wanted),
+                        "launch \(n) \(state.isActiveWindow ? "active" : "other") window: the sidebar's width as it was resized")
+      }
+      // The collapsed sidebar opens again at its own width.
+      if !active.layout.showLeftPanel {
+        active.layout.showLeftPanel = true
+        ctx.expectEqual(Double(active.layout.leftPanelWidth), Double(Self.relaunchSidebarA), "launch \(n): reopened at its width")
+        active.layout.showLeftPanel = false
+      }
       ctx.expectEqual(frames["active"], a, "launch \(n): the active window is back at A")
       ctx.expectEqual(frames["other"], b, "launch \(n): the other window is back at B")
       ctx.expectEqual(first.defaults.string(forKey: MainWindowController.frameKey), NSStringFromRect(a),

@@ -3,9 +3,8 @@ import DewCore
 import Observation
 import QuartzCore
 
-// A page row's fields as the sidebar list's feed takes them (`SidebarRowFeed`, TabListTable.swift), and the rows' render
-// counters (`UISidebarRowUpdateTests`): moved out of TabRowView.swift, SwiftUI-free, so the AppKit twin's page rows
-// (TwinTabRow) and the shared list compile them too. TabRowView.swift keeps the environment key.
+// A page row's fields as the sidebar list's feed takes them (`SidebarRowFeed`, TabListTable.swift), and the rows'
+// render counters (`UISidebarRowUpdateTests`), for the page rows (TabRow) and the shared list.
 
 /// What a page's row shows of the fields its loads change: its title, address, favicon and whether it's loaded.
 /// Read from the page when the list gives the row its cell, and then once per display frame at

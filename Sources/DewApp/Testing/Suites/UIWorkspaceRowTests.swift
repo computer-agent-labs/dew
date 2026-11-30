@@ -197,6 +197,60 @@ extension UISuites {
       E2EInput.modifierTransitions(.command, down: false, in: w)
     }
 
+    // report (30 Nov): the sidebar's edge dragged shut, its parts (the row's corner buttons at the bottom, the
+    // applets, the title) kept their sizes and showed past the narrow column over the page, down to the window's edge.
+    // Past the column's edge only the page shows: the window's pixels there match the page's further along the same line.
+    s.test("workspace row: the sidebar dragged narrower than its narrowest shows nothing past its edge, its corner buttons too",
+           requires: shell.union([.captures])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      ctx.onCleanup { app.sidebar.liveResizeWidth = nil }
+      // A plain page: a yellow band at its top, white under it, one line of text.
+      let tree = try await ctx.workspace(d, "Narrow sidebar", tree: [("narrow", [])], urls: [try ctx.fixture("/theme/none.html")])
+      await d.e2eSelectTab(id: tree["narrow"])
+      _ = try await ctx.readyBrowser(d, w, tree["narrow"])
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let placement = app.sidebarPlacement
+      ctx.onCleanup { app.sidebarPlacement = placement }
+      // On either side: the edge facing the page is the right one, or the left with the sidebar on the right.
+      for side in [SidebarPlacement.left, .right] {
+        app.sidebarPlacement = side
+        // `in` pt in from the column's edge, over the page (window coordinates).
+        func page(_ inward: CGFloat, _ width: CGFloat) -> CGFloat {
+          side == .left ? width + inward : content.bounds.maxX - width - inward
+        }
+        for width: CGFloat in [20, 0] {
+          app.sidebar.liveResizeWidth = width
+          // As the edge's drag sets it (no animation); the shell lays out and the window server draws it.
+          await ctx.sleep(1.2)
+          let name = "sidebar-dragged-\(side.rawValue)-\(Int(width))"
+          let image = try ctx.unwrap(ctx.capture(w, name), "capture \(name)")
+          var stuck: [String] = []
+          @MainActor func dark(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            guard let c = WindowCapture.pixel(image, in: w, at: NSPoint(x: x, y: y)) else { return false }
+            return max(c.redComponent, c.greenComponent, c.blueComponent) < 0.5
+          }
+          // Bottom-left coordinates: from the corner buttons' line (8 pt up, 35 tall) to under the top bar (its
+          // stoplights and buttons), every 10 pt, past the page's line of text (its row, a few words in from its left).
+          for y in stride(from: CGFloat(25), through: content.bounds.maxY - 60, by: 10) {
+            if stride(from: CGFloat(80), through: 480, by: 3).contains(where: { dark(page($0, width), y) }) { continue }
+            guard let ref = WindowCapture.pixel(image, in: w, at: NSPoint(x: page(600, width), y: y)) else { continue }
+            for inward in stride(from: CGFloat(4), through: 60, by: 4) {
+              let x = page(inward, width)
+              guard let here = WindowCapture.pixel(image, in: w, at: NSPoint(x: x, y: y)) else { continue }
+              let apart = max(abs(here.redComponent - ref.redComponent), abs(here.greenComponent - ref.greenComponent),
+                              abs(here.blueComponent - ref.blueComponent))
+              if apart > 0.08 { stuck.append("(\(Int(x)), \(Int(y)))") }
+            }
+          }
+          ctx.expect(stuck.isEmpty, "\(side.rawValue), at \(Int(width)) pt: nothing of the sidebar shows past its edge",
+                     "\(stuck.count) points differ from the page: \(stuck.prefix(10).joined(separator: " "))")
+        }
+        app.sidebar.liveResizeWidth = nil
+      }
+    }
+
     s.test("workspace row: a page held on the title opens the row and drops on another workspace's tile", requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -267,7 +321,7 @@ extension UISuites {
       ctx.expect(ctx.order(d, src.ws).contains(src["stay"] ?? ""), "the other page stayed")
     }
 
-    s.test("workspace row: native carousel holds, hands off, rejects stale callbacks and keeps its glyph anchor", requires: shell.union([.foreground])) { ctx in
+    s.test("workspace row: native carousel holds, hands off, rejects stale tokens and keeps its glyph anchor", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
@@ -324,11 +378,8 @@ extension UISuites {
                  "old completion cannot alter a new gesture")
       row.debugSwipe(second, amount: 0, complete: true)
       ctx.expect(!row.swipe.isActive && !native.liveIsHidden, "cancel restores live table")
-      let third = try ctx.unwrap(row.debugBeginSwipe(), "unstarted gesture")
-      await ctx.sleep(0.5)
-      ctx.expect(!row.swipe.isActive, "tracker that never starts is released")
-      row.debugSwipe(third, amount: -1, complete: true)
-      ctx.expect(app.currentWorkspace === next, "late callback after startup timeout is ignored")
+      row.debugSwipe(second, amount: -1, complete: true)
+      ctx.expect(app.currentWorkspace === next, "a finished swipe's token changes nothing later")
       // ⌘↑ while a swipe toward the next workspace (Dew's own Quick, past the person's last) is still on its way: the
       // key wins, the swipe never lands.
       try ctx.require(list.indices.contains(index + 2), "a workspace past the next", "\(list.count)")
@@ -348,10 +399,11 @@ extension UISuites {
       row.debugSwipe(returned, amount: -1, complete: true)
       try await ctx.waitUntil("the round-tripped swipe lets go", timeout: 3) { !row.swipe.isActive }
       ctx.expect(app.currentWorkspace === next, "a round trip by key mid-swipe still wins over the swipe's landing")
-      let stalled = try ctx.unwrap(row.debugBeginSwipe(), "stalled finish")
-      row.debugSwipe(stalled, amount: -0.4, ended: true)
-      await ctx.sleep(1.2)
-      ctx.expect(!row.swipe.isActive && !native.liveIsHidden, "lost final callback recovers after fingers lift")
+      // Lifted short of halfway with no speed: Dew's own spring takes it back, no callback needed.
+      let lifted = try ctx.unwrap(row.debugBeginSwipe(), "a lifted swipe")
+      row.debugSwipe(lifted, amount: -0.4, ended: true)
+      try await ctx.waitUntil("the lifted swipe settles by itself", timeout: 2) { !row.swipe.isActive }
+      ctx.expect(!native.liveIsHidden && app.currentWorkspace === next, "it went back to where it began, the real list showing")
       row.iconClicked()
       await ctx.sleep(0.8)
       _ = ctx.capture(w, "native-swipe-drip-after-handoff")
@@ -391,42 +443,57 @@ extension UISuites {
       ctx.log("click → open ms: \(opens), stall max ms=\(Int(row.maxStall * 1000))")
       ctx.expect(opens.allSatisfy { $0 < 1200 }, "the row opens promptly every time")
 
-      // Quick swipes, as a person swipes (2026-11-08): each new gesture starts while the last one is still settling
-      // after the fingers lifted (AppKit's spring, before its completion). Each lands, so they keep going.
+      // Quick swipes, as a person swipes: each new gesture starts while the last one is still settling.
+      // Caught on its way, a swipe switches to where it was going with the column staying put, and a flick the same way
+      // goes one further, so quick swipes keep going; a swipe back from a caught one returns.
       let list = app.library.visibleWorkspacesInThisWindow
       let start = try ctx.unwrap(app.currentWorkspace.flatMap { list.firstIndex(of: $0) }, "current index")
-      @MainActor func flick(_ i: Int, _ direction: CGFloat, settle: [CGFloat]) async throws {
-        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe \(i)")
+      try ctx.require(list.indices.contains(start + 2), "two workspaces after the current one", "\(list.count) from \(start)")
+      @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
+      // A flick from where the column is: 0.4 of a workspace in 48 ms, then the fingers lift.
+      @MainActor func flick(_ token: UUID, _ direction: CGFloat) async {
+        let base = row.swipe.offset / row.swipe.pitch
         for step in 1...4 {
-          row.debugSwipe(token, amount: direction * CGFloat(step) / 10)
+          row.debugSwipe(token, amount: base + direction * CGFloat(step) / 10)
           await ctx.sleep(0.012)
         }
-        row.debugSwipe(token, amount: direction * 0.4, ended: true)
-        for amount in settle {
-          await ctx.sleep(0.016)
-          row.debugSwipe(token, amount: direction * amount)
-        }
+        row.debugSwipe(token, amount: base + direction * 0.4, ended: true)
       }
-      try await flick(0, -1, settle: [0.55, 0.7])
-      try await flick(1, -1, settle: [0.55, 0.7])
-      ctx.log("superseded: list ready=\(String(describing: row.lastSupersedeListed)) covered=\(String(describing: row.lastSupersedeCovered))")
+      @MainActor func landed(_ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 3) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+      }
+      await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 1"), -1)
+      await ctx.sleep(0.06)
+      let second = try ctx.unwrap(row.debugBeginSwipe(), "swipe 2, catching the first on its way")
+      ctx.expect(index() == start + 1, "caught on its way, the first swipe switched to where it was going")
+      // As caught (the spring stepped to the catch's moment), and after the switch: one pitch apart, the same place.
+      let firstCatch = try ctx.unwrap(row.debugLastCatch, "the catch")
+      ctx.expect(abs(firstCatch.after - row.swipe.pitch - firstCatch.before) < 1,
+                 "caught where it was: the column didn't move (\(firstCatch.before) → \(firstCatch.after - row.swipe.pitch))")
+      ctx.log("caught: list ready=\(String(describing: row.lastSupersedeListed)) covered=\(String(describing: row.lastSupersedeCovered))")
       ctx.expect(row.lastSupersedeListed == true || row.lastSupersedeCovered == true,
                  "the real column never shows the old list: it's ready, or the landed preview stands in for it")
-      // Settling back (too short a swipe): the next gesture doesn't switch.
-      try await flick(2, 1, settle: [0.3, 0.2])
-      let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe 3")
-      let middle = app.currentWorkspace.flatMap { list.firstIndex(of: $0) }
-      ctx.expect(middle == start + 2, "two quick swipes on go two workspaces on (\(String(describing: middle)) vs \(start + 2))")
-      row.debugSwipe(token, amount: 0.5)
-      row.debugSwipe(token, amount: 1, complete: true)
-      try await flick(4, 1, settle: [0.55, 0.7])
-      // Lands the settling one; the tracker this starts never moves and is released.
-      _ = try ctx.unwrap(row.debugBeginSwipe(), "swipe 5")
-      try await ctx.waitUntil("the last swipe has handed off", timeout: 3) {
-        !row.swipe.isActive && row.swipe.view?.isCovered == false
+      await flick(second, -1)
+      try await landed("the second swipe lands")
+      ctx.expect(index() == start + 2, "two quick swipes on go two workspaces on (\(String(describing: index())) vs \(start + 2))")
+      // Found by hand: a swipe back, then the fingers swipe forward again before it lands: it comes back.
+      await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 3"), 1)
+      await ctx.sleep(0.06)
+      let caught = try ctx.unwrap(row.debugBeginSwipe(), "swipe 4, catching it")
+      let from = row.swipe.offset / row.swipe.pitch
+      for step in 1...8 {
+        row.debugSwipe(caught, amount: from - CGFloat(step) * 0.05)
+        await ctx.sleep(0.016)
       }
-      let end = app.currentWorkspace.flatMap { list.firstIndex(of: $0) }
-      ctx.expect(end == start, "two swipes on and two back land where they started (\(String(describing: end)) vs \(start))")
+      row.debugSwipe(caught, amount: from - 0.4, ended: true)
+      try await landed("the caught swipe lands")
+      ctx.expect(index() == start + 2, "swiped back from where it was caught, it lands where it began (\(String(describing: index())))")
+      // Two quick swipes back: where it all started.
+      await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 5"), 1)
+      await ctx.sleep(0.06)
+      await flick(try ctx.unwrap(row.debugBeginSwipe(), "swipe 6"), 1)
+      try await landed("the last swipe has handed off")
+      ctx.expect(index() == start, "two swipes on and two back land where they started (\(String(describing: index())) vs \(start))")
       ctx.expect(row.swipe.view?.liveIsHidden == false, "the real column shows after quick swipes")
       await ctx.sleep(0.6)
       ctx.expect(row.swipe.view?.nextPreviewHasInk == true, "the next workspace's preview is drawn and waiting")
@@ -671,10 +738,13 @@ extension UISuites {
       try await ctx.waitUntil("released", timeout: 3) { !row.swipe.isActive }
     }
 
+    // The threshold switch ("Swipe between pages" off, Reduce Motion): the fluid swipe has its own spec below.
     s.test("workspace row: two fingers sideways on the sidebar switch one workspace over, never wrapping round", requires: shell.union([.foreground])) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       try workspaceRowOn(ctx, app)
+      WorkspaceRowController.thresholdSwipesForTests = true
+      ctx.onCleanup { WorkspaceRowController.thresholdSwipesForTests = false }
       _ = try await ctx.workspace(d, "Row swipe A", tree: [("a1", [])])
       _ = try await ctx.workspace(d, "Row swipe B", tree: [("b1", [])])
       let list = app.library.visibleWorkspacesInThisWindow
@@ -721,6 +791,194 @@ extension UISuites {
       // A vertical scroll is no swipe.
       await swipe(dx: 0.3, dy: -8)
       ctx.expect(index() == list.count - 1, "a vertical scroll switches nothing")
+    }
+
+    // A sideways swipe that begins over the page is the page's, in every sidebar layout, and it never lands a sidebar
+    // swipe still settling (a page swipe right after a sidebar flick switched workspace "from the page"). Hidden, the
+    // sidebar's frame is past the window's edge (it once stayed where the sidebar had been).
+    s.test("workspace row: a swipe that begins over the page never switches workspace, in any layout, nor lands a sidebar swipe still settling",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      try workspaceRowOn(ctx, app)
+      guard WorkspaceRowController.fluidSwipes else { try ctx.skip("the fluid swipe is off here (\"Swipe between pages\" off, or Reduce Motion)") }
+      _ = try await ctx.workspace(d, "Page swipe A", tree: [("a1", [])])
+      _ = try await ctx.workspace(d, "Page swipe B", tree: [("b1", [])])
+      let list = app.library.visibleWorkspacesInThisWindow
+      try ctx.require(list.count >= 3, "three workspaces or more", "\(list.count)")
+      let original = w.frame
+      ctx.onCleanup {
+        if w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+        if app.focus.focusMode { app.setFocusMode(false) }
+        w.setFrame(original, display: true)
+      }
+      @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
+      @MainActor func pageCentre() -> NSPoint {
+        let content = w.contentView?.bounds ?? .zero
+        let edge = app.layout.showLeftPanel ? max(0, app.sidebar.frameInWindow?.maxX ?? 0) : 0
+        return NSPoint(x: (edge + content.width) / 2, y: content.height / 2)
+      }
+      @MainActor func middle() async throws {
+        await d.e2eSelectWorkspace(id: list[1].id.uuidString)
+        try await ctx.waitUntil("on the second workspace", timeout: 3) { index() == 1 }
+        await ctx.sleep(0.3)
+      }
+      @MainActor func check(_ name: String) async throws {
+        try await middle()
+        let p = pageCentre()
+        let frame = app.sidebar.frameInWindow
+        ctx.log("\(name): sidebar \(String(describing: frame)) shown \(app.layout.showLeftPanel) page centre \(p)")
+        if !app.layout.showLeftPanel {
+          ctx.expect((frame?.maxX ?? 0) <= 0, "\(name): the hidden sidebar's frame is past the window's edge (\(String(describing: frame)))")
+        }
+        for dx: CGFloat in [-6, -6, 6] {
+          await workspaceSwipeGesture(ctx, w, at: p, dx: Array(repeating: dx, count: 14), gap: 0.012)
+          await ctx.sleep(0.5)
+          ctx.expect(index() == 1, "\(name): a swipe (dx \(dx)) over the page switches no workspace")
+          if index() != 1 { try await middle() }
+        }
+      }
+      try await check("docked")
+      app.setLeftPanel(showing: false, floating: false)
+      await ctx.sleep(0.8)
+      try await check("hidden")
+      app.setLeftPanel(showing: true, floating: true)
+      await ctx.sleep(0.8)
+      try await check("floating shown")
+      app.setLeftPanel(showing: false, floating: true)
+      await ctx.sleep(0.8)
+      try await check("floating hidden")
+      app.setLeftPanel(showing: true, floating: false)
+      await ctx.sleep(0.8)
+      app.setFocusMode(true)
+      await ctx.sleep(1.2)
+      try await check("focus mode")
+      app.setFocusMode(false)
+      await ctx.sleep(1.2)
+      if let screen = w.screen?.visibleFrame {
+        w.setFrame(screen, display: true)
+        await ctx.sleep(0.8)
+        try await check("wide window")
+        w.setFrame(NSRect(x: screen.minX + 40, y: screen.minY + 40, width: 1000, height: 700), display: true)
+        await ctx.sleep(0.8)
+        try await check("1000 pt window")
+      }
+      w.setFrame(original, display: true)
+      await ctx.sleep(0.8)
+      w.toggleFullScreen(nil)
+      await ctx.sleep(2.5)
+      try await check("full screen")
+      w.toggleFullScreen(nil)
+      await ctx.sleep(2.5)
+
+      // A sidebar flick toward the next workspace, then at once a swipe back over the page: the page's swipe leaves
+      // the settling one alone, which lands on its own, once.
+      try await middle()
+      let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
+      let onList = NSPoint(x: sidebar.midX, y: sidebar.minY + sidebar.height * 0.25)
+      let switches = app.library.workspaceSwitchCount
+      await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: -20, count: 6), gap: 0.008)
+      try ctx.require(row.swipe.isActive, "the flick is settling", "no swipe on screen")
+      let p = pageCentre()
+      E2EInput.scroll(dx: 6, dy: 0, at: p, in: w, phase: NSEvent.Phase(rawValue: 1))
+      // Posted events arrive on the next turns of the run loop; the spring takes a third of a second to land.
+      await ctx.sleep(0.04)
+      ctx.expect(row.swipe.isActive && index() == 1,
+                 "a swipe beginning over the page doesn't land the settling sidebar swipe (now on \(String(describing: index())))")
+      await workspaceSwipeGesture(ctx, w, at: p, dx: Array(repeating: 6, count: 13), gap: 0.012, began: false)
+      try await ctx.waitUntil("the sidebar swipe lands on its own", timeout: 3) { !row.swipe.isActive }
+      ctx.expect(index() == 2, "the sidebar flick landed where it was going (\(String(describing: index())))")
+      ctx.expect(app.library.workspaceSwitchCount == switches + 1, "one switch, the flick's")
+    }
+
+    // The fluid swipe: a sidebar swipe still sliding is caught where it is, not landed at once.
+    // Caught on its way, it switches to where it was going with the column staying put: a swipe back returns, and a
+    // quick second flick goes one further. Posted scrolls drive Dew's own tracker, as a trackpad's do.
+    s.test("workspace row: a sidebar swipe still sliding is caught where it is: a swipe back returns, a quick second flick goes one further",
+           requires: shell.union([.foreground])) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      try workspaceRowOn(ctx, app)
+      guard WorkspaceRowController.fluidSwipes else { try ctx.skip("the fluid swipe is off here (\"Swipe between pages\" off, or Reduce Motion)") }
+      _ = try await ctx.workspace(d, "Catch A", tree: [("ca", [])])
+      _ = try await ctx.workspace(d, "Catch B", tree: [("cb", [])])
+      let list = app.library.visibleWorkspacesInThisWindow
+      try ctx.require(list.count >= 3, "three workspaces or more", "\(list.count)")
+      @MainActor func index() -> Int? { app.currentWorkspace.flatMap { list.firstIndex(of: $0) } }
+      let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
+      let onList = NSPoint(x: sidebar.midX, y: sidebar.minY + sidebar.height * 0.25)
+      @MainActor func first() async throws {
+        await d.e2eSelectWorkspace(id: list[0].id.uuidString)
+        try await ctx.waitUntil("on the first workspace", timeout: 3) { index() == 0 }
+        await ctx.sleep(0.3)
+      }
+      @MainActor func flick() async { await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: -20, count: 6), gap: 0.008) }
+      @MainActor func landed(_ what: String) async throws {
+        try await ctx.waitUntil(what, timeout: 3) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+      }
+
+      // Forward, then a swipe back before it lands: caught where it is, carried back.
+      try await first()
+      await flick()
+      try ctx.require(row.swipe.isActive, "the flick is settling", "no swipe on screen")
+      // It catches once it's sideways (its first packet past the recognizer's slop), not on the fingers' touch.
+      E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 1))
+      await ctx.sleep(0.016)
+      E2EInput.scroll(dx: 12, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 2))
+      await ctx.sleep(0.04)
+      let caught = try ctx.unwrap(row.debugLastCatch, "the gesture caught the settling swipe")
+      ctx.log("caught at \(caught.before / row.swipe.pitch) of a workspace, going \(caught.heading); then \(caught.after / row.swipe.pitch) from \(String(describing: index()))")
+      ctx.expect(caught.heading == -1 && index() == 1, "caught on its way to the next workspace, it switched there")
+      ctx.expect(abs(caught.after - row.swipe.pitch - caught.before) < 1,
+                 "caught where it was: the column didn't move on screen (\(caught.before) → \(caught.after - row.swipe.pitch))")
+      ctx.expect(row.swipe.isActive, "still on screen, following the fingers")
+      // The column's neighbours are the new workspace's: the one it came from waits on its left (the AppKit app placed
+      // the old workspace's neighbours there).
+      ctx.expect(row.swipe.view?.debugPreviewID(at: -1) == list[0].id,
+                 "the workspace the swipe came from waits on the column's left (\(String(describing: row.swipe.view?.debugPreviewID(at: -1))))")
+      await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 12, count: 7), gap: 0.016, began: false)
+      try await landed("the caught swipe lands")
+      ctx.expect(index() == 0, "swiped back from where it was caught, it lands where it began (\(String(describing: index())))")
+
+      // Two quick flicks: two workspaces on.
+      try await first()
+      await flick()
+      await flick()
+      try await landed("the second flick lands")
+      ctx.expect(index() == 2, "two quick flicks go two workspaces on (\(String(describing: index())))")
+
+      // One flick on its own, and a slow short drag that goes back.
+      try await first()
+      await flick()
+      try await landed("a single flick lands")
+      ctx.expect(index() == 1, "a flick goes one workspace on")
+      await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 3, count: 20), gap: 0.016)
+      try await landed("a slow short drag settles")
+      ctx.expect(index() == 1, "a slow short drag goes back where it began")
+
+      // Only a sideways gesture catches it: a wheel's tick, a touch that lifts without moving, or a vertical scroll on the
+      // sidebar during a settle leaves it to land where it was going (a wheel tick froze it mid-way, under the panes'
+      // cover; a touch reversed a small flick). Quartz phases: may begin 128, cancelled 8.
+      for what in ["a wheel's tick", "a touch", "a vertical scroll"] {
+        try await first()
+        await flick()
+        try ctx.require(row.swipe.isActive, "\(what): the flick is settling", "no swipe on screen")
+        switch what {
+        case "a wheel's tick":
+          E2EInput.scroll(dx: 0, dy: -10, at: onList, in: w, precise: false)
+        case "a touch":
+          E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 128))
+          await ctx.sleep(0.03)
+          E2EInput.scroll(dx: 0, dy: 0, at: onList, in: w, phase: NSEvent.Phase(rawValue: 8))
+        default:
+          await workspaceSwipeGesture(ctx, w, at: onList, dx: Array(repeating: 0.5, count: 6), dy: -8, gap: 0.012)
+        }
+        try await ctx.waitUntil("\(what): the flick lands", timeout: 2) { !row.swipe.isActive && row.swipe.view?.isCovered == false }
+        ctx.expect(index() == 1, "\(what) during a settle: the flick lands where it was going (on \(String(describing: index())))")
+        ctx.expect(app.presentationHold == nil, "\(what): the panes aren't left under the chain's cover")
+      }
     }
 
     // The row draws a dragged tile at its projected place, so that place is what's under the pointer on release
@@ -883,7 +1141,7 @@ extension UISuites {
 
       /// Every tooltip on screen now, by its title.
       @MainActor func tips() -> [String] {
-        NSApp.windows.compactMap { $0 as? DewToolTipWindow }.filter { $0.isVisible && $0.alphaValue > 0.5 }.flatMap { $0.rows.map(\.title) }
+        NSApp.windows.compactMap { $0 as? ToolTipWindow }.filter { $0.isVisible && $0.alphaValue > 0.5 }.flatMap { $0.rows.map(\.title) }
       }
       /// The tooltip the tile under the pointer shows (none: the pointer is on no tile).
       @MainActor func expected() -> [String] {
@@ -1049,4 +1307,23 @@ private func rowTile(_ d: any E2EShellDriving, _ workspaceID: String) -> NSRect?
 private func awayFromSidebar(_ ctx: E2EContext, _ w: NSWindow) throws -> NSPoint {
   let content = try ctx.unwrap(w.contentView, "content view")
   return NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY)
+}
+
+/// A two-finger gesture at a window point, as a trackpad's: began (unless `began` is false: the caller posted it),
+/// `dx` per packet `gap` seconds apart, ended, then a short momentum the swipe eats. Quartz phases: began 1, changed 2,
+/// ended 4.
+@MainActor
+func workspaceSwipeGesture(_ ctx: E2EContext, _ w: NSWindow, at point: NSPoint, dx: [CGFloat], dy: CGFloat = 0,
+                           gap: TimeInterval, began: Bool = true) async {
+  if began { E2EInput.scroll(dx: 0, dy: 0, at: point, in: w, phase: NSEvent.Phase(rawValue: 1)) }
+  for d in dx {
+    await ctx.sleep(gap)
+    E2EInput.scroll(dx: d, dy: dy, at: point, in: w, phase: NSEvent.Phase(rawValue: 2))
+  }
+  await ctx.sleep(gap)
+  E2EInput.scroll(dx: 0, dy: 0, at: point, in: w, phase: NSEvent.Phase(rawValue: 4))
+  for (i, m) in [Int64(1), 2, 2, 3].enumerated() {
+    await ctx.sleep(0.016)
+    E2EInput.scroll(dx: (dx.last ?? 0) * (i < 3 ? 0.5 : 0), dy: dy, at: point, in: w, momentum: m)
+  }
 }

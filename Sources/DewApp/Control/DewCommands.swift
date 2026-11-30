@@ -1210,7 +1210,7 @@ extension DewCommands {
       // page left under the card, which a reload would.
       try app.runtime.tryAgain(browserTab(t))
     } else {
-      try app.reload(t.id, ignoringCache: args.has("hard"))
+      try app.reload(t.id, ignoringCache: args.has("hard"), byPerson: false)
     }
     if args.has("wait") || args.has("settled") { t = try await waitForLoad(t, timeout: timeout(args), since: mark) }
     return Self.noting(waited: waited, try await settleAfter(args, t, began: began, Output("reloaded \(Self.clip(t.overriddenTitle ?? t.title))", data: ["id": t.id.uuidString])))

@@ -10,6 +10,8 @@ import DewCore
 /// Launch flags (unknown flags are passed through by `LaunchOptions`):
 /// - `--ui-demo` seeds demo workspaces/tabs when the library is empty.
 /// - `--ui-demo-tabs=N` seeds N extra tabs (perf).
+/// - `--ui-sidebar-placement=right` puts the sidebar there first (Settings › General "Sidebar position"), so every
+///   scenario captures it on that side.
 /// - `--ui-scenario=a,b,…|all` runs scenarios, capturing the main window after each into
 ///   `--ui-snapshot-dir=<dir>` (PNG via in-process `CGWindowListCreateImage`; open popovers into `<name>-popover<i>.png`,
 ///   mini-windows into `<name>-mini<i>.png`),
@@ -145,6 +147,9 @@ enum UIScenarios {
     if flags["ui-demo"] != nil || flags["ui-demo-tabs"] != nil {
       DemoContent.seed(app: app, extraTabs: flags["ui-demo-tabs"].flatMap { $0 }.flatMap(Int.init) ?? 0)
     }
+    if let placement = flags["ui-sidebar-placement"].flatMap({ $0 }).flatMap(SidebarPlacement.init(rawValue:)) {
+      app.sidebarPlacement = placement
+    }
     if let perfOut = flags["ui-perf"].flatMap({ $0 }) {
       Task { @MainActor in
         try? await Task.sleep(for: .milliseconds(1500))
@@ -172,7 +177,7 @@ enum UIScenarios {
         HintScenarios.writeSnapshot(name: name, window: window, dir: dir)
         // Popovers are windows of their own (Workspace Settings, tooltips): `<name>-popover<i>.png`.
         let popovers = NSApp.windows.filter {
-          $0 !== window && $0.isVisible && ($0 is DewToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
+          $0 !== window && $0.isVisible && ($0 is ToolTipWindow || String(describing: type(of: $0)).contains("Popover"))
         }
         for (i, popover) in popovers.enumerated() {
           WindowSnapshot.write(window: popover, to: dir.appendingPathComponent("\(name)-popover\(i).png"))
@@ -304,12 +309,13 @@ enum UIScenarios {
       privatecommand, privateshortcut, privatequiet, darkmac,
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
-      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
+      prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced, prefsadvancedend, askdew, askdewtyped, askdewsent,
       prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, prefscustomengine, prefstranslatetyped, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       themepickerprivate, themepickerprivatemacdark, themesolid, themesoliddark, themefloating, themefloatingdark,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
+      sideswitchframes,
       wsrowrest, wsrowrestdark, wsrowbubble, wsrow, wsrowdark, wsrowcmd, wsrowcmddark, wsrowhidden, wsrownarrow, wsrowtwo, wsrowmany,
       wsrowclip, wsrowclipdark,
       peek, wshud, sitesettings, importsheet, importsheetmany, importsheetshort, importoptions, importoptionsdark, importoptionschrome, importempty, importpasswords, importpasswordsdark,
@@ -321,6 +327,8 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       promptlocation, promptnotifications, promptclipboard, promptcamoldengine,
+      screenpicker, screenpickerdark, screenpickerwindow, screenpickerwindowdark, screenpickerthispage, screenpickerthispagedark,
+      screenpickerscreen, screenpickerscreendark, screensharing, screensharingdark, screensharingstop, screensharingstopdark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extsyncadded, extsyncaddedone, extuninstalled, extuninstalledsynced,
       extlaunch, extlaunchdark, swipechain,
@@ -547,6 +555,45 @@ enum UIScenarios {
         // An engine with Chromium patch 0033 grants camera / microphone this visit only; "promptcamoldengine" is one without.
         request.canAllowOnce = !kinds.contains(.screenVideo) && self != .promptcamoldengine
         app.modals.present(.mediaCapture(request, tabTitle: "Meet", isPrivate: false))
+        try? await Task.sleep(for: .milliseconds(500))
+      case .screenpicker, .screenpickerdark, .screenpickerwindow, .screenpickerwindowdark, .screenpickerthispage,
+           .screenpickerthispagedark, .screenpickerscreen, .screenpickerscreendark:
+        // Dew's screen share picker (`ScreenSharePickerView`) for a request like Meet's Present (sound, the asking page
+        // left out): the workspace's pages live, the first asking, a page chosen; A window chosen (displaySurface
+        // "window", no sound of its own: the sound row keeps its place); Entire screen chosen; a page asking for itself
+        // (preferCurrentTab).
+        app.preferences.colorScheme = rawValue.hasSuffix("dark") ? .dark : .light
+        app.updatePalette()
+        let pages = Array((ws?.primaryTabs ?? []).prefix(5))
+        for page in pages { app.runtime.ensureBrowser(for: page, startsHidden: true) }
+        let name = rawValue.hasSuffix("dark") ? String(rawValue.dropLast(4)) : rawValue
+        let request = MockMediaCaptureRequest(origin: URL(string: "https://meet.google.com"), kinds: [.screenVideo, .screenAudio])
+        request.screenShare = ScreenShareOptions(thisPageOnly: name == "screenpickerthispage",
+                                                 excludesAskingPage: name != "screenpickerthispage",
+                                                 preferred: name == "screenpickerwindow" ? .window : name == "screenpickerscreen" ? .screen : nil,
+                                                 pageSound: true, screenSound: true)
+        let watched = WatchedMediaCaptureRequest(request)
+        watched.picker = app.effects.screenSharePicker(for: request, askedBy: pages.first)
+        app.modals.present(.mediaCapture(watched, tabTitle: "Meet", isPrivate: false))
+        try? await Task.sleep(for: .milliseconds(800))
+      case .screensharing, .screensharingdark, .screensharingstop, .screensharingstopdark:
+        // While sharing: the first page shares the second (both rows marked, Stop on hover), the fourth under the pointer
+        // offers "Share this page instead". `screensharingstop` and its dark twin: the shared page's mark under the pointer
+        // (its stop glyph).
+        app.preferences.colorScheme = self == .screensharingdark || self == .screensharingstopdark ? .dark : .light
+        app.updatePalette()
+        let pages = Array((ws?.primaryTabs ?? []).prefix(4))
+        for page in pages { app.runtime.ensureBrowser(for: page, startsHidden: true) }
+        if pages.count == 4, let meet = app.runtime.browser(for: pages[0]) as? MockBrowserHandle,
+           let shown = app.runtime.browser(for: pages[1]) {
+          meet.simulateScreenShare(ScreenShareState(id: 1, kind: .page, sharedPage: shown.id, canSwitch: true))
+          if self == .screensharingstop || self == .screensharingstopdark {
+            pages[1].liveState.sidebarHover = .row
+            ScreenSharePicker.scenarioStopHover = pages[1].id
+          } else {
+            pages[3].liveState.sidebarHover = .row
+          }
+        }
         try? await Task.sleep(for: .milliseconds(500))
       case .main:
         if let t = ws?.primaryTabs.dropFirst(1).first { app.actions.goToTab(t) }
@@ -1025,6 +1072,27 @@ enum UIScenarios {
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefsadvancedend:
+        // Settings › Advanced scrolled to its end: in a build without AI, History (Hindsight).
+        app.commandSystem?.env.modals.present(.accountPreferences(.advanced))
+        try? await Task.sleep(for: .milliseconds(500))
+        for page in NSApp.windows.compactMap({ MotionMeasure.find(SettingsPage.self, in: $0.contentView) }) {
+          guard let scroll = MotionMeasure.find(NSScrollView.self, in: page), let doc = scroll.documentView else { continue }
+          doc.scroll(NSPoint(x: 0, y: max(0, doc.bounds.height - scroll.contentView.bounds.height)))
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+      case .askdew, .askdewtyped, .askdewsent:
+        // Ask Dew's panel, in the Light theme: in a build without Dew Agent the panel with only its field (`AskDewPanel`),
+        // empty, with a question typed, and after it was sent (the person's bubble; nothing is asked).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        app.rightPanel.sideViewType = .assistant
+        app.rightPanel.showing = true
+        try? await Task.sleep(for: .milliseconds(400))
+        if self != .askdew, let panel = MotionMeasure.find(AskDewPanel.self, in: window.contentView) {
+          panel.typeForSnapshot("What time does the shop on this page open on Sundays?", send: self == .askdewsent)
+        }
+        try? await Task.sleep(for: .milliseconds(400))
       case .prefssitesearch, .prefssitesearchdark:
         // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
         // one that replaces a built-in keyword.
@@ -1697,7 +1765,7 @@ enum UIScenarios {
       case .slideframes:
         // The slides `shell-perf/core` presses, each captured on every frame it can, there and back
         // (`slideframes-<slide>-<way>-f<NN>.png`, times in `slideframes.txt`): the motion proof's frames,
-        // the same in today's app and the AppKit twin.
+        // the same in the app.
         var log = ""
         let slides: [(String, () -> Void)] = [
           ("split", { app.toggleSplitScreen() }),
@@ -1721,6 +1789,28 @@ enum UIScenarios {
           }
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("slideframes.txt"), atomically: true, encoding: .utf8)
+      case .sideswitchframes:
+        // Settings › General "Sidebar position" changed, left → right → left, with the sidebar hidden, then shown, each
+        // captured on every frame it can (`sideswitchframes-<hidden|shown>-<there|back>-f<NN>.png`): nothing sweeps across
+        // the page on the way.
+        var log = ""
+        for state in ["hidden", "shown"] {
+          app.setLeftPanel(showing: state == "shown", floating: state == "hidden")
+          try? await Task.sleep(for: .milliseconds(800))
+          for (way, placement) in [("there", SidebarPlacement.right), ("back", SidebarPlacement.left)] {
+            let start = Date()
+            app.sidebarPlacement = placement
+            for i in 0..<20 {
+              WindowSnapshot.write(window: window, to: UIScenarios.snapshotDir.appendingPathComponent(
+                String(format: "sideswitchframes-\(state)-\(way)-f%02d.png", i)))
+              log += String(format: "%@ %@ f%02d %4.0f ms\n", state, way, i, Date().timeIntervalSince(start) * 1000)
+              try? await Task.sleep(for: .milliseconds(4))
+            }
+            try? await Task.sleep(for: .milliseconds(600))
+          }
+        }
+        app.setLeftPanel(showing: true, floating: false)
+        try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("sideswitchframes.txt"), atomically: true, encoding: .utf8)
       case .focusopen:
         // Focus mode, then the sidebar peeking out as by the override key or the left edge: the panel, no top bar.
         app.toasts.post(app.focus.toggleFocusMode())
@@ -2166,12 +2256,20 @@ enum UIScenarios {
     @MainActor
     func reset(app: AppState) async {
       switch self {
+      case .screensharing, .screensharingdark, .screensharingstop, .screensharingstopdark:
+        ScreenSharePicker.scenarioStopHover = nil
+        for page in app.currentWorkspace?.primaryTabs ?? [] {
+          (app.runtime.browser(for: page) as? MockBrowserHandle)?.simulateScreenShare(nil)
+          page.liveState.sidebarHover = .none
+        }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .quitdownloads:
         if app.commandSystem?.env.modals.modal == .quitting { app.commandSystem?.env.modals.dismiss() }
         for entry in app.downloads.activeEntries { entry.item?.cancel() }
       case .extasksformore, .extasksremoval:
         app.extensions?.answerExtensionPrompt(allow: false)
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .extsyncadded, .extsyncaddedone, .extuninstalled, .extuninstalledsynced:
@@ -2179,7 +2277,7 @@ enum UIScenarios {
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .extneedsyoutoast, .extneedsyou, .extneedsyouprompt:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         try? await (app.engine.underlying as? MockBrowserEngine)?.mockExtensions.acceptNewPermissions(ExtensionDefaults.recommendedAdBlockerID)
         if let ws = app.currentWorkspace, let model = app.extensions?.model {
           for id in UIScenarios.pinnedByScenario { model.setPinned(id, in: ws.id, pinned: false) }
@@ -2205,8 +2303,10 @@ enum UIScenarios {
         app.updatePalette()
       case .promptcam, .promptcamdark, .promptcammic, .promptcammicdark, .promptscreen, .promptscreendark,
            .promptnotescreen, .promptnotecammic, .promptnotemiconly, .promptnotescreendark, .promptnotecammicdark, .promptnotemiconlydark,
-           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+           .promptcamoldengine, .promptlocation, .promptnotifications, .promptclipboard,
+           .screenpicker, .screenpickerdark, .screenpickerwindow, .screenpickerwindowdark, .screenpickerthispage,
+           .screenpickerthispagedark, .screenpickerscreen, .screenpickerscreendark:
+        app.cards.dismissAllInWindow()
         SystemPermission.statusOverride = [:]
         app.preferences.colorScheme = .magic
         app.updatePalette()
@@ -2267,8 +2367,14 @@ enum UIScenarios {
         for ws in app.library.workspaces where ws.isPrivate { app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) }
         if self == .privatewsdark { NSApp.appearance = nil }
       case .privatecommand, .syncprefs, .autosyncprefs, .prefslinks, .prefsdewagent, .prefsaccount, .prefsshortcuts, .prefswebsites, .prefswebdata,
-           .prefsprofiles, .prefspasswords, .prefsadvanced:
+           .prefsprofiles, .prefspasswords, .prefsadvanced, .prefsadvancedend:
         app.commandSystem?.env.modals.dismiss()
+      case .askdew, .askdewtyped, .askdewsent:
+        app.rightPanel.showing = false
+        app.rightPanel.sideViewType = .home
+        app.extras.get { AskDewTranscript() }.messages = []
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .prefslook, .prefslookdark:
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
@@ -2406,10 +2512,10 @@ enum UIScenarios {
         app.updatePalette()
       case .drag:
         app.dragController.finish()
-      case .popup, .confirm, .updateuptodate:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+      case .popup, .confirm:
+        app.cards.dismissAllInWindow()
       case .popupdark:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .commandbar, .commandtyped, .commandpalette, .editurl, .commandlocked, .commandlockedside:
@@ -2505,12 +2611,10 @@ enum UIScenarios {
       case .preferences:
         app.commandSystem?.env.modals.dismiss()
       case .peek:
-        while app.modals.current != nil {
-          if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) } else { app.modals.dismiss() }
-        }
+        app.cards.dismissAllInWindow(closingPopups: true)
         if let t = app.currentWorkspace?.primaryTab { t.locked = false }
       case .hindsightread, .hindsightaddress:
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         if let t = app.currentWorkspace?.primaryTab, let url = UIScenarios.visitNameTabURL, t.url != url { app.runtime.navigate(t, to: url) }
         UIScenarios.visitNameTabURL = nil
         await app.services.hindsight?.turnOff()
@@ -2561,7 +2665,7 @@ enum UIScenarios {
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit, .shelfnameedit, .newshelfedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         ShelvesModalView.scenarioRows = .init()
-        while !app.modals.all.isEmpty { app.modals.dismissNewest() }
+        app.cards.dismissAllInWindow()
         if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         // The picker, Shelves and the open-confirm are command modals, not page questions: closed too, so none leaks into
         // the next scene.
@@ -3090,9 +3194,9 @@ struct UIClipFrame: @unchecked Sendable {
 /// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
 enum InAppWindowCapture {
   /// Asked with the window's root layer just before a still's `render(in:)` (never a clip's frames, so a clip keeps one
-  /// look): nil draws the presented tree as always; otherwise the
-  /// layer to draw instead and what undoes its changes after. The AppKit twin sets it (`TwinInAppGlassCapture`) so its glass
-  /// draws as SwiftUI's does here; nil in today's app, whose capture doesn't change.
+  /// look): nil draws the presented tree as always; otherwise the layer to draw instead and what undoes its changes
+  /// after. `InAppGlassCapture` sets it, so the glass draws as its tint over what's behind (`render(in:)` draws Apple's
+  /// glass flat grey).
   @MainActor static var beforeRender: ((CALayer, NSWindow) -> (draw: CALayer, undo: () -> Void)?)?
 
   nonisolated static var isOn: Bool {

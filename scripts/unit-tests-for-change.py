@@ -21,10 +21,10 @@ when the net diff has it unchanged: a stale origin/main can put the base before 
 then reverts, and that revert must still run the file's tests.
 
 What the tests build and read (project.yml, and the #filePath lookups in Tests/DewCoreTests):
-- DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared and the iOS app's
-  PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
-  (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI, Helper or the AppKit app
-  (Sources/DewTwin, DewTwinCore: twin.yml's own project) into a test.
+- DewCoreTests compiles Tests/DewCoreTests and links only DewCore (Sources/DewCore, Sources/DewShared
+  and the iOS app's PublicSuffixList), with no test host. DewEngineTests compiles Tests/DewEngineTests against Sources/DewEngine's headers
+  (and, through its module map, DewEngine's). Nothing compiles Sources/DewApp, DewCLI or Helper into a
+  test.
 - READERS: tests that read files outside the unit targets at run time. The source scans read every .swift under
   Sources/; every class in Tests/DewCoreTests/Help reads Sources/DewApp/Resources/Help.
   Fixtures the tests read inside Tests/ are test support (ALL). A test file that reads a
@@ -35,8 +35,8 @@ How it decides, file by file (the run is the union; one ALL makes it ALL):
 - a DewCore source file: the test files named after it (Foo.swift -> FooTests*.swift), the test files that name a
   top-level type, function or constant it declares (in BASE or HEAD) or a DewCore type it extends, one step out the
   same two for each DewCore file that uses what it declares (Bar.swift uses Foo: BarTests*, and the tests that name
-  what Bar declares), the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search), and the source
-  scans;
+  what Bar declares), the tests in its folder (Sources/DewCore/Search -> Tests/DewCoreTests/Search), and
+  the source scans;
 - a test file: the classes it declares (not its file name), plus the test files that name what it declares;
 - Sources/DewEngine: all of DewEngineTests (and the source scans for .swift);
 - a file a test reads: its readers; the app, docs, E2E, the server, the iOS app and scripts: nothing more.
@@ -50,13 +50,14 @@ It runs everything (ALL) when it can't tell:
   class, a base test class others subclass (ShellTestCase), a file that extends a type for other tests, any file in a
   test target that isn't code (Tests/DewCoreTests/*/Fixtures/…), and the Tests/Fixtures folders unit tests read;
 - a test that reads repository files and isn't in READERS (for every change but a test file's);
-- the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts (not the
-  AppKit app's own: twin.yml, Config/Twin.xcconfig and its ledgers, which no unit test builds with);
-- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, and any DewCore file
+- the build: this script, lint, Makefile, project.yml, Config/, xcconfigs, test plans, the build scripts;
+- shared code: SHARED_DEWCORE, Sources/DewShared, the iOS app's PublicSuffixList, DewCore.swift, DewCore's top
+  level, and any DewCore file
   whose top-level names HUB_USERS or more other DewCore files use; a DewCore resource no source names;
 - a selected class no test declares (a reader renamed);
 - any path no rule knows.
-Files outside the unit targets (Sources/DewApp, DewCLI, Helper, the AppKit app, docs, E2E, scripts, the server, the iOS app) select
+Files outside the unit targets (Sources/DewApp, DewCLI, Helper, docs, E2E, scripts, the server, the
+iOS app) select
 only their readers, or nothing, whether changed, new or deleted: no unit test compiles them.
 
 Selective is the default for `make test` wherever a base is known (--default-base); it never counts as unit-green.
@@ -93,8 +94,6 @@ BUILD_FILES = (
 )
 BUILD_PREFIXES = ("Config/", "Dew.xcodeproj/", "scripts/lint")
 BUILD_SUFFIXES = (".xcconfig", ".xctestplan", ".xcscheme")
-# The AppKit app's own build (twin.yml makes its project; DewCoreTests and DewEngineTests aren't in it): no unit test.
-TWIN_BUILD_FILES = ("twin.yml", "Config/Twin.xcconfig", "Config/twin-main-ledger.txt", "Config/twin-waiting.txt")
 
 # Test support by name (Fixtures.swift, SyncTestSupport.swift, FakeDewTransport.swift, LegacyStoreFixture.swift, …).
 # A FooTests.swift is a test file whatever its name says.
@@ -102,15 +101,13 @@ TEST_SUPPORT_NAME = re.compile(r"^(Fixtures.*|.*TestSupport.*|Fake.*|.*Fixture.*
 
 # Tests that read files outside the unit targets at run time: (path prefix, extension or None, the classes that read
 # it). HELP_TESTS stands for every class in Tests/DewCoreTests/Help, read from the folder.
-SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "IconClipAuditTests", "MaxGlassClearGlassListTests",
-                "MaxGlassClearGlassListTwinTests", "MotionCoverageTests", "SettingsSearchSourceTests"]
+SOURCE_SCANS = ["UIAnchorCatalogueTests", "DewPointerActionsTests", "SettingsSearchSourceTests"]
 DEW_AGENT_CONTRACT = ["DewAgentEngineTests", "DewAgentUITests"]
 HELP_TESTS = "Tests/DewCoreTests/Help/"
 READERS = [
     ("Sources/", ".swift", SOURCE_SCANS),
     ("Sources/DewApp/Resources/Help/", None, HELP_TESTS),
-    ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["IconClipAuditTests", "EmojiSearchTests"]),
-    ("Sources/DewEngine/Internal/DewEngineCore.mm", None, ["FieldsClickDOMTests"]),
+    ("Sources/DewApp/Sidebar/Rows/Resources/SidebarEmojis.tsv", None, ["EmojiSearchTests"]),
     ("server/", None, DEW_AGENT_CONTRACT),
     ("docs/analytics.md", None, ["AnalyticsClientTests"]),
 ]
@@ -138,9 +135,9 @@ def reads_repo(text):
 # reads runs nothing (decide()).
 NOTHING_COMPILES = (
     "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
-    "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Sources/DewTwin/", "Sources/DewTwinCore/", "Private/ios/",
+    "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
 )
-NOTHING_COMPILES_FILES = ("README.md", ".gitignore") + TWIN_BUILD_FILES
+NOTHING_COMPILES_FILES = ("README.md", ".gitignore")
 
 # The iOS app is not built by the Mac tests, except these two files compiled into DewCore (project.yml).
 IOS_IN_DEWCORE = ("Sources/DewCore/Passwords/PublicSuffixList.swift",
@@ -265,7 +262,7 @@ class Repo:
         listed_files = {p for p, cs in self.classes_in.items() if cs & listed} | {
             p for p in self.test_files if p.startswith(HELP_TESTS)}
         readers = [p for p in self.test_files if reads_repo(head_tree.text(p))]
-        # A helper with no class (GlyphClipAudit.swift) counts when a listed reader uses it (IconClipAuditTests).
+        # A helper with no class counts when a listed reader uses it.
         self.unlisted_readers = sorted(
             p for p in readers if p not in listed_files and not (
                 p not in self.classes_in
@@ -343,7 +340,7 @@ def decide(repo, status, path, seen=frozenset()):
     if path.startswith(UNIT_TEST_FIXTURES):
         return "ALL", set(), "test support (a fixture unit tests read)"
 
-    if path not in TWIN_BUILD_FILES and (path in BUILD_FILES or path.startswith(BUILD_PREFIXES) or path.endswith(BUILD_SUFFIXES)):
+    if path in BUILD_FILES or path.startswith(BUILD_PREFIXES) or path.endswith(BUILD_SUFFIXES):
         return "ALL", set(), "build or test setup"
 
     if in_unit_target(path) and status in "AD":
@@ -382,10 +379,11 @@ def decide(repo, status, path, seen=frozenset()):
     if is_dewcore_source(path):
         if path.startswith("Sources/DewShared/"):
             return "ALL", set(), "shared: DewShared (compiled into DewCore and the dew tool)"
-        rel = path[len("Sources/DewCore/"):] if path.startswith("Sources/DewCore/") else ""
-        if "/" not in rel:
+        core = "Sources/DewCore/" if path.startswith("Sources/DewCore/") else ""
+        rel = path[len(core):]
+        if not core or "/" not in rel:
             return "ALL", set(), "shared: DewCore's top level, or the iOS app's code compiled into DewCore"
-        if rel.startswith(SHARED_DEWCORE):
+        if core == "Sources/DewCore/" and rel.startswith(SHARED_DEWCORE):
             return "ALL", set(), f"shared: DewCore/{next(s for s in SHARED_DEWCORE if rel.startswith(s))}"
         folder = rel.split("/")[0]
         if not path.endswith(".swift"):

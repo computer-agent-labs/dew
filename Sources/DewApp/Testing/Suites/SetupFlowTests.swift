@@ -1,3 +1,4 @@
+
 #if DEW_HARNESS_BUNDLE
 @testable import Dew
 #endif
@@ -70,9 +71,14 @@ extension DewAccountSuites {
       let frame = w.frame
       let dock = RecordingDock()
       let keychain = E2EScriptedKeychain(answers: [FixtureChromeHome.safeStoragePassword])
+      // As a new account sees it (design rule P2): Classic sidebar off, so the preview has the workspace
+      // row and the Locked section, in every capture of the walk.
+      let safeBefore = app.preferences.classicSidebar
+      app.setBoolPreference(.classicSidebar, false)
       ctx.onCleanup {
         app.onboarding = nil
         restore.restore()
+        app.setBoolPreference(.classicSidebar, safeBefore)
         backend.account.logOut()
         await Self.waitForWindowToSettle(w, ctx)
       }
@@ -420,6 +426,30 @@ extension DewAccountSuites {
       // Default browser: never changed in a test; Not now moves on.
       _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Default browser")
       ctx.expectEqual(setup.model.step, showsApps ? 9 : 8, "Default browser's step: after Look, Pick your icon, Search, AI, Agents and Browsing")
+      // Share usage stats: the tick is Settings' switch; See what's shared opens What Dew shares in the column, its switch
+      // the same setting, Done (or the chevron) back to the step.
+      let sharedBefore = app.preferences.shareUsageStats
+      ctx.onCleanup { app.setBoolPreference(.shareUsageStats, sharedBefore) }
+      app.setBoolPreference(.shareUsageStats, true)
+      try await Self.click("setup.usageStats", "Share usage stats", in: w, ctx)
+      try await ctx.waitUntil("the tick turns it off", timeout: 2) { !app.preferences.shareUsageStats }
+      try await Self.click("setup.usageStats.see", "See what's shared", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser.usageStats", in: w, "What Dew shares")
+      _ = try await ctx.visibleControl("setup.usageStats.list", in: w, "what's sent")
+      ctx.expectEqual(setup.model.page, .defaultBrowser, "What Dew shares is inside the step")
+      try await Task.sleep(for: .milliseconds(700))
+      ctx.capture(w, "setup-usage-stats-off")
+      try await Self.click("setup.usageStats.switch", "Share usage stats' switch", in: w, ctx)
+      try await ctx.waitUntil("the switch turns it back on", timeout: 2) { app.preferences.shareUsageStats }
+      try await Task.sleep(for: .milliseconds(400))
+      ctx.capture(w, "setup-usage-stats")
+      try await Self.click("setup.back", "Back", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "the chevron goes back to the step")
+      try await Self.click("setup.usageStats.see", "See what's shared", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser.usageStats", in: w, "What Dew shares again")
+      try await Self.click("setup.usageStats.done", "Done", in: w, ctx)
+      _ = try await ctx.visibleControl("setup.page.defaultBrowser", in: w, "Done goes back to the step")
+      ctx.expect(app.preferences.shareUsageStats, "still on")
       if setup.dewIsDefault {
         try await Self.click("setup.primary", "Continue", in: w, ctx)
       } else {
@@ -1338,14 +1368,7 @@ extension DewAccountSuites {
         }
       }
       ctx.log("Tab walk: \(walked)")
-      // Today's SwiftUI focus isn't the window's first responder nor the app's focused accessibility element (every read
-      // is "none" there): the walk can only be read where the stops are views.
-      // In the AppKit app the stops are views, so a walk read as none is a broken Tab there, not an unreadable focus.
-      let appKit = NSClassFromString("Dew.TwinSidebar") != nil
-      guard appKit || walked.contains(where: { $0 != "none" }) else {
-        ctx.log("the focus can't be read in this app: the Tab walk isn't checked")
-        return
-      }
+      // The stops are views, so a walk read as none is a broken Tab, not an unreadable focus.
       let start = try ctx.unwrap(walked.firstIndex { $0.contains("Back") }, "Tab reaches Back")
       let round = (0..<expected.count).map { walked[(start + $0) % walked.count] }
       ctx.expect(walked.count >= start + expected.count && zip(round, expected).allSatisfy { $0.contains($1) },
@@ -1371,6 +1394,22 @@ private final class SetupSlowStore: WebStoreInstalling {
     return .unreachable
   }
   func permissionWarnings(forManifest manifest: String) async -> [String]? { nil }
+}
+
+#if DEW_HARNESS_BUNDLE
+@testable import Dew
+#endif
+import AppKit
+import DewCore
+
+// What the setup flow's suite (Testing/Suites/SetupFlowTests.swift) names, under the app's own: the sign-in's toast
+// rule (`postsSignedInToast`) and the preview's spec (`previewSpec`).
+
+typealias SignInModalView = SignInModal
+
+extension OnboardingSystem {
+  /// The app on the right, as the page shows it: the app's (`appPreviewSpec`).
+  var previewSpec: SetupPreviewSpec { appPreviewSpec }
 }
 
 /// Connect agents' page in setup's tests: the agents it shows as found (fixed, for its captures) and whether it has

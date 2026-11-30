@@ -61,6 +61,8 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
   /// The frames whose focused element is editable (their documents' keys, `WebKitFocusScript`): a field of any of them
   /// has the page's focus. A new main document starts them over, as a Chromium page's commit does.
   private var editableFrames: Set<String> = []
+  /// Each frame that has said what its focus is (its document's key): where `runFocusScript` reaches a field in a frame.
+  private var focusFrames: [String: WKFrameInfo] = [:]
 
   init(id: BrowserID, profile: ProfileKind, configuration: WKWebViewConfiguration, engine: WebKitBrowserEngine) {
     self.id = id
@@ -363,6 +365,17 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     return value as? String
   }
 
+  /// The main frame, and unless `mainFrameOnly` each frame that said what its focus is (a frame that never had a field
+  /// focused has none to leave). In the page's world, as the function's body, not an `eval`: a page's Content Security
+  /// Policy has nothing to refuse.
+  func runFocusScript(_ script: String, mainFrameOnly: Bool) {
+    guard !closed else { return }
+    let frames: [WKFrameInfo?] = [nil] + (mainFrameOnly ? [] : focusFrames.values.filter { !$0.isMainFrame })
+    for frame in frames {
+      webView.callAsyncJavaScript(script, arguments: [:], in: frame, in: .page) { _ in }
+    }
+  }
+
   /// `script`, an expression, in Dew's own world (`WebKitPageScripts.world`), the main frame: the result's JSON (nil
   /// for undefined). `--settled`'s page side (`DewWorldScripting`). The script is the function's body, not an `eval`, so
   /// a page's Content Security Policy has nothing to refuse.
@@ -475,6 +488,7 @@ final class WebKitBrowserHandle: NSObject, BrowserHandle {
     case WebKitPageScripts.focusHandler:
       guard let data = body.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
             let key = o["f"] as? String, let editable = o["e"] as? Bool else { return }
+      focusFrames[key] = frame
       if editable { editableFrames.insert(key) } else { editableFrames.remove(key) }
       setEditableFocused(!editableFrames.isEmpty)
     default: break
@@ -926,6 +940,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.mediaSession = nil
     // A main-frame commit: the documents that had a field focused are gone (one back from the cache says so again).
     editableFrames.removeAll()
+    focusFrames.removeAll()
     s.isEditableFocused = false
     // A new document starts unmuted (as a Chromium page's filter script does); the app sends the mute again.
     notificationsMuted = false
@@ -981,6 +996,7 @@ extension WebKitBrowserHandle: WKNavigationDelegate {
     s.isCrashed = true
     s.isLoading = false
     editableFrames.removeAll()
+    focusFrames.removeAll()
     s.isEditableFocused = false
     set(s, [.crash, .loading, .focus])
     delegate?.browser(self, renderProcessTerminated: "crashed")

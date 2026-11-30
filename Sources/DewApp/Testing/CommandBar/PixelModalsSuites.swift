@@ -4,17 +4,17 @@
 import AppKit
 import DewCore
 
-/// Pixel captures, area "modals": the command bar (⌘T), Lazy Search, ⌘K, ⌘Y,
-/// ⌘, opening, Shelves and the other command modals and sheets, each state captured light and dark, so today's app and
-/// the AppKit twin (which runs this same suite) can be diffed exactly, capture by capture.
+/// Pixel sweep, area "modals": the command bar (⌘T), Lazy Search, ⌘K, ⌘Y, ⌘,
+/// opening, Shelves and the other command modals and sheets, each state captured light and dark, so two runs can be
+/// diffed exactly, capture by capture.
 ///
-/// Run by name only (`pixel-modals`, or one test: `pixel-modals/modals-bar`). Every state is reached the same way in
-/// both apps: `CommandEnvironment.run` / `env.modals.present`, the bar's own model, `LazySearchRow.forceHover`, and
-/// in-window key events for ⇧ held. The modals open over a fixed empty workspace ("Pixel"), so no web content and no
-/// fixture address (the fixture server's port changes per run) shows behind them; a second workspace ("Pixel Two") holds
-/// pages at fixed addresses for the open-page rows, and history is the driver's synthetic one. The field's caret is
-/// hidden in every capture (it blinks on its own clock). Captures are named `pixel/modals/<surface>/<state>/<look>`; the
-/// slugged file names are listed in each test's `pixel-manifest.tsv` (slug → name).
+/// Run by name only (`pixel-modals`, or one test: `pixel-modals/modals-bar`). Every state is reached the same way each
+/// run: `CommandEnvironment.run` / `env.modals.present`, the bar's own model, `LazySearchRow.forceHover`, and in-window
+/// key events for ⇧ held. The modals open over a fixed empty workspace ("Pixel"), so no web content and no fixture
+/// address (the fixture server's port changes per run) shows behind them; a second workspace ("Pixel Two") holds pages
+/// at fixed addresses for the open-page rows, and history is the driver's synthetic one. The field's caret is hidden in
+/// every capture (it blinks on its own clock). Captures are named `pixel/modals/<surface>/<state>/<look>`; the slugged
+/// file names are listed in each test's `pixel-manifest.tsv` (slug → name) for the tool that collects them.
 final class PixelModalsSuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("pixel-modals", explicitOnly: true) { s in
@@ -84,16 +84,18 @@ final class PixelModals {
       NSApp.appearance = appearance
       attachManifest()
     }
-    // One fixed content rect inside the screen's visible part in both apps (a 1280x800 screen has no room for 760
-    // pt under the menu bar, and each app clamped the asked-for size its own way: 698 vs 696 pt). The part is
-    // `PixelScreen.area`, not the live visible frame, which grows as the test Mac's Dock settles during a run.
-    if let screen = w.screen ?? NSScreen.main {
+    // One fixed content rect inside the screen's visible part, so every run captures at one size (a test Mac's 1280x800
+    // screen has no room for 760 pt under the menu bar, and a window clamped to it came out 698 or 696 pt). The part
+    // is `PixelScreen.area`, not the live visible frame, which grows as the test Mac's Dock settles during a run. In
+    // a 2x run (`DEW_E2E_PIXEL_2X=1`) the window goes on the run's Retina screen.
+    let retina = await PixelScreen.twoX(ctx)
+    if let screen = retina ?? w.screen ?? NSScreen.main {
       let visible = PixelScreen.area(screen)
       let size = NSSize(width: min(Self.contentSize.width, visible.width - 40), height: min(Self.contentSize.height, visible.height - 40))
       let content = NSRect(x: visible.minX + 20, y: visible.maxY - 20 - size.height, width: size.width, height: size.height)
       let frame = w.frameRect(forContentRect: content)
       targetContent = content
-      // Set until it holds: in a run's first test the twin's window was 2 pt shorter after one set (624 vs 626 pt).
+      // Set until it holds: in a run's first test the app's window was 2 pt shorter after one set (624 vs 626 pt).
       for _ in 0..<5 where w.frame != frame {
         w.setFrame(frame, display: true)
         await ctx.sleep(0.5)
@@ -145,8 +147,8 @@ final class PixelModals {
       NSApp.appearance = NSAppearance(named: look)
       self.look = name
       // The pointer in the window's bottom-right corner, over the white page: where the run left it sat over the bar's
-      // third row, and a list redrawn under it took that row's hover in one app or the other, run to run (today's app
-      // highlighted row 1 or row 3 between two runs; the twin row 3 every time): the stills then differed by the band.
+      // third row, and a list redrawn under it took that row's hover, or not, run to run: the stills then differed by
+      // the band.
       if let content = window.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: window) }
       // The window and the modals redraw in the new look (lsclimb: 0.4 s caught some light shots still dark).
       await ctx.sleep(1.5)
@@ -159,6 +161,7 @@ final class PixelModals {
   /// Captures the window as `pixel/modals/<surface>/<state>/<look>`.
   func shot(_ surface: String, _ state: String, settle: TimeInterval = 0.9) async {
     await ctx.sleep(settle)
+    logKey("shot \(surface)/\(state)")
     // The window settles a moment after a run's first test begins (its height 2 pt short then): put it back before the
     // capture, so every capture is taken at one size.
     if let targetContent {
@@ -175,13 +178,13 @@ final class PixelModals {
     await ctx.sleep(0.05)
     let name = "pixel/modals/\(surface)/\(state)/\(look)"
     if ctx.capture(window, name) != nil { manifest.append((E2EContext.slug(name) + ".png", name)) }
+    ctx.attach(Data(PixelAX.dump().utf8), name: E2EContext.slug(name) + ".ax.txt", allowedWhenPrivate: true)
     ctx.log("shot \(name): modal \(E2EDrivers.commands?.e2ePresentedModalID ?? "none")")
     logField(name)
     logNamedLayers(name)
   }
 
-  /// Layers an app names `pixel.*` (the twin's list highlight), as they are at the capture: where, shown, how opaque, on
-  /// what. Today's app names none.
+  /// Layers named `pixel.*` (the list highlight), as they are at the capture: where, shown, how opaque, on what.
   private func logNamedLayers(_ name: String) {
     guard let root = window.contentView?.superview?.layer else { return }
     func walk(_ layer: CALayer) {
@@ -235,7 +238,16 @@ final class PixelModals {
 
   func present(_ modal: Modal) async {
     if env.modals.modal != nil { await close() }
+    logKey("closed, before present")
     env.modals.present(modal)
+  }
+
+  /// Which window is key and what holds the keys: the window's active look (window buttons, sidebar material, the
+  /// backdrop's blend over it) follows it, and a capture taken with another window key isn't the look in use.
+  private func logKey(_ when: String) {
+    let key = NSApp.keyWindow
+    let responder = key?.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+    ctx.log("key \(when): \(key === window ? "main" : key.map { "\(type(of: $0)) '\($0.title)'" } ?? "none"), responder \(responder), active \(NSApp.isActive)")
   }
 
   /// Holds ⇧ (or ⌥) in the window while `body` runs.
@@ -427,6 +439,13 @@ final class PixelModals {
                                                   deny: ModalButton(title: "Don't share", style: .cancelAction, action: noop)))
     await shot("confirm", "display-capture")
     await present(.clearTabs); await shot("confirm", "clear-tabs")
+    // "About Shortcuts" (`CommandEnvironment.runClassicTrap`, Modern mode's alert for a Classic key): its picture of keys.
+    await present(.modalAlert(ModalContent(
+      title: "About Shortcuts", icon: .shortcuts(["command", "shift", "C"], changedTo: ["command", "L"]),
+      text: "We designed Dew's shortcut system to be **easy** to learn, match your **intentions**, and make you feel **fast**.\n\n If you prefer, you can also enable Classic shortcuts!",
+      buttons: [ModalButton(title: "Stick to Dew shortcuts", style: .mainAction, action: noop),
+                ModalButton(title: "Allow Classic shortcuts", style: .cancelAction, shortcutEnabled: false, action: noop)]), large: false))
+    await shot("alert", "about-shortcuts")
     await close()
   }
 

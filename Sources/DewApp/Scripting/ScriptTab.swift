@@ -138,7 +138,7 @@ final class ScriptTab: NSObject {
   }
 
   @objc func handlesReloadScriptCommand(_ command: NSScriptCommand) -> Any? {
-    act(command) { app, id in app.reload(id, ignoringCache: false) }
+    act(command) { app, id in app.reload(id, ignoringCache: false, byPerson: false) }
   }
 
   /// Back and forward do nothing with nowhere to go, as in Chrome.

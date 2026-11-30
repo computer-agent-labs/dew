@@ -1433,8 +1433,9 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.load(url)
         try await ctx.waitForLoad(br, url: url)
         let frame = "document.getElementById('login')"
-        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
-          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'; })()", timeout: 10)
+        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument, w = \(frame).contentWindow;"
+          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'"
+          + " && !!w && typeof w.__dewPasswords === 'object'; })()", timeout: 10)
         // Runs of the probes per document: the login frame's, its first about:blank one, the frame that stays blank, the page.
         let counts = """
           (() => { const d = \(frame).contentDocument, b = window.__loginBlankDocument,
@@ -1580,8 +1581,9 @@ final class EngineSuites: E2ESuiteProvider {
         br.handle.load(url)
         try await ctx.waitForLoad(br, url: url)
         let frame = "document.getElementById('login')"
-        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
-          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'; })()", timeout: 10)
+        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument, w = \(frame).contentWindow;"
+          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'"
+          + " && !!w && typeof w.__dewPasswords === 'object'; })()", timeout: 10)
         let state = """
           (() => { const w = \(frame).contentWindow, d = w.document;
             return [document.__dewPrelude || 0, document.__dewOrder || '-', d.__dewPrelude || 0, d.__dewOrder || '-',
