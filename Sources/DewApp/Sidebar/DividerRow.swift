@@ -208,6 +208,9 @@ final class DividerRow: NSView {
     /// The count it shows (`shownCount`: the one from before a page dropped in, until it's in).
     var pages = 0
     var peekShown = false
+    /// Change Icon's picker asked for it: in what's compared, or the ask changed nothing here and the picker never opened
+    /// (or closed) until something else about the row changed.
+    var pickerShown = false
 
     init() {}
 
@@ -227,7 +230,7 @@ final class DividerRow: NSView {
       landings = FolderDropIn.landings(of: divider.id, app)
       pages = FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app)
       peekShown = FolderPeek.isShown(divider.id, app: app)
-      _ = app.sidebar.iconPickerItemID
+      pickerShown = app.sidebar.iconPickerItemID == divider.id
     }
   }
 
