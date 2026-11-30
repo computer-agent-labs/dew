@@ -252,8 +252,9 @@ extension BrowserActions {
   }
 
   /// The folder takes `locked` with its pages and goes to its place on that side of the hairline: the Locked section's
-  /// end, or the first place under the New Page button.
-  private func moveAcrossHairline(_ folder: PageFolder, locked: Bool, in workspace: Workspace) {
+  /// end, or the first place under the New Page button. (Also a folder without pages dropped on the hairline or a New Page
+  /// button, `TabDropResolver`.)
+  func moveAcrossHairline(_ folder: PageFolder, locked: Bool, in workspace: Workspace) {
     let own: (BrowserTab) -> Bool = { $0.folderID == folder.id && FolderLayout.isMain($0) }
     let pages = workspace.tabs.filter(own)
     // Where it goes, read while it's still on its side.

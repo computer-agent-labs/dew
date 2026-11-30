@@ -755,7 +755,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
     }
-    return rowIndex(ofTab: session.draggingTab.id)
+    return session.draggingTab.flatMap { rowIndex(ofTab: $0.id) }
   }
 
   /// Row index of a page in `rows` (O(1) after the first lookup per row change; tests and the drag hit-testing helpers).

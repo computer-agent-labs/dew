@@ -758,6 +758,173 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["a", "[F]", "c", "b"])
   }
 
+  /// 2026-11-30: a page alone in a closed folder couldn't be dragged out of it, above it or below it (as dragging
+  /// pages above or below works): a closed folder's row is placed by as a page's is.
+  func testAClosedFoldersRowTopAndBottomAreOutsideItAndItsMiddleIsIntoIt() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    let f = folder("F")
+    put(b, in: f)
+    FolderLayout.normalize(ws)
+    f.isCollapsed = true
+    let s = TabDragSession(draggingTab: c)
+    s.updateOverFolder(f, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: true, membership: nil), "its top: right above it")
+    s.updateOverFolder(f, fractionY: 0.5)
+    XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: f.id), "its middle: into it")
+    let down = TabDragSession(draggingTab: a)
+    down.updateOverFolder(f, fractionY: 0.8)
+    XCTAssertEqual(down.draggedPosition, DropSlot(tab: c, above: true, membership: nil), "its bottom: right after it")
+    TabDropResolver.dropOnList(down, actions: actions)
+    XCTAssertEqual(order, ["b", "a", "c"])
+    XCTAssertNil(FolderLayout.folder(of: a))
+
+    // A closed folder without pages: its whole row takes the page in (re-review: its top and bottom put the page back
+    // in its own place, and the drop did nothing).
+    let e = folder("E")
+    FolderLayout.normalize(ws)
+    e.isCollapsed = true
+    for fraction in [0.2, 0.5, 0.8] {
+      let into = TabDragSession(draggingTab: a)
+      into.updateOverFolder(e, fractionY: fraction)
+      XCTAssertEqual(into.draggedPosition?.membership, FolderMembership(folderID: e.id), "into it at \(fraction)")
+    }
+  }
+
+  /// The folder's only page, shown under it closed, dragged above or below its row. No other page to
+  /// place the slot by: the page's own place, the folder on its other side, as shown and as dropped.
+  func testAPageAloneInAFolderComesOutAboveOrBelowItByItsRow() {
+    let g = tab("g")
+    let f = folder("F")
+    put(g, in: f)
+    FolderLayout.normalize(ws)
+    f.isCollapsed = true
+    ws.primaryTab = g
+    func rows(_ s: TabDragSession) -> [String] {
+      SidebarRowsBuilder.rows(for: ws, drag: s).compactMap { row in
+        switch row.kind {
+        case .tab(let t, _): return t.title
+        case .folder(let f): return "[\(f.name)]"
+        default: return nil
+        }
+      }
+    }
+
+    let up = TabDragSession(draggingTab: g)
+    up.updateOverFolder(f, fractionY: 0.2)
+    XCTAssertNil(up.draggedPosition?.membership)
+    XCTAssertEqual(rows(up), ["g", "[F]"], "shown right above it")
+    TabDropResolver.dropOnList(up, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: g))
+    XCTAssertEqual(shown, ["g", "[F]"])
+    effects.performUndo()
+    XCTAssertTrue(FolderLayout.folder(of: g) === f, "one Undo")
+
+    let into = TabDragSession(draggingTab: g)
+    into.updateOverFolder(f, fractionY: 0.5)
+    XCTAssertEqual(into.draggedPosition?.membership, FolderMembership(folderID: f.id), "its middle: still into it")
+
+    let down = TabDragSession(draggingTab: g)
+    down.updateOverFolder(f, fractionY: 0.8)
+    XCTAssertNil(down.draggedPosition?.membership)
+    XCTAssertEqual(rows(down), ["[F]", "g"], "shown right after it")
+    TabDropResolver.dropOnList(down, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: g))
+    XCTAssertEqual(shown, ["[F]", "g"])
+    effects.performUndo()
+
+    // Open, the upper half of its row is right above it too (its lower half still its end: no other page).
+    f.isCollapsed = false
+    let open = TabDragSession(draggingTab: g)
+    open.updateOverFolder(f, fractionY: 0.2)
+    XCTAssertNil(open.draggedPosition?.membership)
+    TabDropResolver.dropOnList(open, actions: actions)
+    XCTAssertEqual(shown, ["g", "[F]"])
+  }
+
+  /// A page held left past its folder card's indent comes out of the folder, right after it, as a subpage held left
+  /// comes out from under its page, after its family; back right, it's where it was in the folder.
+  func testAPageHeldLeftPastItsFoldersIndentComesOutRightAfterTheFolder() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); let d = tab("d")
+    let f = folder("F")
+    put(a, in: f); put(b, in: f); put(c, in: f)
+    FolderLayout.normalize(ws)
+    func rows(_ s: TabDragSession) -> [String] {
+      SidebarRowsBuilder.rows(for: ws, drag: s).compactMap { row in
+        switch row.kind {
+        case .tab(let t, _): return t.title.map { row.card == nil ? $0 : "  " + $0 }
+        case .folder(let f): return "[\(f.name)]"
+        default: return nil
+        }
+      }
+    }
+    let s = TabDragSession(draggingTab: b)
+    let inFolder = s.draggedPosition
+    XCTAssertEqual(inFolder?.membership, FolderMembership(folderID: f.id))
+    XCTAssertTrue(s.updateFolderExit(left: true))
+    XCTAssertTrue(s.leavesFolder)
+    XCTAssertNil(s.draggedPosition?.membership)
+    XCTAssertEqual(rows(s), ["[F]", "  a", "  c", "b", "d"], "out of its card, right after the folder")
+    XCTAssertFalse(s.updateFolderExit(left: true), "held there: nothing changes")
+    XCTAssertTrue(s.updateFolderExit(left: false))
+    XCTAssertEqual(s.draggedPosition, inFolder, "back right: where it was in the folder")
+    // Out again, then held in F's indent over its next page, c, which slid under the pointer: the drag doesn't place by c
+    // again (it would put the page back in and take it out at each move, a tick each time with nothing changing).
+    s.updateFolderExit(left: true)
+    XCTAssertTrue(s.keepsOutside(of: FolderLayout.folder(of: c)), "held in the indent of the folder it left: it stays out")
+    // Then onto d's upper half, a row in no folder, where b shows de-indented: that row has no say, its slot stays.
+    s.updateVertical(over: d, fractionY: 0.2)
+    s.updateHorizontal(fractionX: 0.1)
+    s.updateFolderExit(left: nil)
+    XCTAssertNil(s.draggedPosition?.membership, "over a row in no folder: not put back in the folder")
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: b))
+    XCTAssertEqual(shown, ["[F]", "a", "c", "b", "d"])
+
+    // A loose page held left over a closed folder without pages, its middle (into it): out, where it shows, not back in
+    // its own place (the drop did nothing).
+    let e = folder("E")
+    FolderLayout.normalize(ws)
+    e.isCollapsed = true
+    let over = TabDragSession(draggingTab: d)
+    over.updateOverFolder(e, fractionY: 0.5)
+    over.updateFolderExit(left: true)
+    XCTAssertTrue(over.draggedPosition?.tab === b, "held left over a closed empty folder: where it shows, by the page before it")
+  }
+
+  /// A closed folder's only page, shown under it, held left: right after the folder.
+  func testAClosedFoldersOnlyPageHeldLeftComesOutRightAfterIt() {
+    let g = tab("g")
+    let f = folder("F")
+    put(g, in: f)
+    FolderLayout.normalize(ws)
+    f.isCollapsed = true
+    ws.primaryTab = g
+    let s = TabDragSession(draggingTab: g)
+    XCTAssertNil(s.draggedPosition, "in its place")
+    XCTAssertTrue(s.updateFolderExit(left: true))
+    XCTAssertNil(s.draggedPosition?.membership)
+    let shownRows = SidebarRowsBuilder.rows(for: ws, drag: s).compactMap { row -> String? in
+      switch row.kind {
+      case .tab(let t, _): return t.title
+      case .folder(let f): return "[\(f.name)]"
+      default: return nil
+      }
+    }
+    XCTAssertEqual(shownRows, ["[F]", "g"])
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertNil(FolderLayout.folder(of: g))
+    XCTAssertEqual(shown, ["[F]", "g"])
+
+    // Over the folder's own row, its middle (into it, where the rows a drag brings can leave the pointer): held left, out.
+    put(g, in: f)
+    FolderLayout.normalize(ws)
+    let back = TabDragSession(draggingTab: g)
+    back.updateOverFolder(f, fractionY: 0.5)
+    XCTAssertEqual(back.draggedPosition?.membership, FolderMembership(folderID: f.id))
+    XCTAssertTrue(back.updateFolderExit(left: true))
+    XCTAssertNil(back.draggedPosition?.membership)
+  }
+
   func testAClosedFolderTakesThePagesAtItsEndAndShowsTheDraggedOneThere() {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")
@@ -765,9 +932,9 @@ final class FolderLayoutTests: XCTestCase {
     FolderLayout.normalize(ws)
     f.isCollapsed = true
     let s = TabDragSession(draggingTab: c)
-    s.updateOverFolder(f, fractionY: 0.2)
+    s.updateOverFolder(f, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: true, membership: FolderMembership(folderID: f.id)),
-                   "its whole row: the end of its pages")
+                   "its row's middle: the end of its pages")
     XCTAssertNil(s.hoveredTarget, "a slot, as between pages")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(3)), ["folder.\(f.id.uuidString)", "tab.\(c.id.uuidString).main",
@@ -839,6 +1006,49 @@ final class FolderLayoutTests: XCTestCase {
     effects.performUndo()
     XCTAssertEqual(Set(ws.folders.map(\.name)), ["G", "F"])
     XCTAssertEqual(shown, ["[G]", "x", "-GD(y)", "[F]", "b", "-FD(c)"])
+  }
+
+  /// 2026-11-30: a folder without pages is dragged by its row as one with pages, to the same
+  /// places, its row shown where it lands.
+  func testAnEmptyFolderDraggedByItsRowGoesAboveAnotherFolderAndIntoOneBecomesADivider() throws {
+    let a = tab("a"); let x = tab("x"); let y = tab("y")
+    let g = folder("G")
+    put(x, in: g); put(y, in: g)
+    let e = folder("E")
+    FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["a", "[G]", "x", "y", "[E]"])
+    func rows(_ s: TabDragSession) -> [String] {
+      SidebarRowsBuilder.rows(for: ws, drag: s).compactMap { row in
+        switch row.kind {
+        case .tab(let t, _): return t.title
+        case .folder(let f): return "[\(f.name)]"
+        case .divider(let d, _): return "-\(d.name)"
+        default: return nil
+        }
+      }
+    }
+
+    // Right above the other folder.
+    let s = TabDragSession(draggingFolder: e)
+    s.updateOverFolder(g, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: x, above: true, membership: nil, locked: false))
+    XCTAssertEqual(rows(s), ["a", "[E]", "[G]", "x", "y"], "its row where it lands")
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(shown, ["a", "[E]", "[G]", "x", "y"])
+
+    // Between two pages of the other folder: a divider right there, taking no page.
+    let into = TabDragSession(draggingFolder: e)
+    into.updateVertical(over: x, fractionY: 0.8)
+    XCTAssertEqual(into.draggedPosition, DropSlot(tab: y, above: true, membership: FolderMembership(folderID: g.id)))
+    XCTAssertEqual(rows(into), ["a", "[G]", "x", "[E]", "y"], "its row right there, in the card")
+    TabDropResolver.dropOnList(into, actions: actions)
+    XCTAssertEqual(ws.folders, [g])
+    XCTAssertEqual(g.dividers.map(\.name), ["E"])
+    XCTAssertEqual(FolderLayout.pages(in: g).map(\.title), ["x", "y"], "no page moved")
+    effects.performUndo()
+    XCTAssertEqual(Set(ws.folders.map(\.name)), ["G", "E"])
+    XCTAssertEqual(shown, ["a", "[E]", "[G]", "x", "y"])
+    _ = a
   }
 
   func testAFolderDroppedOnAClosedFolderBecomesADividerAtItsEnd() throws {
@@ -1084,11 +1294,6 @@ final class FolderLayoutTests: XCTestCase {
     TabDropResolver.dropOnList(s, actions: actions)
     XCTAssertEqual(order, ["p", "a", "b"], "a page stays before its subpages")
     XCTAssertTrue(FolderLayout.divider(of: p) === d)
-  }
-
-  func testAnEmptyFolderCantBeDragged() {
-    tab("a")
-    XCTAssertNil(TabDragSession(draggingFolder: folder("F")))
   }
 
   func testAFolderDraggedIntoOneBelowLeavesItInPlaceAndUndoPutsItBack() throws {

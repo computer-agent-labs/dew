@@ -98,13 +98,16 @@ public enum FolderLayout {
   /// The Locked section comes first (`LockedSection`): the entries above the hairline, in their order, then the rest in
   /// theirs. `lockedRoot` and `lockedFolder` say which those are when it isn't the page's or the folder's own lock (the
   /// dragged page shows on the side of its slot).
+  /// `anchor`: where a folder without pages is when it isn't its own anchor (a dragged one shows where it would land,
+  /// `anchor(at:)`).
   public static func entries(_ list: [BrowserTab], folders: [PageFolder],
                              isRoot: ((BrowserTab) -> Bool)? = nil,
                              lockedRoot: ((BrowserTab) -> Bool)? = nil,
                              lockedFolder: ((PageFolder) -> Bool)? = nil,
+                             anchor: ((PageFolder) -> FolderAnchor)? = nil,
                              away: Away = .empty,
                              membership: (BrowserTab) -> FolderMembership?) -> [Entry] {
-    let placed = placedEntries(list, folders: folders, isRoot: isRoot, away: away, membership: membership)
+    let placed = placedEntries(list, folders: folders, isRoot: isRoot, anchor: anchor, away: away, membership: membership)
     func locked(_ entry: Entry) -> Bool {
       switch entry {
       case .page(let family): return lockedRoot?(family.root) ?? family.root.locked
@@ -116,10 +119,19 @@ public enum FolderLayout {
     return placed.filter(locked) + placed.filter { !locked($0) }
   }
 
+  /// Where a folder without pages dropped on `slot`, outside folders, shows: right above the slot's page (its family, or
+  /// the folder it's the first page of), or right after it. Its drop sets it (`TabDropResolver.dropFolder`) and its drag
+  /// shows it by it (`SidebarRowsBuilder`), so it shows where it lands; among folders without pages in the same place, in
+  /// the folders' order, as always.
+  public static func anchor(at slot: DropSlot) -> FolderAnchor {
+    let root = slot.tab.parent ?? slot.tab
+    return slot.above ? FolderAnchor(before: root.id) : FolderAnchor(after: root.id)
+  }
+
   /// The entries where their pages are in `list` (and the folders without pages at their anchors), before the Locked
   /// section is put first.
   private static func placedEntries(_ list: [BrowserTab], folders: [PageFolder],
-                                    isRoot: ((BrowserTab) -> Bool)?, away: Away,
+                                    isRoot: ((BrowserTab) -> Bool)?, anchor anchorOf: ((PageFolder) -> FolderAnchor)?, away: Away,
                                     membership: (BrowserTab) -> FolderMembership?) -> [Entry] {
     var families: [Family] = []
     for tab in list {
@@ -161,13 +173,14 @@ public enum FolderLayout {
     }
     var placed: [Int: [Entry]] = [:]
     for folder in empty {
+      let anchor = anchorOf?(folder) ?? folder.anchor
       // A page under it and none above it (`normalize`'s anchor at the top): the top while that page is away.
-      let top = folder.anchor.before != nil && folder.anchor.after == nil
+      let top = anchor.before != nil && anchor.after == nil
       // A page next to it that's being dragged (`away`) doesn't take it along: it stays by the page on its other side, as
       // the drag's gaps see it (`entries(of:excluding:)`). It went with the page under the slot, so the rows moved under
       // a still pointer and the slot flipped between two places.
-      let before = folder.anchor.before.flatMap { away.pages.contains($0) ? nil : $0 }
-      let after = folder.anchor.after.flatMap { away.pages.contains($0) ? nil : $0 }
+      let before = anchor.before.flatMap { away.pages.contains($0) ? nil : $0 }
+      let after = anchor.after.flatMap { away.pages.contains($0) ? nil : $0 }
       var at = index(holding: before) ?? index(holding: after).map { $0 + 1 } ?? (top ? 0 : entries.count)
       // The dragged pages are right next to the page their slot is by, the folder on their other side: put the other
       // way, the folder's row came between them and the pointer, which then hovered the folder, not that page.

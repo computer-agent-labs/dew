@@ -431,7 +431,9 @@ final class FolderRow: NSView {
     title.frame = CGRect(x: textX - 2, y: pill.midY - ts.height / 2, width: titleWidth, height: ts.height)
     if strike.bar.superlayer == nil { layer?.addSublayer(strike.bar) }
     title.wantsLayer = true
-    strike.update(hoveringDone && hovered && !renaming, over: title, color: .secondaryLabelColor, baseOpacity: 0.85, appearance: appearance)
+    // (Dragged: the title stays hidden; the strike's text opacity would show it again, its name in the drop outline.)
+    strike.update(hoveringDone && hovered && !renaming, over: title, color: .secondaryLabelColor, baseOpacity: shown.dragged ? 0 : 0.85,
+                  appearance: appearance)
     if countWidth > 0 {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 4 + 5, y: pill.midY - cs.height / 2, width: min(cs.width, max(0, pill.maxX - title.frame.maxX)),

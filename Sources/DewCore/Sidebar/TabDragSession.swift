@@ -61,7 +61,12 @@ public enum SidebarDropTarget: Hashable {
 @MainActor
 @Observable
 public final class TabDragSession {
-  public let draggingTab: BrowserTab
+  /// The page dragged, or the page a dragged folder or divider is carried by (its first one). Nil only for a folder
+  /// without pages: nothing to carry it, so its slot is shown by its anchor (`SidebarRowsBuilder`, `FolderLayout`) and
+  /// its drop sets that (`TabDropResolver.dropFolder`).
+  public let draggingTab: BrowserTab?
+  /// The workspace of what's dragged.
+  public var workspace: Workspace? { draggingTab?.workspace ?? draggedFolder?.workspace ?? draggedDivider?.folder?.workspace }
   /// Dragged tab first, then its children, plus the multi-selection (and their children).
   public private(set) var selectedTabs: [BrowserTab]
   @ObservationIgnored public private(set) var selectedSet: Set<ObjectIdentifier>
@@ -69,6 +74,13 @@ public final class TabDragSession {
   /// The slot it was picked up with (its own place).
   @ObservationIgnored private var pickUp: DropSlot?
   public var draggedIsSubTab: Bool?
+  /// Held left past a folder card's indent (`updateFolderExit`): out of the folder, right after it. The slot it had in the
+  /// folder (or none, its own place), for when it comes back right.
+  public var leavesFolder: Bool { slotOutside != nil }
+  @ObservationIgnored private var slotInFolder: DropSlot?
+  @ObservationIgnored private var slotOutside: DropSlot?
+  /// The folder it came out of (`keepsOutside`).
+  @ObservationIgnored private var folderLeft: PageFolder?
   public var isOutsideWindow = false
   public var hoveredTarget: SidebarDropTarget?
   /// A section the page stays out of while it looks empty: the pointer is on the empty Side section's label, which
@@ -83,7 +95,7 @@ public final class TabDragSession {
   @ObservationIgnored private var attachCandidate: (tab: BrowserTab, since: Date)?
   /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`): it lands on its own, never as a
   /// subpage (`updateHorizontal`), and lets go of the pair at the drop (`TabDropResolver`).
-  public var leavesPair: Bool { draggingTab.workspace?.attachedMain(of: draggingTab) != nil }
+  public var leavesPair: Bool { draggingTab.map { $0.workspace?.attachedMain(of: $0) != nil } ?? false }
 
   /// How long the page rests over a row's middle before the row lights as the page it would make a folder with: a drag
   /// passing over the rows doesn't flash every row it crosses. Only a lit row takes the pages: let go sooner, they land
@@ -150,15 +162,17 @@ public final class TabDragSession {
     return entries[(from + 1)..<to].contains { $0.folder != nil && $0.families.isEmpty }
   }
 
-  /// A folder picked up by its row (one with pages): they're the selection, its first page stands for it. It starts right
-  /// under its place, outside folders, so nothing jumps at pick-up.
-  public init?(draggingFolder folder: PageFolder) {
+  /// A folder picked up by its row: its pages are the selection, its first page stands for it. It starts right under its
+  /// place, outside folders, so nothing jumps at pick-up. One without pages has none to stand for it: it starts with no
+  /// slot, in its place.
+  public init(draggingFolder folder: PageFolder) {
     let pages = FolderLayout.pages(in: folder)
-    guard let first = pages.first(where: { $0.parent == nil }) else { return nil }
-    draggingTab = first
+    // (A subpage when it's the only one: data where a folder's only page is listed before its page, or without it in Main.)
+    draggingTab = pages.first(where: { $0.parent == nil }) ?? pages.first
     draggedFolder = folder
     selectedTabs = pages
     selectedSet = Set(pages.map(ObjectIdentifier.init))
+    guard draggingTab != nil else { return }
     let gap = FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: { pages.contains($0) })
     // On the folder's side of the hairline (the page under it may be the first one under the hairline).
     if let below = gap?.below {
@@ -223,7 +237,7 @@ public final class TabDragSession {
   public func updateAttach(over tab: BrowserTab, fractionY: Double, now: Date = Date(), allowed: (BrowserTab, BrowserTab) -> Bool)
     -> (holding: Bool, attaching: Bool, changed: Bool, waitLeft: TimeInterval) {
     let inBand = fractionY > 0.3 && fractionY < 0.7
-    guard inBand, !movesGroup, !tab.displayInSideView, !isSelected(tab), allowed(draggingTab, tab) else {
+    guard inBand, !movesGroup, !tab.displayInSideView, !isSelected(tab), let draggingTab, allowed(draggingTab, tab) else {
       attachCandidate = nil
       let changed = attachTarget != nil
       if changed { attachTarget = nil }
@@ -364,24 +378,54 @@ public final class TabDragSession {
     }
   }
 
-  /// Over a folder's row (`rowOf` the folder's rows): its upper half is right above the folder, outside it; its lower half
-  /// the top of the folder. A closed folder, or one whose only pages are dragged, takes the pages at its end (`intoEnd`);
-  /// one without pages is one target, its drop area lit.
+  /// Over a folder's row (`rowOf` the folder's rows). A closed folder's row is placed by as a page's is (
+  /// as dragging pages above or below works): its top is right above the folder and its
+  /// bottom right after it, both outside it, and its middle, a page row's pairing band (`isRowMiddle`), takes the pages
+  /// at its end (`intoEnd`); one without pages takes them in by its whole row. An open one's upper half is right above it, outside it; its lower half its top, or its end
+  /// when its only pages are the dragged ones. One without pages is one target, its drop area lit.
   /// Returns true when a haptic should fire.
   @discardableResult
   public func updateOverFolder(_ folder: PageFolder, fractionY: Double) -> Bool {
     // The dragged folder's own row (its place in the list): the slot stays.
     guard folder !== draggedFolder else { return false }
-    let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
+    if folder.isCollapsed {
+      // One without pages: its whole row takes them in, as an open one's drop area does (and as before).
+      if FolderLayout.pages(in: folder).isEmpty || Self.isRowMiddle(fractionY) { return intoEnd(of: folder, divider: nil) }
+      return outside(folder, below: fractionY >= 0.7)
+    }
+    // An open folder without any pages: its "Drop pages here" lights up.
+    if FolderLayout.pages(in: folder).isEmpty { return enter(.folder(folder.id)) }
+    if fractionY < 0.5 { return outside(folder, below: false) }
     let hasPages = FolderLayout.pages(in: folder).contains { !isSelected($0) }
-    guard !folder.isCollapsed, hasPages,
-          let gap = fractionY < 0.5 ? FolderLayout.gap(above: folder, excluding: excluded)
-            : FolderLayout.gap(in: folder, divider: nil, atEnd: false, excluding: excluded) else {
-      // An open folder without any pages: its "Drop pages here" lights up.
-      if !folder.isCollapsed, FolderLayout.pages(in: folder).isEmpty { return enter(.folder(folder.id)) }
+    guard hasPages, let gap = FolderLayout.gap(in: folder, divider: nil, atEnd: false, excluding: { self.isSelected($0) }) else {
       return intoEnd(of: folder, divider: nil)
     }
     return update(to: gap, locked: LockedSection.isLocked(folder))
+  }
+
+  /// The middle of a row, as the band where a page held over a page's row pairs with it (`updateAttach`): 30 to 70 % of
+  /// its height. On a closed folder's row it's into the folder.
+  static func isRowMiddle(_ fractionY: Double) -> Bool { fractionY > 0.3 && fractionY < 0.7 }
+
+  /// Right above `folder`, or right after it (`below`), outside it, on its side of the hairline. When its only pages are
+  /// the dragged ones there's no page to place the slot by but theirs: their own place, the folder on its other side
+  /// (`FolderLayout.Away`, as the drop leaves it: right above it they show first, right after it the folder does).
+  private func outside(_ folder: PageFolder, below: Bool) -> Bool {
+    let excluded: (BrowserTab) -> Bool = { self.isSelected($0) }
+    let locked = LockedSection.isLocked(folder)
+    let pages = FolderLayout.pages(in: folder)
+    // With pages of its own left, or none at all (where it shows: re-review, held left over a closed empty folder the page
+    // went back to its own place): the gap right above it, or right after it.
+    if pages.isEmpty || pages.contains(where: { !isSelected($0) }) {
+      var gap = below ? FolderLayout.gap(in: folder, divider: nil, atEnd: true, excluding: excluded) : FolderLayout.gap(above: folder, excluding: excluded)
+      gap?.membership = nil
+      if let slot = slot(for: gap, locked: locked) { return move(to: slot) }
+    }
+    guard let first = roots.first, FolderLayout.isMain(first), first.workspace === folder.workspace else {
+      leaveTargets()
+      return false
+    }
+    return move(to: DropSlot(tab: first, above: below, membership: nil, locked: locked))
   }
 
   /// Over a divider's row: its upper half is right above it, loose in the folder; its lower half the top of its pages. A
@@ -438,7 +482,7 @@ public final class TabDragSession {
 
   /// The slot is in a closed folder or divider (not a subpage's own place, where it keeps its indent).
   private var inClosedSection: Bool {
-    guard let slot = draggedPosition, slot != pickUp || !draggingTab.isSubTab, let m = slot.membership,
+    guard let slot = draggedPosition, slot != pickUp || draggingTab?.isSubTab != true, let m = slot.membership,
           let folder = slot.tab.workspace?.folder(withID: m.folderID) else {
       return false
     }
@@ -474,6 +518,66 @@ public final class TabDragSession {
     draggedPosition = slot
     if hoveredTarget != nil { hoveredTarget = nil }
     return haptic
+  }
+
+  /// The pointer held left past a folder card's indent (`left`, `DragController`): a page over a folder's left indent comes
+  /// out of that folder, right after it, as a subpage held left comes out from under its page and lands after its family.
+  /// Whichever folder the slot is in, as the position rule goes by where the pointer is, not where
+  /// the drag started. Its row shows there, de-indented; moved back right (over a row of a folder, or its own), it's in the
+  /// folder where it was. `left` nil: the pointer is over a row in no folder, which has no say: the slot that row gave
+  /// stays, and the one in the folder is forgotten. Pages only (a folder or divider is never in one by indent). Returns
+  /// true when a haptic should fire.
+  @discardableResult
+  public func updateFolderExit(left: Bool?) -> Bool {
+    guard !movesGroup, let draggingTab else { return false }
+    guard let left else {
+      forgetFolderExit()
+      return false
+    }
+    if left {
+      // Out already, at the slot it was given.
+      if leavesFolder, draggedPosition == slotOutside { return false }
+      // The folder the slot is in; with no slot, the page's own (a closed folder's only page, in its place).
+      let folder: PageFolder?
+      if let slot = draggedPosition {
+        folder = slot.membership.flatMap { slot.tab.workspace?.folder(withID: $0.folderID) }
+      } else {
+        folder = FolderLayout.folder(of: draggingTab)
+      }
+      guard let folder else { return false }
+      let before = draggedPosition
+      let haptic = outside(folder, below: true)
+      guard let after = draggedPosition, after.membership == nil else {
+        draggedPosition = before
+        return false
+      }
+      slotInFolder = before
+      slotOutside = after
+      folderLeft = folder
+      if draggedIsSubTab != false { draggedIsSubTab = false }
+      return haptic || before == nil
+    }
+    guard leavesFolder else { return false }
+    defer { forgetFolderExit() }
+    // Back right with the slot it was given outside: back where it was in the folder. A slot found since (another row)
+    // stays.
+    guard draggedPosition == slotOutside else { return false }
+    draggedPosition = slotInFolder
+    return true
+  }
+
+  /// Held in the left indent of the folder it came out of (`folder`, the row's under the pointer): the slot stays outside,
+  /// so the row isn't placed by again (its next page slides under the pointer as it comes out, and placing by it would
+  /// put the page back in and take it out at every move, a tick each time with nothing changing).
+  public func keepsOutside(of folder: PageFolder?) -> Bool {
+    guard leavesFolder, let folder else { return false }
+    return folderLeft === folder
+  }
+
+  private func forgetFolderExit() {
+    slotInFolder = nil
+    slotOutside = nil
+    folderLeft = nil
   }
 
   /// Pointer over no target (off every target, show nothing and cancel): no slot and no target, the

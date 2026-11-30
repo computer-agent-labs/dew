@@ -130,9 +130,10 @@ final class Applets: NSView {
     shown.order = (app.sidebar.appletDrag.map { $0.projected(set) } ?? set).map(\.id)
     shown.placeholder = app.sidebar.appletDrag?.draggingApplet.id
     shown.isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
-    shown.dragging = app.sidebar.tabDrag.map { session in
-      workspace.editableAppletScope.map { session.draggingTab.workspace?.editableAppletScope == $0 } == true
-        && app.actions.canPinAsApplet(session.draggingTab)
+    shown.dragging = app.sidebar.tabDrag.flatMap { session in
+      session.draggingTab.map { tab in
+        workspace.editableAppletScope.map { tab.workspace?.editableAppletScope == $0 } == true && app.actions.canPinAsApplet(tab)
+      }
     } ?? false
     shown.editsApplets = app.actions.editsApplets(in: workspace)
     let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []

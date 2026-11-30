@@ -234,6 +234,206 @@ extension UISuites {
       ctx.checkTree(d, "after a folder became a divider and back")
     }
 
+    // A folder dragged into the locked section in an empty workspace: its folders have no pages, and a folder's drag
+    // was carried by its first page: it never started (`TabDragSession.draggingTab`).
+    s.test("folders: in a workspace without pages, a folder dragged by its row onto Drop here to lock is locked; one Undo",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Empty folder lock", tree: [])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      ctx.expect(workspace.tabs.isEmpty, "no pages")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace, name: "Empty"), "a folder")
+      try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
+
+      // Up onto "Drop here to lock" (the hairline's row where there's none, as on main: the drag never started).
+      let lit = try await ctx.dragRowByHand(w, tagged: "folderRow.\(folder.id.uuidString)", onto: {
+        E2EViewFrames.frame("sidebar.lockDropArea", in: w) ?? E2EViewFrames.frame("sidebar.workspaceActions", in: w)
+      }, fromTop: 0.5, capture: "folders-empty-folder-over-drop-here-to-lock") {
+        (d as? E2EShellAdapter)?.dragHoveredTarget() == "lockedSection"
+      }
+      try ctx.require(lit, "the folder over Drop here to lock lights it")
+      try await ctx.waitUntil("the folder is locked", timeout: 3) { folder.isLocked }
+      ctx.expect(LockedSection.isShown(in: workspace), "above the hairline")
+      await ctx.sleep(0.4)
+      ctx.capture(w, "folders-empty-folder-locked-by-drag")
+      await d.e2eUndo()
+      try await ctx.waitUntil("Undo unlocks it", timeout: 3) { !folder.isLocked }
+    }
+
+    // 2026-11-30: the only page of a closed folder, shown under it, couldn't be dragged out of it above or below
+    // (as dragging pages above or below works): the row's top and bottom are outside it.
+    s.test("folders: a closed folder's only page dragged onto the top or the bottom of its row comes out above or below it; its middle keeps it in",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Closed folder page", tree: [("g", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let g = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["g"] }, "g")
+      guard case .folder(let folder)? = app.actions.group([g]) else { try ctx.fail("a folder") }
+      folder.name = "Folder"
+      // Shown: a closed folder shows only the page in front, peeking out under its row.
+      app.actions.goToTab(g, userInitiated: false)
+      folder.isCollapsed = true
+      let tag = "folderRow.\(folder.id.uuidString)"
+      @MainActor func shown() -> [String] { FolderLayout.entries(of: workspace).map { $0.folder?.name ?? "g" } }
+      try await ctx.waitUntil("the closed folder, its page peeking out", timeout: 3) {
+        E2EViewFrames.frame(tag, in: w) != nil && d.e2eSidebarRowFrame(tabID: t["g"]) != nil && FolderLayout.folder(of: g) === folder
+      }
+
+      // 1. Its row's top: right above it, outside it.
+      try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, top", fromTop: 0.15,
+                             lighting: nil)
+      try await ctx.waitUntil("g right above the folder", timeout: 3) { FolderLayout.folder(of: g) == nil && shown() == ["g", "Folder"] }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "folders-closed-folder-page-out-above")
+      await d.e2eUndo()
+      try await ctx.waitUntil("Undo puts it back in", timeout: 3) { FolderLayout.folder(of: g) === folder }
+
+      // 2. Its row's bottom: right after it, outside it.
+      try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, bottom", fromTop: 0.85,
+                             lighting: nil)
+      try await ctx.waitUntil("g right after the folder", timeout: 3) { FolderLayout.folder(of: g) == nil && shown() == ["Folder", "g"] }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "folders-closed-folder-page-out-below")
+      await d.e2eUndo()
+      try await ctx.waitUntil("Undo puts it back in", timeout: 3) { FolderLayout.folder(of: g) === folder }
+
+      // 3. Its row's middle: into it, so it stays.
+      try await ctx.dragOnto(d, w, t["g"], onto: { E2EViewFrames.frame(tag, in: w) }, label: "the closed folder's row, middle", fromTop: 0.5,
+                             lighting: nil)
+      await ctx.sleep(0.5)
+      ctx.expect(FolderLayout.folder(of: g) === folder, "still in the folder")
+    }
+
+    // A folder's page dragged left comes out as a subpage leaves its parent page: by position, as a subpage's depth. A
+    // page held left past its folder card's indent comes out of it, right after the folder, over the folder's own row
+    // too.
+    s.test("folders: a page held left past its folder's indent comes out of it, right after the folder, closed or open",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Folder page left", tree: [("g", []), ("a", []), ("m", []), ("b", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      @MainActor func page(_ name: String) throws -> BrowserTab { try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t[name] }, name) }
+      let g = try page("g"), a = try page("a"), m = try page("m"), b = try page("b")
+      guard case .folder(let closed)? = app.actions.group([g]) else { try ctx.fail("a folder") }
+      closed.name = "Closed"
+      guard case .folder(let open)? = app.actions.group([a, m, b]) else { try ctx.fail("another folder") }
+      open.name = "Open"
+      app.actions.goToTab(g, userInitiated: false)
+      closed.isCollapsed = true
+      @MainActor func shown() -> [String] {
+        FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first.flatMap { f in t.byName.first { $0.value == f.root.id.uuidString }?.key } ?? "?") }
+      }
+      // The rows as the folders made them (window coordinates: under is lower): g peeking out under the closed folder's
+      // row, then the open folder's row and its pages.
+      try await ctx.waitUntil("g peeking out under the closed folder, the open one's pages under it", timeout: 3) {
+        guard let closedRow = E2EViewFrames.frame("folderRow.\(closed.id.uuidString)", in: w),
+              let openRow = E2EViewFrames.frame("folderRow.\(open.id.uuidString)", in: w),
+              let gRow = d.e2eSidebarRowFrame(tabID: t["g"]), let aRow = d.e2eSidebarRowFrame(tabID: t["a"]),
+              let mRow = d.e2eSidebarRowFrame(tabID: t["m"]) else { return false }
+        return gRow.maxY <= closedRow.minY + 1 && openRow.maxY <= gRow.minY + 1 && aRow.maxY <= openRow.minY + 1
+          && mRow.maxY <= aRow.minY + 1
+      }
+
+      /// Picks `id`'s row up 60 % across and starts the drag sideways (left, so it's never indented by it). The drag's own
+      /// rows come in above as it starts, moving the rows down under the pointer, and the dragged row follows the pointer:
+      /// so the pointer goes onto a row that stays (`reference`, at `fromTop` of it) in small steps, then left past the
+      /// folder card's indent on that row until the page is out of its folder, and lets go.
+      @MainActor func holdLeft(_ id: String, onto reference: @MainActor () -> NSRect?, fromTop: CGFloat,
+                               capture name: String?) async throws -> Bool {
+        try await ctx.env.ensureForeground(w)
+        let row = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: id), "the row")
+        let start = NSPoint(x: row.minX + row.width * 0.6 - 12, y: row.midY)
+        let gesture = await E2EDragGesture.begin(at: NSPoint(x: start.x + 12, y: start.y), in: w)
+        await gesture.move(to: start, duration: 0.1)
+        await ctx.sleep(0.35)
+        @MainActor func refY() -> CGFloat { reference().map { $0.maxY - $0.height * fromTop } ?? start.y }
+        for _ in 1...4 {
+          await gesture.move(to: NSPoint(x: start.x, y: refY()), duration: 0.05)
+          await gesture.hover(0.1)
+        }
+        var out = false
+        for attempt in 0..<6 {
+          await gesture.move(to: NSPoint(x: row.minX + 10, y: refY()), duration: attempt == 0 ? 0.3 : 0.08)
+          await gesture.hover(0.1)
+          if app.sidebar.tabDrag?.leavesFolder == true { out = true; break }
+        }
+        if let name {
+          await ctx.sleep(0.3)
+          ctx.capture(w, name)
+        }
+        await gesture.release()
+        await E2EInput.settle(0.3)
+        return out
+      }
+
+      // 1. The closed folder's only page, the pointer on the folder's row (into it), held left: right after the folder.
+      var out = try await holdLeft(t["g"], onto: { E2EViewFrames.frame("folderRow.\(closed.id.uuidString)", in: w) }, fromTop: 0.5,
+                                   capture: "folders-closed-folder-page-held-left")
+      try ctx.require(out, "g held left comes out of the closed folder")
+      try await ctx.waitUntil("g right after the closed folder", timeout: 3) { FolderLayout.folder(of: g) == nil && shown() == ["Closed", "g", "Open"] }
+
+      // 2. The open folder's middle page, the pointer on the page above it (where it is), held left: right after the
+      //    whole folder.
+      out = try await holdLeft(t["m"], onto: { d.e2eSidebarRowFrame(tabID: t["a"]) }, fromTop: 0.75, capture: "folders-open-folder-page-held-left")
+      try ctx.require(out, "m held left comes out of the open folder")
+      try await ctx.waitUntil("m right after the open folder", timeout: 3) {
+        FolderLayout.folder(of: m) == nil && FolderLayout.folder(of: a) === open && FolderLayout.folder(of: b) === open
+          && shown() == ["Closed", "g", "Open", "m"]
+      }
+    }
+
+    // A folder without pages goes to the same places as one with pages, its row shown where it lands; across the
+    // hairline it takes that side's lock.
+    s.test("folders: a folder without pages dragged by its row lands where its row shows: above a page, across the hairline, back on New Page",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let t = try await ctx.workspace(d, "Empty folder reorder", tree: [("l", []), ("a", []), ("b", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let l = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["l"] }, "l")
+      app.actions.toggleLock(l, notify: false)
+      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace, name: "Empty"), "a folder")
+      @MainActor func shown() -> [String] {
+        FolderLayout.entries(of: workspace).map { $0.folder?.name ?? ($0.families.first.flatMap { f in t.byName.first { $0.value == f.root.id.uuidString }?.key } ?? "?") }
+      }
+      try await ctx.waitUntil("the folder's row, last", timeout: 3) {
+        E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil && shown() == ["l", "a", "b", "Empty"]
+      }
+      let tag = "folderRow.\(folder.id.uuidString)"
+      @MainActor func slot(above page: String) -> Bool {
+        d.e2eDragProjection().map { $0.anchorTabID == t[page] && $0.above } ?? false
+      }
+
+      // 1. Onto a's upper half: right above it, under the hairline.
+      var shows = try await ctx.dragRowByHand(w, tagged: tag, onto: { d.e2eSidebarRowFrame(tabID: t["a"]) }, fromTop: 0.25,
+                                              capture: "folders-empty-folder-over-a-slot") { slot(above: "a") }
+      try ctx.require(shows, "its row shows right above a")
+      try await ctx.waitUntil("it lands above a", timeout: 3) { shown() == ["l", "Empty", "a", "b"] }
+      ctx.expect(!folder.isLocked, "still unlocked")
+
+      // 2. Onto l's lower half: under the last locked page, above the hairline, locked.
+      shows = try await ctx.dragRowByHand(w, tagged: tag, onto: { d.e2eSidebarRowFrame(tabID: t["l"]) }, fromTop: 0.75,
+                                          capture: nil) { slot(above: "a") && (d as? E2EShellAdapter)?.dragHoveredTarget() == nil }
+      try ctx.require(shows, "its row shows under l")
+      try await ctx.waitUntil("it's locked, under l", timeout: 3) { folder.isLocked && shown() == ["l", "Empty", "a", "b"] }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "folders-empty-folder-locked-under-l")
+
+      // 3. Onto New Page: first under the hairline, unlocked.
+      shows = try await ctx.dragRowByHand(w, tagged: tag, onto: { Self.newPageFrame(in: w) }, fromTop: 0.5,
+                                          capture: nil) { (d as? E2EShellAdapter)?.dragHoveredTarget() == "createPage" }
+      try ctx.require(shows, "New Page lights")
+      try await ctx.waitUntil("it's unlocked, first under the hairline", timeout: 3) { !folder.isLocked && shown() == ["l", "Empty", "a", "b"] }
+      ctx.checkTree(d, "after an empty folder's drags")
+    }
+
     // A folder emptied by Take Out of Folder shows where its page was, the page right under it. That page dragged: the
     // folder stays put (going with the page, under the slot, it would move the rows under a still pointer and flip the
     // slot between two places), and the page lands where it showed. With `DEW_E2E_RECORD_VIDEO=1` it records the
@@ -1071,6 +1271,52 @@ extension E2EContext {
     await E2EInput.settle(0.05)
     log("drag of \(tag): \(matched ? "shown where it lands" : "never shown where it should land")")
     try require(matched, "the drag of \(tag) shows where it lands")
+  }
+}
+
+extension UISuites {
+  /// Main's New Page button in the list (its accessibility id, `CreatePageRow`), in window coordinates: the one on screen
+  /// in a table, not the anchored copy's (the same id), without asking accessibility (which wants the app in front).
+  @MainActor static func newPageFrame(in w: NSWindow) -> NSRect? {
+    var found: NSView?
+    func walk(_ v: NSView) {
+      if v.accessibilityIdentifier() == "sidebar.newPage", !v.isHiddenOrHasHiddenAncestor,
+         sequence(first: v, next: \.superview).contains(where: { $0 is NSTableView }) {
+        found = v
+        return
+      }
+      for sub in v.subviews where found == nil { walk(sub) }
+    }
+    w.contentView.map(walk)
+    return found.map { $0.convert($0.bounds, to: nil) }
+  }
+}
+
+extension E2EContext {
+  /// A real drag of the row tagged `tag` onto `target` at `fromTop` of its height, tried a few times until `shows`
+  /// holds, then captured as `capture` (before the release, whether it held or not: a drag that never started shows that
+  /// too) and released. Returns whether `shows` held.
+  func dragRowByHand(_ w: NSWindow, tagged tag: String, onto target: @MainActor () -> NSRect?, fromTop: CGFloat, capture name: String?,
+                     until shows: @MainActor () -> Bool) async throws -> Bool {
+    try await env.ensureForeground(w)
+    let row = try unwrap(E2EViewFrames.frame(tag, in: w), "the row \(tag)")
+    let g = await E2EDragGesture.begin(at: NSPoint(x: row.minX + row.width * 0.6, y: row.midY), in: w)
+    await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + 14), duration: 0.06)
+    var matched = false
+    for attempt in 0..<6 {
+      guard let f = target() else { break }
+      await g.move(to: NSPoint(x: f.midX, y: f.maxY - f.height * fromTop), duration: attempt == 0 ? 0.45 : 0.08)
+      await g.hover(0.08)
+      if shows() { matched = true; break }
+    }
+    if let name {
+      await sleep(0.3)
+      capture(w, name)
+    }
+    await g.release()
+    await E2EInput.settle(0.05)
+    log("drag of \(tag) by hand: \(matched ? "shown where it lands" : "never shown where it should land")")
+    return matched
   }
 }
 

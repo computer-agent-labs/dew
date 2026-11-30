@@ -714,6 +714,68 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "🔒a", "🔒b", "──", "+", "c"])
   }
 
+  /// A folder dragged into the locked section of an empty workspace: its folders have no pages to carry them, so the
+  /// drag carries the folder itself (`TabDragSession.draggingTab` nil).
+  func testAnEmptyFolderInAWorkspaceWithoutPagesIsDraggedIntoTheLockedSectionAndBack() throws {
+    let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
+    let s = TabDragSession(draggingFolder: f)
+    XCTAssertNil(s.draggingTab, "no page carries it")
+    XCTAssertNil(s.draggedPosition, "in its place")
+    XCTAssertEqual(shown(drag: s), ["──", "+", "[F]"], "its row only, as a carried folder's")
+    XCTAssertTrue(SidebarRowsBuilder.rows(for: ws, drag: s).contains { $0.kind == .lockDropArea(taken: false) },
+                  "Drop here to lock shows for it, as for a page")
+    s.enterLockedSection(in: ws)
+    XCTAssertEqual(s.hoveredTarget, .lockedSection)
+    XCTAssertNil(s.draggedPosition, "nothing locked to place it by: the area is the target")
+    TabDropResolver.dropOnLockedSection(session: s, actions: actions)
+    XCTAssertTrue(f.isLocked)
+    XCTAssertEqual(shown(), ["🔒[F]", "drop[F]", "──", "+"])
+    XCTAssertTrue(effects.toasts.isEmpty, "a drop shows no toast")
+    effects.performUndo()
+    XCTAssertFalse(f.isLocked, "one Undo")
+    XCTAssertEqual(shown(), ["──", "+", "[F]", "drop[F]"])
+
+    // Locked again, then back under the hairline on the New Page button.
+    let again = TabDragSession(draggingFolder: f)
+    again.enterLockedSection(in: ws)
+    TabDropResolver.dropOnLockedSection(session: again, actions: actions)
+    XCTAssertTrue(f.isLocked)
+    let back = TabDragSession(draggingFolder: f)
+    XCTAssertFalse(SidebarRowsBuilder.rows(for: ws, drag: back).contains { $0.kind == .lockDropArea(taken: false) },
+                   "no Drop here to lock for what's above the hairline")
+    back.enterCreatePage(section: .main, in: ws)
+    XCTAssertNil(back.draggedPosition)
+    TabDropResolver.dropOnCreatePage(.main, session: back, actions: actions)
+    XCTAssertFalse(f.isLocked)
+    XCTAssertEqual(shown(), ["──", "+", "[F]", "drop[F]"])
+  }
+
+  func testAnEmptyFolderDraggedAmongPagesShowsWhereItLandsOnEitherSideOfTheHairline() throws {
+    tab("l", locked: true); let a = tab("a"); tab("b")
+    let f = try XCTUnwrap(actions.createFolder(in: ws, name: "F"))
+    XCTAssertEqual(shown(), ["🔒l", "──", "+", "a", "b", "[F]", "drop[F]"])
+
+    // Within its section: right above a, its row only while it's dragged.
+    let s = TabDragSession(draggingFolder: f)
+    s.updateVertical(over: a, fractionY: 0.2)
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil, locked: false))
+    XCTAssertEqual(shown(drag: s), ["🔒l", "──", "+", "[F]", "a", "b"])
+    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "drop[F]", "a", "b"])
+
+    // Across the hairline: under the last locked page, locked there.
+    let up = TabDragSession(draggingFolder: f)
+    up.updateVertical(over: named("l"), fractionY: 0.8)
+    XCTAssertEqual(up.draggedPosition?.locked, true)
+    XCTAssertEqual(shown(drag: up), ["🔒l", "[F]", "──", "+", "a", "b"], "above the hairline")
+    TabDropResolver.dropOnList(up, actions: actions)
+    XCTAssertTrue(f.isLocked)
+    XCTAssertEqual(shown(), ["🔒l", "🔒[F]", "drop[F]", "──", "+", "a", "b"])
+    effects.performUndo()
+    XCTAssertFalse(f.isLocked, "one Undo")
+    XCTAssertEqual(shown(), ["🔒l", "──", "+", "[F]", "drop[F]", "a", "b"])
+  }
+
   func testAPageDroppedIntoALockedFolderIsLockedAndASubpageUnderAnUnlockedPageUnlocked() {
     let l = tab("l", locked: true); let a = tab("a"); let x = tab("x", locked: true)
     let f = folder("F", locked: true); put(l, in: f)

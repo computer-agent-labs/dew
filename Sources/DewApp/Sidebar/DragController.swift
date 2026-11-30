@@ -83,12 +83,13 @@ final class DragController {
     return true
   }
 
-  /// A folder picked up by its row (one with pages): its pages move together, the folder with them, in this list only
+  /// A folder picked up by its row: its pages (if any) move together, the folder with them, in this list only
   /// (no workspace tile, split screen, applets or mini-windows).
   func beginFolderDrag(_ folder: PageFolder) {
     // A thread's folder in Agents isn't moved by hand: the sections follow the threads.
-    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true,
-          let session = TabDragSession(draggingFolder: folder) else { return }
+    guard !app.sidebar.isDragging, folder.workspace === app.currentWorkspace, folder.workspace?.isAgents != true else { return }
+    // One without pages too: the drag carries the folder itself (`TabDragSession.draggingTab` nil).
+    let session = TabDragSession(draggingFolder: folder)
     beginGroupDrag(session, preview: .folder(session, title: folder.displayName, icon: folder.icon, fallback: PageFolder.defaultSymbol,
                                              open: !folder.isCollapsed))
   }
@@ -106,7 +107,7 @@ final class DragController {
     notePickUp(inList: tabList?.rowIndex(ofDragged: session) != nil)
     tabDragStart = CACurrentMediaTime()
     splitDropAreaRetrackScheduled = false
-    session.draggingTab.liveState.isDraggedInSidebar = true
+    session.draggingTab?.liveState.isDraggedInSidebar = true
     app.sidebar.tabDrag = session
     app.layout.isDraggingSidebarItem = true
     showPanel(for: preview, in: window)
@@ -270,7 +271,7 @@ final class DragController {
       highlightTile(nil)
       return
     }
-    let listTakesIt = !overRow && (app.sidebar.appletDrag != nil || session.draggingTab.workspace === app.currentWorkspace)
+    let listTakesIt = !overRow && (app.sidebar.appletDrag != nil || session.workspace === app.currentWorkspace)
     updateEdgeScroll(at: point, overList: listTakesIt)
     // On the empty Side section's label (Main's end): the Side section keeps looking empty and stays where it is.
     let keptEmpty: TabListSection? = listTakesIt && tabList?.isOnEmptySideLabel(point) == true ? .side : nil
@@ -283,9 +284,9 @@ final class DragController {
         if session.hoveredTarget != nil { session.hoveredTarget = nil }
         session.clearAttach()
         let indent = row.isInFolder ? FolderMetrics.indent : 0
-        if session.updateHorizontal(fractionX: max(0, Double((point.x - frame.minX - indent) / max(1, frame.width - indent)))) {
-          performHaptic()
-        }
+        var moved = session.updateHorizontal(fractionX: max(0, Double((point.x - frame.minX - indent) / max(1, frame.width - indent))))
+        moved = session.updateFolderExit(left: Self.pastFolderIndent(point.x - frame.minX, inFolder: row.isInFolder, own: true, session)) || moved
+        if moved { performHaptic() }
         highlightTile(nil)
         return
       }
@@ -326,19 +327,34 @@ final class DragController {
         // place, or under a New Page button): still that target, lit.
         let inTargetsSlot = tab === session.draggingTab && session.draggedPosition != nil
         if session.hoveredTarget != nil, !inTargetsSlot { session.hoveredTarget = nil }
-        haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
-        // The label's left edge: past a subpage's indicator, and a folder's indent.
-        let indent = (tab.isSubTab && tab !== session.draggingTab ? Metrics.subTabIndent : 0)
-          + (hit.row.isInFolder ? FolderMetrics.indent : 0)
-        let labelFraction = max(0, (hit.localX - indent) / max(1, hit.width - indent))
-        haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
+        let left = Self.pastFolderIndent(hit.localX, inFolder: hit.row.isInFolder, own: tab === session.draggingTab, session)
+        // Held in the left indent of the folder it came out of: it stays out (`TabDragSession.keepsOutside`).
+        if left != true || !session.keepsOutside(of: FolderLayout.folder(of: tab)) {
+          haptic = session.updateVertical(over: tab, fractionY: hit.fractionY)
+          // The label's left edge: past a subpage's indicator, and a folder's indent.
+          let indent = (tab.isSubTab && tab !== session.draggingTab ? Metrics.subTabIndent : 0)
+            + (hit.row.isInFolder ? FolderMetrics.indent : 0)
+          let labelFraction = max(0, (hit.localX - indent) / max(1, hit.width - indent))
+          haptic = session.updateHorizontal(fractionX: labelFraction) || haptic
+        }
+        haptic = session.updateFolderExit(left: left) || haptic
       case .folder(let folder):
-        // Right above the folder or at its top (never indented there), or into a closed one.
-        haptic = session.updateOverFolder(folder, fractionY: hit.fractionY)
-        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+        // Held left past the indent over a folder's row too (a closed folder's page is under it, and the rows a drag brings
+        // move the folder's row under the pointer): out of the folder.
+        let left = Self.pastFolderIndent(hit.localX, inFolder: true, own: false, session)
+        if left != true || !session.keepsOutside(of: folder) {
+          // Right above the folder or at its top (never indented there), or into a closed one.
+          haptic = session.updateOverFolder(folder, fractionY: hit.fractionY)
+          if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+        }
+        haptic = session.updateFolderExit(left: left) || haptic
       case .divider(let divider, _):
-        haptic = session.updateOverDivider(divider, fractionY: hit.fractionY)
-        if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+        let left = Self.pastFolderIndent(hit.localX, inFolder: true, own: false, session)
+        if left != true || !session.keepsOutside(of: divider.folder) {
+          haptic = session.updateOverDivider(divider, fractionY: hit.fractionY)
+          if session.draggedIsSubTab != false { session.draggedIsSubTab = false }
+        }
+        haptic = session.updateFolderExit(left: left) || haptic
       case .folderDropArea(let folder):
         haptic = session.enter(.folder(folder.id))
       case .createPage(nil):
@@ -379,7 +395,7 @@ final class DragController {
         // Agents' own rows (handled above): no target.
         session.leaveTargets()
       }
-    } else if otherTargets, let target = registryHit(point), acceptsDrop(of: session.draggingTab, on: target) {
+    } else if otherTargets, let tab = session.draggingTab, let target = registryHit(point), acceptsDrop(of: tab, on: target) {
       haptic = session.enter(target)
     } else {
       session.leaveTargets()
@@ -452,6 +468,16 @@ final class DragController {
     }
   }
 
+  /// A page over a folder's left indent, where its pages start (`localX`, from the row's left edge): out of the folder
+  /// (`TabDragSession.updateFolderExit`), back in 8 pt right of it. Its own row, out of the card once it's out, keeps it
+  /// out until then. Nil over a row in no folder (not its own): no say.
+  static func pastFolderIndent(_ localX: CGFloat, inFolder: Bool, own: Bool, _ session: TabDragSession) -> Bool? {
+    guard inFolder || (own && session.leavesFolder) else { return nil }
+    if localX < FolderMetrics.indent { return true }
+    if localX > FolderMetrics.indent + 8 { return false }
+    return session.leavesFolder
+  }
+
   /// A page drag of `tab` (the list shows its projection): a page picked up, or an applet off the tiles, which is
   /// unpinned where it's dropped.
   private func attachTabDrag(_ tab: BrowserTab) -> TabDragSession {
@@ -509,7 +535,7 @@ final class DragController {
   private func detachTabDrag() {
     pickUpBand = nil
     lockArmsAbove = nil
-    app.sidebar.tabDrag?.draggingTab.liveState.isDraggedInSidebar = false
+    app.sidebar.tabDrag?.draggingTab?.liveState.isDraggedInSidebar = false
     if app.sidebar.tabDrag != nil { app.sidebar.tabDrag = nil }
   }
 
@@ -761,7 +787,7 @@ final class DragController {
     let frames = app.sidebar.dropFrames
     // The current workspace's split screen: a page of another workspace (out of a hovered one's list) would go to its own
     // workspace's side.
-    if let f = frames.splitScreen, f.contains(point), app.sidebar.tabDrag?.draggingTab.workspace === app.currentWorkspace {
+    if let f = frames.splitScreen, f.contains(point), app.sidebar.tabDrag?.draggingTab?.workspace === app.currentWorkspace {
       return .splitScreen(toSide: true)
     }
     if let f = frames.visibleNewWorkspaceButton, f.contains(point) { return .newWorkspaceButton }
@@ -773,7 +799,7 @@ final class DragController {
       return .applets
     }
     // Any tile but the dragged page's own workspace.
-    let source = app.sidebar.tabDrag?.draggingTab.workspace ?? app.currentWorkspace
+    let source = app.sidebar.tabDrag?.workspace ?? app.currentWorkspace
     // Not an archived one: the recent-workspace button's frame can outlive a workspace another Mac just archived.
     if let (id, _) = frames.pageDropWorkspace(at: point), id != source?.id,
        app.library.workspace(withID: id).map({ $0.archivedTimestamp == nil }) == true {
@@ -879,7 +905,7 @@ final class DragController {
               app.rightPanel.showing = false
               session.openedSplitScreenForDrag = false
             }
-            actions.attach(session.draggingTab, to: main)
+            if let tab = session.draggingTab { actions.attach(tab, to: main) }
           }
         case .createPage(let section):
           TabDropResolver.dropOnCreatePage(section, session: session, actions: actions)
@@ -888,7 +914,7 @@ final class DragController {
         case .sideLockedSection:
           TabDropResolver.dropOnSideLockedSection(session: session, actions: actions)
         case .folder(let id):
-          if let folder = session.draggingTab.workspace?.folder(withID: id) {
+          if let folder = session.workspace?.folder(withID: id) {
             TabDropResolver.dropIntoFolder(folder, session: session, actions: actions)
           }
         case nil:
@@ -922,7 +948,7 @@ final class DragController {
 
   /// A closed folder's or divider's row and how many pages it has (`TabDragSession.closedRowID`).
   private func closedRowCount(_ id: UUID, in session: TabDragSession) -> (id: UUID, count: Int)? {
-    guard let ws = session.draggingTab.workspace else { return nil }
+    guard let ws = session.workspace else { return nil }
     if let folder = ws.folder(withID: id) { return (id, FolderLayout.pages(in: folder).count) }
     for folder in ws.folders { if let d = folder.divider(withID: id) { return (id, FolderLayout.pages(under: d).count) } }
     return nil
@@ -985,7 +1011,7 @@ final class DragController {
       // page picked out of its pair and let go elsewhere too.
       if session.openedSplitScreenForDrag {
         app.rightPanel.showing = false
-      } else if session.draggingTab.displayInSideView {
+      } else if session.draggingTab?.displayInSideView == true {
         if app.rightPanel.sideViewType != .sideWebView { app.rightPanel.sideViewType = .sideWebView }
       }
     }

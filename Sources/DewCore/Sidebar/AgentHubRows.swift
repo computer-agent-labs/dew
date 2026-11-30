@@ -252,7 +252,7 @@ public enum AgentHub {
   /// drop's (`TabDropResolver.dropOnList`) are this one.
   public static func accepts(_ session: TabDragSession, over target: BrowserTab, above: Bool, library: BrowserLibrary) -> Bool {
     guard !session.movesGroup else { return false }
-    let moving = [session.draggingTab] + session.roots
+    let moving = Array([session.draggingTab].compactMap { $0 }) + session.roots
     return moving.allSatisfy { accepts($0, over: target, above: above, library: library) }
   }
 }

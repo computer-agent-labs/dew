@@ -32,12 +32,12 @@ public enum TabDropResolver {
     if let target = session.attachTarget { return dropOnPage(target, session: session, actions: actions) }
     // A page of another workspace released on this workspace's rows: they can't take it (it would get a parent in the
     // other workspace), so it stays where it was. The workspace's tile moves it.
-    if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.draggingTab.workspace {
+    if let slotWorkspace = session.draggedPosition?.tab.workspace, slotWorkspace !== session.workspace {
       return .cancelled
     }
     // Agents: only a thread's own pages, among its pages, checked for the whole selection at the drop as at the hover
     // (`AgentHub.accepts`).
-    if session.draggingTab.workspace?.isAgents == true {
+    if session.workspace?.isAgents == true {
       guard let slot = session.draggedPosition, AgentHub.accepts(session, over: slot.tab, above: slot.above, library: actions.library) else {
         return .cancelled
       }
@@ -53,7 +53,7 @@ public enum TabDropResolver {
   /// nothing of its own (⇧→ for a drop to Side, a lock across the hairline). Not around a divider's drop or a folder merged into another: those register their own
   /// (`BrowserActions.moveDivider`, `mergeFolder`), and a folder they make or remove is theirs to undo.
   private static func undoableDrop(_ session: TabDragSession, _ actions: BrowserActions, _ drop: () -> Outcome) -> Outcome {
-    guard let workspace = session.draggingTab.workspace else { return drop() }
+    guard let workspace = session.workspace else { return drop() }
     return actions.undoableDrop(in: workspace) {
       leavePair(session)
       return drop()
@@ -63,7 +63,7 @@ public enum TabDropResolver {
   /// A side page dragged out of its pair (its row's right half, `PairedSideHalf`) lets go of it wherever it lands, in
   /// the drop's own Undo.
   private static func leavePair(_ session: TabDragSession) {
-    if session.draggingTab.attachedToID != nil { session.draggingTab.attachedToID = nil }
+    if let tab = session.draggingTab, tab.attachedToID != nil { tab.attachedToID = nil }
   }
 
   /// The pages (the selection's roots) dropped on Main page `target`'s row make a folder with it: right after it and
@@ -120,7 +120,7 @@ public enum TabDropResolver {
     }
     // A folder without pages that was next to them stays where the drag showed it (with a slot; without one they're
     // in their places).
-    if let workspace = session.draggingTab.workspace {
+    if let workspace = session.workspace {
       if let start {
         FolderLayout.normalize(workspace, away: .init(pages: Set(session.selectedTabs.map(\.id)), aboveSlot: start.above))
       } else {
@@ -157,12 +157,21 @@ public enum TabDropResolver {
 
   /// A folder dragged by its row, released on a slot: its pages go there in their order, still in it, so the folder
   /// moves with them; in another folder it becomes a divider right there (one level of folders), taking no page, its
-  /// pages moved by `mergeFolder` (so its undo puts them back where they were).
+  /// pages moved by `mergeFolder` (so its undo puts them back where they were). One without pages goes to the slot's
+  /// place by its anchor (`FolderLayout.anchor(at:)`, where the drag showed it), with the lock of the slot's side.
   static func dropFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard let first = session.draggedPosition, let workspace = folder.workspace else { return .cancelled }
     if let m = first.membership, let target = workspace.folder(withID: m.folderID), target !== folder {
       actions.mergeFolder(folder, into: target, at: FolderLayout.gap(at: first, excluding: { session.isSelected($0) }))
       return .reordered
+    }
+    if session.draggingTab == nil {
+      return undoableDrop(session, actions) {
+        actions.applyLock(first.locked, toFolder: folder)
+        folder.setAnchor(FolderLayout.anchor(at: first))
+        FolderLayout.normalize(workspace)
+        return .reordered
+      }
     }
     return undoableDrop(session, actions) {
       var slot = first
@@ -203,7 +212,7 @@ public enum TabDropResolver {
   /// divider goes there.
   @discardableResult
   public static func dropIntoFolder(_ folder: PageFolder, session: TabDragSession, actions: BrowserActions) -> Outcome {
-    guard folder.workspace === session.draggingTab.workspace else { return .cancelled }
+    guard folder.workspace === session.workspace else { return .cancelled }
     if let dragged = session.draggedFolder {
       guard dragged !== folder else { return .cancelled }
       actions.mergeFolder(dragged, into: folder)
@@ -215,7 +224,7 @@ public enum TabDropResolver {
     }
     return undoableDrop(session, actions) {
       actions.move(session.roots, into: folder)
-      session.draggingTab.workspace?.liveState.selection = []
+      session.workspace?.liveState.selection = []
       return .reordered
     }
   }
@@ -296,7 +305,7 @@ public enum TabDropResolver {
       }
       tab.collapseChildren = false
     }
-    if let workspace = session.draggingTab.workspace { FolderLayout.normalize(workspace) }
+    if let workspace = session.workspace { FolderLayout.normalize(workspace) }
     return .sectionChanged
   }
 
@@ -307,10 +316,12 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnCreatePage(_ section: TabListSection, session: TabDragSession, actions: BrowserActions) -> Outcome {
     if session.draggedPosition != nil { return dropOnList(session, actions: actions) }
-    guard let workspace = session.draggingTab.workspace else { return .cancelled }
+    guard let workspace = session.workspace else { return .cancelled }
     if let folder = session.draggedFolder {
       guard section == .main else { return .cancelled }
       return undoableDrop(session, actions) {
+        // Without pages: first under the hairline, as Unlock Folder puts it.
+        if session.draggingTab == nil { actions.moveAcrossHairline(folder, locked: false, in: workspace) }
         actions.applyLock(false, toFolder: folder)
         FolderLayout.normalize(workspace)
         return .reordered
@@ -339,13 +350,15 @@ public enum TabDropResolver {
         return outcome
       }
     }
-    guard let workspace = session.draggingTab.workspace else { return .cancelled }
+    guard let workspace = session.workspace else { return .cancelled }
     if let divider = session.draggedDivider {
       actions.makeFolder(of: divider, locked: true)
       return .reordered
     }
     return undoableDrop(session, actions) {
       if let folder = session.draggedFolder {
+        // Without pages: at the Locked section's end, as Lock Folder puts it.
+        if session.draggingTab == nil { actions.moveAcrossHairline(folder, locked: true, in: workspace) }
         actions.applyLock(true, toFolder: folder)
       } else {
         for tab in session.roots {
@@ -369,7 +382,7 @@ public enum TabDropResolver {
   public static func dropOnSideLockedSection(session: TabDragSession, actions: BrowserActions) -> Outcome {
     guard !session.movesGroup else { return .cancelled }
     if session.draggedPosition != nil { return dropOnList(session, actions: actions) }
-    guard let workspace = session.draggingTab.workspace else { return .cancelled }
+    guard let workspace = session.workspace else { return .cancelled }
     return undoableDrop(session, actions) {
       for tab in session.roots {
         if !tab.displayInSideView { actions.toggleTabInSideView(tab, userInitiated: false) }
@@ -384,7 +397,9 @@ public enum TabDropResolver {
   /// Drop on another workspace's tile: move the roots (children travel), stacked undo.
   @discardableResult
   public static func dropOnWorkspace(_ target: Workspace, session: TabDragSession, actions: BrowserActions) -> Outcome {
-    guard let source = session.draggingTab.workspace, source !== target, actions.canMove(session.draggingTab, to: target) else { return .cancelled }
+    guard let tab = session.draggingTab, let source = tab.workspace, source !== target, actions.canMove(tab, to: target) else {
+      return .cancelled
+    }
     leavePair(session)
     for (i, tab) in session.roots.enumerated() {
       tab.collapseChildren = false
@@ -397,8 +412,8 @@ public enum TabDropResolver {
   /// Drop on the applets: pins the dragged page (its subpages stay in the workspace).
   @discardableResult
   public static func dropOnApplets(session: TabDragSession, actions: BrowserActions) -> Outcome {
-    let tab = session.draggingTab
-    session.draggingTab.workspace?.liveState.selection = []
+    guard let tab = session.draggingTab else { return .cancelled }
+    tab.workspace?.liveState.selection = []
     return actions.pinAsApplet(tab) ? .pinnedAsApplet : .cancelled
   }
 
@@ -408,8 +423,7 @@ public enum TabDropResolver {
   /// (`BrowserActions.canUnpinApplet`), or no place in it, leaves it pinned.
   @discardableResult
   public static func dropAppletOnList(_ session: TabDragSession, in workspace: Workspace, actions: BrowserActions) -> Outcome {
-    let tab = session.draggingTab
-    guard actions.canUnpinApplet(tab, into: workspace) else { return .cancelled }
+    guard let tab = session.draggingTab, actions.canUnpinApplet(tab, into: workspace) else { return .cancelled }
     var section: TabListSection?
     switch session.hoveredTarget {
     case .emptyArea(let s)?: section = s
@@ -462,11 +476,12 @@ public enum TabDropResolver {
   @discardableResult
   public static func dropOnNewWorkspaceButton(session: TabDragSession, actions: BrowserActions) -> Outcome {
     let roots = session.roots
-    let source = session.draggingTab.workspace
+    guard let dragged = session.draggingTab else { return .cancelled }
+    let source = dragged.workspace
     // The tour's practice pages stay in the Playground: no workspace is made for one.
     guard !roots.contains(where: \.isPlaygroundPractice) else { return .cancelled }
     // Private pages go to a new private workspace (`BrowserActions.canMove`).
-    if session.draggingTab.isPrivatePage || actions.library.agentThreadSourceIsPrivate(session.draggingTab) {
+    if dragged.isPrivatePage || actions.library.agentThreadSourceIsPrivate(dragged) {
       let ws = actions.createPrivateWorkspace(goTo: false)
       for (i, tab) in roots.enumerated() { actions.moveTab(tab, to: ws, stackUndo: i != 0) }
       source?.liveState.selection = []
@@ -486,7 +501,8 @@ public enum TabDropResolver {
   /// loose (it lets go of its pair in every drop, `leavePair`).
   public static func dropOnSplitScreen(session: TabDragSession, actions: BrowserActions, toSide: Bool? = nil) -> Outcome {
     undoableDrop(session, actions) {
-      let tab = session.draggingTab, toMain = !(toSide ?? !tab.displayInSideView)
+      guard let tab = session.draggingTab else { return .cancelled }
+      let toMain = !(toSide ?? !tab.displayInSideView)
       let moving = session.roots.filter { $0.workspace != nil && $0.displayInSideView == toMain }
       for page in moving { actions.toggleTabInSideView(page) }
       // Out of its pair onto Side, already there: shown there, loose.
@@ -508,7 +524,7 @@ public enum TabDropResolver {
   public static func dropOutsideWindow(session: TabDragSession, actions: BrowserActions, effects: (any ActionEffects)?) -> Outcome {
     let roots = session.roots.filter { DewPage.canPopOut($0.url) }
     guard !roots.isEmpty else { return .cancelled }
-    let workspace = session.draggingTab.workspace
+    let workspace = session.workspace
     guard roots.count > 3 else {
       effects?.openMiniWindows(for: roots)
       workspace?.liveState.selection = []

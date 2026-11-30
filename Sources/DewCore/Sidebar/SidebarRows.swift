@@ -308,14 +308,15 @@ public enum SidebarRowsBuilder {
     let inPlace = position == nil && drag.hoveredTarget != .emptyArea(section) && drag.keptEmpty != section
     for tab in list {
       // A slot on a dragged page itself (no other page to place them by, `TabDragSession.intoEnd`): the page shown there.
-      if let pos = position, pos.tab === tab, drag.isSelected(tab) {
-        out.append(drag.draggingTab)
+      if let pos = position, pos.tab === tab, drag.isSelected(tab), let dragged = drag.draggingTab {
+        out.append(dragged)
         continue
       }
       let visible = !drag.isSelected(tab) || (inPlace && tab === drag.draggingTab)
       guard visible else { continue }
-      if let pos = position, pos.tab === tab {
-        if pos.above { out.append(drag.draggingTab); out.append(tab) } else { out.append(tab); out.append(drag.draggingTab) }
+      // (A folder without pages has no page to show at its slot: `mainRows` shows it by the slot's anchor.)
+      if let pos = position, pos.tab === tab, let dragged = drag.draggingTab {
+        if pos.above { out.append(dragged); out.append(tab) } else { out.append(tab); out.append(dragged) }
         continue
       }
       out.append(tab)
@@ -383,7 +384,8 @@ public enum SidebarRowsBuilder {
   public static func startsAboveHairline(_ drag: TabDragSession) -> Bool {
     if let folder = drag.draggedFolder { return folder.isLocked }
     if let divider = drag.draggedDivider { return divider.folder?.isLocked ?? false }
-    return FolderLayout.isMain(drag.draggingTab) && LockedSection.contains(drag.draggingTab)
+    guard let tab = drag.draggingTab else { return false }
+    return FolderLayout.isMain(tab) && LockedSection.contains(tab)
   }
 
   /// The Main section's rows: pages outside folders where they are, each folder with its card (`FolderLayout.entries`).
@@ -401,7 +403,16 @@ public enum SidebarRowsBuilder {
     // (`TabDragSession.draggedFolder`, `draggedDivider`).
     let draggedFolder = drag?.draggedFolder
     let draggedDivider = drag?.draggedDivider
-    let folders = draggedFolder.map { moving in base.folders.filter { $0 !== moving } } ?? base.folders
+    // A dragged folder without pages, with a slot: no page carries it (`TabDragSession.draggingTab`). Outside folders it
+    // shows where its drop puts it, by the slot's anchor (`FolderLayout.anchor(at:)`), on the slot's side of the hairline;
+    // in another folder, as its row right at the slot (where it becomes a divider). Its row only, as a carried one's.
+    let emptyDragged = drag?.draggingTab == nil ? draggedFolder : nil
+    let emptySlot = emptyDragged != nil ? drag?.draggedPosition : nil
+    let emptyLoose = emptySlot.flatMap { $0.membership == nil ? $0 : nil }
+    let emptyInCard = emptySlot.flatMap { $0.membership == nil ? nil : $0 }
+    let folders = draggedFolder.map { moving in
+      emptyDragged != nil && emptyInCard == nil ? base.folders : base.folders.filter { $0 !== moving }
+    } ?? base.folders
     func kind(_ tab: BrowserTab) -> SidebarRow.Kind {
       if tab === drag?.draggingTab {
         if let draggedFolder { return .folder(draggedFolder) }
@@ -418,6 +429,14 @@ public enum SidebarRowsBuilder {
       lockedRoot: { root in
         if let dragged, root === dragged, let slotLocked { return slotLocked }
         return root.locked
+      },
+      lockedFolder: { folder in
+        if let emptyLoose, folder === emptyDragged { return emptyLoose.locked }
+        return folder.isLocked
+      },
+      anchor: { folder in
+        if let emptyLoose, folder === emptyDragged { return FolderLayout.anchor(at: emptyLoose) }
+        return folder.anchor
       },
       // A folder without pages next to the dragged pages stays where it is, as their drop leaves it (`FolderLayout`,
       // `TabDropResolver.dropPages`). Only with a slot: without one the page shows in its own place, and the folder
@@ -445,13 +464,27 @@ public enum SidebarRowsBuilder {
         above = family.root === dragged ? slotLocked ?? family.root.locked : family.root.locked
         rows += family.tabs.map { .init(kind: kind($0)) }
       case .folder(let folder, let sections):
+        // The dragged folder without pages: its row only, as a carried one's (its pages hidden), in its place or where it
+        // lands.
+        if let emptyDragged, folder === emptyDragged {
+          above = emptyLoose?.locked ?? folder.isLocked
+          rows.append(.init(kind: .folder(folder)))
+          break
+        }
         above = folder.isLocked
         rows.append(.init(kind: .folder(folder)))
         var card: [SidebarRow.Kind] = []
+        let inCard = emptyInCard.flatMap { $0.membership?.folderID == folder.id ? $0 : nil }
         /// The card's rows of each divider (its row and its pages shown).
         var boxes: [Range<Int>] = []
         func pages(_ families: [FolderLayout.Family], closed: Bool) {
           for family in families {
+            if let inCard, let emptyDragged, inCard.above, family.root === inCard.tab { card.append(.folder(emptyDragged)) }
+            defer {
+              if let inCard, let emptyDragged, !inCard.above, family.tabs.contains(where: { $0 === inCard.tab }) {
+                card.append(.folder(emptyDragged))
+              }
+            }
             if !closed {
               card += family.tabs.map(kind)
             } else if family.root === dragged {

@@ -13,7 +13,7 @@ extension DragController {
     let rowWidth = TabDragPreviewLayout.rowWidth(sidebarWidth: app.layout.savedLeftPanelWidth)
     switch subject {
     case .tab(let session):
-      let tab = session.draggingTab
+      guard let tab = session.draggingTab else { return }
       panel.show(TabDragPreview(app: app, session: session, title: tab.titleForTabRow, tab: tab, rowWidth: rowWidth),
                  size: TabDragPreviewLayout.panelSize(rowWidth: rowWidth), cursorOffsetFromTop: TabDragPreviewLayout.cursorOffsetFromTop)
     case .folder(let session, let title, let icon, let fallback, let open):
