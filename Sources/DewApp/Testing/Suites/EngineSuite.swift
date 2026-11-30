@@ -2173,8 +2173,7 @@ extension E2EContext {
     return try unwrap(engine.extensions.installed.first { $0.id == id }, "probe extension loaded (\(id))")
   }
 
-  /// The engine's framework lists this Chromium patch (`DewChromiumPatches`, `DewChromiumPatches` in engines built
-  /// before 2026-11-29; by name); ENV otherwise.
+  /// The engine's framework lists this Chromium patch (`DewChromiumPatches`, by name); ENV otherwise.
   func requireChromiumPatch(_ name: String, _ label: String) throws {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
     if !patches.contains(where: { $0.contains(name) }) { try envBlocked("this engine has no Chromium patch \(label)") }
