@@ -1675,8 +1675,9 @@ final class EngineSuites: E2ESuiteProvider {
 
       // Chromium 158 refuses a file chooser when the page's top-level window is under 400×300 (FileChooserMinWindowSize).
       // Each engine browser is a window of its own sized to the page, so a narrow page got none; Dew turns the feature off
-      // (`DewEngineCore`). The folder picker reaches the app in any mode: CEF 158 hands it over as a plain open (no SELECT_FOLDER
-      // case in its file dialog manager).
+      // (`DewEngineCore`). The folder picker reaches the app too: as a folder with Chromium patch 0025, as a plain open without it
+      // (CEF 158 has no SELECT_FOLDER case in its file dialog manager). Once the engine carries 0025 the modes are checked
+      // as well; until then only that the app was asked.
       s.test("dialogs: a page under 400×300 opens a file chooser and a folder picker", requires: web) { ctx in
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("dew-e2e-narrow-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1699,6 +1700,9 @@ final class EngineSuites: E2ESuiteProvider {
           let pick = "showDirectoryPicker().then(d => 'picked ' + d.name, e => e.name)"
           ctx.expectEqual(try await ctx.js(br.handle, pick, userGesture: true).string, "AbortError", "cancelled")
           ctx.expectEqual(br.probe.fileChooserRequests, 2, "the app was asked for the folder picker too")
+          if ctx.hasChromiumPatch("folder-pickers-ask-for-a-folder") {
+            ctx.expectEqual(br.probe.fileChooserModes, [.open, .openFolder], "a file, then a folder (patch 0025)")
+          }
         }
       }
 
@@ -2175,8 +2179,13 @@ extension E2EContext {
 
   /// The engine's framework lists this Chromium patch (`DewChromiumPatches`, by name); ENV otherwise.
   func requireChromiumPatch(_ name: String, _ label: String) throws {
+    if !hasChromiumPatch(name) { try envBlocked("this engine has no Chromium patch \(label)") }
+  }
+
+  /// The engine's framework lists this Chromium patch (by name), as `requireChromiumPatch` reads it.
+  func hasChromiumPatch(_ name: String) -> Bool {
     let patches = DewEngineBootstrap.diagnostics(engine)["chromiumPatches"] as? [String] ?? []
-    if !patches.contains(where: { $0.contains(name) }) { try envBlocked("this engine has no Chromium patch \(label)") }
+    return patches.contains { $0.contains(name) }
   }
 
   /// Chromium patch 0017's exports are in the engine (extension actions without Chrome's toolbar); ENV otherwise.
