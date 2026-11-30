@@ -280,6 +280,15 @@ final class MissionControlOverlayView: NSView {
   private let setBlur: (Bool) -> Void
   /// What it says now (E2E).
   private(set) var lines = MissionControlOverlayLines(workspaceTitle: nil)
+  /// The lines drawn cut short with "…" ("title", "workspace"), by AppKit's own test: a cell whose text doesn't fit its
+  /// frame has an expansion frame (E2E).
+  var cutLines: [String] {
+    layoutSubtreeIfNeeded()
+    return [("title", title), ("workspace", workspaceTitle)].compactMap { name, label in
+      guard !label.isHidden, let cell = label.cell else { return nil }
+      return cell.expansionFrame(withFrame: label.bounds, in: label).isEmpty ? nil : name
+    }
+  }
 
   /// What `layout` draws, read outside it: the palette's colours and scheme, the workspace's icon.
   private struct Look: Equatable {
@@ -337,7 +346,9 @@ final class MissionControlOverlayView: NSView {
       text.setAccessibilityElement(false)
       addSubview(text)
     }
-    title.alignment = .center
+    // Left-aligned, like the workspace line: `layout` centres the title's frame on the card itself. A centred cell lays
+    // its text out 2 pt further in on each side than a left-aligned one (macOS 26 and 27), so in a frame of the text's
+    // width + 4 it drew "Dew is he…".
     setAccessibilityElement(false)
     setAccessibilityHidden(true)
     observe()

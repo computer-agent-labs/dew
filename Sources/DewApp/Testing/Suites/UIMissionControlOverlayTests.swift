@@ -86,6 +86,7 @@ extension UISuites {
       try await ctx.waitUntil("the overlay is on the window", timeout: 2) { overlays.overlay(on: w) != nil }
       let overlay = try ctx.unwrap(overlays.overlay(on: w), "overlay")
       ctx.expect(overlay.lines.workspaceTitle == nil, "one window: \"Dew is here\" only", "\(overlay.lines)")
+      ctx.expect(overlay.cutLines.isEmpty, "\"Dew is here\" shows in full, no \"…\"", "cut: \(overlay.cutLines)")
       ctx.expect(overlay.hitTest(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY)) == nil, "the pointer goes through it")
       ctx.expect(overlay.superview === w.contentView?.superview && overlay.frame == w.contentView?.frame, "it covers the window's content, over it")
       await ctx.sleep(0.3)
@@ -131,13 +132,63 @@ extension UISuites {
       ctx.expect(overlays.overlay(on: w2)?.lines.workspaceTitle == "Writing", "the second window: its workspace")
       ctx.expect(overlays.overlay(on: mini)?.lines.workspaceTitle == "Research", "the mini-window: its page's workspace")
       await ctx.sleep(1.5)
+      /// Every window's title and workspace line in full (`size`: which window sizes, for the log).
+      @MainActor func expectWhole(_ size: String) {
+        for (name, window) in [("first window", w), ("second window", w2), ("mini-window", mini)] {
+          let cut = overlays.overlay(on: window)?.cutLines ?? ["no overlay"]
+          ctx.expect(cut.isEmpty, "\(size), \(name): \"Dew is here\" and its workspace show in full", "cut: \(cut), window \(window.frame.size)")
+        }
+      }
       for dark in [false, true] {
         await setDark(dark)
         let look = dark ? "dark" : "light"
+        expectWhole(look)
         ctx.capture(w, "mission-control-overlay-two-windows-first-\(look)")
         ctx.capture(w2, "mission-control-overlay-two-windows-second-\(look)")
         ctx.capture(mini, "mission-control-overlay-mini-window-\(look)")
       }
+
+      // The smallest windows: a browser window and a mini-window at their minimum sizes, where the card is smallest.
+      let frames = (w.frame, mini.frame)
+      cleanups.append { w.setFrame(frames.0, display: false); mini.setFrame(frames.1, display: false) }
+      for (window, minimum) in [(w, Metrics.windowMinSize), (mini, Metrics.miniWindowMin)] {
+        let content = window.frameRect(forContentRect: NSRect(origin: .zero, size: minimum))
+        window.setFrame(NSRect(origin: window.frame.origin, size: content.size), display: true)
+      }
+      await ctx.sleep(0.6)
+      ctx.log("smallest: window \(w.contentView?.frame.size ?? .zero), mini-window \(mini.contentView?.frame.size ?? .zero)")
+      for dark in [false, true] {
+        await setDark(dark)
+        let look = dark ? "dark" : "light"
+        expectWhole("smallest, \(look)")
+        ctx.capture(w, "mission-control-overlay-smallest-window-\(look)")
+        ctx.capture(mini, "mission-control-overlay-smallest-mini-window-\(look)")
+      }
+      // A 2x run (`DEW_E2E_PIXEL_2X=1`): the same smallest windows on a Retina screen (`PixelScreen`).
+      if PixelScreen.wantsTwoX {
+        try await PixelScreen.moveToTwoX(w, ctx)
+        try await PixelScreen.moveToTwoX(mini, ctx)
+        await ctx.sleep(0.6)
+        for dark in [false, true] {
+          await setDark(dark)
+          let look = dark ? "dark" : "light"
+          expectWhole("smallest at 2x, \(look)")
+          ctx.capture(w, "mission-control-overlay-smallest-window-2x-\(look)")
+          ctx.capture(mini, "mission-control-overlay-smallest-mini-window-2x-\(look)")
+        }
+      }
+
+      // A workspace name too long for the card is the one line that's cut short.
+      let longName = "Research notes for the spring launch, the pricing page and every interview we ran"
+      research.title = longName
+      overlays.forced = false
+      overlays.forced = true
+      try await ctx.waitUntil("the overlay shows the long name", timeout: 2) { overlays.overlay(on: mini)?.lines.workspaceTitle == longName }
+      let cut = overlays.overlay(on: mini)?.cutLines ?? []
+      ctx.expect(cut == ["workspace"], "a too-long workspace name is cut short; the title isn't", "cut: \(cut)")
+      await ctx.sleep(0.5)   // the old overlay faded out, the new one in
+      ctx.capture(mini, "mission-control-overlay-smallest-mini-window-long-workspace")
+      research.title = "Research"
       overlays.forced = false
       try await ctx.waitUntil("every overlay goes", timeout: 2) { !overlays.isShown }
     }
