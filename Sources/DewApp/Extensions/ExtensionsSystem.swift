@@ -142,7 +142,7 @@ final class ExtensionsSystem {
   var sidePopupExtensionID: String? { popup?.placement == .side ? popup?.extensionID : nil }
 
   /// The docked popup going after its ‹ Back (`SidePopupBackClose`): its session, its page still open in the popup's
-  /// slot (at opacity 0 under the Extensions list) until a commit of the window holds the list.
+  /// slot (at opacity 0 under the Extensions list) until the display has shown a frame with the list.
   struct BackClosing {
     let session: PopupSession
     let back: SidePopupBackClose

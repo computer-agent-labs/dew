@@ -633,9 +633,9 @@ extension UISuites {
         _ = await poll(1.5) { sideHost.phase == .hidden }
         await ctx.sleep(0.3)
       }
-      // Its page closed after a commit held the list, never by the 1 s cap (`SidePopupBackCloser`).
+      // Its page closed once a frame with the list was shown, never by the 1 s cap (`SidePopupBackCloser`).
       if SidePopupBackCloser.capped != cappedBefore {
-        backFlaws.append("the page closed by the 1 s cap \(SidePopupBackCloser.capped - cappedBefore) times, no commit held the list")
+        backFlaws.append("the page closed by the 1 s cap \(SidePopupBackCloser.capped - cappedBefore) times, no frame with the list shown")
       }
       ctx.expect(backFlaws.isEmpty, "‹ Back from a docked popup: the Extensions list at once, in the open panel, never an empty card",
                  backFlaws.joined(separator: "; "))

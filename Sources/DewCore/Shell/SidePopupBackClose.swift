@@ -24,11 +24,11 @@ public final class SidePopupBackClose {
   }
 
   /// Not yet closed or let go.
-  public private(set) var isPending = true
+  private var isPending = true
   /// The list has joined the popup's slot: the window's next commit holds it.
-  public private(set) var listJoined = false
+  private var listJoined = false
   /// A commit has held the list: the frame after it closes the page.
-  public private(set) var listCommitted = false
+  private var listCommitted = false
 
   public init() {}
 
