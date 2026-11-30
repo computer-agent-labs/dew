@@ -1702,17 +1702,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       app.refreshDisplayedTabs()
     }
-    extensions.isSidePopupShowing = { [weak self] in
-      guard let app = self?.appState, app.rightPanel.isShowingOrOpening, case .modal(.extensionPopup) = app.rightPanel.sideViewType else {
-        return false
-      }
-      return true
-    }
-    extensions.showSideManager = { [weak self] in
+    extensions.sidePopupToManager = { [weak self] swap in
       guard let app = self?.appState, app.rightPanel.isShowingOrOpening,
             case .modal(.extensionPopup) = app.rightPanel.sideViewType else { return false }
-      app.rightPanel.sideViewType = .extensions
-      app.refreshDisplayedTabs()
+      if swap {
+        app.rightPanel.sideViewType = .extensions
+        app.refreshDisplayedTabs()
+      }
       return true
     }
     extensions.sideLeft = { [weak self, weak extensions] window in

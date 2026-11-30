@@ -26,7 +26,7 @@ struct ExtensionsSideSlot: View {
       // going after its ‹ Back (`ExtensionsSystem.backClosing`): then the Extensions list shows over it, the same list
       // the Extensions slot shows, and the popup stays as it was (the same view, its page in it) at opacity 0, taking no
       // clicks and out of VoiceOver's tree, until a frame with the list was shown and its page closes
-      // (`SidePopupBackClose`).
+      // (`SidePopupBackCloser`).
       let closing = showsPopup && extensions.backClosing != nil
       let popup = showsPopup && (extensions.sidePopupExtensionID != nil || extensions.leavingSide != nil || closing)
       ZStack {

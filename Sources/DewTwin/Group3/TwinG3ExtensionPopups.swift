@@ -813,7 +813,7 @@ final class TwinExtensionSidePopup: NSView {
   /// The docked popup, or the one that has just gone back to its icon while the panel slides shut, or the one going after
   /// its ‹ Back (`ExtensionsSystem.backClosing`: as it was until its page closes).
   private var session: ExtensionsSystem.PopupSession? {
-    guard let session = system.popup ?? system.backClosing?.session, session.handle != nil,
+    guard let session = system.popup ?? system.backClosing, session.handle != nil,
           session.placement == .side || system.leavingSide?.extensionID == session.extensionID else { return nil }
     return session
   }

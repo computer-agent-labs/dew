@@ -113,11 +113,9 @@ final class ExtensionsSystem {
   /// Show/hide the right panel on the docked popup. `nil` → the shell can't dock popups: they open centered. Hiding it
   /// while `leavingSide` is set leaves the side view as it is (the popup's) for the slide; `endLeavingSide` puts it back.
   @ObservationIgnored var setSidePopupVisible: ((Bool) -> Void)?
-  /// The docked popup's ‹ Back: the open right panel's side view goes from the popup's to the manager in place, the panel
-  /// staying open. False (nothing changed) when the panel isn't open on the popup.
-  @ObservationIgnored var showSideManager: () -> Bool = { false }
-  /// The active window's right panel is open (or opening) on the docked popup.
-  @ObservationIgnored var isSidePopupShowing: () -> Bool = { false }
+  /// The docked popup's ‹ Back: whether the active window's right panel is open (or opening) on the docked popup; with
+  /// `swap`, its side view then goes from the popup's to the manager's in place, the panel staying open.
+  @ObservationIgnored var sidePopupToManager: (_ swap: Bool) -> Bool = { _ in false }
   /// The right panel's side view goes back from the popup's once the slide out is over (`endLeavingSide`), in the
   /// window it left (nil: the shell's own choice).
   @ObservationIgnored var sideLeft: (_ window: AnyObject?) -> Void = { _ in }
@@ -141,20 +139,10 @@ final class ExtensionsSystem {
   /// Extension shown docked in the right panel.
   var sidePopupExtensionID: String? { popup?.placement == .side ? popup?.extensionID : nil }
 
-  /// The docked popup going after its ‹ Back (`SidePopupBackClose`): its session, its page still open in the popup's
-  /// slot (at opacity 0 under the Extensions list) until the display has shown a frame with the list.
-  struct BackClosing {
-    let session: PopupSession
-    let back: SidePopupBackClose
-  }
-  private(set) var backClosing: BackClosing?
+  /// The docked popup going after its ‹ Back (`SidePopupBackCloser`): its page still open in the popup's slot (at
+  /// opacity 0 under the Extensions list) until the display has shown a frame with the list.
+  private(set) var backClosing: PopupSession?
   @ObservationIgnored private var backCloser: SidePopupBackCloser?
-
-  /// The docked popup the side view draws: the one docked, or the one going after its ‹ Back.
-  var sideShownSession: PopupSession? {
-    if let popup, popup.placement == .side { return popup }
-    return popup == nil ? backClosing?.session : nil
-  }
 
   /// The extension whose popup is open, for the title pill of `workspaceID` (it shows the icon even when not pinned).
   func openExtensionID(in workspaceID: UUID) -> String? {
@@ -618,28 +606,26 @@ final class ExtensionsSystem {
 
   private func startBackClose(_ session: PopupSession) {
     finishBackClose(showManager: false)
-    let back = SidePopupBackClose()
-    backClosing = BackClosing(session: session, back: back)
+    backClosing = session
     // Keys typed now go to the window, not to the page going out of sight.
     if let page = session.handle?.view, let window = page.window, let responder = window.firstResponder as? NSView,
        responder === page || responder.isDescendant(of: page) {
       window.makeFirstResponder(nil)
     }
-    backCloser = SidePopupBackCloser(system: self, back: back, window: session.handle?.view.window)
+    backCloser = SidePopupBackCloser(system: self, window: session.handle?.view.window)
   }
 
   /// The Extensions list has joined the docked popup's slot (`ExtensionsSideSlot`): the window's next commit holds it.
-  func backListJoined() { backClosing?.back.noteListJoined() }
+  func backListJoined() { backCloser?.noteListJoined() }
 
   /// The ‹ Back in progress ends: its page closes (once), and with `showManager` the panel's kind becomes Extensions.
   func finishBackClose(showManager: Bool) {
-    guard let closing = backClosing else { return }
+    guard let session = backClosing else { return }
     backCloser?.stop()
     backCloser = nil
-    _ = closing.back.cancel()
     backClosing = nil
-    closing.session.handle?.close(force: true)
-    if showManager { _ = showSideManager() }
+    session.handle?.close(force: true)
+    if showManager { _ = sidePopupToManager(true) }
   }
 
   /// - Parameter refocusPage: give the page back the keyboard (closed with its button or Esc, not by a click elsewhere).
@@ -650,9 +636,9 @@ final class ExtensionsSystem {
     popupDelegate = nil
     // ‹ Back to the manager in the open panel (no close and open: that slid the card out and back): the popup's slot
     // shows the Extensions list over the popup, its page closes once a frame of a commit holding the list was shown,
-    // then the kind becomes Extensions (`SidePopupBackClose`). Taken out first, its page left a committed frame with the
+    // then the kind becomes Extensions (`SidePopupBackCloser`). Taken out first, its page left a committed frame with the
     // popup's header over an empty card.
-    if session.placement == .side, returnToManager, isSidePopupShowing() {
+    if session.placement == .side, returnToManager, sidePopupToManager(false) {
       startBackClose(session)
       return
     }
@@ -1026,30 +1012,36 @@ private final class PrefetchedExtensionSettingsPersistence: ExtensionSettingsPer
   }
 }
 
-/// Drives a docked popup's ‹ Back (`SidePopupBackClose`): right after each Core Animation commit (CA's beforeWaiting is
-/// at 2,000,000; this doesn't wake the run loop), the first one that holds the Extensions list starts the window's
-/// display link; its first frame composed after that commit closes the page and makes the panel's kind Extensions
-/// (`ExtensionsSystem.finishBackClose`). A link's `timestamp` is when the frame last shown went up on the window's
-/// display, composed during the refresh before it (`duration`): one that started after the commit went to the render
-/// server shows the list. Capped at 1 s (then the same, counted in `capped` and logged): the page is never left open.
+/// A docked extension popup going after its ‹ Back (`ExtensionsSystem.closePopup(returnToManager:)`): the popup's own
+/// slot shows the Extensions list over the popup, which stays in the window at opacity 0 with its page. The first Core
+/// Animation commit that holds the list (an observer right after CA's, which is at 2,000,000; this doesn't wake the run
+/// loop) starts the window's display link; its first frame composed after that commit closes the page and makes the
+/// panel's kind Extensions (`ExtensionsSystem.finishBackClose`). A link's `timestamp` is when the frame last shown went
+/// up, composed during the refresh before it (`duration`): one that started after the commit went to the render server
+/// shows the list. Capped at 1 s (counted in `capped` and logged): the page is never left open.
+///
+/// Why: when a page's view leaves its window, Chromium commits the window's Core Animation on the spot, with whatever
+/// the window holds: taken out mid-update, the page left a committed frame with the popup's header over an empty card.
+/// And a closed page goes white at once, on its own layers, while the window's commit with the list can reach the
+/// screen a refresh later: the header over a white box.
 @MainActor
 final class SidePopupBackCloser: NSObject {
-  /// Backs the cap ended (no frame with the list within 1 s): for tests, and logged.
+  /// Backs the cap ended with the window still up (no frame with the list within 1 s): for tests, and logged.
   private(set) static var capped = 0
   static let cap: TimeInterval = 1
   private static let log = Logger(subsystem: "com.dewbrowser.macos", category: "extensions")
   private weak var system: ExtensionsSystem?
-  private let back: SidePopupBackClose
   private weak var window: NSWindow?
+  /// The list has joined the popup's slot: the window's next commit holds it.
+  private var listJoined = false
+  /// When the commit that held the list went to the render server (media time).
+  private var committedAt: CFTimeInterval?
   private var observer: CFRunLoopObserver?
   private var link: CADisplayLink?
   private var timer: Timer?
-  /// When the commit that held the list went to the render server (media time).
-  private var committedAt: CFTimeInterval = 0
 
-  init(system: ExtensionsSystem, back: SidePopupBackClose, window: NSWindow?) {
+  init(system: ExtensionsSystem, window: NSWindow?) {
     self.system = system
-    self.back = back
     self.window = window
     super.init()
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] _, _ in
@@ -1058,19 +1050,22 @@ final class SidePopupBackCloser: NSObject {
     self.observer = observer
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     let timer = Timer(timeInterval: Self.cap, repeats: false) { [weak self] _ in
-      MainActor.assumeIsolated { self?.act(self?.back.capReached() ?? .wait, capped: true) }
+      MainActor.assumeIsolated { self?.capReached() }
     }
     self.timer = timer
     RunLoop.main.add(timer, forMode: .common)
   }
 
+  /// The list is in the popup's slot (in this update, before the window's commit).
+  func noteListJoined() { listJoined = true }
+
   private func committed() {
-    guard back.committed() == .watchDisplay else { return }
+    guard listJoined, committedAt == nil else { return }
     committedAt = CACurrentMediaTime()
     if let observer { CFRunLoopObserverInvalidate(observer) }
     observer = nil
     // Off screen (no display to show it): nothing to wait for.
-    guard let window, window.screen != nil else { return act(back.shown(), capped: false) }
+    guard let window, window.screen != nil else { return close() }
     // On the display's frames, in every run loop mode (a menu or a drag may be tracking).
     let link = window.displayLink(target: self, selector: #selector(frame(_:)))
     link.add(to: .main, forMode: .common)
@@ -1078,19 +1073,22 @@ final class SidePopupBackCloser: NSObject {
   }
 
   @objc private func frame(_ link: CADisplayLink) {
-    guard link.timestamp - link.duration >= committedAt else { return }
-    act(back.shown(), capped: false)
+    guard let committedAt, link.timestamp - link.duration >= committedAt else { return }
+    close()
   }
 
-  private func act(_ step: SidePopupBackClose.Step, capped: Bool) {
-    guard step == .closeAndShowManager else { return }
-    if capped {
+  private func capReached() {
+    if window?.isVisible == true {
       Self.capped += 1
       Self.log.notice("docked popup's ‹ Back: page closed by the 1 s cap, no frame with the list shown")
+    } else {
+      Self.log.notice("docked popup's ‹ Back: its window went away; page closed at the 1 s cap")
     }
-    system?.finishBackClose(showManager: true)
-    stop()
+    close()
   }
+
+  /// Closes the page and shows the manager; `finishBackClose` stops this, and does it once.
+  private func close() { system?.finishBackClose(showManager: true) }
 
   func stop() {
     if let observer { CFRunLoopObserverInvalidate(observer) }

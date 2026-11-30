@@ -13,8 +13,8 @@ private final class Log {
   var edges: [(edge: CGFloat, sideIn: Bool, cardIn: Bool)] = []
 }
 
-/// What the committed frames showed after a docked popup's ‹ Back (the Back rounds' run-loop observer).
-private final class BackCommittedFrames { var empty = 0, neither = 0; var neitherAt: String? }
+/// What the run loop's commits held after a docked popup's ‹ Back (the Back rounds' observer).
+private final class BackRunLoopCommits { var boxWithoutPage = 0, noBoxNoList = 0; var noBoxNoListAt: String? }
 
 /// ⌘→ (`toggleRightPanel`, the split screen / right sidebar): the main card's top bar and page once slid under the
 /// right panel while it opened (the panel appeared at its end place and faded in over them, glass or a side page) and
@@ -573,8 +573,10 @@ extension UISuites {
                  popupChanged.joined(separator: "; "))
       // The popup's own ‹ Back (`closePopup(returnToManager:)`, what the button runs): straight to the Extensions list in
       // the open panel. At every pass the side card stays where it rests (main closed the panel and opened it again in
-      // one turn: it went leaving, then entering), the popup's box is never in the window without its page (main closed
-      // the page first: its header sat over an empty card for 2 to 4 frames), and the list is there the pass the box goes.
+      // one turn: it went leaving, then entering). Right after each of the run loop's commits, the popup's box or the list
+      // is there (the AppKit app's new side view committed at 0 pt had neither; so would a list that never comes), and the
+      // box never without its page. These see only the run loop's commits, not Chromium's: main passes them, and that no
+      // empty card reaches the screen is shown by screen captures, not here.
       var backFlaws: [String] = []
       let cappedBefore = SidePopupBackCloser.capped
       for round in 1...3 {
@@ -588,19 +590,19 @@ extension UISuites {
         }
         guard docked else { backFlaws.append("round \(round): the popup didn't dock (\(sideHost.phase))"); break }
         await ctx.sleep(0.4)
-        // What each frame shows: read right after each Core Animation commit (what reaches the screen), not between
-        // turns, where a view made in this turn's update but not yet laid out reads as missing.
-        let committed = BackCommittedFrames()
+        // Read right after each of the run loop's Core Animation commits, not between turns, where a view made in this
+        // turn's update but not yet laid out reads as missing.
+        let committed = BackRunLoopCommits()
         let afterCommit = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_100_000) { _, _ in
           MainActor.assumeIsolated {
             let box = E2EViewFrames.frame("extension.side.page", in: w) != nil
             let list = E2EViewFrames.frame("extension.tile.\(probe.id)", in: w) != nil
-            if box, page.window !== w { committed.empty += 1 }
-            // The popup's box gone and the list not there yet: an empty card.
+            if box, page.window !== w { committed.boxWithoutPage += 1 }
+            // The popup's box gone and the list not there yet (a slot at 0 pt, or no list).
             if !box, !list {
-              committed.neither += 1
-              if committed.neitherAt == nil {
-                committed.neitherAt = String(format: "kind %@, popup %@, the list's header %@, its page %@",
+              committed.noBoxNoList += 1
+              if committed.noBoxNoListAt == nil {
+                committed.noBoxNoListAt = String(format: "kind %@, popup %@, the list's header %@, its page %@",
                                              app.rightPanel.sideViewType.rawValue, extensions.popup == nil ? "gone" : "there",
                                              E2EViewFrames.frame("extensions.add", in: w) == nil ? "absent" : "there",
                                              page.window === w ? "in the window" : "out")
@@ -620,11 +622,14 @@ extension UISuites {
         }
         await ctx.sleep(0.05)
         CFRunLoopRemoveObserver(CFRunLoopGetMain(), afterCommit, .commonModes)
-        if committed.neither > 0 {
-          backFlaws.append("round \(round): neither the popup's box nor the list in \(committed.neither) committed frames (\(committed.neitherAt ?? ""))")
+        if committed.noBoxNoList > 0 {
+          backFlaws.append("round \(round): neither the popup's box nor the list in \(committed.noBoxNoList) run-loop commits "
+                           + "(\(committed.noBoxNoListAt ?? ""))")
         }
         if let moved { backFlaws.append("round \(round): the side card went \(moved)") }
-        if committed.empty > 0 { backFlaws.append("round \(round): the popup's box without its page in \(committed.empty) committed frames") }
+        if committed.boxWithoutPage > 0 {
+          backFlaws.append("round \(round): the popup's box without its page in \(committed.boxWithoutPage) run-loop commits")
+        }
         if page.window != nil { backFlaws.append("round \(round): its page still in a window after \(passes) passes") }
         if app.rightPanel.sideViewType != .extensions || !app.rightPanel.showing {
           backFlaws.append("round \(round): the panel shows \(app.rightPanel.sideViewType.rawValue), \(app.rightPanel.showing ? "open" : "closed")")
@@ -637,7 +642,8 @@ extension UISuites {
       if SidePopupBackCloser.capped != cappedBefore {
         backFlaws.append("the page closed by the 1 s cap \(SidePopupBackCloser.capped - cappedBefore) times, no frame with the list shown")
       }
-      ctx.expect(backFlaws.isEmpty, "‹ Back from a docked popup: the Extensions list at once, in the open panel, never an empty card",
+      ctx.expect(backFlaws.isEmpty,
+                 "‹ Back from a docked popup: the Extensions list in the open panel, the card staying, the box or the list in every run-loop commit",
                  backFlaws.joined(separator: "; "))
     }
     // ⌘← and focus mode over and over (the same hazard as ⌘→: the root, laid out inside the change, missed it). Each
