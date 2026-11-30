@@ -65,7 +65,7 @@ extension UISuites {
       /// The pop-up card over the site's page: Chromium's pop-up comes as an unparented browser, presented as the page's
       /// card (`TabRuntime.unparented` → `presentPopup`), which `popupHandle(for:)` (a page's own `window.open`) doesn't list.
       @MainActor func card() -> (any BrowserHandle)? {
-        if case .popup(let handle, let source)? = app.modals.current, source == tab.id { return handle }
+        if case .popup(let handle, let source)? = PageCards.existingPresenter(for: tab.id)?.current, source == tab.id { return handle }
         return nil
       }
       @MainActor func result(_ page: any BrowserHandle) async -> String {
@@ -151,10 +151,10 @@ extension UISuites {
       _ = try? await page.devToolsMethod("FedCm.enable", params: ["disableRejectionDelay": true])
       _ = try await page.evaluateJavaScript("runFedCm('active', 'required'); true", userGesture: true)
       try await ctx.waitUntil("the IdP's page as a pop-up card", timeout: 10) {
-        if case .popup? = app.modals.current { return true }
+        if case .popup? = PageCards.existingPresenter(for: tab.id)?.current { return true }
         return false
       }
-      if case .popup(let splitPopup, let source)? = app.modals.current {
+      if case .popup(let splitPopup, let source)? = PageCards.existingPresenter(for: tab.id)?.current {
         ctx.expectEqual(source, tab.id, "over the side page that asked, not the main page in focus")
         let fits = await ctx.poll(timeout: 3, interval: 0.1) { abs(splitPopup.view.bounds.width - 500) <= 2 }
         ctx.expect(fits, "the split view's card takes FedCM's 500 pt too", "\(splitPopup.view.bounds.width)")

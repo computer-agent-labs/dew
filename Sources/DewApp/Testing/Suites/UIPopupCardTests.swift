@@ -17,9 +17,10 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Pop-up card", tree: [("opener", [])], urls: [try ctx.fixture("/popup/opener.html")])
       let opener = try ctx.unwrap(UUID(uuidString: t["opener"]).flatMap(app.findTab), "the opener")
       @MainActor func closePopup() {
-        if case .popup(let handle, _)? = app.modals.current {
+        // The opener's own card (`PageCards`): a page's pop-up is on its page's list.
+        if let list = PageCards.existingPresenter(for: opener.id), case .popup(let handle, _)? = list.current {
           app.runtime.closePopup(handle)
-          app.modals.dismissPopup(browserID: handle.id)
+          list.dismissPopup(browserID: handle.id)
         }
       }
       ctx.onCleanup {

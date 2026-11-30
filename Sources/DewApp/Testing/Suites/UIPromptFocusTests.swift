@@ -108,7 +108,7 @@ extension UISuites {
           setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true
           """)
         try await ctx.waitUntil("\(label): prompt()'s card shows", timeout: 10) {
-          if case .jsDialog? = app.modals.current { return true } else { return false }
+          if case .jsDialog? = app.cards.top { return true } else { return false }
         }
         await ctx.sleep(0.5)
         await E2EInput.type("\(answer)\n", in: w)
@@ -152,13 +152,13 @@ extension UISuites {
         setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true
         """)
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
-        if case .jsDialog? = app.modals.current { return true } else { return false }
+        if case .jsDialog? = app.cards.top { return true } else { return false }
       }
       await ctx.sleep(0.5)
       keyboard("the question up")
       await E2EInput.type("dew\n", in: w)
       try await ctx.waitUntil("the page got the answer", timeout: 10) { tab.title == "Answered dew" }
-      try await ctx.waitUntil("the card is gone", timeout: 5) { app.modals.current == nil }
+      try await ctx.waitUntil("the card is gone", timeout: 5) { app.cards.top == nil }
       await ctx.sleep(0.3)   // the hand-back is on the next turn
       keyboard("answered")
       ctx.capture(w, "find-bar-after-prompt-answered")
