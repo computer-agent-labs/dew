@@ -1340,6 +1340,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
+      addFloatingSidebarDockTests(s)
 
       // MARK: The sidebar on the right, the left one's mirror image (UIRightSidebarTests.swift)
       addRightSidebarTests(s)

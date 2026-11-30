@@ -166,6 +166,8 @@ final class RootView: NSView {
     if let agentLabels { addSubview(agentLabels) }
     addSubview(splitHandle)
     addSubview(sidebar)
+    // A panel docked in place hands its header over to the top bar's left segment as it lands.
+    sidebar.onDockedInPlace = { [weak topBar] in topBar?.releaseHeldSegment() }
     addSubview(sidebarDivider)
     addSubview(buttonEditor)
     addSubview(workspaceSwitcher)
@@ -747,6 +749,8 @@ final class RootView: NSView {
     let sideLanded = sideHost.landed
     sideDim.active = dims && geo.sideHole != nil && sideLanded
     if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
+    // A floating panel docking in place keeps the top bar's left segment under it until it lands (`Sidebar`).
+    topBar.heldUnderPanel = sidebar.holdsTopBarSegment(geo, motion: motion)
     step("topBar") { topBar.place(geo, motion: motion) }
     if let agentEdges {
       agentEdges.glows.frame = bounds
