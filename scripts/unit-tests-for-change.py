@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which unit test classes a change can break: the selective unit run (README.md, "Unit tests for a change").
+"""Which unit test classes a change can break: the selective unit run (CONTRIBUTING.md, "Unit tests").
 
     scripts/unit-tests-for-change.py BASE [HEAD]        what to run, and why, file by file
     scripts/unit-tests-for-change.py --xcodebuild BASE [HEAD]
@@ -137,7 +137,7 @@ NOTHING_COMPILES = (
     "docs/", "artifacts/", "experiments/", "Tests/E2E/", "Tests/Fixtures/", "server/", "scripts/",
     "Sources/DewApp/", "Sources/DewCLI/", "Sources/Helper/", "Private/ios/",
 )
-NOTHING_COMPILES_FILES = ("README.md", ".gitignore")
+NOTHING_COMPILES_FILES = ("README.md", "CONTRIBUTING.md", "LICENSE", ".gitignore")
 
 # The iOS app is not built by the Mac tests, except these two files compiled into DewCore (project.yml).
 IOS_IN_DEWCORE = ("Sources/DewCore/Passwords/PublicSuffixList.swift",

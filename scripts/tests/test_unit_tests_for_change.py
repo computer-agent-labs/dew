@@ -236,6 +236,7 @@ class SelectorTests(unittest.TestCase):
     def test_docs_and_e2e_run_nothing(self):
         self.write("docs/testing.md", "# Testing\nmore\n")
         self.write("Tests/E2E/tools/run.mjs", "// more\n")
+        self.write("LICENSE", "Mozilla Public License\n")
         self.assertEqual(self.run_selector()[:2], ("SOME", set()))
 
     def test_an_unknown_path_runs_everything(self):

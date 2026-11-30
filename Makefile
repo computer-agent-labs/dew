@@ -43,7 +43,7 @@ app: deps bootstrap build
 
 deps:
 	@command -v xcodegen >/dev/null || brew install xcodegen
-	@command -v node >/dev/null || echo "note: Node.js is only needed for the E2E fixture server (brew install node)"
+	@command -v node >/dev/null || echo "note: Node.js runs the mock backend (scripts/dev-app.sh, make try) and the E2E fixture server (brew install node)"
 
 bootstrap:
 	scripts/bootstrap-cef.sh
@@ -78,8 +78,8 @@ try: build
 	scripts/dev-app.sh --this-desktop $(if $(filter Release,$(CONFIG)),--release) $(if $(GLASS_LAB),--glass-lab)
 endif
 
-# `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; README.md, "Unit tests
-# for a change"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
+# `make test` runs the unit test classes the change can break (scripts/unit-tests-for-change.py; CONTRIBUTING.md, "Unit
+# tests"), and everything when unsure. The change is the base to the working tree, plus every file a commit since
 # the base touched. The base is UNIT_BASE=<commit>, else the merge-base of HEAD with origin/main (main without an
 # origin). It runs everything when HEAD is on main or has the main branch out (an empty change never runs nothing),
 # when there's no such ref, or in a copy whose origin is a folder (UNIT_BASE gives it a base). UNIT_ALL=1 runs
