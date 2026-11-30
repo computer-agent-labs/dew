@@ -2208,13 +2208,16 @@ extension E2EContext {
     return try await waitForJS(br.handle, "window.__probeAnswer", timeout: 25)
   }
 
-  /// A file of the checkout the app runs from: the one it was built in, else the one beside the app (a run on the Mac
-  /// host keeps the app beside the uploaded checkout, `repo`).
+  /// A file of the checkout the app runs from: the one run-e2e.sh runs in (`DEW_E2E_CHECKOUT`; an app copied from
+  /// another Mac sits beside neither its build tree nor a checkout), else the one it was built in, else the one beside
+  /// the app (a run on another Mac can keep the app beside an uploaded checkout, `repo`).
   func checkoutFile(_ path: String) throws -> URL {
+    let run = ProcessInfo.processInfo.environment["DEW_E2E_CHECKOUT"].map { URL(fileURLWithPath: $0) }
     let built = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
       .deletingLastPathComponent().deletingLastPathComponent()
     let beside = Bundle.main.bundleURL.deletingLastPathComponent()
-    let candidates = [built, beside.appendingPathComponent("repo"), beside].map { $0.appendingPathComponent(path) }
+    let candidates = ([run].compactMap { $0 } + [built, beside.appendingPathComponent("repo"), beside])
+      .map { $0.appendingPathComponent(path) }
     return try unwrap(candidates.first { FileManager.default.fileExists(atPath: $0.path) }, "\(path) in the checkout")
   }
 

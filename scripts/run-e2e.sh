@@ -326,6 +326,8 @@ run_app() {
   local -a app_env=()
   for kv in ${=DEW_E2E_APP_ENV:-}; do app_env+=(--env "$kv"); done
   [[ -n "${DEW_E2E_APP_ENV:-}" ]] && log "app environment: $DEW_E2E_APP_ENV"
+  # The checkout's fixtures, for the specs that load them by path (EngineSuite.checkoutFile).
+  app_env+=(--env "DEW_E2E_CHECKOUT=$ROOT")
   # Launch or quit marks on: the app's stderr (their `dew launch:` / `dew quit:` lines) is kept with the launch's output.
   local -a app_out=() helpers=()
   local quit_marks=0 quit_seen=0
