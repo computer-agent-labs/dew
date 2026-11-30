@@ -22,7 +22,7 @@ final class AddressManager: NSView {
   private let header = Label(labelWithString: "Saved addresses")
   private let headerFill = StillLayer()
   /// The view holding `headerFill`, stacked under the header.
-  private let headerBack = PasswordsFlipped()
+  private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "")
   private var rows: [AddressRow] = []
   private var selection: UUID?

@@ -29,7 +29,7 @@ final class CardManager: NSView {
   private let header = Label(labelWithString: "Saved cards")
   private let headerFill = StillLayer()
   /// The view holding `headerFill`, stacked under the header.
-  private let headerBack = PasswordsFlipped()
+  private let headerBack = PasswordsHeaderBack()
   private let empty = WrapLabel(wrappingLabelWithString: "No saved cards yet. Dew offers to save one when you pay with a card, or add one with +.")
   private var rows: [AddressRow] = []
   /// The cards `rows` were drawn from.
