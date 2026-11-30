@@ -1485,6 +1485,10 @@ final class TabRow: NSView {
   }
   /// The depth it draws at: a dragged row in a slot, the slot's (`TabRowCell`'s `isSub`); else the list's.
   private var shownIsSubTab: Bool { shown.slotSubTab ?? isSubTab }
+  /// Its page is a subpage and the row was given it as a page, or the other way (`TabListController.refreshDepths`).
+  var drawsStaleDepth: Bool { tab.isSubTab != isSubTab }
+  /// E2E: whether the row draws its page as a subpage (indented, with the connector).
+  var drawnAsSubpageForTesting: Bool { shownIsSubTab }
 
   // MARK: State (TabRow's)
 

@@ -1095,6 +1095,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page drag's rows at most once a display frame; the drop's at once (UISidebarDragFrameTests.swift)
       addDragFrameTests(s)
 
+      // MARK: A page dropped where it shows as a subpage becomes one (UISidebarSubpageDropTests.swift)
+      addSubpageDropTests(s)
+
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
       // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
