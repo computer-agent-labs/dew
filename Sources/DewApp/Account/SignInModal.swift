@@ -43,8 +43,9 @@ final class SignInModal: SizedModal, NSTextFieldDelegate {
   private var monitor: Any?
   private var wasInWindow = false
   // The fields keep what's typed across the steps (`@State email / code / name`).
-  private let email = SignInField(placeholder: "Email")
-  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
+  private let email = SignInField(placeholder: "Email", contentType: .emailAddress)
+  private let code = SignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium),
+                                 contentType: .oneTimeCode)
   private let name = SignInField(placeholder: "Your name")
   /// "Sign in as" takes a click only after a moment (`confirmEnabled`).
   private var confirmEnabled = false
